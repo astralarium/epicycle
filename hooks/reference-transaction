@@ -2,7 +2,9 @@
 # Refuses, before git writes it, any change of refs/heads/main other than a move to
 # refs/remotes/origin/main: commits, amends, reverts, cherry-picks, am, resets, deletions and
 # fetches into main all stop here; a fast-forward pull or `git merge --ff-only origin/main`
-# passes. KIT_ALLOW_MAIN=1 lifts the refusal.
+# passes. KIT_ALLOW_MAIN=1 lifts the refusal. A copy onto main (`branch -C x main`) writes outside
+# the transaction and moves main; a forced rename (`branch -M x main`) deletes its source before
+# this hook refuses; so the agent guard refuses both from the command text.
 set -euo pipefail
 updates=$(cat)
 if [[ "$1" != prepared || "${KIT_ALLOW_MAIN:-}" == 1 ]]; then

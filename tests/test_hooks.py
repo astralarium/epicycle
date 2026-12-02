@@ -2,8 +2,8 @@
 lib/, `agent-kit.json` at the root and core.hooksPath at `.agent-kit/hooks`.
 
 Each hook case runs in its own repository with a local bare remote, once in the main checkout
-and once in a linked worktree while a second linked worktree of the same repository commits
-through the hooks. A stub git-lfs on PATH logs its calls. The Git LFS upload cases run the
+and once in a linked worktree, starting on main, while a second linked worktree of the same
+repository commits through the hooks. A stub git-lfs on PATH logs its calls. The Git LFS upload cases run the
 installed git-lfs and look for the object in the remote; where git-lfs is missing they run
 against the stub, and the test of the other kind reports a skip.
 """
@@ -204,6 +204,10 @@ HOOK_CASES = [
              ["push", "-q", "origin", "epic/01-data:main"], False, "pre-push"),
     HookCase("pre-push refuses an update of main through HEAD:heads/main", FEATURE,
              ["push", "-q", "origin", "HEAD:heads/main"], False, "pre-push"),
+    HookCase("pre-push refuses a push of HEAD from main", BASE, ["push", "-q", "origin", "HEAD"], False,
+             "pre-push"),
+    HookCase("pre-push refuses a plain push from main tracking origin/main",
+             [*SYNCED, ["branch", "-q", "-u", "origin/main"], COMMIT], ["push", "-q"], False, "pre-push"),
     HookCase("pre-push takes a fast-forward update", [*PUSHED, COMMIT], ["push", "-q"], False, None),
     HookCase("pre-push refuses a non-fast-forward update", REWRITTEN, ["push", "-q", "--force"],
              False, "pre-push"),
@@ -225,6 +229,8 @@ HOOK_CASES = [
              TRANSACTION),
     HookCase("reference-transaction refuses a merge commit on main", MERGEABLE, MERGE, False,
              TRANSACTION),
+    HookCase("reference-transaction refuses a fast-forward merge of a feature branch into main", MERGEABLE,
+             ["merge", "-q", "epic/01-data"], False, TRANSACTION),
     HookCase("reference-transaction refuses a revert on main", SYNCED,
              ["revert", "--no-edit", "HEAD"], False, TRANSACTION),
     HookCase("reference-transaction refuses a cherry-pick onto main", PICKABLE,
@@ -235,6 +241,18 @@ HOOK_CASES = [
              False, TRANSACTION),
     HookCase("reference-transaction refuses a deletion of main", PUSHED, ["branch", "-D", "main"],
              False, TRANSACTION),
+    HookCase("reference-transaction refuses a deletion of main merged into the feature branch", PUSHED,
+             ["branch", "-d", "main"], False, TRANSACTION),
+    HookCase("reference-transaction refuses a forced move of main", PUSHED, ["branch", "-f", "main", "HEAD"],
+             False, TRANSACTION),
+    HookCase("reference-transaction refuses a rename of main", PUSHED, ["branch", "-m", "main", "old-main"],
+             False, TRANSACTION),
+    HookCase("reference-transaction refuses a rename of main from main", SYNCED, ["branch", "-m", "renamed"],
+             False, TRANSACTION),
+    HookCase("reference-transaction refuses update-ref of refs/heads/main", PUSHED,
+             ["update-ref", "refs/heads/main", "HEAD"], False, TRANSACTION),
+    HookCase("reference-transaction refuses update-ref of HEAD on main", SYNCED,
+             ["update-ref", "HEAD", "HEAD~1"], False, TRANSACTION),
     HookCase("reference-transaction refuses a fetch into main", PUSHED,
              ["fetch", "-q", "origin", "epic/01-data:main"], False, TRANSACTION),
     HookCase("reference-transaction refuses an update of main spelled refs/heads/MAIN", PUSHED,

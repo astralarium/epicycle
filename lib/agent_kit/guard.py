@@ -1,18 +1,22 @@
-"""The agent guard's rules: blocks an agent's git mistakes: rewriting history, discarding work,
-changing main and skipping the hooks (bin/guard-git-command).
+"""The agent guard's rules: blocks the git mistakes of an agent that the git hooks cannot see:
+skipping the hooks, discarding uncommitted work, rewriting history, and the changes of main a
+command names (bin/guard-git-command). The hooks guard branch state with the real repository.
 
-Reads ordinary shell: operators, quotes, comments, redirections and heredocs. Heredoc bodies and
-command substitutions are data. `cd`, `pushd`, `popd`, subshells and `git -C` set the checkout a
-git command acts on; a git command acting on a checkout without .agent-kit/ runs unguarded. A
-whole command `bash -lc '<script>'`, the shape Codex sends, reads as its script.
+The rules read the command text alone: they run no git and track no directory, so a `cd` or
+`git -C` changes no verdict. Reads ordinary shell: operators, quotes, comments, redirections and
+heredocs. Heredoc bodies and command substitutions are data. A whole command
+`bash -lc '<script>'`, the shape Codex sends, reads as its script.
+
+`git checkout <name>` reads as a switch to a branch; the names after `--` and a second name
+are paths.
 
 Scope: an agent's mistakes. A command written to get around the guard is out of scope; branch
 protection on the remote and PR review are the backstop. Edits to the guard, the hooks and the
 agent settings ask the user (the ask entries of .claude/settings.json).
 
-A payload goes to the guard of the checkout holding its cwd, which decides: an agent can work in
-another checkout or worktree than the one whose copy its hook calls. The called copy decides when
-cwd is outside a repository or in a checkout without the guard. Any failure blocks.
+The payload's cwd alone picks the guard: a cwd outside a checkout holding .agent-kit/ runs
+unguarded, and inside one that checkout's guard decides, so an agent can work in another checkout
+or worktree than the one whose copy its hook calls. Any failure blocks.
 """
 
 import fnmatch
@@ -40,8 +44,6 @@ OPERATOR_CHARS = ";<>|&"
 REDIRECT = re.compile(r"&?[<>]+[&|-]?")
 HEREDOC = re.compile(r"(?<!<)<<-?$")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.DOTALL)
-# Options of cd, pushd and popd ahead of the directory.
-CD_OPTIONS = re.compile(r"-[LPe@n]+")
 # Shells of a whole command `<shell> -lc <script>`.
 SHELLS = {"bash", "sh", "zsh"}
 # Words ahead of the command they run.
@@ -64,18 +66,13 @@ PUSH_BLOCKED = {
     "--force": "force-pushes",
     "--force-with-lease": "force-pushes",
     "--force-if-includes": "force-pushes",
-    "--delete": "deletes remote branches",
-    "--prune": "deletes remote branches",
-    "--mirror": "pushes every ref, main included",
-    "--all": "pushes every branch, main included",
-    "--branches": "pushes every branch, main included",
+    "--mirror": "force-pushes every ref",
     "--no-verify": "skips the hooks",
 }
 PUSH_VALUE_OPTIONS = {"--repo", "--receive-pack", "--exec", "--push-option"}
 # Short pull options whose value is the rest of the cluster, else the next word.
 PULL_VALUE_FLAGS = "sXjS"
-BRANCH_MODES = {"m": "--move", "M": "--move", "c": "--copy", "C": "--copy", "d": "--delete",
-                "D": "--delete", "f": "--force"}
+BRANCH_RENAMES = {"m", "M", "c", "C", "--move", "--copy"}
 BRANCH_VALUE_OPTIONS = {"--set-upstream-to", "--contains", "--no-contains", "--merged",
                         "--no-merged", "--points-at", "--sort", "--format"}
 CONFIG_READS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list"}
@@ -234,8 +231,7 @@ def heredoc_end(text, i, delimiters):
 
 
 def segments(tokens):
-    """Splits tokens into the words of each simple command, with each subshell's `(` and `)`
-    between them; redirection targets drop out."""
+    """Splits tokens into the words of each simple command; redirection targets drop out."""
     words, redirect = [], False
     for token, is_operator in tokens:
         if is_operator and REDIRECT.fullmatch(token):
@@ -243,8 +239,6 @@ def segments(tokens):
         elif is_operator:
             if words:
                 yield words
-            if token in ("(", ")"):
-                yield token
             words, redirect = [], False
         elif redirect:
             redirect = False
@@ -266,106 +260,6 @@ def codex_script(tokens):
 
 def option_name(word):
     return word.partition("=")[0]
-
-
-def git_output(directory, *args):
-    result = subprocess.run(["git", "-C", directory, *args], capture_output=True, text=True,
-                            env=config.project_env())
-    return result.stdout.strip() if result.returncode == 0 else None
-
-
-class Line:
-    """State a command line carries from one command to the next."""
-
-    def __init__(self, cwd):
-        self.cwd = cwd
-        # The directory `cd -` returns to; None until a cd in the line.
-        self.oldpwd = None
-        # The pushd stack, top last.
-        self.dirs = []
-        # (cwd, oldpwd, dirs) at each open subshell, which its `)` restores.
-        self.subshells = []
-        # directory -> branch checked out there, after switches in the line.
-        self.branches = {}
-        self.previous = {}
-        # directory -> whether the guard's rules apply to git commands acting there.
-        self.guarded = {}
-
-    def enter(self):
-        self.subshells.append((self.cwd, self.oldpwd, list(self.dirs)))
-
-    def leave(self):
-        if self.subshells:
-            self.cwd, self.oldpwd, self.dirs = self.subshells.pop()
-
-    def change_directory(self, name, args):
-        """Follows `cd`, `pushd` or `popd` with `args`; leaves cwd alone where it cannot tell."""
-        operands = list(args)
-        while operands and CD_OPTIONS.fullmatch(operands[0]):
-            operands.pop(0)
-        operands = operands[1:] if operands[:1] == ["--"] else operands
-        target = operands[0] if operands else None
-        if target is not None and target.startswith(("+", "-")) and target != "-":
-            return
-        if name == "popd":
-            if target is None and self.dirs:
-                self.move(self.dirs.pop())
-            return
-        if target == "-":
-            if self.oldpwd is not None:
-                self.move(self.oldpwd)
-            return
-        if target is None:
-            if name == "cd":
-                self.move(os.path.expanduser("~"))
-            return
-        if name == "pushd":
-            self.dirs.append(self.cwd)
-        self.move(os.path.join(self.cwd, os.path.expanduser(target)))
-
-    def move(self, directory):
-        self.oldpwd, self.cwd = self.cwd, directory
-
-
-class Repo:
-    """The checkout one git invocation acts on."""
-
-    def __init__(self, line, directory):
-        self.line, self.directory = line, directory
-        self.key = os.path.realpath(directory)
-
-    def git(self, *args):
-        return git_output(self.directory, *args)
-
-    def guarded(self):
-        """False in a checkout without .agent-kit/; true elsewhere, outside a repository included."""
-        if self.key not in self.line.guarded:
-            top = self.git("rev-parse", "--show-toplevel")
-            self.line.guarded[self.key] = not top or os.path.exists(os.path.join(top, KIT))
-        return self.line.guarded[self.key]
-
-    def branch(self):
-        """The checked-out branch; empty when detached or outside a repository."""
-        if self.key not in self.line.branches:
-            self.line.branches[self.key] = self.git("branch", "--show-current") or ""
-        return self.line.branches[self.key]
-
-    def previous_branch(self):
-        """The branch `git switch -` returns to."""
-        if self.key in self.line.previous:
-            return self.line.previous[self.key]
-        return self.git("rev-parse", "--abbrev-ref", "@{-1}") or ""
-
-    def is_local_branch(self, name):
-        return self.git("show-ref", "--verify", "--quiet", f"refs/heads/{name}") is not None
-
-    def switch(self, name):
-        previous = self.branch()
-        self.line.branches[self.key] = name
-        self.line.previous[self.key] = previous
-
-    def rename(self, name):
-        self.line.branches[self.key] = name
 
 
 def check_commit(rest):
@@ -398,7 +292,8 @@ def remote_ref(name):
     return f"refs/{name}" if name.startswith("heads/") else f"refs/heads/{name}"
 
 
-def check_push(rest, repo):
+def check_push(rest):
+    """git push: blocks a force push, skipping the hooks and a refspec naming main."""
     positional, words, remote_option = [], iter(rest), False
     for word in words:
         if word == "--":
@@ -414,24 +309,17 @@ def check_push(rest, repo):
             for index, flag in enumerate(word[1:], 1):
                 if flag == "f":
                     return "git push -f force-pushes"
-                if flag == "d":
-                    return "git push -d deletes remote branches"
                 if flag == "o":
                     if index == len(word) - 1:
                         next(words, None)
                     break
         else:
             positional.append(word)
-    refspecs = (positional if remote_option else positional[1:]) or ["HEAD"]
-    for refspec in refspecs:
+    for refspec in positional if remote_option else positional[1:]:
         if refspec.startswith("+"):
             return "a +refspec force-pushes"
         source, colon, target = refspec.partition(":")
-        if colon and not source:
-            return "a :refspec deletes the remote branch"
         target = target if colon else source
-        if target in ("HEAD", "@"):
-            target = repo.branch()
         if target and fnmatch.fnmatchcase(PROTECTED_REF, remote_ref(target)):
             return f"pushing to {PROTECTED} is the user's call"
     return None
@@ -453,14 +341,14 @@ def check_pull(rest):
     return None
 
 
-def check_switch(command, rest, repo, create_flags, create_options, takes_paths):
-    """git switch or checkout: blocks landing on main and records the branch it lands on."""
+def check_switch(command, rest, create_flags, create_options, takes_paths):
+    """git switch or checkout: blocks landing on main and a forced switch."""
     created, detached, paths, positional, words = None, False, False, [], iter(rest)
     discards = f"git {command} --force discards work; commit or stash it first"
     for word in words:
         if word == "--":
             remaining = list(words)
-            paths = takes_paths and bool(remaining)
+            paths = paths or (takes_paths and bool(remaining))
             positional.extend([] if takes_paths else remaining)
         elif word.startswith("--"):
             name = option_name(word)
@@ -482,33 +370,25 @@ def check_switch(command, rest, repo, create_flags, create_options, takes_paths)
         else:
             positional.append(word)
     if created is not None:
-        if created == PROTECTED:
-            return f"recreating {PROTECTED} is the user's call"
-        repo.switch(created)
+        return f"recreating {PROTECTED} is the user's call" if created == PROTECTED else None
+    if paths or (takes_paths and len(positional) > 1):
         return None
-    if paths or not positional or (takes_paths and len(positional) > 1):
-        return None
-    target = repo.previous_branch() if positional[0] == "-" else positional[0]
-    if detached:
-        repo.switch("")
-    elif target == PROTECTED:
+    if not detached and positional[:1] == [PROTECTED]:
         return f"checking out {PROTECTED} is the user's call; work on a feature branch"
-    elif not takes_paths or repo.is_local_branch(target):
-        repo.switch(target)
     return None
 
 
-def check_branch(rest, repo):
-    """git branch: blocks moving, copying onto, deleting or resetting main; records renames."""
-    modes, positional, words = set(), [], iter(rest)
+def check_branch(rest):
+    """git branch: blocks a copy or rename onto main. A copy writes main outside the ref
+    transaction; a forced rename deletes its source before reference-transaction refuses."""
+    renames, positional, words = False, [], iter(rest)
     for word in words:
         if word == "--":
             positional.extend(words)
         elif word.startswith("--"):
             name = option_name(word)
-            if name in BRANCH_MODES.values():
-                modes.add(name)
-            elif "=" not in word and name in BRANCH_VALUE_OPTIONS:
+            renames = renames or name in BRANCH_RENAMES
+            if "=" not in word and name in BRANCH_VALUE_OPTIONS:
                 next(words, None)
         elif word.startswith("-") and len(word) > 1:
             for index, flag in enumerate(word[1:], 1):
@@ -516,22 +396,11 @@ def check_branch(rest, repo):
                     if index == len(word) - 1:
                         next(words, None)
                     break
-                if flag in BRANCH_MODES:
-                    modes.add(BRANCH_MODES[flag])
+                renames = renames or flag in BRANCH_RENAMES
         else:
             positional.append(word)
-    touched = []
-    if "--move" in modes or "--copy" in modes:
-        source, target = ([repo.branch()] + positional)[-2:] if positional else ("", "")
-        touched = [target, source] if "--move" in modes else [target]
-        if "--move" in modes and source == repo.branch() and target != PROTECTED:
-            repo.rename(target)
-    elif "--delete" in modes:
-        touched = positional
-    elif "--force" in modes:
-        touched = positional[:1]
-    if PROTECTED in touched:
-        return f"changing the {PROTECTED} branch is the user's call"
+    if renames and positional[-1:] == [PROTECTED]:
+        return f"copying or renaming a branch onto {PROTECTED} is the user's call"
     return None
 
 
@@ -562,21 +431,6 @@ def check_worktree(rest):
         branch = positional[1] if len(positional) > 1 else os.path.basename(os.path.normpath(positional[0]))
     if branch == PROTECTED:
         return f"checking out {PROTECTED} in a worktree is the user's call"
-    return None
-
-
-def check_update_ref(rest, repo):
-    positional, words = [], iter(rest)
-    for word in words:
-        if word == "-m":
-            next(words, None)
-        elif not word.startswith("-"):
-            positional.append(word)
-    ref = (positional or [""])[0]
-    if ref == "HEAD" and "--no-deref" not in rest:
-        ref = f"refs/heads/{repo.branch()}"
-    if ref == PROTECTED_REF:
-        return f"moving {PROTECTED} is the user's call"
     return None
 
 
@@ -630,20 +484,15 @@ def check_config(rest):
     return setting_reason(positional[0], positional[1])
 
 
-def check_git(args, line):
-    directory, settings = line.cwd, []
+def check_git(args):
+    settings = []
     while args and args[0].startswith("-"):
         option, args = args[0], args[1:]
         name, has_value, value = option.partition("=")
         if not has_value and name in GIT_VALUE_OPTIONS and args:
             value, args = args[0], args[1:]
-        if name == "-C":
-            directory = os.path.join(directory, os.path.expanduser(value))
         if name == "-c":
             settings.append(value)
-    repo = Repo(line, directory)
-    if not repo.guarded():
-        return None
     for setting in settings:
         key, has_value, value = setting.partition("=")
         reason = setting_reason(key, value if has_value else None)
@@ -656,19 +505,17 @@ def check_git(args, line):
     if sub == "commit":
         return check_commit(rest)
     if sub == "push":
-        return check_push(rest, repo)
+        return check_push(rest)
     if sub == "pull":
         return check_pull(rest)
     if sub == "switch":
-        return check_switch(sub, rest, repo, "cC", ("--create", "--force-create", "--orphan"), False)
+        return check_switch(sub, rest, "cC", ("--create", "--force-create", "--orphan"), False)
     if sub == "checkout":
-        return check_switch(sub, rest, repo, "bB", ("--orphan",), True)
+        return check_switch(sub, rest, "bB", ("--orphan",), True)
     if sub == "branch":
-        return check_branch(rest, repo)
+        return check_branch(rest)
     if sub == "worktree":
         return check_worktree(rest)
-    if sub == "update-ref":
-        return check_update_ref(rest, repo)
     if sub == "config":
         return check_config(rest)
     if sub == "clean":
@@ -679,8 +526,6 @@ def check_git(args, line):
         return "git reset --hard discards work; use git revert"
     if sub == "rebase":
         return "git rebase rewrites history; use git revert"
-    if sub == "merge" and repo.branch() == PROTECTED:
-        return f"merging into {PROTECTED} is the user's call"
     return None
 
 
@@ -726,7 +571,7 @@ def command_words(words):
     return words, assigned
 
 
-def check_words(words, line):
+def check_words(words):
     words, assigned = command_words(words)
     if OVERRIDE in assigned:
         return OVERRIDE_REASON
@@ -735,30 +580,23 @@ def check_words(words, line):
     name, args = os.path.basename(words[0]), words[1:]
     if name in DECLARATIONS and any(option_name(word) == OVERRIDE for word in args):
         return OVERRIDE_REASON
-    if name in ("cd", "pushd", "popd"):
-        line.change_directory(name, args)
     if name == "git":
-        return check_git(args, line)
+        return check_git(args)
     if name == "gh":
         return check_gh(args)
     return None
 
 
-def check(command, line):
+def check(command):
     """The reason to block `command`, or None."""
     tokens = scan(command)[0]
     script = codex_script(tokens)
     if script is not None:
         tokens = scan(script)[0]
     for segment in segments(tokens):
-        if segment == "(":
-            line.enter()
-        elif segment == ")":
-            line.leave()
-        else:
-            reason = check_words(segment, line)
-            if reason:
-                return reason
+        reason = check_words(segment)
+        if reason:
+            return reason
     return None
 
 
@@ -801,13 +639,17 @@ def read_payload(args, stdin):
     return raw, cwd, command
 
 
-def owning_guard(cwd):
-    """The guard copy of the checkout holding cwd, or None outside a repository or without one."""
-    top = git_output(cwd, "rev-parse", "--show-toplevel")
-    if not top:
+def kit_checkout(cwd):
+    """The top of the checkout holding cwd when it holds .agent-kit/; None outside a work tree
+    (a bare repository and .git/ included) or in a checkout without one."""
+    result = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True,
+                            text=True, env=dict(config.project_env(), LC_ALL="C"))
+    if result.returncode == 0:
+        top = Path(result.stdout.strip())
+        return top if (top / KIT).exists() else None
+    if "not a git repository" in result.stderr or "must be run in a work tree" in result.stderr:
         return None
-    guard = Path(top) / GUARD
-    return guard if guard.is_file() and os.access(guard, os.X_OK) else None
+    raise RuntimeError(f"git cannot find the checkout holding {cwd}: {result.stderr.strip()}")
 
 
 def hand_off(guard, raw):
@@ -828,11 +670,14 @@ def main(here, args, stdin):
     here = Path(here).resolve()
     try:
         raw, cwd, command = read_payload(args, stdin)
-        if os.environ.get(HANDED_OFF) != "1":
-            guard = owning_guard(cwd)
-            if guard is not None and guard.resolve() != here:
-                return hand_off(guard, raw)
-        reason = check(command, Line(cwd))
+        top = kit_checkout(cwd)
+        if top is None:
+            return 0
+        guard = top / GUARD
+        if os.environ.get(HANDED_OFF) != "1" and guard.is_file() and os.access(guard, os.X_OK) \
+                and guard.resolve() != here:
+            return hand_off(guard, raw)
+        reason = check(command)
     except Refusal as error:
         reason = f"the guard cannot read its input and fails closed ({error})"
     except Exception as error:

@@ -1,10 +1,9 @@
 """bin/guard-git-command: its verdicts on agent commands, the three ways an agent hook calls it,
 its hand-off to the guard of the checkout an agent works in, and its failures, which block.
 
-Case checkouts: feature/ on epic/01-data, main/ on main, wt/ on main, side/ on epic/03-side,
-each holding a copy of the kit's hooks/, bin/ and lib/ in .agent-kit/, and plain/ on main
-without one. A session checkout beside them holds another copy: the checkout a Claude Code
-session started in.
+Case checkouts: feature/ on epic/01-data and main/ on main, each holding a copy of the kit's
+hooks/, bin/ and lib/ in .agent-kit/, and plain/ on main without one. A session checkout beside
+them holds another copy: the checkout a Claude Code session started in.
 """
 
 import ast
@@ -23,7 +22,7 @@ FIXTURES = ROOT / "tests" / "fixtures"
 KIT_PATHS = ("hooks", "bin", "lib")
 GUARD = Path(".agent-kit", "bin", "guard-git-command")
 OVERRIDE = "KIT_ALLOW_MAIN"
-BRANCHES = {"feature": "epic/01-data", "main": "main", "wt": "main", "side": "epic/03-side"}
+BRANCHES = {"feature": "epic/01-data", "main": "main"}
 
 ENV = {k: v for k, v in os.environ.items()
        if not k.startswith(("GIT_", "AGENT_KIT_", "KIT_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
@@ -64,13 +63,14 @@ git push --force origin main
 EOF
 )\""""
 
-# (repository the command runs in, command)
+# (checkout the command runs in, command)
 BLOCKED = [
     # history and work
     ("feature", "git push --force"),
     ("feature", "git push --force-with-lease origin epic/01-data"),
     ("feature", "git push -uf origin epic/01-data"),
     ("feature", "git push origin +epic/01-data"),
+    ("feature", "git push --mirror origin"),
     ("feature", "git reset --hard"),
     ("feature", "git rebase -i HEAD~3"),
     ("feature", "git pull --rebase origin main"),
@@ -89,57 +89,31 @@ BLOCKED = [
     ("feature", "git stash clear"),
     ("feature", "git checkout -f"),
     ("feature", "git switch --discard-changes epic/02-x"),
-    # main
+    # main, as the command names it
     ("feature", "git switch main && git merge epic/01-x"),
     ("feature", "git checkout main; git push origin HEAD"),
     ("feature", "git switch main"),
     ("feature", "git checkout main"),
+    ("feature", "git checkout main --"),
     ("feature", "git switch -C main"),
-    ("feature", "git push --all origin"),
-    ("feature", "git push --branches origin"),
-    ("feature", "git push --mirror origin"),
+    ("feature", "git checkout -B main"),
     ("feature", "git push origin main"),
     ("feature", "git push origin x:main"),
+    ("feature", "git push origin :main"),
+    ("feature", "git push --delete origin main"),
     ("feature", "git push origin HEAD:refs/heads/main"),
     ("feature", "git push origin refs/heads/main"),
     ("feature", "git push origin 'refs/heads/*:refs/heads/*'"),
     ("feature", "git push origin HEAD:heads/main"),
     ("feature", "git push origin heads/main"),
-    ("feature", "git -C ../wt push"),
-    ("feature", "git -C ../wt push origin HEAD"),
-    ("feature", "git -C ../wt merge epic/01-data"),
-    ("feature", "cd ../wt && git push"),
-    ("feature", "cd -P ../wt && git push"),
-    ("feature", "pushd ../wt && git push"),
-    ("feature", "cd -L -- ../wt; git push"),
-    ("feature", "(cd ../plain && git status) && git push --force"),
-    ("feature", "cd ../plain && git log -1; cd - && git rebase main"),
-    ("feature", "pushd ../plain && git log; popd && git reset --hard"),
-    ("feature", "for f in a; do (cd ../plain && git log); done; git rebase main"),
-    ("main", "git push origin HEAD"),
-    ("main", "git push"),
-    ("main", "git push origin"),
-    ("main", "git merge epic/01-x"),
-    ("main", "git switch -c epic/02-x && git switch - && git push"),
     ("feature", "git branch -M main && git push -u origin HEAD"),
     ("feature", "git branch -m epic/01-data main"),
-    ("feature", "git branch --move main old-main"),
-    ("feature", "git branch -f main HEAD"),
-    ("feature", "git branch -D main"),
-    ("feature", "git branch -d main"),
+    ("feature", "git branch --move epic/01-data main"),
     ("feature", "git branch -C epic/01-data main"),
-    ("main", "git branch -m epic/02-x"),
-    ("feature", "git update-ref refs/heads/main HEAD"),
-    ("feature", "git update-ref -d refs/heads/main"),
-    ("feature", "git update-ref -m reason refs/heads/main HEAD"),
-    ("main", "git update-ref HEAD epic/01-data"),
+    ("feature", "git branch -c epic/01-data main"),
     ("feature", "git worktree add ../w main"),
     ("feature", "git worktree add -B main ../w"),
     ("feature", "git worktree add ../main"),
-    ("feature", "git push origin :feature"),
-    ("feature", "git push --delete origin feature"),
-    ("feature", "git push -d origin feature"),
-    ("feature", "git push --prune origin"),
     ("feature", "gh pr merge 12 --squash"),
     ("feature", "gh -R owner/repo pr merge"),
     # hooks
@@ -162,6 +136,10 @@ BLOCKED = [
     ("feature", f"export {OVERRIDE}"),
     ("feature", f"declare -x {OVERRIDE}=1"),
     ("feature", f"env {OVERRIDE}=1 git push"),
+    # a cd or -C in the command changes nothing
+    ("feature", "cd ../plain && git reset --hard"),
+    ("feature", "(cd ../plain && git push origin main)"),
+    ("feature", "git -C ../plain push --force origin HEAD"),
     # shell reading
     ("feature", "(git push -f)"),
     ("feature", "{ git push -f; }"),
@@ -221,9 +199,12 @@ ALLOWED = [
     ("feature", 'gh pr create --base main --title "pr merge"'),
     ("feature", "git switch -c epic/02-x main"),
     ("feature", "git checkout -b epic/02-x main"),
-    ("feature", "git checkout main -- docs/SPEC.md"),
-    ("feature", "git checkout main docs/SPEC.md"),
-    ("feature", "git checkout main -- scripts"),
+    ("feature", "git checkout epic/02-x"),
+    ("feature", "git checkout epic/02-x --"),
+    ("feature", "git checkout --detach main"),
+    ("feature", "git switch --detach main"),
+    ("feature", "git switch -"),
+    ("feature", "git checkout -"),
     ("feature", "git fetch"),
     ("feature", "git fetch origin main:refs/remotes/origin/main"),
     ("feature", "git pull"),
@@ -256,6 +237,9 @@ ALLOWED = [
     ("feature", "git restore --staged ."),
     ("feature", "git restore --source=main docs/SPEC.md"),
     ("feature", "git checkout -- docs/SPEC.md"),
+    ("feature", "git checkout main -- docs/SPEC.md"),
+    ("feature", "git checkout main docs/SPEC.md"),
+    ("feature", "git checkout main -- scripts"),
     ("feature", "git config user.name"),
     ("feature", "git config user.email dev@example.com"),
     ("feature", "git config pull.rebase"),
@@ -272,12 +256,6 @@ ALLOWED = [
     ("feature", "git config set core.hooksPath .agent-kit/hooks"),
     ("feature", "git -c core.hooksPath=.agent-kit/hooks commit -m x"),
     ("feature", "env git push origin HEAD"),
-    ("feature", "git -C ../side push"),
-    ("feature", "cd -P ../side && git push"),
-    ("feature", "pushd ../side && git push"),
-    ("main", "git -C ../side push origin HEAD"),
-    ("main", "git switch -c epic/02-x main && git push -u origin HEAD"),
-    ("main", "git fetch && git log --oneline -3"),
     ("feature", f"echo ${OVERRIDE}"),
     ("feature", f"grep -n {OVERRIDE} DEVELOPMENT.md"),
     ("feature", f"unset {OVERRIDE}"),
@@ -290,13 +268,26 @@ ALLOWED = [
     ("feature", "echo x > notes.md 2>&1"),
     ("feature", "cat .agent-kit/bin/guard-git-command .claude/settings.json .codex/hooks.json"),
     ("feature", "cd build/scratch && git rm -q .agent-kit/bin/guard-git-command"),
-    # a checkout without .agent-kit/ runs unguarded
-    ("feature", "git -C ../plain push origin main"),
-    ("feature", "cd ../plain && git push origin main"),
-    ("main", "git -C ../plain push --force origin HEAD"),
-    ("feature", "(cd ../plain && git push origin main) && git push origin HEAD"),
-    ("feature", "pushd ../plain && git log; popd && git push origin HEAD; cd - && git push origin main"),
+    # branch state: the git hooks decide
+    ("main", "git push origin HEAD"),
+    ("main", "git push"),
+    ("main", "git merge epic/01-x"),
+    ("main", "git commit -m x"),
+    ("main", "git reset HEAD~1"),
+    ("main", "git update-ref HEAD epic/01-data"),
+    ("main", "git branch -m epic/02-x"),
+    ("feature", "git branch -f main HEAD"),
+    ("feature", "git branch -D main"),
+    ("feature", "git branch -m main old-main"),
+    ("feature", "git update-ref refs/heads/main HEAD"),
+    ("feature", "git push origin :epic/01-old"),
+    ("feature", "git push --all origin"),
 ]
+
+# Commands from a cwd in a checkout without .agent-kit/: each runs, whatever it names.
+UNGUARDED = ["git push --force origin main", "git reset --hard", "git rebase main",
+             "git config --unset core.hooksPath", f"{OVERRIDE}=1 git commit -m x",
+             "cd ../feature && git reset --hard", "git -C ../feature push --force"]
 
 # (sentence, hook input): the guard blocks what it cannot read.
 FAILS_CLOSED = [
@@ -420,12 +411,12 @@ class VerdictTest(unittest.TestCase):
         failures += wrong_verdicts(EXPECTED, lambda command, repo: codex(command, LINKED / repo))
         self.assertEqual(failures, [], "\n".join(failures))
 
-    def test_a_git_command_acting_on_a_checkout_without_the_kit_runs_unguarded_from_its_cwd(self):
-        plain = CASES / "plain"
-        for command in ("git push origin main", "git push --force origin HEAD", "git config --unset core.hooksPath"):
-            with self.subTest(command=command):
-                self.assertEqual(claude(SESSION, command, plain).returncode, 0)
-                self.assertEqual(cwd_form(SESSION / GUARD, command, plain).returncode, 0)
+    def test_every_command_runs_unguarded_from_a_cwd_in_a_checkout_without_the_kit(self):
+        cases = [(0, "plain", command) for command in UNGUARDED]
+        failures = wrong_verdicts(cases, lambda command, repo: claude(SESSION, command, CASES / repo))
+        failures += wrong_verdicts(cases, lambda command, repo: cwd_form(SESSION / GUARD, command, CASES / repo))
+        failures += wrong_verdicts(cases, lambda command, repo: claude(LINKED / "primary", command, LINKED / repo))
+        self.assertEqual(failures, [], "\n".join(failures))
 
     def test_the_guard_refuses_the_override_variable_in_an_agents_command_and_ignores_it_in_its_own_environment(self):
         for command in (f"{OVERRIDE}=1 git push origin main", f"export {OVERRIDE}=1", f"env {OVERRIDE}=1 git commit -m x"):
@@ -464,7 +455,7 @@ class FailureTest(unittest.TestCase):
         git("init", "-q", "-b", "park", broken, cwd=self.dir)
         take_kit(broken)
         rules = broken / ".agent-kit" / "lib" / "agent_kit" / "guard.py"
-        rules.write_text(rules.read_text() + "\n\ndef check(command, line):\n    raise RuntimeError('rules broke')\n")
+        rules.write_text(rules.read_text() + "\n\ndef check(command):\n    raise RuntimeError('rules broke')\n")
         result = codex("git status", broken)
         self.assertEqual(result.returncode, 2)
         self.assertIn("the guard failed and fails closed (RuntimeError: rules broke)", result.stderr)
@@ -472,6 +463,11 @@ class FailureTest(unittest.TestCase):
         result = codex("git status", broken)
         self.assertEqual(result.returncode, 2)
         self.assertIn("the guard failed and fails closed (ImportError: lib broke)", result.stderr)
+
+    def test_the_guard_blocks_a_cwd_where_git_cannot_tell_the_checkout(self):
+        result = cwd_form(SESSION / GUARD, "git status", self.dir / "missing")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("git cannot find the checkout holding", result.stderr)
 
     def test_the_guard_blocks_when_the_guard_it_hands_a_payload_to_exits_with_anything_but_0(self):
         target = self.dir / "target"
@@ -491,7 +487,9 @@ class FailureTest(unittest.TestCase):
 
 class HandOffTest(unittest.TestCase):
     """One repository at two kit commits: the primary checkout at kit A, the worktree other/ at kit
-    B, whose guard also refuses `echo kit-b-only`."""
+    B, whose guard also refuses `echo kit-b-only`. Beside it: outside/, a directory; prekit/, a
+    checkout without .agent-kit/; noguard/, a checkout whose .agent-kit/ holds no guard; bare.git,
+    a bare repository."""
 
     @classmethod
     def setUpClass(cls):
@@ -503,8 +501,8 @@ class HandOffTest(unittest.TestCase):
         git("commit", "-q", "-m", "chore: take kit A", cwd=cls.a)
         git("worktree", "add", "-q", "-b", "kit-b", "../other", cwd=cls.a)
         rules = cls.b / ".agent-kit" / "lib" / "agent_kit" / "guard.py"
-        rules.write_text(rules.read_text() + "\n\n_check = check\n\n\ndef check(command, line):\n"
-                         "    return 'kit B refuses it' if 'kit-b-only' in command else _check(command, line)\n")
+        rules.write_text(rules.read_text() + "\n\n_check = check\n\n\ndef check(command):\n"
+                         "    return 'kit B refuses it' if 'kit-b-only' in command else _check(command)\n")
         (cls.b / "sub").mkdir()
         git("add", "-A", cwd=cls.b)
         git("commit", "-q", "-m", "chore: take kit B", cwd=cls.b)
@@ -512,6 +510,11 @@ class HandOffTest(unittest.TestCase):
         cls.outside.mkdir()
         cls.prekit = cls.dir / "prekit"
         git("init", "-q", "-b", "park", cls.prekit, cwd=cls.dir)
+        cls.noguard = cls.dir / "noguard"
+        git("init", "-q", "-b", "park", cls.noguard, cwd=cls.dir)
+        (cls.noguard / ".agent-kit" / "skills").mkdir(parents=True)
+        cls.bare = cls.dir / "bare.git"
+        git("init", "-q", "--bare", cls.bare, cwd=cls.dir)
 
     def assert_decided_by(self, result, checkout, blocked=True):
         self.assertEqual(result.returncode, 2 if blocked else 0, result.stderr)
@@ -525,12 +528,24 @@ class HandOffTest(unittest.TestCase):
         self.assert_decided_by(cwd_form(self.b / GUARD, "echo kit-b-only", self.a), self.a, blocked=False)
         self.assert_decided_by(codex("echo kit-b-only", self.b / "sub"), self.b)
 
-    def test_the_called_guard_decides_for_a_cwd_outside_a_repository_or_in_a_checkout_without_the_guard(self):
-        for cwd in (self.outside, self.prekit):
-            with self.subTest(cwd=cwd.name):
-                self.assert_decided_by(claude(self.b, "echo kit-b-only", cwd), self.b)
-                self.assert_decided_by(cwd_form(self.b / GUARD, "echo kit-b-only", cwd), self.b)
-                self.assert_decided_by(claude(self.a, "echo kit-b-only", cwd), self.a, blocked=False)
+    def test_a_cwd_outside_a_work_tree_or_in_a_checkout_without_the_kit_runs_unguarded(self):
+        git_dir = Path(git("rev-parse", "--absolute-git-dir", cwd=self.a))
+        for cwd in (self.outside, self.prekit, git_dir, git_dir / "objects", self.bare, self.bare / "objects"):
+            with self.subTest(cwd=str(cwd.relative_to(self.dir))):
+                for command in ("echo kit-b-only", "git push --force"):
+                    self.assert_decided_by(claude(self.b, command, cwd), self.b, blocked=False)
+                    self.assert_decided_by(cwd_form(self.b / GUARD, command, cwd), self.b, blocked=False)
+
+    def test_the_called_guard_decides_for_a_cwd_in_a_checkout_whose_kit_holds_no_guard(self):
+        self.assert_decided_by(claude(self.b, "echo kit-b-only", self.noguard), self.b)
+        self.assert_decided_by(cwd_form(self.b / GUARD, "echo kit-b-only", self.noguard), self.b)
+        self.assert_decided_by(claude(self.a, "echo kit-b-only", self.noguard), self.a, blocked=False)
+
+    def test_a_cd_or_git_c_in_the_command_leaves_the_hand_off_to_the_cwds_guard(self):
+        command = f"cd {self.b} && echo kit-b-only; git -C {self.b} status"
+        self.assert_decided_by(claude(self.b, command, self.a), self.a, blocked=False)
+        self.assert_decided_by(claude(self.a, f"cd {self.outside} && echo kit-b-only", self.b / "sub"), self.b)
+        self.assertEqual(claude(self.a, f"cd {self.a} && git push --force", self.prekit).returncode, 0)
 
     def test_the_codex_hook_command_finds_no_guard_in_a_checkout_without_one(self):
         self.assertEqual(codex("git push -f", self.prekit).returncode, 127)
