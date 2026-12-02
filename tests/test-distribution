@@ -19,7 +19,7 @@ agent_kit=$here/../bin/agent-kit
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
-unset CLAUDE_PROJECT_DIR KIT_FIXTURE_HOOK_DELAY GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE PYTHONDONTWRITEBYTECODE
+unset CLAUDE_PROJECT_DIR KIT_FIXTURE_HOOK_DELAY KIT_FIXTURE_HOOK_BUSY GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE PYTHONDONTWRITEBYTECODE
 export LC_ALL=C # sort as git ls-tree does
 
 T=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/agent-kit-dist.XXXXXX")" && pwd -P)
@@ -46,7 +46,6 @@ pretool_command() { # <settings or hooks json>: the first PreToolUse command
   python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["hooks"]["PreToolUse"][0]["hooks"][0]["command"])' "$1"
 }
 hook_log() { echo "$(git -C "$1" rev-parse --absolute-git-dir)/agent-kit-hooks.log"; }
-now() { python3 -c 'import time; print(time.time())'; }
 payload() { # <command> <cwd>
   python3 -c 'import json, sys; print(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": sys.argv[1]}, "cwd": sys.argv[2]}))' "$1" "$2"
 }
@@ -168,23 +167,23 @@ git -C "$clone" worktree add -q -b wt-a "$T/wt-a" || die "worktree add wt-a"
 git -C "$clone" worktree add -q -b wt-b "$T/wt-b" || die "worktree add wt-b"
 : >"$(hook_log "$T/wt-a")"
 : >"$(hook_log "$T/wt-b")"
-# busy <worktree>: three commits, each held open 1 s by pre-commit.
+# busy <worktree>: three commits, each held open 1 s by pre-commit, marking $T/busy meanwhile.
+mkdir "$T/busy"
 busy() {
   local dir=$1 i
   for i in 1 2 3; do
     echo "$i" >>"$dir/commits.txt"
-    git -C "$dir" add commits.txt && KIT_FIXTURE_HOOK_DELAY=1 git -C "$dir" commit -qm "test: concurrent $i" || return 1
+    git -C "$dir" add commits.txt &&
+      KIT_FIXTURE_HOOK_DELAY=1 KIT_FIXTURE_HOOK_BUSY="$T/busy" git -C "$dir" commit -qm "test: concurrent $i" ||
+      return 1
   done
 }
-start=$(now)
 busy "$T/wt-a" & pa=$!
 busy "$T/wt-b" & pb=$!
 wait $pa; ca=$?
 wait $pb; cb=$?
-elapsed=$(python3 -c "print(round($(now) - $start, 1))")
 t "1 concurrent: both worktrees' commits succeeded" '[ $ca = 0 ] && [ $cb = 0 ]'
-t "1 concurrent: the worktrees ran at the same time (${elapsed}s for 6 commits held 1 s each)" \
-  'python3 -c "import sys; sys.exit(0 if $elapsed < 5 else 1)"'
+t "1 concurrent: a commit's pre-commit ran while the other worktree's was open" '[ -e "$T/busy/overlap" ]'
 for w in wt-a wt-b; do
   t "1 concurrent: $w has 3 new commits, each firing $w's own pre-commit and commit-msg" \
     '[ "$(git -C "$clone" rev-list --count main..$w)" = 3 ] &&

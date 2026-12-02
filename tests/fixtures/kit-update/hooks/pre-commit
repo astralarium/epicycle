@@ -3,5 +3,12 @@
 rev=2
 path=$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")
 echo "pre-commit rev=$rev path=$path" >>"$(git rev-parse --git-dir)/agent-kit-hooks.log"
-# Lets the spike hold commits open to make two worktrees' commits overlap.
+# KIT_FIXTURE_HOOK_DELAY holds the commit open; KIT_FIXTURE_HOOK_BUSY, a folder the commits
+# share, marks this hook open there and records `overlap` when another hook is open at the same time.
+busy=${KIT_FIXTURE_HOOK_BUSY:-}
+[ -z "$busy" ] || : >"$busy/$$"
 sleep "${KIT_FIXTURE_HOOK_DELAY:-0}"
+if [ -n "$busy" ]; then
+  ls "$busy" | grep -qvx -e "$$" -e overlap && : >"$busy/overlap"
+  rm -f "$busy/$$"
+fi
