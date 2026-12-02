@@ -136,12 +136,15 @@ yourself, go to the plan's Open items, or the PR of a change.
 
 | Trigger | Route |
 |---|---|
-| Round 3 ends with blocking findings; a finding reopened after it closed; a fix undoing an earlier fix; blocking count not falling between rounds | **Dispute**: a fresh senior-model `reviewer` gets the goal, spec text if any, the open findings and both positions with evidence, and rules. Binding; recorded with the rulings. |
+| Round 3 ends with blocking findings, or the blocking count stops falling between rounds, and the implementer accepts each open finding | **Late fix**: the implementer fixes the accepted findings. |
+| Round 3 ends with, or the count stops falling on, a blocking finding the implementer disputes; a finding reopened after it closed; a fix undoing an earlier fix | **Dispute**: a fresh senior-model `reviewer` gets the goal, spec text if any, the open findings and both positions with evidence, and rules. Binding; recorded with the rulings. |
 | The same gate failure twice in a row, or a third red gate on one task | **Stuck gate**: one senior-model `implementer` pass with the failure, the task and the attempts so far. |
 | The implementer needs modules outside the task | **Re-plan**: split or re-scope the task in the plan doc (a change: into stacked changes), then restart it. |
 
 Each route runs once per task:
 
+- **Late fix**: the same implementer makes one pass on the accepted findings, gate, commit;
+  the same reviewer confirms once (`SendMessage`).
 - **Dispute**: the same implementer makes one pass on the upheld findings, gate, commit;
   the ruling reviewer confirms once (`SendMessage`).
 - **Stuck gate**: the senior-model pass, then the gate.

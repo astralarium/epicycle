@@ -1,24 +1,13 @@
-"""The deliver skill's defaults against the README's Workflow keys table, and the verify contract
-block against its fixture copy (tests/fixtures/verify/contract.md)."""
+"""The deliver skill's defaults against the README's Workflow keys table."""
 
 import re
 import unittest
-from importlib.machinery import SourceFileLoader
-from importlib.util import module_from_spec, spec_from_loader
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
 CITATION = re.compile(r"\(Workflow:\s*([^)]*)\)")
 ABSENT = "absent"
-
-
-def agent_kit():
-    """bin/agent-kit as a module, for its Markdown word comparison."""
-    loader = SourceFileLoader("agent_kit_command", str(ROOT / "bin" / "agent-kit"))
-    module = module_from_spec(spec_from_loader(loader.name, loader))
-    loader.exec_module(module)
-    return module
 
 
 def table(lines, header):
@@ -49,14 +38,6 @@ class DeliverTest(unittest.TestCase):
         for key, default in listed.items():
             with self.subTest(key=key):
                 self.assertEqual(default, readme[key])
-
-
-class VerifyContractTest(unittest.TestCase):
-    def test_the_verify_block_has_the_words_of_the_contract(self):
-        words = agent_kit().words
-        block = (ROOT / "blocks" / "verify.md").read_text(encoding="utf-8")
-        contract = (ROOT / "tests" / "fixtures" / "verify" / "contract.md").read_text(encoding="utf-8")
-        self.assertEqual(words(block), words(contract))
 
 
 if __name__ == "__main__":

@@ -24,7 +24,9 @@ After editing a block in `blocks/`, copy its text between its markers in `AGENTS
 | `reference-transaction` | any move of `main` other than to `origin/main` |
 | `pre-push` | a push to `main`, a remote ref deletion, a non-fast-forward update |
 
-`KIT_ALLOW_MAIN=1` lifts the `main` refusals for the user's own work on `main`.
+`KIT_ALLOW_MAIN=1` is for the user's own work on `main`. It lifts the `reference-transaction`
+refusal and every `pre-push` refusal: pushes to `main`, and deletions and non-fast-forward
+updates of any remote ref.
 
 The agent guard runs from `.claude/settings.json` (Claude Code) and `.codex/hooks.json`
 (Codex: approve the hook with `/hooks`, again after a change to `.codex/hooks.json`). After a

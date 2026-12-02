@@ -100,32 +100,139 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertIn("link .claude/skills/deliver is broken", result.stderr)
         self.assertIn("link .agents/skills/deliver is broken", result.stderr)
 
-    def test_a_consumer_installs_from_the_kit_checkout_and_passes_check(self):
+    def consumer(self, skills=(), agents=(), verify=False):
+        """A committed fixture consumer with an unpinned config taking skills and agents; verify adds a
+        project verify skill with an empty verify block, linked from .claude/skills."""
         consumer = self.kit.parent / "consumer"
         run("git", "init", "-q", "-b", "main", consumer, cwd=TMP)
         shutil.copytree(FIXTURES / "conventions" / "titled", consumer, dirs_exist_ok=True)
         for settings in (".claude", ".codex"):
             shutil.copytree(FIXTURES / "consumers" / "consumer-subset" / settings, consumer / settings)
-        config = {"version": "", "commit": "", "skills": ["deliver"], "agents": ["implementer", "reviewer"],
+        if verify:
+            skill = consumer / "docs" / "skills" / "verify" / "SKILL.md"
+            skill.parent.mkdir(parents=True)
+            skill.write_text("# Verify\n\n<!-- agent-kit:verify -->\n<!-- agent-kit:verify -->\n\n## Ladder\n")
+            (consumer / ".claude" / "skills").mkdir(parents=True)
+            os.symlink("../../docs/skills/verify", consumer / ".claude" / "skills" / "verify")
+        config = {"version": "", "commit": "", "skills": list(skills), "agents": list(agents),
                   "gate": {"command": "true"}, "scopes": {"list": ["docs"]}, "lfs": False}
         (consumer / "agent-kit.json").write_text(json.dumps(config, indent=2) + "\n")
         git("add", "-A", cwd=consumer)
         git("commit", "-qm", "chore: start", cwd=consumer)
+        return consumer
 
-        kit_agent_kit = self.kit / "bin" / "agent-kit"
-        installed = run(kit_agent_kit, "install", "--from", self.kit, "HEAD", cwd=consumer, check=False)
-        self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
+    def consumer_agent_kit(self, consumer, *args, agent_kit=None):
+        """agent-kit in the consumer: its own copy, or agent_kit."""
+        return run(agent_kit or consumer / ".agent-kit" / "bin" / "agent-kit", *args, cwd=consumer, check=False)
+
+    def assert_ok(self, result):
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_consumer_installs_from_the_kit_checkout_and_passes_check(self):
+        consumer = self.consumer(["deliver"], ["implementer", "reviewer"], verify=True)
+        self.assert_ok(self.consumer_agent_kit(consumer, "install", "--from", self.kit, "HEAD",
+                                               agent_kit=self.kit / "bin" / "agent-kit"))
         git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
-        checked = run(consumer / ".agent-kit" / "bin" / "agent-kit", "check", "--from", self.kit, cwd=consumer,
-                      check=False)
-        self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        self.assert_ok(self.consumer_agent_kit(consumer, "check", "--from", self.kit))
 
         copy = consumer / ".agent-kit"
         self.assertFalse(copy.is_symlink())
         self.assertEqual(sorted(p.name for p in copy.iterdir()), ["agents", "bin", "hooks", "lib", "skills"])
         self.assertTrue((consumer / ".claude" / "skills" / "deliver" / "SKILL.md").is_file())
         self.assertTrue((consumer / ".claude" / "agents" / "reviewer.md").is_file())
-        self.assertEqual(sorted(p.name for p in (consumer / ".claude" / "skills").iterdir()), ["deliver"])
+        self.assertEqual(sorted(p.name for p in (consumer / ".claude" / "skills").iterdir()), ["deliver", "verify"])
+        self.assertIn("## Contract", (consumer / "docs" / "skills" / "verify" / "SKILL.md").read_text())
+
+    def test_check_requires_a_verify_skill_holding_the_verify_block_when_its_users_are_taken(self):
+        consumer = self.consumer(["deliver"], ["reviewer"])
+        self.assert_ok(self.consumer_agent_kit(consumer, "install", "--from", self.kit, "HEAD",
+                                               agent_kit=self.kit / "bin" / "agent-kit"))
+        git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
+        missing = self.consumer_agent_kit(consumer, "check", "--from", self.kit)
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn(".claude/skills/verify/SKILL.md is missing; the taken deliver, reviewer load the verify skill",
+                      missing.stderr)
+
+        skill = consumer / ".claude" / "skills" / "verify" / "SKILL.md"
+        skill.parent.mkdir()
+        skill.write_text("# Verify\n\n## Ladder\n")
+        unmarked = self.consumer_agent_kit(consumer, "check", "--from", self.kit)
+        self.assertEqual(unmarked.returncode, 1)
+        self.assertIn(".claude/skills/verify/SKILL.md holds no verify block", unmarked.stderr)
+
+    def test_check_asks_for_no_verify_skill_when_none_of_its_users_is_taken(self):
+        consumer = self.consumer()
+        self.assert_ok(self.consumer_agent_kit(consumer, "install", "--from", self.kit, "HEAD",
+                                               agent_kit=self.kit / "bin" / "agent-kit"))
+        git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
+        self.assert_ok(self.consumer_agent_kit(consumer, "check", "--from", self.kit))
+
+    def test_update_lays_out_the_copy_with_the_new_versions_installer(self):
+        consumer = self.consumer()
+        v1 = git("rev-parse", "HEAD", cwd=self.kit)
+        self.assert_ok(self.consumer_agent_kit(consumer, "install", "--from", self.kit, v1,
+                                               agent_kit=self.kit / "bin" / "agent-kit"))
+        git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
+
+        git("switch", "-q", "-c", "feat/extra", cwd=self.kit)
+        installer = self.kit / "bin" / "agent-kit"
+        text = installer.read_text()
+        self.assertIn('ALWAYS_TAKEN = ("hooks", "bin", "lib")', text)
+        installer.write_text(text.replace('ALWAYS_TAKEN = ("hooks", "bin", "lib")',
+                                          'ALWAYS_TAKEN = ("hooks", "bin", "lib", "extra")'))
+        (self.kit / "extra").mkdir()
+        (self.kit / "extra" / "note.md").write_text("A path the new version takes.\n")
+        git("add", "-A", cwd=self.kit)
+        git("commit", "-qm", "feat(agent-kit): take an extra path", cwd=self.kit)
+
+        self.assert_ok(self.consumer_agent_kit(consumer, "update", "--from", self.kit, "feat/extra"))
+        self.assertEqual((consumer / ".agent-kit" / "extra" / "note.md").read_text(), "A path the new version takes.\n")
+        self.assert_ok(self.consumer_agent_kit(consumer, "check", "--from", self.kit))
+
+    def test_update_to_a_version_adding_a_required_field_succeeds_once_the_consumer_adds_it(self):
+        consumer = self.consumer()
+        self.assert_ok(self.consumer_agent_kit(consumer, "install", "--from", self.kit, "HEAD",
+                                               agent_kit=self.kit / "bin" / "agent-kit"))
+        git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
+
+        git("switch", "-q", "-c", "feat/extra-field", cwd=self.kit)
+        installer = self.kit / "bin" / "agent-kit"
+        text = installer.read_text()
+        for old, new in (('known = {"version", "commit", "skills", "agents",', 'known = {"extra", "version", "commit", "skills", "agents",'),
+                         ("    return problems + kit_config.problems(config)\n",
+                          '    problems += [] if "extra" in config else ["extra is required"]\n'
+                          "    return problems + kit_config.problems(config)\n")):
+            self.assertEqual(text.count(old), 1, old)
+            text = text.replace(old, new)
+        installer.write_text(text)
+        git("add", "-A", cwd=self.kit)
+        git("commit", "-qm", "feat(agent-kit)!: require an extra field\n\nBREAKING CHANGE: add \"extra\": true",
+            cwd=self.kit)
+
+        refused = self.consumer_agent_kit(consumer, "update", "--from", self.kit, "feat/extra-field")
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("agent-kit.json: extra is required", refused.stderr)
+        config = json.loads((consumer / "agent-kit.json").read_text())
+        (consumer / "agent-kit.json").write_text(json.dumps(dict(config, extra=True), indent=2) + "\n")
+        self.assert_ok(self.consumer_agent_kit(consumer, "update", "--from", self.kit, "feat/extra-field"))
+        self.assert_ok(self.consumer_agent_kit(consumer, "check", "--from", self.kit))
+
+    def test_check_compares_a_git_ignored_verify_skill_with_the_kits_verify_block(self):
+        consumer = self.consumer(["deliver"])
+        self.assert_ok(self.consumer_agent_kit(consumer, "install", "--from", self.kit, "HEAD",
+                                               agent_kit=self.kit / "bin" / "agent-kit"))
+        git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
+        (consumer / ".gitignore").write_text(".claude/skills/verify/\n")
+        skill = consumer / ".claude" / "skills" / "verify" / "SKILL.md"
+        skill.parent.mkdir()
+        verify = (self.kit / "blocks" / "verify.md").read_text()
+        skill.write_text(f"# Verify\n\n<!-- agent-kit:verify -->\n{verify}<!-- agent-kit:verify -->\n")
+        self.assert_ok(self.consumer_agent_kit(consumer, "check", "--from", self.kit))
+
+        skill.write_text(f"# Verify\n\n<!-- agent-kit:verify -->\n{verify}A stale line.\n<!-- agent-kit:verify -->\n")
+        stale = self.consumer_agent_kit(consumer, "check", "--from", self.kit)
+        self.assertEqual(stale.returncode, 1)
+        self.assertIn(".claude/skills/verify/SKILL.md:3: block verify differs from kit commit", stale.stderr)
 
     def test_a_commit_on_main_in_the_kit_is_refused(self):
         head = git("rev-parse", "HEAD", cwd=self.kit)

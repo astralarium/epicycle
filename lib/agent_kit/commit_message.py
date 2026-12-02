@@ -7,6 +7,10 @@ text. Headers git writes itself (merges, reverts, fixup!, squash!, amend!) pass 
 A `BREAKING CHANGE:` (or `BREAKING-CHANGE:`) footer opens at the start of a line after the
 header and runs to the next blank line or the next such footer; its text is its lines joined. A
 line shaped like a trailer within it is refused: other trailers go in a paragraph of their own.
+
+The commit-msg hook reads the message before git's cleanup, so it drops `#` lines and what follows
+the scissors line, as an editor session's cleanup does; a `#` line given with `-m`, which git
+keeps, goes unread. A committed message is read whole.
 """
 
 import re
@@ -19,7 +23,8 @@ from . import config
 TYPES = ("feat", "fix", "perf", "refactor", "test", "docs", "build", "ci", "chore", "style", "revert")
 MAX_HEADER = 72
 SCISSORS = "# ------------------------ >8 ------------------------"
-HEADER = re.compile(r"(?P<type>[a-z]+)(?:\((?P<scopes>[a-z0-9-]+(?:,[a-z0-9-]+)*)\))?(?P<breaking>!)?: (?P<summary>\S.*)")
+HEADER = re.compile(rf"(?P<type>[a-z]+)(?:\((?P<scopes>{config.SCOPE}(?:,{config.SCOPE})*)\))?(?P<breaking>!)?: "
+                    r"(?P<summary>\S.*)")
 GIT_GENERATED = re.compile(r"Merge |Revert \"|fixup! |squash! |amend! ")
 FOOTER = re.compile(r"BREAKING[ -]CHANGE:(.*)")
 TRAILER = re.compile(r"[A-Za-z][A-Za-z0-9-]*: ")
@@ -40,7 +45,11 @@ def scopes(root, cfg):
         if run.returncode != 0:
             raise config.ConfigError(f"scopes.command `{cfg.scope_command}` exited {run.returncode}: "
                                      f"{run.stderr.strip()}")
-        found.update(line.strip() for line in run.stdout.splitlines() if line.strip())
+        printed = [line.strip() for line in run.stdout.splitlines() if line.strip()]
+        bad = [config.scope_problem(name) for name in printed if not config.is_scope(name)]
+        if bad:
+            raise config.ConfigError(f"scopes.command `{cfg.scope_command}` printed " + "; ".join(bad))
+        found.update(printed)
     return sorted(found)
 
 
@@ -72,10 +81,12 @@ def marks_breaking(header):
     return bool(match and match["breaking"])
 
 
-def message_lines(message):
-    """A message's lines as git commits them: scissors and comment lines out, trailing blanks dropped."""
-    message = message.split(SCISSORS, 1)[0]
-    lines = [line for line in message.splitlines() if not line.startswith("#")]
+def message_lines(message, committed=False):
+    """A message's lines, trailing blanks dropped; one the hook reads loses its scissors part and
+    comment lines, a committed one stays whole."""
+    if not committed:
+        message = message.split(SCISSORS, 1)[0]
+    lines = [line for line in message.splitlines() if committed or not line.startswith("#")]
     while lines and not lines[-1].strip():
         lines.pop()
     return lines

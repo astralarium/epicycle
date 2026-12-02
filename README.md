@@ -39,8 +39,10 @@ through the project's review. `bin/agent-kit` says what each command does and ch
 
 The hooks run the project's gate before each commit, hold commit messages to the conventional
 format with the project's scopes, keep `main` to moves onto `origin/main`, and refuse pushes to
-`main`, remote ref deletions and non-fast-forward pushes. `KIT_ALLOW_MAIN=1` lifts the `main`
-refusals for the user's own work on `main`, the one override.
+`main`, remote ref deletions and non-fast-forward pushes. `KIT_ALLOW_MAIN=1`, the one override,
+is for the user's own work on `main`. It lifts the refusal to move `main` and every push refusal:
+pushes to `main`, and deletions and non-fast-forward updates of any remote ref. The gate and the
+message rules still apply.
 
 ## What a project provides
 
@@ -49,15 +51,15 @@ refusals for the user's own work on `main`, the one override.
 | Workflow keys | `AGENTS.md`, `## Workflow` | the project's values (Workflow keys below) |
 | Models | `CLAUDE.md` | worker and senior model per role |
 | Git section | `AGENTS.md`, `## Git` | commit types, where scopes come from, what `!` marks, pre-authorized actions |
-| Kit config | `agent-kit.json` | the pinned version and commit; the skills and agents taken; the pre-commit gate: command, directory and the paths that skip it; scopes: a list and a command printing more; Git LFS on or off |
-| Verify ladder | a `verify` skill | the `verify` block, then the project's levels, gates per change kind, milestone and close, and how to read failures |
+| Kit config | `agent-kit.json` | the pinned version and commit; the skills and agents taken; the pre-commit gate: command, directory and the paths that skip it; scopes (letters, digits, `.`, `_` and `-`): a list and a command printing more; Git LFS on or off |
+| Verify ladder | the `verify` skill at `.claude/skills/verify/SKILL.md` (a link is fine), required when `deliver`, `implementer` or `reviewer` is taken | the `verify` block, then the project's levels, gates per change kind, milestone and close, and how to read failures |
 | UI driver | a workflow skill and a driver agent | the `ui-workflow` and `ui-driver` blocks, then the project's sections (UI driver below) |
 | Agent settings | `.claude/settings.json`, `.codex/hooks.json` | the guard hooks and permission entries (Agent settings below), beside the project's own |
 | Setup | the project's setup command, named in its setup guide | `git config core.hooksPath .agent-kit/hooks` |
 | Formatters | each formatter's ignore file | skip `.agent-kit/` |
 
 `agent-kit check` checks the copy, the links, the blocks, the config, `core.hooksPath`, the agent
-settings and the Workflow keys; the project runs it in level 0 of its ladder.
+settings, the Workflow keys and the verify skill; the project runs it in level 0 of its ladder.
 
 ## Versions and updating
 

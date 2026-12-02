@@ -58,7 +58,7 @@ def notes(root, revisions):
     seen = []
     log = git("log", "--no-merges", "--reverse", "--format=%H%x00%B%x00", revisions, cwd=root).split("\0")
     for commit, message in zip(log[0::2], log[1::2]):
-        lines = commit_message.message_lines(message)
+        lines = commit_message.message_lines(message, committed=True)
         footers, problems = commit_message.breaking_change(lines)
         if problems:
             raise Refusal(f"{commit.strip()[:12]} `{lines[0]}`: " + "; ".join(problems))

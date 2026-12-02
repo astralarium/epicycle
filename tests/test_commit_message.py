@@ -77,6 +77,19 @@ class CommitMessageTest(unittest.TestCase):
         self.assert_accepts("feat(app): add a thing\n", "fix(tools): mend a tool\n",
                             "docs(app,tools): describe both\n", "chore: tidy up\n")
 
+    def test_accepts_a_scope_with_the_characters_package_names_use(self):
+        self.configure(dict(CONFIG, scopes={"list": ["My_pkg.v2-x"], "command": "printf 'other_pkg.js\\n'"}))
+        self.assert_accepts("chore(My_pkg.v2-x): tidy up\n", "fix(other_pkg.js,My_pkg.v2-x): mend both\n")
+
+    def test_refuses_a_listed_scope_outside_the_scope_characters_naming_it(self):
+        self.configure(dict(CONFIG, scopes={"list": ["app", "my pkg"]}))
+        self.assert_refuses("feat(app): add a thing\n", "agent-kit.json: scopes.list: `my pkg` is not a scope")
+
+    def test_refuses_a_scope_the_scope_command_prints_outside_the_scope_characters_naming_it(self):
+        self.configure(dict(CONFIG, scopes={"list": ["app"], "command": "printf '@org/pkg\\n'"}))
+        self.assert_refuses("feat(app): add a thing\n", "scopes.command `printf '@org/pkg\\n'` printed `@org/pkg` "
+                                                         "is not a scope")
+
     def test_refuses_an_unknown_type(self):
         self.assert_refuses("feature(app): add a thing\n", "type `feature` is not one of")
 

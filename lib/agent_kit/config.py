@@ -8,6 +8,7 @@ breaks it.
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -16,6 +17,9 @@ CONFIG = "agent-kit.json"
 PROTECTED_BRANCH = "main"
 # The user's own work on the protected branch: KIT_ALLOW_MAIN=1.
 OVERRIDE = "KIT_ALLOW_MAIN"
+# A commit scope: the characters package and directory names use.
+SCOPE = r"[A-Za-z0-9._-]+"
+SCOPE_WORDS = "letters, digits, `.`, `_` and `-`"
 
 # The repository a hook runs for, as git exports it to hooks; a project command run from a
 # hook finds its repository from its working directory instead.
@@ -85,7 +89,19 @@ def problems(data):
                 out += field_problems(f"{key}.{name}", section.get(name), kind, required)
     for key, (kind, required) in FIELDS.items():
         out += field_problems(key, data.get(key), kind, required)
+    scopes = data.get("scopes")
+    listed = scopes.get("list") if isinstance(scopes, dict) else None
+    if non_empty_list(listed):
+        out += [f"scopes.list: {scope_problem(scope)}" for scope in listed if not is_scope(scope)]
     return out
+
+
+def is_scope(name):
+    return re.fullmatch(SCOPE, name) is not None
+
+
+def scope_problem(name):
+    return f"`{name}` is not a scope: a scope holds {SCOPE_WORDS}"
 
 
 class Config:

@@ -139,6 +139,12 @@ class ReleaseTest(unittest.TestCase):
                 self.push(bang_message(paragraph))
                 self.assert_refused(self.release(), refusal, ["v1"])
 
+    def test_release_notes_keep_a_footer_line_opening_with_a_hash(self):
+        self.released()
+        head = self.push("feat!: drop a key\n\nBREAKING CHANGE: remove the Spec key from\n## Workflow in AGENTS.md\n")
+        self.released()
+        self.assert_released("v2", head, "- remove the Spec key from ## Workflow in AGENTS.md")
+
     def test_release_notes_leave_out_merge_commits(self):
         self.released()
         git("switch", "-q", "-c", "feat/change", cwd=self.other)

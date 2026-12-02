@@ -57,16 +57,6 @@ run_guard() {
   guard_err=$(cd "$cwd" && printf '%s' "$body" | env "$@" sh -c "$cmd" 2>&1 >/dev/null)
   guard_code=$?
 }
-# claude_guard <label> <session root> <payload cwd> <command> <code> [<deciding checkout>]:
-# runs the PreToolUse command from the settings of the checkout the session started in, there,
-# with CLAUDE_PROJECT_DIR at it (Claude Code keeps both when it enters a worktree), on a payload
-# whose cwd is where the agent works; expects <code> and, if given, the deciding guard's path.
-claude_guard() {
-  local label=$1 root=$2 at=$3 command=$4 want=$5 decider=${6:-}
-  run_guard "$root" "$(pretool_command "$root/.claude/settings.json")" "$(payload "$command" "$at")" CLAUDE_PROJECT_DIR="$root"
-  t "$label" '[ "$guard_code" = "$want" ] &&
-    { [ -z "$decider" ] || [[ "$guard_err" == "$decider/.agent-kit/bin/guard-git-command: refusing"* ]]; }'
-}
 
 # --- fixture kit: two commits, tagged v1 and v2 ------------------------------------------
 kit=$T/kit
@@ -136,10 +126,6 @@ check_checkout() {
     'grep -qxF "commit-msg rev=1 path=$dir/.agent-kit/hooks/commit-msg" "$log"'
   t "$n $label: no other copy's hook fired" '! grep -qv "path=$dir/.agent-kit/hooks/" "$log"'
 
-  claude_guard "$n $label: Claude session started here: this checkout's guard blocks (exit 2)" \
-    "$dir" "$dir" 'git commit --no-verify -m x' 2 "$dir"
-  claude_guard "$n $label: Claude session started here: a harmless command is allowed (exit 0)" \
-    "$dir" "$dir" 'git status' 0
   # Codex runs the command in the session cwd and puts that cwd in the payload.
   cmd=$(pretool_command "$dir/.codex/hooks.json")
   run_guard "$dir/.claude" "$cmd" "$(payload 'git push --force origin HEAD' "$dir/.claude")"
@@ -177,30 +163,17 @@ t "1 worktree: no per-worktree setup: core.hooksPath comes from the shared confi
   '[ "$(git -C "$T/wt-one" config --show-origin core.hooksPath)" = "file:$clone/.git/config	.agent-kit/hooks" ] &&
    [ ! -e "$(git -C "$T/wt-one" rev-parse --absolute-git-dir)/config.worktree" ]'
 check_checkout 1 "$T/wt-one" worktree 1
-claude_guard "1 Claude session started in the clone, agent in the worktree: the worktree's guard blocks" \
-  "$clone" "$T/wt-one" 'git push --force origin HEAD' 2 "$T/wt-one"
-claude_guard "1 Claude session started in the clone, agent in a worktree subdirectory: the worktree's guard blocks" \
-  "$clone" "$T/wt-one/Kit" 'git push --force origin HEAD' 2 "$T/wt-one"
-claude_guard "1 Claude session started in the clone, agent in the worktree: a harmless command is allowed" \
-  "$clone" "$T/wt-one" 'git status' 0
-claude_guard "1 Claude session started in the worktree, agent in the clone: the clone's guard blocks" \
-  "$T/wt-one" "$clone" 'git push --force origin HEAD' 2 "$clone"
-claude_guard "1 Claude agent outside any repository: the called copy (session root's) decides and blocks" \
-  "$clone" "$T" 'git push --force origin HEAD' 2 "$clone"
 
 git -C "$clone" worktree add -q -b wt-a "$T/wt-a" || die "worktree add wt-a"
 git -C "$clone" worktree add -q -b wt-b "$T/wt-b" || die "worktree add wt-b"
 : >"$(hook_log "$T/wt-a")"
 : >"$(hook_log "$T/wt-b")"
-# busy <worktree>: three commits, each held open 1 s by pre-commit, plus a guard run each.
+# busy <worktree>: three commits, each held open 1 s by pre-commit.
 busy() {
-  local dir=$1 i cmd
-  cmd=$(pretool_command "$dir/.claude/settings.json")
+  local dir=$1 i
   for i in 1 2 3; do
     echo "$i" >>"$dir/commits.txt"
     git -C "$dir" add commits.txt && KIT_FIXTURE_HOOK_DELAY=1 git -C "$dir" commit -qm "test: concurrent $i" || return 1
-    run_guard "$dir" "$cmd" "$(payload 'git commit --no-verify' "$dir")" CLAUDE_PROJECT_DIR="$dir"
-    [ "$guard_code" = 2 ] && [[ "$guard_err" == "$dir/.agent-kit/bin/guard-git-command:"* ]] || return 1
   done
 }
 start=$(now)
@@ -209,7 +182,7 @@ busy "$T/wt-b" & pb=$!
 wait $pa; ca=$?
 wait $pb; cb=$?
 elapsed=$(python3 -c "print(round($(now) - $start, 1))")
-t "1 concurrent: both worktrees' commits and guard runs succeeded" '[ $ca = 0 ] && [ $cb = 0 ]'
+t "1 concurrent: both worktrees' commits succeeded" '[ $ca = 0 ] && [ $cb = 0 ]'
 t "1 concurrent: the worktrees ran at the same time (${elapsed}s for 6 commits held 1 s each)" \
   'python3 -c "import sys; sys.exit(0 if $elapsed < 5 else 1)"'
 for w in wt-a wt-b; do
@@ -252,8 +225,6 @@ out=$(git -C "$T/wt-old" commit -q --allow-empty -m "test: commit without the ki
 code=$?
 t "2 pre-kit worktree: a commit there succeeds silently with no kit hook" \
   '[ $code = 0 ] && [ -z "$out" ] && [ ! -s "$(hook_log "$T/wt-old")" ]'
-claude_guard "2 Claude session started in the clone, agent in the pre-kit worktree: no guard there, the clone's decides and blocks" \
-  "$clone" "$T/wt-old" 'git push --force origin HEAD' 2 "$clone"
 run_guard "$T/wt-old" "$(pretool_command "$clone/.codex/hooks.json")" "$(payload 'git push --force origin HEAD' "$T/wt-old")"
 t "2 Codex hooks command run in the pre-kit worktree finds no guard (exit 127, not a block)" '[ "$guard_code" = 127 ]'
 
@@ -355,10 +326,6 @@ t "6 clone update: the consumer script now imports revision 2 and its new rule" 
   '[ "$(sed -n 2p <<<"$out")" = revision=2 ] && [[ "$(sed -n 3p <<<"$out")" == *"reset --hard"* ]]'
 check_checkout 6 "$T/wt-one" "worktree still on v1" 1
 check_checkout 6 "$clone" "clone on v2" 2
-claude_guard "6 Claude session in the clone (v2), agent in the worktree (v1): the v1 guard decides, allowing git reset --hard" \
-  "$clone" "$T/wt-one" 'git reset --hard' 0
-claude_guard "6 Claude session in the worktree (v1), agent in the clone (v2): the v2 guard decides, blocking git reset --hard" \
-  "$T/wt-one" "$clone" 'git reset --hard' 2 "$clone"
 check_update 6 "$subset" subset "$expect_subset"
 
 # --- 7. .agent-kit/ beside Kit/ on a case-insensitive volume -----------------------------

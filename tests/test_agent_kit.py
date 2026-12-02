@@ -204,15 +204,62 @@ class AgentKitTest(KitTest):
         self.assertEqual((config["version"], config["commit"]), ("v1", KIT_V1))
         self.assertTrue((self.dir / "cache" / f"{KIT_V1}.tar.gz").is_file())
 
-    def test_check_runs_from_the_cached_release_archive_without_a_download(self):
+    def test_check_runs_from_the_cached_release_archive_and_tag_without_a_download(self):
         path = self.consumer(install=False)
+        remote = self.dir / "remote.git"
+        shutil.copytree(REMOTE, remote)
+        self.env["AGENT_KIT_REMOTE"] = str(remote)
         self.agent_kit(path, "install", "v1")
         git("config", "core.hooksPath", ".agent-kit/hooks", cwd=path)
         self.env["AGENT_KIT_ARCHIVE"] = f"file://{self.dir}/absent/{{commit}}.tar.gz"
+        shutil.rmtree(remote)
         self.agent_kit(path, "check")
         shutil.rmtree(self.dir / "cache")
         result = self.agent_kit(path, "check", ok=False)
         self.assertIn(f"cannot download file://{self.dir}/absent/{KIT_V1}.tar.gz", result.stderr)
+
+    def test_install_and_check_pass_with_a_cache_that_cannot_be_written(self):
+        path = self.consumer(install=False)
+        blocked = self.dir / "cache-file"
+        blocked.write_text("a file where the cache directory would go\n")
+        self.env["AGENT_KIT_CACHE"] = str(blocked)
+        self.agent_kit(path, "install", "v1")
+        git("config", "core.hooksPath", ".agent-kit/hooks", cwd=path)
+        self.agent_kit(path, "check")
+
+    def test_check_names_a_missing_or_non_string_version_without_failing_itself(self):
+        path = self.consumer()
+        for fields, named in ((None, "agent-kit.json: version is required"), (1, "agent-kit.json: version must be a string")):
+            for args in (("--from", KIT), ()):
+                with self.subTest(version=fields, source=args or "release"):
+                    config = json.loads((path / "agent-kit.json").read_text())
+                    config.pop("version", None)
+                    if fields is not None:
+                        config["version"] = fields
+                    (path / "agent-kit.json").write_text(json.dumps(config))
+                    result = self.agent_kit(path, "check", *args, ok=False)
+                    self.assertIn(named, result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+
+    def test_check_falls_back_to_the_remote_for_an_unreadable_tag_cache_entry(self):
+        path = self.consumer(install=False)
+        self.agent_kit(path, "install", "v1")
+        git("config", "core.hooksPath", ".agent-kit/hooks", cwd=path)
+        [entry] = (self.dir / "cache").glob("*-v1.commit")
+        for corrupt in (lambda: entry.write_bytes(b"\xff\xfe"), lambda: (entry.unlink(), entry.mkdir())):
+            with self.subTest():
+                corrupt()
+                result = self.agent_kit(path, "check")
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_check_names_a_version_whose_tag_points_at_another_commit(self):
+        path = self.consumer()
+        self.edit_config(path, version="v2")
+        for args in (("--from", KIT), ()):
+            with self.subTest(source=args or "release"):
+                result = self.agent_kit(path, "check", *args, ok=False)
+                self.assertIn(f"agent-kit.json: v2 points at {KIT_V2[:12]}, but agent-kit.json pins {KIT_V1[:12]}",
+                              result.stderr)
 
     def test_install_refuses_a_pin_whose_tag_points_at_another_commit(self):
         path = self.consumer(pin=("v1", KIT_V2), install=False)
@@ -336,6 +383,7 @@ class AgentKitTest(KitTest):
                               ({"gate": {"command": "true", "skip": "*.md"}}, "gate.skip must be a list of non-empty strings"),
                               ({"scopes": {"list": "app"}}, "scopes.list must be a list of non-empty strings"),
                               ({"scopes": {}}, "scopes.list is required"),
+                              ({"scopes": {"list": ["app", "my pkg"]}}, "scopes.list: `my pkg` is not a scope"),
                               ({"lfs": None}, "lfs is required"),
                               ({"skills": ["skill-one", "skill-nine"]}, f"kit commit {KIT_V1[:12]} has no skill skill-nine")):
             with self.subTest(fields=fields):
