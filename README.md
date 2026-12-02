@@ -7,7 +7,7 @@ Shared agent workflow: skills, subagents, git hooks and guard
 | Path | Holds |
 |---|---|
 | `skills/`, `agents/` | skills and subagent definitions a project takes by name |
-| `blocks/` | shared text a project keeps between `<!-- agent-kit:<name> -->` markers: `subagents`, `prose`, `comments`, `reviews` |
+| `blocks/` | shared text a project keeps between `<!-- agent-kit:<name> -->` markers: `subagents`, `prose`, `comments`, `reviews`, `verify` |
 | `hooks/` | git hooks |
 | `bin/` | `agent-kit`, the agent guard and the commit checker |
 | `lib/` | modules behind `bin/`, importable by project scripts |
@@ -84,7 +84,7 @@ key; skills and agents cite them as (Workflow: *Key*). A key left out takes the 
 | Plan | where plan docs live and how they are committed | `plan/<nn>-<slug>.md` |
 | Commit format | the commit message rules | the Git section of `AGENTS.md` |
 | Branches | branch names per kind of work | `<type>/<slug>` for a change, `epic/<nn>-<slug>` for an epic |
-| Worktree | the commands creating and removing a task's worktree | `git worktree add`, `git worktree remove` |
+| Worktree | the commands creating and removing a change's or epic's worktree | `git worktree add` in `../<repo>.worktrees/`, one folder per branch; `git worktree remove` |
 | Base check | what passes on a base before work starts on it | level 0 of the `verify` ladder |
 | Gates | the gates per change, milestone and close | the `verify` skill: Gate per change kind, Milestone, Close |
 | Always reviewed | paths whose changes are always reviewed | `.agent-kit/`, `agent-kit.json`, `.claude/`, `.codex/` |
