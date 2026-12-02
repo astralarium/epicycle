@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Distribution test. Proves that the plain copy agent-kit install writes into a consumer's
-# .agent-kit/, linked from .claude/ and .agents/, with core.hooksPath as the one setup step,
-# gives every clone and worktree its own hooks, guard, skills and agents, and that
-# agent-kit update is an ordinary diff. Builds throwaway repos from tests/fixtures in a temp
-# dir, prints one pass/FAIL line per assertion (note lines record observed git behaviour),
-# exits 1 on any failure.
+# Distribution test: the copy agent-kit install writes into a consumer, with core.hooksPath as
+# the one setup step, gives every clone and worktree its own hooks, guard, skills and agents,
+# and agent-kit update is an ordinary diff. Prints one pass/FAIL line per assertion (note lines
+# record observed git behaviour); exits 1 on any failure.
 #
-# DIST_CI_IMAGE=1 runs check 7 on a fresh case-insensitive APFS image even when the temp
-# volume is already case-insensitive. When check 7 finds no case-insensitive volume it fails,
-# unless DIST_ALLOW_SKIP_CI=1 turns that into a skip. DIST_KEEP=1 keeps the temp dir.
+# Usage: tests/test-distribution   (a ./check step)
+#
+# Environment: DIST_CI_IMAGE=1 runs check 7 on a fresh case-insensitive APFS image;
+# DIST_ALLOW_SKIP_CI=1 skips check 7 where no case-insensitive volume exists (else it fails);
+# DIST_KEEP=1 keeps the temp dir.
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd -P)

@@ -24,7 +24,7 @@ git config core.hooksPath .agent-kit/hooks  # once per clone
 ```
 
 `agent-kit install` reinstalls the pinned release; `install <version>` pins another. `agent-kit
-check` names anything missing or out of date.
+check` names anything missing or out of date. Commands and options: the `bin/agent-kit` header.
 
 ## What a project provides
 
@@ -59,12 +59,12 @@ touching the guard, the hooks or the agent settings, run `agent-kit check --live
 ## Hooks and guard
 
 The hooks run the project's gate before each commit, hold messages to conventional commits and
-keep `main` to the user: they refuse moving `main`, pushes to it, remote deletions and
-non-fast-forward pushes. `KIT_ALLOW_MAIN=1` is the user's override for work on `main`.
+keep `main` to the user. They also refuse remote ref deletions and non-fast-forward pushes.
+`KIT_ALLOW_MAIN=1`, the user's override, lifts the refusals for `main`, deletions and
+non-fast-forward pushes.
 
-The guard reads an agent's command text and stops what the hooks cannot see: skipping the
-hooks, discarding uncommitted work and rewriting history. Codex runs it once you approve its
-hook with `/hooks`.
+The guard stops agent commands the hooks cannot see: skipping the hooks, discarding uncommitted
+work and rewriting history. Codex runs it once you approve its hook with `/hooks`.
 `agent-kit check --live` confirms each installed agent CLI is guarded.
 
 Another agent's pre-command hook calls the guard; exit 0 allows, exit 2 blocks:

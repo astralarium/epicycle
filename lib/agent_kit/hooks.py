@@ -1,10 +1,4 @@
-"""The rules of the push and Git LFS hooks.
-
-pre-push refuses updates of the protected branch on the remote, remote ref deletions and
-non-fast-forward updates (KIT_ALLOW_MAIN=1 lifts them), then hands the pushed refs to
-`git lfs pre-push` when `agent-kit.json` turns Git LFS on. The post-* hooks pass through to
-git-lfs when it is on and installed.
-"""
+"""The rules of the push and Git LFS hooks: pre-push's refusals and the git-lfs pass-through."""
 
 import os
 import re

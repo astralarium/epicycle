@@ -6,6 +6,17 @@ Usage:
   agent-kit update [<version>] [--from <kit checkout>]
   agent-kit check [--live] [--from <kit checkout>]
 
+  install   copies the kit at <version> into `.agent-kit/`, links its skills and agents from
+            `.claude/` and `.agents/`, fills the marked blocks, pins the version and stages it all;
+            <version> defaults to the pinned one, else the newest release
+  update    without <version>, moves to the newest release and prints the release notes since
+            the pin, or says it is already there; with one, installs it
+  check     names each missing or stale piece: copy, links, blocks, config, `core.hooksPath`,
+            agent settings, Workflow keys, and the verify skill when deliver, implementer or
+            reviewer is taken
+  --live    has each installed agent CLI try a command the guard blocks; passes when each is blocked
+  --from    a local kit checkout in place of the GitHub releases; <version> is any revision there
+
 Runs in the git checkout holding the current directory, configured by `agent-kit.json` at
 its root (fields in brackets are optional):
 
@@ -16,38 +27,8 @@ its root (fields in brackets are optional):
   scopes            commit scopes: list, and [command] printing more
   lfs               true or false: Git LFS on or off
 
-install and update replace `.agent-kit/` with the kit's `hooks/`, `bin/`, `lib/` and the taken
-skills and agents at the version's commit, link them from `.claude/` and `.agents/`, fill each
-marked block, pin the version and commit, and stage `.agent-kit/` and the links. install without
-<version> installs the pinned one, or the newest release when nothing is pinned. update without
-<version> takes the newest release and then prints the release notes of each release after the
-pinned one: the messages of their annotated tags. For a pinned commit, those are the releases
-the commit lacks with `--from`; from a GitHub release, the releases after the one tagging the
-commit, or every release when none tags it. On the newest release already, it says so and leaves
-the copy as it is. When the version's own `bin/agent-kit` or `lib/` differ from the running ones,
-the version's installer, run from a temporary copy, does the install with the version named, so
-each version lays out its own copy.
-
-check verifies the copy, links, blocks, config (its version against its commit), `core.hooksPath`,
-the agent settings, the Workflow keys and, when deliver, implementer or reviewer is taken, the
-verify skill at .claude/skills/verify/SKILL.md holding the verify block, naming each failure.
-check --live then has each installed agent CLI (`claude -p`, `codex exec`) try, in the checkout,
-one command the guard blocks and that does nothing unguarded, and reports per agent: blocked
-(pass), ran (hook not wired), skipped (Codex hook not approved), not attempted (model refused) or
-CLI not installed. It passes when every installed CLI was blocked.
-
-The kit comes from a GitHub release: the tag resolved with `git ls-remote` and the commit's
-archive, each fetched once into the cache. The newest release is the highest vN tag the remote
-lists, so a default version needs the network; release notes come from those tags, fetched
-shallow into a temporary repository. `--from` reads a local kit checkout instead, where <version>
-is any revision, pinned as its tag name when it is a tag and as its commit otherwise, and the
-newest release is its highest vN tag. A source without a vN tag has no newest release, so a
-default version there is refused.
-
-The kit's own checkout consumes its working tree: its `.agent-kit` is a committed link to `.`, so
-every kit commit runs the hooks and guard it changes. There check compares the blocks with the
-working tree's `blocks/`, its config pins no version or commit, and install, update and
-check --from refuse.
+The kit's own checkout consumes its working tree (`.agent-kit` links to `.`): check reads its
+`blocks/`, and install, update and check --from refuse.
 
 Environment: AGENT_KIT_REMOTE (git URL of the kit), AGENT_KIT_ARCHIVE (archive URL with
 {commit}), AGENT_KIT_CACHE (archive cache directory).
@@ -184,6 +165,7 @@ class LocalKit:
         return run.stdout.decode().strip()
 
     def pin(self, version, commit):
+        """The tag name for a tag, else the commit."""
         tag = git("-C", str(self.path), "show-ref", "--verify", "--quiet", f"refs/tags/{version}",
                   check=False, env=KIT_ENV)
         return version if tag.returncode == 0 else commit
@@ -646,6 +628,7 @@ def install(args, update):
     version = source.pin(version, commit)
 
     files = source.files(commit)
+    # A version with another installer installs itself, so each version lays out its own copy.
     if "bin/agent-kit" in files and os.environ.get(HANDED_OFF) != "1" and not runs_installer(files):
         code = hand_off(files, [args.command, version, *(["--from", args.source] if args.source else [])])
         if code == 0 and notes:

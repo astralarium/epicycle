@@ -1,9 +1,5 @@
 """The pre-commit gate: `agent-kit.json` gate.command, run in gate.directory, unless every
-staged path matches a gate.skip entry.
-
-Skip entries are git pathspecs from the root: `*.md` matches Markdown in any directory,
-`research/` everything under it. A rename counts both of its paths.
-"""
+staged path matches a gate.skip entry, a git pathspec from the root (`*.md`, `research/`)."""
 
 import subprocess
 import sys

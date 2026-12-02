@@ -6,9 +6,8 @@ Usage: guard-git-command < <payload>                (Claude Code or Codex PreToo
        guard-git-command --cwd <dir> -- <command>   (any agent's pre-command hook)
 
 The payload is the hook's JSON: tool_input.command, run in cwd. Exits 0 to allow, 2 with the
-reason on stderr to block; a failure of the guard itself blocks. Hands the payload to the guard
-of the checkout holding cwd, which decides; a cwd outside a checkout with .agent-kit/ runs
-unguarded.
+reason on stderr to block; any failure blocks. The guard of the checkout holding cwd decides; a
+cwd outside a checkout with .agent-kit/ runs unguarded.
 """
 import sys
 from pathlib import Path

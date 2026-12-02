@@ -1,9 +1,7 @@
 """The checkout and its `agent-kit.json`, as the hooks and the commit checker read them.
 
-Fields (the `bin/agent-kit` header documents them): gate {command, directory, skip},
-scopes {list, command}, lfs. This module holds their schema, which `agent-kit check` applies
-with the fields of its own (version, commit, skills, agents); the hooks refuse a config that
-breaks it.
+Holds the schema of gate, scopes and lfs (fields: the `bin/agent-kit` header); the hooks refuse
+a config that breaks it.
 """
 
 import json

@@ -2,22 +2,9 @@
 skipping the hooks, discarding uncommitted work, rewriting history, and the changes of main a
 command names (bin/guard-git-command). The hooks guard branch state with the real repository.
 
-The rules read the command text alone: they run no git and track no directory, so a `cd` or
-`git -C` changes no verdict. Reads ordinary shell: operators, quotes, comments, redirections and
-heredocs. Heredoc bodies are data. A command substitution that is a whole word or the value of
-an assignment reads as commands; one inside other text is data. A whole command
-`bash -lc '<script>'`, the shape Codex sends, reads as its script.
-
-`git checkout <name>` reads as a switch to a branch; the names after `--` and a second name
-are paths.
-
+The rules read the command text alone, as ordinary shell; a `cd` or `git -C` changes no verdict.
 Scope: an agent's mistakes. A command written to get around the guard is out of scope; branch
-protection on the remote and PR review are the backstop. Edits to the guard, the hooks and the
-agent settings ask the user (the ask entries of .claude/settings.json).
-
-The payload's cwd alone picks the guard: a cwd outside a checkout holding .agent-kit/ runs
-unguarded, and inside one that checkout's guard decides, so an agent can work in another checkout
-or worktree than the one whose copy its hook calls. Any failure blocks.
+protection on the remote and PR review are the backstop.
 """
 
 import fnmatch
@@ -697,6 +684,8 @@ def main(here, args, stdin):
     here = Path(here).resolve()
     try:
         raw, cwd, command = read_payload(args, stdin)
+        # The checkout holding cwd decides with its own guard, so an agent can work in a checkout
+        # other than the one whose copy its hook calls.
         top = kit_checkout(cwd)
         if top is None:
             return 0

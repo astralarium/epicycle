@@ -1,18 +1,13 @@
 #!/usr/bin/env python3
 """Cuts the kit's next release: tags origin/main as the next vN, pushes the tag and creates its
-GitHub release.
+GitHub release. The tag message and release notes are the `BREAKING CHANGE:` footers since the
+previous vN.
 
 Usage: scripts/release   (in the kit's checkout; the user's command)
 
-Refuses a working tree with changes and a gh that is missing or signed out, then fetches origin
-and refuses an origin/main the previous vN already tags, a commit since the previous vN whose
-`BREAKING CHANGE:` footers commit-msg refuses, a local tag already named the next vN, and a red
-./check, which runs on origin/main in a temporary worktree. The previous vN is the highest on
-origin. A tag push that fails deletes the local tag, so a rerun starts over.
-
-The annotated tag's message and the release notes are the `BREAKING CHANGE:` footers of the
-non-merge commits since the previous vN, oldest first, one bullet each, as
-lib/agent_kit/commit_message.py reads them; `First release` for v1.
+Refuses a working tree with changes, a missing or signed-out gh, an origin/main already
+released, a footer commit-msg refuses, a local tag of the next vN and a red ./check on
+origin/main.
 
 Environment: git, python3, and gh signed in to GitHub (`gh auth login`).
 """

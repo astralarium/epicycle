@@ -1,14 +1,8 @@
 #!/usr/bin/env bash
 # Refuses, before git writes it, any change of refs/heads/main other than a move to
-# refs/remotes/origin/main or a deletion of a main that origin/main contains: commits, amends,
-# reverts, cherry-picks, am, resets and fetches into main stop here, as do deletions and renames
-# of a main holding commits outside origin/main; a fast-forward pull and `git merge --ff-only
-# origin/main` pass. `git pack-refs` and `git gc` prune a loose main by deleting it: they pass
-# while origin/main contains main, and the prune is refused while main holds commits outside it
-# or origin/main is missing. KIT_ALLOW_MAIN=1 lifts the refusal. A copy onto main (`branch -C x
-# main`) writes outside the transaction and moves main; a forced rename (`branch -M x main`)
-# deletes its source before this hook refuses; so the agent guard refuses both from the command
-# text.
+# refs/remotes/origin/main or a deletion of a main that origin/main contains.
+# KIT_ALLOW_MAIN=1 lifts the refusal. `branch -C x main` writes outside the transaction and
+# `branch -M x main` deletes its source first; the agent guard refuses both.
 set -euo pipefail
 updates=$(cat)
 if [[ "$1" != prepared || "${KIT_ALLOW_MAIN:-}" == 1 ]]; then
@@ -37,7 +31,8 @@ while read -r old new ref; do
     continue
   fi
   if [[ "$new" =~ $zero ]]; then
-    # An unchecked deletion carries an all-zero old value.
+    # A deletion, including `git pack-refs` and `git gc` pruning a loose main. An unchecked
+    # deletion carries an all-zero old value.
     deleted=$old
     if [[ "$deleted" =~ $zero ]]; then
       deleted=$current

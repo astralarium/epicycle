@@ -1,16 +1,8 @@
 """Conventional-commit rules: `type(scope): summary`, scopes from `agent-kit.json`.
 
-Header: a known type, known scopes, at most 72 characters, a summary opening lowercase and
-ending without a period. The second line is blank. `!` needs a `BREAKING CHANGE:` footer with
-text. Headers git writes itself (merges, reverts, fixup!, squash!, amend!) pass as they are.
-
-A `BREAKING CHANGE:` (or `BREAKING-CHANGE:`) footer opens at the start of a line after the
-header and runs to the next blank line or the next such footer; its text is its lines joined. A
-line shaped like a trailer within it is refused: other trailers go in a paragraph of their own.
-
-The commit-msg hook reads the message before git's cleanup, so it drops `#` lines and what follows
-the scissors line, as an editor session's cleanup does; a `#` line given with `-m`, which git
-keeps, goes unread. A committed message is read whole.
+Header: a known type and scopes, at most 72 characters, a summary opening lowercase and ending
+without a period; a blank second line. `!` needs a `BREAKING CHANGE:` footer. Headers git writes
+itself (merges, reverts, fixup!, squash!, amend!) pass.
 """
 
 import re
@@ -54,8 +46,9 @@ def scopes(root, cfg):
 
 
 def breaking_change(lines):
-    """(texts, problems) of a message's `BREAKING CHANGE:` footers: the text of each footer with
-    text, in order, and each way the footers break the rules above."""
+    """(texts, problems) of a message's `BREAKING CHANGE:` footers. A footer opens a line after the
+    header and runs to the next blank line or footer; its text is its lines joined. Problems: `!`
+    without footer text, a trailer-shaped line inside a footer."""
     footers, trailers, current = [], [], None
     for line in lines[1:]:
         opened = FOOTER.match(line)
@@ -82,8 +75,9 @@ def marks_breaking(header):
 
 
 def message_lines(message, committed=False):
-    """A message's lines, trailing blanks dropped; one the hook reads loses its scissors part and
-    comment lines, a committed one stays whole."""
+    """A message's lines, trailing blanks dropped; one the hook reads, before git's cleanup, loses
+    its scissors part and comment lines, as an editor session's cleanup does; a committed one stays
+    whole."""
     if not committed:
         message = message.split(SCISSORS, 1)[0]
     lines = [line for line in message.splitlines() if committed or not line.startswith("#")]
