@@ -21,7 +21,9 @@ agents at the skills and agents; the project's agent settings call the guard. Sh
 sits between a pair of block markers in the project's own files. A block carries its `##`
 heading and takes the place of the project's section.
 
-From the project root, with `agent-kit.json` written (its fields: the `bin/agent-kit` header):
+From the project root, with `agent-kit.json` written (its fields: the `bin/agent-kit` header;
+include `"version": "", "commit": ""`, which the first install fills in place rather than
+re-laying out the file):
 
 ```sh
 <kit checkout>/bin/agent-kit install v1      # first install: copy, link, fill the blocks, pin
@@ -32,6 +34,41 @@ git config core.hooksPath .agent-kit/hooks   # once per clone
 Every checkout and worktree runs its own copy. `agent-kit update <version>` replaces
 `.agent-kit/`, refills the blocks and moves the pin; the update lands as an ordinary diff
 through the project's review. `bin/agent-kit` says what each command does and checks.
+
+## Agent settings
+
+The agent guard, `.agent-kit/bin/guard-git-command`, blocks an agent's git mistakes: rewriting
+history, discarding work, changing `main`, skipping the hooks and setting `KIT_ALLOW_MAIN`. It
+hands each command to the guard of the checkout the agent works in, so every worktree runs its
+own copy. `agent-kit check` requires these entries beside the project's own:
+
+| File | Entries |
+|---|---|
+| `.claude/settings.json` | a `PreToolUse` hook with the matcher `Bash` alone running `"$CLAUDE_PROJECT_DIR"/.agent-kit/bin/guard-git-command`; deny entries for force pushes, hard resets and commits that skip the hooks; ask entries for edits to `.agent-kit/`, `agent-kit.json`, `.claude/settings*.json` and `.codex/hooks.json` |
+| `.codex/hooks.json` | a `PreToolUse` hook with the matcher `Bash` alone running `"$(git rev-parse --show-toplevel)/.agent-kit/bin/guard-git-command"` |
+
+The exact entries are the constants in `bin/agent-kit`. Codex has no ask entries, so its edits to
+the guard, hooks and settings go unasked. Codex runs a project hook once you approve it with
+`/hooks`, again after an update changes `.codex/hooks.json`.
+
+After an install, an update or approving the Codex hook, run `agent-kit check --live`: each
+installed agent CLI tries a command the guard blocks, and the check reports whether the guard
+stopped it.
+
+## Other agents
+
+An agent with a pre-command hook calls the guard with the command and the directory it runs in.
+Exit 0 allows the command; exit 2 blocks it, with the reason on stderr:
+
+```sh
+#!/bin/sh
+# Pre-command hook: $1 is the shell command the agent is about to run in $PWD.
+guard="$(git rev-parse --show-toplevel 2>/dev/null)/.agent-kit/bin/guard-git-command"
+[ -x "$guard" ] || exit 0 # a checkout from before the kit runs unguarded
+exec "$guard" --cwd "$PWD" -- "$1"
+```
+
+An agent without a pre-command hook has the git hooks alone.
 
 ## Workflow keys
 

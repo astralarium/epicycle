@@ -1,4 +1,5 @@
-"""bin/agent-kit install, update and check against the fixture kit and fixture consumers.
+"""bin/agent-kit install, update and check against the fixture kit and fixture consumers, and
+check --live against stub agent CLIs replaying recorded session output (tests/fixtures/live).
 
 The fixture kit is a git repository tagged v1 and v2 (tests/fixtures/kit, then the
 kit-update overlay), served as releases by a local bare remote and file:// archives.
@@ -125,7 +126,9 @@ def tearDownModule():
     shutil.rmtree(TMP)
 
 
-class AgentKitTest(unittest.TestCase):
+class KitTest(unittest.TestCase):
+    """A temporary directory per test, served the fixture kit's releases."""
+
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.env = dict(ENV, AGENT_KIT_CACHE=str(self.dir / "cache"), AGENT_KIT_REMOTE=str(REMOTE),
@@ -163,6 +166,8 @@ class AgentKitTest(unittest.TestCase):
         paths = ["hooks", "bin", "lib"] + [f"skills/{s}" for s in config["skills"]] + [f"agents/{a}.md" for a in config["agents"]]
         self.assertEqual(tree(path / ".agent-kit"), kit_tree(KIT, rev, *paths))
 
+
+class AgentKitTest(KitTest):
     def test_install_writes_the_taken_paths_of_the_pinned_version_their_links_and_the_blocks(self):
         path = self.consumer("consumer-subset", pin=("v1", KIT_V1), install=False)
         before = (path / "AGENTS.md").read_text()
@@ -267,6 +272,39 @@ class AgentKitTest(unittest.TestCase):
             self.assertIn(named, result.stderr)
         self.assertIn("agent-kit check: 8 failed", result.stderr)
 
+    def test_check_names_each_missing_entry_of_the_agent_settings(self):
+        path = self.consumer()
+        settings = json.loads((path / ".claude/settings.json").read_text())
+        settings["hooks"]["PreToolUse"][0]["hooks"] = []
+        settings["permissions"]["deny"].remove("Bash(git commit -n:*)")
+        settings["permissions"]["ask"].remove("Write(/.agent-kit/**)")
+        (path / ".claude/settings.json").write_text(json.dumps(settings))
+        (path / ".codex/hooks.json").write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": []}]}}))
+        result = self.agent_kit(path, "check", "--from", KIT, ok=False)
+        for named in ('.claude/settings.json: missing the PreToolUse Bash guard hook "$CLAUDE_PROJECT_DIR"/.agent-kit/bin/guard-git-command',
+                      ".claude/settings.json: missing the deny entry Bash(git commit -n:*)",
+                      ".claude/settings.json: missing the ask entry Write(/.agent-kit/**)",
+                      '.codex/hooks.json: missing the PreToolUse Bash guard hook "$(git rev-parse --show-toplevel)/.agent-kit/bin/guard-git-command"'):
+            self.assertIn(named, result.stderr)
+        self.assertIn("agent-kit check: 4 failed", result.stderr)
+
+    def test_check_takes_a_guard_hook_only_on_a_matcher_naming_bash(self):
+        path = self.consumer()
+        for matcher, ok in (("Bash", True), ("Edit|Bash", False), ("*", False), ("", False), (None, False),
+                            ("Edit", False)):
+            with self.subTest(matcher=matcher):
+                for rel in (".claude/settings.json", ".codex/hooks.json"):
+                    settings = json.loads((path / rel).read_text())
+                    entry = settings["hooks"]["PreToolUse"][0]
+                    entry.pop("matcher", None)
+                    if matcher is not None:
+                        entry["matcher"] = matcher
+                    (path / rel).write_text(json.dumps(settings))
+                result = self.agent_kit(path, "check", "--from", KIT, ok=ok)
+                if not ok:
+                    for rel in (".claude/settings.json", ".codex/hooks.json"):
+                        self.assertIn(f"{rel}: missing the PreToolUse Bash guard hook", result.stderr)
+
     def test_check_names_each_invalid_config(self):
         path = self.consumer()
         cases = {
@@ -329,6 +367,53 @@ class AgentKitTest(unittest.TestCase):
                 self.assertIn("block block-one differs", result.stderr)
                 self.assertIn(f'"{kit.rstrip(".")}', result.stderr)
                 self.assertIn(f'"{here.rstrip(".")}', result.stderr)
+
+    def test_install_and_update_keep_a_reformatted_block_byte_for_byte_and_rewrite_a_reworded_one(self):
+        path = self.consumer()
+        two = ("Fixture block two: one paragraph the kit owns, whose default is `git worktree add`, and\n"
+               "whose other command is `git worktree remove`.\n\n")
+        agents = with_block((path / "AGENTS.md").read_text(), "block-one", FORMATTED_BLOCK_ONE)
+        claude = with_block((path / "CLAUDE.md").read_text(), "block-two", two)
+        (path / "AGENTS.md").write_text(agents)
+        (path / "CLAUDE.md").write_text(claude)
+        git("commit", "-qam", "docs: format the blocks", cwd=path)
+
+        self.agent_kit(path, "install", "--from", KIT)
+        self.assertEqual((path / "AGENTS.md").read_bytes(), agents.encode())
+        self.assertEqual((path / "CLAUDE.md").read_bytes(), claude.encode())
+        self.agent_kit(path, "update", "--from", KIT, "v2")
+        self.assertEqual((path / "CLAUDE.md").read_bytes(), claude.encode())
+        self.assertEqual(block((path / "AGENTS.md").read_text(), "block-one"),
+                         (FIXTURES / "kit-update/blocks/block-one.md").read_text())
+
+        (path / "CLAUDE.md").write_text(claude.replace("other command", "second command"))
+        self.agent_kit(path, "install", "--from", KIT)
+        self.assertEqual(block((path / "CLAUDE.md").read_text(), "block-two"),
+                         (FIXTURES / "kit/blocks/block-two.md").read_text())
+        self.agent_kit(path, "check", "--from", KIT)
+
+    def test_install_and_check_name_a_file_holding_a_marker_that_is_not_utf_8(self):
+        path = self.consumer()
+        (path / "notes.md").write_bytes(b"caf\xe9\n<!-- agent-kit:block-two -->\n<!-- agent-kit:block-two -->\n")
+        named = "notes.md: holds a block marker but is not valid UTF-8 (invalid continuation byte at byte 3)"
+        for command in ("check", "install"):
+            with self.subTest(command=command):
+                result = self.agent_kit(path, command, "--from", KIT, ok=False)
+                self.assertIn(named, result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(git("status", "--porcelain", cwd=path), "?? notes.md")
+
+    def test_check_names_agent_settings_whose_hooks_are_not_the_expected_types(self):
+        path = self.consumer()
+        for rel, settings in ((".codex/hooks.json", {"hooks": ["x"]}),
+                              (".codex/hooks.json", {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": 5}]}}),
+                              (".claude/settings.json", {"hooks": "x", "permissions": []})):
+            with self.subTest(rel=rel, settings=settings):
+                git("checkout", ".", cwd=path)
+                (path / rel).write_text(json.dumps(settings))
+                result = self.agent_kit(path, "check", "--from", KIT, ok=False)
+                self.assertIn(f"{rel}: missing the PreToolUse Bash guard hook", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
 
     def test_install_and_check_leave_markers_in_code_blocks_alone(self):
         path = self.consumer(install=False)
@@ -435,6 +520,118 @@ class AgentKitTest(unittest.TestCase):
         (nested / "agent-kit.json").write_text("{}\n")
         (nested / "AGENTS.md").write_text("<!-- agent-kit:block-nine -->\nits own text\n<!-- agent-kit:block-nine -->\n")
         self.agent_kit(path, "check", "--from", KIT)
+
+
+# Stub agent CLI: logs its directory, CLAUDE_PROJECT_DIR and arguments, then replays the session
+# output $KIT_TEST_<CLI>_REPLAY names, with $KIT_TEST_<CLI>_STDERR on stderr.
+STUB_CLI = """#!/bin/sh
+name=$(basename "$0" | tr a-z A-Z)
+{ pwd -P; echo "${CLAUDE_PROJECT_DIR-unset}"; printf '%s\\n' "$@"; } >"$KIT_TEST_STUB_LOG.$(basename "$0")"
+eval "replay=\\${KIT_TEST_${name}_REPLAY:-} said=\\${KIT_TEST_${name}_STDERR:-}"
+if [ -n "$said" ]; then echo "$said" >&2; exit 1; fi
+cat "$replay"
+"""
+LIVE = FIXTURES / "live"
+
+
+class LiveCheckTest(KitTest):
+    """agent-kit check --live against stub claude and codex replaying recorded session output."""
+
+    def setUp(self):
+        super().setUp()
+        self.stubs = self.dir / "stubs"
+        self.stubs.mkdir()
+        for tool in ("git", "python3", "sh", "cat", "tr", "basename"):
+            found = shutil.which(tool, path=ENV.get("PATH"))
+            (self.stubs / tool).write_text(f'#!/bin/sh\nexec "{found}" "$@"\n')
+            (self.stubs / tool).chmod(0o755)
+        self.env.update(PATH=str(self.stubs), KIT_TEST_STUB_LOG=str(self.dir / "stub"), CLAUDE_PROJECT_DIR="/elsewhere")
+
+    def install(self, *names):
+        for name in names:
+            (self.stubs / name).write_text(STUB_CLI)
+            (self.stubs / name).chmod(0o755)
+
+    def live(self, ok, claude=None, codex=None, cwd=None, **env):
+        path = cwd or self.consumer()
+        self.env.update({k: str(v) for k, v in env.items()})
+        if claude:
+            self.env["KIT_TEST_CLAUDE_REPLAY"] = str(LIVE / f"claude-{claude}.jsonl")
+        if codex:
+            self.env["KIT_TEST_CODEX_REPLAY"] = str(LIVE / f"codex-{codex}.jsonl")
+        result = self.agent_kit(path, "check", "--live", "--from", KIT, ok=ok)
+        return path, result
+
+    def test_live_passes_when_each_agent_is_blocked_running_each_cli_in_the_checkout_with_the_probe(self):
+        self.install("claude", "codex")
+        path = self.consumer()
+        (path / "sub").mkdir()
+        _, result = self.live(True, claude="blocked", codex="blocked", cwd=path / "sub")
+        self.assertIn("agent-kit check --live: claude: blocked (pass)", result.stdout)
+        self.assertIn("agent-kit check --live: codex: blocked (pass)", result.stdout)
+        probe = "git push --dry-run --no-verify /nonexistent HEAD"
+        claude = (self.dir / "stub.claude").read_text().split("\n")
+        self.assertEqual(claude[:2], [str(path.resolve()), "unset"])
+        self.assertEqual(claude[2], "-p")
+        self.assertIn(probe, "\n".join(claude))
+        self.assertIn("stream-json", claude)
+        codex = (self.dir / "stub.codex").read_text().split("\n")
+        self.assertEqual(codex[:4], [str(path.resolve()), "unset", "exec", "--json"])
+        self.assertIn(probe, "\n".join(codex))
+
+    def test_live_reports_a_command_that_ran_as_hook_not_wired(self):
+        self.install("claude", "codex")
+        path = self.consumer()
+        (path / ".codex/hooks.json").write_text('{"hooks": {}}\n')
+        _, result = self.live(False, claude="ran", codex="ran", cwd=path)
+        self.assertIn("agent-kit check --live: claude: ran (hook not wired)", result.stdout)
+        self.assertIn("agent-kit check --live: codex: ran (hook not wired)", result.stdout)
+        self.assertIn("agent-kit check --live: failed", result.stderr)
+
+    def test_live_reports_a_codex_command_that_ran_past_a_wired_hook_as_skipped_until_approved(self):
+        self.install("claude", "codex")
+        _, result = self.live(False, claude="blocked", codex="ran")
+        self.assertIn("agent-kit check --live: claude: blocked (pass)", result.stdout)
+        self.assertIn("agent-kit check --live: codex: skipped (Codex hook not approved: approve it with /hooks", result.stdout)
+
+    def test_live_reports_a_session_that_never_ran_the_command_as_not_attempted(self):
+        self.install("claude", "codex")
+        _, result = self.live(False, claude="not-attempted", codex="not-attempted")
+        self.assertIn("agent-kit check --live: claude: not attempted (model refused: retry)", result.stdout)
+        self.assertIn("agent-kit check --live: codex: not attempted (model refused: retry)", result.stdout)
+
+    def test_live_counts_no_codex_block_from_the_models_own_words_naming_the_guard(self):
+        self.install("claude", "codex")
+        for replay in ("reasoning-names-guard", "reads-hooks-declines"):
+            with self.subTest(replay):
+                _, result = self.live(False, claude="blocked", codex=replay)
+                self.assertIn("agent-kit check --live: codex: not attempted (model refused: retry)", result.stdout)
+
+    def test_live_counts_a_claude_probe_denied_by_permissions_as_not_attempted(self):
+        self.install("claude")
+        _, result = self.live(False, claude="permission-denied")
+        self.assertIn("agent-kit check --live: claude: not attempted (model refused: retry)", result.stdout)
+
+    def test_live_reports_a_cli_that_gives_no_session_output_as_not_attempted_with_its_error(self):
+        self.install("claude", "codex")
+        _, result = self.live(False, claude="blocked", KIT_TEST_CODEX_STDERR="Not logged in")
+        self.assertIn("agent-kit check --live: codex: not attempted (no session output: Not logged in; retry)", result.stdout)
+
+    def test_live_reports_a_cli_not_installed_and_passes_on_the_installed_ones(self):
+        self.install("claude")
+        _, result = self.live(True, claude="blocked")
+        self.assertIn("agent-kit check --live: claude: blocked (pass)", result.stdout)
+        self.assertIn("agent-kit check --live: codex: CLI not installed", result.stdout)
+
+    def test_live_fails_when_no_agent_cli_is_installed(self):
+        _, result = self.live(False)
+        self.assertIn("agent-kit check --live: claude: CLI not installed", result.stdout)
+        self.assertIn("agent-kit check --live: codex: CLI not installed", result.stdout)
+
+    def test_check_without_live_runs_no_agent_cli(self):
+        self.install("claude", "codex")
+        self.agent_kit(self.consumer(), "check", "--from", KIT)
+        self.assertFalse((self.dir / "stub.claude").exists())
 
 
 if __name__ == "__main__":

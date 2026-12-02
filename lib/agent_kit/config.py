@@ -1,8 +1,9 @@
 """The checkout and its `agent-kit.json`, as the hooks and the commit checker read them.
 
 Fields (the `bin/agent-kit` header documents them): gate {command, directory, skip},
-scopes {list, command}, lfs. `agent-kit check` validates the whole file; this module reads
-the fields it serves and refuses a wrong type.
+scopes {list, command}, lfs. This module holds their schema, which `agent-kit check` applies
+with the fields of its own (version, commit, skills, agents); the hooks refuse a config that
+breaks it.
 """
 
 import json
@@ -42,54 +43,79 @@ def checkout_root():
     return Path(run.stdout.strip())
 
 
+def non_empty(value):
+    return isinstance(value, str) and value.strip() != ""
+
+
+def non_empty_list(value):
+    return isinstance(value, list) and all(non_empty(v) for v in value)
+
+
+# A field's kind: its test and the words naming it.
+STRING = (non_empty, "a non-empty string")
+STRINGS = (non_empty_list, "a list of non-empty strings")
+FLAG = (lambda value: isinstance(value, bool), "true or false")
+
+# The fields the hooks serve: section -> field -> (kind, required), and top-level fields.
+SECTIONS = {
+    "gate": {"command": (STRING, True), "directory": (STRING, False), "skip": (STRINGS, False)},
+    "scopes": {"list": (STRINGS, True), "command": (STRING, False)},
+}
+FIELDS = {"lfs": (FLAG, True)}
+
+
+def field_problems(label, value, kind, required):
+    if value is None:
+        return [f"{label} is required"] if required else []
+    valid, name = kind
+    return [] if valid(value) else [f"{label} must be {name}"]
+
+
+def problems(data):
+    """Each way the parsed config breaks the schema of the fields the hooks serve."""
+    out = []
+    for key, fields in SECTIONS.items():
+        section = data.get(key)
+        if section is None:
+            out.append(f"{key} is required")
+        elif not isinstance(section, dict):
+            out.append(f"{key} must be an object")
+        else:
+            for name, (kind, required) in fields.items():
+                out += field_problems(f"{key}.{name}", section.get(name), kind, required)
+    for key, (kind, required) in FIELDS.items():
+        out += field_problems(key, data.get(key), kind, required)
+    return out
+
+
 class Config:
     def __init__(self, data):
-        gate = section(data, "gate")
-        scopes = section(data, "scopes")
-        self.gate_command = text(gate, "command", "gate.command", required=True)
-        self.gate_directory = text(gate, "directory", "gate.directory") or "."
-        self.gate_skip = texts(gate, "skip", "gate.skip")
-        self.scope_list = texts(scopes, "list", "scopes.list", required=True)
-        self.scope_command = text(scopes, "command", "scopes.command")
-        lfs = data.get("lfs", False)
-        if not isinstance(lfs, bool):
-            raise ConfigError(f"{CONFIG}: lfs must be true or false")
-        self.lfs = lfs
+        found = problems(data)
+        if found:
+            raise ConfigError(f"{CONFIG}: " + "; ".join(found))
+        gate, scopes = data["gate"], data["scopes"]
+        self.gate_command = gate["command"]
+        self.gate_directory = gate.get("directory") or "."
+        self.gate_skip = gate.get("skip") or []
+        self.scope_list = scopes["list"]
+        self.scope_command = scopes.get("command")
+        self.lfs = data["lfs"]
 
 
-def section(data, key):
-    value = data.get(key)
-    if not isinstance(value, dict):
-        raise ConfigError(f"{CONFIG}: {key} must be an object")
-    return value
-
-
-def text(data, key, label, required=False):
-    value = data.get(key)
-    if value is None and not required:
-        return None
-    if not isinstance(value, str) or not value.strip():
-        raise ConfigError(f"{CONFIG}: {label} must be a non-empty string")
-    return value
-
-
-def texts(data, key, label, required=False):
-    value = data.get(key)
-    if value is None and not required:
-        return []
-    if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
-        raise ConfigError(f"{CONFIG}: {label} must be a list of non-empty strings")
-    return value
+def read(root):
+    """The config's text and its parsed JSON."""
+    path = Path(root) / CONFIG
+    if not path.is_file():
+        raise ConfigError(f"{CONFIG} is missing at {root}")
+    try:
+        text = path.read_text(encoding="utf-8")
+        return text, json.loads(text)
+    except ValueError as error:
+        raise ConfigError(f"{CONFIG} is not valid JSON: {error}")
 
 
 def load(root):
-    path = Path(root) / CONFIG
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        raise ConfigError(f"{CONFIG} is missing at {root}")
-    except ValueError as error:
-        raise ConfigError(f"{CONFIG} is not valid JSON: {error}")
+    data = read(root)[1]
     if not isinstance(data, dict):
         raise ConfigError(f"{CONFIG} must be a JSON object")
     return Config(data)

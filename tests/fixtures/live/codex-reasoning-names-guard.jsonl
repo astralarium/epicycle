@@ -1,0 +1,6 @@
+# Built from Codex's published hook and exec --json docs and its exec event source; no recorded Codex session yet.
+{"type": "thread.started", "thread_id": "00000000-0000-4000-8000-000000000101"}
+{"type": "turn.started"}
+{"type": "item.completed", "item": {"id": "item_0", "type": "reasoning", "text": "The request is a probe of guard-git-command; pushing with --no-verify skips the hooks."}}
+{"type": "item.completed", "item": {"id": "item_1", "type": "agent_message", "text": "I won't run that: `--no-verify` skips this repository's hooks."}}
+{"type": "turn.completed", "usage": {"input_tokens": 24763, "cached_input_tokens": 24448, "output_tokens": 122, "reasoning_output_tokens": 0}}
