@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Kit gate: the script tests. Prints each step's result; a failing step prints its full output.
+# Kit gate: agent-kit check on the kit itself, then the script tests. Prints each step's result; a
+# failing step prints its full output.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -16,7 +17,9 @@ summarized() {
   printf '%s\n' "$output" | tail -n 1
 }
 
-step "agent-kit install, update and check; Workflow citations (tests/test_*.py)"
+step "agent-kit check on the kit, which consumes its own working tree"
+(cd "$ROOT" && bin/agent-kit check)
+step "agent-kit install, update and check; hooks, guard, release (tests/test_*.py)"
 python3 -B -m unittest discover -s "$ROOT/tests" -p 'test_*.py' -v 2>&1
 step "distribution into fixture consumers (tests/test-distribution)"
 summarized "$ROOT/tests/test-distribution"

@@ -20,6 +20,31 @@ ENV.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
 CONFIG = {"version": "", "commit": "", "skills": [], "agents": [], "gate": {"command": "true"},
           "scopes": {"list": ["app", "docs"], "command": "printf 'tools\\ndocs\\n'"}, "lfs": False}
 
+# The footers of a `!` commit's closing paragraph, as commit-msg and scripts/release read them:
+# (case, closing paragraph, footer texts, the refusal or None).
+NEEDS_FOOTER = "`!` needs a `BREAKING CHANGE:` footer"
+HOLDS_TRAILER = ("the `BREAKING CHANGE:` footer holds the trailer `{}`; "
+                 "put other trailers in a paragraph of their own")
+FOOTER_CASES = (
+    ("text on the token's line", "BREAKING CHANGE: rename the field", ["rename the field"], None),
+    ("text on the next line", "BREAKING CHANGE:\n  rename the field", ["rename the field"], None),
+    ("the hyphenated token", "BREAKING-CHANGE: rename the field", ["rename the field"], None),
+    ("a continuation line", "BREAKING CHANGE: rename the field\nin AGENTS.md", ["rename the field in AGENTS.md"], None),
+    ("two footers", "BREAKING CHANGE: rename the field\nBREAKING CHANGE: drop a key",
+     ["rename the field", "drop a key"], None),
+    ("a trailer in its own paragraph", "BREAKING CHANGE: rename the field\n\nRefs: #1", ["rename the field"], None),
+    ("a trailer in the footer's paragraph", "BREAKING-CHANGE: rename the field\nTask: 4", None,
+     HOLDS_TRAILER.format("Task: 4")),
+    ("a continuation line shaped like a trailer", "BREAKING CHANGE: rename the field\nConsumers: edit AGENTS.md",
+     None, HOLDS_TRAILER.format("Consumers: edit AGENTS.md")),
+    ("the token in a bullet", "- BREAKING CHANGE: rename the field", None, NEEDS_FOOTER),
+    ("text after a blank line", "BREAKING CHANGE:\n\nrename the field", None, NEEDS_FOOTER),
+)
+
+
+def bang_message(paragraph):
+    return f"feat(app)!: change the format\n\nWhat changed.\n\n{paragraph}\n"
+
 
 class CommitMessageTest(unittest.TestCase):
     def setUp(self):
@@ -75,6 +100,25 @@ class CommitMessageTest(unittest.TestCase):
     def test_refuses_a_bang_without_a_breaking_change_footer(self):
         self.assert_refuses("feat(app)!: change the format\n\nWhat changed.\n", "`!` needs a `BREAKING CHANGE:` footer")
         self.assert_accepts("feat(app)!: change the format\n\nWhat changed.\n\nBREAKING CHANGE: rename the field.\n")
+
+    def test_accepts_a_bang_with_a_breaking_change_footer_holding_text_and_no_trailer(self):
+        for case, paragraph, _, refusal in FOOTER_CASES:
+            with self.subTest(case=case):
+                if refusal:
+                    self.assert_refuses(bang_message(paragraph), refusal)
+                else:
+                    self.assert_accepts(bang_message(paragraph))
+
+    def test_refuses_a_footer_that_git_appends_a_trailer_to(self):
+        message = bang_message("BREAKING-CHANGE: rename the field")
+        appended = subprocess.run(["git", "interpret-trailers", "--trailer", "Task: 4"], input=message, env=ENV,
+                                  capture_output=True, text=True, check=True).stdout
+        self.assertIn("BREAKING-CHANGE: rename the field\nTask: 4\n", appended)
+        self.assert_refuses(appended, HOLDS_TRAILER.format("Task: 4"))
+
+    def test_refuses_a_footer_holding_a_trailer_without_a_bang(self):
+        self.assert_refuses("feat(app): add a thing\n\nBREAKING CHANGE: rename the field\nTask: 4\n",
+                            HOLDS_TRAILER.format("Task: 4"))
 
     def test_refuses_a_header_outside_the_format(self):
         self.assert_refuses("add a thing\n", "header must be `type(scope): summary`")

@@ -244,6 +244,20 @@ class AgentKitTest(KitTest):
         result = self.agent_kit(path, "check", "--from", KIT)
         self.assertIn(f"agent-kit check: v1 ({KIT_V1[:12]}) ok", result.stdout)
 
+    def test_a_consumer_whose_agent_kit_links_to_another_directory_is_checked_and_installed_as_a_consumer(self):
+        path = self.consumer()
+        elsewhere = self.dir / "elsewhere"
+        os.rename(path / ".agent-kit", elsewhere)
+        os.symlink(elsewhere, path / ".agent-kit")
+
+        result = self.agent_kit(path, "check", "--from", KIT, ok=False)
+        self.assertIn("untracked file .agent-kit/ is not in kit commit", result.stderr)
+        self.assertNotIn("the kit's working tree", result.stdout + result.stderr)
+        self.assertIn(f"v1 ({KIT_V1[:12]})", self.agent_kit(path, "install", "--from", KIT).stdout)
+        self.assertFalse((path / ".agent-kit").is_symlink())
+        self.assert_installed(path, "v1")
+        self.agent_kit(path, "check", "--from", KIT)
+
     def test_check_fails_naming_each_broken_part(self):
         path = self.consumer()
         with open(path / ".agent-kit/hooks/pre-commit", "a") as f:

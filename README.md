@@ -1,6 +1,7 @@
 # agent-kit
 
-Shared agent workflow: skills, subagents, git hooks and guard
+Shared agent workflow: skills, subagents, convention blocks, git hooks, the commit-message
+checker and the agent git guard. A project takes a plain copy, pinned to a release.
 
 ## Layout
 
@@ -12,6 +13,7 @@ Shared agent workflow: skills, subagents, git hooks and guard
 | `bin/` | `agent-kit`, the agent guard and the commit checker |
 | `lib/` | modules behind `bin/`, importable by project scripts |
 | `tests/` | the kit's tests and fixtures |
+| `scripts/release` | the user's release command |
 
 ## Consuming
 
@@ -34,6 +36,45 @@ git config core.hooksPath .agent-kit/hooks   # once per clone
 Every checkout and worktree runs its own copy. `agent-kit update <version>` replaces
 `.agent-kit/`, refills the blocks and moves the pin; the update lands as an ordinary diff
 through the project's review. `bin/agent-kit` says what each command does and checks.
+
+The hooks run the project's gate before each commit, hold commit messages to the conventional
+format with the project's scopes, keep `main` to moves onto `origin/main`, and refuse pushes to
+`main`, remote ref deletions and non-fast-forward pushes. `KIT_ALLOW_MAIN=1` lifts the `main`
+refusals for the user's own work on `main`, the one override.
+
+## What a project provides
+
+| Item | Where | Content |
+|---|---|---|
+| Workflow keys | `AGENTS.md`, `## Workflow` | the project's values (Workflow keys below) |
+| Models | `CLAUDE.md` | worker and senior model per role |
+| Git section | `AGENTS.md`, `## Git` | commit types, where scopes come from, what `!` marks, pre-authorized actions |
+| Kit config | `agent-kit.json` | the pinned version and commit; the skills and agents taken; the pre-commit gate: command, directory and the paths that skip it; scopes: a list and a command printing more; Git LFS on or off |
+| Verify ladder | a `verify` skill | the `verify` block, then the project's levels, gates per change kind, milestone and close, and how to read failures |
+| UI driver | a workflow skill and a driver agent | the `ui-workflow` and `ui-driver` blocks, then the project's sections (UI driver below) |
+| Agent settings | `.claude/settings.json`, `.codex/hooks.json` | the guard hooks and permission entries (Agent settings below), beside the project's own |
+| Setup | the project's setup command, named in its setup guide | `git config core.hooksPath .agent-kit/hooks` |
+| Formatters | each formatter's ignore file | skip `.agent-kit/` |
+
+`agent-kit check` checks the copy, the links, the blocks, the config, `core.hooksPath`, the agent
+settings and the Workflow keys; the project runs it in level 0 of its ladder.
+
+## Versions and updating
+
+A release is a GitHub release of an annotated tag `vN` on the kit's `main`. Its notes are the
+`BREAKING CHANGE:` footers since the previous release: each names a change to the interface (a
+Workflow key, a config field, a block name, a hook's contract) and the edit a consumer makes.
+
+To update, in one change on a branch of the project:
+
+```sh
+.agent-kit/bin/agent-kit update v2   # replaces .agent-kit/, refills the blocks, moves the pin
+# make the edits the release notes since the pinned version name
+.agent-kit/bin/agent-kit check
+```
+
+Then the project's gate and a PR. After an update that changes the guard, the hooks or the
+agent settings, run `agent-kit check --live`.
 
 ## Agent settings
 
@@ -113,4 +154,5 @@ A project may add its own sections after the named ones.
 
 ## Development
 
-`./check` runs the tests. Workflow and conventions: `AGENTS.md`.
+The kit consumes its own working tree. Setup, the hooks, tests and releases: `DEVELOPMENT.md`.
+Workflow and conventions: `AGENTS.md`.

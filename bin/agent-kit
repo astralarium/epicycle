@@ -32,6 +32,11 @@ The kit comes from a GitHub release: the tag resolved with `git ls-remote` and t
 archive downloaded once into the cache. `--from` reads a local kit checkout instead, where
 <version> is any revision, pinned as its tag name when it is a tag and as its commit otherwise.
 
+The kit's own checkout consumes its working tree: its `.agent-kit` is a committed link to `.`, so
+every kit commit runs the hooks and guard it changes. There check compares the blocks with the
+working tree's `blocks/`, its config pins no version or commit, and install, update and
+check --from refuse.
+
 Environment: AGENT_KIT_REMOTE (git URL of the kit), AGENT_KIT_ARCHIVE (archive URL with
 {commit}), AGENT_KIT_CACHE (archive cache directory).
 """
@@ -279,11 +284,35 @@ def config_problems(config, pinned):
     return problems + kit_config.problems(config)
 
 
+def names_valid(config):
+    """The config names its skills and agents validly."""
+    return all(isinstance(config.get(k), list) and all(isinstance(v, str) and NAME.fullmatch(v) for v in config[k])
+               for k in ("skills", "agents"))
+
+
 def takes_known_paths(config):
     """The config pins a commit and names its skills and agents validly."""
-    names = all(isinstance(config.get(k), list) and all(isinstance(v, str) and NAME.fullmatch(v) for v in config[k])
-                for k in ("skills", "agents"))
-    return names and isinstance(config.get("commit"), str) and bool(COMMIT.fullmatch(config["commit"]))
+    return names_valid(config) and isinstance(config.get("commit"), str) and bool(COMMIT.fullmatch(config["commit"]))
+
+
+def is_kit(root):
+    """The checkout is the kit itself: its .agent-kit links to its own root."""
+    link = root / KIT_DIR
+    return link.is_symlink() and link.resolve() == root.resolve()
+
+
+def working_tree(root):
+    """The kit's own blocks, skills and agents as its working tree holds them, keyed by kit path."""
+    listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "blocks", "skills", "agents",
+                 cwd=root).stdout.decode().split("\0")
+    files = {}
+    for path in filter(None, listed):
+        here = root / path
+        if here.is_symlink():
+            files[path] = Entry(True, False, os.readlink(here).encode())
+        elif here.is_file():
+            files[path] = Entry(False, bool(here.stat().st_mode & 0o100), here.read_bytes())
+    return files
 
 
 def load_config(root):
@@ -454,6 +483,9 @@ def write_entry(path, entry, umask):
 
 def install(args, update):
     root = checkout_root()
+    if is_kit(root):
+        raise Failure(f"this checkout is the kit: its {KIT_DIR} links to its working tree; "
+                      "edit its blocks and links in place, then run agent-kit check")
     text, config = load_config(root)
     problems = config_problems(config, pinned=update)
     if problems:
@@ -606,17 +638,18 @@ def check_links(root, config):
     return problems
 
 
-def check_blocks(root, texts, commit):
+def check_blocks(root, texts, at):
+    """Each marked block against the kit's text; at names the kit's source."""
     problems = []
     for rel, lines, found in project_blocks(root):
         for block in found:
             where = f"{rel}:{block.start + 1}"
             if block.name not in texts:
-                problems.append(f"{where}: block {block.name} is not in kit commit {short(commit)}")
+                problems.append(f"{where}: block {block.name} is not in {at}")
                 continue
             kit, here = words(texts[block.name]), words("".join(lines[block.start + 1:block.end]))
             if kit != here:
-                problems.append(f"{where}: block {block.name} differs from kit commit {short(commit)} {first_difference(kit, here)}")
+                problems.append(f"{where}: block {block.name} differs from {at} {first_difference(kit, here)}")
     return problems
 
 
@@ -817,15 +850,32 @@ def check_live(root):
 
 def check(args):
     root = checkout_root()
+    kit = is_kit(root)
+    if kit and args.source:
+        raise Failure(f"this checkout is the kit: its {KIT_DIR} links to its working tree, which check reads; "
+                      "drop --from")
     problems = []
     config = None
     try:
         _, config = load_config(root)
-        problems += [f"{CONFIG}: {p}" for p in config_problems(config, pinned=True)]
+        problems += [f"{CONFIG}: {p}" for p in config_problems(config, pinned=not kit)]
         config = config if isinstance(config, dict) else None
     except Failure as error:
         problems.append(str(error))
-    if config is not None and takes_known_paths(config):
+    if config is not None and kit:
+        problems += [f"{CONFIG}: {key} stays unset in the kit, which consumes its working tree"
+                     for key in ("version", "commit") if key in config]
+        if names_valid(config):
+            files = working_tree(root)
+            missing = missing_names(files, config)
+            if missing:
+                problems.append(f"{CONFIG}: the kit's working tree has no " + ", ".join(missing))
+            problems += check_links(root, config)
+            try:
+                problems += check_blocks(root, blocks(files), "the kit's working tree")
+            except Failure as error:
+                problems.append(str(error))
+    elif config is not None and takes_known_paths(config):
         commit = config["commit"]
         try:
             files = kit_source(args).files(commit)
@@ -838,7 +888,7 @@ def check(args):
             problems += check_copy(root, taken(files, config), commit)
             problems += check_links(root, config)
             try:
-                problems += check_blocks(root, blocks(files), commit)
+                problems += check_blocks(root, blocks(files), f"kit commit {short(commit)}")
             except Failure as error:
                 problems.append(str(error))
     elif config is not None:
@@ -852,6 +902,8 @@ def check(args):
         print(f"agent-kit check: {problem}", file=sys.stderr)
     if problems:
         print(f"agent-kit check: {len(problems)} failed", file=sys.stderr)
+    elif kit:
+        print("agent-kit check: the kit's working tree ok")
     else:
         print(f"agent-kit check: {config['version']} ({short(config['commit'])}) ok")
     live = check_live(root) if args.live else True

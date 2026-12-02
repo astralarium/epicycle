@@ -1,8 +1,12 @@
 """Conventional-commit rules: `type(scope): summary`, scopes from `agent-kit.json`.
 
 Header: a known type, known scopes, at most 72 characters, a summary opening lowercase and
-ending without a period. The second line is blank. `!` needs a `BREAKING CHANGE:` footer.
-Headers git writes itself (merges, reverts, fixup!, squash!, amend!) pass as they are.
+ending without a period. The second line is blank. `!` needs a `BREAKING CHANGE:` footer with
+text. Headers git writes itself (merges, reverts, fixup!, squash!, amend!) pass as they are.
+
+A `BREAKING CHANGE:` (or `BREAKING-CHANGE:`) footer opens at the start of a line after the
+header and runs to the next blank line or the next such footer; its text is its lines joined. A
+line shaped like a trailer within it is refused: other trailers go in a paragraph of their own.
 """
 
 import re
@@ -17,6 +21,10 @@ MAX_HEADER = 72
 SCISSORS = "# ------------------------ >8 ------------------------"
 HEADER = re.compile(r"(?P<type>[a-z]+)(?:\((?P<scopes>[a-z0-9-]+(?:,[a-z0-9-]+)*)\))?(?P<breaking>!)?: (?P<summary>\S.*)")
 GIT_GENERATED = re.compile(r"Merge |Revert \"|fixup! |squash! |amend! ")
+FOOTER = re.compile(r"BREAKING[ -]CHANGE:(.*)")
+TRAILER = re.compile(r"[A-Za-z][A-Za-z0-9-]*: ")
+NEEDS_FOOTER = ("`!` needs a `BREAKING CHANGE:` footer naming the change: at a line's start, "
+                "its text on that line or the next")
 PREFIX = "commit message"
 
 USAGE = """usage: check-commit-message <message file>   (the commit-msg hook)
@@ -36,12 +44,46 @@ def scopes(root, cfg):
     return sorted(found)
 
 
-def check(message, allowed):
-    """The rule violations of a commit message; allowed() gives the scopes, asked only for a scoped header."""
+def breaking_change(lines):
+    """(texts, problems) of a message's `BREAKING CHANGE:` footers: the text of each footer with
+    text, in order, and each way the footers break the rules above."""
+    footers, trailers, current = [], [], None
+    for line in lines[1:]:
+        opened = FOOTER.match(line)
+        if opened:
+            current = [opened.group(1).strip()]
+            footers.append(current)
+        elif current is not None and line.strip():
+            current.append(line.strip())
+            if TRAILER.match(line):
+                trailers.append(line.strip())
+        else:
+            current = None
+    texts = [text for text in (" ".join(part for part in footer if part) for footer in footers) if text]
+    problems = [NEEDS_FOOTER] if lines and marks_breaking(lines[0]) and not texts else []
+    problems += [f"the `BREAKING CHANGE:` footer holds the trailer `{trailer}`; "
+                 "put other trailers in a paragraph of their own" for trailer in trailers]
+    return texts, problems
+
+
+def marks_breaking(header):
+    """The header is a conventional-commit header with `!`."""
+    match = HEADER.fullmatch(header)
+    return bool(match and match["breaking"])
+
+
+def message_lines(message):
+    """A message's lines as git commits them: scissors and comment lines out, trailing blanks dropped."""
     message = message.split(SCISSORS, 1)[0]
     lines = [line for line in message.splitlines() if not line.startswith("#")]
     while lines and not lines[-1].strip():
         lines.pop()
+    return lines
+
+
+def check(message, allowed):
+    """The rule violations of a commit message; allowed() gives the scopes, asked only for a scoped header."""
+    lines = message_lines(message)
     if not lines or not lines[0].strip():
         return ["empty message"]
     header = lines[0]
@@ -65,8 +107,7 @@ def check(message, allowed):
         errors.append("summary ends with a period")
     if len(lines) > 1 and lines[1].strip():
         errors.append("second line must be blank")
-    if match["breaking"] and "BREAKING CHANGE:" not in "\n".join(lines[2:]):
-        errors.append("`!` needs a `BREAKING CHANGE:` footer naming the change")
+    errors += breaking_change(lines)[1]
     return errors
 
 

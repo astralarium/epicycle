@@ -1,0 +1,7 @@
+{
+  "skills": [],
+  "agents": [],
+  "gate": { "command": "true" },
+  "scopes": { "list": ["fixture"] },
+  "lfs": false
+}
