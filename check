@@ -16,7 +16,7 @@ summarized() {
   printf '%s\n' "$output" | tail -n 1
 }
 
-step "agent-kit install, update and check (tests/test_agent_kit.py)"
+step "agent-kit install, update and check; Workflow citations (tests/test_*.py)"
 python3 -B -m unittest discover -s "$ROOT/tests" -p 'test_*.py' -v 2>&1
 step "distribution into fixture consumers (tests/test-distribution)"
 summarized "$ROOT/tests/test-distribution"
