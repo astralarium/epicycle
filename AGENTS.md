@@ -9,38 +9,11 @@ checker and the agent git guard. Projects take a plain copy of it in `.agent-kit
 - Skills: the kit's in `skills/`; its own `verify` skill in `docs/skills/verify/`.
 - Gate: `./check`.
 
-## Workflow
+<!-- agent-kit:conventions -->
 
-This project's values for the workflow skills and agents, cited as (Workflow: *key*).
-A key left out takes the kit's default.
+## Writing
 
-- **Models**: worker = Opus, senior = Fable; per role in `CLAUDE.md` (Models).
-- **Plan**: the plan doc the user names; plans live outside this repository.
-- **Commit format**: the Git section.
-- **Branches**: `<type>/<slug>` for a change (the commit type: `fix/block-compare`),
-  `epic/<nn>-<slug>` for an epic.
-- **Base check**: `./check` passes on the base.
-- **Gates**: `./check` for every change, milestone and close.
-- **Always reviewed**: changes touching `bin/`, `hooks/`, `lib/`, `blocks/`, `skills/`,
-  `agents/`, `scripts/`, `check`, `agent-kit.json`, `.claude/` or `.codex/`; every consumer
-  runs the kit's paths.
-- **User checks**: releases (`scripts/release`); `bin/agent-kit check --live` after a change
-  to the guard, the hooks or the agent settings.
-
-<!-- agent-kit:subagents -->
-
-## Subagents
-
-Utilize subagents for self-contained tasks.
-Pick the right model based on task complexity.
-
-Be coy when launching subagent code reviews.
-Set goals and scope, but let the agent explore on its own.
-<!-- agent-kit:subagents -->
-
-<!-- agent-kit:prose -->
-
-## Prose
+### Prose
 
 State ground truth positively: what IS, in fewest words.
 Avoid convoluted language. Be clear and direct.
@@ -55,11 +28,8 @@ That covers names, comments and output labels too: name things for what they are
 with no draft numbers, review rounds or "old"/"candidate" variants.
 Guides and skills say what to do and where to look;
 how a mechanism works lives in its code and header comment.
-<!-- agent-kit:prose -->
 
-<!-- agent-kit:comments -->
-
-## Comments
+### Comments
 
 Only comment what code/types can't state.
 The best documentation is clear implementation.
@@ -72,16 +42,75 @@ per-field detail on the fields.
 
 Never address the reviewer:
 no edit justifications, no debugging history.
-<!-- agent-kit:comments -->
 
-<!-- agent-kit:reviews -->
+## Git
 
-## Reviews
+Conventional commits: `type(scope): summary`.
+
+- Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `ci`, `chore`, `style`, `revert`.
+- Scopes: those `agent-kit.json` lists or its scopes command prints; comma-separate several;
+  omit for project-wide changes.
+- Header: at most 72 characters, then a blank line. Summary: imperative, lowercase start, no
+  period.
+- Body: what changed and why.
+- `!` marks a breaking change and needs a `BREAKING CHANGE:` footer. The footer opens a line,
+  its text on that line or the next, and runs to a blank line; other trailers go in a paragraph
+  of their own.
+- Headers git writes itself pass: merges, reverts, `fixup!`, `squash!`, `amend!`.
+
+All work happens on a branch and reaches `main` through a PR the user merges with a merge
+commit. Commit each step whose gate passes, then push it; an epic's task branches stay local.
+Undo with `git revert`. Never merge to `main`, force-push, rewrite pushed history, or skip
+hooks.
+
+What holds these rules, once `core.hooksPath` is `.agent-kit/hooks`:
+
+- `pre-commit` runs the gate of `agent-kit.json`; `commit-msg` checks the format above.
+- `pre-push` refuses a remote ref deletion, a non-fast-forward update and an update of a branch
+  `agent-kit.json` lists as `protected`. `git push --no-verify` is the user's override.
+- The agent guard blocks, in every checkout, skipping the hooks (`commit -n`,
+  `commit --no-verify`, `push --no-verify`), `stash drop` and `stash clear` (every worktree
+  shares the stash) and `gh pr merge`; in the main checkout, discarding uncommitted work
+  (`reset --hard`, `checkout -f`, `switch -f` or `--discard-changes`, `clean -f`). Work in a
+  linked worktree.
+- The remote's branch protection keeps `main`.
+
+## Delegation
+
+Utilize subagents for self-contained tasks.
+Pick the right model based on task complexity, by role (Workflow: Models):
+
+- the worker model: the orchestrator, implementation, review rounds, sweeps, lookups;
+- the senior model, as subagents: planning an epic, milestone and final reviews, dispute
+  rulings, a stuck gate after two failed worker attempts.
+
+Be coy when launching subagent code reviews.
+Set goals and scope, but let the agent explore on its own.
+
+### Reviews
 
 Group findings by root cause.
 One structural fix that deletes the mechanism beats per-finding patches,
 but consider if simpler fixes are better.
-<!-- agent-kit:reviews -->
+<!-- agent-kit:conventions -->
+
+## Workflow
+
+This project's values for the workflow skills and agents, cited as (Workflow: *key*).
+A key left out takes the kit's default.
+
+- **Models**: worker = Opus, senior = Fable.
+- **Plan**: the plan doc the user names; plans live outside this repository.
+- **Commit format**: the Git and Commits sections.
+- **Branches**: `<type>/<slug>` for a change (the commit type: `fix/block-compare`),
+  `epic/<nn>-<slug>` for an epic.
+- **Base check**: `./check` passes on the base.
+- **Gates**: `./check` for every change, milestone and close.
+- **Always reviewed**: changes touching `bin/`, `hooks/`, `lib/`, `blocks/`, `skills/`,
+  `agents/`, `scripts/`, `check`, `agent-kit.json`, `.claude/` or `.codex/`; every consumer
+  runs the kit's paths.
+- **User checks**: releases (`scripts/release`); `bin/agent-kit check --live` after a change
+  to the guard, the hooks or the agent settings.
 
 ## Names
 
@@ -95,27 +124,14 @@ Commands need git, coreutils and python3's standard library, Python 3.9 and late
 Test names state the behaviour as a sentence.
 Tests build throwaway repositories from `tests/fixtures/` in a temporary directory.
 
-## Git
+## Commits
 
-Conventional commits: `type(scope): summary`.
-No attribution lines in commits or PRs.
-
-- Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `ci`, `chore`, `style`, `revert`.
 - Scopes: `agent-kit.json` lists them: `agent-kit` (the command), `guard`, `hooks`,
-  `commit-msg`, `blocks`, `skills`, `agents`, `release`. Comma-separate several; omit for
-  kit-wide changes.
-- Summary: imperative, lowercase start, no period, header ≤ 72 characters.
-- Body: what changed and why.
-- `!` plus a `BREAKING CHANGE:` footer for a change to the consumer interface: a Workflow
-  key, a config field, a block name, a hook's contract. The footer names the edit each
-  consumer makes; release notes are these footers. It opens a line, its text on that line or
-  the next, and runs to a blank line; other trailers go in a paragraph of their own.
-
-All work happens on a branch and reaches `main` through a PR the user merges with a merge
-commit. Push after each commit; an epic's task branches stay local. Undo with `git revert`.
-Never merge to `main`, force-push, rewrite pushed history, or skip hooks.
-The kit's own hooks and guard enforce all but the first once `core.hooksPath` is set
-(`DEVELOPMENT.md`); the remote's ruleset keeps `main`.
+  `commit-msg`, `blocks`, `skills`, `agents`, `release`. Omit for kit-wide changes.
+- `!` marks a change to the consumer interface: a Workflow key, a config field, a block name,
+  a hook's contract. Its `BREAKING CHANGE:` footer names the edit each consumer makes; release
+  notes are these footers.
+- No attribution lines in commits or PRs.
 
 Pre-authorized, no confirmation needed: running `./check` and `bin/agent-kit check`; deleting
 the temporary directories the tests leave.

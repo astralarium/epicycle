@@ -62,12 +62,12 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertIn("the kit's working tree ok", result.stdout)
 
     def test_agent_kit_check_compares_the_kits_blocks_with_its_working_tree(self):
-        prose = self.kit / "blocks" / "prose.md"
-        prose.write_text(prose.read_text().replace("fewest words", "fewest possible words"))
+        conventions = self.kit / "blocks" / "conventions.md"
+        conventions.write_text(conventions.read_text().replace("fewest words", "fewest possible words"))
         result = self.agent_kit("check")
         self.assertEqual(result.returncode, 1)
         self.assertIn("AGENTS.md", result.stderr)
-        self.assertIn("block prose differs from the kit's working tree", result.stderr)
+        self.assertIn("block conventions differs from the kit's working tree", result.stderr)
 
     def test_agent_kit_check_refuses_a_pinned_version_or_commit_in_the_kits_config(self):
         config = json.loads((self.kit / "agent-kit.json").read_text())

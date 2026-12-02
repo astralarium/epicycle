@@ -7,13 +7,15 @@ Usage:
   agent-kit check [--live] [--from <kit checkout>]
 
   install   copies the kit at <version> into `.agent-kit/`, links its skills and agents from
-            `.claude/` and `.agents/`, fills the marked blocks, pins the version and stages it all;
-            <version> defaults to the pinned one, else the newest release
+            `.claude/` and `.agents/`, fills the marked blocks, adds the conventions block to
+            `AGENTS.md` (creating it) when the kit has one, pins the version and stages the copy
+            and the links; <version> defaults to the pinned one, else the newest release
   update    without <version>, moves to the newest release and prints the release notes since
             the pin, or says it is already there; with one, installs it
-  check     names each missing or stale piece: copy, links, blocks, config, `core.hooksPath`,
-            agent settings, Workflow keys, and the verify skill when deliver, implementer or
-            reviewer is taken
+  check     names each missing or stale piece: copy, links, blocks (a retired one with its
+            replacement), the conventions block in `AGENTS.md`, a `CLAUDE.md` importing
+            `AGENTS.md`, config, `core.hooksPath`, agent settings, Workflow keys, and the verify
+            skill when deliver, implementer or reviewer is taken
   --live    has each installed agent CLI try a command the guard blocks; passes when each is blocked
   --from    a local kit checkout in place of the GitHub releases; <version> is any revision there
 
@@ -92,6 +94,13 @@ RELEASE = re.compile(r"v[1-9][0-9]*")
 MARKER = re.compile(r" {0,3}<!-- agent-kit:([a-z0-9][a-z0-9-]*) -->[ \t]*")
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
 MARKER_TEXT = "<!-- agent-kit:"
+# The block every agent loads, in AGENTS.md; CLAUDE.md imports AGENTS.md for Claude Code.
+CONVENTIONS = "conventions"
+AGENTS_MD = "AGENTS.md"
+CLAUDE_MD = "CLAUDE.md"
+AGENTS_IMPORT = re.compile(r"(?:^|\s)@(?:\./)?AGENTS\.md(?=\s|$)")
+# Retired block -> the block holding its text.
+RETIRED = {"subagents": CONVENTIONS, "prose": CONVENTIONS, "comments": CONVENTIONS, "reviews": CONVENTIONS}
 
 
 class Failure(Exception):
@@ -493,9 +502,10 @@ class Block:
         self.name, self.start, self.end = name, start, end
 
 
-def find_blocks(rel, lines):
-    """The marker pairs of a file's lines, code blocks aside; raises on an unpaired or crossed marker."""
-    found, open_at, fence = [], None, None
+def split_code(lines):
+    """([(index, line without its newline)] of the lines outside fenced code blocks and their fences,
+    the index of the opening line of a fence the file leaves open, else None)."""
+    outside, fence, opened = [], None, None
     for i, line in enumerate(lines):
         line = line.rstrip("\r\n")
         opens = FENCE.match(line)
@@ -507,8 +517,20 @@ def find_blocks(rel, lines):
                 fence = None
             continue
         if opens:
-            fence = opens.group(1)
+            fence, opened = opens.group(1), i
             continue
+        outside.append((i, line))
+    return outside, opened if fence else None
+
+
+def outside_code(lines):
+    return split_code(lines)[0]
+
+
+def find_blocks(rel, lines):
+    """The marker pairs of a file's lines, code blocks aside; raises on an unpaired or crossed marker."""
+    found, open_at = [], None
+    for i, line in outside_code(lines):
         match = MARKER.fullmatch(line)
         if not match:
             continue
@@ -534,15 +556,23 @@ def marked_files(root):
     return [rel for rel in rels if not any((root / d / CONFIG).is_file() for d in list(Path(rel).parents)[:-1])]
 
 
+def read_lines(root, rel, why=""):
+    """A project file's lines with their newlines; [] for a missing file. why prefixes the reason
+    of the failure for a file that is not UTF-8."""
+    try:
+        with open(root / rel, encoding="utf-8", newline="") as f:
+            return f.readlines()
+    except FileNotFoundError:
+        return []
+    except UnicodeDecodeError as error:
+        raise Failure(f"{rel}: {why}is not valid UTF-8 ({error.reason} at byte {error.start})")
+
+
 def project_blocks(root):
     """(rel, lines, blocks) for each file with marked blocks."""
     out = []
     for rel in marked_files(root):
-        try:
-            with open(root / rel, encoding="utf-8", newline="") as f:
-                lines = f.readlines()
-        except UnicodeDecodeError as error:
-            raise Failure(f"{rel}: holds a block marker but is not valid UTF-8 ({error.reason} at byte {error.start})")
+        lines = read_lines(root, rel, "holds a block marker but ")
         found = find_blocks(rel, lines)
         if found:
             out.append((rel, lines, found))
@@ -561,6 +591,33 @@ def filled(lines, found, texts):
             out += [line + newline for line in texts[block.name].rstrip("\n").split("\n")]
             at = block.end
     return out + lines[at:]
+
+
+# The first section of a project file: a level-2 heading or an HTML comment line.
+SECTION = re.compile(r" {0,3}(##(\s|$)|<!--)")
+
+
+def with_conventions(lines, text):
+    """The lines with the conventions block added before the first section, else before a fence
+    left open to the end, else at the end, set off by blank lines."""
+    outside, opened = split_code(lines)
+    at = next((i for i, line in outside if SECTION.match(line)), len(lines) if opened is None else opened)
+    newline = "\r\n" if lines and lines[0].endswith("\r\n") else "\n"
+    before, after = list(lines[:at]), lines[at:]
+    if before and not before[-1].endswith("\n"):
+        before[-1] += newline
+    marker = f"<!-- agent-kit:{CONVENTIONS} -->{newline}"
+    block = [marker] + [line + newline for line in text.rstrip("\n").split("\n")] + [marker]
+    gap_before = [newline] if before and before[-1].strip() else []
+    gap_after = [newline] if after and after[0].strip() else []
+    return before + gap_before + block + gap_after + after
+
+
+def retired_block(name, texts):
+    """For a retired block whose replacement the kit has: what replaces it; else None."""
+    if RETIRED.get(name) in texts:
+        return f"retired; the {RETIRED[name]} block replaces it"
+    return None
 
 
 # --- install and update ------------------------------------------------------------------
@@ -639,14 +696,23 @@ def install(args, update):
     if missing:
         raise Failure(f"kit {version} ({short(commit)}) has no " + ", ".join(missing))
     texts = blocks(files)
-    edits = []
+    edits = {}  # project file -> its new lines
     for rel, lines, found in project_blocks(root):
         unknown = sorted({b.name for b in found if b.name not in texts})
         if unknown:
-            raise Failure(f"{rel}: kit {version} has no block " + ", ".join(unknown))
+            raise Failure(f"{rel}: kit {version} has no block " + ", ".join(
+                f"{name} ({retired_block(name, texts)})" if retired_block(name, texts) else name
+                for name in unknown))
         new = filled(lines, found, texts)
         if new != lines:
-            edits.append((rel, new))
+            edits[rel] = new
+    conventions = None  # what install does to AGENTS.md for the conventions block
+    if CONVENTIONS in texts:
+        agents = edits.get(AGENTS_MD) or read_lines(root, AGENTS_MD)
+        if not any(b.name == CONVENTIONS for b in find_blocks(AGENTS_MD, agents)):
+            conventions = (f"added the conventions block to {AGENTS_MD}" if (root / AGENTS_MD).exists()
+                           else f"created {AGENTS_MD} holding the conventions block")
+            edits[AGENTS_MD] = with_conventions(agents, texts[CONVENTIONS])
     for directory in sorted({d for d, _, _ in LINKS}):
         for folder in (root / directory, root / directory.split("/")[0]):
             if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
@@ -688,7 +754,7 @@ def install(args, update):
         link.parent.mkdir(parents=True, exist_ok=True)
         os.symlink(target, link)
         changed.append(link)
-    for rel, lines in edits:
+    for rel, lines in edits.items():
         with open(root / rel, "w", encoding="utf-8", newline="") as f:
             f.write("".join(lines))
     (root / CONFIG).write_text(pinned_text(text, config, version, commit), encoding="utf-8")
@@ -703,6 +769,8 @@ def install(args, update):
         print(f"agent-kit: updated {before} ({short(config['commit'])}) to {version} ({short(commit)})")
     else:
         print(f"agent-kit: installed {version} ({short(commit)})")
+    if conventions:
+        print(f"agent-kit: {conventions}")
     if hooks_path(root) != HOOKS_PATH:
         print(f"agent-kit: set up hooks with: git config core.hooksPath {HOOKS_PATH}")
     if notes:
@@ -853,12 +921,43 @@ def check_blocks(root, texts, at):
         for block in found:
             where = f"{rel}:{block.start + 1}"
             if block.name not in texts:
-                problems.append(f"{where}: block {block.name} is not in {at}")
+                problems.append(f"{where}: block {block.name} is {retired_block(block.name, texts) or f'not in {at}'}")
                 continue
+            if block.name == CONVENTIONS and (root / rel).resolve() != (root / AGENTS_MD).resolve():
+                problems.append(f"{where}: block {CONVENTIONS} belongs in {AGENTS_MD} alone, which every agent loads")
             kit, here = words(texts[block.name]), words("".join(lines[block.start + 1:block.end]))
             if kit != here:
                 problems.append(f"{where}: block {block.name} differs from {at} {first_difference(kit, here)}")
     return problems
+
+
+def check_conventions(root, texts):
+    """AGENTS.md holds the conventions block, when the kit has one; check_blocks compares its words."""
+    if CONVENTIONS not in texts:
+        return []
+    if not (root / AGENTS_MD).is_file():
+        return [f"{AGENTS_MD} is missing; agent-kit install creates it holding the conventions block"]
+    try:
+        found = find_blocks(AGENTS_MD, read_lines(root, AGENTS_MD))
+    except Failure as error:
+        return [str(error)]
+    if any(b.name == CONVENTIONS for b in found):
+        return []
+    return [f"{AGENTS_MD} holds no conventions block; agent-kit install adds it"]
+
+
+def check_claude_import(root):
+    """A CLAUDE.md imports AGENTS.md, or is a link to it, so Claude Code loads the conventions."""
+    path = root / CLAUDE_MD
+    if not path.is_file() or path.resolve() == (root / AGENTS_MD).resolve():
+        return []
+    try:
+        lines = read_lines(root, CLAUDE_MD)
+    except Failure as error:
+        return [str(error)]
+    if any(AGENTS_IMPORT.search(line) for _, line in outside_code(lines)):
+        return []
+    return [f"{CLAUDE_MD} imports no {AGENTS_MD}; add the line @{AGENTS_MD}"]
 
 
 def check_workflow(root):
@@ -1097,6 +1196,7 @@ def check(args):
                 problems += check_blocks(root, blocks(files), "the kit's working tree")
             except Failure as error:
                 problems.append(str(error))
+            problems += check_conventions(root, blocks(files))
     elif config is not None and takes_known_paths(config):
         commit = config["commit"]
         source = kit_source(args)
@@ -1116,12 +1216,14 @@ def check(args):
                 problems += check_blocks(root, blocks(files), f"kit commit {short(commit)}")
             except Failure as error:
                 problems.append(str(error))
+            problems += check_conventions(root, blocks(files))
     elif config is not None:
         problems.append(f"copy, links and blocks unchecked until {CONFIG} pins a commit and names valid skills and agents")
     if hooks_path(root) != HOOKS_PATH:
         current = hooks_path(root) or "unset"
         problems.append(f"core.hooksPath is {current}, not {HOOKS_PATH}; run: git config core.hooksPath {HOOKS_PATH}")
     problems += check_settings(root)
+    problems += check_claude_import(root)
     problems += check_workflow(root)
     for problem in problems:
         print(f"agent-kit check: {problem}", file=sys.stderr)

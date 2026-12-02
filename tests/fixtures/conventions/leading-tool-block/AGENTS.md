@@ -16,17 +16,8 @@ The tool is a global install; the workspace root is `code/`.
 - **Plan**: `plan/<nn>-<slug>.md`.
 - **Gates**: `true` for every change.
 
-<!-- agent-kit:subagents -->
-<!-- agent-kit:subagents -->
-
-<!-- agent-kit:prose -->
-<!-- agent-kit:prose -->
-
-<!-- agent-kit:comments -->
-<!-- agent-kit:comments -->
-
-<!-- agent-kit:reviews -->
-<!-- agent-kit:reviews -->
+<!-- agent-kit:conventions -->
+<!-- agent-kit:conventions -->
 
 ## Design
 

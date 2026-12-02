@@ -14,17 +14,8 @@ This project's values for the workflow skills and agents.
 - **Spec**: `docs/spec.md`.
 - **Gates**: `true` for every change.
 
-<!-- agent-kit:subagents -->
-<!-- agent-kit:subagents -->
-
-<!-- agent-kit:prose -->
-<!-- agent-kit:prose -->
-
-<!-- agent-kit:comments -->
-<!-- agent-kit:comments -->
-
-<!-- agent-kit:reviews -->
-<!-- agent-kit:reviews -->
+<!-- agent-kit:conventions -->
+<!-- agent-kit:conventions -->
 
 ## Spec
 

@@ -6,16 +6,10 @@ Asset repository and pipeline.
 
 - **Gates**: `true` for every change.
 
-<!-- agent-kit:prose -->
-<!-- agent-kit:prose -->
-
-<!-- agent-kit:comments -->
-<!-- agent-kit:comments -->
+<!-- agent-kit:conventions -->
+<!-- agent-kit:conventions -->
 
 Document interfaces/types/functions/constants.
-
-<!-- agent-kit:reviews -->
-<!-- agent-kit:reviews -->
 
 ## Design
 

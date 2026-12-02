@@ -8,7 +8,7 @@ checker and the agent git guard. A project takes a plain copy, pinned to a relea
 | Path | Holds |
 |---|---|
 | `skills/`, `agents/` | skills and subagents a project takes by name |
-| `blocks/` | shared text a project keeps between `<!-- agent-kit:<name> -->` markers: `subagents`, `prose`, `comments`, `reviews`, `verify`, `ui-workflow`, `ui-driver` |
+| `blocks/` | shared text a project keeps between `<!-- agent-kit:<name> -->` markers: `conventions`, `verify`, `ui-workflow`, `ui-driver` |
 | `hooks/` | git hooks |
 | `bin/` | `agent-kit`, the agent guard and the commit checker |
 | `lib/` | modules behind `bin/`, importable by project scripts |
@@ -30,9 +30,9 @@ check` names anything missing or out of date. Commands and options: the `bin/age
 
 | Item | Where |
 |---|---|
+| Conventions | `AGENTS.md`, the `conventions` block (`agent-kit install` adds it, creating `AGENTS.md`); a `CLAUDE.md` imports it with a line `@AGENTS.md` |
+| Scope meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `conventions` block |
 | Workflow keys | `AGENTS.md`, `## Workflow` (below) |
-| Models per role | `CLAUDE.md` |
-| Commit types, scopes, pre-authorized actions | `AGENTS.md`, `## Git` |
 | Kit config | `agent-kit.json` |
 | Verify ladder | `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex |
 | UI driver, if any | a workflow skill opening with `ui-workflow` (then Driver, Launch and session, Limits) and a driver agent opening with `ui-driver` (then Tools, App notes); a Codex `.toml` agent holds its block in `developer_instructions` |
