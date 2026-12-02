@@ -13,7 +13,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.dont_write_bytecode = True  # keep .agent-kit/lib identical to the pinned commit
 HERE = Path(__file__).resolve()
 
 

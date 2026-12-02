@@ -2,5 +2,8 @@
   "version": "",
   "commit": "",
   "skills": ["skill-one", "skill-two", "skill-three"],
-  "agents": ["agent-one", "agent-two"]
+  "agents": ["agent-one", "agent-two"],
+  "gate": { "command": "true", "directory": ".", "skip": ["*.md"] },
+  "scopes": { "list": ["app", "docs"] },
+  "lfs": false
 }

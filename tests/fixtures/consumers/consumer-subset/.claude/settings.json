@@ -1,4 +1,25 @@
 {
+  "permissions": {
+    "deny": [
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(git reset --hard:*)",
+      "Bash(git commit --no-verify:*)",
+      "Bash(git commit -n:*)"
+    ],
+    "ask": [
+      "Edit(/.agent-kit/**)",
+      "Write(/.agent-kit/**)",
+      "Edit(/agent-kit.json)",
+      "Write(/agent-kit.json)",
+      "Edit(/.claude/settings.json)",
+      "Write(/.claude/settings.json)",
+      "Edit(/.claude/settings.local.json)",
+      "Write(/.claude/settings.local.json)",
+      "Edit(/.codex/hooks.json)",
+      "Write(/.codex/hooks.json)"
+    ]
+  },
   "hooks": {
     "PreToolUse": [
       {

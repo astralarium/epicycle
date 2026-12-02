@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Kit gate: the script tests. Prints each step's result; a failing step prints its full output.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+step() { echo "==> $*"; }
+
+# Runs a command; prints its last line when it passes, all of its output when it fails.
+summarized() {
+  local output
+  if ! output=$("$@" 2>&1); then
+    printf '%s\n' "$output" >&2
+    return 1
+  fi
+  printf '%s\n' "$output" | tail -n 1
+}
+
+step "agent-kit install, update and check (tests/test_agent_kit.py)"
+python3 -B -m unittest discover -s "$ROOT/tests" -p 'test_*.py' -v 2>&1
+step "distribution into fixture consumers (tests/test-distribution)"
+summarized "$ROOT/tests/test-distribution"
