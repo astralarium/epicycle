@@ -32,7 +32,8 @@ Design work uses the design-phase skill, if any (Workflow: Design phase).
 | Escalation: stuck gate     | `implementer` on the senior model                         | senior                   |
 
 Agents work on branches, commit and push each step once its gate passes and open the PRs;
-the user merges each PR with a merge commit. This holds in every project.
+the user merges each PR with a merge commit. This holds in every project. An epic's task
+branches stay local; the epic branch is pushed after each task merge.
 In an epic the orchestrator (the main agent) writes no feature code. It briefs subagents,
 runs gates, merges reviewed task branches, rules on disputes and keeps the plan doc current.
 
@@ -115,10 +116,10 @@ yourself, go to the plan's Open items, or the PR of a change.
 
 1. **Implement.** Brief the `implementer` (template below), or make a change yourself. The
    implementer (or you, for a change you make) commits each step whose gate passes, staging
-   the task's files by path, and pushes it on the task's branch (`git push -u origin HEAD`);
-   messages follow (Workflow: Commit format). Every commit of an epic task, fix and advisory
-   rounds included, carries the trailer `Task: <n>`. A change opens its draft PR at its first
-   push (`gh pr create --draft --base <base branch>`).
+   the task's files by path; a change pushes each commit (`git push -u origin HEAD`), an
+   epic's task branch stays local. Messages follow (Workflow: Commit format). Every commit of
+   an epic task, fix and advisory rounds included, carries the trailer `Task: <n>`. A change
+   opens its draft PR at its first push (`gh pr create --draft --base <base branch>`).
 2. **Gate.** Run the task's gate yourself on the branch head. Red: back to the same
    implementer (`SendMessage`) with the verbatim failure.
    Record `<review-base>`: the commit the task's branch was cut from.
@@ -142,16 +143,17 @@ yourself, go to the plan's Open items, or the PR of a change.
    commits and the answers. It raises only unresolved blocking findings and regressions from
    the fixes. Resolved and ruled findings stay closed.
 6. **Done** when the gate is green and nothing blocking remains. A change updates its
-   status in its PR. An epic task merges:
-   - When the epic branch moved since the cut, merge it into the task branch in the task's
-     worktree, `git merge -m "Merge branch '<epic branch>'" -m "Task: <n>" <epic branch>`,
-     run the gate there and push. Conflicts and a red gate go to the same implementer; the
-     same reviewer (`SendMessage`) confirms that fix range once before the merge below.
-   - In the epic's worktree,
-     `git merge --no-ff -m "Merge branch '<branch>'" -m "Task: <n>" <branch>` and push.
-     Right after the push, set the task to Done in the plan doc.
-   - Remove the task's worktree (Workflow: Worktree) and its local branch
-     (`git branch -d <branch>`); the remote branch is the user's to delete (§7).
+   status in its PR. An epic task merges in the epic's worktree:
+   - `git merge --no-ff --no-commit -m "Merge branch '<branch>'" -m "Task: <n>" <branch>`,
+     then the task's gate on the result. Green: `git commit --no-edit` and push. Right after
+     the push, set the task to Done in the plan doc.
+   - A conflict or a red gate: `git merge --abort`, leaving the epic branch unchanged. The
+     same implementer merges the epic branch into the task branch,
+     `git merge -m "Merge branch '<epic branch>'" -m "Task: <n>" <epic branch>`, fixes the
+     conflicts or the failure there and gates. The same reviewer (`SendMessage`) confirms
+     that fix range once; then the merge into the epic reruns.
+   - Remove the task's worktree (Workflow: Worktree) and its branch
+     (`git branch -d <branch>`).
 
 ## 4. Stop rules
 
@@ -202,8 +204,7 @@ yourself.
    - what it delivers (for an epic, by spec section if any);
    - verification: commands run and results;
    - user checks, rulings, open items and any spec commits;
-   - for an epic, the merged task branches, for the user to delete on the remote, and each
-     Blocked task's branch and worktree;
+   - for an epic, each Blocked task's branch and worktree;
    - the request to merge with a merge commit, never a squash, so stacked branches stay valid.
 3. An epic's increment, if any, stays In progress until the user has cleared every user
    check. The commit setting it to Done (Workflow: Increments) goes on the epic branch, or
@@ -216,8 +217,10 @@ yourself.
 Read the plan doc's statuses, `git log --grep 'Task: '`, the open PRs (`gh pr list`) and
 the worktrees (`git worktree list`): work resumes in its branch's worktree, an open task's
 status names its branch, a merged task branch that still has a worktree needs only step 6's
-cleanup, draft PRs of changes hold their state, and a PR whose base branch has merged needs
-retargeting (§1). A task in Review with an unknown round count resumes at its last round.
+cleanup, an epic's worktree with a merge in progress resumes at step 6 (its gate, or the
+conflict route when `git status` shows unmerged paths), draft PRs of changes hold their
+state, and a PR whose base branch has merged needs retargeting (§1).
+A task in Review with an unknown round count resumes at its last round.
 
 ## Briefs
 

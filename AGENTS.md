@@ -112,7 +112,7 @@ No attribution lines in commits or PRs.
   the next, and runs to a blank line; other trailers go in a paragraph of their own.
 
 All work happens on a branch and reaches `main` through a PR the user merges with a merge
-commit. Push after each commit. Undo with `git revert`.
+commit. Push after each commit; an epic's task branches stay local. Undo with `git revert`.
 Never merge to `main`, force-push, rewrite pushed history, or skip hooks.
 The kit's own hooks and guard enforce this once `core.hooksPath` is set (`DEVELOPMENT.md`).
 

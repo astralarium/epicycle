@@ -12,8 +12,9 @@ if any (Workflow: Architecture). Load the `verify` skill.
 - Stay inside the task's modules. A needed change elsewhere: stop and report it.
 - Write the acceptance tests with the code; test names are the sentences given.
 - Run the task's gate before returning. Commit each step whose gate passes, with the brief's
-  trailer (Workflow: Commit format), staging the task's files by path, and push it on the
-  branch given (`git push -u origin HEAD`). The orchestrator merges.
+  trailer (Workflow: Commit format), staging the task's files by path. Push a change's
+  branch after each commit (`git push -u origin HEAD`); an epic's task branch stays local.
+  The orchestrator merges.
 - Answering review findings: for each ID, *fixed* (what changed) or *disputed* (evidence).
   Change only what the findings require.
 
