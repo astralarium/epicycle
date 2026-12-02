@@ -67,8 +67,9 @@ The remote keeps `main`: protect it with a ruleset whose bypass list is empty, s
 against pushes made with the user's credentials, an agent's included. Where the remote offers
 no ruleset, list `main` in `protected`.
 
-The guard stops agent commands the hooks cannot see: skipping the hooks, discarding uncommitted
-work and rewriting history. Codex runs it once you approve its hook with `/hooks`.
+The guard stops agent commands the hooks cannot see: in every checkout, skipping the hooks,
+dropping the shared stash and merging a pull request; in the main checkout, discarding uncommitted
+work. Codex runs it once you approve its hook with `/hooks`.
 `agent-kit check --live` confirms each installed agent CLI is guarded.
 
 Another agent's pre-command hook calls the guard; exit 0 allows, exit 2 blocks:

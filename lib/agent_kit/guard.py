@@ -1,27 +1,78 @@
-"""The agent guard's rules: blocks the git mistakes of an agent that the git hooks cannot see:
-skipping the hooks, discarding uncommitted work and rewriting history (bin/guard-git-command).
+"""The agent guard's rules: a table of the git mistakes of an agent that the git hooks cannot see
+(bin/guard-git-command).
 
-The rules read the command text alone, as ordinary shell; a `cd` or `git -C` changes no verdict.
-Scope: an agent's mistakes. A command written to get around the guard is out of scope; branch
-protection on the remote and PR review are the backstop.
+Each simple command is judged against the checkout it targets: a literal `cd` or `git -C` before
+it in the text, else the payload's cwd. Rules apply in checkouts holding .agent-kit/, some in every
+one, some in the main checkout alone. A target the guard cannot resolve (a variable, a directory
+not yet created) takes the every-checkout rules. Text the shell refuses to run (an unclosed quote)
+passes. Scope: an agent's mistakes. A command written to get around the guard is out of scope; the
+remote's ruleset and PR review are the backstop.
 """
 
-import fnmatch
 import json
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 from . import config
 
 KIT = ".agent-kit"
-# The core.hooksPath the setup command sets.
-HOOKS_PATH = ".agent-kit/hooks"
-HOOKS_PATH_REASON = f"setting core.hooksPath to anything but {HOOKS_PATH} skips the git hooks"
-# git's false values for a boolean setting.
-FALSE = {"false", "no", "off", "0"}
+# Where a rule applies.
+EVERY = "every checkout"
+MAIN = "the main checkout"
+# The kinds of checkout holding .agent-kit/ a command targets.
+MAIN_CHECKOUT = "main"
+# A linked worktree, or a target the guard cannot resolve.
+OTHER_CHECKOUT = "other"
+
+
+class Rule(NamedTuple):
+    """Blocks `command` carrying one of `words` (an option, else its first argument) in `where`."""
+    command: str
+    words: tuple
+    where: str
+    reason: str
+
+
+RULES = (
+    Rule("git commit", ("-n", "--no-verify"), EVERY, "skips the hooks"),
+    Rule("git push", ("--no-verify",), EVERY, "skips the hooks"),
+    Rule("git stash", ("drop", "clear"), EVERY, "discards stashed work, which every worktree shares"),
+    Rule("gh pr", ("merge",), EVERY, "is the user's call"),
+    Rule("git reset", ("--hard",), MAIN, "discards uncommitted work"),
+    Rule("git checkout", ("-f", "--force"), MAIN, "discards uncommitted work"),
+    Rule("git switch", ("-f", "--force", "--discard-changes"), MAIN, "discards uncommitted work"),
+    Rule("git clean", ("-f", "--force"), MAIN, "deletes untracked files"),
+)
+
+
+class Options(NamedTuple):
+    """The options of a command that take a value."""
+    # Short flags whose value is the rest of the cluster, else the next word.
+    short: str = ""
+    # Short flags whose optional value is the rest of the cluster.
+    attached: str = ""
+    # Long options whose value is the next word unless attached with `=`.
+    long: frozenset = frozenset()
+
+
+GIT_OPTIONS = Options(short="Cc", long=frozenset({
+    "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source"}))
+GH_OPTIONS = Options(short="R", long=frozenset({"--repo"}))
+SUBCOMMAND_OPTIONS = {
+    "git commit": Options(short="mFCct", attached="Su", long=frozenset({
+        "--message", "--file", "--author", "--date", "--template", "--reuse-message", "--reedit-message",
+        "--fixup", "--squash", "--trailer", "--cleanup", "--pathspec-from-file"})),
+    "git push": Options(short="o", long=frozenset({"--repo", "--receive-pack", "--exec", "--push-option"})),
+    "git switch": Options(short="cC", long=frozenset({"--create", "--force-create", "--orphan"})),
+    "git checkout": Options(short="bB", long=frozenset({"--orphan"})),
+    "git clean": Options(short="e", long=frozenset({"--exclude"})),
+    "gh pr": GH_OPTIONS,
+}
+
 OPERATOR_CHARS = ";<>|&"
 REDIRECT = re.compile(r"&?[<>]+[&|-]?")
 HEREDOC = re.compile(r"(?<!<)<<-?$")
@@ -29,36 +80,20 @@ ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=.*", re.DOTALL)
 # A word's shape (a substitution as SUBSTITUTED) when the substitution reads as commands.
 COMMAND_SHAPE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*\+?=)?\0")
 SUBSTITUTED = "\0"
-# Shells of a whole command `<shell> -lc <script>`.
+# Shells running a script `<shell> -c <script>`, and their options taking a separate value.
 SHELLS = {"bash", "sh", "zsh"}
+SHELL_VALUE_OPTIONS = {"-o", "+o", "-O", "+O"}
+# Operators ahead of and after a command that run it in a subshell: a pipeline, a background job.
+SUBSHELL_BEFORE = {"|", "|&"}
+SUBSHELL_AFTER = {"|", "|&", "&"}
 # Words ahead of the command they run.
 KEYWORDS = {"if", "then", "do", "else", "elif", "while", "until", "!", "{", "time", "nohup"}
 # Options of timeout that take a separate value; a duration follows the options.
 TIMEOUT_VALUE_OPTIONS = {"-s", "--signal", "-k", "--kill-after"}
-# git options before the subcommand that take a separate value.
-GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env",
-                     "--super-prefix", "--attr-source"}
-COMMIT_VALUE_OPTIONS = {"--message", "--file", "--author", "--date", "--template", "--reuse-message",
-                        "--reedit-message", "--fixup", "--squash", "--trailer", "--cleanup",
-                        "--pathspec-from-file"}
-# Short commit options whose value is the rest of the cluster, else the next word.
-COMMIT_VALUE_FLAGS = "mFCct"
-# Short commit options whose optional value is the rest of the cluster.
-COMMIT_ATTACHED_FLAGS = "Su"
-PUSH_BLOCKED = {
-    "--force": "force-pushes",
-    "--force-with-lease": "force-pushes",
-    "--force-if-includes": "force-pushes",
-    "--mirror": "force-pushes every ref",
-    "--no-verify": "skips the hooks",
-}
-PUSH_VALUE_OPTIONS = {"--repo", "--receive-pack", "--exec", "--push-option"}
-# Short pull options whose value is the rest of the cluster, else the next word.
-PULL_VALUE_FLAGS = "sXjS"
-CONFIG_READS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list"}
-CONFIG_UNSETS = {"--unset", "--unset-all"}
-CONFIG_VALUE_OPTIONS = {"--file", "--blob", "--type", "--default", "--comment", "--value"}
-CONFIG_SUBCOMMANDS = {"get": "read", "list": "read", "set": "set", "unset": "unset"}
+
+
+class Unparseable(Exception):
+    """Text the shell refuses to run: an unclosed quote or substitution."""
 
 
 def scan(text, i=0, nested=False, commands=None):
@@ -66,7 +101,8 @@ def scan(text, i=0, nested=False, commands=None):
 
     Quoted text and substitutions stay inside their word. Inside `$(`, stops after its closing
     parenthesis. Returns the tokens and the index after the scanned text. Appends to `commands`
-    the body of each substitution that reads as commands.
+    (token index, body) for each word that is a substitution reading as commands. Raises
+    Unparseable on an unclosed quote or substitution.
     """
     tokens, delimiters = [], []
     state = {"word": "", "shape": "", "in_word": False, "quoted": False, "delimiter": False}
@@ -87,7 +123,7 @@ def scan(text, i=0, nested=False, commands=None):
             shape = COMMAND_SHAPE.fullmatch(state["shape"])
             body = shape and substitution_body(word[len(shape.group(1) or ""):])
             if body is not None and commands is not None:
-                commands.append(body)
+                commands.append((len(tokens) - 1, body))
         state.update(word="", shape="", in_word=False, quoted=False)
 
     depth = 0
@@ -99,7 +135,8 @@ def scan(text, i=0, nested=False, commands=None):
             i += 2
         elif char == "'":
             end = text.find("'", i + 1)
-            end = len(text) if end < 0 else end
+            if end < 0:
+                raise Unparseable("an unclosed '")
             add(text[i + 1:end], quoted=True)
             i = end + 1
         elif char == '"' or text.startswith(("$'", '$"'), i):
@@ -153,6 +190,8 @@ def scan(text, i=0, nested=False, commands=None):
         else:
             add(char)
             i += 1
+    if nested:
+        raise Unparseable("an unclosed $(")
     finish()
     return tokens, i
 
@@ -173,6 +212,8 @@ def quoted(text, i, closer):
             value, shape, i = value + text[i:end], shape + SUBSTITUTED, end
         else:
             value, shape, i = value + text[i], shape + text[i], i + 1
+    if i >= len(text):
+        raise Unparseable(f"an unclosed {closer}")
     return i + 1, value, shape
 
 
@@ -188,6 +229,8 @@ def substitution(text, i):
         i += 1
         while i < len(text) and text[i] != "`":
             i += 2 if text[i] == "\\" else 1
+        if i >= len(text):
+            raise Unparseable("an unclosed `")
         return i + 1
     return None
 
@@ -197,8 +240,8 @@ def substitution_body(word):
     if word.startswith("$((") and arithmetic(word, 3) == len(word):
         return None
     if word.startswith("$("):
-        return word[2:-1] if word.endswith(")") else word[2:]
-    return word[1:-1] if word.endswith("`") and len(word) > 1 else word[1:]
+        return word[2:-1]
+    return word[1:-1]
 
 
 def arithmetic(text, i):
@@ -227,221 +270,25 @@ def heredoc_end(text, i, delimiters):
     return min(i, len(text))
 
 
-def segments(tokens):
-    """Splits tokens into the words of each simple command; redirection targets drop out."""
-    words, redirect = [], False
-    for token, is_operator in tokens:
+def simple_commands(tokens, commands):
+    """Yields (words, substitution bodies, operator after) per simple command; redirection targets
+    drop out, and the operator after the last command is ""."""
+    bodies = {}
+    for index, body in commands:
+        bodies.setdefault(index, []).append(body)
+    words, inner, redirect = [], [], False
+    for index, (token, is_operator) in enumerate(tokens):
+        inner += bodies.get(index, [])
         if is_operator and REDIRECT.fullmatch(token):
             redirect = True
         elif is_operator:
-            if words:
-                yield words
-            words, redirect = [], False
+            yield words, inner, token
+            words, inner, redirect = [], [], False
         elif redirect:
             redirect = False
         else:
             words.append(token)
-    if words:
-        yield words
-
-
-def codex_script(tokens):
-    """The script of a whole command `<shell> -lc <script>` or `<shell> -c <script>`, or None."""
-    if any(is_operator and token != "\n" for token, is_operator in tokens):
-        return None
-    words = [token for token, is_operator in tokens if not is_operator]
-    if len(words) == 3 and os.path.basename(words[0]) in SHELLS and words[1] in ("-c", "-lc"):
-        return words[2]
-    return None
-
-
-def option_name(word):
-    return word.partition("=")[0]
-
-
-def check_commit(rest):
-    words = iter(rest)
-    for word in words:
-        if word == "--":
-            break
-        if word.startswith("--"):
-            if word == "--no-verify":
-                return "git commit --no-verify skips the hooks"
-            if "=" not in word and word in COMMIT_VALUE_OPTIONS:
-                next(words, None)
-        elif word.startswith("-") and len(word) > 1:
-            for index, flag in enumerate(word[1:], 1):
-                if flag == "n":
-                    return "git commit -n skips the hooks"
-                if flag in COMMIT_VALUE_FLAGS:
-                    if index == len(word) - 1:
-                        next(words, None)
-                    break
-                if flag in COMMIT_ATTACHED_FLAGS:
-                    break
-    return None
-
-
-def check_push(rest):
-    """git push: blocks a force push and skipping the hooks."""
-    positional, words, remote_option = [], iter(rest), False
-    for word in words:
-        if word == "--":
-            positional.extend(words)
-        elif word.startswith("--"):
-            name = option_name(word)
-            if name in PUSH_BLOCKED:
-                return f"git push {name} {PUSH_BLOCKED[name]}"
-            remote_option = remote_option or name == "--repo"
-            if "=" not in word and name in PUSH_VALUE_OPTIONS:
-                next(words, None)
-        elif word.startswith("-") and len(word) > 1:
-            for index, flag in enumerate(word[1:], 1):
-                if flag == "f":
-                    return "git push -f force-pushes"
-                if flag == "o":
-                    if index == len(word) - 1:
-                        next(words, None)
-                    break
-        else:
-            positional.append(word)
-    for refspec in positional if remote_option else positional[1:]:
-        if refspec.startswith("+"):
-            return "a +refspec force-pushes"
-    return None
-
-
-def check_pull(rest):
-    for word in rest:
-        if word == "--":
-            break
-        if word.startswith("--"):
-            if option_name(word) == "--rebase" and word.partition("=")[2].lower() != "false":
-                return "git pull --rebase rewrites history; use git pull or git merge"
-        elif word.startswith("-") and len(word) > 1:
-            for flag in word[1:]:
-                if flag == "r":
-                    return "git pull -r rewrites history; use git pull or git merge"
-                if flag in PULL_VALUE_FLAGS:
-                    break
-    return None
-
-
-def check_switch(command, rest, create_flags):
-    """git switch or checkout: blocks a forced switch. A create flag's value is the rest of its
-    cluster."""
-    discards = f"git {command} --force discards work; commit or stash it first"
-    for word in rest:
-        if word == "--":
-            break
-        if word.startswith("--"):
-            if option_name(word) in ("--force", "--discard-changes"):
-                return discards
-        elif word.startswith("-") and len(word) > 1:
-            for flag in word[1:]:
-                if flag == "f":
-                    return discards
-                if flag in create_flags:
-                    break
-    return None
-
-
-def check_clean(rest):
-    for word in rest:
-        if word == "--":
-            break
-        if word == "--force":
-            return "git clean --force deletes untracked files"
-        if word.startswith("-") and not word.startswith("--"):
-            for flag in word[1:]:
-                if flag == "f":
-                    return "git clean -f deletes untracked files"
-                if flag == "e":
-                    break
-    return None
-
-
-def setting_reason(key, value):
-    """Why setting config `key` to `value` (None: git's true) is blocked, or None."""
-    key = key.lower()
-    if key == "core.hookspath":
-        return None if value is not None and os.path.normpath(value) == HOOKS_PATH else HOOKS_PATH_REASON
-    if key == "pull.rebase" or fnmatch.fnmatchcase(key, "branch.*.rebase"):
-        if value is None or value.lower() not in FALSE:
-            return f"setting {key} makes git pull rebase, which rewrites history"
-    return None
-
-
-def check_config(rest):
-    """git config: blocks setting core.hooksPath to anything but HOOKS_PATH or unsetting it, and
-    setting git pull to rebase."""
-    mode, positional, words = None, [], iter(rest)
-    for word in words:
-        name = option_name(word)
-        if name in CONFIG_UNSETS:
-            mode = "unset"
-        elif name in CONFIG_READS or word == "-l":
-            mode = mode or "read"
-        elif word == "-f" or ("=" not in word and name in CONFIG_VALUE_OPTIONS):
-            next(words, None)
-        elif not word.startswith("-"):
-            positional.append(word)
-    if positional and positional[0] in CONFIG_SUBCOMMANDS:
-        mode = CONFIG_SUBCOMMANDS[positional.pop(0)]
-    if mode == "read" or len(positional) < (1 if mode == "unset" else 2):
-        return None
-    if mode == "unset":
-        hooks = positional[0].lower() == "core.hookspath"
-        return "unsetting core.hooksPath skips the git hooks" if hooks else None
-    return setting_reason(positional[0], positional[1])
-
-
-def check_git(args):
-    settings = []
-    while args and args[0].startswith("-"):
-        option, args = args[0], args[1:]
-        name, has_value, value = option.partition("=")
-        if not has_value and name in GIT_VALUE_OPTIONS and args:
-            value, args = args[0], args[1:]
-        if name == "-c":
-            settings.append(value)
-    for setting in settings:
-        key, has_value, value = setting.partition("=")
-        reason = setting_reason(key, value if has_value else None)
-        if reason:
-            return reason
-    if not args:
-        return None
-    sub, rest = args[0], args[1:]
-
-    if sub == "commit":
-        return check_commit(rest)
-    if sub == "push":
-        return check_push(rest)
-    if sub == "pull":
-        return check_pull(rest)
-    if sub == "switch":
-        return check_switch(sub, rest, "cC")
-    if sub == "checkout":
-        return check_switch(sub, rest, "bB")
-    if sub == "config":
-        return check_config(rest)
-    if sub == "clean":
-        return check_clean(rest)
-    if sub == "stash" and next((word for word in rest if not word.startswith("-")), None) in ("drop", "clear"):
-        return "git stash drop and clear discard work"
-    if sub == "reset" and "--hard" in rest:
-        return "git reset --hard discards work; use git revert"
-    if sub == "rebase":
-        return "git rebase rewrites history; use git revert"
-    return None
-
-
-def check_gh(args):
-    positional = [word for word in args if not word.startswith("-")]
-    if "pr" in positional and positional[positional.index("pr") + 1:][:1] == ["merge"]:
-        return "merging pull requests is the user's call"
-    return None
+    yield words, inner, ""
 
 
 def command_words(words):
@@ -479,42 +326,178 @@ def command_words(words):
     return words
 
 
-def check_words(words):
-    words = command_words(words)
-    if not words:
+def read_options(args, options, first=False):
+    """(options, arguments) of `args`: each option as (name, value), a short cluster one pair per
+    flag. With `first`, the arguments start at the first one, the words after it unread."""
+    found, arguments, i = [], [], 0
+    while i < len(args):
+        word, i = args[i], i + 1
+        if word == "--":
+            arguments += args[i:]
+            break
+        if word.startswith("--"):
+            name, attached, value = word.partition("=")
+            if not attached and name in options.long and i < len(args):
+                value, i = args[i], i + 1
+            found.append((name, value))
+        elif word.startswith("-") and len(word) > 1:
+            for index, flag in enumerate(word[1:], 2):
+                takes_value = flag in options.short or flag in options.attached
+                value = word[index:] if takes_value else ""
+                if not value and flag in options.short and i < len(args):
+                    value, i = args[i], i + 1
+                found.append(("-" + flag, value))
+                if takes_value:
+                    break
+        else:
+            arguments.append(word)
+            if first:
+                arguments += args[i:]
+                break
+    return found, arguments
+
+
+def resolve(directory, base):
+    """`directory` taken from `base`; None for a variable, a substitution or an unknown base."""
+    if "$" in directory or "`" in directory:
         return None
-    name, args = os.path.basename(words[0]), words[1:]
-    if name == "git":
-        return check_git(args)
-    if name == "gh":
-        return check_gh(args)
+    directory = os.path.expanduser(directory)
+    if not os.path.isabs(directory) and base is None:
+        return None
+    return os.path.normpath(os.path.join(base or "", directory))
+
+
+def cd_target(args, here):
+    """The directory `cd <args>` run in `here` moves to; None where it cannot be resolved."""
+    args = [word for word in args if word not in ("-L", "-P", "-e", "-@", "--")]
+    if not args:
+        return os.path.expanduser("~")
+    return None if args[0] == "-" else resolve(args[0], here)
+
+
+def shell_script(args):
+    """The script of `<shell> <args>` when its options hold -c, else None."""
+    words = iter(args)
+    for word in words:
+        if word in SHELL_VALUE_OPTIONS:
+            next(words, None)
+        elif word.startswith("--"):
+            continue
+        elif word.startswith("-") and len(word) > 1:
+            if "c" in word[1:]:
+                return next(words, None)
+        else:
+            return None
     return None
 
 
-def check(command):
-    """The reason to block `command`, or None."""
+def invocation(name, args, here):
+    """(command, options, first argument, target) of a git or gh command run in `here`, or None.
+
+    The command is `<name> <subcommand>`; the target is the directory it acts on, None when unknown.
+    """
+    if name not in ("git", "gh"):
+        return None
+    found, arguments = read_options(args, GIT_OPTIONS if name == "git" else GH_OPTIONS, first=True)
+    target = here
+    for option, value in found:
+        if name == "git" and option == "-C":
+            target = resolve(value, target)
+        elif name == "git" and option in ("--git-dir", "--work-tree"):
+            target = None
+    if not arguments:
+        return None
+    command = f"{name} {arguments[0]}"
+    found, arguments = read_options(arguments[1:], SUBCOMMAND_OPTIONS.get(command, Options()))
+    return command, {option for option, _ in found}, arguments[0] if arguments else None, target
+
+
+class Checkouts:
+    """The kind of checkout per directory: MAIN_CHECKOUT, OTHER_CHECKOUT, or None for no rules."""
+
+    def __init__(self):
+        self.cache = {}
+
+    def __call__(self, directory):
+        if directory is None or not os.path.isdir(directory):
+            return OTHER_CHECKOUT
+        if directory not in self.cache:
+            self.cache[directory] = self.read(directory)
+        return self.cache[directory]
+
+    @staticmethod
+    def read(directory):
+        result = subprocess.run(
+            ["git", "-C", directory, "rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir"],
+            capture_output=True, text=True, env=dict(config.project_env(), LC_ALL="C"))
+        if result.returncode != 0:
+            if "not a git repository" in result.stderr or "must be run in a work tree" in result.stderr:
+                return None
+            raise RuntimeError(f"git cannot find the checkout holding {directory}: {result.stderr.strip()}")
+        top, git_dir, common_dir = result.stdout.splitlines()[:3]
+        if not (Path(top) / KIT).exists():
+            return None
+        main = Path(git_dir).resolve() == (Path(directory) / common_dir).resolve()
+        return MAIN_CHECKOUT if main else OTHER_CHECKOUT
+
+
+def judge(words, here, checkouts):
+    """(the reason to block the simple command `words` run in `here`, or None; the directory the
+    commands after it run in)."""
+    words = command_words(words)
+    if not words:
+        return None, here
+    name = os.path.basename(words[0])
+    if name == "cd":
+        return None, cd_target(words[1:], here)
+    if name in SHELLS:
+        script = shell_script(words[1:])
+        return (None if script is None else check(script, here, checkouts)), here
+    parsed = invocation(name, words[1:], here)
+    if parsed is None:
+        return None, here
+    command, options, argument, target = parsed
+    for rule in RULES:
+        word = next((word for word in rule.words
+                     if (word in options if word.startswith("-") else word == argument)), None)
+        if rule.command != command or word is None:
+            continue
+        kind = checkouts(target)
+        if kind and (rule.where == EVERY or kind == MAIN_CHECKOUT):
+            place = " in the main checkout; work in a linked worktree" if rule.where == MAIN else ""
+            return f"{command} {word} {rule.reason}{place}", here
+    return None, here
+
+
+def check(command, cwd, checkouts=None):
+    """The reason to block `command` run in `cwd` (None when unknown), or None."""
+    checkouts = checkouts or Checkouts()
     commands = []
-    tokens = scan(command, commands=commands)[0]
-    script = codex_script(tokens)
-    if script is not None:
-        commands = []
-        tokens = scan(script, commands=commands)[0]
-    for segment in segments(tokens):
-        reason = check_words(segment)
+    try:
+        tokens = scan(command, commands=commands)[0]
+    except Unparseable:
+        return None
+    here, scopes, before = cwd, [], ""
+    for words, bodies, operator in simple_commands(tokens, commands):
+        for body in bodies:
+            reason = check(body, here, checkouts)
+            if reason:
+                return reason
+        reason, after = judge(words, here, checkouts)
         if reason:
             return reason
-    for body in commands:
-        reason = check(body)
-        if reason:
-            return reason
+        if before not in SUBSHELL_BEFORE and operator not in SUBSHELL_AFTER:
+            here = after
+        before = operator
+        if operator == "(":
+            scopes.append(here)
+        elif operator == ")" and scopes:
+            here = scopes.pop()
     return None
 
 
 # --- the hook ---------------------------------------------------------------------------------
 
-GUARD = Path(".agent-kit", "bin", "guard-git-command")
-# Set on a hand-off: the receiving copy decides.
-HANDED_OFF = "AGENT_KIT_GUARD_HANDED_OFF"
 USAGE = "usage: guard-git-command < <PreToolUse payload> | guard-git-command --cwd <dir> -- <command>"
 
 
@@ -523,16 +506,13 @@ class Refusal(Exception):
 
 
 def read_payload(args, stdin):
-    """(payload bytes, cwd, command) from a PreToolUse payload on stdin or `--cwd <dir> -- <command>`."""
+    """(cwd, command) from a PreToolUse payload on stdin or `--cwd <dir> -- <command>`."""
     if args:
         if len(args) != 4 or args[0] != "--cwd" or args[2] != "--":
             raise Refusal(USAGE)
-        cwd = os.path.abspath(args[1])
-        payload = {"cwd": cwd, "tool_input": {"command": args[3]}}
-        return json.dumps(payload).encode(), cwd, args[3]
-    raw = stdin.read()
+        return args[1], args[3]
     try:
-        payload = json.loads(raw)
+        payload = json.loads(stdin.read())
     except ValueError as error:
         raise Refusal(f"the payload is not JSON ({error})")
     if not isinstance(payload, dict):
@@ -546,50 +526,15 @@ def read_payload(args, stdin):
     cwd = payload.get("cwd", os.getcwd())
     if not isinstance(cwd, str) or not cwd:
         raise Refusal("cwd is not a directory name")
-    return raw, cwd, command
-
-
-def kit_checkout(cwd):
-    """The top of the checkout holding cwd when it holds .agent-kit/; None outside a work tree
-    (a bare repository and .git/ included) or in a checkout without one."""
-    result = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True,
-                            text=True, env=dict(config.project_env(), LC_ALL="C"))
-    if result.returncode == 0:
-        top = Path(result.stdout.strip())
-        return top if (top / KIT).exists() else None
-    if "not a git repository" in result.stderr or "must be run in a work tree" in result.stderr:
-        return None
-    raise RuntimeError(f"git cannot find the checkout holding {cwd}: {result.stderr.strip()}")
-
-
-def hand_off(guard, raw):
-    """Runs `guard` on the payload; 0 allows, anything else blocks (exit 2)."""
-    env = dict(config.project_env(), **{HANDED_OFF: "1"})
-    try:
-        status = subprocess.run([str(guard)], input=raw, env=env).returncode
-    except OSError as error:
-        print(f"Blocked: the guard {guard} cannot run ({error}).", file=sys.stderr)
-        return 2
-    if status not in (0, 2):
-        print(f"Blocked: the guard {guard} exited {status}.", file=sys.stderr)
-    return 0 if status == 0 else 2
+    return cwd, command
 
 
 def main(here, args, stdin):
     """The hook's exit status: 0 allows the command, 2 blocks it with the reason on stderr."""
     here = Path(here).resolve()
     try:
-        raw, cwd, command = read_payload(args, stdin)
-        # The checkout holding cwd decides with its own guard, so an agent can work in a checkout
-        # other than the one whose copy its hook calls.
-        top = kit_checkout(cwd)
-        if top is None:
-            return 0
-        guard = top / GUARD
-        if os.environ.get(HANDED_OFF) != "1" and guard.is_file() and os.access(guard, os.X_OK) \
-                and guard.resolve() != here:
-            return hand_off(guard, raw)
-        reason = check(command)
+        cwd, command = read_payload(args, stdin)
+        reason = check(command, os.path.abspath(cwd))
     except Refusal as error:
         reason = f"the guard cannot read its input and fails closed ({error})"
     except Exception as error:

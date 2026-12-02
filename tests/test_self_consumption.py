@@ -277,9 +277,9 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("working tree pre-commit", result.stderr)
 
-    def test_the_kits_guard_blocks_a_force_push(self):
+    def test_the_kits_guard_blocks_skipping_the_hooks(self):
         guard = self.kit / ".agent-kit" / "bin" / "guard-git-command"
-        result = run(guard, "--cwd", self.kit, "--", "git push --force origin feat/change", cwd=self.kit,
+        result = run(guard, "--cwd", self.kit, "--", "git push --no-verify origin feat/change", cwd=self.kit,
                      env=ENV, check=False)
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("Blocked by ", result.stderr)

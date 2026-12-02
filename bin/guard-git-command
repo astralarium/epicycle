@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Agent guard: blocks shell commands that skip the hooks, discard uncommitted work or rewrite
-history (lib/agent_kit/guard.py).
+"""Agent guard: blocks shell commands that skip the hooks, discard shared or uncommitted work or
+merge a pull request (lib/agent_kit/guard.py).
 
 Usage: guard-git-command < <payload>                (Claude Code or Codex PreToolUse hook)
        guard-git-command --cwd <dir> -- <command>   (any agent's pre-command hook)
 
 The payload is the hook's JSON: tool_input.command, run in cwd. Exits 0 to allow, 2 with the
-reason on stderr to block; any failure blocks. The guard of the checkout holding cwd decides; a
-cwd outside a checkout with .agent-kit/ runs unguarded.
+reason on stderr to block; any failure blocks. Each command is judged against the checkout it
+targets; a target outside a checkout with .agent-kit/ runs unguarded.
 """
 import sys
 from pathlib import Path

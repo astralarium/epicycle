@@ -331,7 +331,7 @@ class AgentKitTest(KitTest):
         self.edit_config(path, lfs="yes")
         git("config", "--unset", "core.hooksPath", cwd=path)
         settings = json.loads((path / ".claude/settings.json").read_text())
-        settings["permissions"]["deny"].remove("Bash(git reset --hard:*)")
+        settings["permissions"]["deny"].remove("Bash(git commit --no-verify:*)")
         (path / ".claude/settings.json").write_text(json.dumps(settings))
 
         result = self.agent_kit(path, "check", "--from", KIT, ok=False)
@@ -343,7 +343,7 @@ class AgentKitTest(KitTest):
                       "unknown Workflow key 'Gate'",
                       "agent-kit.json: lfs must be true or false",
                       "core.hooksPath is unset",
-                      ".claude/settings.json: missing the deny entry Bash(git reset --hard:*)"):
+                      ".claude/settings.json: missing the deny entry Bash(git commit --no-verify:*)"):
             self.assertIn(named, result.stderr)
         self.assertIn("agent-kit check: 8 failed", result.stderr)
 

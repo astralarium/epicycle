@@ -73,12 +73,9 @@ CLAUDE_SETTINGS = ".claude/settings.json"
 CODEX_HOOKS = ".codex/hooks.json"
 CLAUDE_GUARD = '"$CLAUDE_PROJECT_DIR"/.agent-kit/bin/guard-git-command'
 CODEX_GUARD = '"$(git rev-parse --show-toplevel)/.agent-kit/bin/guard-git-command"'
-# Required Claude permissions: deny force push, hard reset and hook skipping; ask before edits
-# to the hooks and the guard (.agent-kit/), the kit config and the agent settings.
+# Required Claude permissions: deny skipping the commit hooks; ask before edits to the hooks and
+# the guard (.agent-kit/), the kit config and the agent settings.
 DENY = (
-    "Bash(git push --force:*)",
-    "Bash(git push -f:*)",
-    "Bash(git reset --hard:*)",
     "Bash(git commit --no-verify:*)",
     "Bash(git commit -n:*)",
 )
