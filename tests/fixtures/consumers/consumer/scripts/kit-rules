@@ -1,0 +1,12 @@
+#!/usr/bin/env python3
+"""Consumer script: imports the kit's rules from .agent-kit/lib and prints where they came
+from, their revision and the verdict on the command given as arguments."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".agent-kit" / "lib"))
+import kit_rules  # noqa: E402
+
+print(Path(kit_rules.__file__).resolve())
+print(f"revision={kit_rules.REVISION}")
+print(kit_rules.blocked_reason(" ".join(sys.argv[1:])) or "allowed")

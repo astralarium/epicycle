@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Fixture guard: reads a Claude Code or Codex PreToolUse payload on stdin and exits 2 with
+the reason on stderr to block. The reason names the path of the copy that decided.
+
+The payload's cwd is where the agent works, which need not be the checkout whose copy was
+called: Claude Code keeps $CLAUDE_PROJECT_DIR at the checkout the session started in after
+entering a worktree. So this copy hands the payload to the guard of the checkout holding cwd,
+and decides itself only when that is this copy, when that checkout has no guard (it predates
+the kit) or when cwd is outside a repository."""
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve()
+
+
+def owning_guard(cwd):
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE")}
+    try:
+        top = subprocess.run(
+            ["git", "-C", cwd, "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True, check=True, env=env,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    guard = Path(top, ".agent-kit", "bin", "guard-git-command")
+    return guard.resolve() if guard.is_file() and os.access(guard, os.X_OK) else None
+
+
+def main():
+    raw = sys.stdin.buffer.read()
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict):
+        print(f"{HERE}: unreadable payload", file=sys.stderr)
+        return 2
+    cwd = payload.get("cwd")
+    target = owning_guard(cwd) if isinstance(cwd, str) and cwd else None
+    if target and target != HERE:
+        return subprocess.run([str(target)], input=raw).returncode
+
+    sys.path.insert(0, str(HERE.parent.parent / "lib"))
+    import kit_rules
+
+    command = (payload.get("tool_input") or {}).get("command", "")
+    if isinstance(command, list):
+        command = " ".join(command)
+    reason = kit_rules.blocked_reason(command)
+    if reason:
+        print(f"{HERE}: {reason}", file=sys.stderr)
+        return 2
+    return 0
+
+
+sys.exit(main())
