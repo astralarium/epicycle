@@ -21,7 +21,7 @@ After editing a block in `blocks/`, copy its text between its markers in `AGENTS
 |---|---|
 | `pre-commit` | a commit while `./check` fails (`agent-kit.json` gate) |
 | `commit-msg` | a message outside the Git section of `AGENTS.md`, with the scopes of `agent-kit.json` |
-| `pre-push` | a remote ref deletion, a non-fast-forward update |
+| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to a branch `agent-kit.json` lists as `protected` |
 
 `git push --no-verify`, the user's own override, skips `pre-push` and its Git LFS upload.
 

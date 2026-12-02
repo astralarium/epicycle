@@ -405,6 +405,17 @@ class AgentKitTest(KitTest):
                 self.edit_config(path, **fields)
                 self.assertIn(named, self.agent_kit(path, "check", "--from", KIT, ok=False).stderr)
 
+    def test_agent_kit_check_fails_on_a_protected_that_is_not_a_list_of_branch_names(self):
+        path = self.consumer()
+        for protected in ("main", [""], [1], ["main", "bad..name"], ["-main"], ["HEAD"], ["release/"],
+                          ["refs/heads/main"]):
+            with self.subTest(protected=protected):
+                self.edit_config(path, protected=protected)
+                self.assertIn("agent-kit.json: protected must be a list of branch names: `main` for refs/heads/main",
+                              self.agent_kit(path, "check", "--from", KIT, ok=False).stderr)
+        self.edit_config(path, protected=["main", "release/1"])
+        self.agent_kit(path, "check", "--from", KIT)
+
     def test_check_passes_and_status_stays_clean_after_a_consumer_script_imports_a_lib_module_with_bytecode_on(self):
         path = self.consumer()
         git("cat-file", "-e", "v1:lib/.gitignore", cwd=KIT)

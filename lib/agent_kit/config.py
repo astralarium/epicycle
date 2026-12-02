@@ -1,7 +1,7 @@
 """The checkout and its `agent-kit.json`, as the hooks and the commit checker read them.
 
-Holds the schema of gate, scopes and lfs (fields: the `bin/agent-kit` header); the hooks refuse
-a config that breaks it.
+Holds the schema of gate, scopes, lfs and protected (fields: the `bin/agent-kit` header); the
+hooks refuse a config that breaks it.
 """
 
 import json
@@ -45,17 +45,26 @@ def non_empty_list(value):
     return isinstance(value, list) and all(non_empty(v) for v in value)
 
 
+def is_branch(name):
+    """Whether git takes `name` as a branch name; a full ref name (`refs/...`) fails."""
+    return isinstance(name, str) and "\0" not in name and not name.startswith(("-", "refs/")) and \
+        name != "HEAD" and \
+        subprocess.run(["git", "check-ref-format", f"refs/heads/{name}"], capture_output=True).returncode == 0
+
+
 # A field's kind: its test and the words naming it.
 STRING = (non_empty, "a non-empty string")
 STRINGS = (non_empty_list, "a list of non-empty strings")
 FLAG = (lambda value: isinstance(value, bool), "true or false")
+BRANCHES = (lambda value: isinstance(value, list) and all(is_branch(v) for v in value),
+            "a list of branch names: `main` for refs/heads/main")
 
 # The fields the hooks serve: section -> field -> (kind, required), and top-level fields.
 SECTIONS = {
     "gate": {"command": (STRING, True), "directory": (STRING, False), "skip": (STRINGS, False)},
     "scopes": {"list": (STRINGS, True), "command": (STRING, False)},
 }
-FIELDS = {"lfs": (FLAG, True)}
+FIELDS = {"lfs": (FLAG, True), "protected": (BRANCHES, False)}
 
 
 def field_problems(label, value, kind, required):
@@ -106,6 +115,7 @@ class Config:
         self.scope_list = scopes["list"]
         self.scope_command = scopes.get("command")
         self.lfs = data["lfs"]
+        self.protected = data.get("protected") or []
 
 
 def read(root):

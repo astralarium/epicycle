@@ -26,6 +26,7 @@ its root (fields in brackets are optional):
                     [skip] (the paths whose commits skip it)
   scopes            commit scopes: list, and [command] printing more
   lfs               true or false: Git LFS on or off
+  [protected]       branch names pre-push refuses to update on any remote (default: none)
 
 The kit's own checkout consumes its working tree (`.agent-kit` links to `.`): check reads its
 `blocks/`, and install, update and check --from refuse.

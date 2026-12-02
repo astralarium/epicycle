@@ -43,12 +43,13 @@ if [ "$1" = pre-push ]; then cat >>"$log"; fi
 
 
 def config(**changes):
+    """The test config; a change to None leaves its field out."""
     data = {"version": "", "commit": "", "skills": [], "agents": [],
             "gate": {"command": GATE, "skip": ["*.md"]},
             "scopes": {"list": ["app"], "command": "printf 'tools\\n'"}, "lfs": False}
     for key, value in changes.items():
         data[key] = value
-    return data
+    return {k: v for k, v in data.items() if v is not None}
 
 
 def run(*args, cwd, env, check=True, **kwargs):
@@ -122,10 +123,12 @@ class HookCase(NamedTuple):
     # Steps from a checkout on main holding the kit commit: git arguments or a Write.
     state: list
     args: list
-    # The refusing hook's message prefix, or None for success.
+    # The refusal's stderr text up to a `:`, opening with the hook's name; None for success.
     refusal: Optional[str]
     # Git LFS on in agent-kit.json.
     lfs: bool = False
+    # agent-kit.json's protected list; None leaves it out.
+    protected: Optional[list] = None
     # The stub git-lfs first on PATH; otherwise the installed git-lfs runs.
     stub_lfs: bool = True
     # Variables for the command.
@@ -144,6 +147,11 @@ ON_FEATURE = [["switch", "-q", "-c", "epic/01-data"]]
 MESSAGE = "commit message"
 FEATURE_PUSH = ["push", "-q", "-u", "origin", "epic/01-data"]
 GATE_FAILS = (("KIT_TEST_GATE_FAIL", "1"),)
+# BASE with main on the remote, pushed past the hooks.
+MAIN_PUSHED = [*BASE, ["push", "-q", "--no-verify", "origin", "main"]]
+MAIN_AHEAD = [*MAIN_PUSHED, COMMIT]
+FEATURE_PAST_MAIN = [*MAIN_PUSHED, ["switch", "-q", "-c", "epic/01-data"], COMMIT]
+PROTECTED_MAIN = "pre-push: refusing an update of main on origin"
 
 
 def lfs_got_the_pushed_branch(base):
@@ -176,7 +184,21 @@ HOOK_CASES = [
              ["commit", "-q", "--allow-empty", "-m", "fix(nowhere): mend a tool"], MESSAGE),
     HookCase("commit-msg refuses a message outside the commit format", ON_FEATURE,
              ["commit", "-q", "--allow-empty", "-m", "x"], MESSAGE),
-    HookCase("pre-push takes an update of main", BASE, ["push", "-q", "origin", "main"], None),
+    HookCase("pre-push takes an update of main when the list is empty or absent", MAIN_AHEAD,
+             ["push", "-q", "origin", "main"], None),
+    HookCase("pre-push takes an update of main when the list is empty or absent", MAIN_AHEAD,
+             ["push", "-q", "origin", "main"], None, protected=[]),
+    HookCase("pre-push refuses an update of a protected branch", MAIN_AHEAD,
+             ["push", "-q", "origin", "main"], PROTECTED_MAIN, protected=["main"]),
+    HookCase("pre-push refuses an update of a protected branch", BASE,
+             ["push", "-q", "origin", "main"], PROTECTED_MAIN, protected=["main"]),
+    HookCase("pre-push refuses an update of a protected branch", MAIN_PUSHED,
+             ["push", "-q", "origin", "--delete", "main"], PROTECTED_MAIN, protected=["main"]),
+    HookCase("pre-push refuses an update of a protected branch", FEATURE_PAST_MAIN,
+             ["push", "-q", "origin", "epic/01-data:release/1"], "pre-push: refusing an update of release/1 on origin",
+             protected=["main", "release/1"]),
+    HookCase("pre-push takes an update of a branch the list leaves out", FEATURE_PAST_MAIN, FEATURE_PUSH, None,
+             protected=["main"]),
     HookCase("pre-push takes a new feature branch", FEATURE, FEATURE_PUSH, None),
     HookCase("pre-push takes a fast-forward update", [*PUSHED, COMMIT], ["push", "-q"], None),
     HookCase("pre-push refuses a non-fast-forward update", REWRITTEN, ["push", "-q", "--force"],
@@ -226,7 +248,7 @@ def hook_outcome(base, case, linked):
     """
     base.mkdir()
     env = case_env(base, stub_lfs=case.stub_lfs)
-    work, data = base / "work", config(lfs=case.lfs)
+    work, data = base / "work", config(lfs=case.lfs, protected=case.protected)
     git("init", "-q", "--bare", "-b", "main", "remote.git", cwd=base)
     try:
         if linked:
@@ -405,6 +427,18 @@ class HookTest(unittest.TestCase):
                      env=self.env, check=False, input="refs/heads/feature garbage\n")
         self.assertEqual(result.returncode, 1)
         self.assertIn("pre-push: cannot read pre-push input: refs/heads/feature garbage", result.stderr)
+
+    def test_pre_push_names_the_protected_branch_and_the_override_in_its_refusal(self):
+        work = self.dir / "work"
+        work.mkdir()
+        git("init", "-q", "--bare", "-b", "main", "remote.git", cwd=self.dir)
+        consumer(work, config(protected=["main"]), self.env)
+        git("remote", "add", "origin", self.dir / "remote.git", cwd=work)
+        result = git("push", "-q", "origin", "main", cwd=work, env=self.env, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pre-push: refusing an update of main on origin: agent-kit.json lists it as protected; "
+                      "the user's override is `git push --no-verify`", result.stderr)
+        self.assertEqual(git("for-each-ref", cwd=self.dir / "remote.git").stdout, "")
 
     def test_pre_push_pushes_without_git_lfs_when_git_lfs_is_off(self):
         work = self.lfs_consumer(lfs=False)
