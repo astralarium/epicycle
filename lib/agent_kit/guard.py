@@ -1,18 +1,18 @@
-"""The agent guard's rules: blocks shell commands that rewrite history, discard work, touch the
-protected branch or skip the hooks (bin/guard-git-command).
+"""The agent guard's rules: blocks an agent's git mistakes: rewriting history, discarding work,
+changing main and skipping the hooks (bin/guard-git-command).
 
-Parses ordinary shell: operators, quotes, comments, redirections, heredocs (bodies are data; an
-unquoted delimiter's body runs its substitutions), command and arithmetic substitution, wrapper
-words, `sh -c`, `eval` and `find -exec`, each nested command in its wrapper's directory. Long
-options match git's abbreviations.
+Reads ordinary shell: operators, quotes, comments, redirections and heredocs. Heredoc bodies and
+command substitutions are data. `cd`, `pushd`, `popd`, subshells and `git -C` set the checkout a
+git command acts on; a git command acting on a checkout without .agent-kit/ runs unguarded. A
+whole command `bash -lc '<script>'`, the shape Codex sends, reads as its script.
 
-Scope: an agent's git mistakes. A command written to get around the guard is out of scope;
-branch protection on the remote is the backstop. Edits to the guard, the hooks and the agent
-settings ask the user (the ask entries of .claude/settings.json).
+Scope: an agent's mistakes. A command written to get around the guard is out of scope; branch
+protection on the remote and PR review are the backstop. Edits to the guard, the hooks and the
+agent settings ask the user (the ask entries of .claude/settings.json).
 
-A payload goes to the guard of the checkout holding its cwd, which decides: an agent can work
-in another checkout or worktree than the one whose copy its hook calls. The called copy decides
-when cwd is outside a repository or in a checkout without the guard. Any failure blocks.
+A payload goes to the guard of the checkout holding its cwd, which decides: an agent can work in
+another checkout or worktree than the one whose copy its hook calls. The called copy decides when
+cwd is outside a repository or in a checkout without the guard. Any failure blocks.
 """
 
 import fnmatch
@@ -22,7 +22,6 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import NamedTuple
 
 from . import config
 
@@ -30,60 +29,33 @@ PROTECTED = config.PROTECTED_BRANCH
 PROTECTED_REF = f"refs/heads/{PROTECTED}"
 # Lifts the refusals of the git hooks; set by the user alone.
 OVERRIDE = config.OVERRIDE
+OVERRIDE_REASON = f"{OVERRIDE} is the user's override of the git hooks"
+KIT = ".agent-kit"
+# The core.hooksPath the setup command sets.
+HOOKS_PATH = ".agent-kit/hooks"
+HOOKS_PATH_REASON = f"setting core.hooksPath to anything but {HOOKS_PATH} skips the git hooks"
+# git's false values for a boolean setting.
+FALSE = {"false", "no", "off", "0"}
 OPERATOR_CHARS = ";<>|&"
 REDIRECT = re.compile(r"&?[<>]+[&|-]?")
 HEREDOC = re.compile(r"(?<!<)<<-?$")
-# Options of cd and pushd ahead of the directory.
-CD_OPTIONS = re.compile(r"-[LPe@n]+")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.DOTALL)
-CONFIG_ENVIRONMENT = re.compile(r"GIT_CONFIG[A-Za-z0-9_]*=(.*)", re.DOTALL)
-ANSI_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b",
-                "f": "\f", "v": "\v"}
-SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+# Options of cd, pushd and popd ahead of the directory.
+CD_OPTIONS = re.compile(r"-[LPe@n]+")
+# Shells of a whole command `<shell> -lc <script>`.
+SHELLS = {"bash", "sh", "zsh"}
+# Words ahead of the command they run.
+KEYWORDS = {"if", "then", "do", "else", "elif", "while", "until", "!", "{", "time", "nohup"}
+# Options of timeout that take a separate value; a duration follows the options.
+TIMEOUT_VALUE_OPTIONS = {"-s", "--signal", "-k", "--kill-after"}
 # Builtins that set the variables their arguments name.
-DECLARATIONS = {"export", "declare", "typeset", "readonly", "local", "let", "read", "printf",
-                "mapfile", "readarray"}
-FIND_ACTIONS = {"-exec", "-execdir", "-ok", "-okdir"}
-
-
-class Wrapper(NamedTuple):
-    """A word that runs the words after it."""
-
-    # Options that take a separate value.
-    values: frozenset = frozenset()
-    # Options whose value is the command's working directory.
-    chdir: frozenset = frozenset()
-    # Options whose value is more words of the command.
-    split: frozenset = frozenset()
-    # Words between the options and the command.
-    operands: int = 0
-
-
-TIMEOUT = Wrapper(frozenset({"-s", "--signal", "-k", "--kill-after"}), operands=1)
-WRAPPERS = {
-    "env": Wrapper(frozenset({"-u", "--unset", "-P", "-C", "--chdir", "-S", "--split-string"}),
-                   frozenset({"-C", "--chdir"}), frozenset({"-S", "--split-string"})),
-    "exec": Wrapper(frozenset({"-a"})),
-    "sudo": Wrapper(frozenset({"-u", "--user", "-g", "--group", "-C", "--close-from", "-D", "--chdir",
-                               "-h", "--host", "-p", "--prompt", "-r", "--role", "-t", "--type",
-                               "-T", "--command-timeout", "-U", "--other-user", "-R", "--chroot"}),
-                    frozenset({"-D", "--chdir"})),
-    "timeout": TIMEOUT,
-    "gtimeout": TIMEOUT,
-    "nice": Wrapper(frozenset({"-n", "--adjustment"})),
-    "stdbuf": Wrapper(frozenset({"-i", "--input", "-o", "--output", "-e", "--error"})),
-    "xargs": Wrapper(frozenset({"-a", "--arg-file", "-d", "--delimiter", "-E", "--eof", "-I", "-J",
-                                "-L", "--max-lines", "-n", "--max-args", "-P", "--max-procs",
-                                "-R", "-S", "-s", "--max-chars"})),
-    **{word: Wrapper() for word in ("command", "builtin", "nohup", "time", "then", "do", "else",
-                                    "elif", "if", "while", "until", "!", "{")},
-}
+DECLARATIONS = {"export", "declare", "typeset", "readonly", "local"}
 # git options before the subcommand that take a separate value.
 GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env",
                      "--super-prefix", "--attr-source"}
-COMMIT_VALUE_OPTIONS = ("--message", "--file", "--author", "--date", "--template",
-                        "--reuse-message", "--reedit-message", "--fixup", "--squash", "--trailer",
-                        "--cleanup", "--pathspec-from-file")
+COMMIT_VALUE_OPTIONS = {"--message", "--file", "--author", "--date", "--template", "--reuse-message",
+                        "--reedit-message", "--fixup", "--squash", "--trailer", "--cleanup",
+                        "--pathspec-from-file"}
 # Short commit options whose value is the rest of the cluster, else the next word.
 COMMIT_VALUE_FLAGS = "mFCct"
 # Short commit options whose optional value is the rest of the cluster.
@@ -99,51 +71,26 @@ PUSH_BLOCKED = {
     "--branches": "pushes every branch, main included",
     "--no-verify": "skips the hooks",
 }
-PUSH_VALUE_OPTIONS = ("--repo", "--receive-pack", "--exec", "--push-option")
-# git fetch options whose value is the next word unless joined with `=`.
-FETCH_VALUE_OPTIONS = ("--depth", "--deepen", "--shallow-since", "--shallow-exclude", "--jobs",
-                       "--upload-pack", "--negotiation-tip", "--refmap", "--server-option",
-                       "--filter")
-# Short fetch options whose value is the rest of the cluster, else the next word.
-FETCH_VALUE_FLAGS = "jo"
+PUSH_VALUE_OPTIONS = {"--repo", "--receive-pack", "--exec", "--push-option"}
 # Short pull options whose value is the rest of the cluster, else the next word.
 PULL_VALUE_FLAGS = "sXjS"
 BRANCH_MODES = {"m": "--move", "M": "--move", "c": "--copy", "C": "--copy", "d": "--delete",
                 "D": "--delete", "f": "--force"}
-BRANCH_VALUE_OPTIONS = ("--set-upstream-to", "--contains", "--no-contains", "--merged",
-                        "--no-merged", "--points-at", "--sort", "--format")
-# Config keys (lowercase patterns) the guard and hooks rely on; reading them stays allowed.
-PROTECTED_CONFIG = {
-    "core.hookspath": "skips the git hooks",
-    "pull.rebase": "makes git pull rebase",
-    "branch.*.rebase": "makes git pull rebase",
-    "clean.requireforce": "lets git clean delete files",
-    "alias.*": "hides commands from the guard",
-    "include.*": "loads config the guard cannot see",
-    "includeif.*": "loads config the guard cannot see",
-}
-PROTECTED_SECTIONS = {pattern.partition(".")[0] for pattern in PROTECTED_CONFIG}
-# Text in a GIT_CONFIG_* value that names a protected key.
-PROTECTED_CONFIG_TEXT = ("hookspath", "rebase", "requireforce", "alias.", "include")
-CONFIG_READS = ("--get", "--get-all", "--get-regexp", "--get-urlmatch", "--get-color",
-                "--get-colorbool", "--list")
-CONFIG_WRITES = ("--unset", "--unset-all", "--add", "--replace-all", "--edit", "--rename-section",
-                 "--remove-section")
-CONFIG_VALUE_OPTIONS = ("--file", "--blob", "--type", "--default", "--comment", "--value")
-CONFIG_SUBCOMMANDS = {"get": False, "list": False, "set": True, "unset": True, "edit": True,
-                      "rename-section": True, "remove-section": True}
-OVERRIDE_REASON = f"{OVERRIDE} is the user's override of the git hooks"
-HOOKS_PATH = "overriding core.hooksPath skips the git hooks"
+BRANCH_VALUE_OPTIONS = {"--set-upstream-to", "--contains", "--no-contains", "--merged",
+                        "--no-merged", "--points-at", "--sort", "--format"}
+CONFIG_READS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list"}
+CONFIG_UNSETS = {"--unset", "--unset-all"}
+CONFIG_VALUE_OPTIONS = {"--file", "--blob", "--type", "--default", "--comment", "--value"}
+CONFIG_SUBCOMMANDS = {"get": "read", "list": "read", "set": "set", "unset": "unset"}
 
 
-def scan(text, i, substitutions, nested):
+def scan(text, i=0, nested=False):
     """Splits shell text from `i` into (text, is_operator) tokens; heredoc bodies drop out.
 
-    Quoted text stays inside its word. Appends the source of each command substitution to
-    `substitutions`. Inside `$(`, stops after its closing parenthesis.
-    Returns the tokens, the index after the scanned text, and whether a `)` closed it.
+    Quoted text and substitutions stay inside their word. Inside `$(`, stops after its closing
+    parenthesis. Returns the tokens and the index after the scanned text.
     """
-    tokens, heredocs = [], []
+    tokens, delimiters = [], []
     state = {"word": "", "in_word": False, "quoted": False, "delimiter": False}
 
     def add(value, quoted=False):
@@ -155,7 +102,7 @@ def scan(text, i, substitutions, nested):
         if state["in_word"]:
             tokens.append((state["word"], False))
             if state["delimiter"]:
-                heredocs.append((state["word"], state["quoted"]))
+                delimiters.append(state["word"])
                 state["delimiter"] = False
         state.update(word="", in_word=False, quoted=False)
 
@@ -171,13 +118,11 @@ def scan(text, i, substitutions, nested):
             end = len(text) if end < 0 else end
             add(text[i + 1:end], quoted=True)
             i = end + 1
-        elif text.startswith("$'", i):
-            i, value = ansi_c(text, i + 2)
+        elif char == '"' or text.startswith(("$'", '$"'), i):
+            closer = text[i + 1] if char == "$" else char
+            i, value = quoted(text, i + (2 if char == "$" else 1), closer)
             add(value, quoted=True)
-        elif char == '"' or text.startswith('$"', i):
-            i, value = expand(text, i + (1 if char == '"' else 2), substitutions, '"')
-            add(value, quoted=True)
-        elif char in "$`" and (end := substitution(text, i, substitutions)) is not None:
+        elif char in "$`" and (end := substitution(text, i)) is not None:
             add(text[i:end])
             i = end
         elif char == "#" and not state["in_word"]:
@@ -186,14 +131,14 @@ def scan(text, i, substitutions, nested):
         elif char == "\n":
             finish()
             tokens.append(("\n", True))
-            i = heredoc_bodies(text, i + 1, heredocs, substitutions)
-            heredocs.clear()
+            i = heredoc_end(text, i + 1, delimiters)
+            delimiters.clear()
         elif char in " \t\r":
             finish()
             i += 1
         elif char == "(":
             finish()
-            end = arithmetic(text, i + 2, substitutions) if text.startswith("((", i) else None
+            end = arithmetic(text, i + 2) if text.startswith("((", i) else None
             if end is None:
                 depth += 1
                 tokens.append(("(", True))
@@ -204,7 +149,7 @@ def scan(text, i, substitutions, nested):
         elif char == ")":
             finish()
             if nested and depth == 0:
-                return tokens, i + 1, True
+                return tokens, i + 1
             depth -= 1
             tokens.append((")", True))
             i += 1
@@ -225,38 +170,47 @@ def scan(text, i, substitutions, nested):
             add(char)
             i += 1
     finish()
-    return tokens, i, False
+    return tokens, i
 
 
-def substitution(text, i, substitutions):
-    """Consumes the `$((`, `$(` or backtick substitution at `i`; returns the index after it, or None."""
+def quoted(text, i, closer):
+    """Reads `"…"` (closer `"`) or `$'…'` (closer `'`) text from `i`.
+
+    Returns the index after the closer and the text, substitutions as written.
+    """
+    escapes = '"\\$`\n' if closer == '"' else None
+    value = ""
+    while i < len(text) and text[i] != closer:
+        if text[i] == "\\" and i + 1 < len(text) and (escapes is None or text[i + 1] in escapes):
+            value += "" if text[i + 1] == "\n" else text[i + 1]
+            i += 2
+        elif closer == '"' and text[i] in "$`" and (end := substitution(text, i)) is not None:
+            value, i = value + text[i:end], end
+        else:
+            value, i = value + text[i], i + 1
+    return i + 1, value
+
+
+def substitution(text, i):
+    """The index after the `$((`, `$(` or backtick substitution at `i`, or None."""
     if text.startswith("$((", i):
-        end = arithmetic(text, i + 3, substitutions)
+        end = arithmetic(text, i + 3)
         if end is not None:
             return end
     if text.startswith("$(", i):
-        _, end, closed = scan(text, i + 2, [], True)
-        substitutions.append(text[i + 2:end - 1] if closed else text[i + 2:end])
-        return end
+        return scan(text, i + 2, nested=True)[1]
     if text.startswith("`", i):
-        inner, i = "", i + 1
+        i += 1
         while i < len(text) and text[i] != "`":
-            if text[i] == "\\" and text[i + 1:i + 2] in ("`", "\\", "$"):
-                i += 1
-            inner, i = inner + text[i], i + 1
-        substitutions.append(inner)
+            i += 2 if text[i] == "\\" else 1
         return i + 1
     return None
 
 
-def arithmetic(text, i, substitutions):
+def arithmetic(text, i):
     """The index after the `((…))` whose body starts at `i`; None unless it closes with `))`."""
     depth = 2
     while i < len(text):
-        end = substitution(text, i, substitutions) if text[i] in "$`" else None
-        if end is not None:
-            i = end
-            continue
         if text[i] == "(":
             depth += 1
         elif text[i] == ")":
@@ -267,59 +221,21 @@ def arithmetic(text, i, substitutions):
     return None
 
 
-def expand(text, i, substitutions, closer):
-    """Reads double-quoted text from `i` up to `closer` (None: the end), noting substitutions.
-
-    Returns the index after the closer and the text.
-    """
-    value = ""
-    while i < len(text) and text[i] != closer:
-        if text[i] == "\\" and text[i + 1:i + 2] in ('"', "\\", "$", "`", "\n"):
-            value += "" if text[i + 1] == "\n" else text[i + 1]
-            i += 2
-        elif text[i] in "$`" and (end := substitution(text, i, substitutions)) is not None:
-            value, i = value + text[i:end], end
-        else:
-            value, i = value + text[i], i + 1
-    return i + 1, value
-
-
-def ansi_c(text, i):
-    """Reads `$'…'` text from `i`; returns the index after the closing quote and the decoded text."""
-    value = ""
-    while i < len(text) and text[i] != "'":
-        if text[i] == "\\" and i + 1 < len(text):
-            escape = re.match(r"x[0-9A-Fa-f]{1,2}|[0-7]{1,3}", text[i + 1:])
-            if escape:
-                digits = escape.group()
-                value += chr(int(digits[1:], 16) if digits[0] == "x" else int(digits, 8))
-                i += 1 + len(digits)
-            else:
-                value += ANSI_ESCAPES.get(text[i + 1], text[i + 1])
-                i += 2
-        else:
-            value, i = value + text[i], i + 1
-    return i + 1, value
-
-
-def heredoc_bodies(text, i, heredocs, substitutions):
-    """Skips the bodies of `heredocs` from `i`; an unquoted delimiter's body runs its substitutions."""
-    for delimiter, quoted in heredocs:
-        lines = []
+def heredoc_end(text, i, delimiters):
+    """The index after the bodies, starting at `i`, of the heredocs ending at `delimiters`."""
+    for delimiter in delimiters:
         while i < len(text):
             end = text.find("\n", i)
             end = len(text) if end < 0 else end
             line, i = text[i:end], end + 1
             if line.strip() == delimiter:
                 break
-            lines.append(line)
-        if not quoted:
-            expand("\n".join(lines), 0, substitutions, None)
     return min(i, len(text))
 
 
 def segments(tokens):
-    """Splits tokens into the words of each simple command; redirection targets drop out."""
+    """Splits tokens into the words of each simple command, with each subshell's `(` and `)`
+    between them; redirection targets drop out."""
     words, redirect = [], False
     for token, is_operator in tokens:
         if is_operator and REDIRECT.fullmatch(token):
@@ -327,6 +243,8 @@ def segments(tokens):
         elif is_operator:
             if words:
                 yield words
+            if token in ("(", ")"):
+                yield token
             words, redirect = [], False
         elif redirect:
             redirect = False
@@ -336,19 +254,18 @@ def segments(tokens):
         yield words
 
 
-def words_of(text):
-    return [token for token, _ in scan(text, 0, [], False)[0]]
+def codex_script(tokens):
+    """The script of a whole command `<shell> -lc <script>` or `<shell> -c <script>`, or None."""
+    if any(is_operator and token != "\n" for token, is_operator in tokens):
+        return None
+    words = [token for token, is_operator in tokens if not is_operator]
+    if len(words) == 3 and os.path.basename(words[0]) in SHELLS and words[1] in ("-c", "-lc"):
+        return words[2]
+    return None
 
 
-def is_option(word, option):
-    """Whether `word` spells the long `option`, as an unambiguous abbreviation included."""
-    name = word.partition("=")[0]
-    return name == option or (len(name) >= 5 and option.startswith(name))
-
-
-def find_option(word, options):
-    """The first of `options` that `word` spells, or None."""
-    return next((option for option in options if is_option(word, option)), None)
+def option_name(word):
+    return word.partition("=")[0]
 
 
 def git_output(directory, *args):
@@ -357,38 +274,75 @@ def git_output(directory, *args):
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def protected_config(key):
-    """Why setting config `key` is blocked, or None."""
-    key = key.lower()
-    return next((f"setting {key} {reason}" for pattern, reason in PROTECTED_CONFIG.items()
-                 if fnmatch.fnmatchcase(key, pattern)), None)
-
-
 class Line:
     """State a command line carries from one command to the next."""
 
     def __init__(self, cwd):
         self.cwd = cwd
-        # (directory, git options) -> branch checked out there, after switches in the line.
+        # The directory `cd -` returns to; None until a cd in the line.
+        self.oldpwd = None
+        # The pushd stack, top last.
+        self.dirs = []
+        # (cwd, oldpwd, dirs) at each open subshell, which its `)` restores.
+        self.subshells = []
+        # directory -> branch checked out there, after switches in the line.
         self.branches = {}
         self.previous = {}
+        # directory -> whether the guard's rules apply to git commands acting there.
+        self.guarded = {}
 
-    def at(self, cwd):
-        """The line of a nested command running in `cwd`: its own directory, shared branch state."""
-        nested = Line(cwd)
-        nested.branches, nested.previous = self.branches, self.previous
-        return nested
+    def enter(self):
+        self.subshells.append((self.cwd, self.oldpwd, list(self.dirs)))
+
+    def leave(self):
+        if self.subshells:
+            self.cwd, self.oldpwd, self.dirs = self.subshells.pop()
+
+    def change_directory(self, name, args):
+        """Follows `cd`, `pushd` or `popd` with `args`; leaves cwd alone where it cannot tell."""
+        operands = list(args)
+        while operands and CD_OPTIONS.fullmatch(operands[0]):
+            operands.pop(0)
+        operands = operands[1:] if operands[:1] == ["--"] else operands
+        target = operands[0] if operands else None
+        if target is not None and target.startswith(("+", "-")) and target != "-":
+            return
+        if name == "popd":
+            if target is None and self.dirs:
+                self.move(self.dirs.pop())
+            return
+        if target == "-":
+            if self.oldpwd is not None:
+                self.move(self.oldpwd)
+            return
+        if target is None:
+            if name == "cd":
+                self.move(os.path.expanduser("~"))
+            return
+        if name == "pushd":
+            self.dirs.append(self.cwd)
+        self.move(os.path.join(self.cwd, os.path.expanduser(target)))
+
+    def move(self, directory):
+        self.oldpwd, self.cwd = self.cwd, directory
 
 
 class Repo:
-    """The repository one git invocation addresses."""
+    """The checkout one git invocation acts on."""
 
-    def __init__(self, line, directory, options):
-        self.line, self.directory, self.options = line, directory, options
-        self.key = (os.path.realpath(directory), tuple(options))
+    def __init__(self, line, directory):
+        self.line, self.directory = line, directory
+        self.key = os.path.realpath(directory)
 
     def git(self, *args):
-        return git_output(self.directory, *self.options, *args)
+        return git_output(self.directory, *args)
+
+    def guarded(self):
+        """False in a checkout without .agent-kit/; true elsewhere, outside a repository included."""
+        if self.key not in self.line.guarded:
+            top = self.git("rev-parse", "--show-toplevel")
+            self.line.guarded[self.key] = not top or os.path.exists(os.path.join(top, KIT))
+        return self.line.guarded[self.key]
 
     def branch(self):
         """The checked-out branch; empty when detached or outside a repository."""
@@ -420,9 +374,9 @@ def check_commit(rest):
         if word == "--":
             break
         if word.startswith("--"):
-            if is_option(word, "--no-verify"):
+            if word == "--no-verify":
                 return "git commit --no-verify skips the hooks"
-            if "=" not in word and find_option(word, COMMIT_VALUE_OPTIONS):
+            if "=" not in word and word in COMMIT_VALUE_OPTIONS:
                 next(words, None)
         elif word.startswith("-") and len(word) > 1:
             for index, flag in enumerate(word[1:], 1):
@@ -450,11 +404,11 @@ def check_push(rest, repo):
         if word == "--":
             positional.extend(words)
         elif word.startswith("--"):
-            blocked = find_option(word, PUSH_BLOCKED)
-            if blocked:
-                return f"git push {blocked} {PUSH_BLOCKED[blocked]}"
-            remote_option = remote_option or is_option(word, "--repo")
-            if "=" not in word and find_option(word, PUSH_VALUE_OPTIONS):
+            name = option_name(word)
+            if name in PUSH_BLOCKED:
+                return f"git push {name} {PUSH_BLOCKED[name]}"
+            remote_option = remote_option or name == "--repo"
+            if "=" not in word and name in PUSH_VALUE_OPTIONS:
                 next(words, None)
         elif word.startswith("-") and len(word) > 1:
             for index, flag in enumerate(word[1:], 1):
@@ -488,7 +442,7 @@ def check_pull(rest):
         if word == "--":
             break
         if word.startswith("--"):
-            if is_option(word, "--rebase") and word.partition("=")[2].lower() != "false":
+            if option_name(word) == "--rebase" and word.partition("=")[2].lower() != "false":
                 return "git pull --rebase rewrites history; use git pull or git merge"
         elif word.startswith("-") and len(word) > 1:
             for flag in word[1:]:
@@ -509,13 +463,13 @@ def check_switch(command, rest, repo, create_flags, create_options, takes_paths)
             paths = takes_paths and bool(remaining)
             positional.extend([] if takes_paths else remaining)
         elif word.startswith("--"):
-            option = find_option(word, create_options)
-            if option:
+            name = option_name(word)
+            if name in create_options:
                 created = word.partition("=")[2] or next(words, None)
-            elif find_option(word, ("--force", "--discard-changes")):
+            elif name in ("--force", "--discard-changes"):
                 return discards
-            detached = detached or is_option(word, "--detach")
-            paths = paths or is_option(word, "--pathspec-from-file")
+            detached = detached or name == "--detach"
+            paths = paths or name == "--pathspec-from-file"
         elif word.startswith("-") and len(word) > 1:
             letters = word[1:]
             detached = detached or (not takes_paths and "d" in letters)
@@ -551,10 +505,10 @@ def check_branch(rest, repo):
         if word == "--":
             positional.extend(words)
         elif word.startswith("--"):
-            mode = find_option(word, set(BRANCH_MODES.values()))
-            if mode:
-                modes.add(mode)
-            elif "=" not in word and find_option(word, BRANCH_VALUE_OPTIONS):
+            name = option_name(word)
+            if name in BRANCH_MODES.values():
+                modes.add(name)
+            elif "=" not in word and name in BRANCH_VALUE_OPTIONS:
                 next(words, None)
         elif word.startswith("-") and len(word) > 1:
             for index, flag in enumerate(word[1:], 1):
@@ -589,8 +543,8 @@ def check_worktree(rest):
         if word == "--":
             positional.extend(words)
         elif word.startswith("--"):
-            detached = detached or is_option(word, "--detach")
-            if "=" not in word and is_option(word, "--reason"):
+            detached = detached or word == "--detach"
+            if word == "--reason":
                 next(words, None)
         elif word.startswith("-") and len(word) > 1:
             for index, flag in enumerate(word[1:], 1):
@@ -611,64 +565,18 @@ def check_worktree(rest):
     return None
 
 
-def ref_arguments(rest, value_flags):
-    """The positional words of a plumbing command whose `value_flags` take the next word."""
+def check_update_ref(rest, repo):
     positional, words = [], iter(rest)
     for word in words:
-        if word in value_flags:
+        if word == "-m":
             next(words, None)
         elif not word.startswith("-"):
             positional.append(word)
-    return positional
-
-
-def check_update_ref(rest, repo):
-    if "--stdin" in rest:
-        return "git update-ref --stdin moves refs the guard cannot see"
-    ref = (ref_arguments(rest, ("-m",)) or [""])[0]
+    ref = (positional or [""])[0]
     if ref == "HEAD" and "--no-deref" not in rest:
         ref = f"refs/heads/{repo.branch()}"
     if ref == PROTECTED_REF:
         return f"moving {PROTECTED} is the user's call"
-    if ref.startswith("refs/remotes/"):
-        return "remote-tracking refs come from git fetch; the main hook trusts them"
-    return None
-
-
-def check_fetch(rest):
-    """Refuses refspecs that write remote-tracking refs from anywhere but their remote."""
-    positional, words = [], iter(rest)
-    for word in words:
-        if not word.startswith("-"):
-            positional.append(word)
-        elif word.startswith("--"):
-            if "=" not in word and find_option(word, FETCH_VALUE_OPTIONS):
-                next(words, None)
-        else:
-            flags = word[1:]
-            index = next((i for i, flag in enumerate(flags) if flag in FETCH_VALUE_FLAGS), None)
-            if index == len(flags) - 1:
-                next(words, None)
-    if len(positional) < 2:
-        return None
-    remote, refspecs = positional[0], positional[1:]
-    for spec in refspecs:
-        destination = spec.lstrip("+").partition(":")[2]
-        if destination.startswith(("refs/remotes/", "remotes/")):
-            tracked = destination.removeprefix("refs/").removeprefix("remotes/").split("/")[0]
-            if tracked != remote:
-                return "remote-tracking refs come from their own remote; the main hook trusts them"
-    return None
-
-
-def check_symbolic_ref(rest, repo):
-    positional = ref_arguments(rest, ("-m",))
-    if len(positional) < 2 or positional[0] != "HEAD":
-        return None
-    if positional[1] == PROTECTED_REF:
-        return f"checking out {PROTECTED} is the user's call; work on a feature branch"
-    if positional[1].startswith("refs/heads/"):
-        repo.switch(positional[1].removeprefix("refs/heads/"))
     return None
 
 
@@ -676,7 +584,7 @@ def check_clean(rest):
     for word in rest:
         if word == "--":
             break
-        if word.startswith("--") and is_option(word, "--force"):
+        if word == "--force":
             return "git clean --force deletes untracked files"
         if word.startswith("-") and not word.startswith("--"):
             for flag in word[1:]:
@@ -687,61 +595,63 @@ def check_clean(rest):
     return None
 
 
+def setting_reason(key, value):
+    """Why setting config `key` to `value` (None: git's true) is blocked, or None."""
+    key = key.lower()
+    if key == "core.hookspath":
+        return None if value is not None and os.path.normpath(value) == HOOKS_PATH else HOOKS_PATH_REASON
+    if key == "pull.rebase" or fnmatch.fnmatchcase(key, "branch.*.rebase"):
+        if value is None or value.lower() not in FALSE:
+            return f"setting {key} makes git pull rebase, which rewrites history"
+    return None
+
+
 def check_config(rest):
+    """git config: blocks setting core.hooksPath to anything but HOOKS_PATH or unsetting it, and
+    setting git pull to rebase."""
     mode, positional, words = None, [], iter(rest)
     for word in words:
-        if word.startswith("--"):
-            write = find_option(word, CONFIG_WRITES)
-            if write:
-                mode = write
-            elif find_option(word, CONFIG_READS):
-                mode = mode or "read"
-            elif "=" not in word and find_option(word, CONFIG_VALUE_OPTIONS):
-                next(words, None)
-        elif word.startswith("-") and len(word) > 1:
-            if "e" in word:
-                mode = "--edit"
-            elif "l" in word:
-                mode = mode or "read"
-            if word.endswith("f"):
-                next(words, None)
-        else:
+        name = option_name(word)
+        if name in CONFIG_UNSETS:
+            mode = "unset"
+        elif name in CONFIG_READS or word == "-l":
+            mode = mode or "read"
+        elif word == "-f" or ("=" not in word and name in CONFIG_VALUE_OPTIONS):
+            next(words, None)
+        elif not word.startswith("-"):
             positional.append(word)
     if positional and positional[0] in CONFIG_SUBCOMMANDS:
-        subcommand = positional.pop(0)
-        mode = f"--{subcommand}" if CONFIG_SUBCOMMANDS[subcommand] else "read"
-    if mode == "read" or (mode is None and len(positional) < 2):
+        mode = CONFIG_SUBCOMMANDS[positional.pop(0)]
+    if mode == "read" or len(positional) < (1 if mode == "unset" else 2):
         return None
-    if mode == "--edit":
-        return "git config --edit can change what the guard and hooks rely on"
-    if not positional:
-        return None
-    if mode in ("--rename-section", "--remove-section"):
-        section = positional[0].lower().partition(".")[0]
-        return f"git config {mode} {section} drops what the guard and hooks rely on" \
-            if section in PROTECTED_SECTIONS else None
-    return protected_config(positional[0])
+    if mode == "unset":
+        hooks = positional[0].lower() == "core.hookspath"
+        return "unsetting core.hooksPath skips the git hooks" if hooks else None
+    return setting_reason(positional[0], positional[1])
 
 
-def check_git(args, cwd, line):
-    directory, options = cwd, []
+def check_git(args, line):
+    directory, settings = line.cwd, []
     while args and args[0].startswith("-"):
         option, args = args[0], args[1:]
         name, has_value, value = option.partition("=")
         if not has_value and name in GIT_VALUE_OPTIONS and args:
             value, args = args[0], args[1:]
-        if name in ("-c", "--config-env"):
-            reason = protected_config(value.partition("=")[0])
-            if reason:
-                return reason
         if name == "-C":
             directory = os.path.join(directory, os.path.expanduser(value))
-        if name in ("--git-dir", "--work-tree"):
-            options.append(f"{name}={value}")
+        if name == "-c":
+            settings.append(value)
+    repo = Repo(line, directory)
+    if not repo.guarded():
+        return None
+    for setting in settings:
+        key, has_value, value = setting.partition("=")
+        reason = setting_reason(key, value if has_value else None)
+        if reason:
+            return reason
     if not args:
         return None
     sub, rest = args[0], args[1:]
-    repo = Repo(line, directory, options)
 
     if sub == "commit":
         return check_commit(rest)
@@ -759,17 +669,13 @@ def check_git(args, cwd, line):
         return check_worktree(rest)
     if sub == "update-ref":
         return check_update_ref(rest, repo)
-    if sub == "fetch":
-        return check_fetch(rest)
-    if sub == "symbolic-ref":
-        return check_symbolic_ref(rest, repo)
     if sub == "config":
         return check_config(rest)
     if sub == "clean":
         return check_clean(rest)
     if sub == "stash" and next((word for word in rest if not word.startswith("-")), None) in ("drop", "clear"):
         return "git stash drop and clear discard work"
-    if sub == "reset" and any(word.startswith("--") and is_option(word, "--hard") for word in rest):
+    if sub == "reset" and "--hard" in rest:
         return "git reset --hard discards work; use git revert"
     if sub == "rebase":
         return "git rebase rewrites history; use git revert"
@@ -785,107 +691,74 @@ def check_gh(args):
     return None
 
 
-def shell_script(args):
-    """The command string of `sh -c <string>`, or None."""
-    words, runs_string = iter(args), False
-    for word in words:
-        if word in ("-o", "+o", "-O", "+O"):
-            next(words, None)
-        elif re.fullmatch(r"[-+][A-Za-z]+", word):
-            runs_string = runs_string or (word[0] == "-" and "c" in word)
-        elif not word.startswith("--"):
-            return word if runs_string else None
-    return None
-
-
-def unwrap(words, cwd):
-    """Drops assignments and wrapper words ahead of the command they run.
-
-    Returns the command's words, its working directory and the variables assigned on the way.
-    """
+def command_words(words):
+    """The words of the command a simple command runs, and the variables assigned ahead of it."""
     assigned = []
     while words:
-        if ASSIGNMENT.fullmatch(words[0]):
-            assigned.append(words[0].partition("=")[0])
+        word = words[0]
+        if ASSIGNMENT.fullmatch(word):
+            assigned.append(word.partition("=")[0])
+        elif os.path.basename(word) == "env":
             words = words[1:]
+            while words and words[0].startswith("-"):
+                option, words = words[0], words[1:]
+                if option == "--":
+                    break
+                if option in ("-u", "--unset") and words:
+                    words = words[1:]
             continue
-        wrapper = WRAPPERS.get(words[0])
-        if wrapper is None:
+        elif os.path.basename(word) in ("timeout", "gtimeout"):
+            words = words[1:]
+            while words and words[0].startswith("-"):
+                option, words = words[0], words[1:]
+                if option == "--":
+                    break
+                if option in TIMEOUT_VALUE_OPTIONS and words:
+                    words = words[1:]
+        elif word == "command":
+            if words[1:2] and words[1] in ("-v", "-V"):
+                return [], assigned
+            if words[1:2] == ["-p"]:
+                words = words[1:]
+        elif word not in KEYWORDS:
             break
         words = words[1:]
-        while words and words[0].startswith("-") and words[0] != "--":
-            option, words = words[0], words[1:]
-            name, has_value, value = option.partition("=")
-            if not has_value and name in wrapper.values and words:
-                value, words = words[0], words[1:]
-            if name in wrapper.chdir:
-                cwd = os.path.join(cwd, os.path.expanduser(value))
-            if name in wrapper.split:
-                words = words_of(value) + words
-        if words and words[0] == "--":
-            words = words[1:]
-        words = words[wrapper.operands:]
-    return words, cwd, assigned
-
-
-def check_find(args, line):
-    for index, word in enumerate(args):
-        if word in FIND_ACTIONS:
-            command = args[index + 1:]
-            end = next((i for i, w in enumerate(command) if w in (";", "+")), len(command))
-            reason = check_words(command[:end], line)
-            if reason:
-                return reason
-    return None
+    return words, assigned
 
 
 def check_words(words, line):
-    for word in words:
-        match = CONFIG_ENVIRONMENT.fullmatch(word)
-        if match and any(text in match.group(1).lower() for text in PROTECTED_CONFIG_TEXT):
-            return HOOKS_PATH if "hookspath" in match.group(1).lower() else \
-                "GIT_CONFIG_* overrides change what the guard and hooks rely on"
-    words, cwd, assigned = unwrap(words, line.cwd)
+    words, assigned = command_words(words)
     if OVERRIDE in assigned:
         return OVERRIDE_REASON
     if not words:
         return None
     name, args = os.path.basename(words[0]), words[1:]
-    if name in DECLARATIONS and any(word.partition("=")[0] == OVERRIDE for word in args):
+    if name in DECLARATIONS and any(option_name(word) == OVERRIDE for word in args):
         return OVERRIDE_REASON
-    if name in ("cd", "pushd"):
-        operands = list(args)
-        while operands and CD_OPTIONS.fullmatch(operands[0]):
-            operands.pop(0)
-        operands = operands[1:] if operands[:1] == ["--"] else operands
-        if operands and operands[0] != "-" and not operands[0].startswith("+"):
-            line.cwd = os.path.join(cwd, os.path.expanduser(operands[0]))
+    if name in ("cd", "pushd", "popd"):
+        line.change_directory(name, args)
     if name == "git":
-        return check_git(args, cwd, line)
+        return check_git(args, line)
     if name == "gh":
         return check_gh(args)
-    if name == "find":
-        return check_find(args, line.at(cwd))
-    if name in SHELLS:
-        script = shell_script(args)
-        return check(script, line.at(cwd)) if script is not None else None
-    if name == "eval":
-        return check(" ".join(args), line if cwd == line.cwd else line.at(cwd))
     return None
 
 
 def check(command, line):
     """The reason to block `command`, or None."""
-    substitutions = []
-    tokens, _, _ = scan(command, 0, substitutions, False)
-    for inner in substitutions:
-        reason = check(inner, line)
-        if reason:
-            return reason
-    for words in segments(tokens):
-        reason = check_words(words, line)
-        if reason:
-            return reason
+    tokens = scan(command)[0]
+    script = codex_script(tokens)
+    if script is not None:
+        tokens = scan(script)[0]
+    for segment in segments(tokens):
+        if segment == "(":
+            line.enter()
+        elif segment == ")":
+            line.leave()
+        else:
+            reason = check_words(segment, line)
+            if reason:
+                return reason
     return None
 
 
