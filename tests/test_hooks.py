@@ -158,6 +158,10 @@ PICKABLE = [*SYNCED, ["switch", "-q", "-c", "side"], Write("side.md", "b\n"), ["
 BEHIND = [*SYNCED, ["switch", "-q", "-c", "ahead"], COMMIT, ["push", "-q", "origin", "ahead:main"],
           ["switch", "-q", "main"], ["branch", "-q", "-D", "ahead"]]
 ON_FEATURE = [["switch", "-q", "-c", "epic/01-data"]]
+# BEHIND on a feature branch.
+LAGGING = [*BEHIND, *ON_FEATURE]
+# PUSHED with main one commit ahead of origin/main.
+DIVERGED = [*PUSHED, ["switch", "-q", "main"], COMMIT, ["switch", "-q", "epic/01-data"]]
 TRANSACTION = "reference-transaction"
 MESSAGE = "commit message"
 NO_VERIFY_COMMIT = ["commit", "-q", "--no-verify", "--allow-empty", "-m", "chore: x"]
@@ -239,16 +243,29 @@ HOOK_CASES = [
              ["am", "-q", "../patches/0001-docs-side.patch"], False, TRANSACTION),
     HookCase("reference-transaction refuses a reset of main", SYNCED, ["reset", "-q", "HEAD~1"],
              False, TRANSACTION),
-    HookCase("reference-transaction refuses a deletion of main", PUSHED, ["branch", "-D", "main"],
-             False, TRANSACTION),
-    HookCase("reference-transaction refuses a deletion of main merged into the feature branch", PUSHED,
-             ["branch", "-d", "main"], False, TRANSACTION),
+    HookCase("reference-transaction takes a deletion of main that origin/main contains", PUSHED,
+             ["branch", "-D", "main"], False, None),
+    HookCase("reference-transaction takes a deletion of main lagging origin/main", LAGGING,
+             ["branch", "-d", "main"], False, None),
+    HookCase("reference-transaction refuses a deletion of main holding commits outside origin/main",
+             DIVERGED, ["branch", "-D", "main"], False, TRANSACTION),
+    HookCase("reference-transaction refuses update-ref deleting main holding commits outside origin/main",
+             DIVERGED, ["update-ref", "-d", "refs/heads/main"], False, TRANSACTION),
+    HookCase("reference-transaction takes pack-refs on a feature branch", PUSHED,
+             ["pack-refs", "--all"], False, None),
+    HookCase("reference-transaction takes pack-refs on a feature branch with main lagging origin/main",
+             LAGGING, ["pack-refs", "--all"], False, None),
+    HookCase("reference-transaction takes gc on a feature branch", PUSHED, ["gc", "-q"], False, None),
+    HookCase("reference-transaction takes gc on a feature branch with main lagging origin/main", LAGGING,
+             ["gc", "-q"], False, None),
     HookCase("reference-transaction refuses a forced move of main", PUSHED, ["branch", "-f", "main", "HEAD"],
              False, TRANSACTION),
-    HookCase("reference-transaction refuses a rename of main", PUSHED, ["branch", "-m", "main", "old-main"],
-             False, TRANSACTION),
-    HookCase("reference-transaction refuses a rename of main from main", SYNCED, ["branch", "-m", "renamed"],
-             False, TRANSACTION),
+    HookCase("reference-transaction refuses a rename of main holding commits outside origin/main", DIVERGED,
+             ["branch", "-m", "main", "old-main"], False, TRANSACTION),
+    HookCase("reference-transaction refuses a rename of main holding commits outside origin/main from main",
+             [*SYNCED, COMMIT], ["branch", "-m", "renamed"], False, TRANSACTION),
+    HookCase("reference-transaction takes a rename of main that origin/main contains", PUSHED,
+             ["branch", "-m", "main", "old-main"], False, None),
     HookCase("reference-transaction refuses update-ref of refs/heads/main", PUSHED,
              ["update-ref", "refs/heads/main", "HEAD"], False, TRANSACTION),
     HookCase("reference-transaction refuses update-ref of HEAD on main", SYNCED,
@@ -344,7 +361,7 @@ def hook_outcome(base, case, linked):
                  check=False)
     stderr, command = result.stderr.strip(), f"git {' '.join(case.args)}"
     failure = None
-    if case.refusal is None and result.returncode != 0:
+    if case.refusal is None and (result.returncode != 0 or f"{TRANSACTION}:" in stderr):
         failure = f"FAIL {case.sentence}: expected success, exit {result.returncode}: {command}\n     {stderr}"
     elif case.refusal is not None and (result.returncode == 0 or f"{case.refusal}:" not in stderr):
         failure = f"FAIL {case.sentence}: expected a {case.refusal} refusal, exit {result.returncode}: " \

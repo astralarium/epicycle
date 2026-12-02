@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
 # Refuses, before git writes it, any change of refs/heads/main other than a move to
-# refs/remotes/origin/main: commits, amends, reverts, cherry-picks, am, resets, deletions and
-# fetches into main all stop here; a fast-forward pull or `git merge --ff-only origin/main`
-# passes. KIT_ALLOW_MAIN=1 lifts the refusal. A copy onto main (`branch -C x main`) writes outside
-# the transaction and moves main; a forced rename (`branch -M x main`) deletes its source before
-# this hook refuses; so the agent guard refuses both from the command text.
+# refs/remotes/origin/main or a deletion of a main that origin/main contains: commits, amends,
+# reverts, cherry-picks, am, resets and fetches into main stop here, as do deletions and renames
+# of a main holding commits outside origin/main; a fast-forward pull and `git merge --ff-only
+# origin/main` pass. `git pack-refs` and `git gc` prune a loose main by deleting it: they pass
+# while origin/main contains main, and the prune is refused while main holds commits outside it
+# or origin/main is missing. KIT_ALLOW_MAIN=1 lifts the refusal. A copy onto main (`branch -C x
+# main`) writes outside the transaction and moves main; a forced rename (`branch -M x main`)
+# deletes its source before this hook refuses; so the agent guard refuses both from the command
+# text.
 set -euo pipefail
 updates=$(cat)
 if [[ "$1" != prepared || "${KIT_ALLOW_MAIN:-}" == 1 ]]; then
   exit 0
 fi
-# origin/main as this transaction leaves it: a fetch can move it alongside main.
+zero='^0+$'
+# origin/main as this transaction leaves it: a fetch can move or delete it alongside main.
 origin=""
 while read -r old new ref; do
   if [[ "$ref" == refs/remotes/origin/main ]]; then
@@ -18,6 +23,9 @@ while read -r old new ref; do
   fi
 done <<<"$updates"
 origin=${origin:-$(git rev-parse -q --verify refs/remotes/origin/main || true)}
+if [[ "$origin" =~ $zero ]]; then
+  origin=""
+fi
 status=0
 while read -r old new ref; do
   # Case-insensitive: on APFS a loose refs/heads/MAIN is the file of refs/heads/main.
@@ -25,7 +33,24 @@ while read -r old new ref; do
     continue
   fi
   current=$(git rev-parse -q --verify "$ref" || true)
-  if [[ "$new" == "$current" ]] || [[ -n "$origin" && ! "$new" =~ ^0+$ && "$new" == "$origin" ]]; then
+  if [[ "$new" == "$current" ]] || [[ -n "$origin" && "$new" == "$origin" ]]; then
+    continue
+  fi
+  if [[ "$new" =~ $zero ]]; then
+    # An unchecked deletion carries an all-zero old value.
+    deleted=$old
+    if [[ "$deleted" =~ $zero ]]; then
+      deleted=$current
+    fi
+    if [[ -z "$deleted" ]]; then
+      continue
+    fi
+    if [[ -n "$origin" ]] && git merge-base --is-ancestor "$deleted" "$origin" 2>/dev/null; then
+      continue
+    fi
+    echo "reference-transaction: refusing to delete $ref at ${deleted:0:12}, which holds commits" \
+      "outside origin/main; work on a feature branch (KIT_ALLOW_MAIN=1 overrides)" >&2
+    status=1
     continue
   fi
   echo "reference-transaction: refusing to move $ref to ${new:0:12}, which is not origin/main;" \

@@ -21,7 +21,7 @@ After editing a block in `blocks/`, copy its text between its markers in `AGENTS
 |---|---|
 | `pre-commit` | a commit while `./check` fails (`agent-kit.json` gate) |
 | `commit-msg` | a message outside the Git section of `AGENTS.md`, with the scopes of `agent-kit.json` |
-| `reference-transaction` | any move of `main` other than to `origin/main` |
+| `reference-transaction` | any move of `main` other than to `origin/main`; a deletion of a `main` holding commits outside `origin/main` |
 | `pre-push` | a push to `main`, a remote ref deletion, a non-fast-forward update |
 
 `KIT_ALLOW_MAIN=1` is for the user's own work on `main`. It lifts the `reference-transaction`
