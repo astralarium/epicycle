@@ -31,10 +31,10 @@ Design work uses the design-phase skill, if any (Workflow: Design phase).
 | Escalation: dispute        | `reviewer` on the senior model                            | senior                   |
 | Escalation: stuck gate     | `implementer` on the senior model                         | senior                   |
 
-Agents work on branches, commit and push each task once its gate passes and open the PRs;
+Agents work on branches, commit and push each step once its gate passes and open the PRs;
 the user merges each PR with a merge commit. This holds in every project.
 In an epic the orchestrator (the main agent) writes no feature code. It briefs subagents,
-runs gates, commits, rules on disputes and keeps the plan doc current.
+runs gates, merges reviewed task branches, rules on disputes and keeps the plan doc current.
 
 ## 0. Size the work
 
@@ -67,7 +67,9 @@ asks for) is a series of changes, stacked when one builds on another.
   where `<main>` is the main checkout (the first entry of `git worktree list`), `<repo>` its
   folder name and `<folder>` the branch name with `-` for `/`; every worktree, a stacked
   child's included, sits in that one folder beside the main checkout.
-  Every agent on the work runs in it; it is removed after the merge (§7).
+  Every agent runs in its branch's worktree: the epic's own agents in the epic's, a task's
+  in its task worktree (§3). The branch's worktree is removed after the merge (§7); a
+  task's, in §3 step 6.
 - The PR targets the base branch: `main`, or the parent branch. Once a parent's PR merges,
   retarget each child PR to the merged parent's own base (`gh pr edit <n> --base <branch>`).
   The user merges each PR with a merge commit, never a squash: merge commits keep the
@@ -99,29 +101,39 @@ and no execution or review logs. Every edit to it keeps to this.
 
 ## 3. Task loop
 
-One task at a time, in plan order: one working tree (the branch's worktree, §1), one build
-directory, one running app for the UI driver, if any (Workflow: UI driver).
+A change runs in its branch's worktree (§1). In an epic, each task, fix tasks included,
+runs on its own task branch, named as a change (Workflow: Branches) and cut from the epic
+branch's head when it starts, in its own worktree (Workflow: Worktree). The task's
+implementer, gate runs and reviewers work there, with its own build directory and running
+app for the UI driver, if any (Workflow: UI driver). While open, the task's plan status
+names its branch; commit that status on the epic branch before cutting the task branch. The
+epic branch receives each task as one merge once its review passes (step 6). Tasks may run
+at once when they touch disjoint modules and neither depends on the other; otherwise they
+run in plan order.
 Open items (a spec gap or contradiction, out-of-scope work), reported by any agent or found
 yourself, go to the plan's Open items, or the PR of a change.
 
 1. **Implement.** Brief the `implementer` (template below), or make a change yourself. The
-   implementer edits and runs the gate; it never commits.
-2. **Gate and commit.** Run the task's gate yourself. Red: back to the same implementer
-   (`SendMessage`) with the verbatim failure. Green: commit and push
-   (`git push -u origin HEAD`); messages follow (Workflow: Commit format). Every commit of an
-   epic task, fix and advisory rounds included, carries the trailer `Task: <n>`; every commit
-   is pushed. A change opens its draft PR at this first push (`gh pr create --draft --base <base branch>`).
-   Record `<review-base>`: the commit before the task's first commit.
+   implementer (or you, for a change you make) commits each step whose gate passes, staging
+   the task's files by path, and pushes it on the task's branch (`git push -u origin HEAD`);
+   messages follow (Workflow: Commit format). Every commit of an epic task, fix and advisory
+   rounds included, carries the trailer `Task: <n>`. A change opens its draft PR at its first
+   push (`gh pr create --draft --base <base branch>`).
+2. **Gate.** Run the task's gate yourself on the branch head. Red: back to the same
+   implementer (`SendMessage`) with the verbatim failure.
+   Record `<review-base>`: the commit the task's branch was cut from.
 3. **Review, round 1.** A fresh `reviewer` gets the goal, spec sections and acceptance
-   entries, if any, the acceptance tests and the range `<review-base>..HEAD`, never the
-   implementer's summary. Findings are **blocking** or **advisory** (`reviewer` agent). A
-   change limited to prose docs, or a one-line fix, skips review, unless it touches a path
-   in (Workflow: Always reviewed). Epic tasks are always reviewed.
+   entries, if any, the acceptance tests and the range `<review-base>..<branch>`, with
+   `<branch>` the task's branch, never the implementer's summary. Findings are **blocking**
+   or **advisory** (`reviewer` agent). A change limited to prose docs, or a one-line fix,
+   skips review, unless it touches a path in (Workflow: Always reviewed). Epic tasks are
+   always reviewed.
 4. **Settle.**
-   - No blocking findings: one pass on the advisory findings worth taking, gate, commit.
-     Advisory fixes get no further review.
+   - No blocking findings: the same implementer (or you, for a change you make) makes one
+     pass on the advisory findings worth taking, gates and commits. Advisory fixes get no
+     further review.
    - Blocking findings: the same implementer answers each: _fixed_, or _disputed_ with
-     evidence. Gate, commit the fixes.
+     evidence. It gates and commits the fixes.
    - **Rulings.** You may close a disputed blocking finding only with a citation: spec text,
      a test, or a measurement. Record each with that citation: in the plan's Rulings, or in
      the PR of a change. A ruling that shapes later tasks is also a binding decision. A
@@ -129,8 +141,17 @@ yourself, go to the plan's Open items, or the PR of a change.
 5. **Review, rounds 2–3.** The same reviewer (`SendMessage`) gets the range of the fix
    commits and the answers. It raises only unresolved blocking findings and regressions from
    the fixes. Resolved and ruled findings stay closed.
-6. **Done** when the gate is green and nothing blocking remains. Update the task's status:
-   in the plan doc, or in the PR of a change.
+6. **Done** when the gate is green and nothing blocking remains. A change updates its
+   status in its PR. An epic task merges:
+   - When the epic branch moved since the cut, merge it into the task branch in the task's
+     worktree, `git merge -m "Merge branch '<epic branch>'" -m "Task: <n>" <epic branch>`,
+     run the gate there and push. Conflicts and a red gate go to the same implementer; the
+     same reviewer (`SendMessage`) confirms that fix range once before the merge below.
+   - In the epic's worktree,
+     `git merge --no-ff -m "Merge branch '<branch>'" -m "Task: <n>" <branch>` and push.
+     Right after the push, set the task to Done in the plan doc.
+   - Remove the task's worktree (Workflow: Worktree) and its local branch
+     (`git branch -d <branch>`); the remote branch is the user's to delete (§7).
 
 ## 4. Stop rules
 
@@ -148,12 +169,14 @@ Each route runs once per task:
 - **Dispute**: the same implementer makes one pass on the upheld findings, gate, commit;
   the ruling reviewer confirms once (`SendMessage`).
 - **Stuck gate**: the senior-model pass, then the gate.
-- **Re-plan**: the re-scoped task restarts at round 1. Tasks split from it share its spent
+- **Re-plan**: the re-scoped task keeps its branch and restarts at round 1; each task split
+  from it gets a new task branch cut from the epic head. Tasks split from it share its spent
   routes: a second Re-plan in that lineage sets them Blocked.
 
-Still unsettled after its route: `git revert` the task's commits, set the task to Blocked
-with an open item (plan doc, or the change's PR), and continue with tasks that do not
-depend on it. Stop and report only when every remaining task depends on blocked work.
+Still unsettled after its route: an epic leaves the task branch unmerged in its worktree
+and a change reverts the task's commits (`git revert`); set the task to Blocked with an open
+item (plan doc, or the change's PR), and continue with tasks that do not depend on it. Stop
+and report only when every remaining task depends on blocked work.
 
 ## 5. Milestone review (epic)
 
@@ -179,6 +202,8 @@ yourself.
    - what it delivers (for an epic, by spec section if any);
    - verification: commands run and results;
    - user checks, rulings, open items and any spec commits;
+   - for an epic, the merged task branches, for the user to delete on the remote, and each
+     Blocked task's branch and worktree;
    - the request to merge with a merge commit, never a squash, so stacked branches stay valid.
 3. An epic's increment, if any, stays In progress until the user has cleared every user
    check. The commit setting it to Done (Workflow: Increments) goes on the epic branch, or
@@ -189,15 +214,16 @@ yourself.
 ## Resuming
 
 Read the plan doc's statuses, `git log --grep 'Task: '`, the open PRs (`gh pr list`) and
-the worktrees (`git worktree list`): work resumes in its branch's worktree, draft PRs of
-changes hold their state, and a PR whose base branch has merged needs retargeting (§1). A
-task in Review with an unknown round count resumes at its last round.
+the worktrees (`git worktree list`): work resumes in its branch's worktree, an open task's
+status names its branch, a merged task branch that still has a worktree needs only step 6's
+cleanup, draft PRs of changes hold their state, and a PR whose base branch has merged needs
+retargeting (§1). A task in Review with an unknown round count resumes at its last round.
 
 ## Briefs
 
 | Brief | Contents |
 |---|---|
-| Implementer | Task number and goal; the worktree; spec sections and acceptance entries, if any; modules in scope; acceptance tests; gate; binding decisions; for fixes, the findings by ID |
-| Reviewer | Goal; the worktree; spec sections and acceptance entries, if any, and where their references were at `<review-base>`; acceptance tests; commit range; round number and what it may raise |
+| Implementer | Task number and goal; the branch, its worktree and the commit trailer; spec sections and acceptance entries, if any; modules in scope; acceptance tests; gate; binding decisions; for fixes, the findings by ID |
+| Reviewer | Goal; the branch and its worktree; spec sections and acceptance entries, if any, and where their references were at `<review-base>`; acceptance tests; commit range; round number and what it may raise |
 
 Point at files rather than pasting them. Reviewers get no hypothesis to confirm.
