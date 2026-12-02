@@ -197,6 +197,16 @@ class AgentKitTest(KitTest):
         self.assertIn(".agent-kit/hooks/pre-commit", staged)
         self.assertIn(".agents/skills/skill-one", staged)
 
+    def test_install_into_a_config_with_inline_arrays_and_no_pin_keys_changes_only_the_pin_keys(self):
+        path = self.consumer(install=False)
+        fixture = (path / "agent-kit.json").read_text()
+        unpinned = fixture.replace('  "version": "",\n  "commit": "",\n', "")
+        self.assertIn('"skills": ["skill-one", "skill-two", "skill-three"],', unpinned)
+        (path / "agent-kit.json").write_text(unpinned)
+        self.agent_kit(path, "install", "--from", KIT, "v1")
+        pinned = fixture.replace('"version": ""', '"version": "v1"').replace('"commit": ""', f'"commit": "{KIT_V1}"')
+        self.assertEqual((path / "agent-kit.json").read_text(), pinned)
+
     def test_install_from_a_release_takes_the_tagged_commit_archive_and_pins_both(self):
         path = self.consumer("consumer-subset", install=False)
         local = self.consumer("consumer-subset", install=False, at="local")

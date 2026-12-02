@@ -4,7 +4,8 @@ command names (bin/guard-git-command). The hooks guard branch state with the rea
 
 The rules read the command text alone: they run no git and track no directory, so a `cd` or
 `git -C` changes no verdict. Reads ordinary shell: operators, quotes, comments, redirections and
-heredocs. Heredoc bodies and command substitutions are data. A whole command
+heredocs. Heredoc bodies are data. A command substitution that is a whole word or the value of
+an assignment reads as commands; one inside other text is data. A whole command
 `bash -lc '<script>'`, the shape Codex sends, reads as its script.
 
 `git checkout <name>` reads as a switch to a branch; the names after `--` and a second name
@@ -43,7 +44,10 @@ FALSE = {"false", "no", "off", "0"}
 OPERATOR_CHARS = ";<>|&"
 REDIRECT = re.compile(r"&?[<>]+[&|-]?")
 HEREDOC = re.compile(r"(?<!<)<<-?$")
-ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.DOTALL)
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=.*", re.DOTALL)
+# A word's shape (a substitution as SUBSTITUTED) when the substitution reads as commands.
+COMMAND_SHAPE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*\+?=)?\0")
+SUBSTITUTED = "\0"
 # Shells of a whole command `<shell> -lc <script>`.
 SHELLS = {"bash", "sh", "zsh"}
 # Words ahead of the command they run.
@@ -81,27 +85,34 @@ CONFIG_VALUE_OPTIONS = {"--file", "--blob", "--type", "--default", "--comment", 
 CONFIG_SUBCOMMANDS = {"get": "read", "list": "read", "set": "set", "unset": "unset"}
 
 
-def scan(text, i=0, nested=False):
+def scan(text, i=0, nested=False, commands=None):
     """Splits shell text from `i` into (text, is_operator) tokens; heredoc bodies drop out.
 
     Quoted text and substitutions stay inside their word. Inside `$(`, stops after its closing
-    parenthesis. Returns the tokens and the index after the scanned text.
+    parenthesis. Returns the tokens and the index after the scanned text. Appends to `commands`
+    the body of each substitution that reads as commands.
     """
     tokens, delimiters = [], []
-    state = {"word": "", "in_word": False, "quoted": False, "delimiter": False}
+    state = {"word": "", "shape": "", "in_word": False, "quoted": False, "delimiter": False}
 
-    def add(value, quoted=False):
+    def add(value, quoted=False, shape=None):
         state["word"] += value
+        state["shape"] += value if shape is None else shape
         state["in_word"] = True
         state["quoted"] = state["quoted"] or quoted
 
     def finish():
         if state["in_word"]:
-            tokens.append((state["word"], False))
+            word = state["word"]
+            tokens.append((word, False))
             if state["delimiter"]:
-                delimiters.append(state["word"])
+                delimiters.append(word)
                 state["delimiter"] = False
-        state.update(word="", in_word=False, quoted=False)
+            shape = COMMAND_SHAPE.fullmatch(state["shape"])
+            body = shape and substitution_body(word[len(shape.group(1) or ""):])
+            if body is not None and commands is not None:
+                commands.append(body)
+        state.update(word="", shape="", in_word=False, quoted=False)
 
     depth = 0
     while i < len(text):
@@ -117,10 +128,10 @@ def scan(text, i=0, nested=False):
             i = end + 1
         elif char == '"' or text.startswith(("$'", '$"'), i):
             closer = text[i + 1] if char == "$" else char
-            i, value = quoted(text, i + (2 if char == "$" else 1), closer)
-            add(value, quoted=True)
+            i, value, shape = quoted(text, i + (2 if char == "$" else 1), closer)
+            add(value, quoted=True, shape=shape)
         elif char in "$`" and (end := substitution(text, i)) is not None:
-            add(text[i:end])
+            add(text[i:end], shape=SUBSTITUTED)
             i = end
         elif char == "#" and not state["in_word"]:
             end = text.find("\n", i)
@@ -159,7 +170,7 @@ def scan(text, i=0, nested=False):
                 i += 1
             operator = text[start:i]
             if descriptor and REDIRECT.fullmatch(operator):
-                state.update(word="", in_word=False, quoted=False)
+                state.update(word="", shape="", in_word=False, quoted=False)
             finish()
             tokens.append((operator, True))
             state["delimiter"] = bool(HEREDOC.search(operator))
@@ -173,19 +184,20 @@ def scan(text, i=0, nested=False):
 def quoted(text, i, closer):
     """Reads `"…"` (closer `"`) or `$'…'` (closer `'`) text from `i`.
 
-    Returns the index after the closer and the text, substitutions as written.
+    Returns the index after the closer, the text with substitutions as written, and its shape:
+    the text with each substitution as SUBSTITUTED.
     """
     escapes = '"\\$`\n' if closer == '"' else None
-    value = ""
+    value = shape = ""
     while i < len(text) and text[i] != closer:
         if text[i] == "\\" and i + 1 < len(text) and (escapes is None or text[i + 1] in escapes):
-            value += "" if text[i + 1] == "\n" else text[i + 1]
-            i += 2
+            char = "" if text[i + 1] == "\n" else text[i + 1]
+            value, shape, i = value + char, shape + char, i + 2
         elif closer == '"' and text[i] in "$`" and (end := substitution(text, i)) is not None:
-            value, i = value + text[i:end], end
+            value, shape, i = value + text[i:end], shape + SUBSTITUTED, end
         else:
-            value, i = value + text[i], i + 1
-    return i + 1, value
+            value, shape, i = value + text[i], shape + text[i], i + 1
+    return i + 1, value, shape
 
 
 def substitution(text, i):
@@ -202,6 +214,15 @@ def substitution(text, i):
             i += 2 if text[i] == "\\" else 1
         return i + 1
     return None
+
+
+def substitution_body(word):
+    """The commands of the `$(…)` or backtick substitution `word`; None for arithmetic `$((…))`."""
+    if word.startswith("$((") and arithmetic(word, 3) == len(word):
+        return None
+    if word.startswith("$("):
+        return word[2:-1] if word.endswith(")") else word[2:]
+    return word[1:-1] if word.endswith("`") and len(word) > 1 else word[1:]
 
 
 def arithmetic(text, i):
@@ -542,7 +563,7 @@ def command_words(words):
     while words:
         word = words[0]
         if ASSIGNMENT.fullmatch(word):
-            assigned.append(word.partition("=")[0])
+            assigned.append(word.partition("=")[0].rstrip("+"))
         elif os.path.basename(word) == "env":
             words = words[1:]
             while words and words[0].startswith("-"):
@@ -589,12 +610,18 @@ def check_words(words):
 
 def check(command):
     """The reason to block `command`, or None."""
-    tokens = scan(command)[0]
+    commands = []
+    tokens = scan(command, commands=commands)[0]
     script = codex_script(tokens)
     if script is not None:
-        tokens = scan(script)[0]
+        commands = []
+        tokens = scan(script, commands=commands)[0]
     for segment in segments(tokens):
         reason = check_words(segment)
+        if reason:
+            return reason
+    for body in commands:
+        reason = check(body)
         if reason:
             return reason
     return None

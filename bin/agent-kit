@@ -439,10 +439,17 @@ def load_config(root):
 def pinned_text(text, config, version, commit):
     """The config text with the pin set, keeping the project's layout where it can."""
     want = dict(config, version=version, commit=commit)
-    edited = text
+    edited, missing = text, []
     for key, value in (("version", version), ("commit", commit)):
         pattern = re.compile(rf'("{key}"\s*:\s*)"[^"\\]*"')
-        edited = pattern.sub(lambda m: m.group(1) + json.dumps(value), edited, count=1)
+        edited, found = pattern.subn(lambda m: m.group(1) + json.dumps(value), edited, count=1)
+        if not found:
+            missing.append(f'"{key}": {json.dumps(value)},')
+    # Missing keys open the object, each followed by the space before its first key.
+    opening = re.match(r"\s*\{(\s*)", edited)
+    if missing and opening:
+        space = opening.group(1) or " "
+        edited = edited[:opening.end()] + "".join(pin + space for pin in missing) + edited[opening.end():]
     try:
         if json.loads(edited) == want:
             return edited

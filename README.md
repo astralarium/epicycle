@@ -34,7 +34,7 @@ check` names anything missing or out of date.
 | Models per role | `CLAUDE.md` |
 | Commit types, scopes, pre-authorized actions | `AGENTS.md`, `## Git` |
 | Kit config | `agent-kit.json` |
-| Verify ladder | `.claude/skills/verify/SKILL.md`, opening with the `verify` block |
+| Verify ladder | `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex |
 | UI driver, if any | a workflow skill opening with `ui-workflow` (then Driver, Launch and session, Limits) and a driver agent opening with `ui-driver` (then Tools, App notes); a Codex `.toml` agent holds its block in `developer_instructions` |
 | Guard hooks and permission entries | `.claude/settings.json`, `.codex/hooks.json` |
 | Hooks setup | the project's setup command: `git config core.hooksPath .agent-kit/hooks` |

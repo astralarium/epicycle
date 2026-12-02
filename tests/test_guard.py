@@ -164,6 +164,11 @@ BLOCKED = [
     ("feature", "echo $((1<<n))\ngit push -f"),
     ("feature", "((x = 1 << n))\ngit push -f"),
     ("feature", "cat <<'EOF'\nnotes\nEOF\ngit push -f"),
+    ("feature", "x=`git rebase main`"),
+    ("feature", 'local out="$(git push -f)"'),
+    ("feature", "out+=$(git push -f)"),
+    ("feature", f"{OVERRIDE}+=1 git push origin HEAD"),
+    ("feature", 'echo "$(git rebase main)"'),
 ]
 
 ALLOWED = [
@@ -192,6 +197,7 @@ ALLOWED = [
     ("feature", "git status >/dev/null 2>&1"),
     ("feature", "echo `git rev-parse HEAD`"),
     ("feature", "echo $((1<<4)) && git status"),
+    ("feature", "n=$((1<<4)); x=$(git status)"),
     ("feature", "cat <<< 'git push -f'"),
     ("feature", "git reset HEAD~1"),
     ("feature", "git merge main"),
@@ -426,6 +432,16 @@ class VerdictTest(unittest.TestCase):
                 self.assertIn(f"{OVERRIDE} is the user's override of the git hooks", result.stderr)
         result = claude(SESSION, "git push origin main", CASES / "feature", env=dict(ENV, **{OVERRIDE: "1"}))
         self.assertEqual(result.returncode, 2, result.stderr)
+
+    def test_a_git_command_substituted_into_an_assignment_is_blocked(self):
+        for command in ("x=$(git rebase main)", 'out=$(git push --force 2>&1); echo "$out"'):
+            with self.subTest(command=command):
+                result = claude(SESSION, command, CASES / "feature")
+                self.assertEqual(result.returncode, 2, result.stderr)
+
+    def test_a_substitution_making_a_git_commit_message_is_allowed(self):
+        result = claude(SESSION, "git commit -m \"$(printf 'fix: rebase notes')\"", CASES / "feature")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_a_block_names_the_reason_and_the_deciding_guard_on_stderr(self):
         result = codex("git rebase main", CASES / "feature")
