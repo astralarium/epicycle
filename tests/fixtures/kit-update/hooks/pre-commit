@@ -1,0 +1,7 @@
+#!/bin/sh
+# Fixture hook: records that it ran, its revision and the path of the copy that ran.
+rev=2
+path=$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")
+echo "pre-commit rev=$rev path=$path" >>"$(git rev-parse --git-dir)/agent-kit-hooks.log"
+# Lets the spike hold commits open to make two worktrees' commits overlap.
+sleep "${KIT_FIXTURE_HOOK_DELAY:-0}"

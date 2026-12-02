@@ -1,0 +1,5 @@
+#!/bin/sh
+# Fixture hook: records that it ran, its revision and the path of the copy that ran.
+rev=1
+path=$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")
+echo "post-checkout rev=$rev path=$path" >>"$(git rev-parse --git-dir)/agent-kit-hooks.log"
