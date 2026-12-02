@@ -21,11 +21,9 @@ After editing a block in `blocks/`, copy its text between its markers in `AGENTS
 |---|---|
 | `pre-commit` | a commit while `./check` fails (`agent-kit.json` gate) |
 | `commit-msg` | a message outside the Git section of `AGENTS.md`, with the scopes of `agent-kit.json` |
-| `reference-transaction` | any move of `main` other than to `origin/main`; a deletion of a `main` holding commits outside `origin/main` |
-| `pre-push` | a push to `main`, a remote ref deletion, a non-fast-forward update |
+| `pre-push` | a remote ref deletion, a non-fast-forward update |
 
-`KIT_ALLOW_MAIN=1`, the user's own override, lifts the `reference-transaction` and `pre-push`
-refusals.
+`git push --no-verify`, the user's own override, skips `pre-push` and its Git LFS upload.
 
 The agent guard runs from `.claude/settings.json` (Claude Code) and `.codex/hooks.json`
 (Codex: approve the hook with `/hooks`, again after a change to `.codex/hooks.json`). After a

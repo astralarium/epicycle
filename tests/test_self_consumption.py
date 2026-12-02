@@ -261,13 +261,6 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertEqual(stale.returncode, 1)
         self.assertIn(".claude/skills/verify/SKILL.md:3: block verify differs from kit commit", stale.stderr)
 
-    def test_a_commit_on_main_in_the_kit_is_refused(self):
-        head = git("rev-parse", "HEAD", cwd=self.kit)
-        result = self.commit("feat: change main")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("refusing to move refs/heads/main", result.stderr)
-        self.assertEqual(git("rev-parse", "HEAD", cwd=self.kit), head)
-
     def test_a_non_conventional_message_is_refused_in_the_kit_and_a_conventional_one_passes(self):
         git("switch", "-q", "-c", "feat/change", cwd=self.kit)
         refused = self.commit("Update some things")

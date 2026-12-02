@@ -59,9 +59,11 @@ touching the guard, the hooks or the agent settings, run `agent-kit check --live
 ## Hooks and guard
 
 The hooks run the project's gate before each commit, hold messages to conventional commits and
-keep `main` to the user. They also refuse remote ref deletions and non-fast-forward pushes.
-`KIT_ALLOW_MAIN=1`, the user's override, lifts the refusals for `main`, deletions and
-non-fast-forward pushes.
+refuse remote ref deletions and non-fast-forward pushes. `git push --no-verify`, the user's
+override, skips `pre-push` and its Git LFS upload.
+
+The remote keeps `main`: protect it with a ruleset whose bypass list is empty, so it holds
+against pushes made with the user's credentials, an agent's included.
 
 The guard stops agent commands the hooks cannot see: skipping the hooks, discarding uncommitted
 work and rewriting history. Codex runs it once you approve its hook with `/hooks`.

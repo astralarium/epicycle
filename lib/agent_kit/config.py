@@ -11,10 +11,6 @@ import subprocess
 from pathlib import Path
 
 CONFIG = "agent-kit.json"
-# Also spelled out in hooks/reference-transaction, which is bash.
-PROTECTED_BRANCH = "main"
-# The user's own work on the protected branch: KIT_ALLOW_MAIN=1.
-OVERRIDE = "KIT_ALLOW_MAIN"
 # A commit scope: the characters package and directory names use.
 SCOPE = r"[A-Za-z0-9._-]+"
 SCOPE_WORDS = "letters, digits, `.`, `_` and `-`"
@@ -27,10 +23,6 @@ HOOK_GIT_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_
 
 class ConfigError(Exception):
     """The checkout or its config cannot serve the request; the message says why."""
-
-
-def overridden():
-    return os.environ.get(OVERRIDE) == "1"
 
 
 def project_env():

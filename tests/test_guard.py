@@ -21,7 +21,6 @@ ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures"
 KIT_PATHS = ("hooks", "bin", "lib")
 GUARD = Path(".agent-kit", "bin", "guard-git-command")
-OVERRIDE = "KIT_ALLOW_MAIN"
 BRANCHES = {"feature": "epic/01-data", "main": "main"}
 
 ENV = {k: v for k, v in os.environ.items()
@@ -89,31 +88,6 @@ BLOCKED = [
     ("feature", "git stash clear"),
     ("feature", "git checkout -f"),
     ("feature", "git switch --discard-changes epic/02-x"),
-    # main, as the command names it
-    ("feature", "git switch main && git merge epic/01-x"),
-    ("feature", "git checkout main; git push origin HEAD"),
-    ("feature", "git switch main"),
-    ("feature", "git checkout main"),
-    ("feature", "git checkout main --"),
-    ("feature", "git switch -C main"),
-    ("feature", "git checkout -B main"),
-    ("feature", "git push origin main"),
-    ("feature", "git push origin x:main"),
-    ("feature", "git push origin :main"),
-    ("feature", "git push --delete origin main"),
-    ("feature", "git push origin HEAD:refs/heads/main"),
-    ("feature", "git push origin refs/heads/main"),
-    ("feature", "git push origin 'refs/heads/*:refs/heads/*'"),
-    ("feature", "git push origin HEAD:heads/main"),
-    ("feature", "git push origin heads/main"),
-    ("feature", "git branch -M main && git push -u origin HEAD"),
-    ("feature", "git branch -m epic/01-data main"),
-    ("feature", "git branch --move epic/01-data main"),
-    ("feature", "git branch -C epic/01-data main"),
-    ("feature", "git branch -c epic/01-data main"),
-    ("feature", "git worktree add ../w main"),
-    ("feature", "git worktree add -B main ../w"),
-    ("feature", "git worktree add ../main"),
     ("feature", "gh pr merge 12 --squash"),
     ("feature", "gh -R owner/repo pr merge"),
     # hooks
@@ -130,15 +104,9 @@ BLOCKED = [
     ("feature", "git config --unset-all core.hooksPath"),
     ("feature", "git config unset core.hooksPath"),
     ("feature", "git -c core.hooksPath=/dev/null commit -m x"),
-    ("feature", f"{OVERRIDE}=1 git push origin main"),
-    ("feature", f"{OVERRIDE}=1; export {OVERRIDE}"),
-    ("feature", f"export {OVERRIDE}=1"),
-    ("feature", f"export {OVERRIDE}"),
-    ("feature", f"declare -x {OVERRIDE}=1"),
-    ("feature", f"env {OVERRIDE}=1 git push"),
     # a cd or -C in the command changes nothing
     ("feature", "cd ../plain && git reset --hard"),
-    ("feature", "(cd ../plain && git push origin main)"),
+    ("feature", "(cd ../plain && git push -f origin HEAD)"),
     ("feature", "git -C ../plain push --force origin HEAD"),
     # shell reading
     ("feature", "(git push -f)"),
@@ -167,7 +135,7 @@ BLOCKED = [
     ("feature", "x=`git rebase main`"),
     ("feature", 'local out="$(git push -f)"'),
     ("feature", "out+=$(git push -f)"),
-    ("feature", f"{OVERRIDE}+=1 git push origin HEAD"),
+    ("feature", "x+=1 git push -f"),
     ("feature", 'echo "$(git rebase main)"'),
 ]
 
@@ -204,6 +172,8 @@ ALLOWED = [
     ("feature", "gh pr create --base main"),
     ("feature", 'gh pr create --base main --title "pr merge"'),
     ("feature", "git switch -c epic/02-x main"),
+    ("feature", "git switch -cfix-x"),
+    ("feature", "git checkout -bfix-x"),
     ("feature", "git checkout -b epic/02-x main"),
     ("feature", "git checkout epic/02-x"),
     ("feature", "git checkout epic/02-x --"),
@@ -262,9 +232,6 @@ ALLOWED = [
     ("feature", "git config set core.hooksPath .agent-kit/hooks"),
     ("feature", "git -c core.hooksPath=.agent-kit/hooks commit -m x"),
     ("feature", "env git push origin HEAD"),
-    ("feature", f"echo ${OVERRIDE}"),
-    ("feature", f"grep -n {OVERRIDE} DEVELOPMENT.md"),
-    ("feature", f"unset {OVERRIDE}"),
     ("feature", "rm -rf build"),
     ("feature", "cat .agent-kit/hooks/pre-push > /tmp/pre-push"),
     ("feature", "cat < .agent-kit/hooks/pre-push"),
@@ -274,7 +241,17 @@ ALLOWED = [
     ("feature", "echo x > notes.md 2>&1"),
     ("feature", "cat .agent-kit/bin/guard-git-command .claude/settings.json .codex/hooks.json"),
     ("feature", "cd build/scratch && git rm -q .agent-kit/bin/guard-git-command"),
-    # branch state: the git hooks decide
+    # main: the remote's branch protection decides
+    ("feature", "git switch main"),
+    ("feature", "git checkout main"),
+    ("feature", "git switch -C main"),
+    ("feature", "git checkout -B main"),
+    ("feature", "git push origin main"),
+    ("feature", "git push origin HEAD:refs/heads/main"),
+    ("feature", "git branch -M main"),
+    ("feature", "git branch -c epic/01-data main"),
+    ("feature", "git worktree add ../w main"),
+    ("feature", "git worktree add -B main ../w"),
     ("main", "git push origin HEAD"),
     ("main", "git push"),
     ("main", "git merge epic/01-x"),
@@ -292,7 +269,7 @@ ALLOWED = [
 
 # Commands from a cwd in a checkout without .agent-kit/: each runs, whatever it names.
 UNGUARDED = ["git push --force origin main", "git reset --hard", "git rebase main",
-             "git config --unset core.hooksPath", f"{OVERRIDE}=1 git commit -m x",
+             "git config --unset core.hooksPath",
              "cd ../feature && git reset --hard", "git -C ../feature push --force"]
 
 # (sentence, hook input): the guard blocks what it cannot read.
@@ -423,15 +400,6 @@ class VerdictTest(unittest.TestCase):
         failures += wrong_verdicts(cases, lambda command, repo: cwd_form(SESSION / GUARD, command, CASES / repo))
         failures += wrong_verdicts(cases, lambda command, repo: claude(LINKED / "primary", command, LINKED / repo))
         self.assertEqual(failures, [], "\n".join(failures))
-
-    def test_the_guard_refuses_the_override_variable_in_an_agents_command_and_ignores_it_in_its_own_environment(self):
-        for command in (f"{OVERRIDE}=1 git push origin main", f"export {OVERRIDE}=1", f"env {OVERRIDE}=1 git commit -m x"):
-            with self.subTest(command=command):
-                result = claude(SESSION, command, CASES / "feature")
-                self.assertEqual(result.returncode, 2)
-                self.assertIn(f"{OVERRIDE} is the user's override of the git hooks", result.stderr)
-        result = claude(SESSION, "git push origin main", CASES / "feature", env=dict(ENV, **{OVERRIDE: "1"}))
-        self.assertEqual(result.returncode, 2, result.stderr)
 
     def test_a_git_command_substituted_into_an_assignment_is_blocked(self):
         for command in ("x=$(git rebase main)", 'out=$(git push --force 2>&1); echo "$out"'):

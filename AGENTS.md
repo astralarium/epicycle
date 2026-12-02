@@ -114,7 +114,8 @@ No attribution lines in commits or PRs.
 All work happens on a branch and reaches `main` through a PR the user merges with a merge
 commit. Push after each commit; an epic's task branches stay local. Undo with `git revert`.
 Never merge to `main`, force-push, rewrite pushed history, or skip hooks.
-The kit's own hooks and guard enforce this once `core.hooksPath` is set (`DEVELOPMENT.md`).
+The kit's own hooks and guard enforce all but the first once `core.hooksPath` is set
+(`DEVELOPMENT.md`); the remote's ruleset keeps `main`.
 
 Pre-authorized, no confirmation needed: running `./check` and `bin/agent-kit check`; deleting
 the temporary directories the tests leave.

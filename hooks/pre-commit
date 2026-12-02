@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Runs agent-kit.json's gate in its directory unless the commit touches only its skip paths
-(lib/agent_kit/gate.py). Commits on main stop at reference-transaction."""
+(lib/agent_kit/gate.py)."""
 import sys
 from pathlib import Path
 

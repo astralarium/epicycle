@@ -1,6 +1,5 @@
 """The agent guard's rules: blocks the git mistakes of an agent that the git hooks cannot see:
-skipping the hooks, discarding uncommitted work, rewriting history, and the changes of main a
-command names (bin/guard-git-command). The hooks guard branch state with the real repository.
+skipping the hooks, discarding uncommitted work and rewriting history (bin/guard-git-command).
 
 The rules read the command text alone, as ordinary shell; a `cd` or `git -C` changes no verdict.
 Scope: an agent's mistakes. A command written to get around the guard is out of scope; branch
@@ -17,11 +16,6 @@ from pathlib import Path
 
 from . import config
 
-PROTECTED = config.PROTECTED_BRANCH
-PROTECTED_REF = f"refs/heads/{PROTECTED}"
-# Lifts the refusals of the git hooks; set by the user alone.
-OVERRIDE = config.OVERRIDE
-OVERRIDE_REASON = f"{OVERRIDE} is the user's override of the git hooks"
 KIT = ".agent-kit"
 # The core.hooksPath the setup command sets.
 HOOKS_PATH = ".agent-kit/hooks"
@@ -41,8 +35,6 @@ SHELLS = {"bash", "sh", "zsh"}
 KEYWORDS = {"if", "then", "do", "else", "elif", "while", "until", "!", "{", "time", "nohup"}
 # Options of timeout that take a separate value; a duration follows the options.
 TIMEOUT_VALUE_OPTIONS = {"-s", "--signal", "-k", "--kill-after"}
-# Builtins that set the variables their arguments name.
-DECLARATIONS = {"export", "declare", "typeset", "readonly", "local"}
 # git options before the subcommand that take a separate value.
 GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env",
                      "--super-prefix", "--attr-source"}
@@ -63,9 +55,6 @@ PUSH_BLOCKED = {
 PUSH_VALUE_OPTIONS = {"--repo", "--receive-pack", "--exec", "--push-option"}
 # Short pull options whose value is the rest of the cluster, else the next word.
 PULL_VALUE_FLAGS = "sXjS"
-BRANCH_RENAMES = {"m", "M", "c", "C", "--move", "--copy"}
-BRANCH_VALUE_OPTIONS = {"--set-upstream-to", "--contains", "--no-contains", "--merged",
-                        "--no-merged", "--points-at", "--sort", "--format"}
 CONFIG_READS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list"}
 CONFIG_UNSETS = {"--unset", "--unset-all"}
 CONFIG_VALUE_OPTIONS = {"--file", "--blob", "--type", "--default", "--comment", "--value"}
@@ -293,15 +282,8 @@ def check_commit(rest):
     return None
 
 
-def remote_ref(name):
-    """The full ref git resolves a push destination to."""
-    if name.startswith("refs/"):
-        return name
-    return f"refs/{name}" if name.startswith("heads/") else f"refs/heads/{name}"
-
-
 def check_push(rest):
-    """git push: blocks a force push, skipping the hooks and a refspec naming main."""
+    """git push: blocks a force push and skipping the hooks."""
     positional, words, remote_option = [], iter(rest), False
     for word in words:
         if word == "--":
@@ -326,10 +308,6 @@ def check_push(rest):
     for refspec in positional if remote_option else positional[1:]:
         if refspec.startswith("+"):
             return "a +refspec force-pushes"
-        source, colon, target = refspec.partition(":")
-        target = target if colon else source
-        if target and fnmatch.fnmatchcase(PROTECTED_REF, remote_ref(target)):
-            return f"pushing to {PROTECTED} is the user's call"
     return None
 
 
@@ -349,96 +327,22 @@ def check_pull(rest):
     return None
 
 
-def check_switch(command, rest, create_flags, create_options, takes_paths):
-    """git switch or checkout: blocks landing on main and a forced switch."""
-    created, detached, paths, positional, words = None, False, False, [], iter(rest)
+def check_switch(command, rest, create_flags):
+    """git switch or checkout: blocks a forced switch. A create flag's value is the rest of its
+    cluster."""
     discards = f"git {command} --force discards work; commit or stash it first"
-    for word in words:
+    for word in rest:
         if word == "--":
-            remaining = list(words)
-            paths = paths or (takes_paths and bool(remaining))
-            positional.extend([] if takes_paths else remaining)
-        elif word.startswith("--"):
-            name = option_name(word)
-            if name in create_options:
-                created = word.partition("=")[2] or next(words, None)
-            elif name in ("--force", "--discard-changes"):
+            break
+        if word.startswith("--"):
+            if option_name(word) in ("--force", "--discard-changes"):
                 return discards
-            detached = detached or name == "--detach"
-            paths = paths or name == "--pathspec-from-file"
         elif word.startswith("-") and len(word) > 1:
-            letters = word[1:]
-            detached = detached or (not takes_paths and "d" in letters)
-            for index, flag in enumerate(letters):
+            for flag in word[1:]:
                 if flag == "f":
                     return discards
                 if flag in create_flags:
-                    created = letters[index + 1:] or next(words, None)
                     break
-        else:
-            positional.append(word)
-    if created is not None:
-        return f"recreating {PROTECTED} is the user's call" if created == PROTECTED else None
-    if paths or (takes_paths and len(positional) > 1):
-        return None
-    if not detached and positional[:1] == [PROTECTED]:
-        return f"checking out {PROTECTED} is the user's call; work on a feature branch"
-    return None
-
-
-def check_branch(rest):
-    """git branch: blocks a copy or rename onto main. A copy writes main outside the ref
-    transaction; a forced rename deletes its source before reference-transaction refuses."""
-    renames, positional, words = False, [], iter(rest)
-    for word in words:
-        if word == "--":
-            positional.extend(words)
-        elif word.startswith("--"):
-            name = option_name(word)
-            renames = renames or name in BRANCH_RENAMES
-            if "=" not in word and name in BRANCH_VALUE_OPTIONS:
-                next(words, None)
-        elif word.startswith("-") and len(word) > 1:
-            for index, flag in enumerate(word[1:], 1):
-                if flag == "u":
-                    if index == len(word) - 1:
-                        next(words, None)
-                    break
-                renames = renames or flag in BRANCH_RENAMES
-        else:
-            positional.append(word)
-    if renames and positional[-1:] == [PROTECTED]:
-        return f"copying or renaming a branch onto {PROTECTED} is the user's call"
-    return None
-
-
-def check_worktree(rest):
-    if rest[:1] != ["add"]:
-        return None
-    created, detached, positional, words = None, False, [], iter(rest[1:])
-    for word in words:
-        if word == "--":
-            positional.extend(words)
-        elif word.startswith("--"):
-            detached = detached or word == "--detach"
-            if word == "--reason":
-                next(words, None)
-        elif word.startswith("-") and len(word) > 1:
-            for index, flag in enumerate(word[1:], 1):
-                if flag in "bB":
-                    created = word[index + 1:] or next(words, None)
-                    break
-                detached = detached or flag == "d"
-        else:
-            positional.append(word)
-    if created is not None:
-        branch = created
-    elif detached or not positional:
-        branch = None
-    else:
-        branch = positional[1] if len(positional) > 1 else os.path.basename(os.path.normpath(positional[0]))
-    if branch == PROTECTED:
-        return f"checking out {PROTECTED} in a worktree is the user's call"
     return None
 
 
@@ -517,13 +421,9 @@ def check_git(args):
     if sub == "pull":
         return check_pull(rest)
     if sub == "switch":
-        return check_switch(sub, rest, "cC", ("--create", "--force-create", "--orphan"), False)
+        return check_switch(sub, rest, "cC")
     if sub == "checkout":
-        return check_switch(sub, rest, "bB", ("--orphan",), True)
-    if sub == "branch":
-        return check_branch(rest)
-    if sub == "worktree":
-        return check_worktree(rest)
+        return check_switch(sub, rest, "bB")
     if sub == "config":
         return check_config(rest)
     if sub == "clean":
@@ -545,13 +445,13 @@ def check_gh(args):
 
 
 def command_words(words):
-    """The words of the command a simple command runs, and the variables assigned ahead of it."""
-    assigned = []
+    """The words of the command a simple command runs."""
     while words:
         word = words[0]
-        if ASSIGNMENT.fullmatch(word):
-            assigned.append(word.partition("=")[0].rstrip("+"))
-        elif os.path.basename(word) == "env":
+        if ASSIGNMENT.fullmatch(word) or word in KEYWORDS:
+            words = words[1:]
+            continue
+        if os.path.basename(word) == "env":
             words = words[1:]
             while words and words[0].startswith("-"):
                 option, words = words[0], words[1:]
@@ -570,24 +470,20 @@ def command_words(words):
                     words = words[1:]
         elif word == "command":
             if words[1:2] and words[1] in ("-v", "-V"):
-                return [], assigned
+                return []
             if words[1:2] == ["-p"]:
                 words = words[1:]
-        elif word not in KEYWORDS:
+        else:
             break
         words = words[1:]
-    return words, assigned
+    return words
 
 
 def check_words(words):
-    words, assigned = command_words(words)
-    if OVERRIDE in assigned:
-        return OVERRIDE_REASON
+    words = command_words(words)
     if not words:
         return None
     name, args = os.path.basename(words[0]), words[1:]
-    if name in DECLARATIONS and any(option_name(word) == OVERRIDE for word in args):
-        return OVERRIDE_REASON
     if name == "git":
         return check_git(args)
     if name == "gh":

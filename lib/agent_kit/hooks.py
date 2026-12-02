@@ -20,7 +20,6 @@ def is_ancestor(old, new):
 def push_refusals(remote, refs):
     """A reason per refused line of pre-push's stdin: `<local ref> <sha> <remote ref> <sha>`."""
     out = []
-    suffix = f"({config.OVERRIDE}=1 overrides)"
     for line in refs.splitlines():
         fields = line.split()
         if not fields:
@@ -29,12 +28,10 @@ def push_refusals(remote, refs):
             out.append(f"cannot read pre-push input: {line}")
             continue
         local_ref, local_sha, remote_ref, remote_sha = fields
-        if remote_ref == f"refs/heads/{config.PROTECTED_BRANCH}":
-            out.append(f"refusing to update {config.PROTECTED_BRANCH} on {remote}; open a pull request {suffix}")
-        elif ZERO.fullmatch(local_sha):
-            out.append(f"refusing to delete {remote_ref} on {remote} {suffix}")
+        if ZERO.fullmatch(local_sha):
+            out.append(f"refusing to delete {remote_ref} on {remote}")
         elif not ZERO.fullmatch(remote_sha) and not is_ancestor(remote_sha, local_sha):
-            out.append(f"refusing a non-fast-forward update of {remote_ref} on {remote} {suffix}")
+            out.append(f"refusing a non-fast-forward update of {remote_ref} on {remote}")
     return out
 
 
@@ -48,12 +45,11 @@ def lfs_on(hook):
 
 def pre_push(args, refs):
     hook = "pre-push"
-    if not config.overridden():
-        refusals = push_refusals(args[0] if args else "the remote", refs)
-        for reason in refusals:
-            print(f"{hook}: {reason}", file=sys.stderr)
-        if refusals:
-            return 1
+    refusals = push_refusals(args[0] if args else "the remote", refs)
+    for reason in refusals:
+        print(f"{hook}: {reason}", file=sys.stderr)
+    if refusals:
+        return 1
     try:
         if not lfs_on(hook):
             return 0
