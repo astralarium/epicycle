@@ -7,7 +7,7 @@ Shared agent workflow: skills, subagents, git hooks and guard
 | Path | Holds |
 |---|---|
 | `skills/`, `agents/` | skills and subagent definitions a project takes by name |
-| `blocks/` | shared text a project keeps between `<!-- agent-kit:<name> -->` markers |
+| `blocks/` | shared text a project keeps between `<!-- agent-kit:<name> -->` markers: `subagents`, `prose`, `comments`, `reviews` |
 | `hooks/` | git hooks |
 | `bin/` | `agent-kit`, the agent guard and the commit checker |
 | `lib/` | modules behind `bin/`, importable by project scripts |
@@ -18,7 +18,8 @@ Shared agent workflow: skills, subagents, git hooks and guard
 A project commits a copy of the kit paths it takes in `.agent-kit/`, pinned to one kit
 version and commit in `agent-kit.json`. Relative links in `.claude/` and `.agents/` point
 agents at the skills and agents; the project's agent settings call the guard. Shared text
-sits between a pair of block markers in the project's own files.
+sits between a pair of block markers in the project's own files. A block carries its `##`
+heading and takes the place of the project's section.
 
 From the project root, with `agent-kit.json` written (its fields: the `bin/agent-kit` header):
 
