@@ -32,6 +32,30 @@ Every checkout and worktree runs its own copy. `agent-kit update <version>` repl
 `.agent-kit/`, refills the blocks and moves the pin; the update lands as an ordinary diff
 through the project's review. `bin/agent-kit` says what each command does and checks.
 
+## Workflow keys
+
+A project's `AGENTS.md` sets its values in `## Workflow`, one `- **Key**: value` bullet per
+key; skills and agents cite them as (Workflow: *Key*). A key left out takes the default.
+
+| Key | Holds | Left out |
+|---|---|---|
+| Models | worker and senior model; per role in `CLAUDE.md` | worker = Opus, senior = Fable |
+| Spec | the document deciding behaviour, and how work cites it | absent |
+| Increments | the spec's units of work, each with a status | absent |
+| Epic preconditions | what holds before an epic starts | absent |
+| Plan | where plan docs live and how they are committed | `plan/<nn>-<slug>.md` |
+| Commit format | the commit message rules | the Git section of `AGENTS.md` |
+| Branches | branch names per kind of work | `<type>/<slug>` for a change, `epic/<nn>-<slug>` for an epic |
+| Worktree | the commands creating and removing a task's worktree | `git worktree add`, `git worktree remove` |
+| Base check | what passes on a base before work starts on it | level 0 of the `verify` ladder |
+| Gates | the gates per change, milestone and close | the `verify` skill: Gate per change kind, Milestone, Close |
+| Always reviewed | paths whose changes are always reviewed | `.agent-kit/`, `agent-kit.json`, `.claude/`, `.codex/` |
+| Architecture | the module map and dependency rules | absent |
+| Acceptance | the accepted designs UI work cites | absent |
+| User checks | what only the user verifies | the `verify` ladder's user levels |
+| UI driver | the skill and agent driving the running app | absent |
+| Design phase | the skill producing proposed designs | absent |
+
 ## Development
 
 `./check` runs the tests. Workflow and conventions: `AGENTS.md`.
