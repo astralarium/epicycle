@@ -18,12 +18,13 @@ checker and the agent git guard. A project takes a plain copy, pinned to a relea
 Write `agent-kit.json` at the project root (fields: the `bin/agent-kit` header), then:
 
 ```sh
-<kit checkout>/bin/agent-kit install v1      # copy into .agent-kit/, link, fill the blocks, pin
-git config core.hooksPath .agent-kit/hooks   # once per clone
-.agent-kit/bin/agent-kit check               # run in level 0 of the project's verify ladder
+<kit checkout>/bin/agent-kit install       # copy the newest release into .agent-kit/, link, fill the blocks, pin
+git config core.hooksPath .agent-kit/hooks  # once per clone
+.agent-kit/bin/agent-kit check              # run in level 0 of the project's verify ladder
 ```
 
-`agent-kit check` names anything missing or out of date.
+`agent-kit install` reinstalls the pinned release; `install <version>` pins another. `agent-kit
+check` names anything missing or out of date.
 
 ## What a project provides
 
@@ -47,8 +48,8 @@ the project sections that follow it.
 In one change on a branch:
 
 ```sh
-.agent-kit/bin/agent-kit update v2   # replace .agent-kit/, refill the blocks, move the pin
-# make the edits the release notes name since the pinned version
+.agent-kit/bin/agent-kit update   # move to the newest release; prints the release notes since the pin
+# make the edits the release notes name
 .agent-kit/bin/agent-kit check
 ```
 

@@ -189,6 +189,33 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertEqual((consumer / ".agent-kit" / "extra" / "note.md").read_text(), "A path the new version takes.\n")
         self.assert_ok(self.consumer_agent_kit(consumer, "check", "--from", self.kit))
 
+    def test_update_without_a_version_hands_off_to_the_newest_releases_installer_and_prints_its_notes(self):
+        consumer = self.consumer()
+        git("tag", "-a", "v1", "-m", "First release", cwd=self.kit)
+        self.assert_ok(self.consumer_agent_kit(consumer, "install", "--from", self.kit,
+                                               agent_kit=self.kit / "bin" / "agent-kit"))
+        self.assertEqual(json.loads((consumer / "agent-kit.json").read_text())["version"], "v1")
+        git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
+
+        git("switch", "-q", "-c", "feat/extra", cwd=self.kit)
+        installer = self.kit / "bin" / "agent-kit"
+        installer.write_text(installer.read_text().replace('ALWAYS_TAKEN = ("hooks", "bin", "lib")',
+                                                           'ALWAYS_TAKEN = ("hooks", "bin", "lib", "extra")'))
+        (self.kit / "extra").mkdir()
+        (self.kit / "extra" / "note.md").write_text("A path the new version takes.\n")
+        git("add", "-A", cwd=self.kit)
+        git("commit", "-qm", "feat(agent-kit): take an extra path", cwd=self.kit)
+        git("tag", "-a", "v2", "-m", "- take extra/", cwd=self.kit)
+
+        result = self.consumer_agent_kit(consumer, "update", "--from", self.kit)
+        self.assert_ok(result)
+        self.assertIn("to v2", result.stdout)
+        self.assertTrue(result.stdout.endswith("release notes since v1; make the edits they name:\nv2:\n  - take extra/\n"),
+                        result.stdout)
+        self.assertEqual((consumer / ".agent-kit" / "extra" / "note.md").read_text(), "A path the new version takes.\n")
+        self.assertEqual(json.loads((consumer / "agent-kit.json").read_text())["version"], "v2")
+        self.assert_ok(self.consumer_agent_kit(consumer, "check", "--from", self.kit))
+
     def test_update_to_a_version_adding_a_required_field_succeeds_once_the_consumer_adds_it(self):
         consumer = self.consumer()
         self.assert_ok(self.consumer_agent_kit(consumer, "install", "--from", self.kit, "HEAD",
