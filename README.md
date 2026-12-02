@@ -7,7 +7,7 @@ Shared agent workflow: skills, subagents, git hooks and guard
 | Path | Holds |
 |---|---|
 | `skills/`, `agents/` | skills and subagent definitions a project takes by name |
-| `blocks/` | shared text a project keeps between `<!-- agent-kit:<name> -->` markers: `subagents`, `prose`, `comments`, `reviews`, `verify` |
+| `blocks/` | shared text a project keeps between `<!-- agent-kit:<name> -->` markers: `subagents`, `prose`, `comments`, `reviews`, `verify`, `ui-workflow`, `ui-driver` |
 | `hooks/` | git hooks |
 | `bin/` | `agent-kit`, the agent guard and the commit checker |
 | `lib/` | modules behind `bin/`, importable by project scripts |
@@ -93,6 +93,23 @@ key; skills and agents cite them as (Workflow: *Key*). A key left out takes the 
 | User checks | what only the user verifies | the `verify` ladder's user levels |
 | UI driver | the skill and agent driving the running app | absent |
 | Design phase | the skill producing proposed designs | absent |
+
+## UI driver
+
+A project checking its running app through an agent (Workflow key UI driver) keeps a workflow
+skill holding the `ui-workflow` block and a driver agent holding the `ui-driver` block; a Codex
+`.toml` agent holds it inside `developer_instructions`. Each block names the project sections
+that follow it:
+
+| Section | In | Supplies |
+|---|---|---|
+| Driver | skill | the driver agent, its tools and their setup |
+| Launch and session | skill | launch into a known state, session start and end, the device or page and the app identity, relaunch after a fix, the driver's tools the main agent calls |
+| Limits | skill | what the driver cannot check, which goes to the user checks |
+| Tools | agent | the driver's tool table: loading, calls and arguments, outputs, the app's state |
+| App notes | agent | how the app's elements read and are reached, if any |
+
+A project may add its own sections after the named ones.
 
 ## Development
 
