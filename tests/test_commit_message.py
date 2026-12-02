@@ -1,0 +1,131 @@
+"""bin/check-commit-message in a checkout whose agent-kit.json lists scopes and names a scope
+command."""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CHECKER = ROOT / "bin" / "check-commit-message"
+
+ENV = {k: v for k, v in os.environ.items()
+       if not k.startswith(("GIT_", "AGENT_KIT_", "KIT_")) and k != "CLAUDE_PROJECT_DIR"}
+ENV.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+CONFIG = {"version": "", "commit": "", "skills": [], "agents": [], "gate": {"command": "true"},
+          "scopes": {"list": ["app", "docs"], "command": "printf 'tools\\ndocs\\n'"}, "lfs": False}
+
+
+class CommitMessageTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="agent-kit-commit-msg.")).resolve()
+        self.addCleanup(shutil.rmtree, self.dir)
+        subprocess.run(["git", "init", "-q", str(self.dir)], env=ENV, check=True)
+        self.configure(CONFIG)
+
+    def configure(self, data):
+        (self.dir / "agent-kit.json").write_text(json.dumps(data))
+
+    def checker(self, *args):
+        return subprocess.run([str(CHECKER), *args], cwd=self.dir, env=ENV, capture_output=True, text=True)
+
+    def check(self, message):
+        (self.dir / "message").write_text(message)
+        return self.checker(str(self.dir / "message"))
+
+    def assert_accepts(self, *messages):
+        for message in messages:
+            result = self.check(message)
+            self.assertEqual(result.returncode, 0, f"{message!r}: {result.stderr}")
+
+    def assert_refuses(self, message, reason):
+        result = self.check(message)
+        self.assertEqual(result.returncode, 1, f"{message!r} passed")
+        self.assertIn(f"commit message: {reason}", result.stderr)
+
+    def test_accepts_a_listed_scope_a_scope_the_scope_command_prints_several_scopes_and_none(self):
+        self.assert_accepts("feat(app): add a thing\n", "fix(tools): mend a tool\n",
+                            "docs(app,tools): describe both\n", "chore: tidy up\n")
+
+    def test_refuses_an_unknown_type(self):
+        self.assert_refuses("feature(app): add a thing\n", "type `feature` is not one of")
+
+    def test_refuses_an_unknown_scope(self):
+        self.assert_refuses("feat(nowhere): add a thing\n", "scope `nowhere` is not one of: app, docs, tools")
+
+    def test_refuses_a_header_over_72_characters(self):
+        header = "feat(app): " + "a" * 62
+        self.assert_accepts(header[:-1] + "\n")
+        self.assert_refuses(header + "\n", "header is 73 characters; the limit is 72")
+
+    def test_refuses_an_uppercase_summary(self):
+        self.assert_refuses("feat(app): Add a thing\n", "summary starts with an uppercase letter")
+
+    def test_refuses_a_period_ended_summary(self):
+        self.assert_refuses("feat(app): add a thing.\n", "summary ends with a period")
+
+    def test_refuses_a_non_blank_second_line(self):
+        self.assert_refuses("feat(app): add a thing\nbody right away\n", "second line must be blank")
+
+    def test_refuses_a_bang_without_a_breaking_change_footer(self):
+        self.assert_refuses("feat(app)!: change the format\n\nWhat changed.\n", "`!` needs a `BREAKING CHANGE:` footer")
+        self.assert_accepts("feat(app)!: change the format\n\nWhat changed.\n\nBREAKING CHANGE: rename the field.\n")
+
+    def test_refuses_a_header_outside_the_format(self):
+        self.assert_refuses("add a thing\n", "header must be `type(scope): summary`")
+
+    def test_accepts_git_generated_headers(self):
+        self.assert_accepts("Merge branch 'feature/x' into epic/01-data\n", 'Revert "feat(app): add a thing"\n',
+                            "fixup! feat(app): add a thing\n", "squash! feat(app): add a thing\n",
+                            "amend! feat(app): add a thing\n")
+
+    def test_reads_the_message_above_the_scissors_without_comment_lines(self):
+        self.assert_accepts("feat(app): add a thing\n# Please enter the commit message\n\n"
+                            "# ------------------------ >8 ------------------------\nDiff Text.\n")
+
+    def test_refuses_a_message_that_is_not_utf_8(self):
+        (self.dir / "message").write_bytes(b"feat(app): add a \xff thing\n")
+        result = self.checker(str(self.dir / "message"))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("commit message: message is not valid UTF-8", result.stderr)
+
+    def test_refuses_a_config_without_a_scope_list_naming_it(self):
+        self.configure(dict(CONFIG, scopes={"command": "printf 'tools\\n'"}))
+        result = self.checker("--scopes")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("scopes.list must be a list of non-empty strings", result.stderr)
+
+    def test_scopes_prints_the_configured_list_plus_the_scope_command_output(self):
+        result = self.checker("--scopes")
+        self.assertEqual((result.returncode, result.stdout), (0, "app\ndocs\ntools\n"), result.stderr)
+
+    def test_scopes_prints_the_list_alone_without_a_scope_command(self):
+        self.configure(dict(CONFIG, scopes={"list": ["app"]}))
+        self.assertEqual(self.checker("--scopes").stdout, "app\n")
+
+    def test_refuses_a_scoped_message_when_the_scope_command_fails_naming_it(self):
+        self.configure(dict(CONFIG, scopes={"list": ["app"], "command": "echo broken >&2; exit 3"}))
+        self.assert_refuses("feat(app): add a thing\n", "scopes.command `echo broken >&2; exit 3` exited 3: broken")
+
+    def test_runs_the_scope_command_at_the_checkout_root(self):
+        self.configure(dict(CONFIG, scopes={"list": [], "command": "cat scopes.txt"}))
+        (self.dir / "scopes.txt").write_text("rooted\n")
+        (self.dir / "sub").mkdir()
+        result = subprocess.run([str(CHECKER), "--scopes"], cwd=self.dir / "sub", env=ENV, capture_output=True, text=True)
+        self.assertEqual(result.stdout, "rooted\n", result.stderr)
+
+    def test_the_kits_git_section_lists_the_types_the_checker_enforces(self):
+        agents = (ROOT / "AGENTS.md").read_text()
+        line = next(line for line in agents.splitlines() if line.startswith("- Types:"))
+        listed = re.findall(r"`([a-z]+)`", line)
+        enforced = re.search(r"is not one of: (.*)", self.check("nope: x\n").stderr).group(1).split(", ")
+        self.assertEqual(listed, enforced)
+
+
+if __name__ == "__main__":
+    unittest.main()

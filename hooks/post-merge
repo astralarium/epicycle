@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""Runs Git LFS's post-merge step (read-only lockable files) when agent-kit.json turns Git LFS
+on and git-lfs is installed."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+from agent_kit import hooks  # noqa: E402
+
+sys.exit(hooks.lfs_pass_through("post-merge", sys.argv[1:]))

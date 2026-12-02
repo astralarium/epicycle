@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""Runs Git LFS's post-checkout step when agent-kit.json turns Git LFS on. In a worktree
+`git worktree add` creates, hands off to that worktree's own copy (lib/agent_kit/hooks.py)."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+from agent_kit import hooks  # noqa: E402
+
+sys.exit(hooks.post_checkout(__file__, sys.argv[1:]))
