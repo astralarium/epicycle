@@ -57,30 +57,30 @@ run_guard() {
   guard_code=$?
 }
 
-# --- fixture kit: two commits, tagged v1 and v2 ------------------------------------------
+# --- fixture kit: two commits, tagged v0.1.0 and v0.2.0 ----------------------------------
 kit=$T/kit
 git init -q -b main "$kit" || die "kit init"
 cp -R "$fixtures/kit/." "$kit/"
-git -C "$kit" add -A && git -C "$kit" commit -qm "feat: fixture kit" && git -C "$kit" tag v1 || die "kit v1"
+git -C "$kit" add -A && git -C "$kit" commit -qm "feat: fixture kit" && git -C "$kit" tag v0.1.0 || die "kit v0.1.0"
 cp -R "$fixtures/kit-update/." "$kit/"
 while read -r p; do git -C "$kit" rm -q "$p" || die "kit rm $p"; done <"$fixtures/kit-update.remove"
-git -C "$kit" add -A && git -C "$kit" commit -qm "feat: fixture kit update" && git -C "$kit" tag v2 || die "kit v2"
-kit_v1=$(git -C "$kit" rev-parse 'v1^{commit}')
-kit_v2=$(git -C "$kit" rev-parse 'v2^{commit}')
+git -C "$kit" add -A && git -C "$kit" commit -qm "feat: fixture kit update" && git -C "$kit" tag v0.2.0 || die "kit v0.2.0"
+kit_first=$(git -C "$kit" rev-parse 'v0.1.0^{commit}')
+kit_second=$(git -C "$kit" rev-parse 'v0.2.0^{commit}')
 
 # install_kit <consumer> <tag>: epicycle install from the fixture kit checkout.
 install_kit() { (cd "$1" && "$epicycle" install --from "$kit" "$2" >/dev/null); }
 # kit_check <checkout>: epicycle check against the fixture kit checkout.
 kit_check() { (cd "$1" && "$epicycle" check --from "$kit" >/dev/null); }
 
-# make_consumer <name>: a bare origin whose main is a pre-kit commit, then the kit at v1.
+# make_consumer <name>: a bare origin whose main is a pre-kit commit, then the kit at v0.1.0.
 make_consumer() {
   local name=$1 work=$T/build-$1
   git init -q -b main "$work" || return 1
   printf '# %s\n' "$name" >"$work/README.md"
   git -C "$work" add -A && git -C "$work" commit -qm "chore: start" || return 1
   cp -R "$fixtures/consumers/$name/." "$work/"
-  install_kit "$work" v1 || return 1
+  install_kit "$work" v0.1.0 || return 1
   git -C "$work" add -A && git -C "$work" commit -qm "chore: take epicycle" || return 1
   git clone -q --bare "$work" "$T/$name.git"
 }
@@ -147,8 +147,8 @@ clone=$T/clone
 git clone -q "$T/consumer.git" "$clone" || die "clone"
 t "1 clone: no kit hook fired during a plain clone" '[ ! -s "$(hook_log "$clone")" ]'
 git -C "$clone" config core.hooksPath .epicycle/hooks # the one setup step
-t "1 clone: committed .epicycle is identical to kit v1 for every taken path, and holds nothing else" \
-  'identical "$clone" v1'
+t "1 clone: committed .epicycle is identical to kit v0.1.0 for every taken path, and holds nothing else" \
+  'identical "$clone" v0.1.0'
 check_checkout 1 "$clone" clone 1
 : >"$(hook_log "$clone")"
 (cd "$clone/Kit" && echo sub >>../commits.txt && git add ../commits.txt && git commit -qm "test: commit from a subdirectory")
@@ -243,10 +243,10 @@ t "3 subset: .epicycle/agents and .claude/agents hold exactly the listed agents"
   '[ "$(ls "$subset/.epicycle/agents" | sed "s/\.md$//")" = "$listed_agents" ] &&
    [ "$(ls "$subset/.claude/agents" | sed "s/\.md$//")" = "$listed_agents" ]'
 t "3 subset: hooks, bin and lib are taken whole" \
-  '[ "$(ls "$subset/.epicycle/hooks")" = "$(git -C "$kit" ls-tree --name-only v1:hooks)" ] &&
+  '[ "$(ls "$subset/.epicycle/hooks")" = "$(git -C "$kit" ls-tree --name-only v0.1.0:hooks)" ] &&
    [ -x "$subset/.epicycle/bin/guard-git-command" ] && [ -f "$subset/.epicycle/lib/kit_rules.py" ]'
-t "3 subset: committed .epicycle is identical to kit v1 for every taken path, and holds nothing else" \
-  'identical "$subset" v1'
+t "3 subset: committed .epicycle is identical to kit v0.1.0 for every taken path, and holds nothing else" \
+  'identical "$subset" v0.1.0'
 check_checkout 3 "$subset" subset 1
 
 # --- 4. a consumer script imports from .epicycle/lib -----------------------------------
@@ -294,11 +294,11 @@ M	.epicycle/lib/kit_rules.py
 A	.epicycle/skills/skill-one/reference.md
 M	AGENTS.md
 M	epicycle.json'
-# check_update <n> <checkout> <label> <expected name-status>: update to v2 and inspect the diff.
+# check_update <n> <checkout> <label> <expected name-status>: update to v0.2.0 and inspect the diff.
 check_update() {
   local n=$1 dir=$2 label=$3 want=$4 p
   git -C "$dir" switch -q -c kit-update || return 1
-  (cd "$dir" && "$epicycle" update --from "$kit" v2 >/dev/null) || return 1
+  (cd "$dir" && "$epicycle" update --from "$kit" v0.2.0 >/dev/null) || return 1
   git -C "$dir" add -A
   t "$n $label update: staged diff names exactly the changed, added and removed kit files and the pin" \
     '[ "$(git -C "$dir" diff --cached --name-status)" = "$want" ]'
@@ -307,24 +307,24 @@ check_update() {
      (for p in hooks/pre-commit hooks/commit-msg hooks/post-checkout hooks/pre-push bin/guard-git-command; do
        [ "$(git -C "$dir" ls-files -s ".epicycle/$p" | cut -d" " -f1)" = 100755 ] && [ -x "$dir/.epicycle/$p" ] || exit 1
      done)'
-  t "$n $label update: the pin in epicycle.json moves from v1 to v2" \
-    'git -C "$dir" diff --cached -U0 epicycle.json | grep -qxFe "-  \"commit\": \"$kit_v1\"," &&
-     git -C "$dir" diff --cached -U0 epicycle.json | grep -qxFe "+  \"commit\": \"$kit_v2\"," &&
-     git -C "$dir" diff --cached -U0 epicycle.json | grep -qxFe "+  \"version\": \"v2\","'
+  t "$n $label update: the pin in epicycle.json moves from v0.1.0 to v0.2.0" \
+    'git -C "$dir" diff --cached -U0 epicycle.json | grep -qxFe "-  \"commit\": \"$kit_first\"," &&
+     git -C "$dir" diff --cached -U0 epicycle.json | grep -qxFe "+  \"commit\": \"$kit_second\"," &&
+     git -C "$dir" diff --cached -U0 epicycle.json | grep -qxFe "+  \"version\": \"v0.2.0\","'
   git -C "$dir" diff --cached --stat | sed 's/^/      /'
   : >"$(hook_log "$dir")"
-  git -C "$dir" commit -qm "chore: update epicycle to v2"
+  git -C "$dir" commit -qm "chore: update epicycle to v0.2.0"
   t "$n $label update: the update commit fires the updated (rev 2) pre-commit from this checkout" \
     'grep -qxF "pre-commit rev=2 path=$dir/.epicycle/hooks/pre-commit" "$(hook_log "$dir")"'
-  t "$n $label update: committed .epicycle is identical to kit v2 for every taken path, and holds nothing else" \
-    'identical "$dir" v2'
+  t "$n $label update: committed .epicycle is identical to kit v0.2.0 for every taken path, and holds nothing else" \
+    'identical "$dir" v0.2.0'
 }
 check_update 6 "$clone" clone "$expect_full"
 out=$("$clone/scripts/kit-rules" git reset --hard)
 t "6 clone update: the consumer script now imports revision 2 and its new rule" \
   '[ "$(sed -n 2p <<<"$out")" = revision=2 ] && [[ "$(sed -n 3p <<<"$out")" == *"reset --hard"* ]]'
-check_checkout 6 "$T/wt-one" "worktree still on v1" 1
-check_checkout 6 "$clone" "clone on v2" 2
+check_checkout 6 "$T/wt-one" "worktree still on v0.1.0" 1
+check_checkout 6 "$clone" "clone on v0.2.0" 2
 check_update 6 "$subset" subset "$expect_subset"
 
 # --- 7. .epicycle/ beside Kit/ on a case-insensitive volume -----------------------------

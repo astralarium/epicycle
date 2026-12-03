@@ -71,7 +71,7 @@ class SelfConsumptionTest(unittest.TestCase):
 
     def test_epicycle_check_refuses_a_pinned_version_or_commit_in_the_kits_config(self):
         config = json.loads((self.kit / "epicycle.json").read_text())
-        config.update(version="v1", commit="0" * 40)
+        config.update(version="v0.1.0", commit="0" * 40)
         (self.kit / "epicycle.json").write_text(json.dumps(config))
         result = self.epicycle("check")
         self.assertEqual(result.returncode, 1)
@@ -169,8 +169,8 @@ class SelfConsumptionTest(unittest.TestCase):
 
     def test_update_lays_out_the_copy_with_the_new_versions_installer(self):
         consumer = self.consumer()
-        v1 = git("rev-parse", "HEAD", cwd=self.kit)
-        self.assert_ok(self.consumer_epicycle(consumer, "install", "--from", self.kit, v1,
+        first = git("rev-parse", "HEAD", cwd=self.kit)
+        self.assert_ok(self.consumer_epicycle(consumer, "install", "--from", self.kit, first,
                                                command=self.kit / "bin" / "epicycle"))
         git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
 
@@ -191,10 +191,10 @@ class SelfConsumptionTest(unittest.TestCase):
 
     def test_update_without_a_version_hands_off_to_the_newest_releases_installer_and_prints_its_notes(self):
         consumer = self.consumer()
-        git("tag", "-a", "v1", "-m", "First release", cwd=self.kit)
+        git("tag", "-a", "v0.1.0", "-m", "First release", cwd=self.kit)
         self.assert_ok(self.consumer_epicycle(consumer, "install", "--from", self.kit,
                                                command=self.kit / "bin" / "epicycle"))
-        self.assertEqual(json.loads((consumer / "epicycle.json").read_text())["version"], "v1")
+        self.assertEqual(json.loads((consumer / "epicycle.json").read_text())["version"], "v0.1.0")
         git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
 
         git("switch", "-q", "-c", "feat/extra", cwd=self.kit)
@@ -205,15 +205,15 @@ class SelfConsumptionTest(unittest.TestCase):
         (self.kit / "extra" / "note.md").write_text("A path the new version takes.\n")
         git("add", "-A", cwd=self.kit)
         git("commit", "-qm", "feat(epicycle): take an extra path", cwd=self.kit)
-        git("tag", "-a", "v2", "-m", "- take extra/", cwd=self.kit)
+        git("tag", "-a", "v0.2.0", "-m", "- take extra/", cwd=self.kit)
 
         result = self.consumer_epicycle(consumer, "update", "--from", self.kit)
         self.assert_ok(result)
-        self.assertIn("to v2", result.stdout)
-        self.assertTrue(result.stdout.endswith("release notes since v1; make the edits they name:\nv2:\n  - take extra/\n"),
+        self.assertIn("to v0.2.0", result.stdout)
+        self.assertTrue(result.stdout.endswith("release notes since v0.1.0; make the edits they name:\nv0.2.0:\n  - take extra/\n"),
                         result.stdout)
         self.assertEqual((consumer / ".epicycle" / "extra" / "note.md").read_text(), "A path the new version takes.\n")
-        self.assertEqual(json.loads((consumer / "epicycle.json").read_text())["version"], "v2")
+        self.assertEqual(json.loads((consumer / "epicycle.json").read_text())["version"], "v0.2.0")
         self.assert_ok(self.consumer_epicycle(consumer, "check", "--from", self.kit))
 
     def test_update_to_a_version_adding_a_required_field_succeeds_once_the_consumer_adds_it(self):

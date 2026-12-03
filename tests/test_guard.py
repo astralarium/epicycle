@@ -72,6 +72,7 @@ BLOCKED_EVERYWHERE = [
     "git stash drop",
     "git stash clear",
     "git stash drop stash@{1}",
+    "git stash drop 'stash@{9999}'",
     "gh pr merge 12 --squash",
     "gh -R owner/repo pr merge",
     # shell reading

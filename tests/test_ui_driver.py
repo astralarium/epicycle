@@ -43,7 +43,7 @@ def setUpModule():
         shutil.copytree(ROOT / name, KIT / name, symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
     git("add", "-A", cwd=KIT)
     git("commit", "-qm", "feat: kit", cwd=KIT)
-    git("tag", "-a", "v1", "-m", "Release", cwd=KIT)
+    git("tag", "-a", "v0.1.0", "-m", "Release", cwd=KIT)
 
 
 def tearDownModule():
@@ -79,7 +79,7 @@ class UiDriverBlocksTest(unittest.TestCase):
                 path = self.consumer(SHAPES / shape)
                 before = {rel: (path / rel).read_text() for rel in holders}
 
-                self.epicycle(path, "install", "--from", KIT, "v1")
+                self.epicycle(path, "install", "--from", KIT, "v0.1.0")
                 git("config", "core.hooksPath", ".epicycle/hooks", cwd=path)
                 self.epicycle(path, "check", "--from", KIT)
 
@@ -88,13 +88,13 @@ class UiDriverBlocksTest(unittest.TestCase):
                     self.assertEqual(block(after[rel], name), kit_block(name), rel)
                     self.assertEqual(without_blocks(after[rel]), before[rel], rel)
 
-                self.epicycle(path, "install", "--from", KIT, "v1")
+                self.epicycle(path, "install", "--from", KIT, "v0.1.0")
                 self.assertEqual({rel: (path / rel).read_text() for rel in holders}, after)
 
     @unittest.skipIf(tomllib is None, "tomllib needs Python 3.11")
     def test_the_codex_driver_stays_valid_toml_with_the_block_in_its_developer_instructions(self):
         path = self.consumer(SHAPES / "browser")
-        self.epicycle(path, "install", "--from", KIT, "v1")
+        self.epicycle(path, "install", "--from", KIT, "v0.1.0")
         with open(path / "docs" / "agents" / "browser-driver.toml", "rb") as f:
             agent = tomllib.load(f)
         self.assertIn(kit_block("ui-driver"), agent["developer_instructions"])

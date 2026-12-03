@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""Cuts the kit's next release: tags origin/main as the next vN, pushes the tag and creates its
-GitHub release. The tag message and release notes are the `BREAKING CHANGE:` footers since the
-previous vN.
+"""Cuts the kit's next release: tags origin/main as the next vMAJOR.MINOR.PATCH, annotated with
+the `BREAKING CHANGE:` footers since the previous tag (`First release` for the first), and pushes
+the tag.
 
-Usage: scripts/release   (in the kit's checkout; the user's command)
+The commits since the previous tag pick the version: a `!` header or a `BREAKING CHANGE:` footer
+bumps the major (the minor while the major is 0), else a `feat` the minor, else the patch. The
+first release is v0.1.0.
 
-Refuses a working tree with changes, a missing or signed-out gh, an origin/main already
-released, a footer commit-msg refuses, a local tag of the next vN and a red ./check on
-origin/main.
+Usage: scripts/release [--major]   (in the kit's checkout; the user's command)
+  --major   cuts the next major whatever the commits (v1.0.0 from 0.x)
 
-Environment: git, python3, and gh signed in to GitHub (`gh auth login`).
+Refuses a working tree with changes, a local tag differing from origin's tag of its name, an
+origin/main already released or lacking the previous tag, a footer commit-msg refuses, a local tag
+of the next version and a red ./check on origin/main.
+
+Environment: git and python3, with push access to origin.
 """
 
+import argparse
 import re
 import shutil
 import subprocess
@@ -25,9 +31,11 @@ from epicycle import commit_message  # noqa: E402
 
 REMOTE = "origin"
 BRANCH = f"refs/remotes/{REMOTE}/main"
-TAG = re.compile(r"v([1-9][0-9]*)")
+TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+FIRST_VERSION = (0, 1, 0)
 FIRST = "First release"
 NO_BREAKING = "No breaking changes."
+MAJOR, MINOR, PATCH = range(3)  # a bump: the index of the version part it raises
 
 
 class Refusal(Exception):
@@ -41,37 +49,64 @@ def git(*args, cwd=None):
     return run.stdout
 
 
-def check_gh(root):
-    if not shutil.which("gh"):
-        raise Refusal("gh is missing; install the GitHub CLI and run gh auth login")
-    if subprocess.run(["gh", "auth", "status"], cwd=root, capture_output=True).returncode != 0:
-        raise Refusal("gh is signed out; run gh auth login")
-
-
-def notes(root, revisions):
-    """The release notes of the non-merge commits in revisions, each footer once."""
-    seen = []
+def changes(root, revisions):
+    """(tag message, bump) of the non-merge commits in revisions. The message holds each footer
+    once; the bump is MAJOR for a breaking change, else MINOR for a feat, else PATCH."""
+    seen, bump = [], PATCH
     log = git("log", "--no-merges", "--reverse", "--format=%H%x00%B%x00", revisions, cwd=root).split("\0")
     for commit, message in zip(log[0::2], log[1::2]):
         lines = commit_message.message_lines(message, committed=True)
+        header = lines[0] if lines else ""
         footers, problems = commit_message.breaking_change(lines)
         if problems:
-            raise Refusal(f"{commit.strip()[:12]} `{lines[0]}`: " + "; ".join(problems))
+            raise Refusal(f"{commit.strip()[:12]} `{header}`: " + "; ".join(problems))
         seen += [f for f in footers if f not in seen]
-    return "\n".join(f"- {f}" for f in seen) if seen else NO_BREAKING
+        parsed = commit_message.HEADER.fullmatch(header)
+        if footers or commit_message.marks_breaking(header):
+            bump = MAJOR
+        elif parsed and parsed["type"] == "feat":
+            bump = min(bump, MINOR)
+    return ("\n".join(f"- {f}" for f in seen) if seen else NO_BREAKING), bump
 
 
-def previous_release(root):
-    """(number, commit) of the highest vN tag on the remote, or (0, None)."""
-    commits = {}
+def next_version(previous, bump):
+    """previous with its bump part raised and the parts after it zeroed; a major bump raises the
+    minor while the major is 0."""
+    if bump == MAJOR and previous[MAJOR] == 0:
+        bump = MINOR
+    return previous[:bump] + (previous[bump] + 1,) + (0,) * (PATCH - bump)
+
+
+def tag_name(version):
+    return "v" + ".".join(map(str, version))
+
+
+def remote_tags(root):
+    """{tag name: (object, commit)} of the remote's tags, annotated tags peeled to their commit."""
+    refs = {}
     for line in git("ls-remote", "--tags", REMOTE, cwd=root).splitlines():
         sha, _, ref = line.partition("\t")
-        name = ref[len("refs/tags/"):]
-        peeled = name.endswith("^{}")
-        match = TAG.fullmatch(name[:-3] if peeled else name)
-        if match and (peeled or match.group(0) not in commits):
-            commits[match.group(0)] = (int(match.group(1)), sha)
-    return max(commits.values(), default=(0, None))
+        refs[ref[len("refs/tags/"):]] = sha
+    return {name: (sha, refs.get(f"{name}^{{}}", sha)) for name, sha in refs.items() if not name.endswith("^{}")}
+
+
+def clashing_tags(root, tags):
+    """The local tags pointing elsewhere than the remote's tags of their names."""
+    local = {}
+    for line in git("for-each-ref", "--format=%(objectname) %(refname:strip=2)", "refs/tags", cwd=root).splitlines():
+        sha, _, name = line.partition(" ")
+        local[name] = sha
+    return sorted(name for name, (sha, _) in tags.items() if local.get(name, sha) != sha)
+
+
+def previous_release(tags):
+    """(version, commit) of the highest vMAJOR.MINOR.PATCH tag in tags, or (None, None)."""
+    releases = []
+    for name, (_, commit) in tags.items():
+        match = TAG.fullmatch(name)
+        if match:
+            releases.append((tuple(int(part) for part in match.groups()), commit))
+    return max(releases, default=(None, None))
 
 
 def check_passes(root, commit):
@@ -88,18 +123,30 @@ def check_passes(root, commit):
         subprocess.run(["git", "worktree", "prune"], cwd=root, capture_output=True)
 
 
-def release():
+def release(major):
     root = Path(git("rev-parse", "--show-toplevel").strip())
     if git("status", "--porcelain", cwd=root).strip():
         raise Refusal("the working tree has changes; commit or stash them first")
-    check_gh(root)
+    tags = remote_tags(root)
+    clashes = clashing_tags(root, tags)
+    if clashes:
+        raise Refusal(f"local tags differ from {REMOTE}'s of the same name: {', '.join(clashes)}; "
+                      f"delete them (git tag --delete {' '.join(clashes)})")
     git("fetch", "--quiet", "--tags", REMOTE, cwd=root)
     target = git("rev-parse", "--verify", f"{BRANCH}^{{commit}}", cwd=root).strip()
-    number, previous = previous_release(root)
+    version, previous = previous_release(tags)
     if previous == target:
-        raise Refusal(f"{REMOTE}/main is still v{number} ({target[:12]}); nothing to release")
-    text = notes(root, f"{previous}..{target}") if previous else FIRST
-    tag = f"v{number + 1}"
+        raise Refusal(f"{REMOTE}/main is still {tag_name(version)} ({target[:12]}); nothing to release")
+    if previous and subprocess.run(["git", "merge-base", "--is-ancestor", previous, target], cwd=root,
+                                   capture_output=True).returncode != 0:
+        raise Refusal(f"{REMOTE}/main ({target[:12]}) lacks {tag_name(version)} ({previous[:12]}); "
+                      "release a main that holds the previous release")
+    if previous:
+        text, bump = changes(root, f"{previous}..{target}")
+        version = (version[MAJOR] + 1, 0, 0) if major else next_version(version, bump)
+    else:
+        text, version = FIRST, (1, 0, 0) if major else FIRST_VERSION
+    tag = tag_name(version)
     if subprocess.run(["git", "rev-parse", "--quiet", "--verify", f"refs/tags/{tag}"], cwd=root,
                       capture_output=True).returncode == 0:
         raise Refusal(f"a local tag {tag} exists, which {REMOTE} lacks; delete it (git tag --delete {tag})")
@@ -112,16 +159,15 @@ def release():
     except Refusal as error:
         git("tag", "--delete", tag, cwd=root)
         raise Refusal(f"the push of {tag} failed, so the local tag is deleted; rerun once it can push ({error})")
-    gh = subprocess.run(["gh", "release", "create", tag, "--verify-tag", "--title", tag, "--notes", text], cwd=root)
-    if gh.returncode != 0:
-        raise Refusal(f"{tag} is pushed, but gh could not create its release; rerun: "
-                      f"gh release create {tag} --verify-tag --title {tag} --notes-from-tag")
     print(f"release: {tag} ({target[:12]}) released")
 
 
 def main():
+    parser = argparse.ArgumentParser(prog="scripts/release", description="Tags origin/main as the kit's next release.")
+    parser.add_argument("--major", action="store_true", help="cut the next major whatever the commits (v1.0.0 from 0.x)")
+    args = parser.parse_args()
     try:
-        release()
+        release(args.major)
     except Refusal as error:
         print(f"release: {error}", file=sys.stderr)
         return 1
