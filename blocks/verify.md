@@ -1,16 +1,21 @@
 
 ## Contract
 
-- A change is verified when the levels its gate gives it pass on this machine.
+- A change is verified when the check its kind runs passes on this machine.
 - Results a subagent reports count only after you rerun them.
-- This skill is the one source for gates.
+- This skill and `epicycle.json` are the one source for checks: `check.merge` runs at each
+  milestone and before a PR is marked ready.
 - Never re-record a golden file (snapshot reference, fixture output) to silence an
   unexplained failure.
 - User checks are listed for the user, never claimed.
 
 The project part below provides, under these names:
 
-- **Gate per change kind**: the levels each kind of change runs;
-- **Milestone** and **Close**: the gates at epic milestones and before a PR;
+- **Base check**: what passes on the base before work starts;
+- **Check per change kind**: the check each kind of change runs;
+- **User checks**: what only the user can verify, and what passes;
 - **Golden file at a revision**: how to view a golden file as of a commit;
 - **Review scratch folder**: where reviewers write scratch files.
+
+A part left out falls back: the check is `check.commit`, a golden file comes from
+`git show <revision>:<path>`, scratch files go in a `mktemp -d` folder.

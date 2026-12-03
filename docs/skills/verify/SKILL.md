@@ -1,6 +1,6 @@
 ---
 name: verify
-description: The kit's two checks and the gates built on them. Use to verify a change to the kit, pick a task's gate, or read a failing check.
+description: The kit's two checks and the check per change kind. Use to verify a change to the kit, pick a task's check, or read a failing check.
 ---
 
 # Verify
@@ -9,19 +9,24 @@ description: The kit's two checks and the gates built on them. Use to verify a c
 
 ## Contract
 
-- A change is verified when the levels its gate gives it pass on this machine.
+- A change is verified when the check its kind runs passes on this machine.
 - Results a subagent reports count only after you rerun them.
-- This skill is the one source for gates.
+- This skill and `epicycle.json` are the one source for checks: `check.merge` runs at each
+  milestone and before a PR is marked ready.
 - Never re-record a golden file (snapshot reference, fixture output) to silence an
   unexplained failure.
 - User checks are listed for the user, never claimed.
 
 The project part below provides, under these names:
 
-- **Gate per change kind**: the levels each kind of change runs;
-- **Milestone** and **Close**: the gates at epic milestones and before a PR;
+- **Base check**: what passes on the base before work starts;
+- **Check per change kind**: the check each kind of change runs;
+- **User checks**: what only the user can verify, and what passes;
 - **Golden file at a revision**: how to view a golden file as of a commit;
 - **Review scratch folder**: where reviewers write scratch files.
+
+A part left out falls back: the check is `check.commit`, a golden file comes from
+`git show <revision>:<path>`, scratch files go in a `mktemp -d` folder.
 <!-- epicycle:verify -->
 
 ## Checks
@@ -45,21 +50,17 @@ Run from the checkout root; `epicycle.json` names them.
 
 `./check` passes on the base before work starts.
 
-## Gate per change kind
+## Check per change kind
 
-| Change | Gate | User check |
-|---|---|---|
-| any change | `./check` | |
-| `pyproject.toml`, `MANIFEST.in`, `packaging/`, `.github/workflows/` | `./check --full` | |
-| a release | | `scripts/release`: tags `origin/main` as the next `vMAJOR.MINOR.PATCH` (`DEVELOPMENT.md`) |
+| Change | Check |
+|---|---|
+| any change | `./check` |
+| `pyproject.toml`, `MANIFEST.in`, `packaging/`, `.github/workflows/` | `./check --full` |
 
-## Milestone
+## User checks
 
-`./check --full`.
-
-## Close
-
-`./check --full` on the branch head, pushed.
+A release: `scripts/release` tags `origin/main` as the next `vMAJOR.MINOR.PATCH`
+(`DEVELOPMENT.md`).
 
 ## Golden file at a revision
 

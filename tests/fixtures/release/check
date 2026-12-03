@@ -1,4 +1,4 @@
 #!/bin/sh
-# Stub gate for scripts/release tests: fails once a file named red exists in the checkout.
+# Stub check for scripts/release tests: fails once a file named red exists in the checkout.
 # Usage: ./check
 [ ! -e red ]

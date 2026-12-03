@@ -1,8 +1,8 @@
 """The check pre-commit runs: the verification of the checkout's marked blocks, then
 `epicycle.json` check.commit from the checkout root.
 
-The verification compares the marked blocks in `AGENTS.md` and the verify skill with the
-`blocks/` of the kit holding this module, and reads nothing else.
+The verification compares the marked blocks in `AGENTS.md` and the verify skill, if any, with
+the `blocks/` of the kit holding this module, and reads nothing else.
 
 Usage: python3 -m epicycle.check [<checkout>]   the verification alone, of <checkout> (default:
 the current directory's checkout)

@@ -130,7 +130,7 @@ class SelfConsumptionTest(unittest.TestCase):
 
     def consumer(self, verify=True):
         """A committed fixture consumer with an unpinned config; verify adds a project verify skill
-        with an empty verify block, linked from .claude/skills, which the kit's deliver loads."""
+        with an empty verify block, linked from .claude/skills."""
         consumer = self.kit.parent / "consumer"
         run("git", "init", "-q", "-b", "main", consumer, cwd=TMP)
         shutil.copytree(FIXTURES / "conventions" / "titled", consumer, dirs_exist_ok=True)
@@ -170,31 +170,47 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in (consumer / ".claude" / "skills").iterdir()), ["deliver", "verify"])
         self.assertIn("## Contract", (consumer / "docs" / "skills" / "verify" / "SKILL.md").read_text())
 
-    def test_doctor_requires_a_verify_skill_holding_the_verify_block_when_the_kit_has_its_users(self):
+    def test_epc_doctor_passes_in_a_consumer_without_a_verify_skill(self):
         consumer = self.consumer(verify=False)
         self.assert_ok(self.consumer_epc(consumer, "install", "--from", self.kit, "HEAD",
                                                command=self.kit / "bin" / "epc"))
         git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
-        missing = self.consumer_epc(consumer, "doctor", "--from", self.kit)
-        self.assertEqual(missing.returncode, 1)
-        self.assertIn(".claude/skills/verify/SKILL.md is missing; the kit's deliver, implementer, reviewer load the verify skill",
-                      missing.stderr)
+        self.assertFalse((consumer / ".claude" / "skills" / "verify").exists())
+        self.assert_ok(self.consumer_epc(consumer, "doctor", "--from", self.kit))
 
-        skill = consumer / ".claude" / "skills" / "verify" / "SKILL.md"
-        skill.parent.mkdir()
+    def test_epc_doctor_names_a_verify_skill_link_pointing_at_nothing(self):
+        consumer = self.consumer()
+        self.assert_ok(self.consumer_epc(consumer, "install", "--from", self.kit, "HEAD",
+                                               command=self.kit / "bin" / "epc"))
+        git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
+        os.rename(consumer / "docs" / "skills" / "verify", consumer / "docs" / "skills" / "checks")
+        folder = self.consumer_epc(consumer, "doctor", "--from", self.kit)
+        self.assertEqual(folder.returncode, 1)
+        self.assertIn("link .claude/skills/verify is broken; it points at ../../docs/skills/verify", folder.stderr)
+
+        link = consumer / ".claude" / "skills" / "verify"
+        link.unlink()
+        link.mkdir()
+        os.symlink("../../../docs/skills/verify/SKILL.md", link / "SKILL.md")
+        file = self.consumer_epc(consumer, "doctor", "--from", self.kit)
+        self.assertEqual(file.returncode, 1)
+        self.assertIn("link .claude/skills/verify/SKILL.md is broken", file.stderr)
+
+    def test_epc_doctor_names_a_verify_skill_whose_block_differs_from_the_kits(self):
+        consumer = self.consumer()
+        self.assert_ok(self.consumer_epc(consumer, "install", "--from", self.kit, "HEAD",
+                                               command=self.kit / "bin" / "epc"))
+        git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
+        skill = consumer / "docs" / "skills" / "verify" / "SKILL.md"
+        skill.write_text(skill.read_text().replace("## Contract", "## Contracts", 1))
+        stale = self.consumer_epc(consumer, "doctor", "--from", self.kit)
+        self.assertEqual(stale.returncode, 1)
+        self.assertIn("block verify differs from kit commit", stale.stderr)
+
         skill.write_text("# Verify\n\n## Ladder\n")
         unmarked = self.consumer_epc(consumer, "doctor", "--from", self.kit)
         self.assertEqual(unmarked.returncode, 1)
         self.assertIn(".claude/skills/verify/SKILL.md holds no verify block", unmarked.stderr)
-
-    def test_doctor_asks_for_no_verify_skill_from_a_kit_without_its_users(self):
-        git("rm", "-q", "-r", "skills/deliver", "agents/implementer.md", "agents/reviewer.md", cwd=self.kit)
-        git("commit", "-qm", "feat(skills): drop the verify skill's users", cwd=self.kit)
-        consumer = self.consumer(verify=False)
-        self.assert_ok(self.consumer_epc(consumer, "install", "--from", self.kit, "HEAD",
-                                               command=self.kit / "bin" / "epc"))
-        git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
-        self.assert_ok(self.consumer_epc(consumer, "doctor", "--from", self.kit))
 
     def test_update_lays_out_the_copy_with_the_new_versions_installer(self):
         consumer = self.consumer()

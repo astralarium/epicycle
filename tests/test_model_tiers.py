@@ -10,7 +10,7 @@ MODEL = re.compile(r"\b(opus|sonnet|haiku|fable|gemini|llama|mistral|codestral|d
 FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
 ROLES = ("Plan an epic", "Implement a task", "Review a task", "Milestone and final review",
-         "Escalation: dispute", "Escalation: stuck gate")
+         "Escalation: dispute", "Escalation: stuck check")
 
 
 def kit_texts():

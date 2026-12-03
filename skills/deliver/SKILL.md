@@ -1,6 +1,6 @@
 ---
 name: deliver
-description: Deliver code on a branch through implementation, gates and review rounds, ending in a PR, as a single change (bugfix, small feature, chore) or an epic (an increment of the spec; without increments, work the user asks to plan as one; with a plan doc and senior-tier milestone reviews). Use when starting or resuming code work outside the design phase.
+description: Deliver code on a branch through implementation, checks and review rounds, ending in a PR, as a single change (bugfix, small feature, chore) or an epic (an increment of the spec; without increments, work the user asks to plan as one; with a plan doc and senior-tier milestone reviews). Use when starting or resuming code work outside the design phase.
 ---
 
 # Deliver
@@ -8,8 +8,12 @@ description: Deliver code on a branch through implementation, gates and review r
 The project's own prose in `AGENTS.md` names its spec, increments, epic preconditions,
 accepted designs, architecture doc and design skill, each if it has one; a step given "if
 `AGENTS.md` names" one falls away where it names none. Design work uses the design skill, if
-`AGENTS.md` names one. The `verify` skill holds the gate per change kind, the base check and
-the user checks; `check.merge` of `epicycle.json` is the milestone and close check.
+`AGENTS.md` names one.
+
+Checks: the repo's verify skill, `.claude/skills/verify/SKILL.md`, if it holds one, gives the
+check per change kind, the base check and the user checks. Without one, a task's check and the
+base check are `check.commit` of `epicycle.json`. In every project, `check.merge` of
+`epicycle.json` runs at each milestone and before a PR is marked ready.
 
 Tiers: worker, the session's default model; senior, the most capable model available. The
 orchestrator picks the real models at launch and names the tier at each subagent launch.
@@ -21,24 +25,24 @@ orchestrator picks the real models at launch and names the tier at each subagent
 | Review a task              | `reviewer`                                                | worker |
 | Milestone and final review | `reviewer`                                                | senior |
 | Escalation: dispute        | `reviewer`                                                | senior |
-| Escalation: stuck gate     | `implementer`                                             | senior |
+| Escalation: stuck check    | `implementer`                                             | senior |
 
-Agents work on branches, commit and push each step once its gate passes and open the PRs;
+Agents work on branches, commit and push each step once its check passes and open the PRs;
 the user merges each PR with a merge commit. This holds in every project. An epic's task
 branches stay local; the epic branch is pushed after each task merge.
 In an epic the orchestrator (the main agent) writes no feature code. It briefs subagents,
-runs gates, merges reviewed task branches, rules on disputes and keeps the plan doc current.
+runs checks, merges reviewed task branches, rules on disputes and keeps the plan doc current.
 
 ## 0. Size the work
 
 - **Change**: a bugfix, small feature or chore; one task. Its PR, opened as a draft at the
-  first push, is its plan: goal, acceptance tests (from the user's request), gate per change
-  kind (the `verify` skill's Gate per change kind), status, review round, rulings, user
+  first push, is its plan: goal, acceptance tests (from the user's request), its check
+  (Checks above), status, review round, rulings, user
   checks, open items.
   Runs §1, §3, §4, §6, §7.
 - **Epic**: an increment, if `AGENTS.md` names increments; without them, work the user asks
   to plan as an epic. It has a plan doc and runs every section. Before starting:
-  - The base check (the `verify` skill's Base check, else `check.commit` of `epicycle.json`)
+  - The base check (the verify skill's Base check, else `check.commit` of `epicycle.json`)
     passes on the base, run in the epic's new worktree (§1) before its first commit, and
     every earlier increment is merged or its branch is the base.
   - The epic preconditions, if `AGENTS.md` names any, hold.
@@ -84,8 +88,8 @@ and no execution or review logs. Every edit to it keeps to this.
    - **Tasks**: ordered, numbered. Each has a goal; spec sections, if `AGENTS.md` names a
      spec; acceptance entries for UI work, if `AGENTS.md` names accepted designs; modules;
      acceptance tests named as sentences: spec sentences, if `AGENTS.md` names a spec; its
-     gate per change kind (the `verify` skill); and **Verified by**: agent, or user (the
-     `verify` skill's user checks).
+     check (Checks above); and **Verified by**: agent, or user (the verify skill's user
+     checks, §6).
      Size: one implementer pass, one module or one vertical slice.
    - **Milestones**: tasks after which a senior review runs: points later tasks build on
      (a schema, a merge function, a protocol), and always the last planned task.
@@ -101,7 +105,7 @@ A change runs in its branch's worktree (§1). In an epic, each task, fix tasks i
 runs on its own task branch, named as a change (§1) and cut from the epic branch's head when
 it starts, in its own worktree, run in the main checkout:
 `git worktree add --no-track -b <branch> ../.tasks/<epic folder>/<task> <epic branch>`,
-`<epic folder>` the epic branch's folder (§1). The task's implementer, gate runs and
+`<epic folder>` the epic branch's folder (§1). The task's implementer, check runs and
 reviewers work there, with its own build directory and running app for the UI driver, if the
 project has one (the skill holding the `ui-workflow` block and the agent holding the
 `ui-driver` block). While open, the task's plan status names its branch; commit that status
@@ -112,13 +116,13 @@ Open items (a spec gap or contradiction, out-of-scope work), reported by any age
 yourself, go to the plan's Open items, or the PR of a change.
 
 1. **Implement.** Brief a worker-tier `implementer` (template below), or make a change
-   yourself. The implementer (or you, for a change you make) commits each step whose gate
+   yourself. The implementer (or you, for a change you make) commits each step whose check
    passes, staging the task's files by path; a change pushes each commit
    (`git push -u origin HEAD`), an epic's task branch stays local. Messages follow the Git
    section of `AGENTS.md`. Every commit of an epic task, fix and advisory rounds included,
    carries the trailer `Task: <n>`. A change opens its draft PR at its first push
    (`gh pr create --draft --base <base branch>`).
-2. **Gate.** Run the task's gate yourself on the branch head. Red: back to the same
+2. **Check.** Run the task's check yourself on the branch head. Red: back to the same
    implementer (`SendMessage`) with the verbatim failure.
    Record `<review-base>`: the commit the task's branch was cut from.
 3. **Review, round 1.** A fresh worker-tier `reviewer` gets the goal, the spec sections, if
@@ -128,10 +132,10 @@ yourself, go to the plan's Open items, or the PR of a change.
    (`reviewer` agent). Every change and every task is reviewed.
 4. **Settle.**
    - No blocking findings: the same implementer (or you, for a change you make) makes one
-     pass on the advisory findings worth taking, gates and commits. Advisory fixes get no
+     pass on the advisory findings worth taking, checks and commits. Advisory fixes get no
      further review.
    - Blocking findings: the same implementer answers each: _fixed_, or _disputed_ with
-     evidence. It gates and commits the fixes.
+     evidence. It checks and commits the fixes.
    - **Rulings.** You may close a disputed blocking finding only with a citation: spec text,
      a test, or a measurement. Record each with that citation: in the plan's Rulings, or in
      the PR of a change. A ruling that shapes later tasks is also a binding decision. A
@@ -139,15 +143,15 @@ yourself, go to the plan's Open items, or the PR of a change.
 5. **Review, rounds 2–3.** The same reviewer (`SendMessage`) gets the range of the fix
    commits and the answers. It raises only unresolved blocking findings and regressions from
    the fixes. Resolved and ruled findings stay closed.
-6. **Done** when the gate is green and nothing blocking remains. A change updates its
+6. **Done** when the check is green and nothing blocking remains. A change updates its
    status in its PR. An epic task merges in the epic's worktree:
    - `git merge --no-ff --no-commit -m "Merge branch '<branch>'" -m "Task: <n>" <branch>`,
-     then the task's gate on the result. Green: `git commit --no-edit` and push. Right after
+     then the task's check on the result. Green: `git commit --no-edit` and push. Right after
      the push, set the task to Done in the plan doc.
-   - A conflict or a red gate: `git merge --abort`, leaving the epic branch unchanged. The
+   - A conflict or a red check: `git merge --abort`, leaving the epic branch unchanged. The
      same implementer merges the epic branch into the task branch,
      `git merge -m "Merge branch '<epic branch>'" -m "Task: <n>" <epic branch>`, fixes the
-     conflicts or the failure there and gates. The same reviewer (`SendMessage`) confirms
+     conflicts or the failure there and checks. The same reviewer (`SendMessage`) confirms
      that fix range once; then the merge into the epic reruns.
    - Remove the task's worktree, run in the main checkout
      (`git worktree remove ../.tasks/<epic folder>/<task>`), and its branch
@@ -159,16 +163,16 @@ yourself, go to the plan's Open items, or the PR of a change.
 |---|---|
 | Round 3 ends with blocking findings, or the blocking count stops falling between rounds, and the implementer accepts each open finding | **Late fix**: the implementer fixes the accepted findings. |
 | Round 3 ends with, or the count stops falling on, a blocking finding the implementer disputes; a finding reopened after it closed; a fix undoing an earlier fix | **Dispute**: a fresh senior-tier `reviewer` gets the goal, spec text, if `AGENTS.md` names a spec, the open findings and both positions with evidence, and rules. Binding; recorded with the rulings. |
-| The same gate failure twice in a row, or a third red gate on one task | **Stuck gate**: one senior-tier `implementer` pass with the failure, the task and the attempts so far. |
+| The same check failure twice in a row, or a third red check on one task | **Stuck check**: one senior-tier `implementer` pass with the failure, the task and the attempts so far. |
 | The implementer needs modules outside the task | **Re-plan**: split or re-scope the task in the plan doc (a change: into stacked changes), then restart it. |
 
 Each route runs once per task:
 
-- **Late fix**: the same implementer makes one pass on the accepted findings, gate, commit;
+- **Late fix**: the same implementer makes one pass on the accepted findings, check, commit;
   the same reviewer confirms once (`SendMessage`).
-- **Dispute**: the same implementer makes one pass on the upheld findings, gate, commit;
+- **Dispute**: the same implementer makes one pass on the upheld findings, check, commit;
   the ruling reviewer confirms once (`SendMessage`).
-- **Stuck gate**: the senior-tier pass, then the gate.
+- **Stuck check**: the senior-tier pass, then the check.
 - **Re-plan**: the re-scoped task keeps its branch and restarts at round 1; each task split
   from it gets a new task branch cut from the epic head. Tasks split from it share its spent
   routes: a second Re-plan in that lineage sets them Blocked.
@@ -188,14 +192,14 @@ worker-tier reviewers. The senior tier re-reviews only a finding disputed agains
 
 ## 6. Work only the user can do
 
-Tasks verified by the user still get implemented, gated and reviewed. Their checks go to the
+Tasks verified by the user still get implemented, checked and reviewed. Their checks go to the
 **User checks** list (the plan's, or the PR's for a change): what to try, on which device,
 OS or account, and what passes. Continue with other tasks; never mark a user check passed
 yourself.
 
 ## 7. Close
 
-1. Gate: `check.merge` of `epicycle.json`; for an epic, after the last milestone's review
+1. Check: `check.merge` of `epicycle.json`; for an epic, after the last milestone's review
    and its fix tasks.
 2. Open the PR into the base branch (`gh pr create --base <base branch>`; a change marks its
    draft ready with `gh pr ready`). Its body holds:
@@ -215,7 +219,7 @@ yourself.
 Read the plan doc's statuses, `git log --grep 'Task: '`, the open PRs (`gh pr list`) and
 the worktrees (`git worktree list`): work resumes in its branch's worktree, an open task's
 status names its branch, a merged task branch that still has a worktree needs only step 6's
-cleanup, an epic's worktree with a merge in progress resumes at step 6 (its gate, or the
+cleanup, an epic's worktree with a merge in progress resumes at step 6 (its check, or the
 conflict route when `git status` shows unmerged paths), draft PRs of changes hold their
 state, and a PR whose base branch has merged needs retargeting (§1).
 A task in Review with an unknown round count resumes at its last round.
@@ -224,7 +228,7 @@ A task in Review with an unknown round count resumes at its last round.
 
 | Brief | Contents |
 |---|---|
-| Implementer | Task number and goal; the branch, its worktree and the commit trailer; spec sections, if `AGENTS.md` names a spec; acceptance entries, if it names accepted designs; modules in scope; acceptance tests; gate; binding decisions; for fixes, the findings by ID |
+| Implementer | Task number and goal; the branch, its worktree and the commit trailer; spec sections, if `AGENTS.md` names a spec; acceptance entries, if it names accepted designs; modules in scope; acceptance tests; check; binding decisions; for fixes, the findings by ID |
 | Reviewer | Goal; the branch and its worktree; spec sections, if `AGENTS.md` names a spec, and acceptance entries, if it names accepted designs, with where their references were at `<review-base>`; acceptance tests; commit range; round number and what it may raise |
 
 Point at files rather than pasting them. Reviewers get no hypothesis to confirm.

@@ -243,7 +243,7 @@ class ReleaseTest(unittest.TestCase):
         self.assert_refused(self.release(), "origin/main is still v0.1.0", ["v0.1.0"])
 
     def test_release_refuses_a_red_check_on_origin_main(self):
-        self.push("feat: turn the gate red", "red")
+        self.push("feat: turn the check red", "red")
         self.assertFalse((self.kit / "red").exists())
         self.assert_refused(self.release(), "./check failed on origin/main", [])
         self.assertEqual(git("worktree", "list", "--porcelain", cwd=self.kit).count("worktree "), 1)

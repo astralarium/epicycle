@@ -44,7 +44,7 @@ def tearDownModule():
 class ConventionBlocksTest(unittest.TestCase):
     def consumer(self, shape):
         """A committed consumer of the shape's Markdown files, the agent settings, an unpinned config
-        and a verify skill with an empty verify block, which the kit's deliver loads."""
+        and a verify skill with an empty verify block."""
         path = Path(tempfile.mkdtemp(dir=TMP)) / shape.name
         run("git", "init", "-q", "-b", "main", path, cwd=TMP)
         shutil.copytree(shape, path, dirs_exist_ok=True)

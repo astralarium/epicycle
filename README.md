@@ -35,7 +35,7 @@ pre-commit runs `check.commit` on every commit. Then:
 ```sh
 epc install                                # copy the newest release into .epicycle/, link, fill the blocks, pin
 git config core.hooksPath .epicycle/hooks  # once per clone
-.epicycle/bin/epc doctor                   # run in level 0 of the project's verify ladder
+.epicycle/bin/epc doctor                   # name anything missing or stale
 ```
 
 `epc install` reinstalls the pinned release; `install <version>` pins another. `epc doctor`
@@ -49,7 +49,7 @@ names anything missing or out of date. Commands and options: the `bin/epc` heade
 | Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `conventions` block |
 | Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, if any | `AGENTS.md`, the project's own sections naming them; deliver and the agents follow what it names |
 | Kit config | `epicycle.json` |
-| Verify ladder: the gate per change kind, the base check, user checks | `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex |
+| The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.commit` |
 | UI driver, if any | a workflow skill opening with `ui-workflow` (then Driver, Launch and session, Limits) and a driver agent opening with `ui-driver` (then Tools, App notes); a Codex `.toml` agent holds its block in `developer_instructions` |
 | Guard hooks and permission entries | `.claude/settings.json`, `.codex/hooks.json` |
 | Hooks setup | the project's setup command: `git config core.hooksPath .epicycle/hooks` |

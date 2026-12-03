@@ -16,7 +16,7 @@ Usage:
             replacement), the conventions block in `AGENTS.md`, a `CLAUDE.md` importing
             `AGENTS.md`, config (a removed field with its home), `core.hooksPath`, agent
             settings, a leftover `## Workflow` section of `AGENTS.md` (each key with its home),
-            and the verify skill when the kit has deliver, implementer or reviewer
+            and the verify block of the verify skill, where the project holds one
   --from    a local kit checkout in place of the kit's remote; <version> is any revision there
 
 A release is an annotated tag vMAJOR.MINOR.PATCH on the kit's remote; its message holds the
@@ -87,9 +87,9 @@ WORKFLOW_HOMES = {
     "Commit format": "the conventions block states it; delete it",
     "Branches": "deliver and the conventions block state them: <type>/<slug>; delete it",
     "Worktree": "deliver states its git worktree commands; delete it",
-    "Base check": "the verify skill holds it",
-    "Gates": "the verify skill holds the gate per change kind; check.merge of epicycle.json, the "
-             "Milestone and Close gates",
+    "Base check": "the verify skill holds it, else check.commit of epicycle.json",
+    "Gates": "the verify skill holds the check per change kind, else check.commit of epicycle.json; "
+             "check.merge of epicycle.json runs at each milestone and before a PR is marked ready",
     "Always reviewed": "deliver reviews every change and every task; delete it",
     "Architecture": OWN_PROSE,
     "Acceptance": OWN_PROSE,
@@ -791,22 +791,20 @@ def check_links(root, names):
     return problems
 
 
-# Kit skills and agents that load the project's verify skill, which holds the verify block.
-VERIFY_USERS = ("deliver", "implementer", "reviewer")
 VERIFY_SKILL = kit_check.VERIFY_SKILL
 
 
-def check_verify_skill(root, names, texts, at):
-    """The verify skill the kit's skills and agents load (names: kit_names of its files): present,
-    holding the verify block with the kit's words. A file check_blocks reads already has its words
-    compared; a git-ignored one does not."""
-    users = [name for name in names["skills"] + names["agents"] if name in VERIFY_USERS]
-    if not users:
-        return []
-    need = f"the kit's {', '.join(users)} load the verify skill, which holds the verify block"
+def check_verify_skill(root, texts, at):
+    """The project's optional verify skill: where present, holding the verify block with the kit's
+    words. A file check_blocks reads already has its words compared; a git-ignored one does not."""
     path = root / VERIFY_SKILL
+    parts = Path(VERIFY_SKILL).parts
+    for i in range(1, len(parts) + 1):
+        link = root.joinpath(*parts[:i])
+        if link.is_symlink() and not link.exists():
+            return [f"link {Path(*parts[:i]).as_posix()} is broken; it points at {os.readlink(link)}"]
     if not path.is_file():
-        return [f"{VERIFY_SKILL} is missing; {need}"]
+        return []
     try:
         with open(path, encoding="utf-8", newline="") as f:
             lines = f.readlines()
@@ -815,7 +813,7 @@ def check_verify_skill(root, names, texts, at):
     except (UnicodeDecodeError, Failure) as error:
         return [f"{VERIFY_SKILL}: {error}"]
     if not found:
-        return [f"{VERIFY_SKILL} holds no verify block; {need}"]
+        return [f"{VERIFY_SKILL} holds no verify block; a verify skill opens with it"]
     if path.resolve() in compared or "verify" not in texts:
         return []
     kit = words(texts["verify"])
@@ -968,7 +966,7 @@ def doctor(args):
         files = working_tree(root)
         names = kit_names(files)
         problems += check_links(root, names)
-        problems += check_verify_skill(root, names, blocks(files), "the kit's working tree")
+        problems += check_verify_skill(root, blocks(files), "the kit's working tree")
         try:
             problems += check_blocks(root, blocks(files), "the kit's working tree")
         except Failure as error:
@@ -986,7 +984,7 @@ def doctor(args):
             names = kit_names(files)
             problems += check_copy(root, taken(files), commit)
             problems += check_links(root, names)
-            problems += check_verify_skill(root, names, blocks(files), f"kit commit {short(commit)}")
+            problems += check_verify_skill(root, blocks(files), f"kit commit {short(commit)}")
             try:
                 problems += check_blocks(root, blocks(files), f"kit commit {short(commit)}")
             except Failure as error:

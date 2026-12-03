@@ -575,8 +575,9 @@ class EpicycleTest(KitTest):
             "then delete the section",
             f"epc doctor: AGENTS.md:{line + 4}: Workflow key Spec: a section of the project's own in AGENTS.md "
             "states it",
-            f"epc doctor: AGENTS.md:{line + 5}: Workflow key Gates: the verify skill holds the gate per change "
-            "kind; check.merge of epicycle.json, the Milestone and Close gates",
+            f"epc doctor: AGENTS.md:{line + 5}: Workflow key Gates: the verify skill holds the check per change "
+            "kind, else check.commit of epicycle.json; check.merge of epicycle.json runs at each milestone and "
+            "before a PR is marked ready",
             f"epc doctor: AGENTS.md:{line + 6}: Workflow key Models: deliver and the conventions block state the "
             "model tier per role; delete it",
             "epc doctor: 4 failed"])
