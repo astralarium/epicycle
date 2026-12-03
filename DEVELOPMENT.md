@@ -26,9 +26,7 @@ After editing a block in `blocks/`, copy its text between its markers in `AGENTS
 `git push --no-verify`, the user's own override, skips `pre-push` and its Git LFS upload.
 
 The agent guard runs from `.claude/settings.json` (Claude Code) and `.codex/hooks.json`
-(Codex: approve the hook with `/hooks`, again after a change to `.codex/hooks.json`). After a
-change to the guard, the hooks or the agent settings, run the guard smoke test (`README.md`,
-Hooks and guard).
+(Codex: approve the hook with `/hooks`, again after a change to `.codex/hooks.json`).
 
 ## Tests
 
