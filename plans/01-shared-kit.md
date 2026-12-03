@@ -713,7 +713,9 @@ consumer edit, except 1.8 and 1.9:
   agent: `name`, `description`, and the Markdown body as `developer_instructions`;
   `epc doctor` compares them with the agent files. Codex agents a project owns stay
   project files. One function writes them, given the folder holding `.codex/`: the checkout,
-  beside today's agent links, until task 4.6 makes it the workspace root.
+  beside today's agent links, until task 4.6 makes it the workspace root. The kit's own
+  checkout, which install refuses, gets its Codex agents from task 4.6, written at the
+  workspace root.
 - **Repo**: kit. Files: `bin/epc`, `README.md`, `tests/`.
 - **Acceptance tests**:
   - epc install writes a Codex agent for each kit agent.
