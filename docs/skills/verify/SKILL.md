@@ -59,8 +59,9 @@ Run from the checkout root; `epicycle.json` names them.
 
 ## User checks
 
-A release: `scripts/release` tags `origin/main` as the next `vMAJOR.MINOR.PATCH`
-(`DEVELOPMENT.md`).
+A release: `PATH="<build venv>/bin:$PATH" scripts/release` tags `origin/main` as the next
+`vMAJOR.MINOR.PATCH`; the build venv is on `PATH` as the release runs `./check --full`
+(`DEVELOPMENT.md`, Releases).
 
 ## Golden file at a revision
 

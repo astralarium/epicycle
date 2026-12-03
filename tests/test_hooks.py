@@ -154,10 +154,10 @@ TRUNK_AHEAD = [*MAIN_PUSHED, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/
 MASTER_AHEAD = [["switch", "-q", "-c", "master"], *BASE, ["push", "-q", "--no-verify", "origin", "master"],
                 COMMIT]
 LFS_ATTRIBUTES = "*.bin filter=lfs diff=lfs merge=lfs -text\n"
-# FEATURE with a tracked .gitattributes holding filter=lfs in a subfolder.
+# FEATURE with a tracked .gitattributes setting filter=lfs in a subfolder.
 NESTED_LFS = [*FEATURE, Write("assets/.gitattributes", LFS_ATTRIBUTES), ["add", "assets/.gitattributes"],
               ["commit", "-q", "--no-verify", "-m", "feat: track assets with Git LFS"]]
-# FEATURE with an untracked .gitattributes holding filter=lfs.
+# FEATURE with an untracked .gitattributes setting filter=lfs.
 UNTRACKED_LFS = [*FEATURE, Write(".gitattributes", LFS_ATTRIBUTES)]
 # FEATURE with a tracked .gitattributes naming filter=lfs in a comment alone.
 COMMENTED_LFS = [*FEATURE, Write(".gitattributes", "# filter=lfs is off here\n  # *.bin filter=lfs\n*.txt text\n"),
@@ -178,7 +178,7 @@ def lfs_untouched_by_push(base):
     return "pre-push" not in lfs_log(base)
 
 
-NO_LFS = HookCase("pre-push runs no git-lfs in a repo without a tracked .gitattributes holding filter=lfs",
+NO_LFS = HookCase("pre-push runs no git-lfs in a repo without a tracked .gitattributes setting filter=lfs",
                   FEATURE, FEATURE_PUSH, None, verify=lfs_untouched_by_push)
 HOOK_CASES = [
     HookCase("pre-commit takes a commit on a feature branch", ON_FEATURE, COMMIT, None),
@@ -215,11 +215,11 @@ HOOK_CASES = [
     HookCase("pre-push refuses a remote branch deletion", PUSHED,
              ["push", "-q", "origin", ":epic/01-data"], "pre-push"),
     NO_LFS,
-    NO_LFS._replace(sentence="pre-push runs no git-lfs for an untracked .gitattributes holding filter=lfs",
+    NO_LFS._replace(sentence="pre-push runs no git-lfs for an untracked .gitattributes setting filter=lfs",
                     state=UNTRACKED_LFS),
     NO_LFS._replace(sentence="pre-push runs no git-lfs in a repo whose tracked .gitattributes names filter=lfs in a "
                              "comment alone", state=COMMENTED_LFS),
-    HookCase("pre-push hands the pushed refs to git-lfs where a subfolder's tracked .gitattributes holds filter=lfs",
+    HookCase("pre-push hands the pushed refs to git-lfs where a subfolder's tracked .gitattributes sets filter=lfs",
              NESTED_LFS, FEATURE_PUSH, None, verify=lfs_got_the_pushed_branch),
 ]
 
@@ -330,7 +330,7 @@ class HookCaseTest(unittest.TestCase):
         self.outcomes(HOOK_CASES, linked=True)
 
     @unittest.skipUnless(INSTALLED_LFS, "git-lfs is missing; the stub upload cases run instead")
-    def test_pre_push_uploads_git_lfs_objects_in_a_repo_whose_tracked_gitattributes_holds_filter_lfs_and_runs_no_git_lfs_in_a_repo_without_one(self):
+    def test_pre_push_uploads_git_lfs_objects_in_a_repo_whose_tracked_gitattributes_sets_filter_lfs_and_runs_no_git_lfs_in_a_repo_without_one(self):
         self.outcomes([*LFS_UPLOAD_CASES, NO_LFS], linked=False)
         self.outcomes([*LFS_UPLOAD_CASES, NO_LFS], linked=True)
 
@@ -542,7 +542,7 @@ class HookTest(unittest.TestCase):
                       "the user's override is `git push --no-verify`", result.stderr)
         self.assertEqual(git("rev-parse", "main", cwd=self.dir / "remote.git").stdout, pushed)
 
-    def test_pre_push_pushes_without_git_lfs_in_a_repo_without_a_tracked_gitattributes_holding_filter_lfs(self):
+    def test_pre_push_pushes_without_git_lfs_in_a_repo_without_a_tracked_gitattributes_setting_filter_lfs(self):
         work = self.lfs_consumer(lfs=False)
         env = dict(self.env, PATH=restricted_path(self.dir / "path"))
         self.assertIsNone(shutil.which("git-lfs", path=env["PATH"]))
@@ -550,7 +550,7 @@ class HookTest(unittest.TestCase):
         self.assertEqual(git("rev-parse", "feature", cwd=self.dir / "remote.git").stdout,
                          git("rev-parse", "feature", cwd=work).stdout)
 
-    def test_pre_push_refuses_a_push_where_a_tracked_gitattributes_holds_filter_lfs_and_git_lfs_is_missing(self):
+    def test_pre_push_refuses_a_push_where_a_tracked_gitattributes_sets_filter_lfs_and_git_lfs_is_missing(self):
         work = self.lfs_consumer(lfs=True)
         env = dict(self.env, PATH=restricted_path(self.dir / "path"))
         result = git("push", "-q", "origin", "feature", cwd=work, env=env, check=False)
