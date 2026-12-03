@@ -1,5 +1,4 @@
-# Keeps the release workflow's actions, pinned to commit SHAs, current: a weekly PR per update
-# moves the SHA and its version comment together.
+# Keeps the workflows' SHA-pinned actions current.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -7,4 +6,4 @@ updates:
     schedule:
       interval: weekly
     commit-message:
-      prefix: ci
+      prefix: "ci(release)"
