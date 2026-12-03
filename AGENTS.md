@@ -69,10 +69,10 @@ What holds these rules, once `core.hooksPath` is `.epicycle/hooks`:
 - `pre-push` refuses a remote ref deletion, a non-fast-forward update and an update of a branch
   `epicycle.json` lists as `protected`. `git push --no-verify` is the user's override.
 - The agent guard blocks, in every checkout, skipping the hooks (`commit -n`,
-  `commit --no-verify`, `push --no-verify`), `git stash` but `list` and `show` (every worktree
-  shares the stash; commit work in progress on its branch) and `gh pr merge`; in the main checkout, discarding uncommitted work
-  (`reset --hard`, `checkout -f`, `switch -f` or `--discard-changes`, `clean -f`). Work in a
-  linked worktree.
+  `commit --no-verify`, `push --no-verify`), every `git stash` except `list` and `show` (every
+  worktree shares the stash; commit work in progress on its branch) and `gh pr merge`; in the
+  main checkout, discarding uncommitted work (`reset --hard`, `checkout -f`, `switch -f` or
+  `--discard-changes`, `clean -f`). Work in a linked worktree.
 - The remote's branch protection keeps `main`; where the remote has none, list `main` in
   `protected`.
 

@@ -30,15 +30,14 @@ OTHER_CHECKOUT = "other"
 
 
 class Rule(NamedTuple):
-    """Blocks `command` carrying one of `words` (an option, else its first argument) in `where`."""
+    """Blocks `command` in `where` carrying one of `words` (an option, else its first argument);
+    with `allow`, every form of it but those words right after the subcommand."""
     command: str
     words: tuple
     where: str
     reason: str
     # Options that make the command harmless.
     unless: tuple = ()
-    # With `words` empty: the first arguments that pass; every other form, a bare one included,
-    # is blocked.
     allow: tuple = ()
 
 
@@ -46,7 +45,7 @@ RULES = (
     Rule("git commit", ("-n", "--no-verify"), EVERY, "skips the hooks"),
     Rule("git push", ("--no-verify",), EVERY, "skips the hooks"),
     Rule("git stash", (), EVERY, "uses the one stash list every worktree shares; commit work in progress on "
-         "your branch", allow=("list", "show")),
+         "your branch", unless=("-h", "--help"), allow=("list", "show")),
     Rule("gh pr", ("merge",), EVERY, "is the user's call"),
     Rule("git reset", ("--hard",), MAIN, "discards uncommitted work"),
     Rule("git checkout", ("-f", "--force"), MAIN, "discards uncommitted work"),
@@ -399,9 +398,11 @@ def shell_script(args):
 
 
 def invocation(name, args, here):
-    """(command, options, first argument, target) of a git or gh command run in `here`, or None.
+    """(command, options, first argument, next word, target) of a git or gh command run in `here`,
+    or None.
 
-    The command is `<name> <subcommand>`; the target is the directory it acts on, None when unknown.
+    The command is `<name> <subcommand>`; the next word is the one right after the subcommand; the
+    target is the directory it acts on, None when unknown.
     """
     if name not in ("git", "gh"):
         return None
@@ -415,8 +416,9 @@ def invocation(name, args, here):
     if not arguments:
         return None
     command = f"{name} {arguments[0]}"
+    following = arguments[1] if len(arguments) > 1 else None
     found, arguments = read_options(arguments[1:], SUBCOMMAND_OPTIONS.get(command, Options()))
-    return command, {option for option, _ in found}, arguments[0] if arguments else None, target
+    return command, {option for option, _ in found}, arguments[0] if arguments else None, following, target
 
 
 class Checkouts:
@@ -463,20 +465,20 @@ def judge(words, here, checkouts):
     parsed = invocation(name, words[1:], here)
     if parsed is None:
         return None, here
-    command, options, argument, target = parsed
+    command, options, argument, following, target = parsed
     for rule in RULES:
         if rule.command != command or options.intersection(rule.unless):
             continue
-        if rule.words:
+        if rule.allow:
+            if following in rule.allow:
+                continue
+            named = f"{command} {following}" if following and not following.startswith("-") else command
+        else:
             word = next((word for word in rule.words
                          if (word in options if word.startswith("-") else word == argument)), None)
             if word is None:
                 continue
             named = f"{command} {word}"
-        elif argument in rule.allow:
-            continue
-        else:
-            named = f"{command} {argument}" if argument else command
         kind = checkouts(target)
         if kind and (rule.where == EVERY or kind == MAIN_CHECKOUT):
             place = " in the main checkout; work in a linked worktree" if rule.where == MAIN else ""
