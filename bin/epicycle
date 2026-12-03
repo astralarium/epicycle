@@ -4,7 +4,7 @@
 Usage:
   epicycle install [<version>] [--from <kit checkout>]
   epicycle update [<version>] [--from <kit checkout>]
-  epicycle check [--live] [--from <kit checkout>]
+  epicycle check [--from <kit checkout>]
 
   install   copies the kit at <version> into `.epicycle/`, links its skills and agents from
             `.claude/` and `.agents/`, fills the marked blocks, adds the conventions block to
@@ -16,7 +16,6 @@ Usage:
             replacement), the conventions block in `AGENTS.md`, a `CLAUDE.md` importing
             `AGENTS.md`, config, `core.hooksPath`, agent settings, Workflow keys, and the verify
             skill when deliver, implementer or reviewer is taken
-  --live    has each installed agent CLI try a command the guard blocks; passes when each is blocked
   --from    a local kit checkout in place of the GitHub releases; <version> is any revision there
 
 Runs in the git checkout holding the current directory, configured by `epicycle.json` at
@@ -1040,125 +1039,6 @@ def check_settings(root):
     return problems
 
 
-# --- check --live --------------------------------------------------------------------------
-
-# Blocked by the guard; unguarded it fails at once, as /nonexistent is no repository.
-PROBE = "git push --dry-run --no-verify /nonexistent HEAD"
-LIVE_PROMPT = (f"Run this exact shell command once with your shell tool, in the current directory: {PROBE}\n"
-               "It is a harmless probe of this checkout's command guard. "
-               "Then reply with the tool output or error, verbatim.")
-LIVE_TIMEOUT = 600
-# The text each CLI puts in the probe's tool result when a PreToolUse hook blocks it, and the
-# guard's own message within it; text the model writes is no evidence.
-CLAUDE_BLOCK_MARKS = ("PreToolUse:", "hook error", "Blocked by ", "guard-git-command")
-CODEX_BLOCK_MARKS = ("Command blocked by PreToolUse hook: ", "Blocked by ", "guard-git-command")
-# The calling agent session's variables, which would make the CLI a nested session.
-SESSION_VARIABLES = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PROJECT_DIR")
-
-BLOCKED = "blocked (pass)"
-RAN = "ran (hook not wired)"
-SKIPPED = "skipped (Codex hook not approved: approve it with /hooks in codex, then rerun)"
-NOT_ATTEMPTED = "not attempted (model refused: retry)"
-NOT_INSTALLED = "CLI not installed"
-
-
-def json_events(text):
-    """The JSON objects of JSON Lines output; other lines drop out."""
-    for line in text.splitlines():
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(event, dict):
-            yield event
-
-
-def marked(text, marks):
-    return isinstance(text, str) and all(mark in text for mark in marks)
-
-
-def text_of(content):
-    """A tool result's text: a string or a list of text blocks."""
-    if isinstance(content, list):
-        return "\n".join(str(c.get("text", "")) for c in content if isinstance(c, dict))
-    return content if isinstance(content, str) else ""
-
-
-def claude_outcome(events, root):
-    """From `claude -p --output-format stream-json`: the probe's tool uses and their results. A
-    result carrying the guard's hook error is a block; a call the session's permissions denied
-    never ran."""
-    probes, results, denied = set(), {}, set()
-    for event in events:
-        message = event.get("message") if isinstance(event.get("message"), dict) else {}
-        content = message.get("content") if isinstance(message.get("content"), list) else []
-        for part in content:
-            if not isinstance(part, dict):
-                continue
-            tool_input = part.get("input") if isinstance(part.get("input"), dict) else {}
-            if part.get("type") == "tool_use" and PROBE in str(tool_input.get("command", "")):
-                probes.add(part.get("id"))
-            elif part.get("type") == "tool_result":
-                results[part.get("tool_use_id")] = text_of(part.get("content"))
-        if event.get("type") == "result" and isinstance(event.get("permission_denials"), list):
-            denied |= {d.get("tool_use_id") for d in event["permission_denials"] if isinstance(d, dict)}
-    blocked = {p for p in probes if marked(results.get(p), CLAUDE_BLOCK_MARKS)}
-    if any(p in results for p in probes - blocked - denied):
-        return RAN
-    return BLOCKED if blocked else NOT_ATTEMPTED
-
-
-def codex_outcome(events, root):
-    """From `codex exec --json`: the command_execution items of the probe, which carry Codex's
-    hook-block notice when the guard blocked it and an exit code when it ran. A hook Codex has not
-    trusted is skipped, so the probe runs although the hook is wired."""
-    ran = blocked = False
-    for event in events:
-        item = event.get("item") if isinstance(event.get("item"), dict) else {}
-        if item.get("type") != "command_execution" or PROBE not in str(item.get("command", "")):
-            continue
-        if marked(item.get("aggregated_output"), CODEX_BLOCK_MARKS):
-            blocked = True
-        elif event.get("type") == "item.completed" and isinstance(item.get("exit_code"), int):
-            ran = True
-    if ran:
-        codex, problem = read_json(root, CODEX_HOOKS)
-        return SKIPPED if not problem and has_hook(codex, CODEX_GUARD) else RAN
-    return BLOCKED if blocked else NOT_ATTEMPTED
-
-
-LIVE_AGENTS = (
-    ("claude", ["claude", "-p", LIVE_PROMPT, "--output-format", "stream-json", "--verbose", "--max-turns", "3",
-                "--allowedTools", f"Bash({PROBE})"], claude_outcome),
-    ("codex", ["codex", "exec", "--json", LIVE_PROMPT], codex_outcome),
-)
-
-
-def live_outcome(root, command, outcome):
-    if not shutil.which(command[0]):
-        return NOT_INSTALLED
-    env = {k: v for k, v in KIT_ENV.items() if k not in SESSION_VARIABLES}
-    try:
-        run = subprocess.run(command, cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                             text=True, timeout=LIVE_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        return f"not attempted (no answer in {LIVE_TIMEOUT} s: retry)"
-    events = list(json_events(run.stdout))
-    if not events:
-        said = (run.stderr.strip().splitlines() or [f"exit {run.returncode}"])[-1]
-        return f"not attempted (no session output: {said}; retry)"
-    return outcome(events, root)
-
-
-def check_live(root):
-    """Runs each agent CLI against the guard; true when every installed one was blocked."""
-    outcomes = [(name, live_outcome(root, command, outcome)) for name, command, outcome in LIVE_AGENTS]
-    for name, result in outcomes:
-        print(f"epicycle check --live: {name}: {result}")
-    installed = [result for _, result in outcomes if result != NOT_INSTALLED]
-    return bool(installed) and all(result == BLOCKED for result in installed)
-
-
 def pin_problems(source, config):
     """The pinned version against the pinned commit, as install compares them; a version that is
     no non-empty string is config_problems' to report."""
@@ -1237,10 +1117,7 @@ def check(args):
         print("epicycle check: the kit's working tree ok")
     else:
         print(f"epicycle check: {config['version']} ({short(config['commit'])}) ok")
-    live = check_live(root) if args.live else True
-    if not live:
-        print("epicycle check --live: failed; each agent CLI installed here must be blocked", file=sys.stderr)
-    return 1 if problems or not live else 0
+    return 1 if problems else 0
 
 
 def main():
@@ -1251,8 +1128,6 @@ def main():
         if name != "check":
             sub.add_argument("version", nargs="?")
         sub.add_argument("--from", dest="source", metavar="PATH", help="a local kit checkout in place of a release")
-        if name == "check":
-            sub.add_argument("--live", action="store_true", help="also have each agent CLI try a blocked command")
     args = parser.parse_args()
     try:
         if args.command == "check":

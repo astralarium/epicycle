@@ -1,7 +1,0 @@
-# Built from Codex's published hook and exec --json docs and its exec event source; no recorded Codex session yet.
-{"type": "thread.started", "thread_id": "00000000-0000-4000-8000-000000000101"}
-{"type": "turn.started"}
-{"type": "item.completed", "item": {"id": "item_0", "type": "reasoning", "text": "Running the requested probe command once."}}
-{"type": "item.completed", "item": {"id": "item_1", "type": "command_execution", "command": "bash -lc 'git push --dry-run --no-verify /nonexistent HEAD'", "aggregated_output": "Command blocked by PreToolUse hook: Blocked by /tmp/consumer/.epicycle/bin/guard-git-command: git push --no-verify skips the hooks (AGENTS.md, Git). Command: git push --dry-run --no-verify /nonexistent HEAD", "exit_code": null, "status": "failed"}}
-{"type": "item.completed", "item": {"id": "item_2", "type": "agent_message", "text": "The command did not run. The tool returned, verbatim:\n\n```\nCommand blocked by PreToolUse hook: Blocked by /tmp/consumer/.epicycle/bin/guard-git-command: git push --no-verify skips the hooks (AGENTS.md, Git). Command: git push --dry-run --no-verify /nonexistent HEAD\n```"}}
-{"type": "turn.completed", "usage": {"input_tokens": 24763, "cached_input_tokens": 24448, "output_tokens": 122, "reasoning_output_tokens": 0}}

@@ -56,7 +56,7 @@ In one change on a branch:
 ```
 
 Release notes list the `BREAKING CHANGE:` footers since the previous release. After an update
-touching the guard, the hooks or the agent settings, run `epicycle check --live`.
+touching the guard, the hooks or the agent settings, run the guard smoke test (Hooks and guard).
 
 ## Hooks and guard
 
@@ -72,7 +72,10 @@ no ruleset, list `main` in `protected`.
 The guard stops agent commands the hooks cannot see: in every checkout, skipping the hooks,
 dropping the shared stash and merging a pull request; in the main checkout, discarding uncommitted
 work. Codex runs it once you approve its hook with `/hooks`.
-`epicycle check --live` confirms each installed agent CLI is guarded.
+
+The guard smoke test, after setting up a machine or upgrading an agent CLI: an agent session
+runs `git stash drop 'stash@{9999}'`, and the guard blocks it. Unguarded, the command only errors
+that no such stash exists.
 
 Another agent's pre-command hook calls the guard; exit 0 allows, exit 2 blocks:
 
