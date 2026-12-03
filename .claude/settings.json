@@ -1,13 +1,7 @@
 {
   "permissions": {
-    "allow": [
-      "Bash(./check)",
-      "Bash(bin/epicycle check)"
-    ],
-    "deny": [
-      "Bash(git commit --no-verify:*)",
-      "Bash(git commit -n:*)"
-    ],
+    "allow": ["Bash(./check)", "Bash(bin/epicycle check)"],
+    "deny": ["Bash(git commit --no-verify:*)", "Bash(git commit -n:*)"],
     "ask": [
       "Edit(/.epicycle/**)",
       "Write(/.epicycle/**)",
@@ -33,5 +27,10 @@
         ]
       }
     ]
+  },
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
   }
 }
