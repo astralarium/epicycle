@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Runs Git LFS's post-commit step (read-only lockable files) where a tracked .gitattributes
-holds filter=lfs and git-lfs is installed."""
+sets filter=lfs and git-lfs is installed."""
 import sys
 from pathlib import Path
 

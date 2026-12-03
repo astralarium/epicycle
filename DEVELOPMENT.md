@@ -47,10 +47,11 @@ PATH="<build venv>/bin:$PATH" ./check --full
 
 ## Releases
 
-From a clean checkout:
+From a clean checkout, with the build venv of Tests on PATH, as the release runs
+`./check --full`:
 
 ```sh
-scripts/release
+PATH="<build venv>/bin:$PATH" scripts/release
 ```
 
 It tags `origin/main` as the next `vMAJOR.MINOR.PATCH` and pushes the tag; the commits since

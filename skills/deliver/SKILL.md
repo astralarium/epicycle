@@ -13,7 +13,8 @@ accepted designs, architecture doc and design skill, each if it has one; a step 
 Checks: the repo's verify skill, `.claude/skills/verify/SKILL.md`, if it holds one, gives the
 check per change kind, the base check and the user checks. Without one, a task's check and the
 base check are `check.commit` of `epicycle.json`. In every project, `check.merge` of
-`epicycle.json` runs at each milestone and before a PR is marked ready.
+`epicycle.json` runs at each milestone and before a PR is marked ready; a string `check` names
+both checks, and a missing `check.merge` is `check.commit`.
 
 Tiers: worker, the session's default model; senior, the most capable model available. The
 orchestrator picks the real models at launch and names the tier at each subagent launch.
@@ -44,7 +45,7 @@ runs checks, merges reviewed task branches, rules on disputes and keeps the plan
   to plan as an epic. It has a plan doc and runs every section. Before starting:
   - The base check (the verify skill's Base check, else `check.commit` of `epicycle.json`)
     passes on the base, run in the epic's new worktree (§1) before its first commit, and
-    every earlier increment is merged or its branch is the base.
+    if `AGENTS.md` names increments, every earlier increment is merged or its branch is the base.
   - The epic preconditions, if `AGENTS.md` names any, hold.
   - With accepted designs, if `AGENTS.md` names them: every screen listed for the epic is
     accepted; otherwise stop and report. UI the epic needs that has no listed screen gets a

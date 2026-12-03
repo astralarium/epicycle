@@ -1,5 +1,5 @@
 """The rules of the push and Git LFS hooks: pre-push's refusals and the git-lfs pass-through, on
-where a tracked .gitattributes holds filter=lfs."""
+where a tracked .gitattributes sets filter=lfs on a non-comment line."""
 
 import os
 import re
@@ -18,9 +18,13 @@ def is_ancestor(old, new):
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
+# A .gitattributes line setting filter=lfs: a pattern, then filter=lfs among its attributes.
+LFS_ATTRIBUTE = r"^[[:space:]]*[^#[:space:]].*[[:space:]]filter=lfs([[:space:]]|$)"
+
+
 def lfs_on(root):
-    """Git LFS is on: a tracked .gitattributes holds filter=lfs."""
-    return subprocess.run(["git", "grep", "-q", "-F", "filter=lfs", "--", ":(glob)**/.gitattributes"],
+    """Git LFS is on: a tracked .gitattributes sets filter=lfs on a non-comment line."""
+    return subprocess.run(["git", "grep", "-q", "-E", LFS_ATTRIBUTE, "--", ":(glob)**/.gitattributes"],
                           cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
@@ -109,13 +113,15 @@ def pre_push(args, refs):
 
 
 def lfs_pass_through(hook, args):
-    """Runs `git lfs <hook>` when Git LFS is on and git-lfs is installed."""
+    """Runs `git lfs <hook>` when Git LFS is on and git-lfs is installed. It reads no config
+    field, so a checkout of a branch holding an old epicycle.json passes through all the same."""
     try:
-        if not lfs_on(load(hook)) or not shutil.which("git-lfs"):
-            return 0
+        root = config.checkout_root()
     except config.ConfigError as error:
-        print(error, file=sys.stderr)
+        print(f"{hook}: {error}", file=sys.stderr)
         return 1
+    if not lfs_on(root) or not shutil.which("git-lfs"):
+        return 0
     return subprocess.run(["git", "lfs", hook, *args]).returncode
 
 

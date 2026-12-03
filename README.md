@@ -77,8 +77,8 @@ Before each commit the hooks verify the marked blocks against the kit's and run 
 check (`check.commit` of `epicycle.json`); they hold messages to conventional commits, any
 well-formed scope passing, and refuse remote ref deletions, non-fast-forward pushes and any
 push to the remote's default branch. `git push --no-verify`, the user's override, skips
-`pre-push` and its Git LFS upload. Git LFS is on where a tracked `.gitattributes` holds
-`filter=lfs`.
+`pre-push` and its Git LFS upload. Git LFS is on where a tracked `.gitattributes` sets
+`filter=lfs` on a non-comment line.
 
 The remote keeps `main`: protect it with a ruleset whose bypass list is empty, so it holds
 against pushes made with the user's credentials, an agent's included. `pre-push` holds it

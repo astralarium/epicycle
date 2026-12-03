@@ -37,9 +37,6 @@ def non_empty(value):
     return isinstance(value, str) and value.strip() != ""
 
 
-# A field's kind: its test and the words naming it.
-STRING = (non_empty, "a non-empty string")
-
 # The pin `epc install` writes; `bin/epc` checks it.
 PIN = ("version", "commit")
 # The closed groups of shell commands, run from the checkout root: group -> key -> required.
@@ -57,16 +54,16 @@ REMOVED = {
     "agents": "install takes every agent of the kit; delete the field",
     "scopes": "a commit scope is free-form; the project's AGENTS.md describes its scopes; delete the field "
               "and any scopes command script",
-    "lfs": "Git LFS is on where a tracked .gitattributes holds filter=lfs; delete the field",
+    "lfs": "Git LFS is on where a tracked .gitattributes sets filter=lfs; delete the field",
     "protected": "pre-push refuses every update of the remote's default branch; delete the field",
 }
 
 
-def field_problems(label, value, kind, required):
+def field_problems(label, value, required):
+    """A command field's problems: missing where required, or not a non-empty string."""
     if value is None:
         return [f"{label} is required"] if required else []
-    valid, name = kind
-    return [] if valid(value) else [f"{label} must be {name}"]
+    return [] if non_empty(value) else [f"{label} must be a non-empty string"]
 
 
 def group_problems(data):
@@ -87,7 +84,7 @@ def group_problems(data):
         known = ", ".join(keys)
         out += [f"unknown field '{group}.{k}'; {group} holds {known}" for k in value if k not in keys]
         for key, required in keys.items():
-            out += field_problems(f"{group}.{key}", value.get(key), STRING, required)
+            out += field_problems(f"{group}.{key}", value.get(key), required)
     return out
 
 

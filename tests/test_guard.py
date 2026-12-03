@@ -45,7 +45,7 @@ CLAUDE_PAYLOAD = json.loads((FIXTURES / "guard" / "claude-pretooluse.json").read
 # A Codex PreToolUse payload that matches a recorded Codex payload.
 CODEX_PAYLOAD = {"session_id": "00000000-0000-4000-8000-000000000201", "turn_id": "turn-1",
                  "transcript_path": "/home/user/.codex/sessions/rollout-fixture.jsonl",
-                 "cwd": "", "hook_event_name": "PreToolUse", "model": "gpt-5-codex",
+                 "cwd": "", "hook_event_name": "PreToolUse", "model": "model-fixture",
                  "permission_mode": "default", "tool_name": "Bash", "tool_input": {"command": ""},
                  "tool_use_id": "call_fixture01"}
 

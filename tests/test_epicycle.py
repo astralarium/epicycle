@@ -446,7 +446,7 @@ class EpicycleTest(KitTest):
         path = self.consumer()
         self.edit_config(path, lfs=True, protected=["main"])
         stderr = self.epc(path, "doctor", "--from", KIT, ok=False).stderr
-        for named in ("epicycle.json: lfs is removed; Git LFS is on where a tracked .gitattributes holds filter=lfs; "
+        for named in ("epicycle.json: lfs is removed; Git LFS is on where a tracked .gitattributes sets filter=lfs; "
                       "delete the field",
                       "epicycle.json: protected is removed; pre-push refuses every update of the remote's default "
                       "branch; delete the field"):

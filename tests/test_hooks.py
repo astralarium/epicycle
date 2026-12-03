@@ -4,9 +4,9 @@ lib/, `epicycle.json` at the root and core.hooksPath at `.epicycle/hooks`.
 Each hook case runs in its own repository with a local bare remote, once in the main checkout
 and once in a linked worktree, starting on main, while a second linked worktree of the same
 repository commits through the hooks. A stub git-lfs on PATH logs its calls. Git LFS is on where a
-tracked .gitattributes holds filter=lfs. The Git LFS upload cases run the installed git-lfs and
-look for the object in the remote; where git-lfs is missing they run against the stub, and the
-test of the other kind reports a skip.
+tracked .gitattributes sets filter=lfs on a non-comment line. The Git LFS upload cases run the
+installed git-lfs and look for the object in the remote; where git-lfs is missing they run against
+the stub, and the test of the other kind reports a skip.
 """
 
 import json
@@ -159,6 +159,9 @@ NESTED_LFS = [*FEATURE, Write("assets/.gitattributes", LFS_ATTRIBUTES), ["add", 
               ["commit", "-q", "--no-verify", "-m", "feat: track assets with Git LFS"]]
 # FEATURE with an untracked .gitattributes holding filter=lfs.
 UNTRACKED_LFS = [*FEATURE, Write(".gitattributes", LFS_ATTRIBUTES)]
+# FEATURE with a tracked .gitattributes naming filter=lfs in a comment alone.
+COMMENTED_LFS = [*FEATURE, Write(".gitattributes", "# filter=lfs is off here\n  # *.bin filter=lfs\n*.txt text\n"),
+                 ["add", ".gitattributes"], ["commit", "-q", "--no-verify", "-m", "chore: describe attributes"]]
 
 
 def lfs_got_the_pushed_branch(base):
@@ -214,6 +217,8 @@ HOOK_CASES = [
     NO_LFS,
     NO_LFS._replace(sentence="pre-push runs no git-lfs for an untracked .gitattributes holding filter=lfs",
                     state=UNTRACKED_LFS),
+    NO_LFS._replace(sentence="pre-push runs no git-lfs in a repo whose tracked .gitattributes names filter=lfs in a "
+                             "comment alone", state=COMMENTED_LFS),
     HookCase("pre-push hands the pushed refs to git-lfs where a subfolder's tracked .gitattributes holds filter=lfs",
              NESTED_LFS, FEATURE_PUSH, None, verify=lfs_got_the_pushed_branch),
 ]
@@ -380,7 +385,7 @@ class ConfigTest(unittest.TestCase):
 
     def test_the_hooks_name_leftover_lfs_and_protected_fields_with_where_each_went(self):
         refusal = self.refusal(lfs=True, protected=["main"])
-        for named in ("lfs is removed; Git LFS is on where a tracked .gitattributes holds filter=lfs",
+        for named in ("lfs is removed; Git LFS is on where a tracked .gitattributes sets filter=lfs",
                       "protected is removed; pre-push refuses every update of the remote's default branch"):
             self.assertIn(named, refusal)
         self.assertNotIn("unknown field", refusal)
@@ -488,7 +493,7 @@ class HookTest(unittest.TestCase):
         self.assertEqual(self.check_log(work), [str(work.resolve())])
 
     def lfs_consumer(self, lfs):
-        """A consumer on a feature branch with a remote; lfs: a tracked .gitattributes holds filter=lfs."""
+        """A consumer on a feature branch with a remote; lfs: a tracked .gitattributes sets filter=lfs."""
         work = self.dir / "work"
         work.mkdir()
         git("init", "-q", "--bare", "-b", "main", "remote.git", cwd=self.dir)
@@ -587,6 +592,24 @@ class HookTest(unittest.TestCase):
         self.assertTrue((self.dir / "old" / "README.md").is_file())
         self.assertFalse(hook_log.exists())
         self.assertEqual(lfs_log(self.dir), "")
+
+    def test_post_checkout_passes_git_lfs_through_in_a_checkout_whose_config_holds_a_removed_field(self):
+        work = self.dir / "work"
+        work.mkdir()
+        consumer(work, config(), self.env)
+        (work / ".gitattributes").write_text(LFS_ATTRIBUTES)
+        git("add", ".gitattributes", cwd=work)
+        git("commit", "-q", "--no-verify", "-m", "chore: track data with Git LFS", cwd=work, env=self.env)
+        git("switch", "-q", "-c", "old", cwd=work, env=self.env)
+        (work / "epicycle.json").write_text(json.dumps(config(lfs=True), indent=2) + "\n")
+        git("commit", "-q", "--no-verify", "-am", "chore: keep an old config", cwd=work, env=self.env)
+        (self.dir / "lfs.log").unlink(missing_ok=True)
+        result = git("switch", "-q", "main", cwd=work, env=self.env, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = git("switch", "-q", "old", cwd=work, env=self.env, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("post-checkout", result.stderr)
+        self.assertEqual(lfs_log(self.dir).count("git-lfs post-checkout"), 2)
 
 
 if __name__ == "__main__":

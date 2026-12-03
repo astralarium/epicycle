@@ -27,8 +27,10 @@ class DeliverTest(unittest.TestCase):
                 for clause in pushes:
                     self.assertRegex(clause, r"\ba change\b")
 
-    def test_the_skill_aborts_a_merge_the_gate_fails_leaving_the_epic_branch_unchanged(self):
-        self.assertIn("`git merge --abort`, leaving the epic branch unchanged", flat(DELIVER))
+    def test_the_skill_aborts_a_merge_the_check_fails_leaving_the_epic_branch_unchanged(self):
+        text = flat(DELIVER)
+        self.assertIn("then the task's check on the result.", text)
+        self.assertIn("A conflict or a red check: `git merge --abort`, leaving the epic branch unchanged", text)
 
 
 if __name__ == "__main__":

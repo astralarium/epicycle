@@ -30,6 +30,20 @@ PACKAGE_FILES = ("pyproject.toml", "MANIFEST.in", "packaging", "README.md", "LIC
 BUILD_TOOLS = {"build": None, "setuptools": 77, "setuptools-scm": 8}
 
 
+# The build output .gitignore ignores, which a local build or editable install leaves behind.
+BUILD_OUTPUT = ("__pycache__", "build", "dist", "*.egg-info")
+
+
+def copy_package_files(root, source):
+    """Copies PACKAGE_FILES from root into source, leaving out ignored build output."""
+    for name in PACKAGE_FILES:
+        if (root / name).is_dir():
+            shutil.copytree(root / name, source / name, symlinks=True,
+                            ignore=shutil.ignore_patterns(*BUILD_OUTPUT))
+        else:
+            shutil.copy2(root / name, source / name)
+
+
 def missing_build_tools():
     """The build tools this Python lacks, as `name>=version`."""
     missing = []
@@ -151,6 +165,29 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(self.epc("convert", cwd=project), "v0.10.0 convert\n")
 
 
+class PackageSourceTest(unittest.TestCase):
+    def test_the_package_tests_build_from_a_source_holding_no_ignored_build_output(self):
+        base = Path(tempfile.mkdtemp(dir=TMP))
+        root, source = base / "root", base / "source"
+        for name in PACKAGE_FILES:
+            if (ROOT / name).is_dir():
+                (root / name).mkdir(parents=True)
+                (root / name / "module.py").write_text("")
+            else:
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text("")
+        leftovers = ("packaging/epicycle_bootstrap.egg-info/PKG-INFO", "packaging/__pycache__/module.pyc",
+                     "packaging/build/lib/module.py", "packaging/dist/package.whl")
+        for leftover in leftovers:
+            (root / leftover).parent.mkdir(parents=True, exist_ok=True)
+            (root / leftover).write_text("")
+        source.mkdir()
+        copy_package_files(root, source)
+        copied = sorted(str(p.relative_to(source)) for p in source.rglob("*") if p.is_file())
+        self.assertEqual(copied, sorted([*(n for n in PACKAGE_FILES if not (ROOT / n).is_dir()),
+                                         *(f"{n}/module.py" for n in PACKAGE_FILES if (ROOT / n).is_dir())]))
+
+
 @unittest.skipUnless(os.environ.get("KIT_PACKAGE_TESTS"), "./check --full runs the package tests")
 class PackageTest(unittest.TestCase):
     """The package built once, as the release workflow builds it, from a throwaway repository
@@ -169,12 +206,7 @@ class PackageTest(unittest.TestCase):
         cls.tag = f"v{cls.VERSION}"
         cls.source = cls.dir / "source"
         run("git", "init", "-q", "-b", "main", cls.source, cwd=cls.dir)
-        for name in PACKAGE_FILES:
-            if (ROOT / name).is_dir():
-                shutil.copytree(ROOT / name, cls.source / name, symlinks=True,
-                                ignore=shutil.ignore_patterns("__pycache__"))
-            else:
-                shutil.copy2(ROOT / name, cls.source / name)
+        copy_package_files(ROOT, cls.source)
         git("add", "-A", cwd=cls.source)
         git("commit", "-qm", "feat: package", cwd=cls.source)
         git("tag", "-a", cls.tag, "-m", f"Release {cls.tag}", cwd=cls.source)

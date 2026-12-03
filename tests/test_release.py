@@ -1,8 +1,8 @@
 """scripts/release against a local bare remote, run with only git and python3 on PATH.
 
 The kit here is a throwaway checkout of the remote whose ./check fails once a file named `red`
-exists, so a commit pushed to the remote's main turns ./check red there alone. The stub ./check
-is in tests/fixtures/release.
+exists, so a commit pushed to the remote's main turns ./check red there alone; it fails a run
+without --full too. The stub ./check is in tests/fixtures/release.
 """
 
 import os
@@ -245,7 +245,7 @@ class ReleaseTest(unittest.TestCase):
     def test_release_refuses_a_red_check_on_origin_main(self):
         self.push("feat: turn the check red", "red")
         self.assertFalse((self.kit / "red").exists())
-        self.assert_refused(self.release(), "./check failed on origin/main", [])
+        self.assert_refused(self.release(), "./check --full failed on origin/main", [])
         self.assertEqual(git("worktree", "list", "--porcelain", cwd=self.kit).count("worktree "), 1)
 
     def test_release_deletes_the_local_tag_when_its_push_fails_so_a_rerun_releases(self):
