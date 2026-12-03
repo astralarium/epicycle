@@ -242,6 +242,14 @@ labelled draft; the user marks it ready after doing it, or tells you. An item du
 merge (publishing, a release, a repository setting) gets an issue
 (`gh issue create --label action-needed`), named in the PR body.
 
+Watch only when every open task waits on the user (a labelled draft or a ready PR): in Claude
+Code on GitHub, run `epc watch --pr <n> …` (each open PR of the feature) in each repo's
+checkout as a background command. It costs no tokens while it waits and exits on a change,
+one line per changed item. On its exit read those items and act: §7 step 4 after a merge,
+answer a comment, drop the label; re-arm it while the user is still awaited. Stop it once
+agents work.
+Codex, GitLab and Forgejo keep the reads of Resuming.
+
 ## 7. Close
 
 1. Check: `check.merge` of `epicycle.json`; for an epic, after the last milestone's review

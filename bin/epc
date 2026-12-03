@@ -5,6 +5,7 @@ Usage:
   epc install [<version>] [--from <kit checkout>]
   epc update [<version>] [--from <kit checkout>]
   epc doctor [--from <kit checkout>]
+  epc watch --pr <n> [--pr <n> …]
 
   install   copies the kit at <version> into `.epicycle/`, links every skill and agent of it
             from `.claude/` and `.agents/`, fills the marked blocks, adds the conventions block to
@@ -19,6 +20,8 @@ Usage:
             `AGENTS.md`, config (a removed field with its home), `core.hooksPath`, agent
             settings, a leftover `## Workflow` section of `AGENTS.md` (each key with its home),
             and the verify block of the verify skill, where the project holds one
+  watch     waits for a change to the PRs <n> or the `action-needed` issues on the origin,
+            prints one line per changed item and exits 0; GitHub alone (lib/epicycle/watch.py)
   --from    a local kit checkout in place of the kit's remote; <version> is any revision there
 
 A release is an annotated tag vMAJOR.MINOR.PATCH on the kit's remote; its message holds the
@@ -41,7 +44,8 @@ The kit's own checkout consumes its working tree (`.epicycle` links to `.`): doc
 `blocks/`, and install, update and doctor --from refuse.
 
 Environment: EPICYCLE_REMOTE (git URL of the kit), EPICYCLE_ARCHIVE (archive URL with
-{commit}), EPICYCLE_CACHE (archive cache directory).
+{commit}), EPICYCLE_CACHE (archive cache directory); watch: EPICYCLE_GITHUB_API (API base
+URL), GH_TOKEN (default: `gh auth token`).
 """
 
 import argparse
@@ -64,6 +68,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 from epicycle import config as kit_config  # noqa: E402
 from epicycle import check as kit_check  # noqa: E402
 from epicycle import provider  # noqa: E402
+from epicycle import watch  # noqa: E402
 from epicycle.check import (  # noqa: E402
     AGENTS_MD, CONVENTIONS, block_problems, find_blocks, first_difference, outside_code, read_lines,
     retired_block, split_code, words)
@@ -1025,8 +1030,13 @@ def main():
         if name != "doctor":
             sub.add_argument("version", nargs="?")
         sub.add_argument("--from", dest="source", metavar="PATH", help="a local kit checkout in place of a release")
+    sub = commands.add_parser("watch")
+    sub.add_argument("--pr", dest="prs", type=int, action="append", required=True, metavar="N",
+                     help="a PR of the feature; repeat for each")
     args = parser.parse_args()
     try:
+        if args.command == "watch":
+            return watch.main(checkout_root(), args.prs)
         if args.command == "doctor":
             return doctor(args)
         return install(args, update=args.command == "update")

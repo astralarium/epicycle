@@ -2,17 +2,39 @@
 
 The board rests on what GitHub, GitLab and Codeberg/Forgejo share: a PR or MR, its draft
 state, labels, issues and a CLI. GitHub through `gh` is the one provider.
+
+Environment: EPICYCLE_GITHUB_API (the GitHub API's base URL; default https://api.github.com),
+GH_TOKEN (the GitHub token; default: `gh auth token`).
 """
 
+import os
 import re
 import shlex
 import subprocess
+from dataclasses import dataclass
 
 LABEL = "action-needed"
 LABEL_COLOR = "d93f0b"
 LABEL_DESCRIPTION = "An item of the user's is pending"
 # Seconds the provider's CLI gets to create the label.
 TIMEOUT = 30
+
+
+@dataclass(frozen=True)
+class Item:
+    """A PR or issue as the watcher compares it: equal items hold equal content."""
+
+    kind: str  # pr or issue
+    number: int
+    state: str  # open, draft, closed or merged
+    labels: tuple
+    comments: int
+    updated: str
+    title: str
+
+    def __str__(self):
+        return (f"{self.kind} #{self.number} {self.state} comments={self.comments} "
+                f"labels={','.join(self.labels)}: {self.title}")
 
 
 class GitHub:
@@ -28,6 +50,54 @@ class GitHub:
     def label_command(self, repo):
         return ["gh", "label", "create", LABEL, "--force", "--repo", repo,
                 "--color", LABEL_COLOR, "--description", LABEL_DESCRIPTION]
+
+    def issues_url(self, repo, since):
+        """The repo's PRs and issues updated at or after since (ISO 8601 UTC), newest first."""
+        return f"{self.api(repo)}/issues?state=all&sort=updated&direction=desc&per_page=100&since={since}"
+
+    def labelled_url(self, repo):
+        """The repo's open PRs and issues carrying LABEL."""
+        return f"{self.api(repo)}/issues?state=open&labels={LABEL}&per_page=100"
+
+    def item_url(self, repo, number):
+        """The PR or issue number, in the shape of an entry of the issues list."""
+        return f"{self.api(repo)}/issues/{number}"
+
+    def api(self, repo):
+        base = os.environ.get("EPICYCLE_GITHUB_API", "https://api.github.com").rstrip("/")
+        return f"{base}/repos/{repo}"
+
+    def token(self):
+        """The API token, or None."""
+        if os.environ.get("GH_TOKEN"):
+            return os.environ["GH_TOKEN"]
+        try:
+            run = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True,
+                                 stdin=subprocess.DEVNULL, timeout=TIMEOUT)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        token = run.stdout.strip() if run.returncode == 0 else ""
+        return token or None
+
+    def headers(self, token):
+        return {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28"}
+
+    def item(self, data):
+        """The Item of one entry of the issues list."""
+        pull = data.get("pull_request")
+        if pull is None:
+            state = data["state"]
+        elif pull.get("merged_at"):
+            state = "merged"
+        elif data["state"] == "open" and data.get("draft"):
+            state = "draft"
+        else:
+            state = data["state"]
+        return Item(kind="issue" if pull is None else "pr", number=data["number"], state=state,
+                    labels=tuple(sorted(label["name"] for label in data.get("labels", ()))),
+                    comments=data.get("comments", 0), updated=data.get("updated_at", ""),
+                    title=data.get("title", ""))
 
 
 PROVIDERS = (GitHub(),)
