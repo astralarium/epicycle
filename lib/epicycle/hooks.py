@@ -1,4 +1,5 @@
-"""The rules of the push and Git LFS hooks: pre-push's refusals and the git-lfs pass-through."""
+"""The rules of the push and Git LFS hooks: pre-push's refusals and the git-lfs pass-through, on
+where a tracked .gitattributes holds filter=lfs."""
 
 import os
 import re
@@ -17,22 +18,53 @@ def is_ancestor(old, new):
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
 
 
-def push_refusals(remote, refs, protected):
+def lfs_on(root):
+    """Git LFS is on: a tracked .gitattributes holds filter=lfs."""
+    return subprocess.run(["git", "grep", "-q", "-F", "filter=lfs", "--", ":(glob)**/.gitattributes"],
+                          cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def symref_target(output):
+    """The branch of the first `ref: refs/heads/<branch>` line of `git ls-remote --symref`."""
+    for line in output.splitlines():
+        match = re.fullmatch(r"ref: refs/heads/(\S+)\s+HEAD", line.strip())
+        if match:
+            return match.group(1)
+    return None
+
+
+def default_branch(remote, url):
+    """The remote's default branch: refs/remotes/<remote>/HEAD, else the remote's own HEAD; None
+    when neither names one."""
+    local = subprocess.run(["git", "symbolic-ref", "--quiet", f"refs/remotes/{remote}/HEAD"],
+                           capture_output=True, text=True)
+    prefix = f"refs/remotes/{remote}/"
+    if local.returncode == 0 and local.stdout.strip().startswith(prefix):
+        return local.stdout.strip()[len(prefix):]
+    asked = subprocess.run(["git", "ls-remote", "--symref", url or remote, "HEAD"],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    return symref_target(asked.stdout) if asked.returncode == 0 else None
+
+
+def push_refusals(remote, refs, default):
     """A reason per refused line of pre-push's stdin: `<local ref> <sha> <remote ref> <sha>`.
 
-    protected: branch names refused any update, creation and deletion included."""
+    default: returns the remote's default branch, refused any update, creation and deletion
+    included; called only for a push naming a branch. A remote whose default branch cannot be
+    read (an empty remote, a failing ls-remote) refuses nothing: the first push to an empty
+    remote passes."""
+    lines = [line for line in refs.splitlines() if line.split()]
+    branches = any(len(line.split()) == 4 and line.split()[2].startswith("refs/heads/") for line in lines)
+    protected = default() if branches else None
     out = []
-    for line in refs.splitlines():
+    for line in lines:
         fields = line.split()
-        if not fields:
-            continue
         if len(fields) != 4:
             out.append(f"cannot read pre-push input: {line}")
             continue
         local_ref, local_sha, remote_ref, remote_sha = fields
-        branch = remote_ref[len("refs/heads/"):] if remote_ref.startswith("refs/heads/") else None
-        if branch in protected:
-            out.append(f"refusing an update of {branch} on {remote}: {config.CONFIG} lists it as protected; "
+        if protected is not None and remote_ref == f"refs/heads/{protected}":
+            out.append(f"refusing an update of {protected} on {remote}: it is the remote's default branch; "
                        f"the user's override is `git push --no-verify`")
         elif ZERO.fullmatch(local_sha):
             out.append(f"refusing to delete {remote_ref} on {remote}")
@@ -42,9 +74,11 @@ def push_refusals(remote, refs, protected):
 
 
 def load(hook):
-    """The checkout's config; raises ConfigError naming the hook."""
+    """The checkout's root once its config passes; raises ConfigError naming the hook."""
     try:
-        return config.load(config.checkout_root())
+        root = config.checkout_root()
+        config.load(root)
+        return root
     except config.ConfigError as error:
         raise config.ConfigError(f"{hook}: {error}")
 
@@ -52,16 +86,18 @@ def load(hook):
 def pre_push(args, refs):
     hook = "pre-push"
     try:
-        kit = load(hook)
+        root = load(hook)
     except config.ConfigError as error:
         print(error, file=sys.stderr)
         return 1
-    refusals = push_refusals(args[0] if args else "the remote", refs, kit.protected)
+    remote = args[0] if args else "the remote"
+    url = args[1] if len(args) > 1 else None
+    refusals = push_refusals(remote, refs, lambda: default_branch(remote, url))
     for reason in refusals:
         print(f"{hook}: {reason}", file=sys.stderr)
     if refusals:
         return 1
-    if not kit.lfs:
+    if not lfs_on(root):
         return 0
     if not shutil.which("git-lfs"):
         print(f"{hook}: git-lfs is missing, so the push would leave Git LFS objects behind; install git-lfs",
@@ -75,7 +111,7 @@ def pre_push(args, refs):
 def lfs_pass_through(hook, args):
     """Runs `git lfs <hook>` when Git LFS is on and git-lfs is installed."""
     try:
-        if not load(hook).lfs or not shutil.which("git-lfs"):
+        if not lfs_on(load(hook)) or not shutil.which("git-lfs"):
             return 0
     except config.ConfigError as error:
         print(error, file=sys.stderr)

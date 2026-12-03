@@ -21,7 +21,7 @@ PAIR = "<!-- epicycle:conventions -->\n<!-- epicycle:conventions -->\n"
 SHAPES = FIXTURES / "conventions"
 KIT_PATHS = ("bin", "lib", "hooks", "blocks", "agents", "skills")
 CONVENTIONS = (ROOT / "blocks" / "conventions.md").read_text()
-CONFIG = {"version": "", "commit": "", "check": "true", "lfs": False}
+CONFIG = {"version": "", "commit": "", "check": "true"}
 
 
 def setUpModule():

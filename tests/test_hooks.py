@@ -3,9 +3,10 @@ lib/, `epicycle.json` at the root and core.hooksPath at `.epicycle/hooks`.
 
 Each hook case runs in its own repository with a local bare remote, once in the main checkout
 and once in a linked worktree, starting on main, while a second linked worktree of the same
-repository commits through the hooks. A stub git-lfs on PATH logs its calls. The Git LFS upload cases run the
-installed git-lfs and look for the object in the remote; where git-lfs is missing they run
-against the stub, and the test of the other kind reports a skip.
+repository commits through the hooks. A stub git-lfs on PATH logs its calls. Git LFS is on where a
+tracked .gitattributes holds filter=lfs. The Git LFS upload cases run the installed git-lfs and
+look for the object in the remote; where git-lfs is missing they run against the stub, and the
+test of the other kind reports a skip.
 """
 
 import json
@@ -44,7 +45,7 @@ if [ "$1" = pre-push ]; then cat >>"$log"; fi
 
 def config(**changes):
     """The test config; a change to None leaves its field out."""
-    data = {"version": "", "commit": "", "check": CHECK, "lfs": False}
+    data = {"version": "", "commit": "", "check": CHECK}
     for key, value in changes.items():
         data[key] = value
     return {k: v for k, v in data.items() if v is not None}
@@ -123,10 +124,8 @@ class HookCase(NamedTuple):
     args: list
     # The refusal's stderr text up to a `:`, opening with the hook's name; None for success.
     refusal: Optional[str]
-    # Git LFS on in epicycle.json.
-    lfs: bool = False
-    # epicycle.json's protected list; None leaves it out.
-    protected: Optional[list] = None
+    # The bare remote's default branch.
+    remote_head: str = "main"
     # The stub git-lfs first on PATH; otherwise the installed git-lfs runs.
     stub_lfs: bool = True
     # Variables for the command.
@@ -137,19 +136,29 @@ class HookCase(NamedTuple):
 
 COMMIT = ["commit", "-q", "--allow-empty", "-m", "chore: x"]
 BASE = [["commit", "-q", "--allow-empty", "-m", "chore: base"]]
-FEATURE = [*BASE, ["push", "-q", "origin", "main"], ["switch", "-q", "-c", "epic/01-data"],
-           ["commit", "-q", "--allow-empty", "-m", "feat: y"]]
+# BASE with main on the remote, pushed past the hooks.
+MAIN_PUSHED = [*BASE, ["push", "-q", "--no-verify", "origin", "main"]]
+MAIN_AHEAD = [*MAIN_PUSHED, COMMIT]
+FEATURE = [*MAIN_PUSHED, ["switch", "-q", "-c", "epic/01-data"], ["commit", "-q", "--allow-empty", "-m", "feat: y"]]
 PUSHED = [*FEATURE, ["push", "-q", "-u", "origin", "epic/01-data"]]
 REWRITTEN = [*PUSHED, ["commit", "-q", "--amend", "--allow-empty", "-m", "feat: y2"]]
 ON_FEATURE = [["switch", "-q", "-c", "epic/01-data"]]
 MESSAGE = "commit message"
 FEATURE_PUSH = ["push", "-q", "-u", "origin", "epic/01-data"]
 CHECK_FAILS = (("KIT_TEST_CHECK_FAIL", "1"),)
-# BASE with main on the remote, pushed past the hooks.
-MAIN_PUSHED = [*BASE, ["push", "-q", "--no-verify", "origin", "main"]]
-MAIN_AHEAD = [*MAIN_PUSHED, COMMIT]
-FEATURE_PAST_MAIN = [*MAIN_PUSHED, ["switch", "-q", "-c", "epic/01-data"], COMMIT]
-PROTECTED_MAIN = "pre-push: refusing an update of main on origin"
+DEFAULT_MAIN = "pre-push: refusing an update of main on origin"
+# The local remote HEAD names trunk while the remote's own HEAD names main.
+TRUNK_AHEAD = [*MAIN_PUSHED, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"],
+               ["switch", "-q", "-c", "trunk"], COMMIT]
+# master on a remote whose HEAD names master, pushed past the hooks, with no local remote HEAD.
+MASTER_AHEAD = [["switch", "-q", "-c", "master"], *BASE, ["push", "-q", "--no-verify", "origin", "master"],
+                COMMIT]
+LFS_ATTRIBUTES = "*.bin filter=lfs diff=lfs merge=lfs -text\n"
+# FEATURE with a tracked .gitattributes holding filter=lfs in a subfolder.
+NESTED_LFS = [*FEATURE, Write("assets/.gitattributes", LFS_ATTRIBUTES), ["add", "assets/.gitattributes"],
+              ["commit", "-q", "--no-verify", "-m", "feat: track assets with Git LFS"]]
+# FEATURE with an untracked .gitattributes holding filter=lfs.
+UNTRACKED_LFS = [*FEATURE, Write(".gitattributes", LFS_ATTRIBUTES)]
 
 
 def lfs_got_the_pushed_branch(base):
@@ -166,6 +175,8 @@ def lfs_untouched_by_push(base):
     return "pre-push" not in lfs_log(base)
 
 
+NO_LFS = HookCase("pre-push runs no git-lfs in a repo without a tracked .gitattributes holding filter=lfs",
+                  FEATURE, FEATURE_PUSH, None, verify=lfs_untouched_by_push)
 HOOK_CASES = [
     HookCase("pre-commit takes a commit on a feature branch", ON_FEATURE, COMMIT, None),
     HookCase("pre-commit refuses a commit whose check fails", [*ON_FEATURE, Write("code.txt", "a\n"),
@@ -177,22 +188,20 @@ HOOK_CASES = [
              ["commit", "-q", "--allow-empty", "-m", "fix(my tool): mend a tool"], MESSAGE),
     HookCase("commit-msg refuses a message outside the commit format", ON_FEATURE,
              ["commit", "-q", "--allow-empty", "-m", "x"], MESSAGE),
-    HookCase("pre-push takes an update of main when the list is empty or absent", MAIN_AHEAD,
-             ["push", "-q", "origin", "main"], None),
-    HookCase("pre-push takes an update of main when the list is empty or absent", MAIN_AHEAD,
-             ["push", "-q", "origin", "main"], None, protected=[]),
-    HookCase("pre-push refuses an update of a protected branch", MAIN_AHEAD,
-             ["push", "-q", "origin", "main"], PROTECTED_MAIN, protected=["main"]),
-    HookCase("pre-push refuses an update of a protected branch", BASE,
-             ["push", "-q", "origin", "main"], PROTECTED_MAIN, protected=["main"]),
-    HookCase("pre-push refuses an update of a protected branch", MAIN_PUSHED,
-             ["push", "-q", "origin", "--delete", "main"], PROTECTED_MAIN, protected=["main"]),
-    HookCase("pre-push refuses an update of a protected branch", FEATURE_PAST_MAIN,
-             ["push", "-q", "origin", "epic/01-data:release/1"], "pre-push: refusing an update of release/1 on origin",
-             protected=["main", "release/1"]),
-    HookCase("pre-push takes an update of a branch the list leaves out", FEATURE_PAST_MAIN, FEATURE_PUSH, None,
-             protected=["main"]),
+    HookCase("pre-push refuses an update of the remote's default branch named by its remote HEAD", TRUNK_AHEAD,
+             ["push", "-q", "origin", "trunk"], "pre-push: refusing an update of trunk on origin"),
+    HookCase("pre-push refuses an update of a default branch named master on a remote without a local remote HEAD",
+             MASTER_AHEAD, ["push", "-q", "origin", "master"], "pre-push: refusing an update of master on origin",
+             remote_head="master"),
+    HookCase("pre-push refuses an update of the remote's default branch", MAIN_AHEAD,
+             ["push", "-q", "origin", "main"], DEFAULT_MAIN),
+    HookCase("pre-push refuses an update of the remote's default branch", MAIN_PUSHED,
+             ["push", "-q", "origin", "--delete", "main"], DEFAULT_MAIN),
+    HookCase("pre-push refuses an update of the remote's default branch", FEATURE,
+             ["push", "-q", "origin", "epic/01-data:main"], DEFAULT_MAIN),
+    HookCase("pre-push passes an update of a feature branch", [*PUSHED, COMMIT], FEATURE_PUSH, None),
     HookCase("pre-push takes a new feature branch", FEATURE, FEATURE_PUSH, None),
+    HookCase("pre-push takes a push of main into an empty remote", BASE, ["push", "-q", "origin", "main"], None),
     HookCase("pre-push takes a fast-forward update", [*PUSHED, COMMIT], ["push", "-q"], None),
     HookCase("pre-push refuses a non-fast-forward update", REWRITTEN, ["push", "-q", "--force"],
              "pre-push"),
@@ -202,8 +211,11 @@ HOOK_CASES = [
              ["push", "-q", "origin", "--delete", "epic/01-data"], "pre-push"),
     HookCase("pre-push refuses a remote branch deletion", PUSHED,
              ["push", "-q", "origin", ":epic/01-data"], "pre-push"),
-    HookCase("pre-push leaves git-lfs alone when Git LFS is off", FEATURE, FEATURE_PUSH, None,
-             verify=lfs_untouched_by_push),
+    NO_LFS,
+    NO_LFS._replace(sentence="pre-push runs no git-lfs for an untracked .gitattributes holding filter=lfs",
+                    state=UNTRACKED_LFS),
+    HookCase("pre-push hands the pushed refs to git-lfs where a subfolder's tracked .gitattributes holds filter=lfs",
+             NESTED_LFS, FEATURE_PUSH, None, verify=lfs_got_the_pushed_branch),
 ]
 
 # FEATURE with a committed Git LFS file.
@@ -211,16 +223,18 @@ LFS = [*FEATURE, ["config", "filter.lfs.clean", "git-lfs clean -- %f"],
        ["config", "filter.lfs.smudge", "git-lfs smudge -- %f"],
        ["config", "filter.lfs.process", "git-lfs filter-process"],
        ["config", "filter.lfs.required", "true"],
-       Write(".gitattributes", "*.bin filter=lfs diff=lfs merge=lfs -text\n"),
+       Write(".gitattributes", LFS_ATTRIBUTES),
        Write("data.bin", "data\n"), ["add", ".gitattributes", "data.bin"],
        ["commit", "-q", "--no-verify", "-m", "feat: add data"]]
 LFS_UPLOAD_CASES = [
     HookCase("pre-push uploads the Git LFS objects of a pushed branch", LFS, FEATURE_PUSH, None,
-             lfs=True, stub_lfs=False, verify=has_lfs_object),
+             stub_lfs=False, verify=has_lfs_object),
 ]
 # The upload cases where git-lfs is missing: the stub receives the pushed refs.
 STUB_LFS_UPLOAD_CASES = [
-    case._replace(state=FEATURE, stub_lfs=True, verify=lfs_got_the_pushed_branch) for case in LFS_UPLOAD_CASES
+    case._replace(state=[*FEATURE, Write(".gitattributes", LFS_ATTRIBUTES), ["add", ".gitattributes"],
+                         ["commit", "-q", "--no-verify", "-m", "feat: track data with Git LFS"]],
+                  stub_lfs=True, verify=lfs_got_the_pushed_branch) for case in LFS_UPLOAD_CASES
 ]
 
 
@@ -241,8 +255,8 @@ def hook_outcome(base, case, linked):
     """
     base.mkdir()
     env = case_env(base, stub_lfs=case.stub_lfs)
-    work, data = base / "work", config(lfs=case.lfs, protected=case.protected)
-    git("init", "-q", "--bare", "-b", "main", "remote.git", cwd=base)
+    work, data = base / "work", config()
+    git("init", "-q", "--bare", "-b", case.remote_head, "remote.git", cwd=base)
     try:
         if linked:
             consumer(base / "primary", data, env, branch="park")
@@ -311,9 +325,9 @@ class HookCaseTest(unittest.TestCase):
         self.outcomes(HOOK_CASES, linked=True)
 
     @unittest.skipUnless(INSTALLED_LFS, "git-lfs is missing; the stub upload cases run instead")
-    def test_pre_push_uploads_git_lfs_objects_to_the_remote_from_a_main_checkout_and_a_linked_worktree(self):
-        self.outcomes(LFS_UPLOAD_CASES, linked=False)
-        self.outcomes(LFS_UPLOAD_CASES, linked=True)
+    def test_pre_push_uploads_git_lfs_objects_in_a_repo_whose_tracked_gitattributes_holds_filter_lfs_and_runs_no_git_lfs_in_a_repo_without_one(self):
+        self.outcomes([*LFS_UPLOAD_CASES, NO_LFS], linked=False)
+        self.outcomes([*LFS_UPLOAD_CASES, NO_LFS], linked=True)
 
     @unittest.skipIf(INSTALLED_LFS, "git-lfs is installed; the upload cases reach the remote instead")
     def test_pre_push_hands_the_pushed_refs_to_git_lfs_from_a_main_checkout_and_a_linked_worktree(self):
@@ -358,6 +372,18 @@ class ConfigTest(unittest.TestCase):
 
     def test_the_hooks_name_a_leftover_gate_field_and_check_commit_as_its_home(self):
         self.assertIn("gate is removed; check.commit holds its command", self.refusal(gate={"command": "true"}))
+
+    def test_a_config_with_an_unknown_top_level_field_is_refused_naming_it(self):
+        self.assertIn("unknown field 'gates'; epicycle.json holds version, commit, check, checkout",
+                      self.refusal(gates="true"))
+        kit_config.Config(config(checkout={"setup": "true"}))
+
+    def test_the_hooks_name_leftover_lfs_and_protected_fields_with_where_each_went(self):
+        refusal = self.refusal(lfs=True, protected=["main"])
+        for named in ("lfs is removed; Git LFS is on where a tracked .gitattributes holds filter=lfs",
+                      "protected is removed; pre-push refuses every update of the remote's default branch"):
+            self.assertIn(named, refusal)
+        self.assertNotIn("unknown field", refusal)
 
     def test_the_hooks_name_leftover_skills_agents_and_scopes_fields_with_where_each_went(self):
         refusal = self.refusal(skills=["deliver"], agents=["reviewer"], scopes={"list": ["app"]})
@@ -462,13 +488,17 @@ class HookTest(unittest.TestCase):
         self.assertEqual(self.check_log(work), [str(work.resolve())])
 
     def lfs_consumer(self, lfs):
+        """A consumer on a feature branch with a remote; lfs: a tracked .gitattributes holds filter=lfs."""
         work = self.dir / "work"
         work.mkdir()
         git("init", "-q", "--bare", "-b", "main", "remote.git", cwd=self.dir)
-        consumer(work, config(lfs=lfs), self.env)
+        consumer(work, config(), self.env)
         git("remote", "add", "origin", self.dir / "remote.git", cwd=work)
         git("switch", "-q", "-c", "feature", cwd=work)
-        git("commit", "-q", "--allow-empty", "-m", "feat: y", cwd=work)
+        if lfs:
+            (work / ".gitattributes").write_text(LFS_ATTRIBUTES)
+            git("add", ".gitattributes", cwd=work)
+        git("commit", "-q", "--no-verify", "--allow-empty", "-m", "feat: y", cwd=work)
         return work
 
     def test_hooks_and_the_guard_leave_no_bytecode_in_the_kit_copy(self):
@@ -492,19 +522,22 @@ class HookTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("pre-push: cannot read pre-push input: refs/heads/feature garbage", result.stderr)
 
-    def test_pre_push_names_the_protected_branch_and_the_override_in_its_refusal(self):
+    def test_pre_push_names_the_default_branch_and_the_override_in_its_refusal(self):
         work = self.dir / "work"
         work.mkdir()
         git("init", "-q", "--bare", "-b", "main", "remote.git", cwd=self.dir)
-        consumer(work, config(protected=["main"]), self.env)
+        consumer(work, config(), self.env)
         git("remote", "add", "origin", self.dir / "remote.git", cwd=work)
+        git("push", "-q", "--no-verify", "origin", "main", cwd=work, env=self.env)
+        pushed = git("rev-parse", "main", cwd=self.dir / "remote.git").stdout
+        git("commit", "-q", "--no-verify", "--allow-empty", "-m", "chore: x", cwd=work, env=self.env)
         result = git("push", "-q", "origin", "main", cwd=work, env=self.env, check=False)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("pre-push: refusing an update of main on origin: epicycle.json lists it as protected; "
+        self.assertIn("pre-push: refusing an update of main on origin: it is the remote's default branch; "
                       "the user's override is `git push --no-verify`", result.stderr)
-        self.assertEqual(git("for-each-ref", cwd=self.dir / "remote.git").stdout, "")
+        self.assertEqual(git("rev-parse", "main", cwd=self.dir / "remote.git").stdout, pushed)
 
-    def test_pre_push_pushes_without_git_lfs_when_git_lfs_is_off(self):
+    def test_pre_push_pushes_without_git_lfs_in_a_repo_without_a_tracked_gitattributes_holding_filter_lfs(self):
         work = self.lfs_consumer(lfs=False)
         env = dict(self.env, PATH=restricted_path(self.dir / "path"))
         self.assertIsNone(shutil.which("git-lfs", path=env["PATH"]))
@@ -512,7 +545,7 @@ class HookTest(unittest.TestCase):
         self.assertEqual(git("rev-parse", "feature", cwd=self.dir / "remote.git").stdout,
                          git("rev-parse", "feature", cwd=work).stdout)
 
-    def test_pre_push_refuses_a_push_when_git_lfs_is_on_and_git_lfs_is_missing(self):
+    def test_pre_push_refuses_a_push_where_a_tracked_gitattributes_holds_filter_lfs_and_git_lfs_is_missing(self):
         work = self.lfs_consumer(lfs=True)
         env = dict(self.env, PATH=restricted_path(self.dir / "path"))
         result = git("push", "-q", "origin", "feature", cwd=work, env=env, check=False)
@@ -526,7 +559,8 @@ class HookTest(unittest.TestCase):
         git("add", "README.md", cwd=main)
         git("commit", "-q", "-m", "chore: start", cwd=main)
         before_kit = git("rev-parse", "HEAD", cwd=main).stdout.strip()
-        take_kit(main, config(lfs=True))
+        take_kit(main, config())
+        (main / ".gitattributes").write_text(LFS_ATTRIBUTES)
         git("add", "-A", cwd=main)
         self.commit(main, "chore: take epicycle", env=self.env)
         # Another kit commit's post-checkout: the kit's, logging the path of the copy that runs.

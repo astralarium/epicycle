@@ -142,7 +142,7 @@ class SelfConsumptionTest(unittest.TestCase):
             skill.write_text("# Verify\n\n<!-- epicycle:verify -->\n<!-- epicycle:verify -->\n\n## Ladder\n")
             (consumer / ".claude" / "skills").mkdir(parents=True)
             os.symlink("../../docs/skills/verify", consumer / ".claude" / "skills" / "verify")
-        config = {"version": "", "commit": "", "check": "true", "lfs": False}
+        config = {"version": "", "commit": "", "check": "true"}
         (consumer / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         git("add", "-A", cwd=consumer)
         git("commit", "-qm", "chore: start", cwd=consumer)
@@ -254,10 +254,9 @@ class SelfConsumptionTest(unittest.TestCase):
         git("switch", "-q", "-c", "feat/extra-field", cwd=self.kit)
         installer = self.kit / "bin" / "epc"
         text = installer.read_text()
-        for old, new in (('known = {"version", "commit",', 'known = {"extra", "version", "commit",'),
-                         ("    return problems + kit_config.problems(config)\n",
+        for old, new in (("    return problems + kit_config.problems(config)\n",
                           '    problems += [] if "extra" in config else ["extra is required"]\n'
-                          "    return problems + kit_config.problems(config)\n")):
+                          '    return problems + kit_config.problems({k: v for k, v in config.items() if k != "extra"})\n'),):
             self.assertEqual(text.count(old), 1, old)
             text = text.replace(old, new)
         installer.write_text(text)

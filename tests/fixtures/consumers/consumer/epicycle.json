@@ -1,6 +1,5 @@
 {
   "version": "",
   "commit": "",
-  "check": { "commit": "true", "merge": "true" },
-  "lfs": false
+  "check": { "commit": "true", "merge": "true" }
 }

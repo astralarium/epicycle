@@ -174,8 +174,7 @@ class KitTest(unittest.TestCase):
 class EpicycleTest(KitTest):
     def test_epc_install_takes_every_skill_and_agent_of_the_kit_from_a_config_holding_check_alone(self):
         path = self.consumer("consumer-two", install=False)
-        # lfs stays required until the kit detects Git LFS.
-        (path / "epicycle.json").write_text(json.dumps({"check": "true", "lfs": False}))
+        (path / "epicycle.json").write_text(json.dumps({"check": "true"}))
         self.epc(path, "install", "--from", KIT, "v0.9.0")
 
         self.assert_installed(path, "v0.9.0")
@@ -188,7 +187,7 @@ class EpicycleTest(KitTest):
             for name in names:
                 self.assertEqual(os.readlink(path / directory / name), f"../../.epicycle/{folder}/{name}")
                 self.assertTrue((path / directory / name).exists())
-        self.assertEqual(set(json.loads((path / "epicycle.json").read_text())), {"version", "commit", "check", "lfs"})
+        self.assertEqual(set(json.loads((path / "epicycle.json").read_text())), {"version", "commit", "check"})
         git("config", "core.hooksPath", ".epicycle/hooks", cwd=path)
         self.epc(path, "doctor", "--from", KIT)
 
@@ -218,7 +217,7 @@ class EpicycleTest(KitTest):
         path = self.consumer(install=False)
         fixture = (path / "epicycle.json").read_text()
         unpinned = fixture.replace('  "version": "",\n  "commit": "",\n', "")
-        self.assertIn('"check": { "commit": "true", "merge": "true" },', unpinned)
+        self.assertIn('"check": { "commit": "true", "merge": "true" }\n', unpinned)
         (path / "epicycle.json").write_text(unpinned)
         self.epc(path, "install", "--from", KIT, "v0.9.0")
         pinned = fixture.replace('"version": ""', '"version": "v0.9.0"').replace('"commit": ""', f'"commit": "{KIT_FIRST}"')
@@ -345,7 +344,7 @@ class EpicycleTest(KitTest):
         agents = (path / "AGENTS.md").read_text()
         agents = agents.replace("second bullet", "third bullet").replace("- **Gates**", "- **Gate**")
         (path / "AGENTS.md").write_text(agents)
-        self.edit_config(path, lfs="yes")
+        self.edit_config(path, checkout={"setup": ""})
         git("config", "--unset", "core.hooksPath", cwd=path)
         settings = json.loads((path / ".claude/settings.json").read_text())
         settings["permissions"]["deny"].remove("Bash(git commit --no-verify:*)")
@@ -358,7 +357,7 @@ class EpicycleTest(KitTest):
                       "link .agents/skills/skill-gone is broken",
                       "block block-one differs from",
                       "unknown Workflow key 'Gate'",
-                      "epicycle.json: lfs must be true or false",
+                      "epicycle.json: checkout.setup must be a non-empty string",
                       "core.hooksPath is unset",
                       ".claude/settings.json: missing the deny entry Bash(git commit --no-verify:*)"):
             self.assertIn(named, result.stderr)
@@ -408,7 +407,8 @@ class EpicycleTest(KitTest):
         cases = {
             "{": "epicycle.json is not valid JSON",
             '{"version": "v0.9.0"}': "epicycle.json: check.commit is required",
-            json.dumps({"skils": []}): "epicycle.json: unknown field 'skils'",
+            json.dumps({"check": "true", "skils": []}):
+                "epicycle.json: unknown field 'skils'; epicycle.json holds version, commit, check, checkout",
         }
         for text, named in cases.items():
             with self.subTest(text=text):
@@ -418,8 +418,7 @@ class EpicycleTest(KitTest):
         for fields, named in (({"commit": "abc"}, "commit must be a full 40-character commit id"),
                               ({"check": {"merge": "true"}}, "check.commit is required"),
                               ({"check": ""}, "check must be a command or an object holding commit and [merge]"),
-                              ({"checkout": {"setup": ""}}, "checkout.setup must be a non-empty string"),
-                              ({"lfs": None}, "lfs is required")):
+                              ({"checkout": {"setup": ""}}, "checkout.setup must be a non-empty string")):
             with self.subTest(fields=fields):
                 git("checkout", "epicycle.json", cwd=path)
                 self.edit_config(path, **fields)
@@ -444,16 +443,16 @@ class EpicycleTest(KitTest):
             self.assertIn(named, stderr)
         self.assertNotIn("unknown field", stderr)
 
-    def test_epc_doctor_fails_on_a_protected_that_is_not_a_list_of_branch_names(self):
+    def test_epc_doctor_names_leftover_lfs_and_protected_fields_with_where_each_went(self):
         path = self.consumer()
-        for protected in ("main", [""], [1], ["main", "bad..name"], ["-main"], ["HEAD"], ["release/"],
-                          ["refs/heads/main"]):
-            with self.subTest(protected=protected):
-                self.edit_config(path, protected=protected)
-                self.assertIn("epicycle.json: protected must be a list of branch names: `main` for refs/heads/main",
-                              self.epc(path, "doctor", "--from", KIT, ok=False).stderr)
-        self.edit_config(path, protected=["main", "release/1"])
-        self.epc(path, "doctor", "--from", KIT)
+        self.edit_config(path, lfs=True, protected=["main"])
+        stderr = self.epc(path, "doctor", "--from", KIT, ok=False).stderr
+        for named in ("epicycle.json: lfs is removed; Git LFS is on where a tracked .gitattributes holds filter=lfs; "
+                      "delete the field",
+                      "epicycle.json: protected is removed; pre-push refuses every update of the remote's default "
+                      "branch; delete the field"):
+            self.assertIn(named, stderr)
+        self.assertNotIn("unknown field", stderr)
 
     def test_doctor_passes_and_status_stays_clean_after_a_consumer_script_imports_a_lib_module_with_bytecode_on(self):
         path = self.consumer()

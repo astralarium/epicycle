@@ -1,4 +1,3 @@
 {
-  "check": { "commit": "./check", "merge": "./check --full" },
-  "lfs": false
+  "check": { "commit": "./check", "merge": "./check --full" }
 }

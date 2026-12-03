@@ -21,7 +21,7 @@ After editing a block in `blocks/`, copy its text between its markers in `AGENTS
 |---|---|
 | `pre-commit` | a commit whose marked blocks differ from `blocks/`, or while `./check` fails (`epicycle.json` check.commit) |
 | `commit-msg` | a message outside the Git section of `AGENTS.md`; any well-formed scope passes |
-| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to a branch `epicycle.json` lists as `protected` |
+| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch |
 
 `git push --no-verify`, the user's own override, skips `pre-push` and its Git LFS upload.
 

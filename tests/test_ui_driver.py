@@ -22,7 +22,7 @@ except ImportError:  # Python before 3.11
 
 SHAPES = FIXTURES / "ui-driver"
 KIT_PATHS = ("bin", "lib", "hooks", "blocks")
-CONFIG = {"version": "", "commit": "", "check": "true", "lfs": False}
+CONFIG = {"version": "", "commit": "", "check": "true"}
 # Path within a shape -> the block it holds.
 HOLDERS = {
     "simulator": {"docs/skills/simulator-workflow/SKILL.md": "ui-workflow",

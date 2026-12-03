@@ -31,8 +31,9 @@ its root (fields in brackets are optional):
                     merge; default: commit); a command string names both
   [checkout]        commands run from a checkout's root: [setup] after its creation,
                     [teardown] before its removal, [prune] sweeping leftovers of checkouts gone
-  lfs               true or false: Git LFS on or off
-  [protected]       branch names pre-push refuses to update on any remote (default: none)
+
+Any other field is refused. Git LFS is on where a tracked `.gitattributes` holds
+`filter=lfs`; pre-push refuses every update of the remote's default branch.
 
 The kit's own checkout consumes its working tree (`.epicycle` links to `.`): doctor reads its
 `blocks/`, and install, update and doctor --from refuse.
@@ -379,10 +380,7 @@ def config_problems(config, pinned):
     hooks' fields follow lib/epicycle/config.py."""
     if not isinstance(config, dict):
         return ["must be a JSON object"]
-    problems = []
-    known = {"version", "commit", *kit_config.FIELDS, *kit_config.GROUPS, *kit_config.REMOVED}
-    problems += [f"unknown field {k!r}" for k in config if k not in known]
-    problems += pin_field_problems(config, pinned)
+    problems = pin_field_problems(config, pinned)
     return problems + kit_config.problems(config)
 
 

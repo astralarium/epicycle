@@ -1,7 +1,7 @@
 """The checkout and its `epicycle.json`, as the hooks read them.
 
-Holds the schema of check, checkout, lfs and protected (fields: the `bin/epc` header);
-the hooks refuse a config that breaks it.
+Holds the schema of the config's fields (described in the `bin/epc` header); the hooks
+refuse a config that breaks it.
 """
 
 import json
@@ -37,21 +37,11 @@ def non_empty(value):
     return isinstance(value, str) and value.strip() != ""
 
 
-def is_branch(name):
-    """Whether git takes `name` as a branch name; a full ref name (`refs/...`) fails."""
-    return isinstance(name, str) and "\0" not in name and not name.startswith(("-", "refs/")) and \
-        name != "HEAD" and \
-        subprocess.run(["git", "check-ref-format", f"refs/heads/{name}"], capture_output=True).returncode == 0
-
-
 # A field's kind: its test and the words naming it.
 STRING = (non_empty, "a non-empty string")
-FLAG = (lambda value: isinstance(value, bool), "true or false")
-BRANCHES = (lambda value: isinstance(value, list) and all(is_branch(v) for v in value),
-            "a list of branch names: `main` for refs/heads/main")
 
-# The top-level fields the hooks serve: field -> (kind, required).
-FIELDS = {"lfs": (FLAG, True), "protected": (BRANCHES, False)}
+# The pin `epc install` writes; `bin/epc` checks it.
+PIN = ("version", "commit")
 # The closed groups of shell commands, run from the checkout root: group -> key -> required.
 # check: commit runs on every commit; merge, before a merge, defaults to commit. A string
 # check names both. checkout: run around a checkout's life.
@@ -67,6 +57,8 @@ REMOVED = {
     "agents": "install takes every agent of the kit; delete the field",
     "scopes": "a commit scope is free-form; the project's AGENTS.md describes its scopes; delete the field "
               "and any scopes command script",
+    "lfs": "Git LFS is on where a tracked .gitattributes holds filter=lfs; delete the field",
+    "protected": "pre-push refuses every update of the remote's default branch; delete the field",
 }
 
 
@@ -100,12 +92,12 @@ def group_problems(data):
 
 
 def problems(data):
-    """Each way the parsed config breaks the schema of the fields the hooks serve."""
-    out = [f"{key} is removed; {home}" for key, home in REMOVED.items() if key in data]
-    out += group_problems(data)
-    for key, (kind, required) in FIELDS.items():
-        out += field_problems(key, data.get(key), kind, required)
-    return out
+    """Each way the parsed config breaks the schema: unknown and removed fields, check and checkout."""
+    known = (*PIN, *GROUPS)
+    out = [f"unknown field {key!r}; {CONFIG} holds {', '.join(known)}" for key in data
+           if key not in known and key not in REMOVED]
+    out += [f"{key} is removed; {home}" for key, home in REMOVED.items() if key in data]
+    return out + group_problems(data)
 
 
 class Config:
@@ -118,8 +110,6 @@ class Config:
         self.check_commit = check["commit"]
         self.check_merge = check.get("merge") or check["commit"]
         self.checkout = dict(data.get("checkout") or {})
-        self.lfs = data["lfs"]
-        self.protected = data.get("protected") or []
 
 
 def read(root):
