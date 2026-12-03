@@ -14,13 +14,24 @@ checker and the agent git guard. A project takes a plain copy, pinned to a relea
 | `hooks/` | git hooks |
 | `bin/` | `epicycle`, the agent guard and the commit checker |
 | `lib/` | modules behind `bin/`, importable by project scripts |
+| `pyproject.toml`, `packaging/` | the PyPI packages installing the `epicycle` command |
 
 ## Install
+
+Install the `epicycle` command once per machine:
+
+```sh
+pipx install epicycle   # or run it as `uvx epicycle`
+```
+
+Inside a project holding `.epicycle/`, `epicycle` runs that pinned copy's `bin/epicycle`;
+elsewhere, the newest release's. `epicycle --kit <version>` runs a given release's. `ecy` is the
+short form for typing: the same command, also a package of its own.
 
 Write `epicycle.json` at the project root (fields: the `bin/epicycle` header), then:
 
 ```sh
-<kit checkout>/bin/epicycle install        # copy the newest release into .epicycle/, link, fill the blocks, pin
+epicycle install                           # copy the newest release into .epicycle/, link, fill the blocks, pin
 git config core.hooksPath .epicycle/hooks  # once per clone
 .epicycle/bin/epicycle check               # run in level 0 of the project's verify ladder
 ```
@@ -50,9 +61,9 @@ the project sections that follow it.
 In one change on a branch:
 
 ```sh
-.epicycle/bin/epicycle update   # move to the newest release; prints the release notes since the pin
+epicycle update   # move to the newest release; prints the release notes since the pin
 # make the edits the release notes name
-.epicycle/bin/epicycle check
+epicycle check
 ```
 
 A release is an annotated tag `vMAJOR.MINOR.PATCH`; its message, the release notes, lists the
