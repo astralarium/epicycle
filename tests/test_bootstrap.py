@@ -219,10 +219,14 @@ class PackageTest(unittest.TestCase):
         built = sorted(p.name for p in self.dists.iterdir())
         self.assertEqual(built, [f"epicycle-{self.VERSION}-py3-none-any.whl", f"epicycle-{self.VERSION}.tar.gz"])
 
-    def test_the_release_workflow_publishes_from_the_pypi_environment_alone(self):
-        self.assertEqual(re.findall(r"environment: (\S+)", WORKFLOW.read_text()), ["pypi"])
+    def test_the_release_workflow_publishes_the_build_from_the_pypi_environment_alone(self):
+        workflow = WORKFLOW.read_text()
+        self.assertEqual(re.findall(r"environment: (\S+)", workflow), ["pypi"])
+        self.assertEqual(len(re.findall(r"uses: pypa/gh-action-pypi-publish@", workflow)), 1)
+        self.assertEqual(re.findall(r"--outdir (\S+)", workflow), ["dist"])
+        self.assertNotIn("packages-dir", workflow)  # the publish action's default, dist/
 
-    def test_the_sdist_holds_the_packages_files_alone(self):
+    def test_the_sdist_holds_the_package_files_alone(self):
         with tarfile.open(self.dists / f"epicycle-{self.VERSION}.tar.gz") as sdist:
             held = sorted(m.name.split("/", 1)[1] for m in sdist if m.isfile() and ".egg-info/" not in m.name)
         self.assertEqual(held, ["LICENSE", "PKG-INFO", "README.md", "packaging/epicycle_bootstrap.py",

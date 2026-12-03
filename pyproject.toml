@@ -1,5 +1,5 @@
-# The `epicycle` package: the `epicycle` command and its short form `epc` (packaging/epicycle_bootstrap.py),
-# at the version of the release tag it builds from.
+# The `epicycle` package: the `epicycle` command and its short form `epc`
+# (packaging/epicycle_bootstrap.py), at the version of the release tag it builds from.
 
 [build-system]
 requires = ["setuptools>=77", "setuptools-scm>=8"]

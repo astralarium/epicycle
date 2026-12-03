@@ -14,7 +14,7 @@ checker and the agent git guard. A project takes a plain copy, pinned to a relea
 | `hooks/` | git hooks |
 | `bin/` | `epicycle`, the agent guard and the commit checker |
 | `lib/` | modules behind `bin/`, importable by project scripts |
-| `pyproject.toml`, `packaging/` | the PyPI packages installing the `epicycle` command |
+| `pyproject.toml`, `packaging/` | the PyPI package installing the `epicycle` command |
 
 ## Install
 
