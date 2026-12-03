@@ -22,7 +22,7 @@ except ImportError:  # Python before 3.11
 
 SHAPES = FIXTURES / "ui-driver"
 KIT_PATHS = ("bin", "lib", "hooks", "blocks")
-CONFIG = {"version": "", "commit": "", "skills": [], "agents": [], "gate": {"command": "true"},
+CONFIG = {"version": "", "commit": "", "skills": [], "agents": [], "check": "true",
           "scopes": {"list": ["docs"]}, "lfs": False}
 # Path within a shape -> the block it holds.
 HOLDERS = {

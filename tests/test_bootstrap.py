@@ -3,8 +3,9 @@
 The fixture kit is a git repository whose bin/epc is a stub printing the kit's lib/release
 and its arguments, tagged v0.9.0 and v0.10.0 (as strings, v0.10.0 sorts first), served by a local
 bare remote and by file:// archives. The package tests build in a throwaway repository tagged as
-a release and install into fresh virtual environments, offline: they need build, setuptools and
-setuptools-scm in the Python running the tests, and skip without them.
+a release and install into fresh virtual environments, offline. They run under KIT_PACKAGE_TESTS
+(`./check --full` sets it) and need build, setuptools and setuptools-scm in the Python running
+them, failing without them; otherwise they skip.
 """
 
 import importlib.metadata
@@ -150,8 +151,7 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(self.epc("convert", cwd=project), "v0.10.0 convert\n")
 
 
-@unittest.skipIf(missing_build_tools(), "python -m build --no-isolation needs, in this Python: "
-                 + ", ".join(missing_build_tools()))
+@unittest.skipUnless(os.environ.get("KIT_PACKAGE_TESTS"), "./check --full runs the package tests")
 class PackageTest(unittest.TestCase):
     """The package built once, as the release workflow builds it, from a throwaway repository
     tagged VERSION."""
@@ -160,6 +160,11 @@ class PackageTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        missing = missing_build_tools()
+        if missing:
+            raise AssertionError("the package tests build with python -m build --no-isolation, which needs "
+                                 f"the build tools in this Python ({sys.executable}): {', '.join(missing)}; "
+                                 "set up a build venv as DEVELOPMENT.md (Tests) says")
         cls.dir = Path(tempfile.mkdtemp(dir=TMP))
         cls.tag = f"v{cls.VERSION}"
         cls.source = cls.dir / "source"

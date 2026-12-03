@@ -93,10 +93,10 @@ identical() {
   local dir=$1 tag=$2 p skills agents
   skills=$(json_list "$dir/epicycle.json" skills | sort)
   agents=$(json_list "$dir/epicycle.json" agents | sort | sed 's/$/.md/')
-  for p in hooks bin lib $(sed 's|^|skills/|' <<<"$skills") $(sed 's|^|agents/|' <<<"$agents"); do
+  for p in hooks bin lib blocks $(sed 's|^|skills/|' <<<"$skills") $(sed 's|^|agents/|' <<<"$agents"); do
     [ "$(git -C "$dir" rev-parse "HEAD:.epicycle/$p")" = "$(git -C "$kit" rev-parse "$tag:$p")" ] || return 1
   done
-  [ "$(git -C "$dir" ls-tree --name-only HEAD:.epicycle | tr '\n' ' ')" = "agents bin hooks lib skills " ] &&
+  [ "$(git -C "$dir" ls-tree --name-only HEAD:.epicycle | tr '\n' ' ')" = "agents bin blocks hooks lib skills " ] &&
     [ "$(git -C "$dir" ls-tree --name-only HEAD:.epicycle/skills)" = "$skills" ] &&
     [ "$(git -C "$dir" ls-tree --name-only HEAD:.epicycle/agents)" = "$agents" ]
 }
@@ -281,14 +281,16 @@ for root, dirs, files in os.walk(".agents/skills", followlinks=True):
 done
 
 # --- 6. an update between two kit commits ------------------------------------------------
-expect_full='M	.epicycle/hooks/pre-commit
+expect_full='M	.epicycle/blocks/block-one.md
+M	.epicycle/hooks/pre-commit
 A	.epicycle/hooks/pre-push
 M	.epicycle/lib/kit_rules.py
 A	.epicycle/skills/skill-one/reference.md
 D	.epicycle/skills/skill-two/notes.md
 M	AGENTS.md
 M	epicycle.json'
-expect_subset='M	.epicycle/hooks/pre-commit
+expect_subset='M	.epicycle/blocks/block-one.md
+M	.epicycle/hooks/pre-commit
 A	.epicycle/hooks/pre-push
 M	.epicycle/lib/kit_rules.py
 A	.epicycle/skills/skill-one/reference.md

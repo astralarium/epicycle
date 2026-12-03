@@ -27,7 +27,10 @@ pipx install epicycle   # or run it as `uvx --from epicycle epc`
 Inside a project holding `.epicycle/`, `epc` runs that pinned copy's `bin/epc`; elsewhere, the
 newest release's. `epc --kit <version>` runs a given release's.
 
-Write `epicycle.json` at the project root (fields: the `bin/epc` header), then:
+Write `epicycle.json` at the project root (fields: the `bin/epc` header). Its `check` holds the
+project's check, shell commands run from the checkout root: `"check": "<command>"`, or
+`"check": {"commit": "<command>", "merge": "<command>"}` where more must pass before a merge.
+pre-commit runs `check.commit` on every commit. Then:
 
 ```sh
 epc install                                # copy the newest release into .epicycle/, link, fill the blocks, pin
@@ -70,7 +73,8 @@ A release is an annotated tag `vMAJOR.MINOR.PATCH`; its message, the release not
 
 ## Hooks and guard
 
-The hooks run the project's gate before each commit, hold messages to conventional commits and
+Before each commit the hooks verify the marked blocks against the kit's and run the project's
+check (`check.commit` of `epicycle.json`); they hold messages to conventional commits and
 refuse remote ref deletions, non-fast-forward pushes and any push to a branch `epicycle.json`
 lists as `protected`. `git push --no-verify`, the user's override, skips `pre-push` and its Git
 LFS upload.

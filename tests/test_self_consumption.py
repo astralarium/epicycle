@@ -1,11 +1,12 @@
 """The kit consuming its own working tree: a throwaway repository holding the kit's files, its
-`.epicycle` the committed link to `.`, with `core.hooksPath` set as DEVELOPMENT.md says. Its gate
+`.epicycle` the committed link to `.`, with `core.hooksPath` set as DEVELOPMENT.md says. Its check
 is `true`, so a commit there runs the hooks without the kit's whole suite. A fixture consumer
 installs from it as from any kit checkout."""
 
 import json
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -43,7 +44,7 @@ class SelfConsumptionTest(unittest.TestCase):
             else:
                 shutil.copy2(source, target)
         config = json.loads((self.kit / "epicycle.json").read_text())
-        config["gate"] = {"command": "true"}
+        config["check"] = "true"
         (self.kit / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         git("add", "-A", cwd=self.kit)
         git("commit", "-qm", "feat: kit", cwd=self.kit)
@@ -68,6 +69,33 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("AGENTS.md", result.stderr)
         self.assertIn("block conventions differs from the kit's working tree", result.stderr)
+
+    def test_the_kits_check_verifies_the_kits_working_tree_as_pre_commit_does(self):
+        conventions = self.kit / "blocks" / "conventions.md"
+        conventions.write_text(conventions.read_text().replace("fewest words", "fewest possible words"))
+        git("switch", "-q", "-c", "feat/change", cwd=self.kit)
+        check = run(self.kit / "check", cwd=self.kit, check=False)
+        self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
+        self.assertNotIn("tests/test_*.py", check.stdout)
+        commit = self.commit("feat(blocks): reword the conventions")
+        self.assertEqual(commit.returncode, 1, commit.stderr)
+        problems = [line.split(": ", 1)[1] for line in check.stderr.splitlines() if line.startswith("verification: ")]
+        self.assertTrue(problems and all("block conventions differs from the kit's blocks/ at word" in p
+                                         for p in problems), check.stderr)
+        self.assertEqual(problems, [line.split(": ", 1)[1] for line in commit.stderr.splitlines()
+                                    if line.startswith("pre-commit: ")])
+
+    def test_the_kits_check_with_full_runs_the_package_tests_and_fails_naming_the_build_tools_in_a_python_without_them(self):
+        bare = self.kit.parent / "bare-python"
+        run(sys.executable, "-m", "venv", "--without-pip", bare, cwd=self.kit.parent)
+        env = dict(ENV, PATH=f"{bare / 'bin'}{os.pathsep}{ENV.get('PATH', '')}")
+        result = run(self.kit / "check", "--full", cwd=self.kit, env=env, check=False)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("==> package tests (tests/test_bootstrap.py, PackageTest)", result.stdout)
+        output = result.stdout + result.stderr
+        self.assertIn("needs the build tools in this Python", output)
+        self.assertIn("build, setuptools>=77, setuptools-scm>=8", output)
+        self.assertNotIn("tests/test_*.py", result.stdout)
 
     def test_epc_doctor_refuses_a_pinned_version_or_commit_in_the_kits_config(self):
         config = json.loads((self.kit / "epicycle.json").read_text())
@@ -115,7 +143,7 @@ class SelfConsumptionTest(unittest.TestCase):
             (consumer / ".claude" / "skills").mkdir(parents=True)
             os.symlink("../../docs/skills/verify", consumer / ".claude" / "skills" / "verify")
         config = {"version": "", "commit": "", "skills": list(skills), "agents": list(agents),
-                  "gate": {"command": "true"}, "scopes": {"list": ["docs"]}, "lfs": False}
+                  "check": "true", "scopes": {"list": ["docs"]}, "lfs": False}
         (consumer / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         git("add", "-A", cwd=consumer)
         git("commit", "-qm", "chore: start", cwd=consumer)
@@ -137,7 +165,7 @@ class SelfConsumptionTest(unittest.TestCase):
 
         copy = consumer / ".epicycle"
         self.assertFalse(copy.is_symlink())
-        self.assertEqual(sorted(p.name for p in copy.iterdir()), ["agents", "bin", "hooks", "lib", "skills"])
+        self.assertEqual(sorted(p.name for p in copy.iterdir()), ["agents", "bin", "blocks", "hooks", "lib", "skills"])
         self.assertTrue((consumer / ".claude" / "skills" / "deliver" / "SKILL.md").is_file())
         self.assertTrue((consumer / ".claude" / "agents" / "reviewer.md").is_file())
         self.assertEqual(sorted(p.name for p in (consumer / ".claude" / "skills").iterdir()), ["deliver", "verify"])
@@ -177,9 +205,9 @@ class SelfConsumptionTest(unittest.TestCase):
         git("switch", "-q", "-c", "feat/extra", cwd=self.kit)
         installer = self.kit / "bin" / "epc"
         text = installer.read_text()
-        self.assertIn('ALWAYS_TAKEN = ("hooks", "bin", "lib")', text)
-        installer.write_text(text.replace('ALWAYS_TAKEN = ("hooks", "bin", "lib")',
-                                          'ALWAYS_TAKEN = ("hooks", "bin", "lib", "extra")'))
+        self.assertIn('ALWAYS_TAKEN = ("hooks", "bin", "lib", "blocks")', text)
+        installer.write_text(text.replace('ALWAYS_TAKEN = ("hooks", "bin", "lib", "blocks")',
+                                          'ALWAYS_TAKEN = ("hooks", "bin", "lib", "blocks", "extra")'))
         (self.kit / "extra").mkdir()
         (self.kit / "extra" / "note.md").write_text("A path the new version takes.\n")
         git("add", "-A", cwd=self.kit)
@@ -199,8 +227,8 @@ class SelfConsumptionTest(unittest.TestCase):
 
         git("switch", "-q", "-c", "feat/extra", cwd=self.kit)
         installer = self.kit / "bin" / "epc"
-        installer.write_text(installer.read_text().replace('ALWAYS_TAKEN = ("hooks", "bin", "lib")',
-                                                           'ALWAYS_TAKEN = ("hooks", "bin", "lib", "extra")'))
+        installer.write_text(installer.read_text().replace('ALWAYS_TAKEN = ("hooks", "bin", "lib", "blocks")',
+                                                           'ALWAYS_TAKEN = ("hooks", "bin", "lib", "blocks", "extra")'))
         (self.kit / "extra").mkdir()
         (self.kit / "extra" / "note.md").write_text("A path the new version takes.\n")
         git("add", "-A", cwd=self.kit)

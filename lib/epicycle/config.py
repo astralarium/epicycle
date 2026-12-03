@@ -1,7 +1,7 @@
 """The checkout and its `epicycle.json`, as the hooks and the commit checker read them.
 
-Holds the schema of gate, scopes, lfs and protected (fields: the `bin/epc` header); the
-hooks refuse a config that breaks it.
+Holds the schema of check, checkout, scopes, lfs and protected (fields: the `bin/epc` header);
+the hooks refuse a config that breaks it.
 """
 
 import json
@@ -30,8 +30,8 @@ def project_env():
     return {k: v for k, v in os.environ.items() if k not in HOOK_GIT_VARIABLES}
 
 
-def checkout_root():
-    run = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+def checkout_root(cwd=None):
+    run = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True)
     if run.returncode != 0 or not run.stdout.strip():
         raise ConfigError("not inside a git checkout")
     return Path(run.stdout.strip())
@@ -61,10 +61,21 @@ BRANCHES = (lambda value: isinstance(value, list) and all(is_branch(v) for v in 
 
 # The fields the hooks serve: section -> field -> (kind, required), and top-level fields.
 SECTIONS = {
-    "gate": {"command": (STRING, True), "directory": (STRING, False), "skip": (STRINGS, False)},
     "scopes": {"list": (STRINGS, True), "command": (STRING, False)},
 }
 FIELDS = {"lfs": (FLAG, True), "protected": (BRANCHES, False)}
+# The closed groups of shell commands, run from the checkout root: group -> key -> required.
+# check: commit runs on every commit; merge, before a merge, defaults to commit. A string
+# check names both. checkout: run around a checkout's life.
+GROUPS = {
+    "check": {"commit": True, "merge": False},
+    "checkout": {"setup": False, "teardown": False, "prune": False},
+}
+# Removed field -> where its value lives now.
+REMOVED = {
+    "gate": 'check.commit holds its command (`"check": "<command>"`); a gate.directory becomes '
+            '`cd <directory> && <command>`; gate.skip goes',
+}
 
 
 def field_problems(label, value, kind, required):
@@ -74,9 +85,32 @@ def field_problems(label, value, kind, required):
     return [] if valid(value) else [f"{label} must be {name}"]
 
 
+def group_problems(data):
+    """Each way the check and checkout groups break their schema."""
+    out = []
+    check = data.get("check")
+    if check is None:
+        out.append("check.commit is required")
+    elif not non_empty(check) and not isinstance(check, dict):
+        out.append("check must be a command or an object holding commit and [merge]")
+    checkout = data.get("checkout")
+    if checkout is not None and not isinstance(checkout, dict):
+        out.append("checkout must be an object holding [setup], [teardown] and [prune]")
+    for group, keys in GROUPS.items():
+        value = data.get(group)
+        if not isinstance(value, dict):
+            continue
+        known = ", ".join(keys)
+        out += [f"unknown field '{group}.{k}'; {group} holds {known}" for k in value if k not in keys]
+        for key, required in keys.items():
+            out += field_problems(f"{group}.{key}", value.get(key), STRING, required)
+    return out
+
+
 def problems(data):
     """Each way the parsed config breaks the schema of the fields the hooks serve."""
-    out = []
+    out = [f"{key} is removed; {home}" for key, home in REMOVED.items() if key in data]
+    out += group_problems(data)
     for key, fields in SECTIONS.items():
         section = data.get(key)
         if section is None:
@@ -108,10 +142,11 @@ class Config:
         found = problems(data)
         if found:
             raise ConfigError(f"{CONFIG}: " + "; ".join(found))
-        gate, scopes = data["gate"], data["scopes"]
-        self.gate_command = gate["command"]
-        self.gate_directory = gate.get("directory") or "."
-        self.gate_skip = gate.get("skip") or []
+        check, scopes = data["check"], data["scopes"]
+        check = {"commit": check} if isinstance(check, str) else check
+        self.check_commit = check["commit"]
+        self.check_merge = check.get("merge") or check["commit"]
+        self.checkout = dict(data.get("checkout") or {})
         self.scope_list = scopes["list"]
         self.scope_command = scopes.get("command")
         self.lfs = data["lfs"]

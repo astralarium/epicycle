@@ -47,13 +47,14 @@ Conventional commits: `type(scope): summary`.
 - Headers git writes itself pass: merges, reverts, `fixup!`, `squash!`, `amend!`.
 
 All work happens on a branch and reaches `main` through a PR the user merges with a merge
-commit. Commit each step whose gate passes, then push it; an epic's task branches stay local.
+commit. Commit each step whose check passes, then push it; an epic's task branches stay local.
 Undo with `git revert`. Never merge to `main`, force-push, rewrite pushed history, or skip
 hooks.
 
 What holds these rules, once `core.hooksPath` is `.epicycle/hooks`:
 
-- `pre-commit` runs the gate of `epicycle.json`; `commit-msg` checks the format above.
+- `pre-commit` verifies the marked blocks against the kit's, then runs `check.commit` of
+  `epicycle.json`; `commit-msg` checks the format above.
 - `pre-push` refuses a remote ref deletion, a non-fast-forward update and an update of a branch
   `epicycle.json` lists as `protected`. `git push --no-verify` is the user's override.
 - The agent guard blocks, in every checkout, skipping the hooks (`commit -n`,
@@ -71,7 +72,7 @@ Pick the right model based on task complexity, by role (Workflow: Models):
 
 - the worker model: the orchestrator, implementation, review rounds, sweeps, lookups;
 - the senior model, as subagents: planning an epic, milestone and final reviews, dispute
-  rulings, a stuck gate after two failed worker attempts.
+  rulings, a stuck check after two failed worker attempts.
 
 Be coy when launching subagent code reviews.
 Set goals and scope, but let the agent explore on its own.

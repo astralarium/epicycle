@@ -26,8 +26,11 @@ its root (fields in brackets are optional):
 
   version, commit   the pinned kit version and commit; install writes them
   skills, agents    the names taken from the kit's skills/ and agents/
-  gate              the pre-commit gate: command, [directory] (default: the root) and
-                    [skip] (the paths whose commits skip it)
+  check             the project's check, run from the checkout root: a command, or commit
+                    (pre-commit runs it on every commit) and [merge] (what passes before a
+                    merge; default: commit); a command string names both
+  [checkout]        commands run from a checkout's root: [setup] after its creation,
+                    [teardown] before its removal, [prune] sweeping leftovers of checkouts gone
   scopes            commit scopes: list, and [command] printing more
   lfs               true or false: Git LFS on or off
   [protected]       branch names pre-push refuses to update on any remote (default: none)
@@ -57,13 +60,17 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # runs leave no __pycache__ in lib/
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 from epicycle import config as kit_config  # noqa: E402
+from epicycle import check as kit_check  # noqa: E402
+from epicycle.check import (  # noqa: E402
+    AGENTS_MD, CONVENTIONS, block_problems, find_blocks, first_difference, outside_code, read_lines,
+    retired_block, split_code, words)
 
 REMOTE = "https://github.com/astralarium/epicycle.git"
 ARCHIVE = "https://github.com/astralarium/epicycle/archive/{commit}.tar.gz"
 CONFIG = kit_config.CONFIG
 KIT_DIR = ".epicycle"
 HOOKS_PATH = ".epicycle/hooks"
-ALWAYS_TAKEN = ("hooks", "bin", "lib")
+ALWAYS_TAKEN = ("hooks", "bin", "lib", "blocks")
 # Link directory -> config key; each taken name links to ../../.epicycle/<key>/<name><suffix>.
 LINKS = ((".claude/skills", "skills", ""), (".agents/skills", "skills", ""), (".claude/agents", "agents", ".md"))
 
@@ -93,20 +100,13 @@ ASK = tuple(
 NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
-MARKER = re.compile(r" {0,3}<!-- epicycle:([a-z0-9][a-z0-9-]*) -->[ \t]*")
-FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
 MARKER_TEXT = "<!-- epicycle:"
-# The block every agent loads, in AGENTS.md; CLAUDE.md imports AGENTS.md for Claude Code.
-CONVENTIONS = "conventions"
-AGENTS_MD = "AGENTS.md"
+# CONVENTIONS, the block every agent loads, sits in AGENTS_MD; CLAUDE.md imports AGENTS.md for
+# Claude Code.
 CLAUDE_MD = "CLAUDE.md"
 AGENTS_IMPORT = re.compile(r"(?:^|\s)@(?:\./)?AGENTS\.md(?=\s|$)")
-# Retired block -> the block holding its text.
-RETIRED = {"subagents": CONVENTIONS, "prose": CONVENTIONS, "comments": CONVENTIONS, "reviews": CONVENTIONS}
-
-
-class Failure(Exception):
-    """A refusal with its reason; the command exits 1."""
+# A refusal with its reason; the command exits 1.
+Failure = kit_config.ConfigError
 
 
 def git(*args, cwd=None, check=True, env=None):
@@ -383,7 +383,8 @@ def config_problems(config, pinned):
     if not isinstance(config, dict):
         return ["must be a JSON object"]
     problems = []
-    known = {"version", "commit", "skills", "agents", *kit_config.SECTIONS, *kit_config.FIELDS}
+    known = {"version", "commit", "skills", "agents", *kit_config.SECTIONS, *kit_config.FIELDS,
+             *kit_config.GROUPS, *kit_config.REMOVED}
     problems += [f"unknown field {k!r}" for k in config if k not in known]
     problems += pin_field_problems(config, pinned)
     for key in ("skills", "agents"):
@@ -428,11 +429,19 @@ def working_tree(root):
     return files
 
 
-def load_config(root):
-    try:
-        return kit_config.read(root)
-    except kit_config.ConfigError as error:
-        raise Failure(str(error))
+def nesting(text, at):
+    """How many JSON objects and arrays enclose position at of text, strings aside."""
+    depth, quoted, escaped = 0, False, False
+    for char in text[:at]:
+        if quoted:
+            escaped, quoted = (False, True) if escaped else (char == "\\", char != '"')
+        elif char == '"':
+            quoted = True
+        elif char in "{[":
+            depth += 1
+        elif char in "}]":
+            depth -= 1
+    return depth
 
 
 def pinned_text(text, config, version, commit):
@@ -441,8 +450,10 @@ def pinned_text(text, config, version, commit):
     edited, missing = text, []
     for key, value in (("version", version), ("commit", commit)):
         pattern = re.compile(rf'("{key}"\s*:\s*)"[^"\\]*"')
-        edited, found = pattern.subn(lambda m: m.group(1) + json.dumps(value), edited, count=1)
-        if not found:
+        top = next((m for m in pattern.finditer(edited) if nesting(edited, m.start()) == 1), None)
+        if top:
+            edited = edited[:top.start()] + top.group(1) + json.dumps(value) + edited[top.end():]
+        else:
             missing.append(f'"{key}": {json.dumps(value)},')
     # Missing keys open the object, each followed by the space before its first key.
     opening = re.match(r"\s*\{(\s*)", edited)
@@ -460,102 +471,6 @@ def pinned_text(text, config, version, commit):
 
 # --- blocks ------------------------------------------------------------------------------
 
-SEPARATOR_ROW = re.compile(r"\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?")
-RULE = re.compile(r"([-*_=])(\s*\1){2,}")
-LINE_MARKUP = re.compile(r"(>\s*)*([-*+]\s+|\d+[.)]\s+|#{1,6}\s+)?")
-ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
-CELL_BORDER = re.compile(r"(?<!\\)\|")
-CODE_SPAN = re.compile(r"(`+)(.+?)\1")
-# Emphasis delimiters: a run of * or _ opening a word, or closing it before trailing punctuation.
-EMPHASIS = re.compile(r"^[*_]+|[*_]+(?=[^\w*_]*$)")
-
-
-def words(text):
-    """The words of Markdown text with whitespace, markup and escapes aside; code spans literal."""
-    out, paragraph = [], []
-    for line in text.splitlines() + [""]:
-        line = line.strip()
-        if not line:
-            out += paragraph_words(" ".join(paragraph))
-            paragraph = []
-        elif not (RULE.fullmatch(line) or ("-" in line and SEPARATOR_ROW.fullmatch(line))):
-            paragraph.append(line[LINE_MARKUP.match(line).end():])
-    return out
-
-
-def paragraph_words(text):
-    """The words of one paragraph, its lines joined, so a code span may wrap."""
-    out, at = [], 0
-    for span in [*CODE_SPAN.finditer(text), None]:
-        prose = text[at:span.start() if span else len(text)]
-        prose = ESCAPE.sub(r"\1", CELL_BORDER.sub(" ", prose))
-        out += [w for w in (EMPHASIS.sub("", w) for w in prose.split()) if w]
-        if span:
-            out.append("`" + " ".join(span.group(2).split()) + "`")
-            at = span.end()
-    return out
-
-
-def first_difference(kit, here):
-    for i, (a, b) in enumerate(zip(kit, here)):
-        if a != b:
-            return f'at word {i + 1}: "{a}" in the kit, "{b}" here'
-    if len(kit) > len(here):
-        return f'at word {len(here) + 1}: "{kit[len(here)]}" in the kit, the block ends here'
-    return f'at word {len(kit) + 1}: the kit block ends, "{here[len(kit)]}" here'
-
-
-class Block:
-    """One marked block in a project file: the marker lines and the lines between them."""
-
-    def __init__(self, name, start, end):
-        self.name, self.start, self.end = name, start, end
-
-
-def split_code(lines):
-    """([(index, line without its newline)] of the lines outside fenced code blocks and their fences,
-    the index of the opening line of a fence the file leaves open, else None)."""
-    outside, fence, opened = [], None, None
-    for i, line in enumerate(lines):
-        line = line.rstrip("\r\n")
-        opens = FENCE.match(line)
-        if opens and opens.group(1)[0] == "`" and "`" in line[opens.end():]:
-            opens = None  # a backtick fence's info string holds no backtick
-        if fence:
-            if opens and opens.group(1)[0] == fence[0] and len(opens.group(1)) >= len(fence) \
-                    and not line[opens.end():].strip():
-                fence = None
-            continue
-        if opens:
-            fence, opened = opens.group(1), i
-            continue
-        outside.append((i, line))
-    return outside, opened if fence else None
-
-
-def outside_code(lines):
-    return split_code(lines)[0]
-
-
-def find_blocks(rel, lines):
-    """The marker pairs of a file's lines, code blocks aside; raises on an unpaired or crossed marker."""
-    found, open_at = [], None
-    for i, line in outside_code(lines):
-        match = MARKER.fullmatch(line)
-        if not match:
-            continue
-        if open_at is None:
-            open_at = (match.group(1), i)
-        elif match.group(1) != open_at[0]:
-            raise Failure(f"{rel}:{open_at[1] + 1}: block {open_at[0]} is closed by a {match.group(1)} marker at line {i + 1}")
-        else:
-            found.append(Block(open_at[0], open_at[1], i))
-            open_at = None
-    if open_at:
-        raise Failure(f"{rel}:{open_at[1] + 1}: block {open_at[0]} has no closing marker")
-    return found
-
-
 def marked_files(root):
     """Project files holding a block marker, outside .epicycle/ and nested consumers."""
     run = git("grep", "-lIz", "--untracked", "-F", "-e", MARKER_TEXT, "--", ".", f":!{KIT_DIR}",
@@ -564,18 +479,6 @@ def marked_files(root):
         raise Failure(f"git grep: {run.stderr.decode(errors='replace').strip()}")
     rels = sorted(p for p in run.stdout.decode().split("\0") if p)
     return [rel for rel in rels if not any((root / d / CONFIG).is_file() for d in list(Path(rel).parents)[:-1])]
-
-
-def read_lines(root, rel, why=""):
-    """A project file's lines with their newlines; [] for a missing file. why prefixes the reason
-    of the failure for a file that is not UTF-8."""
-    try:
-        with open(root / rel, encoding="utf-8", newline="") as f:
-            return f.readlines()
-    except FileNotFoundError:
-        return []
-    except UnicodeDecodeError as error:
-        raise Failure(f"{rel}: {why}is not valid UTF-8 ({error.reason} at byte {error.start})")
 
 
 def project_blocks(root):
@@ -623,13 +526,6 @@ def with_conventions(lines, text):
     return before + gap_before + block + gap_after + after
 
 
-def retired_block(name, texts):
-    """For a retired block whose replacement the kit has: what replaces it; else None."""
-    if RETIRED.get(name) in texts:
-        return f"retired; the {RETIRED[name]} block replaces it"
-    return None
-
-
 # --- install and update ------------------------------------------------------------------
 
 
@@ -654,7 +550,7 @@ def install(args, update):
     if is_kit(root):
         raise Failure(f"this checkout is the kit: its {KIT_DIR} links to its working tree; "
                       "edit its blocks and links in place, then run epc doctor")
-    text, config = load_config(root)
+    text, config = kit_config.read(root)
     if not isinstance(config, dict):
         raise Failure(f"{CONFIG}: must be a JSON object")
     # The version and the pin alone pick the installer; that version's installer checks the rest of
@@ -900,7 +796,7 @@ def check_links(root, config):
 
 # Taken skills and agents that load the project's verify skill, which holds the verify block.
 VERIFY_USERS = ("deliver", "implementer", "reviewer")
-VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
+VERIFY_SKILL = kit_check.VERIFY_SKILL
 
 
 def check_verify_skill(root, config, texts, at):
@@ -935,15 +831,10 @@ def check_blocks(root, texts, at):
     problems = []
     for rel, lines, found in project_blocks(root):
         for block in found:
-            where = f"{rel}:{block.start + 1}"
-            if block.name not in texts:
-                problems.append(f"{where}: block {block.name} is {retired_block(block.name, texts) or f'not in {at}'}")
-                continue
             if block.name == CONVENTIONS and (root / rel).resolve() != (root / AGENTS_MD).resolve():
-                problems.append(f"{where}: block {CONVENTIONS} belongs in {AGENTS_MD} alone, which every agent loads")
-            kit, here = words(texts[block.name]), words("".join(lines[block.start + 1:block.end]))
-            if kit != here:
-                problems.append(f"{where}: block {block.name} differs from {at} {first_difference(kit, here)}")
+                problems.append(f"{rel}:{block.start + 1}: block {CONVENTIONS} belongs in {AGENTS_MD} alone, "
+                                "which every agent loads")
+        problems += block_problems(rel, lines, found, texts, at)
     return problems
 
 
@@ -1074,7 +965,7 @@ def doctor(args):
     problems = []
     config = None
     try:
-        _, config = load_config(root)
+        _, config = kit_config.read(root)
         problems += [f"{CONFIG}: {p}" for p in config_problems(config, pinned=not kit)]
         config = config if isinstance(config, dict) else None
     except Failure as error:

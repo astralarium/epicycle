@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Callable, NamedTuple, Optional
 
 ROOT = Path(__file__).resolve().parent.parent
-KIT_PATHS = ("hooks", "bin", "lib")
+KIT_PATHS = ("hooks", "bin", "lib", "blocks")
 
 ENV = {k: v for k, v in os.environ.items()
        if not k.startswith(("GIT_", "EPICYCLE_", "KIT_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
@@ -29,11 +29,11 @@ ENV.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", XDG_CONFIG_HOM
            GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.invalid",
            GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid")
 
-# Logs the checkout it runs in to the worktree's git dir; fails under KIT_TEST_GATE_FAIL; waits
-# (up to 20 s) for the file KIT_TEST_GATE_WAIT names, to hold a commit open.
-GATE = ('pwd -P >>"$(git rev-parse --absolute-git-dir)/gate.log"; i=0; '
-        'while [ -n "${KIT_TEST_GATE_WAIT:-}" ] && [ ! -e "$KIT_TEST_GATE_WAIT" ] && [ $i -lt 400 ]; '
-        'do sleep 0.05; i=$((i + 1)); done; test -z "${KIT_TEST_GATE_FAIL:-}"')
+# Logs the checkout it runs in to the worktree's git dir; fails under KIT_TEST_CHECK_FAIL; waits
+# (up to 20 s) for the file KIT_TEST_CHECK_WAIT names, to hold a commit open.
+CHECK = ('pwd -P >>"$(git rev-parse --absolute-git-dir)/check.log"; i=0; '
+        'while [ -n "${KIT_TEST_CHECK_WAIT:-}" ] && [ ! -e "$KIT_TEST_CHECK_WAIT" ] && [ $i -lt 400 ]; '
+        'do sleep 0.05; i=$((i + 1)); done; test -z "${KIT_TEST_CHECK_FAIL:-}"')
 STUB_LFS = """#!/bin/sh
 # Stub git-lfs: logs its arguments, and pre-push's stdin, to $KIT_TEST_LFS_LOG.
 log=${KIT_TEST_LFS_LOG:-/dev/null}
@@ -45,7 +45,7 @@ if [ "$1" = pre-push ]; then cat >>"$log"; fi
 def config(**changes):
     """The test config; a change to None leaves its field out."""
     data = {"version": "", "commit": "", "skills": [], "agents": [],
-            "gate": {"command": GATE, "skip": ["*.md"]},
+            "check": CHECK,
             "scopes": {"list": ["app"], "command": "printf 'tools\\n'"}, "lfs": False}
     for key, value in changes.items():
         data[key] = value
@@ -65,7 +65,7 @@ def git(*args, cwd, env=None, check=True):
 
 
 def take_kit(checkout, data):
-    """The kit's working-tree hooks, bin and lib in .epicycle/, the config and core.hooksPath."""
+    """The kit's working-tree hooks, bin, lib and blocks in .epicycle/, the config and core.hooksPath."""
     for path in KIT_PATHS:
         shutil.copytree(ROOT / path, checkout / ".epicycle" / path, ignore=shutil.ignore_patterns("__pycache__"))
     (checkout / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
@@ -73,7 +73,7 @@ def take_kit(checkout, data):
 
 
 def consumer(checkout, data, env, branch="main"):
-    """A repository whose first commit, on branch, takes the kit; the commit skips the gate."""
+    """A repository whose first commit, on branch, takes the kit; the commit skips the hooks."""
     git("init", "-q", "-b", branch, checkout, cwd=checkout.parent)
     take_kit(checkout, data)
     git("add", "-A", cwd=checkout)
@@ -146,7 +146,7 @@ REWRITTEN = [*PUSHED, ["commit", "-q", "--amend", "--allow-empty", "-m", "feat: 
 ON_FEATURE = [["switch", "-q", "-c", "epic/01-data"]]
 MESSAGE = "commit message"
 FEATURE_PUSH = ["push", "-q", "-u", "origin", "epic/01-data"]
-GATE_FAILS = (("KIT_TEST_GATE_FAIL", "1"),)
+CHECK_FAILS = (("KIT_TEST_CHECK_FAIL", "1"),)
 # BASE with main on the remote, pushed past the hooks.
 MAIN_PUSHED = [*BASE, ["push", "-q", "--no-verify", "origin", "main"]]
 MAIN_AHEAD = [*MAIN_PUSHED, COMMIT]
@@ -170,12 +170,9 @@ def lfs_untouched_by_push(base):
 
 HOOK_CASES = [
     HookCase("pre-commit takes a commit on a feature branch", ON_FEATURE, COMMIT, None),
-    HookCase("pre-commit refuses a commit whose gate fails", [*ON_FEATURE, Write("code.txt", "a\n"),
+    HookCase("pre-commit refuses a commit whose check fails", [*ON_FEATURE, Write("code.txt", "a\n"),
              ["add", "code.txt"]], ["commit", "-q", "-m", "feat: add code"], "pre-commit",
-             env=GATE_FAILS),
-    HookCase("pre-commit skips the gate for a commit touching only skip paths",
-             [*ON_FEATURE, Write("docs/guide.md", "a\n"), ["add", "docs/guide.md"]],
-             ["commit", "-q", "-m", "docs: add a guide"], None, env=GATE_FAILS),
+             env=CHECK_FAILS),
     HookCase("commit-msg takes a listed scope", ON_FEATURE,
              ["commit", "-q", "--allow-empty", "-m", "feat(app): add a thing"], None),
     HookCase("commit-msg takes a scope the scope command prints", ON_FEATURE,
@@ -244,7 +241,7 @@ def hook_outcome(base, case, linked):
     """The failure message of one hook case, or None when it holds.
 
     linked: the case runs in linked worktree work/ while linked worktree other/ of the same
-    repository commits, its gate held open until the case's command ends.
+    repository commits, its check held open until the case's command ends.
     """
     base.mkdir()
     env = case_env(base, stub_lfs=case.stub_lfs)
@@ -272,12 +269,12 @@ def hook_outcome(base, case, linked):
         (base / "other" / "other.txt").write_text("other\n")
         git("add", "other.txt", cwd=base / "other")
         other = subprocess.Popen(["git", "commit", "-q", "-m", "feat: commit beside the case"],
-                                 cwd=base / "other", env=dict(env, KIT_TEST_GATE_WAIT=str(base / "go")),
+                                 cwd=base / "other", env=dict(env, KIT_TEST_CHECK_WAIT=str(base / "go")),
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        other_log = Path(git("rev-parse", "--absolute-git-dir", cwd=base / "other").stdout.strip()) / "gate.log"
+        other_log = Path(git("rev-parse", "--absolute-git-dir", cwd=base / "other").stdout.strip()) / "check.log"
         if not wait_for(other_log):
             (base / "go").touch()
-            return f"FAIL {case.sentence}: the other worktree's gate never started:\n{other.communicate()[0]}"
+            return f"FAIL {case.sentence}: the other worktree's check never started:\n{other.communicate()[0]}"
 
     result = run("git", *case.args, cwd=work, env=dict(env, **dict(case.env)),
                  check=False)
@@ -298,7 +295,7 @@ def hook_outcome(base, case, linked):
         if other.returncode != 0 or ran_in != [str((base / "other").resolve())]:
             failure = (failure + "\n" if failure else "") + \
                 f"FAIL {case.sentence}: the other worktree's commit exited {other.returncode}, " \
-                f"its gate ran in {ran_in}:\n{output}"
+                f"its check ran in {ran_in}:\n{output}"
     return failure
 
 
@@ -328,6 +325,45 @@ class HookCaseTest(unittest.TestCase):
         self.outcomes(STUB_LFS_UPLOAD_CASES, linked=True)
 
 
+# --- the config ------------------------------------------------------------------------------
+
+
+sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import config as kit_config  # noqa: E402
+
+
+class ConfigTest(unittest.TestCase):
+    def refusal(self, **changes):
+        with self.assertRaises(kit_config.ConfigError) as raised:
+            kit_config.Config(config(**changes))
+        return str(raised.exception)
+
+    def test_a_config_without_check_commit_is_refused_naming_the_field(self):
+        self.assertIn("check.commit is required", self.refusal(check=None))
+        self.assertIn("check.commit is required", self.refusal(check={"merge": "true"}))
+
+    def test_a_config_whose_check_is_a_string_takes_it_as_check_commit_and_check_merge(self):
+        loaded = kit_config.Config(config(check="make test"))
+        self.assertEqual((loaded.check_commit, loaded.check_merge), ("make test", "make test"))
+
+    def test_a_config_without_check_merge_takes_check_commit_as_its_merge_check(self):
+        loaded = kit_config.Config(config(check={"commit": "make test"}))
+        self.assertEqual(loaded.check_merge, "make test")
+        loaded = kit_config.Config(config(check={"commit": "make test", "merge": "make all"}))
+        self.assertEqual((loaded.check_commit, loaded.check_merge), ("make test", "make all"))
+
+    def test_a_config_with_an_unknown_check_or_checkout_key_is_refused_naming_the_key_and_its_groups_known_ones(self):
+        self.assertIn("unknown field 'check.skip'; check holds commit, merge",
+                      self.refusal(check={"commit": "true", "skip": "*.md"}))
+        self.assertIn("unknown field 'checkout.clean'; checkout holds setup, teardown, prune",
+                      self.refusal(checkout={"setup": "true", "clean": "true"}))
+        loaded = kit_config.Config(config(checkout={"setup": "a", "teardown": "b", "prune": "c"}))
+        self.assertEqual(loaded.checkout, {"setup": "a", "teardown": "b", "prune": "c"})
+
+    def test_the_hooks_name_a_leftover_gate_field_and_check_commit_as_its_home(self):
+        self.assertIn("gate is removed; check.commit holds its command", self.refusal(gate={"command": "true"}))
+
+
 # --- pre-commit, pre-push and post-checkout -----------------------------------------------------
 
 
@@ -351,51 +387,76 @@ class HookTest(unittest.TestCase):
         self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         return result
 
-    def gate_log(self, work):
-        path = Path(git("rev-parse", "--absolute-git-dir", cwd=work).stdout.strip()) / "gate.log"
+    def check_log(self, work):
+        path = Path(git("rev-parse", "--absolute-git-dir", cwd=work).stdout.strip()) / "check.log"
         return path.read_text().split() if path.exists() else []
 
-    def test_pre_commit_runs_the_configured_gate_in_its_configured_directory(self):
+    def test_pre_commit_runs_check_commit_from_the_checkout_root_and_refuses_the_commit_when_it_fails(self):
         work = self.dir / "work"
         work.mkdir()
+        consumer(work, config(), self.env)
         (work / "app").mkdir()
-        (work / "app" / "keep.txt").write_text("app\n")
-        consumer(work, config(gate={"command": GATE, "directory": "app"}), self.env)
-        (work / "code.txt").write_text("code\n")
-        git("add", "code.txt", cwd=work)
-        self.commit(work, "feat: add code", env=self.env)
-        self.assertEqual(self.gate_log(work), [str((work / "app").resolve())])
+        (work / "app" / "code.txt").write_text("code\n")
+        git("add", "code.txt", cwd=work / "app")
+        result = git("commit", "-q", "-m", "feat: add code", cwd=work / "app", env=self.env, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.check_log(work), [str(work.resolve())])
+        (work / "app" / "more.txt").write_text("more\n")
+        git("add", "app/more.txt", cwd=work)
+        refused = self.commit(work, "feat: add more", ok=False, env=dict(self.env, KIT_TEST_CHECK_FAIL="1"))
+        self.assertIn(f"pre-commit: the check `{CHECK}` failed (exit 1)", refused.stderr)
+        self.assertEqual(git("rev-list", "--count", "HEAD", cwd=work).stdout.strip(), "2")
 
-    def test_pre_commit_runs_the_gate_without_the_hooks_git_variables_in_a_linked_worktree(self):
+    def test_pre_commit_runs_check_commit_without_the_hooks_git_variables_in_a_linked_worktree(self):
         primary = self.dir / "primary"
         primary.mkdir()
-        gate = 'printf "%s %s\\n" "${GIT_DIR-unset}" "${GIT_INDEX_FILE-unset}" >gate.env'
-        consumer(primary, config(gate={"command": gate}), self.env, branch="park")
+        check = 'printf "%s %s\\n" "${GIT_DIR-unset}" "${GIT_INDEX_FILE-unset}" >check.env'
+        consumer(primary, config(check=check), self.env, branch="park")
         git("worktree", "add", "-q", "-b", "feature", "../work", cwd=primary, env=self.env)
         work = self.dir / "work"
         (work / "code.txt").write_text("code\n")
         git("add", "code.txt", cwd=work)
         self.commit(work, "feat: add code")
-        self.assertEqual((work / "gate.env").read_text(), "unset unset\n")
+        self.assertEqual((work / "check.env").read_text(), "unset unset\n")
 
-    def test_pre_commit_skips_the_gate_for_a_commit_touching_only_skip_paths(self):
+    def test_pre_commit_runs_check_commit_for_a_commit_touching_markdown_alone(self):
         work = self.dir / "work"
         work.mkdir()
-        consumer(work, config(gate={"command": "exit 1", "skip": ["*.md", "research/"]}), self.env, branch="park")
-        for path in ("docs/guide.md", "research/data.txt", "notes.md", "café.md"):
-            (work / path).parent.mkdir(exist_ok=True)
-            (work / path).write_text("text\n")
-        git("add", "docs", "research", "notes.md", "café.md", cwd=work)
-        self.commit(work, "docs: add notes and research")
+        consumer(work, config(), self.env, branch="park")
+        (work / "notes.md").write_text("text\n")
+        git("add", "notes.md", cwd=work)
+        refused = self.commit(work, "docs: add notes", ok=False, env=dict(self.env, KIT_TEST_CHECK_FAIL="1"))
+        self.assertIn("pre-commit: the check", refused.stderr)
+        self.commit(work, "docs: add notes")
+        self.assertEqual(self.check_log(work), [str(work.resolve())] * 2)
+
+    def marked_consumer(self, conventions):
+        """A consumer whose AGENTS.md holds `conventions` between conventions markers, and nothing
+        else of the kit's: no links, no agent settings."""
+        work = self.dir / "work"
+        work.mkdir()
+        marker = "<!-- epicycle:conventions -->\n"
+        (work / "AGENTS.md").write_text(f"# Project\n\n{marker}{conventions}{marker}\n## Notes\n")
+        consumer(work, config(), self.env, branch="park")
         (work / "code.txt").write_text("code\n")
-        (work / "more.md").write_text("more\n")
-        git("add", "code.txt", "more.md", cwd=work)
+        git("add", "code.txt", cwd=work)
+        return work
+
+    def test_pre_commit_refuses_a_commit_in_a_checkout_whose_marked_block_differs_from_the_kits_before_running_the_check(self):
+        kit = (ROOT / "blocks" / "conventions.md").read_text()
+        self.assertIn("fewest words", kit)
+        work = self.marked_consumer(kit.replace("fewest words", "fewest possible words"))
         refused = self.commit(work, "feat: add code", ok=False)
-        self.assertIn("pre-commit: the gate `exit 1` failed", refused.stderr)
-        git("commit", "-q", "--no-verify", "-m", "feat: add code", cwd=work)
-        git("mv", "code.txt", "code.md", cwd=work)
-        refused = self.commit(work, "docs: turn code into prose", ok=False)
-        self.assertIn("pre-commit: the gate `exit 1` failed", refused.stderr)
+        self.assertIn('pre-commit: AGENTS.md:3: block conventions differs from the kit\'s blocks/ at '
+                      f'{(work / ".epicycle").resolve()} at word', refused.stderr)
+        self.assertEqual(self.check_log(work), [])
+
+    def test_pre_commits_verification_passes_in_a_checkout_whose_links_and_agent_settings_are_missing(self):
+        work = self.marked_consumer((ROOT / "blocks" / "conventions.md").read_text())
+        for missing in (".claude", ".agents", ".codex"):
+            self.assertFalse((work / missing).exists())
+        self.commit(work, "feat: add code")
+        self.assertEqual(self.check_log(work), [str(work.resolve())])
 
     def lfs_consumer(self, lfs):
         work = self.dir / "work"

@@ -168,7 +168,7 @@ class KitTest(unittest.TestCase):
 
     def assert_installed(self, path, rev):
         config = json.loads((path / "epicycle.json").read_text())
-        paths = ["hooks", "bin", "lib"] + [f"skills/{s}" for s in config["skills"]] + [f"agents/{a}.md" for a in config["agents"]]
+        paths = ["hooks", "bin", "lib", "blocks"] + [f"skills/{s}" for s in config["skills"]] + [f"agents/{a}.md" for a in config["agents"]]
         self.assertEqual(tree(path / ".epicycle"), kit_tree(KIT, rev, *paths))
 
 
@@ -400,8 +400,9 @@ class EpicycleTest(KitTest):
                 self.assertIn(named, self.epc(path, "doctor", "--from", KIT, ok=False).stderr)
         git("checkout", "epicycle.json", cwd=path)
         for fields, named in (({"commit": "abc"}, "commit must be a full 40-character commit id"),
-                              ({"gate": {"directory": "."}}, "gate.command is required"),
-                              ({"gate": {"command": "true", "skip": "*.md"}}, "gate.skip must be a list of non-empty strings"),
+                              ({"check": {"merge": "true"}}, "check.commit is required"),
+                              ({"check": ""}, "check must be a command or an object holding commit and [merge]"),
+                              ({"checkout": {"setup": ""}}, "checkout.setup must be a non-empty string"),
                               ({"scopes": {"list": "app"}}, "scopes.list must be a list of non-empty strings"),
                               ({"scopes": {}}, "scopes.list is required"),
                               ({"scopes": {"list": ["app", "my pkg"]}}, "scopes.list: `my pkg` is not a scope"),
@@ -411,6 +412,14 @@ class EpicycleTest(KitTest):
                 git("checkout", "epicycle.json", cwd=path)
                 self.edit_config(path, **fields)
                 self.assertIn(named, self.epc(path, "doctor", "--from", KIT, ok=False).stderr)
+
+    def test_epc_doctor_names_a_leftover_gate_field_and_check_commit_as_its_home(self):
+        path = self.consumer()
+        self.edit_config(path, gate={"command": "true", "directory": "app", "skip": ["*.md"]})
+        stderr = self.epc(path, "doctor", "--from", KIT, ok=False).stderr
+        self.assertIn("epicycle.json: gate is removed; check.commit holds its command", stderr)
+        self.assertIn("a gate.directory becomes `cd <directory> && <command>`; gate.skip goes", stderr)
+        self.assertNotIn("unknown field 'gate'", stderr)
 
     def test_epc_doctor_fails_on_a_protected_that_is_not_a_list_of_branch_names(self):
         path = self.consumer()

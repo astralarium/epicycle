@@ -1,13 +1,24 @@
 #!/usr/bin/env bash
-# Kit gate: epc doctor on the kit itself, then the script tests. Prints each step's result; a
-# failing step prints its full output.
+# The kit's check: the verification pre-commit runs, on the kit's working tree, then the script
+# tests; --full adds the package tests. Prints each step's result; a failing step prints its full
+# output.
 #
-# Usage: ./check
+# Usage: ./check [--full]
+#
+#   --full   runs the package tests (tests/test_bootstrap.py, PackageTest) first; they need
+#            build, setuptools>=77 and setuptools-scm>=8 in python3 and fail without them
 #
 # Environment: tests/test-distribution's DIST_* variables pass through.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+full=
+case "${1-}" in
+  "") ;;
+  --full) full=1 ;;
+  *) echo "usage: ./check [--full]" >&2; exit 2 ;;
+esac
 
 step() { echo "==> $*"; }
 
@@ -21,8 +32,12 @@ summarized() {
   printf '%s\n' "$output" | tail -n 1
 }
 
-step "epc doctor on the kit, which consumes its own working tree"
-(cd "$ROOT" && bin/epc doctor)
+step "the verification of the kit's marked blocks, as pre-commit runs it (lib/epicycle/check.py)"
+(cd "$ROOT/lib" && python3 -B -m epicycle.check "$ROOT")
+if [ -n "$full" ]; then
+  step "package tests (tests/test_bootstrap.py, PackageTest)"
+  (cd "$ROOT/tests" && KIT_PACKAGE_TESTS=1 python3 -B -m unittest -v test_bootstrap.PackageTest 2>&1)
+fi
 step "epc install, update and doctor; hooks, guard, release (tests/test_*.py)"
 python3 -B -m unittest discover -s "$ROOT/tests" -p 'test_*.py' -v 2>&1
 step "distribution into fixture consumers (tests/test-distribution)"

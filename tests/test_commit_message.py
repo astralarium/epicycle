@@ -17,7 +17,7 @@ ENV = {k: v for k, v in os.environ.items()
        if not k.startswith(("GIT_", "EPICYCLE_", "KIT_")) and k != "CLAUDE_PROJECT_DIR"}
 ENV.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
 
-CONFIG = {"version": "", "commit": "", "skills": [], "agents": [], "gate": {"command": "true"},
+CONFIG = {"version": "", "commit": "", "skills": [], "agents": [], "check": "true",
           "scopes": {"list": ["app", "docs"], "command": "printf 'tools\\ndocs\\n'"}, "lfs": False}
 
 # The footers of a `!` commit's closing paragraph, as commit-msg and scripts/release read them:

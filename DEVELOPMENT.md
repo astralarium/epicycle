@@ -19,7 +19,7 @@ After editing a block in `blocks/`, copy its text between its markers in `AGENTS
 
 | Hook | Refuses |
 |---|---|
-| `pre-commit` | a commit while `./check` fails (`epicycle.json` gate) |
+| `pre-commit` | a commit whose marked blocks differ from `blocks/`, or while `./check` fails (`epicycle.json` check.commit) |
 | `commit-msg` | a message outside the Git section of `AGENTS.md`, with the scopes of `epicycle.json` |
 | `pre-push` | a remote ref deletion, a non-fast-forward update, a push to a branch `epicycle.json` lists as `protected` |
 
@@ -30,18 +30,19 @@ The agent guard runs from `.claude/settings.json` (Claude Code) and `.codex/hook
 
 ## Tests
 
-`./check` is the gate. Fixture marker pairs stay empty; `tests/fixtures/epicycle.json` keeps
-`epc doctor` on the kit out of them. Levels, gates and reading failures: the `verify` skill
+`./check` is the check every commit runs; `./check --full`, the check before a merge, adds the
+package tests. Fixture marker pairs stay empty; `tests/fixtures/epicycle.json` keeps `epc doctor`
+on the kit out of them. Checks, gates and reading failures: the `verify` skill
 (`docs/skills/verify/SKILL.md`).
 
 The package tests in `tests/test_bootstrap.py` need `build`, `setuptools>=77` and
-`setuptools-scm>=8` in the Python running `./check`, and skip without them. Run them from a
-build venv, once set up anywhere outside the checkout:
+`setuptools-scm>=8` in the Python running `./check --full`, which fails without them. Run it
+from a build venv, once set up anywhere outside the checkout:
 
 ```sh
 python3 -m venv <build venv>
 <build venv>/bin/pip install build 'setuptools>=77' 'setuptools-scm>=8'
-PATH="<build venv>/bin:$PATH" ./check
+PATH="<build venv>/bin:$PATH" ./check --full
 ```
 
 ## Releases

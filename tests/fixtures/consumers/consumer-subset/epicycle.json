@@ -3,7 +3,7 @@
   "commit": "",
   "skills": ["skill-one"],
   "agents": ["agent-two"],
-  "gate": { "command": "true" },
+  "check": "true",
   "scopes": { "list": [], "command": "echo app" },
   "lfs": true
 }
