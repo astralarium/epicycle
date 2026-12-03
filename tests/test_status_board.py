@@ -83,8 +83,8 @@ class StatusBoardTest(unittest.TestCase):
         self.assertIn("(a user check, a decision, a blocked task), add the label to the draft PR "
                       "(`gh pr edit <n> --add-label action-needed`)", work)
         self.assertIn("remove the label once the user answers (`gh pr edit <n> --remove-label action-needed`)", work)
-        self.assertIn("set the task to Blocked with an open item (plan doc, or the change's PR) and label the PR (§6)",
-                      self.text)
+        self.assertIn("set the task to Blocked by its open-question issue (a change: an open item in its PR) "
+                      "and label the PR (§6)", self.text)
 
     def test_the_skill_opens_a_labelled_issue_for_an_item_due_after_the_merge(self):
         self.assertIn("An item due after the merge (publishing, a release, a repository setting) gets an issue "
@@ -93,8 +93,8 @@ class StatusBoardTest(unittest.TestCase):
     def test_a_change_and_an_epic_each_open_their_draft_pr_at_their_first_push(self):
         self.assertIn("A change opens its draft PR at its first push (`gh pr create --draft --base <base branch>`)",
                       self.text)
-        self.assertIn("Open the epic's draft PR at the epic branch's first push holding a commit, this one or else "
-                      "the first task's landing (`gh pr create --draft --base <base branch>`)",
+        self.assertIn("open the epic's draft PR at the epic branch's first push holding a commit, step 2's or else "
+                      "the first task's landing (`gh pr create --draft --base <base branch> --milestone \"<epic>\"`)",
                       section(self.text, "2."))
         self.assertIn("Finish the body of the draft PR opened at the first push (a change: §3; an epic: §2)",
                       section(self.text, "7."))
@@ -104,12 +104,54 @@ class StatusBoardTest(unittest.TestCase):
         self.assertIn("Its body opens with \"What's needed from you\", the user's items, or \"Nothing: ready to merge\"; "
                       "then: - what it delivers", section(self.text, "7."))
 
-    def test_the_skills_resuming_reads_the_labelled_prs_and_issues_before_the_statuses(self):
+    def test_the_skills_resuming_reads_the_labelled_prs_and_issues_before_the_worktrees(self):
         resuming = section(self.text, "Resuming")
-        labelled = resuming.index("`gh pr list --label action-needed`, `gh issue list --label action-needed`")
-        self.assertLess(labelled, resuming.index("the plan doc's statuses"))
+        labelled = resuming.index("`gh search issues --label action-needed --include-prs --state open --repo <owner>/<repo> …`")
+        self.assertLess(labelled, resuming.index("(`git worktree list`)"))
         self.assertIn("At the start of each session and when the user says so", resuming)
-        self.assertIn("merged, commented, closed, labelled", resuming)
+        self.assertIn("what merged, was commented, closed or labelled", resuming)
+
+    def test_the_skill_names_a_milestone_per_epic_and_an_issue_per_feature_with_a_task_list(self):
+        plan = section(self.text, "2.")
+        self.assertIn("**Milestone**: one per epic, the same title in each repo the epic changes, its description "
+                      "linking the design doc (`gh api repos/{owner}/{repo}/milestones", plan)
+        self.assertIn("**Feature issue**: one per feature", plan)
+        self.assertIn("then `## Tasks`, a task list of `- [ ] <n> <title>: <status>`, the status Planned, "
+                      "In progress (`<branch>`), Review <n> or Blocked by #<m>; a done task is checked and ends in its commit.", plan)
+        self.assertIn("No issue per task, no sub-issues, no project boards.", plan)
+
+    def test_the_skills_design_doc_holds_no_status_section(self):
+        plan = section(self.text, "2.")
+        sections = re.findall(r"- \*\*([^*]+)\*\*:", plan[:plan.index("2. Commit the design doc")])
+        self.assertEqual(sections, ["Scope", "Features", "Tasks", "Milestones", "Binding decisions"])
+        self.assertIn("Statuses, the user's items and open questions live on the provider", plan)
+        self.assertNotRegex(self.text, r"\*\*(Status|User checks|Open items|Rulings)\*\*")
+
+    def test_the_skill_rewrites_the_feature_issues_task_line_at_each_task_status_change(self):
+        self.assertIn("Rewrite the task's line at each status change (`gh issue view <n> --json body`, then "
+                      "`gh issue edit <n> --body-file -`).", section(self.text, "2."))
+        loop = section(self.text, "3.")
+        self.assertIn("Set its line on the feature issue to In progress (`<branch>`) before cutting the task branch", loop)
+        self.assertIn("At each round, here and in step 5, set the task's line to Review <n>.", loop)
+        self.assertIn("check the task's line on the feature issue, ending it in the merge commit", loop)
+
+    def test_the_skill_opens_each_feature_pr_with_a_closing_keyword_for_its_feature_issue(self):
+        plan = section(self.text, "2.")
+        self.assertIn("Its body says `Closes #<feature issue>`; task commits carry no closing keyword.", plan)
+        self.assertIn("each PR says `Part of <owner>/<lead>#<n>`, the last to merge `Closes <owner>/<lead>#<n>`", plan)
+        self.assertIn("close a feature issue the merge left open (`gh issue close <n>`)", section(self.text, "7."))
+
+    def test_the_skill_links_a_design_doc_in_another_repo_by_commit_permalink(self):
+        self.assertIn("A design doc in another repo is linked by commit permalink "
+                      "(`https://github.com/<owner>/<repo>/blob/<commit>/<path>`).", section(self.text, "2."))
+
+    def test_the_skills_resuming_reads_the_milestones_issues_and_prs_before_the_worktrees(self):
+        resuming = section(self.text, "Resuming")
+        worktrees = resuming.index("(`git worktree list`)")
+        for command in ("`gh issue list --milestone \"<epic>\" --state all`",
+                        "`gh pr list --state all --search 'milestone:\"<epic>\"'`"):
+            self.assertLess(resuming.index(command), worktrees)
+        self.assertIn("per-repo lists are the source of truth, search lags writes; a merged PR runs §7 step 4", resuming)
 
     def test_the_readme_names_the_two_saved_searches_to_watch(self):
         readme = flat(ROOT / "README.md")

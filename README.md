@@ -81,6 +81,10 @@ the label. Watch two saved GitHub searches:
 - `is:pr is:open draft:false`: PRs to merge;
 - `is:open label:action-needed`: PRs and issues waiting on you.
 
+An epic's design doc, committed in its lead repo, holds its scope, tasks and decisions; its
+tracking lives on the provider. Its milestone links the design doc; each feature has an issue
+whose task list carries each task's status, and each open question an issue.
+
 ## Hooks and guard
 
 Before each commit the hooks verify the marked blocks against the kit's and run the project's

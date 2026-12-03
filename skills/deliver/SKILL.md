@@ -1,6 +1,6 @@
 ---
 name: deliver
-description: Deliver code on a branch through implementation, checks and review rounds, ending in a PR, as a single change (bugfix, small feature, chore) or an epic (an increment of the spec; without increments, work the user asks to plan as one; with a plan doc and senior-tier milestone reviews). Use when starting or resuming code work outside the design phase.
+description: Deliver code on a branch through implementation, checks and review rounds, ending in a PR, as a single change (bugfix, small feature, chore) or an epic (an increment of the spec; without increments, work the user asks to plan as one; with a design doc, tracking on the provider and senior-tier milestone reviews). Use when starting or resuming code work outside the design phase.
 ---
 
 # Deliver
@@ -21,7 +21,7 @@ orchestrator picks the real models at launch and names the tier at each subagent
 
 | Role                       | Agent                                                     | Tier   |
 | -------------------------- | --------------------------------------------------------- | ------ |
-| Plan an epic               | general-purpose subagent writing the plan doc             | senior |
+| Plan an epic               | general-purpose subagent writing the design doc           | senior |
 | Implement a task           | `implementer` (a change: the main agent may implement it) | worker |
 | Review a task              | `reviewer`                                                | worker |
 | Milestone and final review | `reviewer`                                                | senior |
@@ -32,7 +32,7 @@ Agents work on branches, commit and push each step once its check passes and ope
 the user merges each PR with a merge commit. This holds in every project. An epic's task
 branches stay local; the epic branch is pushed after each task merge.
 In an epic the orchestrator (the main agent) writes no feature code. It briefs subagents,
-runs checks, merges reviewed task branches, rules on disputes and keeps the plan doc current.
+runs checks, merges reviewed task branches, rules on disputes and keeps the tracking current.
 
 ## 0. Size the work
 
@@ -42,7 +42,8 @@ runs checks, merges reviewed task branches, rules on disputes and keeps the plan
   checks, open items.
   Runs §1, §3, §4, §6, §7.
 - **Epic**: an increment, if `AGENTS.md` names increments; without them, work the user asks
-  to plan as an epic. It has a plan doc and runs every section. Before starting:
+  to plan as an epic. It has a design doc and a milestone (§2) and runs every section.
+  Before starting:
   - The base check (the verify skill's Base check, else `check.commit` of `epicycle.json`)
     passes on the base, run in the epic's new worktree (§1) before its first commit, and
     if `AGENTS.md` names increments, every earlier increment is merged or its branch is the base.
@@ -58,9 +59,9 @@ asks for) is a series of changes, stacked when one builds on another.
 **Status board.** The PRs show the user all work: a draft without the `action-needed` label
 has agents working; a draft with it has an item of the user's pending; a ready PR means
 merge now and never carries the label. One PR per feature in each repo it changes, titled
-with its conventional commit header. An epic keeps its plan doc; the user's pending items are
-found through the label. The commands here are GitHub's `gh`; another host takes its own CLI
-(`glab`, `tea`) and marks a draft with a `Draft:` title prefix.
+with its conventional commit header. An epic's statuses live in its milestone's issues (§2);
+the user's pending items are found through the label. The commands here are GitHub's `gh`;
+another host takes its own CLI (`glab`, `tea`) and marks a draft with a `Draft:` title prefix.
 
 ## 1. Branch
 
@@ -83,16 +84,19 @@ found through the label. The commands here are GitHub's `gh`; another host takes
 
 ## 2. Plan (epic)
 
-The plan doc holds scope, sequencing and binding decisions: what implementers and reviewers
-need, current state only, one line per changed decision (the outcome, not the deliberation),
-and no execution or review logs. Every edit to it keeps to this.
+The design doc holds scope, sequencing and binding decisions: what implementers and reviewers
+need, current state only, one line per changed decision (the outcome, not the deliberation).
+It changes only when the design does. Statuses, the user's items and open questions live on
+the provider (step 3).
 
-1. Brief a senior-tier subagent to write the plan doc (the doc the user names, else
-   `plan/<nn>-<slug>.md`) from the increment's entry, if `AGENTS.md` names increments, and
-   every spec section it cites, or, without increments, from the user's request; add the
-   epic's acceptance entries, if `AGENTS.md` names accepted designs. Its sections:
+1. Brief a senior-tier subagent to write the design doc (the plan doc the user names, else
+   `plan/<nn>-<slug>.md`), committed in the epic's lead repo, from the increment's entry, if
+   `AGENTS.md` names increments, and every spec section it cites, or, without increments, from
+   the user's request; add the epic's acceptance entries, if `AGENTS.md` names accepted
+   designs. Its sections:
    - **Scope**: what the epic delivers, by spec section if `AGENTS.md` names a spec; what it
      leaves to later work.
+   - **Features**: each feature's branch, base and repos.
    - **Tasks**: ordered, numbered. Each has a goal; spec sections, if `AGENTS.md` names a
      spec; acceptance entries for UI work, if `AGENTS.md` names accepted designs; modules;
      acceptance tests named as sentences: spec sentences, if `AGENTS.md` names a spec; its
@@ -102,12 +106,33 @@ and no execution or review logs. Every edit to it keeps to this.
    - **Milestones**: tasks after which a senior review runs: points later tasks build on
      (a schema, a merge function, a protocol), and always the last planned task.
      Fix tasks from a milestone review are never milestones.
-   - **Status** per task: Planned, In progress, Review n, Done, Blocked (current state only).
-   - **Binding decisions**, **Rulings**, **User checks**, **Open items**: empty to start.
-2. Commit the plan and push; set the increment, if `AGENTS.md` names increments, to In
-   progress in the same commit. Open the epic's draft PR at the epic branch's first push
-   holding a commit, this one or else the first task's landing
-   (`gh pr create --draft --base <base branch>`).
+   - **Binding decisions**: empty to start.
+2. Commit the design doc and push; set the increment, if `AGENTS.md` names increments, to In
+   progress in the same commit.
+3. Track the epic on the provider:
+   - **Milestone**: one per epic, the same title in each repo the epic changes, its
+     description linking the design doc
+     (`gh api repos/{owner}/{repo}/milestones -f title="<epic>" -f description=<link>`).
+   - **Feature issue**: one per feature (a branch the epic delivers), in the lead repo and the
+     milestone (`gh issue create --milestone "<epic>"`), titled "`<branch>`: <summary>". Its
+     body: the lines `Design:` (a commit permalink), `Branch:` (with its base), `PR:`,
+     `Repos:` (a feature across repos), then `## Tasks`, a task list of
+     `- [ ] <n> <title>: <status>`, the status Planned, In progress (`<branch>`),
+     Review <n> or Blocked by #<m>; a done task is checked and ends in its commit. Rewrite
+     the task's line at each status change (`gh issue view <n> --json body`, then
+     `gh issue edit <n> --body-file -`). No issue per task, no sub-issues, no project boards.
+   - **Open question**: an issue in the milestone, labelled `action-needed` while it waits on
+     the user.
+   - A design doc in another repo is linked by commit permalink
+     (`https://github.com/<owner>/<repo>/blob/<commit>/<path>`).
+   - References run from private repos to public ones only: no public item names a private
+     repo.
+   - **PR**: open the epic's draft PR at the epic branch's first push holding a commit, step
+     2's or else the first task's landing
+     (`gh pr create --draft --base <base branch> --milestone "<epic>"`). Its body says
+     `Closes #<feature issue>`; task commits carry no closing keyword. A feature across
+     repos: each PR says `Part of <owner>/<lead>#<n>`, the last to merge
+     `Closes <owner>/<lead>#<n>`.
 
 ## 3. Task loop
 
@@ -118,12 +143,12 @@ it starts, in its own worktree, run in the main checkout:
 `<epic folder>` the epic branch's folder (§1). The task's implementer, check runs and
 reviewers work there, with its own build directory and running app for the UI driver, if the
 project has one (the skill holding the `ui-workflow` block and the agent holding the
-`ui-driver` block). While open, the task's plan status names its branch; commit that status
-on the epic branch before cutting the task branch. The epic branch receives each task as one
+`ui-driver` block). Set its line on the feature issue to In progress (`<branch>`) before
+cutting the task branch. The epic branch receives each task as one
 merge once its review passes (step 6). Tasks may run at once when they touch disjoint
 modules and neither depends on the other; otherwise they run in plan order.
 Open items (a spec gap or contradiction, out-of-scope work), reported by any agent or found
-yourself, go to the plan's Open items, or the PR of a change.
+yourself, become open-question issues (§2), or open items in the PR of a change.
 
 1. **Implement.** Brief a worker-tier `implementer` (template below), or make a change
    yourself. The implementer (or you, for a change you make) commits each step whose check
@@ -141,7 +166,8 @@ yourself, go to the plan's Open items, or the PR of a change.
    `AGENTS.md` names a spec, the acceptance entries, if it names accepted designs, the
    acceptance tests and the range `<review-base>..<branch>`, with `<branch>` the task's
    branch, never the implementer's summary. Findings are **blocking** or **advisory**
-   (`reviewer` agent). Every change and every task is reviewed.
+   (`reviewer` agent). Every change and every task is reviewed. At each round, here and in
+   step 5, set the task's line to Review <n>.
 4. **Settle.**
    - No blocking findings: the same implementer (or you, for a change you make) makes one
      pass on the advisory findings worth taking, checks and commits. Advisory fixes get no
@@ -149,8 +175,8 @@ yourself, go to the plan's Open items, or the PR of a change.
    - Blocking findings: the same implementer answers each: _fixed_, or _disputed_ with
      evidence. It checks and commits the fixes.
    - **Rulings.** You may close a disputed blocking finding only with a citation: spec text,
-     a test, or a measurement. Record each with that citation: in the plan's Rulings, or in
-     the PR of a change. A ruling that shapes later tasks is also a binding decision. A
+     a test, or a measurement. Record each with that citation in the PR's review summary; a
+     ruling that shapes later tasks also goes to the design doc's binding decisions. A
      dispute over work you implemented yourself goes to the Dispute route (§4).
 5. **Review, rounds 2–3.** The same reviewer (`SendMessage`) gets the range of the fix
    commits and the answers. It raises only unresolved blocking findings and regressions from
@@ -159,7 +185,7 @@ yourself, go to the plan's Open items, or the PR of a change.
    status in its PR. An epic task merges in the epic's worktree:
    - `git merge --no-ff --no-commit -m "Merge branch '<branch>'" -m "Task: <n>" <branch>`,
      then the task's check on the result. Green: `git commit --no-edit` and push. Right after
-     the push, set the task to Done in the plan doc.
+     the push, check the task's line on the feature issue, ending it in the merge commit.
    - A conflict or a red check: `git merge --abort`, leaving the epic branch unchanged. The
      same implementer merges the epic branch into the task branch,
      `git merge -m "Merge branch '<epic branch>'" -m "Task: <n>" <epic branch>`, fixes the
@@ -176,7 +202,7 @@ yourself, go to the plan's Open items, or the PR of a change.
 | Round 3 ends with blocking findings, or the blocking count stops falling between rounds, and the implementer accepts each open finding | **Late fix**: the implementer fixes the accepted findings. |
 | Round 3 ends with, or the count stops falling on, a blocking finding the implementer disputes; a finding reopened after it closed; a fix undoing an earlier fix | **Dispute**: a fresh senior-tier `reviewer` gets the goal, spec text, if `AGENTS.md` names a spec, the open findings and both positions with evidence, and rules. Binding; recorded with the rulings. |
 | The same check failure twice in a row, or a third red check on one task | **Stuck check**: one senior-tier `implementer` pass with the failure, the task and the attempts so far. |
-| The implementer needs modules outside the task | **Re-plan**: split or re-scope the task in the plan doc (a change: into stacked changes), then restart it. |
+| The implementer needs modules outside the task | **Re-plan**: split or re-scope the task in the design doc and on the feature issue (a change: into stacked changes), then restart it. |
 
 Each route runs once per task:
 
@@ -189,25 +215,24 @@ Each route runs once per task:
   from it gets a new task branch cut from the epic head. Tasks split from it share its spent
   routes: a second Re-plan in that lineage sets them Blocked.
 
-Still unsettled after its route: an epic leaves the task branch unmerged in its worktree
-and a change reverts the task's commits (`git revert`); set the task to Blocked with an open
-item (plan doc, or the change's PR) and label the PR (§6), and continue with tasks that do
+Still unsettled after its route: an epic leaves the task branch unmerged in its worktree and a
+change reverts the task's commits (`git revert`); set the task to Blocked by its open-question
+issue (a change: an open item in its PR) and label the PR (§6), and continue with tasks that do
 not depend on it. Stop and report only when every remaining task depends on blocked work.
 
 ## 5. Milestone review (epic)
 
 After each milestone task: `check.merge` of `epicycle.json`, then a fresh senior-tier
-`reviewer` briefed with the epic's goal, its spec sections, if `AGENTS.md` names a spec,
-the range since the previous milestone, and the Rulings so far to audit. Its blocking
-findings become numbered fix tasks in the plan and run through the task loop with
-worker-tier reviewers. The senior tier re-reviews only a finding disputed against it.
+`reviewer` briefed with the epic's goal, its spec sections, if `AGENTS.md` names a spec, the
+range since the previous milestone, and the rulings so far to audit. Its blocking findings
+become numbered fix tasks in the design doc and on the feature issue and run through the task
+loop with worker-tier reviewers. The senior tier re-reviews only a finding disputed against it.
 
 ## 6. Work only the user can do
 
 Tasks verified by the user still get implemented, checked and reviewed. Their checks go to the
-**User checks** list (the plan's, or the PR's for a change): what to try, on which device,
-OS or account, and what passes. Continue with other tasks; never mark a user check passed
-yourself.
+user, as below: what to try, on which device, OS or account, and what passes. Continue with
+other tasks; never mark a user check passed yourself.
 
 The moment you need the user (a user check, a decision, a blocked task), add the label to the
 draft PR (`gh pr edit <n> --add-label action-needed`) and put the item at the top of its
@@ -235,21 +260,25 @@ merge (publishing, a release, a repository setting) gets an issue
 3. An epic's increment, if `AGENTS.md` names increments, stays In progress until the user
    has cleared every user check. The commit setting it to Done goes on the epic branch, or
    on the current epic's branch once the PR is merged.
-4. The user merges. Then retarget its child PRs (§1) and remove the branch's worktree, run
-   in the main checkout: `git worktree remove ../<folder>`.
+4. The user merges. Then retarget its child PRs (§1), close a feature issue the merge left
+   open (`gh issue close <n>`), and remove the branch's worktree, run in the main checkout:
+   `git worktree remove ../<folder>`.
 
 ## Resuming
 
-At the start of each session and when the user says so, read first the labelled PRs and
-issues (`gh pr list --label action-needed`, `gh issue list --label action-needed`) and
-what changed on your PRs and issues: merged, commented, closed, labelled
-(`gh pr list --state all`, `gh issue list --state all`). Then read the plan doc's statuses,
+At the start of each session and when the user says so, read first, in each repo the epic
+changes, the milestone's issues and PRs (`gh issue list --milestone "<epic>" --state all`,
+`gh pr list --state all --search 'milestone:"<epic>"'`; a change: its PR): what merged, was
+commented, closed or labelled, and the feature issues' task lines. Then the labelled PRs and
+issues across repos
+(`gh search issues --label action-needed --include-prs --state open --repo <owner>/<repo> …`);
+per-repo lists are the source of truth, search lags writes; a merged PR runs §7 step 4. Then
 `git log --grep 'Task: '`, the open PRs (`gh pr list`) and the worktrees
-(`git worktree list`): work resumes in its branch's worktree, an open task's status names
-its branch, a merged task branch that still has a worktree needs only step 6's cleanup, an
-epic's worktree with a merge in progress resumes at step 6 (its check, or the conflict route
-when `git status` shows unmerged paths), draft PRs hold their state, and a PR whose base
-branch has merged needs retargeting (§1).
+(`git worktree list`): work resumes in its branch's worktree, an open task's status names its
+branch, a merged task branch that still has a worktree needs only step 6's cleanup, an epic's
+worktree with a merge in progress resumes at step 6 (its check, or the conflict route when
+`git status` shows unmerged paths), draft PRs hold their state, and a PR whose base branch has
+merged needs retargeting (§1).
 A task in Review with an unknown round count resumes at its last round.
 
 ## Briefs
