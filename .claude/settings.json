@@ -1,6 +1,6 @@
 {
   "permissions": {
-    "allow": ["Bash(./check)", "Bash(bin/epicycle check)"],
+    "allow": ["Bash(./check)", "Bash(bin/epc doctor)"],
     "deny": ["Bash(git commit --no-verify:*)", "Bash(git commit -n:*)"],
     "ask": [
       "Edit(/.epicycle/**)",

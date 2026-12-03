@@ -49,53 +49,53 @@ class SelfConsumptionTest(unittest.TestCase):
         git("commit", "-qm", "feat: kit", cwd=self.kit)
         git("config", "core.hooksPath", HOOKS_PATH, cwd=self.kit)
 
-    def epicycle(self, *args):
-        return run(self.kit / "bin" / "epicycle", *args, cwd=self.kit, check=False)
+    def epc(self, *args):
+        return run(self.kit / "bin" / "epc", *args, cwd=self.kit, check=False)
 
     def commit(self, message):
         return run("git", "commit", "--allow-empty", "-m", message, cwd=self.kit, check=False)
 
-    def test_epicycle_check_passes_on_the_kit_consuming_its_own_working_tree(self):
+    def test_epc_doctor_passes_on_the_kit_consuming_its_own_working_tree(self):
         self.assertTrue((self.kit / ".epicycle").is_symlink())
-        result = self.epicycle("check")
+        result = self.epc("doctor")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("the kit's working tree ok", result.stdout)
 
-    def test_epicycle_check_compares_the_kits_blocks_with_its_working_tree(self):
+    def test_epc_doctor_compares_the_kits_blocks_with_its_working_tree(self):
         conventions = self.kit / "blocks" / "conventions.md"
         conventions.write_text(conventions.read_text().replace("fewest words", "fewest possible words"))
-        result = self.epicycle("check")
+        result = self.epc("doctor")
         self.assertEqual(result.returncode, 1)
         self.assertIn("AGENTS.md", result.stderr)
         self.assertIn("block conventions differs from the kit's working tree", result.stderr)
 
-    def test_epicycle_check_refuses_a_pinned_version_or_commit_in_the_kits_config(self):
+    def test_epc_doctor_refuses_a_pinned_version_or_commit_in_the_kits_config(self):
         config = json.loads((self.kit / "epicycle.json").read_text())
         config.update(version="v0.1.0", commit="0" * 40)
         (self.kit / "epicycle.json").write_text(json.dumps(config))
-        result = self.epicycle("check")
+        result = self.epc("doctor")
         self.assertEqual(result.returncode, 1)
         for key in ("version", "commit"):
             self.assertIn(f"{key} stays unset in the kit", result.stderr)
 
-    def test_epicycle_install_and_update_refuse_in_the_kit_and_keep_its_link(self):
+    def test_epc_install_and_update_refuse_in_the_kit_and_keep_its_link(self):
         for args in (("install", "--from", self.kit, "HEAD"), ("update", "--from", self.kit, "HEAD")):
             with self.subTest(command=args[0]):
-                result = self.epicycle(*args)
+                result = self.epc(*args)
                 self.assertEqual(result.returncode, 1)
                 self.assertIn("this checkout is the kit", result.stderr)
                 self.assertEqual(os.readlink(self.kit / ".epicycle"), ".")
         self.assertEqual(git("status", "--porcelain", cwd=self.kit), "")
 
-    def test_epicycle_check_refuses_from_in_the_kit(self):
-        result = self.epicycle("check", "--from", self.kit)
+    def test_epc_doctor_refuses_from_in_the_kit(self):
+        result = self.epc("doctor", "--from", self.kit)
         self.assertEqual(result.returncode, 1)
         self.assertIn("this checkout is the kit", result.stderr)
         self.assertIn("drop --from", result.stderr)
 
-    def test_epicycle_check_reports_a_broken_skill_link_in_the_kit(self):
+    def test_epc_doctor_reports_a_broken_skill_link_in_the_kit(self):
         shutil.rmtree(self.kit / "skills" / "deliver")
-        result = self.epicycle("check")
+        result = self.epc("doctor")
         self.assertEqual(result.returncode, 1)
         self.assertIn("link .claude/skills/deliver is broken", result.stderr)
         self.assertIn("link .agents/skills/deliver is broken", result.stderr)
@@ -121,19 +121,19 @@ class SelfConsumptionTest(unittest.TestCase):
         git("commit", "-qm", "chore: start", cwd=consumer)
         return consumer
 
-    def consumer_epicycle(self, consumer, *args, command=None):
-        """The consumer's own `.epicycle/bin/epicycle`, or `command`."""
-        return run(command or consumer / ".epicycle" / "bin" / "epicycle", *args, cwd=consumer, check=False)
+    def consumer_epc(self, consumer, *args, command=None):
+        """The consumer's own `.epicycle/bin/epc`, or `command`."""
+        return run(command or consumer / ".epicycle" / "bin" / "epc", *args, cwd=consumer, check=False)
 
     def assert_ok(self, result):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_a_consumer_installs_from_the_kit_checkout_and_passes_check(self):
+    def test_a_consumer_installs_from_the_kit_checkout_and_passes_doctor(self):
         consumer = self.consumer(["deliver"], ["implementer", "reviewer"], verify=True)
-        self.assert_ok(self.consumer_epicycle(consumer, "install", "--from", self.kit, "HEAD",
-                                               command=self.kit / "bin" / "epicycle"))
+        self.assert_ok(self.consumer_epc(consumer, "install", "--from", self.kit, "HEAD",
+                                               command=self.kit / "bin" / "epc"))
         git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
-        self.assert_ok(self.consumer_epicycle(consumer, "check", "--from", self.kit))
+        self.assert_ok(self.consumer_epc(consumer, "doctor", "--from", self.kit))
 
         copy = consumer / ".epicycle"
         self.assertFalse(copy.is_symlink())
@@ -143,12 +143,12 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in (consumer / ".claude" / "skills").iterdir()), ["deliver", "verify"])
         self.assertIn("## Contract", (consumer / "docs" / "skills" / "verify" / "SKILL.md").read_text())
 
-    def test_check_requires_a_verify_skill_holding_the_verify_block_when_its_users_are_taken(self):
+    def test_doctor_requires_a_verify_skill_holding_the_verify_block_when_its_users_are_taken(self):
         consumer = self.consumer(["deliver"], ["reviewer"])
-        self.assert_ok(self.consumer_epicycle(consumer, "install", "--from", self.kit, "HEAD",
-                                               command=self.kit / "bin" / "epicycle"))
+        self.assert_ok(self.consumer_epc(consumer, "install", "--from", self.kit, "HEAD",
+                                               command=self.kit / "bin" / "epc"))
         git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
-        missing = self.consumer_epicycle(consumer, "check", "--from", self.kit)
+        missing = self.consumer_epc(consumer, "doctor", "--from", self.kit)
         self.assertEqual(missing.returncode, 1)
         self.assertIn(".claude/skills/verify/SKILL.md is missing; the taken deliver, reviewer load the verify skill",
                       missing.stderr)
@@ -156,26 +156,26 @@ class SelfConsumptionTest(unittest.TestCase):
         skill = consumer / ".claude" / "skills" / "verify" / "SKILL.md"
         skill.parent.mkdir()
         skill.write_text("# Verify\n\n## Ladder\n")
-        unmarked = self.consumer_epicycle(consumer, "check", "--from", self.kit)
+        unmarked = self.consumer_epc(consumer, "doctor", "--from", self.kit)
         self.assertEqual(unmarked.returncode, 1)
         self.assertIn(".claude/skills/verify/SKILL.md holds no verify block", unmarked.stderr)
 
-    def test_check_asks_for_no_verify_skill_when_none_of_its_users_is_taken(self):
+    def test_doctor_asks_for_no_verify_skill_when_none_of_its_users_is_taken(self):
         consumer = self.consumer()
-        self.assert_ok(self.consumer_epicycle(consumer, "install", "--from", self.kit, "HEAD",
-                                               command=self.kit / "bin" / "epicycle"))
+        self.assert_ok(self.consumer_epc(consumer, "install", "--from", self.kit, "HEAD",
+                                               command=self.kit / "bin" / "epc"))
         git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
-        self.assert_ok(self.consumer_epicycle(consumer, "check", "--from", self.kit))
+        self.assert_ok(self.consumer_epc(consumer, "doctor", "--from", self.kit))
 
     def test_update_lays_out_the_copy_with_the_new_versions_installer(self):
         consumer = self.consumer()
         first = git("rev-parse", "HEAD", cwd=self.kit)
-        self.assert_ok(self.consumer_epicycle(consumer, "install", "--from", self.kit, first,
-                                               command=self.kit / "bin" / "epicycle"))
+        self.assert_ok(self.consumer_epc(consumer, "install", "--from", self.kit, first,
+                                               command=self.kit / "bin" / "epc"))
         git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
 
         git("switch", "-q", "-c", "feat/extra", cwd=self.kit)
-        installer = self.kit / "bin" / "epicycle"
+        installer = self.kit / "bin" / "epc"
         text = installer.read_text()
         self.assertIn('ALWAYS_TAKEN = ("hooks", "bin", "lib")', text)
         installer.write_text(text.replace('ALWAYS_TAKEN = ("hooks", "bin", "lib")',
@@ -185,20 +185,20 @@ class SelfConsumptionTest(unittest.TestCase):
         git("add", "-A", cwd=self.kit)
         git("commit", "-qm", "feat(epicycle): take an extra path", cwd=self.kit)
 
-        self.assert_ok(self.consumer_epicycle(consumer, "update", "--from", self.kit, "feat/extra"))
+        self.assert_ok(self.consumer_epc(consumer, "update", "--from", self.kit, "feat/extra"))
         self.assertEqual((consumer / ".epicycle" / "extra" / "note.md").read_text(), "A path the new version takes.\n")
-        self.assert_ok(self.consumer_epicycle(consumer, "check", "--from", self.kit))
+        self.assert_ok(self.consumer_epc(consumer, "doctor", "--from", self.kit))
 
     def test_update_without_a_version_hands_off_to_the_newest_releases_installer_and_prints_its_notes(self):
         consumer = self.consumer()
         git("tag", "-a", "v0.1.0", "-m", "First release", cwd=self.kit)
-        self.assert_ok(self.consumer_epicycle(consumer, "install", "--from", self.kit,
-                                               command=self.kit / "bin" / "epicycle"))
+        self.assert_ok(self.consumer_epc(consumer, "install", "--from", self.kit,
+                                               command=self.kit / "bin" / "epc"))
         self.assertEqual(json.loads((consumer / "epicycle.json").read_text())["version"], "v0.1.0")
         git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
 
         git("switch", "-q", "-c", "feat/extra", cwd=self.kit)
-        installer = self.kit / "bin" / "epicycle"
+        installer = self.kit / "bin" / "epc"
         installer.write_text(installer.read_text().replace('ALWAYS_TAKEN = ("hooks", "bin", "lib")',
                                                            'ALWAYS_TAKEN = ("hooks", "bin", "lib", "extra")'))
         (self.kit / "extra").mkdir()
@@ -207,23 +207,23 @@ class SelfConsumptionTest(unittest.TestCase):
         git("commit", "-qm", "feat(epicycle): take an extra path", cwd=self.kit)
         git("tag", "-a", "v0.2.0", "-m", "- take extra/", cwd=self.kit)
 
-        result = self.consumer_epicycle(consumer, "update", "--from", self.kit)
+        result = self.consumer_epc(consumer, "update", "--from", self.kit)
         self.assert_ok(result)
         self.assertIn("to v0.2.0", result.stdout)
         self.assertTrue(result.stdout.endswith("release notes since v0.1.0; make the edits they name:\nv0.2.0:\n  - take extra/\n"),
                         result.stdout)
         self.assertEqual((consumer / ".epicycle" / "extra" / "note.md").read_text(), "A path the new version takes.\n")
         self.assertEqual(json.loads((consumer / "epicycle.json").read_text())["version"], "v0.2.0")
-        self.assert_ok(self.consumer_epicycle(consumer, "check", "--from", self.kit))
+        self.assert_ok(self.consumer_epc(consumer, "doctor", "--from", self.kit))
 
     def test_update_to_a_version_adding_a_required_field_succeeds_once_the_consumer_adds_it(self):
         consumer = self.consumer()
-        self.assert_ok(self.consumer_epicycle(consumer, "install", "--from", self.kit, "HEAD",
-                                               command=self.kit / "bin" / "epicycle"))
+        self.assert_ok(self.consumer_epc(consumer, "install", "--from", self.kit, "HEAD",
+                                               command=self.kit / "bin" / "epc"))
         git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
 
         git("switch", "-q", "-c", "feat/extra-field", cwd=self.kit)
-        installer = self.kit / "bin" / "epicycle"
+        installer = self.kit / "bin" / "epc"
         text = installer.read_text()
         for old, new in (('known = {"version", "commit", "skills", "agents",', 'known = {"extra", "version", "commit", "skills", "agents",'),
                          ("    return problems + kit_config.problems(config)\n",
@@ -236,28 +236,28 @@ class SelfConsumptionTest(unittest.TestCase):
         git("commit", "-qm", "feat(epicycle)!: require an extra field\n\nBREAKING CHANGE: add \"extra\": true",
             cwd=self.kit)
 
-        refused = self.consumer_epicycle(consumer, "update", "--from", self.kit, "feat/extra-field")
+        refused = self.consumer_epc(consumer, "update", "--from", self.kit, "feat/extra-field")
         self.assertEqual(refused.returncode, 1)
         self.assertIn("epicycle.json: extra is required", refused.stderr)
         config = json.loads((consumer / "epicycle.json").read_text())
         (consumer / "epicycle.json").write_text(json.dumps(dict(config, extra=True), indent=2) + "\n")
-        self.assert_ok(self.consumer_epicycle(consumer, "update", "--from", self.kit, "feat/extra-field"))
-        self.assert_ok(self.consumer_epicycle(consumer, "check", "--from", self.kit))
+        self.assert_ok(self.consumer_epc(consumer, "update", "--from", self.kit, "feat/extra-field"))
+        self.assert_ok(self.consumer_epc(consumer, "doctor", "--from", self.kit))
 
-    def test_check_compares_a_git_ignored_verify_skill_with_the_kits_verify_block(self):
+    def test_doctor_compares_a_git_ignored_verify_skill_with_the_kits_verify_block(self):
         consumer = self.consumer(["deliver"])
-        self.assert_ok(self.consumer_epicycle(consumer, "install", "--from", self.kit, "HEAD",
-                                               command=self.kit / "bin" / "epicycle"))
+        self.assert_ok(self.consumer_epc(consumer, "install", "--from", self.kit, "HEAD",
+                                               command=self.kit / "bin" / "epc"))
         git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
         (consumer / ".gitignore").write_text(".claude/skills/verify/\n")
         skill = consumer / ".claude" / "skills" / "verify" / "SKILL.md"
         skill.parent.mkdir()
         verify = (self.kit / "blocks" / "verify.md").read_text()
         skill.write_text(f"# Verify\n\n<!-- epicycle:verify -->\n{verify}<!-- epicycle:verify -->\n")
-        self.assert_ok(self.consumer_epicycle(consumer, "check", "--from", self.kit))
+        self.assert_ok(self.consumer_epc(consumer, "doctor", "--from", self.kit))
 
         skill.write_text(f"# Verify\n\n<!-- epicycle:verify -->\n{verify}A stale line.\n<!-- epicycle:verify -->\n")
-        stale = self.consumer_epicycle(consumer, "check", "--from", self.kit)
+        stale = self.consumer_epc(consumer, "doctor", "--from", self.kit)
         self.assertEqual(stale.returncode, 1)
         self.assertIn(".claude/skills/verify/SKILL.md:3: block verify differs from kit commit", stale.stderr)
 
@@ -284,11 +284,11 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("Blocked by ", result.stderr)
 
-    def test_epicycle_check_names_a_skill_the_kits_working_tree_lacks(self):
+    def test_epc_doctor_names_a_skill_the_kits_working_tree_lacks(self):
         config = json.loads((self.kit / "epicycle.json").read_text())
         config["skills"].append("absent")
         (self.kit / "epicycle.json").write_text(json.dumps(config))
-        result = self.epicycle("check")
+        result = self.epc("doctor")
         self.assertEqual(result.returncode, 1)
         self.assertIn("epicycle.json: the kit's working tree has no skill absent", result.stderr)
 

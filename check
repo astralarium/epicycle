@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Kit gate: epicycle check on the kit itself, then the script tests. Prints each step's result; a
+# Kit gate: epc doctor on the kit itself, then the script tests. Prints each step's result; a
 # failing step prints its full output.
 #
 # Usage: ./check
@@ -21,9 +21,9 @@ summarized() {
   printf '%s\n' "$output" | tail -n 1
 }
 
-step "epicycle check on the kit, which consumes its own working tree"
-(cd "$ROOT" && bin/epicycle check)
-step "epicycle install, update and check; hooks, guard, release (tests/test_*.py)"
+step "epc doctor on the kit, which consumes its own working tree"
+(cd "$ROOT" && bin/epc doctor)
+step "epc install, update and doctor; hooks, guard, release (tests/test_*.py)"
 python3 -B -m unittest discover -s "$ROOT/tests" -p 'test_*.py' -v 2>&1
 step "distribution into fixture consumers (tests/test-distribution)"
 summarized "$ROOT/tests/test-distribution"

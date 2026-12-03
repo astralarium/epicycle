@@ -30,7 +30,7 @@ Run from the checkout root. Each level includes the one before it.
 
 | Level | Command | Checks | Takes |
 |---|---|---|---|
-| 0 | `bin/epicycle check` | the kit consuming its own working tree: links, the marked blocks in `AGENTS.md` and `docs/skills/verify/SKILL.md` against `blocks/`, `epicycle.json`, `core.hooksPath`, the agent settings, the Workflow keys | seconds |
+| 0 | `bin/epc doctor` | the kit consuming its own working tree: links, the marked blocks in `AGENTS.md` and `docs/skills/verify/SKILL.md` against `blocks/`, `epicycle.json`, `core.hooksPath`, the agent settings, the Workflow keys | seconds |
 | 1 | `./check` | level 0, the script tests (`tests/test_*.py`) and the distribution into fixture consumers (`tests/test-distribution`) | about two minutes |
 | 2 | `PATH="<build venv>/bin:$PATH" ./check` | level 1 with the package tests in `tests/test_bootstrap.py`, which skip in a Python lacking `build`, `setuptools>=77` and `setuptools-scm>=8`: they build the PyPI package offline and install it into fresh virtual environments; the build venv: `DEVELOPMENT.md`, Tests | about three minutes |
 | user | `scripts/release` | tags `origin/main` as the next `vMAJOR.MINOR.PATCH`: see `DEVELOPMENT.md` | minutes |
@@ -61,7 +61,7 @@ A directory from `mktemp -d`, outside the checkout; delete it when the review en
 
 ## Reading failures
 
-- `bin/epicycle check` prints one line per problem, naming the file and, for a block, the
+- `bin/epc doctor` prints one line per problem, naming the file and, for a block, the
   first differing word; a block change in `blocks/` means updating its copy in `AGENTS.md`
   or this skill to match.
 - `./check` prints each step; a failing step prints its full output. A unittest failure names

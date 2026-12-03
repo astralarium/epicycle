@@ -126,12 +126,12 @@ Tests build throwaway repositories from `tests/fixtures/` in a temporary directo
 
 ## Commits
 
-- Scopes: `epicycle.json` lists them: `epicycle` (the command), `guard`, `hooks`,
+- Scopes: `epicycle.json` lists them: `epicycle` (the `epc` command), `guard`, `hooks`,
   `commit-msg`, `blocks`, `skills`, `agents`, `release`. Omit for kit-wide changes.
 - `!` marks a change to the consumer interface: a Workflow key, a config field, a block name,
   a hook's contract. Its `BREAKING CHANGE:` footer names the edit each consumer makes; release
   notes are these footers.
 - No attribution lines in commits or PRs.
 
-Pre-authorized, no confirmation needed: running `./check` and `bin/epicycle check`; deleting
+Pre-authorized, no confirmation needed: running `./check` and `bin/epc doctor`; deleting
 the temporary directories the tests leave.

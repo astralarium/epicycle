@@ -12,38 +12,37 @@ checker and the agent git guard. A project takes a plain copy, pinned to a relea
 | `skills/`, `agents/` | skills and subagents a project takes by name |
 | `blocks/` | shared text a project keeps between `<!-- epicycle:<name> -->` markers: `conventions`, `verify`, `ui-workflow`, `ui-driver` |
 | `hooks/` | git hooks |
-| `bin/` | `epicycle`, the agent guard and the commit checker |
+| `bin/` | `epc`, the agent guard and the commit checker |
 | `lib/` | modules behind `bin/`, importable by project scripts |
-| `pyproject.toml`, `packaging/` | the PyPI package installing the `epicycle` command |
+| `pyproject.toml`, `packaging/` | the PyPI package `epicycle`, installing the `epc` command |
 
 ## Install
 
-Install the `epicycle` command once per machine:
+Install the `epc` command once per machine:
 
 ```sh
-pipx install epicycle   # or run it as `uvx epicycle`
+pipx install epicycle   # or run it as `uvx --from epicycle epc`
 ```
 
-Inside a project holding `.epicycle/`, `epicycle` runs that pinned copy's `bin/epicycle`;
-elsewhere, the newest release's. `epicycle --kit <version>` runs a given release's. `epc` is the
-short form for typing: the same command.
+Inside a project holding `.epicycle/`, `epc` runs that pinned copy's `bin/epc`; elsewhere, the
+newest release's. `epc --kit <version>` runs a given release's.
 
-Write `epicycle.json` at the project root (fields: the `bin/epicycle` header), then:
+Write `epicycle.json` at the project root (fields: the `bin/epc` header), then:
 
 ```sh
-epicycle install                           # copy the newest release into .epicycle/, link, fill the blocks, pin
+epc install                                # copy the newest release into .epicycle/, link, fill the blocks, pin
 git config core.hooksPath .epicycle/hooks  # once per clone
-.epicycle/bin/epicycle check               # run in level 0 of the project's verify ladder
+.epicycle/bin/epc doctor                   # run in level 0 of the project's verify ladder
 ```
 
-`epicycle install` reinstalls the pinned release; `install <version>` pins another. `epicycle
-check` names anything missing or out of date. Commands and options: the `bin/epicycle` header.
+`epc install` reinstalls the pinned release; `install <version>` pins another. `epc doctor`
+names anything missing or out of date. Commands and options: the `bin/epc` header.
 
 ## What a project provides
 
 | Item | Where |
 |---|---|
-| Conventions | `AGENTS.md`, the `conventions` block (`epicycle install` adds it, creating `AGENTS.md`); a `CLAUDE.md` imports it with a line `@AGENTS.md` |
+| Conventions | `AGENTS.md`, the `conventions` block (`epc install` adds it, creating `AGENTS.md`); a `CLAUDE.md` imports it with a line `@AGENTS.md` |
 | Scope meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `conventions` block |
 | Workflow keys | `AGENTS.md`, `## Workflow` (below) |
 | Kit config | `epicycle.json` |
@@ -61,9 +60,9 @@ the project sections that follow it.
 In one change on a branch:
 
 ```sh
-epicycle update   # move to the newest release; prints the release notes since the pin
+epc update   # move to the newest release; prints the release notes since the pin
 # make the edits the release notes name
-epicycle check
+epc doctor
 ```
 
 A release is an annotated tag `vMAJOR.MINOR.PATCH`; its message, the release notes, lists the

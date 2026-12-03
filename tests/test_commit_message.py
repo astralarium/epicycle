@@ -151,7 +151,7 @@ class CommitMessageTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("commit message: message is not valid UTF-8", result.stderr)
 
-    def test_refuses_a_config_without_a_required_field_naming_it_as_epicycle_check_does(self):
+    def test_refuses_a_config_without_a_required_field_naming_it_as_epc_doctor_does(self):
         without_lfs = {k: v for k, v in CONFIG.items() if k != "lfs"}
         for data, named in ((dict(CONFIG, scopes={"command": "printf 'tools\\n'"}), "scopes.list is required"),
                             (dict(CONFIG, scopes={"list": "app"}), "scopes.list must be a list of non-empty strings"),

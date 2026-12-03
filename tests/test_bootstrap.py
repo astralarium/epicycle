@@ -1,6 +1,6 @@
-"""The installed epicycle command (packaging/epicycle_bootstrap.py) and its package.
+"""The installed epc command (packaging/epicycle_bootstrap.py) and its package.
 
-The fixture kit is a git repository whose bin/epicycle is a stub printing the kit's lib/release
+The fixture kit is a git repository whose bin/epc is a stub printing the kit's lib/release
 and its arguments, tagged v0.9.0 and v0.10.0 (as strings, v0.10.0 sorts first), served by a local
 bare remote and by file:// archives. The package tests build in a throwaway repository tagged as
 a release and install into fresh virtual environments, offline: they need build, setuptools and
@@ -21,7 +21,7 @@ from pathlib import Path
 from test_epicycle import ENV, FIXTURES, ROOT, git, run
 
 BOOTSTRAP = ROOT / "packaging" / "epicycle_bootstrap.py"
-STUB = FIXTURES / "bootstrap" / "epicycle"
+STUB = FIXTURES / "bootstrap" / "epc"
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 # The kit files the package builds from.
 PACKAGE_FILES = ("pyproject.toml", "MANIFEST.in", "packaging", "README.md", "LICENSE")
@@ -49,7 +49,7 @@ def setUpModule():
     run("git", "init", "-q", "-b", "main", kit, cwd=TMP)
     (kit / "bin").mkdir()
     (kit / "lib").mkdir()
-    shutil.copy2(STUB, kit / "bin" / "epicycle")
+    shutil.copy2(STUB, kit / "bin" / "epc")
     ARCHIVES = TMP / "archives"
     ARCHIVES.mkdir()
     COMMITS = {}
@@ -70,13 +70,13 @@ def tearDownModule():
 
 
 def consumer(parent):
-    """A checkout holding a pinned copy whose bin/epicycle is the stub, its release `pinned`."""
+    """A checkout holding a pinned copy whose bin/epc is the stub, its release `pinned`."""
     path = parent / "consumer"
     path.mkdir(parents=True)
     run("git", "init", "-q", "-b", "main", path, cwd=path)
     for directory in ("bin", "lib"):
         (path / ".epicycle" / directory).mkdir(parents=True)
-    shutil.copy2(STUB, path / ".epicycle" / "bin" / "epicycle")
+    shutil.copy2(STUB, path / ".epicycle" / "bin" / "epc")
     (path / ".epicycle" / "lib" / "release").write_text("pinned\n")
     (path / "src").mkdir()
     return path
@@ -92,20 +92,20 @@ class BootstrapTest(unittest.TestCase):
         self.outside = self.dir / "outside"
         self.outside.mkdir()
 
-    def epicycle(self, *args, cwd):
+    def epc(self, *args, cwd):
         return run(sys.executable, BOOTSTRAP, *args, cwd=cwd, env=self.env).stdout
 
-    def test_the_epicycle_command_inside_a_consumer_runs_the_consumers_pinned_copy_with_its_arguments(self):
+    def test_the_epc_command_inside_a_consumer_runs_the_pinned_copys_bin_epc_with_its_arguments(self):
         project = consumer(self.dir)
-        self.assertEqual(self.epicycle("check", "--from", "a b", cwd=project / "src"), "pinned check --from a b\n")
+        self.assertEqual(self.epc("doctor", "--from", "a b", cwd=project / "src"), "pinned doctor --from a b\n")
 
-    def test_the_epicycle_command_outside_a_consumer_runs_the_newest_tags_command_from_a_local_kit_remote(self):
-        self.assertEqual(self.epicycle("install", "1.0.0", cwd=self.outside), "v0.10.0 install 1.0.0\n")
+    def test_the_epc_command_outside_a_consumer_runs_the_newest_tags_command_from_a_local_kit_remote(self):
+        self.assertEqual(self.epc("install", "1.0.0", cwd=self.outside), "v0.10.0 install 1.0.0\n")
         # The archive is cached: a second run reads the remote's tags alone.
         self.env["EPICYCLE_ARCHIVE"] = f"file://{self.dir}/absent/{{commit}}.tar.gz"
-        self.assertEqual(self.epicycle("check", cwd=self.outside), "v0.10.0 check\n")
+        self.assertEqual(self.epc("doctor", cwd=self.outside), "v0.10.0 doctor\n")
 
-    def test_the_epicycle_command_caches_a_download_only_once_it_reads_as_the_commits_archive(self):
+    def test_the_epc_command_caches_a_download_only_once_it_reads_as_the_commits_archive(self):
         newest = COMMITS["v0.10.0"]
         served = self.dir / "served"
         served.mkdir()
@@ -115,39 +115,39 @@ class BootstrapTest(unittest.TestCase):
                               ("another commit's archive", (ARCHIVES / f"{COMMITS['v0.9.0']}.tar.gz").read_bytes())):
             with self.subTest(served=name):
                 (served / f"{newest}.tar.gz").write_bytes(content)
-                result = run(sys.executable, BOOTSTRAP, "check", cwd=self.outside, env=self.env, check=False)
+                result = run(sys.executable, BOOTSTRAP, "doctor", cwd=self.outside, env=self.env, check=False)
                 self.assertEqual(result.returncode, 1, result.stdout)
-                self.assertRegex(result.stderr, r"^epicycle: archive (of|for) ")
+                self.assertRegex(result.stderr, r"^epc: archive (of|for) ")
                 self.assertFalse(cached.exists())
         shutil.copy(ARCHIVES / f"{newest}.tar.gz", served)
-        self.assertEqual(self.epicycle("check", cwd=self.outside), "v0.10.0 check\n")
+        self.assertEqual(self.epc("doctor", cwd=self.outside), "v0.10.0 doctor\n")
         self.assertTrue(cached.is_file())
 
-    def test_the_epicycle_command_downloads_again_over_a_cached_archive_that_fails_to_read(self):
+    def test_the_epc_command_downloads_again_over_a_cached_archive_that_fails_to_read(self):
         newest = COMMITS["v0.10.0"]
         cached = self.dir / "cache" / f"{newest}.tar.gz"
         cached.parent.mkdir()
         cached.write_bytes(b"<html>portal</html>")
-        self.assertEqual(self.epicycle("check", cwd=self.outside), "v0.10.0 check\n")
+        self.assertEqual(self.epc("doctor", cwd=self.outside), "v0.10.0 doctor\n")
         self.assertEqual(cached.read_bytes(), (ARCHIVES / f"{newest}.tar.gz").read_bytes())
 
-    def test_the_epicycle_command_names_a_pinned_copy_it_cannot_run_without_a_traceback(self):
+    def test_the_epc_command_names_a_pinned_copy_it_cannot_run_without_a_traceback(self):
         project = consumer(self.dir)
-        (project / ".epicycle" / "bin" / "epicycle").chmod(0o644)
-        result = run(sys.executable, BOOTSTRAP, "check", cwd=project, env=self.env, check=False)
+        (project / ".epicycle" / "bin" / "epc").chmod(0o644)
+        result = run(sys.executable, BOOTSTRAP, "doctor", cwd=project, env=self.env, check=False)
         self.assertEqual(result.returncode, 1)
-        pinned = project.resolve() / ".epicycle" / "bin" / "epicycle"
-        self.assertEqual(result.stderr, f"epicycle: cannot run {pinned}: Permission denied\n")
+        pinned = project.resolve() / ".epicycle" / "bin" / "epc"
+        self.assertEqual(result.stderr, f"epc: cannot run {pinned}: Permission denied\n")
 
-    def test_the_epicycle_command_with_kit_runs_that_releases_command_inside_a_consumer_too(self):
+    def test_the_epc_command_with_kit_runs_that_releases_command_inside_a_consumer_too(self):
         project = consumer(self.dir)
-        self.assertEqual(self.epicycle("--kit", "0.9.0", "check", cwd=project), "v0.9.0 check\n")
-        self.assertEqual(self.epicycle("--kit=v0.10.0", "check", cwd=self.outside), "v0.10.0 check\n")
+        self.assertEqual(self.epc("--kit", "0.9.0", "doctor", cwd=project), "v0.9.0 doctor\n")
+        self.assertEqual(self.epc("--kit=v0.10.0", "doctor", cwd=self.outside), "v0.10.0 doctor\n")
 
-    def test_the_epicycle_command_runs_clone_and_convert_from_the_newest_kit_inside_a_consumer_too(self):
+    def test_the_epc_command_runs_clone_and_convert_from_the_newest_kit_inside_a_consumer_too(self):
         project = consumer(self.dir)
-        self.assertEqual(self.epicycle("clone", "url", cwd=project), "v0.10.0 clone url\n")
-        self.assertEqual(self.epicycle("convert", cwd=project), "v0.10.0 convert\n")
+        self.assertEqual(self.epc("clone", "url", cwd=project), "v0.10.0 clone url\n")
+        self.assertEqual(self.epc("convert", cwd=project), "v0.10.0 convert\n")
 
 
 @unittest.skipIf(missing_build_tools(), "python -m build --no-isolation needs, in this Python: "
@@ -198,20 +198,20 @@ class PackageTest(unittest.TestCase):
         venv = self.venv("epicycle")
         self.assertEqual(self.installed(venv, "epicycle"), self.VERSION)
         project = consumer(self.dir / "package")
-        result = run(venv / "bin" / "epicycle", "check", cwd=project, env=ENV)
-        self.assertEqual(result.stdout, "pinned check\n")
+        result = run(venv / "bin" / "epc", "doctor", cwd=project, env=ENV)
+        self.assertEqual(result.stdout, "pinned doctor\n")
 
-    def test_the_epc_command_runs_the_same_as_the_epicycle_command(self):
+    def test_the_package_installs_epc_and_no_epicycle_command(self):
         venv = self.venv("epicycle")
+        self.assertFalse((venv / "bin" / "epicycle").exists())
         env = dict(ENV, EPICYCLE_CACHE=str(self.dir / "cache"), EPICYCLE_REMOTE=str(REMOTE),
                    EPICYCLE_ARCHIVE=f"file://{ARCHIVES}/{{commit}}.tar.gz")
         outside = self.dir / "epc-outside"
         outside.mkdir()
         project = consumer(self.dir / "epc")
-        for cwd, expected in ((project, "pinned check -v\n"), (outside, "v0.10.0 check -v\n")):
-            for command in ("epicycle", "epc"):
-                with self.subTest(command=command, cwd=cwd.name):
-                    self.assertEqual(run(venv / "bin" / command, "check", "-v", cwd=cwd, env=env).stdout, expected)
+        for cwd, expected in ((project, "pinned doctor -v\n"), (outside, "v0.10.0 doctor -v\n")):
+            with self.subTest(cwd=cwd.name):
+                self.assertEqual(run(venv / "bin" / "epc", "doctor", "-v", cwd=cwd, env=env).stdout, expected)
 
     def test_the_package_builds_at_the_version_of_the_tag_the_release_workflow_runs_for(self):
         self.assertTrue(re.fullmatch(self.trigger.replace(".", r"\."), self.tag), self.trigger)

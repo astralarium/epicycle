@@ -30,21 +30,22 @@ ENV.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", XDG_CONFIG_HOM
 
 
 def required(name):
-    """A constant of bin/epicycle, read without running it: the hook commands check requires."""
-    tree = ast.parse((ROOT / "bin" / "epicycle").read_text(encoding="utf-8"))
+    """A constant of bin/epc, read without running it: the hook commands doctor requires."""
+    tree = ast.parse((ROOT / "bin" / "epc").read_text(encoding="utf-8"))
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == name for t in node.targets):
             return ast.literal_eval(node.value)
-    raise AssertionError(f"bin/epicycle defines no {name}")
+    raise AssertionError(f"bin/epc defines no {name}")
 
 
 CLAUDE_HOOK = required("CLAUDE_GUARD")
 CODEX_HOOK = required("CODEX_GUARD")
 # A recorded Claude Code PreToolUse payload.
 CLAUDE_PAYLOAD = json.loads((FIXTURES / "guard" / "claude-pretooluse.json").read_text())
-# Built from Codex's published hook docs and its hook input schema; no recorded Codex payload yet.
+# A Codex PreToolUse payload that matches a recorded Codex payload.
 CODEX_PAYLOAD = {"session_id": "00000000-0000-4000-8000-000000000201", "turn_id": "turn-1",
-                 "transcript_path": None, "cwd": "", "hook_event_name": "PreToolUse", "model": "gpt-5-codex",
+                 "transcript_path": "/home/user/.codex/sessions/rollout-fixture.jsonl",
+                 "cwd": "", "hook_event_name": "PreToolUse", "model": "gpt-5-codex",
                  "permission_mode": "default", "tool_name": "Bash", "tool_input": {"command": ""},
                  "tool_use_id": "call_fixture01"}
 

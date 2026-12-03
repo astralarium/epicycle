@@ -1,14 +1,14 @@
-"""The installed `epicycle` command: runs the kit's `bin/epicycle` with the given arguments.
+"""The installed `epc` command: runs the kit's `bin/epc` with the given arguments.
 
-Usage: epicycle [--kit <version>] <command> [<arguments>]   (`epc` is the same command)
+Usage: epc [--kit <version>] <command> [<arguments>]
 
-  Inside a checkout holding `.epicycle/`, runs that copy's `bin/epicycle`, the pinned version.
-  Elsewhere, and for `clone` and `convert` everywhere, runs the `bin/epicycle` of the newest
+  Inside a checkout holding `.epicycle/bin/epc`, runs it, the pinned version.
+  Elsewhere, and for `clone` and `convert` everywhere, runs the `bin/epc` of the newest
   release on the kit's remote. `--kit <version>` runs that release's instead, everywhere.
   A release is a tag vMAJOR.MINOR.PATCH; a <version> of 1.2.3 names v1.2.3.
 
 Environment: EPICYCLE_REMOTE (git URL of the kit), EPICYCLE_ARCHIVE (archive URL with
-{commit}), EPICYCLE_CACHE (archive cache directory), as `bin/epicycle` reads them.
+{commit}), EPICYCLE_CACHE (archive cache directory), as `bin/epc` reads them.
 """
 
 import contextlib
@@ -28,8 +28,8 @@ from pathlib import Path
 REMOTE = "https://github.com/astralarium/epicycle.git"
 ARCHIVE = "https://github.com/astralarium/epicycle/archive/{commit}.tar.gz"
 KIT_DIR = ".epicycle"
-COMMAND = "bin/epicycle"
-# The kit files `bin/epicycle` runs with, as its hand-off copies them.
+COMMAND = "bin/epc"
+# The kit files `bin/epc` runs with, as its hand-off copies them.
 TAKEN = ("bin/", "lib/")
 # Commands the newest kit runs, inside a checkout too.
 NEWEST_KIT = ("clone", "convert")
@@ -46,7 +46,7 @@ def git(*args):
 
 
 def pinned_command():
-    """The checkout's `.epicycle/bin/epicycle`, if the current directory is in one holding it."""
+    """The checkout's `.epicycle/bin/epc`, if the current directory is in one holding it."""
     run = git("rev-parse", "--show-toplevel")
     if run.returncode != 0 or not run.stdout.strip():
         return None
@@ -59,7 +59,7 @@ def release_key(version):
 
 
 class Releases:
-    """The kit remote's release tags and commit archives, cached as `bin/epicycle` caches them."""
+    """The kit remote's release tags and commit archives, cached as `bin/epc` caches them."""
 
     def __init__(self):
         self.remote = os.environ.get("EPICYCLE_REMOTE") or REMOTE
@@ -165,7 +165,7 @@ def read_archive(data, commit):
 
 
 def run_release(version, arguments):
-    """Runs a release's `bin/epicycle`, the newest for version None, from a temporary copy."""
+    """Runs a release's `bin/epc`, the newest for version None, from a temporary copy."""
     releases = Releases()
     commit = releases.resolve(version) if version else releases.newest()
     files = releases.files(commit)
@@ -211,11 +211,11 @@ def main(argv=None):
                 raise Failure(f"cannot run {pinned}: {error.strerror}")
         return run_release(version, arguments)
     except Failure as error:
-        print(f"epicycle: {error}", file=sys.stderr)
+        print(f"epc: {error}", file=sys.stderr)
         return 1
     except OSError as error:  # git missing, a temporary copy failing to write
         where = f": {error.filename}" if error.filename else ""
-        print(f"epicycle: {error.strerror or error}{where}", file=sys.stderr)
+        print(f"epc: {error.strerror or error}{where}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130

@@ -1,6 +1,6 @@
 """The checkout and its `epicycle.json`, as the hooks and the commit checker read them.
 
-Holds the schema of gate, scopes, lfs and protected (fields: the `bin/epicycle` header); the
+Holds the schema of gate, scopes, lfs and protected (fields: the `bin/epc` header); the
 hooks refuse a config that breaks it.
 """
 

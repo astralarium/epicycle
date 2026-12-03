@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_epicycle import EPICYCLE, ENV, FIXTURES, ROOT, block, git, run, without_blocks
+from test_epicycle import EPC, ENV, FIXTURES, ROOT, block, git, run, without_blocks
 
 try:
     import tomllib
@@ -67,34 +67,34 @@ class UiDriverBlocksTest(unittest.TestCase):
         git("commit", "-qm", "chore: start", cwd=path)
         return path
 
-    def epicycle(self, cwd, *args):
-        result = run(EPICYCLE, *args, cwd=cwd, env=ENV, check=False)
+    def epc(self, cwd, *args):
+        result = run(EPC, *args, cwd=cwd, env=ENV, check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
-    def test_each_shape_takes_the_workflow_and_driver_blocks_keeps_its_own_text_and_passes_check(self):
+    def test_each_shape_takes_the_workflow_and_driver_blocks_keeps_its_own_text_and_passes_doctor(self):
         self.assertEqual(sorted(p.name for p in SHAPES.iterdir() if p.is_dir()), sorted(HOLDERS))
         for shape, holders in HOLDERS.items():
             with self.subTest(shape=shape):
                 path = self.consumer(SHAPES / shape)
                 before = {rel: (path / rel).read_text() for rel in holders}
 
-                self.epicycle(path, "install", "--from", KIT, "v0.1.0")
+                self.epc(path, "install", "--from", KIT, "v0.1.0")
                 git("config", "core.hooksPath", ".epicycle/hooks", cwd=path)
-                self.epicycle(path, "check", "--from", KIT)
+                self.epc(path, "doctor", "--from", KIT)
 
                 after = {rel: (path / rel).read_text() for rel in holders}
                 for rel, name in holders.items():
                     self.assertEqual(block(after[rel], name), kit_block(name), rel)
                     self.assertEqual(without_blocks(after[rel]), before[rel], rel)
 
-                self.epicycle(path, "install", "--from", KIT, "v0.1.0")
+                self.epc(path, "install", "--from", KIT, "v0.1.0")
                 self.assertEqual({rel: (path / rel).read_text() for rel in holders}, after)
 
     @unittest.skipIf(tomllib is None, "tomllib needs Python 3.11")
     def test_the_codex_driver_stays_valid_toml_with_the_block_in_its_developer_instructions(self):
         path = self.consumer(SHAPES / "browser")
-        self.epicycle(path, "install", "--from", KIT, "v0.1.0")
+        self.epc(path, "install", "--from", KIT, "v0.1.0")
         with open(path / "docs" / "agents" / "browser-driver.toml", "rb") as f:
             agent = tomllib.load(f)
         self.assertIn(kit_block("ui-driver"), agent["developer_instructions"])

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Distribution test: the copy epicycle install writes into a consumer, with core.hooksPath as
+# Distribution test: the copy epc install writes into a consumer, with core.hooksPath as
 # the one setup step, gives every clone and worktree its own hooks, guard, skills and agents,
-# and epicycle update is an ordinary diff. Prints one pass/FAIL line per assertion (note lines
+# and epc update is an ordinary diff. Prints one pass/FAIL line per assertion (note lines
 # record observed git behaviour); exits 1 on any failure.
 #
 # Usage: tests/test-distribution   (a ./check step)
@@ -13,7 +13,7 @@ set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd -P)
 fixtures=$here/fixtures
-epicycle=$here/../bin/epicycle
+epc=$here/../bin/epc
 
 # Isolate from the caller's git config and environment.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -68,10 +68,10 @@ git -C "$kit" add -A && git -C "$kit" commit -qm "feat: fixture kit update" && g
 kit_first=$(git -C "$kit" rev-parse 'v0.1.0^{commit}')
 kit_second=$(git -C "$kit" rev-parse 'v0.2.0^{commit}')
 
-# install_kit <consumer> <tag>: epicycle install from the fixture kit checkout.
-install_kit() { (cd "$1" && "$epicycle" install --from "$kit" "$2" >/dev/null); }
-# kit_check <checkout>: epicycle check against the fixture kit checkout.
-kit_check() { (cd "$1" && "$epicycle" check --from "$kit" >/dev/null); }
+# install_kit <consumer> <tag>: epc install from the fixture kit checkout.
+install_kit() { (cd "$1" && "$epc" install --from "$kit" "$2" >/dev/null); }
+# kit_doctor <checkout>: epc doctor against the fixture kit checkout.
+kit_doctor() { (cd "$1" && "$epc" doctor --from "$kit" >/dev/null); }
 
 # make_consumer <name>: a bare origin whose main is a pre-kit commit, then the kit at v0.1.0.
 make_consumer() {
@@ -139,7 +139,7 @@ check_checkout() {
     'links_resolve "$dir" .claude/agents agents .md'
   t "$n $label: checkout is clean after hooks and guard ran (bytecode stays ignored)" \
     '[ -z "$(git -C "$dir" status --porcelain)" ]'
-  t "$n $label: epicycle check passes" 'kit_check "$dir"'
+  t "$n $label: epc doctor passes" 'kit_doctor "$dir"'
 }
 
 # --- 1. fresh clone, worktree, two worktrees at once ---------------------------------------
@@ -258,7 +258,7 @@ for dir in "$clone" "$T/wt-one"; do
      [ "$(sed -n 2p <<<"$out")" = revision=1 ] && [[ "$(sed -n 3p <<<"$out")" == refusing* ]]'
   t "4 $(basename "$dir"): the import wrote bytecode, which .epicycle/lib/.gitignore ignores: status is clean" \
     '[ -d "$dir/.epicycle/lib/__pycache__" ] && [ -z "$(git -C "$dir" status --porcelain)" ]'
-  t "4 $(basename "$dir"): epicycle check passes beside the bytecode" 'kit_check "$dir"'
+  t "4 $(basename "$dir"): epc doctor passes beside the bytecode" 'kit_doctor "$dir"'
 done
 
 # --- 5. a non-Claude agent finds the skills under .agents/skills ------------------------
@@ -298,7 +298,7 @@ M	epicycle.json'
 check_update() {
   local n=$1 dir=$2 label=$3 want=$4 p
   git -C "$dir" switch -q -c kit-update || return 1
-  (cd "$dir" && "$epicycle" update --from "$kit" v0.2.0 >/dev/null) || return 1
+  (cd "$dir" && "$epc" update --from "$kit" v0.2.0 >/dev/null) || return 1
   git -C "$dir" add -A
   t "$n $label update: staged diff names exactly the changed, added and removed kit files and the pin" \
     '[ "$(git -C "$dir" diff --cached --name-status)" = "$want" ]'

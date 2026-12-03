@@ -8,10 +8,10 @@ Once per clone, from the checkout root:
 
 ```sh
 git config core.hooksPath .epicycle/hooks
-bin/epicycle check
+bin/epc doctor
 ```
 
-The kit consumes its own working tree through the `.epicycle` link (`bin/epicycle` header).
+The kit consumes its own working tree through the `.epicycle` link (`bin/epc` header).
 After editing a block in `blocks/`, copy its text between its markers in `AGENTS.md` or the
 `verify` skill.
 
@@ -31,7 +31,7 @@ The agent guard runs from `.claude/settings.json` (Claude Code) and `.codex/hook
 ## Tests
 
 `./check` is the gate. Fixture marker pairs stay empty; `tests/fixtures/epicycle.json` keeps
-`epicycle check` on the kit out of them. Levels, gates and reading failures: the `verify` skill
+`epc doctor` on the kit out of them. Levels, gates and reading failures: the `verify` skill
 (`docs/skills/verify/SKILL.md`).
 
 The package tests in `tests/test_bootstrap.py` need `build`, `setuptools>=77` and
