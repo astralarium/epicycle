@@ -4,9 +4,8 @@
 Usage: check-commit-message <message file>   (the commit-msg hook)
        check-commit-message --scopes          (prints the allowed scopes)
 
-Runs in the git checkout holding the current directory. The allowed scopes are
-agent-kit.json's scopes.list plus each line scopes.command prints, run at the checkout root.
-Exits 1 with each violation on stderr.
+Runs in the git checkout holding the current directory. Scopes: agent-kit.json's scopes.list
+plus the lines scopes.command prints. Exits 1 with each violation on stderr.
 """
 import sys
 from pathlib import Path

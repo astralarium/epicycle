@@ -1,99 +1,109 @@
 # agent-kit
 
-Shared agent workflow: skills, subagents, git hooks and guard
+Shared agent workflow: skills, subagents, convention blocks, git hooks, the commit-message
+checker and the agent git guard. A project takes a plain copy, pinned to a release.
 
 ## Layout
 
 | Path | Holds |
 |---|---|
-| `skills/`, `agents/` | skills and subagent definitions a project takes by name |
-| `blocks/` | shared text a project keeps between `<!-- agent-kit:<name> -->` markers: `subagents`, `prose`, `comments`, `reviews` |
+| `skills/`, `agents/` | skills and subagents a project takes by name |
+| `blocks/` | shared text a project keeps between `<!-- agent-kit:<name> -->` markers: `conventions`, `verify`, `ui-workflow`, `ui-driver` |
 | `hooks/` | git hooks |
 | `bin/` | `agent-kit`, the agent guard and the commit checker |
 | `lib/` | modules behind `bin/`, importable by project scripts |
-| `tests/` | the kit's tests and fixtures |
 
-## Consuming
+## Install
 
-A project commits a copy of the kit paths it takes in `.agent-kit/`, pinned to one kit
-version and commit in `agent-kit.json`. Relative links in `.claude/` and `.agents/` point
-agents at the skills and agents; the project's agent settings call the guard. Shared text
-sits between a pair of block markers in the project's own files. A block carries its `##`
-heading and takes the place of the project's section.
-
-From the project root, with `agent-kit.json` written (its fields: the `bin/agent-kit` header;
-include `"version": "", "commit": ""`, which the first install fills in place rather than
-re-laying out the file):
+Write `agent-kit.json` at the project root (fields: the `bin/agent-kit` header), then:
 
 ```sh
-<kit checkout>/bin/agent-kit install v1      # first install: copy, link, fill the blocks, pin
-git config core.hooksPath .agent-kit/hooks   # once per clone
-.agent-kit/bin/agent-kit check               # the project's ladder, level 0
+<kit checkout>/bin/agent-kit install       # copy the newest release into .agent-kit/, link, fill the blocks, pin
+git config core.hooksPath .agent-kit/hooks  # once per clone
+.agent-kit/bin/agent-kit check              # run in level 0 of the project's verify ladder
 ```
 
-Every checkout and worktree runs its own copy. `agent-kit update <version>` replaces
-`.agent-kit/`, refills the blocks and moves the pin; the update lands as an ordinary diff
-through the project's review. `bin/agent-kit` says what each command does and checks.
+`agent-kit install` reinstalls the pinned release; `install <version>` pins another. `agent-kit
+check` names anything missing or out of date. Commands and options: the `bin/agent-kit` header.
 
-## Agent settings
+## What a project provides
 
-The agent guard, `.agent-kit/bin/guard-git-command`, blocks an agent's git mistakes: rewriting
-history, discarding work, changing `main`, skipping the hooks and setting `KIT_ALLOW_MAIN`. It
-hands each command to the guard of the checkout the agent works in, so every worktree runs its
-own copy. `agent-kit check` requires these entries beside the project's own:
-
-| File | Entries |
+| Item | Where |
 |---|---|
-| `.claude/settings.json` | a `PreToolUse` hook with the matcher `Bash` alone running `"$CLAUDE_PROJECT_DIR"/.agent-kit/bin/guard-git-command`; deny entries for force pushes, hard resets and commits that skip the hooks; ask entries for edits to `.agent-kit/`, `agent-kit.json`, `.claude/settings*.json` and `.codex/hooks.json` |
-| `.codex/hooks.json` | a `PreToolUse` hook with the matcher `Bash` alone running `"$(git rev-parse --show-toplevel)/.agent-kit/bin/guard-git-command"` |
+| Conventions | `AGENTS.md`, the `conventions` block (`agent-kit install` adds it, creating `AGENTS.md`); a `CLAUDE.md` imports it with a line `@AGENTS.md` |
+| Scope meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `conventions` block |
+| Workflow keys | `AGENTS.md`, `## Workflow` (below) |
+| Kit config | `agent-kit.json` |
+| Verify ladder | `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex |
+| UI driver, if any | a workflow skill opening with `ui-workflow` (then Driver, Launch and session, Limits) and a driver agent opening with `ui-driver` (then Tools, App notes); a Codex `.toml` agent holds its block in `developer_instructions` |
+| Guard hooks and permission entries | `.claude/settings.json`, `.codex/hooks.json` |
+| Hooks setup | the project's setup command: `git config core.hooksPath .agent-kit/hooks` |
+| Formatter ignores | skip `.agent-kit/` |
 
-The exact entries are the constants in `bin/agent-kit`. Codex has no ask entries, so its edits to
-the guard, hooks and settings go unasked. Codex runs a project hook once you approve it with
-`/hooks`, again after an update changes `.codex/hooks.json`.
+Shared text sits between a pair of block markers in the project's own files; each block names
+the project sections that follow it.
 
-After an install, an update or approving the Codex hook, run `agent-kit check --live`: each
-installed agent CLI tries a command the guard blocks, and the check reports whether the guard
-stopped it.
+## Update
 
-## Other agents
-
-An agent with a pre-command hook calls the guard with the command and the directory it runs in.
-Exit 0 allows the command; exit 2 blocks it, with the reason on stderr:
+In one change on a branch:
 
 ```sh
-#!/bin/sh
-# Pre-command hook: $1 is the shell command the agent is about to run in $PWD.
-guard="$(git rev-parse --show-toplevel 2>/dev/null)/.agent-kit/bin/guard-git-command"
-[ -x "$guard" ] || exit 0 # a checkout from before the kit runs unguarded
-exec "$guard" --cwd "$PWD" -- "$1"
+.agent-kit/bin/agent-kit update   # move to the newest release; prints the release notes since the pin
+# make the edits the release notes name
+.agent-kit/bin/agent-kit check
 ```
 
-An agent without a pre-command hook has the git hooks alone.
+Release notes list the `BREAKING CHANGE:` footers since the previous release. After an update
+touching the guard, the hooks or the agent settings, run `agent-kit check --live`.
+
+## Hooks and guard
+
+The hooks run the project's gate before each commit, hold messages to conventional commits and
+refuse remote ref deletions, non-fast-forward pushes and any push to a branch `agent-kit.json`
+lists as `protected`. `git push --no-verify`, the user's override, skips `pre-push` and its Git
+LFS upload.
+
+The remote keeps `main`: protect it with a ruleset whose bypass list is empty, so it holds
+against pushes made with the user's credentials, an agent's included. Where the remote offers
+no ruleset, list `main` in `protected`.
+
+The guard stops agent commands the hooks cannot see: in every checkout, skipping the hooks,
+dropping the shared stash and merging a pull request; in the main checkout, discarding uncommitted
+work. Codex runs it once you approve its hook with `/hooks`.
+`agent-kit check --live` confirms each installed agent CLI is guarded.
+
+Another agent's pre-command hook calls the guard; exit 0 allows, exit 2 blocks:
+
+```sh
+guard="$(git rev-parse --show-toplevel 2>/dev/null)/.agent-kit/bin/guard-git-command"
+[ -x "$guard" ] || exit 0   # a checkout without the kit runs unguarded
+exec "$guard" --cwd "$PWD" -- "$1"   # $1: the command about to run
+```
 
 ## Workflow keys
 
-A project's `AGENTS.md` sets its values in `## Workflow`, one `- **Key**: value` bullet per
-key; skills and agents cite them as (Workflow: *Key*). A key left out takes the default.
+`AGENTS.md` sets one `- **Key**: value` bullet per key under `## Workflow`; skills and agents
+cite them as (Workflow: *Key*). A key left out takes the default.
 
-| Key | Holds | Left out |
+| Key | Holds | Default |
 |---|---|---|
-| Models | worker and senior model; per role in `CLAUDE.md` | worker = Opus, senior = Fable |
-| Spec | the document deciding behaviour, and how work cites it | absent |
-| Increments | the spec's units of work, each with a status | absent |
+| Models | worker and senior model | worker = Opus, senior = Fable |
+| Spec | the document deciding behaviour | absent |
+| Increments | the spec's units of work | absent |
 | Epic preconditions | what holds before an epic starts | absent |
-| Plan | where plan docs live and how they are committed | `plan/<nn>-<slug>.md` |
+| Plan | where plan docs live | `plan/<nn>-<slug>.md` |
 | Commit format | the commit message rules | the Git section of `AGENTS.md` |
 | Branches | branch names per kind of work | `<type>/<slug>` for a change, `epic/<nn>-<slug>` for an epic |
-| Worktree | the commands creating and removing a task's worktree | `git worktree add`, `git worktree remove` |
-| Base check | what passes on a base before work starts on it | level 0 of the `verify` ladder |
-| Gates | the gates per change, milestone and close | the `verify` skill: Gate per change kind, Milestone, Close |
-| Always reviewed | paths whose changes are always reviewed | `.agent-kit/`, `agent-kit.json`, `.claude/`, `.codex/` |
-| Architecture | the module map and dependency rules | absent |
-| Acceptance | the accepted designs UI work cites | absent |
+| Worktree | creating and removing a worktree | `git worktree add` in `../<repo>.worktrees/`, one folder per branch; `git worktree remove` |
+| Base check | what passes on a base before work | level 0 of the `verify` ladder |
+| Gates | gates per change, milestone and close | the `verify` skill: Gate per change kind, Milestone, Close |
+| Always reviewed | paths always reviewed | `.agent-kit/`, `agent-kit.json`, `.claude/`, `.codex/` |
+| Architecture | module map and dependency rules | absent |
+| Acceptance | accepted designs UI work cites | absent |
 | User checks | what only the user verifies | the `verify` ladder's user levels |
 | UI driver | the skill and agent driving the running app | absent |
 | Design phase | the skill producing proposed designs | absent |
 
 ## Development
 
-`./check` runs the tests. Workflow and conventions: `AGENTS.md`.
+`DEVELOPMENT.md`; conventions in `AGENTS.md`.

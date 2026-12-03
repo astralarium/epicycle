@@ -8,8 +8,8 @@ tools: Read, Grep, Glob, Bash
 
 Review the commit range you are given (`git diff <range>`, `git log <range>`) against its
 goal, the spec sections named (Workflow: Spec), the acceptance entries named (Workflow:
-Acceptance), and `AGENTS.md`. Read the `verify` skill's file (where `AGENTS.md` says skills
-live). For UI, compare the new golden files with the accepted ones at the base, viewed as the
+Acceptance), and `AGENTS.md`. Read the `verify` skill's file, `.claude/skills/verify/SKILL.md`.
+For UI, compare the new golden files with the accepted ones at the base, viewed as the
 `verify` skill's Golden file at a revision sets out.
 Explore the code on your own; trust only what you verify. You may build and run tests (the
 `verify` skill's commands) to substantiate a finding. Never edit tracked files or commit;

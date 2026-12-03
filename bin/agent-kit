@@ -3,8 +3,21 @@
 
 Usage:
   agent-kit install [<version>] [--from <kit checkout>]
-  agent-kit update <version> [--from <kit checkout>]
+  agent-kit update [<version>] [--from <kit checkout>]
   agent-kit check [--live] [--from <kit checkout>]
+
+  install   copies the kit at <version> into `.agent-kit/`, links its skills and agents from
+            `.claude/` and `.agents/`, fills the marked blocks, adds the conventions block to
+            `AGENTS.md` (creating it) when the kit has one, pins the version and stages the copy
+            and the links; <version> defaults to the pinned one, else the newest release
+  update    without <version>, moves to the newest release and prints the release notes since
+            the pin, also when it refuses, or says it is already there; with one, installs it
+  check     names each missing or stale piece: copy, links, blocks (a retired one with its
+            replacement), the conventions block in `AGENTS.md`, a `CLAUDE.md` importing
+            `AGENTS.md`, config, `core.hooksPath`, agent settings, Workflow keys, and the verify
+            skill when deliver, implementer or reviewer is taken
+  --live    has each installed agent CLI try a command the guard blocks; passes when each is blocked
+  --from    a local kit checkout in place of the GitHub releases; <version> is any revision there
 
 Runs in the git checkout holding the current directory, configured by `agent-kit.json` at
 its root (fields in brackets are optional):
@@ -15,28 +28,17 @@ its root (fields in brackets are optional):
                     [skip] (the paths whose commits skip it)
   scopes            commit scopes: list, and [command] printing more
   lfs               true or false: Git LFS on or off
+  [protected]       branch names pre-push refuses to update on any remote (default: none)
 
-install and update replace `.agent-kit/` with the kit's `hooks/`, `bin/`, `lib/` and the taken
-skills and agents at the version's commit, link them from `.claude/` and `.agents/`, fill each
-marked block, pin the version and commit, and stage `.agent-kit/` and the links. install
-without <version> installs the pinned one.
-
-check verifies the copy, links, blocks, config, `core.hooksPath`, the agent settings and the
-Workflow keys, naming each failure. check --live then has each installed agent CLI (`claude -p`,
-`codex exec`) try, in the checkout, one command the guard blocks and that does nothing
-unguarded, and reports per agent: blocked (pass), ran (hook not wired), skipped (Codex hook not
-approved), not attempted (model refused) or CLI not installed. It passes when every installed
-CLI was blocked.
-
-The kit comes from a GitHub release: the tag resolved with `git ls-remote` and the commit's
-archive downloaded once into the cache. `--from` reads a local kit checkout instead, where
-<version> is any revision, pinned as its tag name when it is a tag and as its commit otherwise.
+The kit's own checkout consumes its working tree (`.agent-kit` links to `.`): check reads its
+`blocks/`, and install, update and check --from refuse.
 
 Environment: AGENT_KIT_REMOTE (git URL of the kit), AGENT_KIT_ARCHIVE (archive URL with
 {commit}), AGENT_KIT_CACHE (archive cache directory).
 """
 
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -73,12 +75,9 @@ CLAUDE_SETTINGS = ".claude/settings.json"
 CODEX_HOOKS = ".codex/hooks.json"
 CLAUDE_GUARD = '"$CLAUDE_PROJECT_DIR"/.agent-kit/bin/guard-git-command'
 CODEX_GUARD = '"$(git rev-parse --show-toplevel)/.agent-kit/bin/guard-git-command"'
-# Required Claude permissions: deny force push, hard reset and hook skipping; ask before edits
-# to the hooks and the guard (.agent-kit/), the kit config and the agent settings.
+# Required Claude permissions: deny skipping the commit hooks; ask before edits to the hooks and
+# the guard (.agent-kit/), the kit config and the agent settings.
 DENY = (
-    "Bash(git push --force:*)",
-    "Bash(git push -f:*)",
-    "Bash(git reset --hard:*)",
     "Bash(git commit --no-verify:*)",
     "Bash(git commit -n:*)",
 )
@@ -95,6 +94,13 @@ RELEASE = re.compile(r"v[1-9][0-9]*")
 MARKER = re.compile(r" {0,3}<!-- agent-kit:([a-z0-9][a-z0-9-]*) -->[ \t]*")
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
 MARKER_TEXT = "<!-- agent-kit:"
+# The block every agent loads, in AGENTS.md; CLAUDE.md imports AGENTS.md for Claude Code.
+CONVENTIONS = "conventions"
+AGENTS_MD = "AGENTS.md"
+CLAUDE_MD = "CLAUDE.md"
+AGENTS_IMPORT = re.compile(r"(?:^|\s)@(?:\./)?AGENTS\.md(?=\s|$)")
+# Retired block -> the block holding its text.
+RETIRED = {"subagents": CONVENTIONS, "prose": CONVENTIONS, "comments": CONVENTIONS, "reviews": CONVENTIONS}
 
 
 class Failure(Exception):
@@ -166,6 +172,7 @@ class LocalKit:
         return run.stdout.decode().strip()
 
     def pin(self, version, commit):
+        """The tag name for a tag, else the commit."""
         tag = git("-C", str(self.path), "show-ref", "--verify", "--quiet", f"refs/tags/{version}",
                   check=False, env=KIT_ENV)
         return version if tag.returncode == 0 else commit
@@ -174,6 +181,22 @@ class LocalKit:
         self.resolve(commit)
         archive = git("-C", str(self.path), "archive", "--format=tar", commit, env=KIT_ENV).stdout
         return read_archive(archive, commit, False)
+
+    def releases(self):
+        run = git("-C", str(self.path), "for-each-ref", "--format=%(refname:strip=2)", "refs/tags", env=KIT_ENV)
+        return [v for v in run.stdout.decode().split() if RELEASE.fullmatch(v)]
+
+    def notes(self, versions):
+        return tag_messages(self.path, versions)
+
+    def lacking(self, commit, versions):
+        """The versions whose commit is no ancestor of commit."""
+        return [v for v in versions
+                if git("-C", str(self.path), "merge-base", "--is-ancestor", f"{v}^{{commit}}", commit,
+                       check=False, env=KIT_ENV).returncode != 0]
+
+    def __str__(self):
+        return str(self.path)
 
 
 class ReleaseKit:
@@ -185,19 +208,65 @@ class ReleaseKit:
         cache = os.environ.get("AGENT_KIT_CACHE")
         base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
         self.cache = Path(cache) if cache else Path(base) / "agent-kit"
+        self.listed = {}  # tag name -> commit, as releases() last listed them
+
+    def tag_entry(self, version):
+        """The cache entry of a tag's commit, per remote, so check runs offline once the archive is
+        cached too."""
+        return f"{hashlib.sha256(self.remote.encode()).hexdigest()[:16]}-{version}.commit"
 
     def resolve(self, version):
         if not RELEASE.fullmatch(version):
             raise Failure(f"{version} is not a release version (vN); pass --from <kit checkout> for other revisions")
-        tag = f"refs/tags/{version}"
-        run = git("ls-remote", "--tags", self.remote, tag, f"{tag}^{{}}", check=False, env=KIT_ENV)
+        name = self.tag_entry(version)
+        try:
+            commit = (self.cache / name).read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError):
+            commit = ""
+        if COMMIT.fullmatch(commit):
+            return commit
+        commit = self.listed.get(version) or self.remote_tag(version)
+        self.store(name, commit.encode())
+        return commit
+
+    def remote_tags(self, *patterns):
+        """{tag ref: commit} of the remote's tags matching patterns, annotated tags peeled."""
+        run = git("ls-remote", "--tags", self.remote, *patterns, check=False, env=KIT_ENV)
         if run.returncode != 0:
             raise Failure(f"cannot list the tags of {self.remote}: {run.stderr.decode(errors='replace').strip()}")
         refs = dict(reversed(line.split("\t")) for line in run.stdout.decode().splitlines() if "\t" in line)
-        commit = refs.get(f"{tag}^{{}}") or refs.get(tag)
+        return {ref: refs.get(f"{ref}^{{}}", sha) for ref, sha in refs.items() if not ref.endswith("^{}")}
+
+    def remote_tag(self, version):
+        tag = f"refs/tags/{version}"
+        commit = self.remote_tags(tag, f"{tag}^{{}}").get(tag)
         if not commit:
             raise Failure(f"{self.remote} has no tag {version}")
         return commit
+
+    def releases(self):
+        tags = self.remote_tags("refs/tags/v*")
+        self.listed = {ref[len("refs/tags/"):]: commit for ref, commit in tags.items()}
+        return [version for version in self.listed if RELEASE.fullmatch(version)]
+
+    def notes(self, versions):
+        scratch = Path(tempfile.mkdtemp(prefix="agent-kit-notes."))
+        try:
+            git("init", "-q", "--bare", str(scratch), env=KIT_ENV)
+            refs = [f"refs/tags/{v}:refs/tags/{v}" for v in versions]
+            git("-C", str(scratch), "fetch", "-q", "--depth=1", "--no-tags", self.remote, *refs, env=KIT_ENV)
+            return tag_messages(scratch, versions)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+    def lacking(self, commit, versions):
+        """The versions after the highest release at commit; None for a commit no release tags, as
+        the shallow tags hold no history to place it among them."""
+        at = [release_number(v) for v, c in self.listed.items() if c == commit and RELEASE.fullmatch(v)]
+        return [v for v in versions if release_number(v) > max(at)] if at else None
+
+    def __str__(self):
+        return self.remote
 
     def pin(self, version, commit):
         return version
@@ -213,16 +282,48 @@ class ReleaseKit:
         except (urllib.error.URLError, OSError, ValueError) as error:
             raise Failure(f"cannot download {url}: {error}")
         files = read_archive(data, commit, True)
-        self.cache.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=self.cache, prefix=f".{commit}.")
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.replace(tmp, path)
+        self.store(f"{commit}.tar.gz", data)
         return files
+
+    def store(self, name, data):
+        """Writes a cache entry; a cache that cannot take it only costs a later download."""
+        tmp = None
+        try:
+            self.cache.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(dir=self.cache, prefix=f".{name}.")
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            os.replace(tmp, self.cache / name)
+        except OSError:
+            if tmp and os.path.exists(tmp):
+                os.unlink(tmp)
 
 
 def kit_source(args):
     return LocalKit(args.source) if args.source else ReleaseKit()
+
+
+def release_number(version):
+    """N of a release version vN; 0 for anything else."""
+    return int(version[1:]) if isinstance(version, str) and RELEASE.fullmatch(version) else 0
+
+
+def newest_release(source, releases):
+    if not releases:
+        raise Failure(f"{source} has no release (vN tag); pass a version")
+    return max(releases, key=release_number)
+
+
+def tag_messages(repository, versions):
+    """[(version, message)] of the tags in a repository; None for a lightweight tag."""
+    run = git("-C", str(repository), "for-each-ref",
+              "--format=%(refname:strip=2)%00%(objecttype)%00%(contents)%00%(contents:signature)%00",
+              *[f"refs/tags/{v}" for v in versions], env=KIT_ENV)
+    fields = run.stdout.decode(errors="replace").split("\0")
+    found = {}
+    for name, kind, contents, signature in zip(fields[0::4], fields[1::4], fields[2::4], fields[3::4]):
+        found[name.strip()] = contents[:len(contents) - len(signature)].strip() if kind == "tag" else None
+    return [(v, found.get(v)) for v in versions]
 
 
 def taken(files, config):
@@ -246,18 +347,14 @@ def missing_names(files, config):
 # --- config ------------------------------------------------------------------------------
 
 
-def config_problems(config, pinned):
-    """Each way the parsed config breaks the schema; pinned requires version and commit. The
-    hooks' fields follow lib/agent_kit/config.py."""
-    if not isinstance(config, dict):
-        return ["must be a JSON object"]
+def names(value):
+    """A list of skill or agent names."""
+    return isinstance(value, list) and all(isinstance(n, str) and NAME.fullmatch(n) for n in value)
+
+
+def pin_field_problems(config, pinned):
+    """Each way the config's version and commit break the schema; pinned requires both."""
     problems = []
-    known = {"version", "commit", "skills", "agents", *kit_config.SECTIONS, *kit_config.FIELDS}
-    problems += [f"unknown field {k!r}" for k in config if k not in known]
-
-    def names(value):
-        return isinstance(value, list) and all(isinstance(n, str) and NAME.fullmatch(n) for n in value)
-
     for key in ("version", "commit"):
         value = config.get(key)
         if value is not None and not isinstance(value, str):
@@ -267,6 +364,18 @@ def config_problems(config, pinned):
     commit = config.get("commit")
     if isinstance(commit, str) and commit and not COMMIT.fullmatch(commit):
         problems.append("commit must be a full 40-character commit id")
+    return problems
+
+
+def config_problems(config, pinned):
+    """Each way the parsed config breaks the schema; pinned requires version and commit. The
+    hooks' fields follow lib/agent_kit/config.py."""
+    if not isinstance(config, dict):
+        return ["must be a JSON object"]
+    problems = []
+    known = {"version", "commit", "skills", "agents", *kit_config.SECTIONS, *kit_config.FIELDS}
+    problems += [f"unknown field {k!r}" for k in config if k not in known]
+    problems += pin_field_problems(config, pinned)
     for key in ("skills", "agents"):
         problems += kit_config.field_problems(key, config.get(key), (names, "a list of names"), True)
         value = config.get(key)
@@ -279,11 +388,34 @@ def config_problems(config, pinned):
     return problems + kit_config.problems(config)
 
 
+def names_valid(config):
+    """The config names its skills and agents validly."""
+    return names(config.get("skills")) and names(config.get("agents"))
+
+
 def takes_known_paths(config):
     """The config pins a commit and names its skills and agents validly."""
-    names = all(isinstance(config.get(k), list) and all(isinstance(v, str) and NAME.fullmatch(v) for v in config[k])
-                for k in ("skills", "agents"))
-    return names and isinstance(config.get("commit"), str) and bool(COMMIT.fullmatch(config["commit"]))
+    return names_valid(config) and isinstance(config.get("commit"), str) and bool(COMMIT.fullmatch(config["commit"]))
+
+
+def is_kit(root):
+    """The checkout is the kit itself: its .agent-kit links to its own root."""
+    link = root / KIT_DIR
+    return link.is_symlink() and link.resolve() == root.resolve()
+
+
+def working_tree(root):
+    """The kit's own blocks, skills and agents as its working tree holds them, keyed by kit path."""
+    listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "blocks", "skills", "agents",
+                 cwd=root).stdout.decode().split("\0")
+    files = {}
+    for path in filter(None, listed):
+        here = root / path
+        if here.is_symlink():
+            files[path] = Entry(True, False, os.readlink(here).encode())
+        elif here.is_file():
+            files[path] = Entry(False, bool(here.stat().st_mode & 0o100), here.read_bytes())
+    return files
 
 
 def load_config(root):
@@ -296,10 +428,17 @@ def load_config(root):
 def pinned_text(text, config, version, commit):
     """The config text with the pin set, keeping the project's layout where it can."""
     want = dict(config, version=version, commit=commit)
-    edited = text
+    edited, missing = text, []
     for key, value in (("version", version), ("commit", commit)):
         pattern = re.compile(rf'("{key}"\s*:\s*)"[^"\\]*"')
-        edited = pattern.sub(lambda m: m.group(1) + json.dumps(value), edited, count=1)
+        edited, found = pattern.subn(lambda m: m.group(1) + json.dumps(value), edited, count=1)
+        if not found:
+            missing.append(f'"{key}": {json.dumps(value)},')
+    # Missing keys open the object, each followed by the space before its first key.
+    opening = re.match(r"\s*\{(\s*)", edited)
+    if missing and opening:
+        space = opening.group(1) or " "
+        edited = edited[:opening.end()] + "".join(pin + space for pin in missing) + edited[opening.end():]
     try:
         if json.loads(edited) == want:
             return edited
@@ -363,9 +502,10 @@ class Block:
         self.name, self.start, self.end = name, start, end
 
 
-def find_blocks(rel, lines):
-    """The marker pairs of a file's lines, code blocks aside; raises on an unpaired or crossed marker."""
-    found, open_at, fence = [], None, None
+def split_code(lines):
+    """([(index, line without its newline)] of the lines outside fenced code blocks and their fences,
+    the index of the opening line of a fence the file leaves open, else None)."""
+    outside, fence, opened = [], None, None
     for i, line in enumerate(lines):
         line = line.rstrip("\r\n")
         opens = FENCE.match(line)
@@ -377,8 +517,20 @@ def find_blocks(rel, lines):
                 fence = None
             continue
         if opens:
-            fence = opens.group(1)
+            fence, opened = opens.group(1), i
             continue
+        outside.append((i, line))
+    return outside, opened if fence else None
+
+
+def outside_code(lines):
+    return split_code(lines)[0]
+
+
+def find_blocks(rel, lines):
+    """The marker pairs of a file's lines, code blocks aside; raises on an unpaired or crossed marker."""
+    found, open_at = [], None
+    for i, line in outside_code(lines):
         match = MARKER.fullmatch(line)
         if not match:
             continue
@@ -404,15 +556,23 @@ def marked_files(root):
     return [rel for rel in rels if not any((root / d / CONFIG).is_file() for d in list(Path(rel).parents)[:-1])]
 
 
+def read_lines(root, rel, why=""):
+    """A project file's lines with their newlines; [] for a missing file. why prefixes the reason
+    of the failure for a file that is not UTF-8."""
+    try:
+        with open(root / rel, encoding="utf-8", newline="") as f:
+            return f.readlines()
+    except FileNotFoundError:
+        return []
+    except UnicodeDecodeError as error:
+        raise Failure(f"{rel}: {why}is not valid UTF-8 ({error.reason} at byte {error.start})")
+
+
 def project_blocks(root):
     """(rel, lines, blocks) for each file with marked blocks."""
     out = []
     for rel in marked_files(root):
-        try:
-            with open(root / rel, encoding="utf-8", newline="") as f:
-                lines = f.readlines()
-        except UnicodeDecodeError as error:
-            raise Failure(f"{rel}: holds a block marker but is not valid UTF-8 ({error.reason} at byte {error.start})")
+        lines = read_lines(root, rel, "holds a block marker but ")
         found = find_blocks(rel, lines)
         if found:
             out.append((rel, lines, found))
@@ -431,6 +591,33 @@ def filled(lines, found, texts):
             out += [line + newline for line in texts[block.name].rstrip("\n").split("\n")]
             at = block.end
     return out + lines[at:]
+
+
+# The first section of a project file: a level-2 heading or an HTML comment line.
+SECTION = re.compile(r" {0,3}(##(\s|$)|<!--)")
+
+
+def with_conventions(lines, text):
+    """The lines with the conventions block added before the first section, else before a fence
+    left open to the end, else at the end, set off by blank lines."""
+    outside, opened = split_code(lines)
+    at = next((i for i, line in outside if SECTION.match(line)), len(lines) if opened is None else opened)
+    newline = "\r\n" if lines and lines[0].endswith("\r\n") else "\n"
+    before, after = list(lines[:at]), lines[at:]
+    if before and not before[-1].endswith("\n"):
+        before[-1] += newline
+    marker = f"<!-- agent-kit:{CONVENTIONS} -->{newline}"
+    block = [marker] + [line + newline for line in text.rstrip("\n").split("\n")] + [marker]
+    gap_before = [newline] if before and before[-1].strip() else []
+    gap_after = [newline] if after and after[0].strip() else []
+    return before + gap_before + block + gap_after + after
+
+
+def retired_block(name, texts):
+    """For a retired block whose replacement the kit has: what replaces it; else None."""
+    if RETIRED.get(name) in texts:
+        return f"retired; the {RETIRED[name]} block replaces it"
+    return None
 
 
 # --- install and update ------------------------------------------------------------------
@@ -454,32 +641,84 @@ def write_entry(path, entry, umask):
 
 def install(args, update):
     root = checkout_root()
+    if is_kit(root):
+        raise Failure(f"this checkout is the kit: its {KIT_DIR} links to its working tree; "
+                      "edit its blocks and links in place, then run agent-kit check")
     text, config = load_config(root)
+    if not isinstance(config, dict):
+        raise Failure(f"{CONFIG}: must be a JSON object")
+    # The version and the pin alone pick the installer; that version's installer checks the rest of
+    # the config against its own schema.
+    pinned = [value if isinstance(value, str) and value else None
+              for value in (config.get("version"), config.get("commit"))]
+    source = kit_source(args)
+    from_pin = not args.version and not update and bool(pinned[0])
+    newest = not args.version and not from_pin
+    problems = pin_field_problems(config, pinned=True) if newest and update else []
+    if problems:
+        raise Failure("\n".join(f"{CONFIG}: {p}" for p in problems))
+    releases = source.releases() if newest else []
+    version = args.version or (pinned[0] if from_pin else newest_release(source, releases))
+    commit = source.resolve(version)
+    if from_pin and pinned[1] and pinned[1] != commit:
+        raise Failure(f"{version} points at {short(commit)}, but {CONFIG} pins {short(pinned[1])}")
+    notes = None  # (heading, [(release, its notes)]) for update to the newest release
+    if newest and update:
+        if pinned == [version, commit]:
+            print(f"agent-kit: already on the newest release {version} ({short(commit)})")
+            return 0
+        since = release_number(pinned[0])
+        if since > release_number(version):
+            raise Failure(f"{CONFIG} pins {pinned[0]}, past {version}, the newest release of {source}")
+        after = sorted((v for v in releases if since < release_number(v) <= release_number(version)),
+                       key=release_number)
+        heading = f"since {pinned[0]}"
+        if not since:
+            lacking = source.lacking(pinned[1], after)
+            if lacking is None:
+                heading = f"of every release to {version}, as the pin {short(pinned[1])} is a commit"
+            else:
+                after, heading = lacking, f"since {short(pinned[1])}"
+        notes = (heading, source.notes(after)) if after else None
+    version = source.pin(version, commit)
+    # The notes name the edits an update needs, so a refused update prints them too.
+    try:
+        return lay_out(root, args, update, text, config, version, commit, source.files(commit))
+    finally:
+        if notes:
+            print_notes(*notes)
+
+
+def lay_out(root, args, update, text, config, version, commit, files):
+    """Install the kit files of version at commit: the copy, the links, the blocks and the pin."""
+    # A version with another installer installs itself, so each version lays out its own copy.
+    if "bin/agent-kit" in files and os.environ.get(HANDED_OFF) != "1" and not runs_installer(files):
+        return hand_off(files, [args.command, version, *(["--from", args.source] if args.source else [])])
     problems = config_problems(config, pinned=update)
     if problems:
         raise Failure("\n".join(f"{CONFIG}: {p}" for p in problems))
-    source = kit_source(args)
-    version = args.version or config.get("version")
-    if not version:
-        raise Failure(f"no version: pass one, or pin it in {CONFIG}")
-    commit = source.resolve(version)
-    if not args.version and config.get("commit") and config["commit"] != commit:
-        raise Failure(f"{version} points at {short(commit)}, but {CONFIG} pins {short(config['commit'])}")
-    version = source.pin(version, commit)
-
-    files = source.files(commit)
     missing = missing_names(files, config)
     if missing:
         raise Failure(f"kit {version} ({short(commit)}) has no " + ", ".join(missing))
     texts = blocks(files)
-    edits = []
+    edits = {}  # project file, resolved through links -> its new lines
     for rel, lines, found in project_blocks(root):
         unknown = sorted({b.name for b in found if b.name not in texts})
         if unknown:
-            raise Failure(f"{rel}: kit {version} has no block " + ", ".join(unknown))
+            raise Failure(f"{rel}: kit {version} has no block " + ", ".join(
+                f"{name} ({retired_block(name, texts)})" if retired_block(name, texts) else name
+                for name in unknown))
         new = filled(lines, found, texts)
         if new != lines:
-            edits.append((rel, new))
+            edits[(root / rel).resolve()] = new
+    conventions = None  # what install does to AGENTS.md for the conventions block
+    if CONVENTIONS in texts:
+        agents_path = (root / AGENTS_MD).resolve()
+        agents = edits.get(agents_path) or read_lines(root, AGENTS_MD)
+        if not any(b.name == CONVENTIONS for b in find_blocks(AGENTS_MD, agents)):
+            conventions = (f"added the conventions block to {AGENTS_MD}" if (root / AGENTS_MD).exists()
+                           else f"created {AGENTS_MD} holding the conventions block")
+            edits[agents_path] = with_conventions(agents, texts[CONVENTIONS])
     for directory in sorted({d for d, _, _ in LINKS}):
         for folder in (root / directory, root / directory.split("/")[0]):
             if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
@@ -521,8 +760,8 @@ def install(args, update):
         link.parent.mkdir(parents=True, exist_ok=True)
         os.symlink(target, link)
         changed.append(link)
-    for rel, lines in edits:
-        with open(root / rel, "w", encoding="utf-8", newline="") as f:
+    for path, lines in edits.items():
+        with open(path, "w", encoding="utf-8", newline="") as f:
             f.write("".join(lines))
     (root / CONFIG).write_text(pinned_text(text, config, version, commit), encoding="utf-8")
 
@@ -536,9 +775,50 @@ def install(args, update):
         print(f"agent-kit: updated {before} ({short(config['commit'])}) to {version} ({short(commit)})")
     else:
         print(f"agent-kit: installed {version} ({short(commit)})")
+    if conventions:
+        print(f"agent-kit: {conventions}")
     if hooks_path(root) != HOOKS_PATH:
         print(f"agent-kit: set up hooks with: git config core.hooksPath {HOOKS_PATH}")
     return 0
+
+
+def print_notes(heading, notes):
+    """The release notes of each release in notes; heading names which."""
+    print(f"agent-kit: release notes {heading}; make the edits they name:")
+    for version, message in notes:
+        print(f"{version}:")
+        for line in (message or "(a lightweight tag: no notes)").splitlines():
+            print(f"  {line}" if line else "")
+
+
+# Set for the installer a hand-off runs: it installs itself.
+HANDED_OFF = "AGENT_KIT_INSTALLER"
+
+
+def runs_installer(files):
+    """The running bin/agent-kit and lib/ are those of the kit files."""
+    here = Path(__file__).resolve().parent.parent
+    for path, entry in files.items():
+        if path == "bin/agent-kit" or path.startswith("lib/"):
+            mine = here / path
+            if entry.link or mine.is_symlink() or not mine.is_file() or mine.read_bytes() != entry.data:
+                return False
+    return True
+
+
+def hand_off(files, arguments):
+    """Runs the kit files' own installer, from a temporary copy, with arguments."""
+    umask = os.umask(0)
+    os.umask(umask)
+    scratch = Path(tempfile.mkdtemp(prefix="agent-kit-installer."))
+    try:
+        for path, entry in files.items():
+            if path == "bin/agent-kit" or path.startswith("lib/"):
+                write_entry(scratch / path, entry, umask)
+        env = dict(os.environ, **{HANDED_OFF: "1"})
+        return subprocess.run([str(scratch / "bin" / "agent-kit"), *arguments], env=env).returncode
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def is_kit_link(path):
@@ -606,18 +886,82 @@ def check_links(root, config):
     return problems
 
 
-def check_blocks(root, texts, commit):
+# Taken skills and agents that load the project's verify skill, which holds the verify block.
+VERIFY_USERS = ("deliver", "implementer", "reviewer")
+VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
+
+
+def check_verify_skill(root, config, texts, at):
+    """The verify skill the taken skills and agents load: present, holding the verify block with the
+    kit's words. A file check_blocks reads already has its words compared; a git-ignored one does
+    not."""
+    users = [name for name in config["skills"] + config["agents"] if name in VERIFY_USERS]
+    if not users:
+        return []
+    need = f"the taken {', '.join(users)} load the verify skill, which holds the verify block"
+    path = root / VERIFY_SKILL
+    if not path.is_file():
+        return [f"{VERIFY_SKILL} is missing; {need}"]
+    try:
+        with open(path, encoding="utf-8", newline="") as f:
+            lines = f.readlines()
+        found = [b for b in find_blocks(VERIFY_SKILL, lines) if b.name == "verify"]
+        compared = {(root / rel).resolve() for rel in marked_files(root)}
+    except (UnicodeDecodeError, Failure) as error:
+        return [f"{VERIFY_SKILL}: {error}"]
+    if not found:
+        return [f"{VERIFY_SKILL} holds no verify block; {need}"]
+    if path.resolve() in compared or "verify" not in texts:
+        return []
+    kit = words(texts["verify"])
+    return [f"{VERIFY_SKILL}:{b.start + 1}: block verify differs from {at} {first_difference(kit, here)}"
+            for b in found for here in [words("".join(lines[b.start + 1:b.end]))] if here != kit]
+
+
+def check_blocks(root, texts, at):
+    """Each marked block against the kit's text; at names the kit's source."""
     problems = []
     for rel, lines, found in project_blocks(root):
         for block in found:
             where = f"{rel}:{block.start + 1}"
             if block.name not in texts:
-                problems.append(f"{where}: block {block.name} is not in kit commit {short(commit)}")
+                problems.append(f"{where}: block {block.name} is {retired_block(block.name, texts) or f'not in {at}'}")
                 continue
+            if block.name == CONVENTIONS and (root / rel).resolve() != (root / AGENTS_MD).resolve():
+                problems.append(f"{where}: block {CONVENTIONS} belongs in {AGENTS_MD} alone, which every agent loads")
             kit, here = words(texts[block.name]), words("".join(lines[block.start + 1:block.end]))
             if kit != here:
-                problems.append(f"{where}: block {block.name} differs from kit commit {short(commit)} {first_difference(kit, here)}")
+                problems.append(f"{where}: block {block.name} differs from {at} {first_difference(kit, here)}")
     return problems
+
+
+def check_conventions(root, texts):
+    """AGENTS.md holds the conventions block, when the kit has one; check_blocks compares its words."""
+    if CONVENTIONS not in texts:
+        return []
+    if not (root / AGENTS_MD).is_file():
+        return [f"{AGENTS_MD} is missing; agent-kit install creates it holding the conventions block"]
+    try:
+        found = find_blocks(AGENTS_MD, read_lines(root, AGENTS_MD))
+    except Failure as error:
+        return [str(error)]
+    if any(b.name == CONVENTIONS for b in found):
+        return []
+    return [f"{AGENTS_MD} holds no conventions block; agent-kit install adds it"]
+
+
+def check_claude_import(root):
+    """A CLAUDE.md imports AGENTS.md, or is a link to it, so Claude Code loads the conventions."""
+    path = root / CLAUDE_MD
+    if not path.is_file() or path.resolve() == (root / AGENTS_MD).resolve():
+        return []
+    try:
+        lines = read_lines(root, CLAUDE_MD)
+    except Failure as error:
+        return [str(error)]
+    if any(AGENTS_IMPORT.search(line) for _, line in outside_code(lines)):
+        return []
+    return [f"{CLAUDE_MD} imports no {AGENTS_MD}; add the line @{AGENTS_MD}"]
 
 
 def check_workflow(root):
@@ -815,20 +1159,54 @@ def check_live(root):
     return bool(installed) and all(result == BLOCKED for result in installed)
 
 
+def pin_problems(source, config):
+    """The pinned version against the pinned commit, as install compares them; a version that is
+    no non-empty string is config_problems' to report."""
+    version, commit = config.get("version"), config["commit"]
+    if not isinstance(version, str) or not version or version == commit:
+        return []
+    try:
+        resolved = source.resolve(version)
+    except Failure as error:
+        return [f"{CONFIG}: {error}"]
+    return [] if resolved == commit else [f"{CONFIG}: {version} points at {short(resolved)}, but {CONFIG} pins {short(commit)}"]
+
+
 def check(args):
     root = checkout_root()
+    kit = is_kit(root)
+    if kit and args.source:
+        raise Failure(f"this checkout is the kit: its {KIT_DIR} links to its working tree, which check reads; "
+                      "drop --from")
     problems = []
     config = None
     try:
         _, config = load_config(root)
-        problems += [f"{CONFIG}: {p}" for p in config_problems(config, pinned=True)]
+        problems += [f"{CONFIG}: {p}" for p in config_problems(config, pinned=not kit)]
         config = config if isinstance(config, dict) else None
     except Failure as error:
         problems.append(str(error))
-    if config is not None and takes_known_paths(config):
+    if config is not None and kit:
+        problems += [f"{CONFIG}: {key} stays unset in the kit, which consumes its working tree"
+                     for key in ("version", "commit") if key in config]
+        if names_valid(config):
+            files = working_tree(root)
+            missing = missing_names(files, config)
+            if missing:
+                problems.append(f"{CONFIG}: the kit's working tree has no " + ", ".join(missing))
+            problems += check_links(root, config)
+            problems += check_verify_skill(root, config, blocks(files), "the kit's working tree")
+            try:
+                problems += check_blocks(root, blocks(files), "the kit's working tree")
+            except Failure as error:
+                problems.append(str(error))
+            problems += check_conventions(root, blocks(files))
+    elif config is not None and takes_known_paths(config):
         commit = config["commit"]
+        source = kit_source(args)
+        problems += pin_problems(source, config)
         try:
-            files = kit_source(args).files(commit)
+            files = source.files(commit)
         except Failure as error:
             problems.append(str(error))
         else:
@@ -837,21 +1215,26 @@ def check(args):
                 problems.append(f"{CONFIG}: kit commit {short(commit)} has no " + ", ".join(missing))
             problems += check_copy(root, taken(files, config), commit)
             problems += check_links(root, config)
+            problems += check_verify_skill(root, config, blocks(files), f"kit commit {short(commit)}")
             try:
-                problems += check_blocks(root, blocks(files), commit)
+                problems += check_blocks(root, blocks(files), f"kit commit {short(commit)}")
             except Failure as error:
                 problems.append(str(error))
+            problems += check_conventions(root, blocks(files))
     elif config is not None:
         problems.append(f"copy, links and blocks unchecked until {CONFIG} pins a commit and names valid skills and agents")
     if hooks_path(root) != HOOKS_PATH:
         current = hooks_path(root) or "unset"
         problems.append(f"core.hooksPath is {current}, not {HOOKS_PATH}; run: git config core.hooksPath {HOOKS_PATH}")
     problems += check_settings(root)
+    problems += check_claude_import(root)
     problems += check_workflow(root)
     for problem in problems:
         print(f"agent-kit check: {problem}", file=sys.stderr)
     if problems:
         print(f"agent-kit check: {len(problems)} failed", file=sys.stderr)
+    elif kit:
+        print("agent-kit check: the kit's working tree ok")
     else:
         print(f"agent-kit check: {config['version']} ({short(config['commit'])}) ok")
     live = check_live(root) if args.live else True
@@ -863,10 +1246,10 @@ def check(args):
 def main():
     parser = argparse.ArgumentParser(prog="agent-kit", description="Install, update and check the agent kit.")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name, needs_version in (("install", False), ("update", True), ("check", None)):
+    for name in ("install", "update", "check"):
         sub = commands.add_parser(name)
-        if needs_version is not None:
-            sub.add_argument("version", nargs=None if needs_version else "?")
+        if name != "check":
+            sub.add_argument("version", nargs="?")
         sub.add_argument("--from", dest="source", metavar="PATH", help="a local kit checkout in place of a release")
         if name == "check":
             sub.add_argument("--live", action="store_true", help="also have each agent CLI try a blocked command")

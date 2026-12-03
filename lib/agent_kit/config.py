@@ -1,21 +1,19 @@
 """The checkout and its `agent-kit.json`, as the hooks and the commit checker read them.
 
-Fields (the `bin/agent-kit` header documents them): gate {command, directory, skip},
-scopes {list, command}, lfs. This module holds their schema, which `agent-kit check` applies
-with the fields of its own (version, commit, skills, agents); the hooks refuse a config that
-breaks it.
+Holds the schema of gate, scopes, lfs and protected (fields: the `bin/agent-kit` header); the
+hooks refuse a config that breaks it.
 """
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
 CONFIG = "agent-kit.json"
-# Also spelled out in hooks/reference-transaction, which is bash.
-PROTECTED_BRANCH = "main"
-# The user's own work on the protected branch: KIT_ALLOW_MAIN=1.
-OVERRIDE = "KIT_ALLOW_MAIN"
+# A commit scope: the characters package and directory names use.
+SCOPE = r"[A-Za-z0-9._-]+"
+SCOPE_WORDS = "letters, digits, `.`, `_` and `-`"
 
 # The repository a hook runs for, as git exports it to hooks; a project command run from a
 # hook finds its repository from its working directory instead.
@@ -25,10 +23,6 @@ HOOK_GIT_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_
 
 class ConfigError(Exception):
     """The checkout or its config cannot serve the request; the message says why."""
-
-
-def overridden():
-    return os.environ.get(OVERRIDE) == "1"
 
 
 def project_env():
@@ -51,17 +45,26 @@ def non_empty_list(value):
     return isinstance(value, list) and all(non_empty(v) for v in value)
 
 
+def is_branch(name):
+    """Whether git takes `name` as a branch name; a full ref name (`refs/...`) fails."""
+    return isinstance(name, str) and "\0" not in name and not name.startswith(("-", "refs/")) and \
+        name != "HEAD" and \
+        subprocess.run(["git", "check-ref-format", f"refs/heads/{name}"], capture_output=True).returncode == 0
+
+
 # A field's kind: its test and the words naming it.
 STRING = (non_empty, "a non-empty string")
 STRINGS = (non_empty_list, "a list of non-empty strings")
 FLAG = (lambda value: isinstance(value, bool), "true or false")
+BRANCHES = (lambda value: isinstance(value, list) and all(is_branch(v) for v in value),
+            "a list of branch names: `main` for refs/heads/main")
 
 # The fields the hooks serve: section -> field -> (kind, required), and top-level fields.
 SECTIONS = {
     "gate": {"command": (STRING, True), "directory": (STRING, False), "skip": (STRINGS, False)},
     "scopes": {"list": (STRINGS, True), "command": (STRING, False)},
 }
-FIELDS = {"lfs": (FLAG, True)}
+FIELDS = {"lfs": (FLAG, True), "protected": (BRANCHES, False)}
 
 
 def field_problems(label, value, kind, required):
@@ -85,7 +88,19 @@ def problems(data):
                 out += field_problems(f"{key}.{name}", section.get(name), kind, required)
     for key, (kind, required) in FIELDS.items():
         out += field_problems(key, data.get(key), kind, required)
+    scopes = data.get("scopes")
+    listed = scopes.get("list") if isinstance(scopes, dict) else None
+    if non_empty_list(listed):
+        out += [f"scopes.list: {scope_problem(scope)}" for scope in listed if not is_scope(scope)]
     return out
+
+
+def is_scope(name):
+    return re.fullmatch(SCOPE, name) is not None
+
+
+def scope_problem(name):
+    return f"`{name}` is not a scope: a scope holds {SCOPE_WORDS}"
 
 
 class Config:
@@ -100,6 +115,7 @@ class Config:
         self.scope_list = scopes["list"]
         self.scope_command = scopes.get("command")
         self.lfs = data["lfs"]
+        self.protected = data.get("protected") or []
 
 
 def read(root):

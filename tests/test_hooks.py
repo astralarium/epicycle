@@ -2,8 +2,8 @@
 lib/, `agent-kit.json` at the root and core.hooksPath at `.agent-kit/hooks`.
 
 Each hook case runs in its own repository with a local bare remote, once in the main checkout
-and once in a linked worktree while a second linked worktree of the same repository commits
-through the hooks. A stub git-lfs on PATH logs its calls. The Git LFS upload cases run the
+and once in a linked worktree, starting on main, while a second linked worktree of the same
+repository commits through the hooks. A stub git-lfs on PATH logs its calls. The Git LFS upload cases run the
 installed git-lfs and look for the object in the remote; where git-lfs is missing they run
 against the stub, and the test of the other kind reports a skip.
 """
@@ -22,7 +22,6 @@ from typing import Callable, NamedTuple, Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 KIT_PATHS = ("hooks", "bin", "lib")
-OVERRIDE = "KIT_ALLOW_MAIN"
 
 ENV = {k: v for k, v in os.environ.items()
        if not k.startswith(("GIT_", "AGENT_KIT_", "KIT_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
@@ -44,12 +43,13 @@ if [ "$1" = pre-push ]; then cat >>"$log"; fi
 
 
 def config(**changes):
+    """The test config; a change to None leaves its field out."""
     data = {"version": "", "commit": "", "skills": [], "agents": [],
             "gate": {"command": GATE, "skip": ["*.md"]},
             "scopes": {"list": ["app"], "command": "printf 'tools\\n'"}, "lfs": False}
     for key, value in changes.items():
         data[key] = value
-    return data
+    return {k: v for k, v in data.items() if v is not None}
 
 
 def run(*args, cwd, env, check=True, **kwargs):
@@ -77,8 +77,7 @@ def consumer(checkout, data, env, branch="main"):
     git("init", "-q", "-b", branch, checkout, cwd=checkout.parent)
     take_kit(checkout, data)
     git("add", "-A", cwd=checkout)
-    git("commit", "-q", "--no-verify", "-m", "chore: take the agent kit", cwd=checkout,
-        env=dict(env, **{OVERRIDE: "1"}))
+    git("commit", "-q", "--no-verify", "-m", "chore: take the agent kit", cwd=checkout, env=env)
 
 
 def setUpModule():
@@ -121,16 +120,15 @@ class HookCase(NamedTuple):
     """One hook outcome; the sentence's first word names the hook it exercises."""
 
     sentence: str
-    # Steps from a checkout on main holding the kit commit: git arguments, run under the
-    # override, or a Write.
+    # Steps from a checkout on main holding the kit commit: git arguments or a Write.
     state: list
     args: list
-    # Whether the command runs under the override.
-    override: bool
-    # The refusing hook's message prefix, or None for success.
+    # The refusal's stderr text up to a `:`, opening with the hook's name; None for success.
     refusal: Optional[str]
     # Git LFS on in agent-kit.json.
     lfs: bool = False
+    # agent-kit.json's protected list; None leaves it out.
+    protected: Optional[list] = None
     # The stub git-lfs first on PATH; otherwise the installed git-lfs runs.
     stub_lfs: bool = True
     # Variables for the command.
@@ -140,29 +138,20 @@ class HookCase(NamedTuple):
 
 
 COMMIT = ["commit", "-q", "--allow-empty", "-m", "chore: x"]
-MERGE = ["merge", "-q", "--no-ff", "-m", "chore: merge epic/01-data", "epic/01-data"]
 BASE = [["commit", "-q", "--allow-empty", "-m", "chore: base"]]
 FEATURE = [*BASE, ["push", "-q", "origin", "main"], ["switch", "-q", "-c", "epic/01-data"],
            ["commit", "-q", "--allow-empty", "-m", "feat: y"]]
 PUSHED = [*FEATURE, ["push", "-q", "-u", "origin", "epic/01-data"]]
 REWRITTEN = [*PUSHED, ["commit", "-q", "--amend", "--allow-empty", "-m", "feat: y2"]]
-MERGEABLE = [*FEATURE, ["switch", "-q", "main"]]
-# On main, level with origin/main, with a tracked Markdown file, which skips the gate.
-SYNCED = [*BASE, Write("notes.md", "a\n"), ["add", "notes.md"], ["commit", "-q", "-m", "docs: notes"],
-          ["push", "-q", "origin", "main"]]
-# SYNCED with a commit on side/ and its patch in ../patches/.
-PICKABLE = [*SYNCED, ["switch", "-q", "-c", "side"], Write("side.md", "b\n"), ["add", "side.md"],
-            ["commit", "-q", "-m", "docs: side"], ["format-patch", "-q", "-1", "-o", "../patches"],
-            ["switch", "-q", "main"]]
-# SYNCED with origin/main one commit ahead of main.
-BEHIND = [*SYNCED, ["switch", "-q", "-c", "ahead"], COMMIT, ["push", "-q", "origin", "ahead:main"],
-          ["switch", "-q", "main"], ["branch", "-q", "-D", "ahead"]]
 ON_FEATURE = [["switch", "-q", "-c", "epic/01-data"]]
-TRANSACTION = "reference-transaction"
 MESSAGE = "commit message"
-NO_VERIFY_COMMIT = ["commit", "-q", "--no-verify", "--allow-empty", "-m", "chore: x"]
 FEATURE_PUSH = ["push", "-q", "-u", "origin", "epic/01-data"]
 GATE_FAILS = (("KIT_TEST_GATE_FAIL", "1"),)
+# BASE with main on the remote, pushed past the hooks.
+MAIN_PUSHED = [*BASE, ["push", "-q", "--no-verify", "origin", "main"]]
+MAIN_AHEAD = [*MAIN_PUSHED, COMMIT]
+FEATURE_PAST_MAIN = [*MAIN_PUSHED, ["switch", "-q", "-c", "epic/01-data"], COMMIT]
+PROTECTED_MAIN = "pre-push: refusing an update of main on origin"
 
 
 def lfs_got_the_pushed_branch(base):
@@ -180,77 +169,48 @@ def lfs_untouched_by_push(base):
 
 
 HOOK_CASES = [
-    HookCase("pre-commit takes a commit on a feature branch", ON_FEATURE, COMMIT, False, None),
+    HookCase("pre-commit takes a commit on a feature branch", ON_FEATURE, COMMIT, None),
     HookCase("pre-commit refuses a commit whose gate fails", [*ON_FEATURE, Write("code.txt", "a\n"),
-             ["add", "code.txt"]], ["commit", "-q", "-m", "feat: add code"], False, "pre-commit",
+             ["add", "code.txt"]], ["commit", "-q", "-m", "feat: add code"], "pre-commit",
              env=GATE_FAILS),
     HookCase("pre-commit skips the gate for a commit touching only skip paths",
              [*ON_FEATURE, Write("docs/guide.md", "a\n"), ["add", "docs/guide.md"]],
-             ["commit", "-q", "-m", "docs: add a guide"], False, None, env=GATE_FAILS),
+             ["commit", "-q", "-m", "docs: add a guide"], None, env=GATE_FAILS),
     HookCase("commit-msg takes a listed scope", ON_FEATURE,
-             ["commit", "-q", "--allow-empty", "-m", "feat(app): add a thing"], False, None),
+             ["commit", "-q", "--allow-empty", "-m", "feat(app): add a thing"], None),
     HookCase("commit-msg takes a scope the scope command prints", ON_FEATURE,
-             ["commit", "-q", "--allow-empty", "-m", "fix(tools): mend a tool"], False, None),
+             ["commit", "-q", "--allow-empty", "-m", "fix(tools): mend a tool"], None),
     HookCase("commit-msg refuses an unknown scope", ON_FEATURE,
-             ["commit", "-q", "--allow-empty", "-m", "fix(nowhere): mend a tool"], False, MESSAGE),
+             ["commit", "-q", "--allow-empty", "-m", "fix(nowhere): mend a tool"], MESSAGE),
     HookCase("commit-msg refuses a message outside the commit format", ON_FEATURE,
-             ["commit", "-q", "--allow-empty", "-m", "x"], False, MESSAGE),
-    HookCase("pre-push refuses an update of main", BASE, ["push", "-q", "origin", "main"], False,
-             "pre-push"),
-    HookCase("pre-push takes an update of main under the override", BASE,
-             ["push", "-q", "origin", "main"], True, None),
-    HookCase("pre-push takes a new feature branch", FEATURE, FEATURE_PUSH, False, None),
-    HookCase("pre-push refuses a feature branch pushed onto main", FEATURE,
-             ["push", "-q", "origin", "epic/01-data:main"], False, "pre-push"),
-    HookCase("pre-push refuses an update of main through HEAD:heads/main", FEATURE,
-             ["push", "-q", "origin", "HEAD:heads/main"], False, "pre-push"),
-    HookCase("pre-push takes a fast-forward update", [*PUSHED, COMMIT], ["push", "-q"], False, None),
+             ["commit", "-q", "--allow-empty", "-m", "x"], MESSAGE),
+    HookCase("pre-push takes an update of main when the list is empty or absent", MAIN_AHEAD,
+             ["push", "-q", "origin", "main"], None),
+    HookCase("pre-push takes an update of main when the list is empty or absent", MAIN_AHEAD,
+             ["push", "-q", "origin", "main"], None, protected=[]),
+    HookCase("pre-push refuses an update of a protected branch", MAIN_AHEAD,
+             ["push", "-q", "origin", "main"], PROTECTED_MAIN, protected=["main"]),
+    HookCase("pre-push refuses an update of a protected branch", BASE,
+             ["push", "-q", "origin", "main"], PROTECTED_MAIN, protected=["main"]),
+    HookCase("pre-push refuses an update of a protected branch", MAIN_PUSHED,
+             ["push", "-q", "origin", "--delete", "main"], PROTECTED_MAIN, protected=["main"]),
+    HookCase("pre-push refuses an update of a protected branch", FEATURE_PAST_MAIN,
+             ["push", "-q", "origin", "epic/01-data:release/1"], "pre-push: refusing an update of release/1 on origin",
+             protected=["main", "release/1"]),
+    HookCase("pre-push takes an update of a branch the list leaves out", FEATURE_PAST_MAIN, FEATURE_PUSH, None,
+             protected=["main"]),
+    HookCase("pre-push takes a new feature branch", FEATURE, FEATURE_PUSH, None),
+    HookCase("pre-push takes a fast-forward update", [*PUSHED, COMMIT], ["push", "-q"], None),
     HookCase("pre-push refuses a non-fast-forward update", REWRITTEN, ["push", "-q", "--force"],
-             False, "pre-push"),
+             "pre-push"),
     HookCase("pre-push refuses a non-fast-forward update", REWRITTEN,
-             ["push", "-q", "origin", "+epic/01-data"], False, "pre-push"),
+             ["push", "-q", "origin", "+epic/01-data"], "pre-push"),
     HookCase("pre-push refuses a remote branch deletion", PUSHED,
-             ["push", "-q", "origin", "--delete", "epic/01-data"], False, "pre-push"),
+             ["push", "-q", "origin", "--delete", "epic/01-data"], "pre-push"),
     HookCase("pre-push refuses a remote branch deletion", PUSHED,
-             ["push", "-q", "origin", ":epic/01-data"], False, "pre-push"),
-    HookCase("pre-push takes a non-fast-forward update under the override", REWRITTEN,
-             ["push", "-q", "--force"], True, None),
-    HookCase("pre-push leaves git-lfs alone when Git LFS is off", FEATURE, FEATURE_PUSH, False, None,
+             ["push", "-q", "origin", ":epic/01-data"], "pre-push"),
+    HookCase("pre-push leaves git-lfs alone when Git LFS is off", FEATURE, FEATURE_PUSH, None,
              verify=lfs_untouched_by_push),
-    HookCase("reference-transaction refuses a commit on main", [], COMMIT, False, TRANSACTION),
-    HookCase("reference-transaction refuses a commit on main that skips pre-commit", SYNCED,
-             NO_VERIFY_COMMIT, False, TRANSACTION),
-    HookCase("reference-transaction refuses an amend on main", SYNCED,
-             ["commit", "-q", "--no-verify", "--amend", "--allow-empty", "-m", "chore: x"], False,
-             TRANSACTION),
-    HookCase("reference-transaction refuses a merge commit on main", MERGEABLE, MERGE, False,
-             TRANSACTION),
-    HookCase("reference-transaction refuses a revert on main", SYNCED,
-             ["revert", "--no-edit", "HEAD"], False, TRANSACTION),
-    HookCase("reference-transaction refuses a cherry-pick onto main", PICKABLE,
-             ["cherry-pick", "side"], False, TRANSACTION),
-    HookCase("reference-transaction refuses git am on main", PICKABLE,
-             ["am", "-q", "../patches/0001-docs-side.patch"], False, TRANSACTION),
-    HookCase("reference-transaction refuses a reset of main", SYNCED, ["reset", "-q", "HEAD~1"],
-             False, TRANSACTION),
-    HookCase("reference-transaction refuses a deletion of main", PUSHED, ["branch", "-D", "main"],
-             False, TRANSACTION),
-    HookCase("reference-transaction refuses a fetch into main", PUSHED,
-             ["fetch", "-q", "origin", "epic/01-data:main"], False, TRANSACTION),
-    HookCase("reference-transaction refuses an update of main spelled refs/heads/MAIN", PUSHED,
-             ["update-ref", "refs/heads/MAIN", "HEAD"], False, TRANSACTION),
-    HookCase("reference-transaction takes a fast-forward merge of origin/main", BEHIND,
-             ["merge", "-q", "--ff-only", "origin/main"], False, None),
-    HookCase("reference-transaction takes a fast-forward pull of origin/main", BEHIND,
-             ["pull", "-q", "--ff-only", "origin", "main"], False, None),
-    HookCase("reference-transaction takes a reset of main onto origin/main", BEHIND,
-             ["reset", "-q", "origin/main"], False, None),
-    HookCase("reference-transaction takes a commit on a feature branch", FEATURE, COMMIT, False, None),
-    HookCase("reference-transaction takes a commit on main under the override", [], COMMIT, True, None),
-    HookCase("reference-transaction takes a merge commit on main under the override", MERGEABLE,
-             MERGE, True, None),
-    HookCase("reference-transaction takes a reset of main under the override", SYNCED,
-             ["reset", "-q", "HEAD~1"], True, None),
 ]
 
 # FEATURE with a committed Git LFS file.
@@ -262,10 +222,8 @@ LFS = [*FEATURE, ["config", "filter.lfs.clean", "git-lfs clean -- %f"],
        Write("data.bin", "data\n"), ["add", ".gitattributes", "data.bin"],
        ["commit", "-q", "--no-verify", "-m", "feat: add data"]]
 LFS_UPLOAD_CASES = [
-    HookCase("pre-push uploads the Git LFS objects of a pushed branch", LFS, FEATURE_PUSH, False, None,
+    HookCase("pre-push uploads the Git LFS objects of a pushed branch", LFS, FEATURE_PUSH, None,
              lfs=True, stub_lfs=False, verify=has_lfs_object),
-    HookCase("pre-push uploads the Git LFS objects of a pushed branch under the override", LFS,
-             FEATURE_PUSH, True, None, lfs=True, stub_lfs=False, verify=has_lfs_object),
 ]
 # The upload cases where git-lfs is missing: the stub receives the pushed refs.
 STUB_LFS_UPLOAD_CASES = [
@@ -290,14 +248,13 @@ def hook_outcome(base, case, linked):
     """
     base.mkdir()
     env = case_env(base, stub_lfs=case.stub_lfs)
-    over = dict(env, **{OVERRIDE: "1"})
-    work, data = base / "work", config(lfs=case.lfs)
+    work, data = base / "work", config(lfs=case.lfs, protected=case.protected)
     git("init", "-q", "--bare", "-b", "main", "remote.git", cwd=base)
     try:
         if linked:
             consumer(base / "primary", data, env, branch="park")
-            git("worktree", "add", "-q", "-b", "main", "../work", cwd=base / "primary", env=over)
-            git("worktree", "add", "-q", "-b", "other", "../other", cwd=base / "primary", env=over)
+            git("worktree", "add", "-q", "-b", "main", "../work", cwd=base / "primary", env=env)
+            git("worktree", "add", "-q", "-b", "other", "../other", cwd=base / "primary", env=env)
         else:
             consumer(work, data, env)
         git("remote", "add", "origin", base / "remote.git", cwd=work)
@@ -306,7 +263,7 @@ def hook_outcome(base, case, linked):
                 (work / step.path).parent.mkdir(parents=True, exist_ok=True)
                 (work / step.path).write_text(step.text)
             else:
-                git(*step, cwd=work, env=over)
+                git(*step, cwd=work, env=env)
     except AssertionError as error:
         return f"FAIL {case.sentence}: state: {error}"
 
@@ -322,7 +279,7 @@ def hook_outcome(base, case, linked):
             (base / "go").touch()
             return f"FAIL {case.sentence}: the other worktree's gate never started:\n{other.communicate()[0]}"
 
-    result = run("git", *case.args, cwd=work, env=dict(over if case.override else env, **dict(case.env)),
+    result = run("git", *case.args, cwd=work, env=dict(env, **dict(case.env)),
                  check=False)
     stderr, command = result.stderr.strip(), f"git {' '.join(case.args)}"
     failure = None
@@ -388,7 +345,6 @@ class HookTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.env = case_env(self.dir)
-        self.over = dict(self.env, **{OVERRIDE: "1"})
 
     def commit(self, work, message, ok=True, env=None):
         result = git("commit", "-q", "-m", message, cwd=work, env=env or self.env, check=False)
@@ -407,7 +363,7 @@ class HookTest(unittest.TestCase):
         consumer(work, config(gate={"command": GATE, "directory": "app"}), self.env)
         (work / "code.txt").write_text("code\n")
         git("add", "code.txt", cwd=work)
-        self.commit(work, "feat: add code", env=self.over)
+        self.commit(work, "feat: add code", env=self.env)
         self.assertEqual(self.gate_log(work), [str((work / "app").resolve())])
 
     def test_pre_commit_runs_the_gate_without_the_hooks_git_variables_in_a_linked_worktree(self):
@@ -415,7 +371,7 @@ class HookTest(unittest.TestCase):
         primary.mkdir()
         gate = 'printf "%s %s\\n" "${GIT_DIR-unset}" "${GIT_INDEX_FILE-unset}" >gate.env'
         consumer(primary, config(gate={"command": gate}), self.env, branch="park")
-        git("worktree", "add", "-q", "-b", "feature", "../work", cwd=primary, env=self.over)
+        git("worktree", "add", "-q", "-b", "feature", "../work", cwd=primary, env=self.env)
         work = self.dir / "work"
         (work / "code.txt").write_text("code\n")
         git("add", "code.txt", cwd=work)
@@ -472,6 +428,18 @@ class HookTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("pre-push: cannot read pre-push input: refs/heads/feature garbage", result.stderr)
 
+    def test_pre_push_names_the_protected_branch_and_the_override_in_its_refusal(self):
+        work = self.dir / "work"
+        work.mkdir()
+        git("init", "-q", "--bare", "-b", "main", "remote.git", cwd=self.dir)
+        consumer(work, config(protected=["main"]), self.env)
+        git("remote", "add", "origin", self.dir / "remote.git", cwd=work)
+        result = git("push", "-q", "origin", "main", cwd=work, env=self.env, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pre-push: refusing an update of main on origin: agent-kit.json lists it as protected; "
+                      "the user's override is `git push --no-verify`", result.stderr)
+        self.assertEqual(git("for-each-ref", cwd=self.dir / "remote.git").stdout, "")
+
     def test_pre_push_pushes_without_git_lfs_when_git_lfs_is_off(self):
         work = self.lfs_consumer(lfs=False)
         env = dict(self.env, PATH=restricted_path(self.dir / "path"))
@@ -496,7 +464,7 @@ class HookTest(unittest.TestCase):
         before_kit = git("rev-parse", "HEAD", cwd=main).stdout.strip()
         take_kit(main, config(lfs=True))
         git("add", "-A", cwd=main)
-        self.commit(main, "chore: take the agent kit", env=self.over)
+        self.commit(main, "chore: take the agent kit", env=self.env)
         # Another kit commit's post-checkout: the kit's, logging the path of the copy that runs.
         git("switch", "-q", "-c", "other", cwd=main)
         hook = main / ".agent-kit" / "hooks" / "post-checkout"

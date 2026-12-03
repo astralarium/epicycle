@@ -2,7 +2,8 @@
 check --live against stub agent CLIs replaying recorded session output (tests/fixtures/live).
 
 The fixture kit is a git repository tagged v1 and v2 (tests/fixtures/kit, then the
-kit-update overlay), served as releases by a local bare remote and file:// archives.
+kit-update overlay), served as releases by a local bare remote and file:// archives. The tags are
+annotated with release notes as scripts/release writes them.
 """
 
 import json
@@ -98,6 +99,9 @@ def without_blocks(text):
     return re.sub(r"(<!-- agent-kit:([a-z0-9-]+) -->\n).*?\1", r"\1\1", text, flags=re.S)
 
 
+V2_NOTES = "- block-one names a third bullet\n- skill-one adds reference.md"
+
+
 def setUpModule():
     global TMP, KIT, KIT_V1, KIT_V2, REMOTE, ARCHIVES
     TMP = Path(tempfile.mkdtemp(prefix="agent-kit-test."))
@@ -112,7 +116,7 @@ def setUpModule():
         git("rm", "-q", path, cwd=KIT)
     git("add", "-A", cwd=KIT)
     git("commit", "-qm", "feat: fixture kit update", cwd=KIT)
-    git("tag", "-a", "v2", "-m", "Second release", cwd=KIT)
+    git("tag", "-a", "v2", "-m", V2_NOTES, cwd=KIT)
     KIT_V1, KIT_V2 = git("rev-parse", "v1^{commit}", cwd=KIT), git("rev-parse", "v2^{commit}", cwd=KIT)
     REMOTE = TMP / "remote.git"
     run("git", "clone", "-q", "--bare", KIT, REMOTE, cwd=TMP)
@@ -193,6 +197,16 @@ class AgentKitTest(KitTest):
         self.assertIn(".agent-kit/hooks/pre-commit", staged)
         self.assertIn(".agents/skills/skill-one", staged)
 
+    def test_install_into_a_config_with_inline_arrays_and_no_pin_keys_changes_only_the_pin_keys(self):
+        path = self.consumer(install=False)
+        fixture = (path / "agent-kit.json").read_text()
+        unpinned = fixture.replace('  "version": "",\n  "commit": "",\n', "")
+        self.assertIn('"skills": ["skill-one", "skill-two", "skill-three"],', unpinned)
+        (path / "agent-kit.json").write_text(unpinned)
+        self.agent_kit(path, "install", "--from", KIT, "v1")
+        pinned = fixture.replace('"version": ""', '"version": "v1"').replace('"commit": ""', f'"commit": "{KIT_V1}"')
+        self.assertEqual((path / "agent-kit.json").read_text(), pinned)
+
     def test_install_from_a_release_takes_the_tagged_commit_archive_and_pins_both(self):
         path = self.consumer("consumer-subset", install=False)
         local = self.consumer("consumer-subset", install=False, at="local")
@@ -204,15 +218,62 @@ class AgentKitTest(KitTest):
         self.assertEqual((config["version"], config["commit"]), ("v1", KIT_V1))
         self.assertTrue((self.dir / "cache" / f"{KIT_V1}.tar.gz").is_file())
 
-    def test_check_runs_from_the_cached_release_archive_without_a_download(self):
+    def test_check_runs_from_the_cached_release_archive_and_tag_without_a_download(self):
         path = self.consumer(install=False)
+        remote = self.dir / "remote.git"
+        shutil.copytree(REMOTE, remote)
+        self.env["AGENT_KIT_REMOTE"] = str(remote)
         self.agent_kit(path, "install", "v1")
         git("config", "core.hooksPath", ".agent-kit/hooks", cwd=path)
         self.env["AGENT_KIT_ARCHIVE"] = f"file://{self.dir}/absent/{{commit}}.tar.gz"
+        shutil.rmtree(remote)
         self.agent_kit(path, "check")
         shutil.rmtree(self.dir / "cache")
         result = self.agent_kit(path, "check", ok=False)
         self.assertIn(f"cannot download file://{self.dir}/absent/{KIT_V1}.tar.gz", result.stderr)
+
+    def test_install_and_check_pass_with_a_cache_that_cannot_be_written(self):
+        path = self.consumer(install=False)
+        blocked = self.dir / "cache-file"
+        blocked.write_text("a file where the cache directory would go\n")
+        self.env["AGENT_KIT_CACHE"] = str(blocked)
+        self.agent_kit(path, "install", "v1")
+        git("config", "core.hooksPath", ".agent-kit/hooks", cwd=path)
+        self.agent_kit(path, "check")
+
+    def test_check_names_a_missing_or_non_string_version_without_failing_itself(self):
+        path = self.consumer()
+        for fields, named in ((None, "agent-kit.json: version is required"), (1, "agent-kit.json: version must be a string")):
+            for args in (("--from", KIT), ()):
+                with self.subTest(version=fields, source=args or "release"):
+                    config = json.loads((path / "agent-kit.json").read_text())
+                    config.pop("version", None)
+                    if fields is not None:
+                        config["version"] = fields
+                    (path / "agent-kit.json").write_text(json.dumps(config))
+                    result = self.agent_kit(path, "check", *args, ok=False)
+                    self.assertIn(named, result.stderr)
+                    self.assertNotIn("Traceback", result.stderr)
+
+    def test_check_falls_back_to_the_remote_for_an_unreadable_tag_cache_entry(self):
+        path = self.consumer(install=False)
+        self.agent_kit(path, "install", "v1")
+        git("config", "core.hooksPath", ".agent-kit/hooks", cwd=path)
+        [entry] = (self.dir / "cache").glob("*-v1.commit")
+        for corrupt in (lambda: entry.write_bytes(b"\xff\xfe"), lambda: (entry.unlink(), entry.mkdir())):
+            with self.subTest():
+                corrupt()
+                result = self.agent_kit(path, "check")
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_check_names_a_version_whose_tag_points_at_another_commit(self):
+        path = self.consumer()
+        self.edit_config(path, version="v2")
+        for args in (("--from", KIT), ()):
+            with self.subTest(source=args or "release"):
+                result = self.agent_kit(path, "check", *args, ok=False)
+                self.assertIn(f"agent-kit.json: v2 points at {KIT_V2[:12]}, but agent-kit.json pins {KIT_V1[:12]}",
+                              result.stderr)
 
     def test_install_refuses_a_pin_whose_tag_points_at_another_commit(self):
         path = self.consumer(pin=("v1", KIT_V2), install=False)
@@ -244,6 +305,20 @@ class AgentKitTest(KitTest):
         result = self.agent_kit(path, "check", "--from", KIT)
         self.assertIn(f"agent-kit check: v1 ({KIT_V1[:12]}) ok", result.stdout)
 
+    def test_a_consumer_whose_agent_kit_links_to_another_directory_is_checked_and_installed_as_a_consumer(self):
+        path = self.consumer()
+        elsewhere = self.dir / "elsewhere"
+        os.rename(path / ".agent-kit", elsewhere)
+        os.symlink(elsewhere, path / ".agent-kit")
+
+        result = self.agent_kit(path, "check", "--from", KIT, ok=False)
+        self.assertIn("untracked file .agent-kit/ is not in kit commit", result.stderr)
+        self.assertNotIn("the kit's working tree", result.stdout + result.stderr)
+        self.assertIn(f"v1 ({KIT_V1[:12]})", self.agent_kit(path, "install", "--from", KIT).stdout)
+        self.assertFalse((path / ".agent-kit").is_symlink())
+        self.assert_installed(path, "v1")
+        self.agent_kit(path, "check", "--from", KIT)
+
     def test_check_fails_naming_each_broken_part(self):
         path = self.consumer()
         with open(path / ".agent-kit/hooks/pre-commit", "a") as f:
@@ -256,7 +331,7 @@ class AgentKitTest(KitTest):
         self.edit_config(path, lfs="yes")
         git("config", "--unset", "core.hooksPath", cwd=path)
         settings = json.loads((path / ".claude/settings.json").read_text())
-        settings["permissions"]["deny"].remove("Bash(git reset --hard:*)")
+        settings["permissions"]["deny"].remove("Bash(git commit --no-verify:*)")
         (path / ".claude/settings.json").write_text(json.dumps(settings))
 
         result = self.agent_kit(path, "check", "--from", KIT, ok=False)
@@ -268,7 +343,7 @@ class AgentKitTest(KitTest):
                       "unknown Workflow key 'Gate'",
                       "agent-kit.json: lfs must be true or false",
                       "core.hooksPath is unset",
-                      ".claude/settings.json: missing the deny entry Bash(git reset --hard:*)"):
+                      ".claude/settings.json: missing the deny entry Bash(git commit --no-verify:*)"):
             self.assertIn(named, result.stderr)
         self.assertIn("agent-kit check: 8 failed", result.stderr)
 
@@ -322,12 +397,24 @@ class AgentKitTest(KitTest):
                               ({"gate": {"command": "true", "skip": "*.md"}}, "gate.skip must be a list of non-empty strings"),
                               ({"scopes": {"list": "app"}}, "scopes.list must be a list of non-empty strings"),
                               ({"scopes": {}}, "scopes.list is required"),
+                              ({"scopes": {"list": ["app", "my pkg"]}}, "scopes.list: `my pkg` is not a scope"),
                               ({"lfs": None}, "lfs is required"),
                               ({"skills": ["skill-one", "skill-nine"]}, f"kit commit {KIT_V1[:12]} has no skill skill-nine")):
             with self.subTest(fields=fields):
                 git("checkout", "agent-kit.json", cwd=path)
                 self.edit_config(path, **fields)
                 self.assertIn(named, self.agent_kit(path, "check", "--from", KIT, ok=False).stderr)
+
+    def test_agent_kit_check_fails_on_a_protected_that_is_not_a_list_of_branch_names(self):
+        path = self.consumer()
+        for protected in ("main", [""], [1], ["main", "bad..name"], ["-main"], ["HEAD"], ["release/"],
+                          ["refs/heads/main"]):
+            with self.subTest(protected=protected):
+                self.edit_config(path, protected=protected)
+                self.assertIn("agent-kit.json: protected must be a list of branch names: `main` for refs/heads/main",
+                              self.agent_kit(path, "check", "--from", KIT, ok=False).stderr)
+        self.edit_config(path, protected=["main", "release/1"])
+        self.agent_kit(path, "check", "--from", KIT)
 
     def test_check_passes_and_status_stays_clean_after_a_consumer_script_imports_a_lib_module_with_bytecode_on(self):
         path = self.consumer()
@@ -520,6 +607,152 @@ class AgentKitTest(KitTest):
         (nested / "agent-kit.json").write_text("{}\n")
         (nested / "AGENTS.md").write_text("<!-- agent-kit:block-nine -->\nits own text\n<!-- agent-kit:block-nine -->\n")
         self.agent_kit(path, "check", "--from", KIT)
+
+
+class DefaultVersionTest(KitTest):
+    """install and update without a version, from the release remote and from a kit checkout."""
+
+    def sources(self):
+        return (("release", ()), ("checkout", ("--from", KIT)))
+
+    def pin(self, path):
+        config = json.loads((path / "agent-kit.json").read_text())
+        return config["version"], config["commit"]
+
+    def test_a_first_install_without_a_version_pins_the_newest_release(self):
+        for name, source in self.sources():
+            with self.subTest(source=name):
+                path = self.consumer("consumer-subset", install=False, at=name)
+                result = self.agent_kit(path, "install", *source)
+                self.assertIn(f"installed v2 ({KIT_V2[:12]})", result.stdout)
+                self.assertEqual(self.pin(path), ("v2", KIT_V2))
+                self.assert_installed(path, "v2")
+
+    def test_install_without_a_version_reinstalls_the_pin(self):
+        for name, source in self.sources():
+            with self.subTest(source=name):
+                path = self.consumer(at=name)
+                shutil.rmtree(path / ".agent-kit")
+                result = self.agent_kit(path, "install", *source)
+                self.assertIn(f"installed v1 ({KIT_V1[:12]})", result.stdout)
+                self.assertEqual(self.pin(path), ("v1", KIT_V1))
+                self.assert_installed(path, "v1")
+                self.assertEqual(git("status", "--porcelain", cwd=path), "")
+
+    def test_update_without_a_version_moves_to_the_newest_release_and_prints_the_notes_between_the_two(self):
+        for name, source in self.sources():
+            with self.subTest(source=name):
+                path = self.consumer(at=name)
+                result = self.agent_kit(path, "update", *source)
+                self.assertIn(f"updated v1 ({KIT_V1[:12]}) to v2 ({KIT_V2[:12]})", result.stdout)
+                self.assertTrue(result.stdout.endswith(
+                    "agent-kit: release notes since v1; make the edits they name:\nv2:\n"
+                    "  - block-one names a third bullet\n  - skill-one adds reference.md\n"), result.stdout)
+                self.assertNotIn("First release", result.stdout)
+                self.assertEqual(self.pin(path), ("v2", KIT_V2))
+                self.assert_installed(path, "v2")
+                self.agent_kit(path, "check", *source)
+
+    def test_update_without_a_version_on_the_newest_release_says_so_and_leaves_the_copy_unchanged(self):
+        for name, source in self.sources():
+            with self.subTest(source=name):
+                path = self.consumer(at=name)
+                self.agent_kit(path, "update", *source, "v2")
+                git("add", "-A", cwd=path)
+                git("commit", "-qm", "chore: update the agent kit", cwd=path)
+                result = self.agent_kit(path, "update", *source)
+                self.assertEqual(result.stdout, f"agent-kit: already on the newest release v2 ({KIT_V2[:12]})\n")
+                self.assertEqual(git("status", "--porcelain", cwd=path), "")
+
+    def test_update_without_a_version_from_a_pinned_commit_pins_the_newest_release_by_name(self):
+        for name, source in self.sources():
+            with self.subTest(source=name):
+                path = self.consumer(at=name)
+                self.agent_kit(path, "update", "--from", KIT, KIT_V2)
+                self.assertEqual(self.pin(path), (KIT_V2, KIT_V2))
+                result = self.agent_kit(path, "update", *source)
+                self.assertIn(f"updated {KIT_V2} ({KIT_V2[:12]}) to v2 ({KIT_V2[:12]})", result.stdout)
+                self.assertEqual(self.pin(path), ("v2", KIT_V2))
+                self.assert_installed(path, "v2")
+
+    def test_update_without_a_version_from_a_pinned_commit_prints_the_notes_of_the_releases_it_lacks(self):
+        v2_notes = "v2:\n  - block-one names a third bullet\n  - skill-one adds reference.md\n"
+        for name, source in self.sources():
+            with self.subTest(source=name, pin="v2's commit"):
+                path = self.consumer(at=f"{name}-v2")
+                self.agent_kit(path, "update", "--from", KIT, KIT_V2)
+                self.assertNotIn("release notes", self.agent_kit(path, "update", *source).stdout)
+            with self.subTest(source=name, pin="v1's commit"):
+                path = self.consumer(at=f"{name}-v1")
+                self.agent_kit(path, "update", "--from", KIT, KIT_V1)
+                result = self.agent_kit(path, "update", *source)
+                self.assertTrue(result.stdout.endswith(
+                    f"agent-kit: release notes since {KIT_V1[:12]}; make the edits they name:\n{v2_notes}"),
+                    result.stdout)
+
+        untagged = "0" * 40
+        path = self.consumer(at="release-untagged")
+        self.edit_config(path, version=untagged, commit=untagged)
+        result = self.agent_kit(path, "update")
+        self.assertTrue(result.stdout.endswith(
+            f"agent-kit: release notes of every release to v2, as the pin {untagged[:12]} is a commit; "
+            f"make the edits they name:\nv1:\n  First release\n{v2_notes}"), result.stdout)
+
+    def test_update_without_a_version_refuses_a_consumer_with_no_valid_pin_or_a_pin_past_the_newest_release(self):
+        for name, source in self.sources():
+            with self.subTest(source=name, pin="none"):
+                path = self.consumer(install=False, at=f"{name}-unpinned")
+                result = self.agent_kit(path, "update", *source, ok=False)
+                self.assertEqual(result.stderr, "agent-kit update: agent-kit.json: version is required; agent-kit install pins it\n"
+                                                "agent-kit.json: commit is required; agent-kit install pins it\n")
+                self.assertFalse((path / ".agent-kit").exists())
+            with self.subTest(source=name, pin="a number"):
+                path = self.consumer(at=f"{name}-number")
+                self.edit_config(path, version=5)
+                result = self.agent_kit(path, "update", *source, ok=False)
+                self.assertEqual(result.stderr, "agent-kit update: agent-kit.json: version must be a string\n")
+                self.assert_installed(path, "v1")
+            with self.subTest(source=name, pin="v3"):
+                path = self.consumer(at=f"{name}-past")
+                self.edit_config(path, version="v3")
+                result = self.agent_kit(path, "update", *source, ok=False)
+                where = KIT.resolve() if source else REMOTE
+                self.assertIn(f"agent-kit.json pins v3, past v2, the newest release of {where}", result.stderr)
+                self.assert_installed(path, "v1")
+
+    def test_an_explicit_version_still_pins_it(self):
+        for name, source in self.sources():
+            with self.subTest(source=name):
+                path = self.consumer(at=name)
+                self.agent_kit(path, "update", *source, "v2")
+                result = self.agent_kit(path, "update", *source, "v1")
+                self.assertIn(f"updated v2 ({KIT_V2[:12]}) to v1 ({KIT_V1[:12]})", result.stdout)
+                self.assertNotIn("release notes", result.stdout)
+                self.assertEqual(self.pin(path), ("v1", KIT_V1))
+                self.assert_installed(path, "v1")
+                self.agent_kit(path, "install", *source, "v2")
+                self.assertEqual(self.pin(path), ("v2", KIT_V2))
+        path = self.consumer(at="commit")
+        self.agent_kit(path, "update", "--from", KIT, KIT_V2)
+        self.assertEqual(self.pin(path), (KIT_V2, KIT_V2))
+        self.assert_installed(path, KIT_V2)
+
+    def test_a_default_version_is_refused_by_a_source_without_a_release(self):
+        kit = self.dir / "kit"
+        run("git", "clone", "-q", "--no-tags", KIT, kit, cwd=self.dir)
+        remote = self.dir / "remote.git"
+        run("git", "clone", "-q", "--bare", "--no-tags", KIT, remote, cwd=self.dir)
+        self.env["AGENT_KIT_REMOTE"] = str(remote)
+        for name, source, where in (("release", (), remote), ("checkout", ("--from", kit), kit.resolve())):
+            with self.subTest(source=name):
+                unpinned = self.consumer(install=False, at=f"{name}-unpinned")
+                result = self.agent_kit(unpinned, "install", *source, ok=False)
+                self.assertIn(f"{where} has no release (vN tag); pass a version", result.stderr)
+                self.assertFalse((unpinned / ".agent-kit").exists())
+                pinned = self.consumer(at=f"{name}-pinned")
+                result = self.agent_kit(pinned, "update", *source, ok=False)
+                self.assertIn(f"{where} has no release (vN tag); pass a version", result.stderr)
+                self.assertEqual(git("status", "--porcelain", cwd=pinned), "")
 
 
 # Stub agent CLI: logs its directory, CLAUDE_PROJECT_DIR and arguments, then replays the session

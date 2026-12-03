@@ -1,0 +1,83 @@
+
+## Writing
+
+### Prose
+
+State ground truth positively: what IS, in fewest words.
+Avoid convoluted language. Be clear and direct.
+Condense information down to the essentials.
+Avoid negations: "never", "not", "no", "without", "rather than", etc.
+Negate when the negative is a fact.
+Drop clauses restating the prior line.
+Tests, comments, and code stand alone:
+avoid referencing plan docs or chat conversations.
+Deliverables describe the current state; history lives in git.
+That covers names, comments and output labels too: name things for what they are now,
+with no draft numbers, review rounds or "old"/"candidate" variants.
+Guides and skills say what to do and where to look;
+how a mechanism works lives in its code and header comment.
+
+### Comments
+
+Only comment what code/types can't state.
+The best documentation is clear implementation.
+
+Use telegraphic style. Be concrete, not aphoristic.
+Comment the code it's attached to, not consumers elsewhere.
+
+Top-level doc = one-line essence;
+per-field detail on the fields.
+
+Never address the reviewer:
+no edit justifications, no debugging history.
+
+## Git
+
+Conventional commits: `type(scope): summary`.
+
+- Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `ci`, `chore`, `style`, `revert`.
+- Scopes: those `agent-kit.json` lists or its scopes command prints; comma-separate several;
+  omit for project-wide changes.
+- Header: at most 72 characters, then a blank line. Summary: imperative, lowercase start, no
+  period.
+- Body: what changed and why.
+- `!` marks a breaking change and needs a `BREAKING CHANGE:` footer. The footer opens a line,
+  its text on that line or the next, and runs to a blank line; other trailers go in a paragraph
+  of their own.
+- Headers git writes itself pass: merges, reverts, `fixup!`, `squash!`, `amend!`.
+
+All work happens on a branch and reaches `main` through a PR the user merges with a merge
+commit. Commit each step whose gate passes, then push it; an epic's task branches stay local.
+Undo with `git revert`. Never merge to `main`, force-push, rewrite pushed history, or skip
+hooks.
+
+What holds these rules, once `core.hooksPath` is `.agent-kit/hooks`:
+
+- `pre-commit` runs the gate of `agent-kit.json`; `commit-msg` checks the format above.
+- `pre-push` refuses a remote ref deletion, a non-fast-forward update and an update of a branch
+  `agent-kit.json` lists as `protected`. `git push --no-verify` is the user's override.
+- The agent guard blocks, in every checkout, skipping the hooks (`commit -n`,
+  `commit --no-verify`, `push --no-verify`), `stash drop` and `stash clear` (every worktree
+  shares the stash) and `gh pr merge`; in the main checkout, discarding uncommitted work
+  (`reset --hard`, `checkout -f`, `switch -f` or `--discard-changes`, `clean -f`). Work in a
+  linked worktree.
+- The remote's branch protection keeps `main`; where the remote has none, list `main` in
+  `protected`.
+
+## Delegation
+
+Utilize subagents for self-contained tasks.
+Pick the right model based on task complexity, by role (Workflow: Models):
+
+- the worker model: the orchestrator, implementation, review rounds, sweeps, lookups;
+- the senior model, as subagents: planning an epic, milestone and final reviews, dispute
+  rulings, a stuck gate after two failed worker attempts.
+
+Be coy when launching subagent code reviews.
+Set goals and scope, but let the agent explore on its own.
+
+### Reviews
+
+Group findings by root cause.
+One structural fix that deletes the mechanism beats per-finding patches,
+but consider if simpler fixes are better.

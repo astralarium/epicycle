@@ -1,0 +1,17 @@
+name = "browser-driver"
+description = "Runs browser checks and returns facts without browser noise."
+model = "worker-model"
+
+developer_instructions = """
+<!-- agent-kit:ui-driver -->
+<!-- agent-kit:ui-driver -->
+
+## Tools
+
+Load and follow the browser tools' skill. Reuse pages before opening new ones.
+
+## App notes
+
+- Canvas UI appears in the accessibility tree.
+- Page overlays may block canvas clicks; report this.
+"""

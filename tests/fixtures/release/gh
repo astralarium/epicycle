@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""Stub gh for scripts/release tests: appends its arguments to $GH_LOG as a JSON line.
+
+Usage: gh <arguments>
+Environment: GH_LOG (the log file), GH_AUTH_STATUS and GH_RELEASE_STATUS (the exit status of
+`gh auth status` and `gh release create`; default 0).
+"""
+import json
+import os
+import sys
+
+with open(os.environ["GH_LOG"], "a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\n")
+if sys.argv[1:3] == ["auth", "status"]:
+    sys.exit(int(os.environ.get("GH_AUTH_STATUS", "0")))
+if sys.argv[1:3] == ["release", "create"]:
+    sys.exit(int(os.environ.get("GH_RELEASE_STATUS", "0")))
