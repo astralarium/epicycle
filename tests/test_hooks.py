@@ -426,10 +426,10 @@ class HookTest(unittest.TestCase):
         work = self.dir / "work"
         work.mkdir()
         consumer(work, config(gate={"command": "exit 1", "skip": ["*.md", "research/"]}), self.env, branch="park")
-        for path in ("docs/guide.md", "research/data.txt", "notes.md"):
+        for path in ("docs/guide.md", "research/data.txt", "notes.md", "café.md"):
             (work / path).parent.mkdir(exist_ok=True)
             (work / path).write_text("text\n")
-        git("add", "docs", "research", "notes.md", cwd=work)
+        git("add", "docs", "research", "notes.md", "café.md", cwd=work)
         self.commit(work, "docs: add notes and research")
         (work / "code.txt").write_text("code\n")
         (work / "more.md").write_text("more\n")
@@ -438,7 +438,8 @@ class HookTest(unittest.TestCase):
         self.assertIn("pre-commit: the gate `exit 1` failed", refused.stderr)
         git("commit", "-q", "--no-verify", "-m", "feat: add code", cwd=work)
         git("mv", "code.txt", "code.md", cwd=work)
-        self.commit(work, "docs: turn code into prose", ok=False)
+        refused = self.commit(work, "docs: turn code into prose", ok=False)
+        self.assertIn("pre-commit: the gate `exit 1` failed", refused.stderr)
 
     def lfs_consumer(self, lfs):
         work = self.dir / "work"
@@ -449,6 +450,20 @@ class HookTest(unittest.TestCase):
         git("switch", "-q", "-c", "feature", cwd=work)
         git("commit", "-q", "--allow-empty", "-m", "feat: y", cwd=work)
         return work
+
+    def test_hooks_and_the_guard_leave_no_bytecode_in_the_kit_copy(self):
+        # Bytecode on and written in place, as a consumer's interpreter may have it.
+        self.env = {k: v for k, v in self.env.items() if k != "PYTHONPYCACHEPREFIX"}
+        work = self.lfs_consumer(lfs=True)
+        (work / "code.txt").write_text("code\n")
+        git("add", "code.txt", cwd=work)
+        self.commit(work, "feat: add code")
+        git("push", "-q", "origin", "feature", cwd=work, env=self.env)
+        guard = run(work / ".agent-kit" / "bin" / "guard-git-command", "--cwd", work, "--", "git reset --hard",
+                    cwd=work, env=self.env, check=False)
+        self.assertEqual(guard.returncode, 2, guard.stderr)
+        self.assertIn("git-lfs pre-push", lfs_log(self.dir))
+        self.assertEqual([str(p.relative_to(work)) for p in (work / ".agent-kit").rglob("__pycache__")], [])
 
     def test_pre_push_refuses_input_it_cannot_read(self):
         work = self.lfs_consumer(lfs=False)

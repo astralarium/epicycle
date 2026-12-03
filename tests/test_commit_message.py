@@ -94,11 +94,16 @@ class CommitMessageTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("commit message: message is not valid UTF-8", result.stderr)
 
-    def test_refuses_a_config_without_a_scope_list_naming_it(self):
-        self.configure(dict(CONFIG, scopes={"command": "printf 'tools\\n'"}))
-        result = self.checker("--scopes")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("scopes.list must be a list of non-empty strings", result.stderr)
+    def test_refuses_a_config_without_a_required_field_naming_it_as_agent_kit_check_does(self):
+        without_lfs = {k: v for k, v in CONFIG.items() if k != "lfs"}
+        for data, named in ((dict(CONFIG, scopes={"command": "printf 'tools\\n'"}), "scopes.list is required"),
+                            (dict(CONFIG, scopes={"list": "app"}), "scopes.list must be a list of non-empty strings"),
+                            (without_lfs, "lfs is required")):
+            with self.subTest(named=named):
+                self.configure(data)
+                result = self.checker("--scopes")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"agent-kit.json: {named}", result.stderr)
 
     def test_scopes_prints_the_configured_list_plus_the_scope_command_output(self):
         result = self.checker("--scopes")

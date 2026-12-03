@@ -11,6 +11,7 @@ Exits 1 with each violation on stderr.
 import sys
 from pathlib import Path
 
+sys.dont_write_bytecode = True  # runs leave no __pycache__ in lib/
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 from agent_kit import commit_message  # noqa: E402
 

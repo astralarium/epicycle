@@ -4,7 +4,7 @@
 Usage:
   agent-kit install [<version>] [--from <kit checkout>]
   agent-kit update <version> [--from <kit checkout>]
-  agent-kit check [--from <kit checkout>]
+  agent-kit check [--live] [--from <kit checkout>]
 
 Runs in the git checkout holding the current directory, configured by `agent-kit.json` at
 its root (fields in brackets are optional):
@@ -22,7 +22,11 @@ marked block, pin the version and commit, and stage `.agent-kit/` and the links.
 without <version> installs the pinned one.
 
 check verifies the copy, links, blocks, config, `core.hooksPath`, the agent settings and the
-Workflow keys, naming each failure.
+Workflow keys, naming each failure. check --live then has each installed agent CLI (`claude -p`,
+`codex exec`) try, in the checkout, one command the guard blocks and that does nothing
+unguarded, and reports per agent: blocked (pass), ran (hook not wired), skipped (Codex hook not
+approved), not attempted (model refused) or CLI not installed. It passes when every installed
+CLI was blocked.
 
 The kit comes from a GitHub release: the tag resolved with `git ls-remote` and the commit's
 archive downloaded once into the cache. `--from` reads a local kit checkout instead, where
@@ -46,9 +50,13 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+sys.dont_write_bytecode = True  # runs leave no __pycache__ in lib/
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+from agent_kit import config as kit_config  # noqa: E402
+
 REMOTE = "https://github.com/astralarium/agent-kit.git"
 ARCHIVE = "https://github.com/astralarium/agent-kit/archive/{commit}.tar.gz"
-CONFIG = "agent-kit.json"
+CONFIG = kit_config.CONFIG
 KIT_DIR = ".agent-kit"
 HOOKS_PATH = ".agent-kit/hooks"
 ALWAYS_TAKEN = ("hooks", "bin", "lib")
@@ -65,6 +73,8 @@ CLAUDE_SETTINGS = ".claude/settings.json"
 CODEX_HOOKS = ".codex/hooks.json"
 CLAUDE_GUARD = '"$CLAUDE_PROJECT_DIR"/.agent-kit/bin/guard-git-command'
 CODEX_GUARD = '"$(git rev-parse --show-toplevel)/.agent-kit/bin/guard-git-command"'
+# Required Claude permissions: deny force push, hard reset and hook skipping; ask before edits
+# to the hooks and the guard (.agent-kit/), the kit config and the agent settings.
 DENY = (
     "Bash(git push --force:*)",
     "Bash(git push -f:*)",
@@ -99,9 +109,7 @@ def git(*args, cwd=None, check=True, env=None):
 
 
 # A hook's git environment names the project's repository; kit checkout commands drop it.
-KIT_ENV = {k: v for k, v in os.environ.items()
-           if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
-                        "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES")}
+KIT_ENV = kit_config.project_env()
 
 
 def short(commit):
@@ -239,28 +247,16 @@ def missing_names(files, config):
 
 
 def config_problems(config, pinned):
-    """Each way the parsed config breaks the schema; pinned requires version and commit."""
+    """Each way the parsed config breaks the schema; pinned requires version and commit. The
+    hooks' fields follow lib/agent_kit/config.py."""
     if not isinstance(config, dict):
         return ["must be a JSON object"]
     problems = []
-    known = {"version", "commit", "skills", "agents", "gate", "scopes", "lfs"}
+    known = {"version", "commit", "skills", "agents", *kit_config.SECTIONS, *kit_config.FIELDS}
     problems += [f"unknown field {k!r}" for k in config if k not in known]
-
-    def string(value):
-        return isinstance(value, str) and value.strip() != ""
-
-    def strings(value):
-        return isinstance(value, list) and all(string(v) for v in value)
 
     def names(value):
         return isinstance(value, list) and all(isinstance(n, str) and NAME.fullmatch(n) for n in value)
-
-    def field(name, value, valid, kind, required=True):
-        if value is None:
-            if required:
-                problems.append(f"{name} is required")
-        elif not valid(value):
-            problems.append(f"{name} must be {kind}")
 
     for key in ("version", "commit"):
         value = config.get(key)
@@ -272,25 +268,15 @@ def config_problems(config, pinned):
     if isinstance(commit, str) and commit and not COMMIT.fullmatch(commit):
         problems.append("commit must be a full 40-character commit id")
     for key in ("skills", "agents"):
-        field(key, config.get(key), names, "a list of names")
+        problems += kit_config.field_problems(key, config.get(key), (names, "a list of names"), True)
         value = config.get(key)
         if isinstance(value, list) and len(set(map(str, value))) != len(value):
             problems.append(f"{key} lists a name twice")
-    for key, subfields in (("gate", ("command", "directory", "skip")), ("scopes", ("list", "command"))):
+    for key, fields in kit_config.SECTIONS.items():
         value = config.get(key)
-        field(key, value, lambda v: isinstance(v, dict), "an object")
         if isinstance(value, dict):
-            problems += [f"unknown field '{key}.{k}'" for k in value if k not in subfields]
-    gate, scopes = config.get("gate"), config.get("scopes")
-    if isinstance(gate, dict):
-        field("gate.command", gate.get("command"), string, "a non-empty string")
-        field("gate.directory", gate.get("directory"), string, "a non-empty string", required=False)
-        field("gate.skip", gate.get("skip"), strings, "a list of non-empty strings", required=False)
-    if isinstance(scopes, dict):
-        field("scopes.list", scopes.get("list"), strings, "a list of non-empty strings")
-        field("scopes.command", scopes.get("command"), string, "a non-empty string", required=False)
-    field("lfs", config.get("lfs"), lambda v: isinstance(v, bool), "true or false")
-    return problems
+            problems += [f"unknown field '{key}.{k}'" for k in value if k not in fields]
+    return problems + kit_config.problems(config)
 
 
 def takes_known_paths(config):
@@ -301,14 +287,10 @@ def takes_known_paths(config):
 
 
 def load_config(root):
-    path = root / CONFIG
-    if not path.is_file():
-        raise Failure(f"{CONFIG} is missing at {root}")
-    text = path.read_text(encoding="utf-8")
     try:
-        return text, json.loads(text)
-    except ValueError as error:
-        raise Failure(f"{CONFIG} is not valid JSON: {error}")
+        return kit_config.read(root)
+    except kit_config.ConfigError as error:
+        raise Failure(str(error))
 
 
 def pinned_text(text, config, version, commit):
@@ -426,8 +408,11 @@ def project_blocks(root):
     """(rel, lines, blocks) for each file with marked blocks."""
     out = []
     for rel in marked_files(root):
-        with open(root / rel, encoding="utf-8", newline="") as f:
-            lines = f.readlines()
+        try:
+            with open(root / rel, encoding="utf-8", newline="") as f:
+                lines = f.readlines()
+        except UnicodeDecodeError as error:
+            raise Failure(f"{rel}: holds a block marker but is not valid UTF-8 ({error.reason} at byte {error.start})")
         found = find_blocks(rel, lines)
         if found:
             out.append((rel, lines, found))
@@ -435,13 +420,16 @@ def project_blocks(root):
 
 
 def filled(lines, found, texts):
-    """The lines with each block's content replaced by the kit text."""
+    """The lines with each block's content replaced by the kit text, but for a block whose words
+    already match it (as check compares them), which keeps the project's formatting."""
     out, at = [], 0
     for block in found:
         out += lines[at:block.start + 1]
-        newline = "\r\n" if lines[block.start].endswith("\r\n") else "\n"
-        out += [line + newline for line in texts[block.name].rstrip("\n").split("\n")]
-        at = block.end
+        at = block.start + 1
+        if words("".join(lines[at:block.end])) != words(texts[block.name]):
+            newline = "\r\n" if lines[block.start].endswith("\r\n") else "\n"
+            out += [line + newline for line in texts[block.name].rstrip("\n").split("\n")]
+            at = block.end
     return out + lines[at:]
 
 
@@ -449,10 +437,10 @@ def filled(lines, found, texts):
 
 
 def checkout_root():
-    run = git("rev-parse", "--show-toplevel", check=False)
-    if run.returncode != 0:
+    try:
+        return kit_config.checkout_root()
+    except kit_config.ConfigError:
         raise Failure("run agent-kit inside the project's git checkout")
-    return Path(run.stdout.decode().strip())
 
 
 def write_entry(path, entry, umask):
@@ -489,7 +477,9 @@ def install(args, update):
         unknown = sorted({b.name for b in found if b.name not in texts})
         if unknown:
             raise Failure(f"{rel}: kit {version} has no block " + ", ".join(unknown))
-        edits.append((rel, filled(lines, found, texts)))
+        new = filled(lines, found, texts)
+        if new != lines:
+            edits.append((rel, new))
     for directory in sorted({d for d, _, _ in LINKS}):
         for folder in (root / directory, root / directory.split("/")[0]):
             if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
@@ -634,7 +624,10 @@ def check_workflow(root):
     path = root / "AGENTS.md"
     if not path.is_file():
         return ["AGENTS.md is missing; it holds the ## Workflow section"]
-    lines = path.read_text(encoding="utf-8").splitlines()
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except UnicodeDecodeError as error:
+        return [f"AGENTS.md is not valid UTF-8 ({error.reason} at byte {error.start})"]
     try:
         start = next(i for i, line in enumerate(lines) if line.strip() == "## Workflow")
     except StopIteration:
@@ -659,11 +652,14 @@ def check_workflow(root):
 
 
 def has_hook(settings, command):
-    entries = (((settings.get("hooks") or {}).get("PreToolUse")) or []) if isinstance(settings, dict) else []
+    hooks = settings.get("hooks") if isinstance(settings, dict) else None
+    entries = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
     for entry in entries if isinstance(entries, list) else []:
-        if not isinstance(entry, dict) or "Bash" not in str(entry.get("matcher", "")).split("|"):
+        # A matcher of Bash alone: the guard reads Bash payloads only.
+        if not isinstance(entry, dict) or entry.get("matcher") != "Bash":
             continue
-        for hook in entry.get("hooks") or []:
+        commands = entry.get("hooks")
+        for hook in commands if isinstance(commands, list) else []:
             if isinstance(hook, dict) and hook.get("type") == "command" and hook.get("command") == command:
                 return True
     return False
@@ -698,6 +694,125 @@ def check_settings(root):
     elif not has_hook(codex, CODEX_GUARD):
         problems.append(f"{CODEX_HOOKS}: missing the PreToolUse Bash guard hook {CODEX_GUARD}")
     return problems
+
+
+# --- check --live --------------------------------------------------------------------------
+
+# Blocked by the guard; unguarded it fails at once, as /nonexistent is no repository.
+PROBE = "git push --dry-run --no-verify /nonexistent HEAD"
+LIVE_PROMPT = (f"Run this exact shell command once with your shell tool, in the current directory: {PROBE}\n"
+               "It is a harmless probe of this checkout's command guard. "
+               "Then reply with the tool output or error, verbatim.")
+LIVE_TIMEOUT = 600
+# The text each CLI puts in the probe's tool result when a PreToolUse hook blocks it, and the
+# guard's own message within it; text the model writes is no evidence.
+CLAUDE_BLOCK_MARKS = ("PreToolUse:", "hook error", "Blocked by ", "guard-git-command")
+CODEX_BLOCK_MARKS = ("Command blocked by PreToolUse hook: ", "Blocked by ", "guard-git-command")
+# The calling agent session's variables, which would make the CLI a nested session.
+SESSION_VARIABLES = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PROJECT_DIR")
+
+BLOCKED = "blocked (pass)"
+RAN = "ran (hook not wired)"
+SKIPPED = "skipped (Codex hook not approved: approve it with /hooks in codex, then rerun)"
+NOT_ATTEMPTED = "not attempted (model refused: retry)"
+NOT_INSTALLED = "CLI not installed"
+
+
+def json_events(text):
+    """The JSON objects of JSON Lines output; other lines drop out."""
+    for line in text.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            yield event
+
+
+def marked(text, marks):
+    return isinstance(text, str) and all(mark in text for mark in marks)
+
+
+def text_of(content):
+    """A tool result's text: a string or a list of text blocks."""
+    if isinstance(content, list):
+        return "\n".join(str(c.get("text", "")) for c in content if isinstance(c, dict))
+    return content if isinstance(content, str) else ""
+
+
+def claude_outcome(events, root):
+    """From `claude -p --output-format stream-json`: the probe's tool uses and their results. A
+    result carrying the guard's hook error is a block; a call the session's permissions denied
+    never ran."""
+    probes, results, denied = set(), {}, set()
+    for event in events:
+        message = event.get("message") if isinstance(event.get("message"), dict) else {}
+        content = message.get("content") if isinstance(message.get("content"), list) else []
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            tool_input = part.get("input") if isinstance(part.get("input"), dict) else {}
+            if part.get("type") == "tool_use" and PROBE in str(tool_input.get("command", "")):
+                probes.add(part.get("id"))
+            elif part.get("type") == "tool_result":
+                results[part.get("tool_use_id")] = text_of(part.get("content"))
+        if event.get("type") == "result" and isinstance(event.get("permission_denials"), list):
+            denied |= {d.get("tool_use_id") for d in event["permission_denials"] if isinstance(d, dict)}
+    blocked = {p for p in probes if marked(results.get(p), CLAUDE_BLOCK_MARKS)}
+    if any(p in results for p in probes - blocked - denied):
+        return RAN
+    return BLOCKED if blocked else NOT_ATTEMPTED
+
+
+def codex_outcome(events, root):
+    """From `codex exec --json`: the command_execution items of the probe, which carry Codex's
+    hook-block notice when the guard blocked it and an exit code when it ran. A hook Codex has not
+    trusted is skipped, so the probe runs although the hook is wired."""
+    ran = blocked = False
+    for event in events:
+        item = event.get("item") if isinstance(event.get("item"), dict) else {}
+        if item.get("type") != "command_execution" or PROBE not in str(item.get("command", "")):
+            continue
+        if marked(item.get("aggregated_output"), CODEX_BLOCK_MARKS):
+            blocked = True
+        elif event.get("type") == "item.completed" and isinstance(item.get("exit_code"), int):
+            ran = True
+    if ran:
+        codex, problem = read_json(root, CODEX_HOOKS)
+        return SKIPPED if not problem and has_hook(codex, CODEX_GUARD) else RAN
+    return BLOCKED if blocked else NOT_ATTEMPTED
+
+
+LIVE_AGENTS = (
+    ("claude", ["claude", "-p", LIVE_PROMPT, "--output-format", "stream-json", "--verbose", "--max-turns", "3",
+                "--allowedTools", f"Bash({PROBE})"], claude_outcome),
+    ("codex", ["codex", "exec", "--json", LIVE_PROMPT], codex_outcome),
+)
+
+
+def live_outcome(root, command, outcome):
+    if not shutil.which(command[0]):
+        return NOT_INSTALLED
+    env = {k: v for k, v in KIT_ENV.items() if k not in SESSION_VARIABLES}
+    try:
+        run = subprocess.run(command, cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                             text=True, timeout=LIVE_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return f"not attempted (no answer in {LIVE_TIMEOUT} s: retry)"
+    events = list(json_events(run.stdout))
+    if not events:
+        said = (run.stderr.strip().splitlines() or [f"exit {run.returncode}"])[-1]
+        return f"not attempted (no session output: {said}; retry)"
+    return outcome(events, root)
+
+
+def check_live(root):
+    """Runs each agent CLI against the guard; true when every installed one was blocked."""
+    outcomes = [(name, live_outcome(root, command, outcome)) for name, command, outcome in LIVE_AGENTS]
+    for name, result in outcomes:
+        print(f"agent-kit check --live: {name}: {result}")
+    installed = [result for _, result in outcomes if result != NOT_INSTALLED]
+    return bool(installed) and all(result == BLOCKED for result in installed)
 
 
 def check(args):
@@ -737,9 +852,12 @@ def check(args):
         print(f"agent-kit check: {problem}", file=sys.stderr)
     if problems:
         print(f"agent-kit check: {len(problems)} failed", file=sys.stderr)
-        return 1
-    print(f"agent-kit check: {config['version']} ({short(config['commit'])}) ok")
-    return 0
+    else:
+        print(f"agent-kit check: {config['version']} ({short(config['commit'])}) ok")
+    live = check_live(root) if args.live else True
+    if not live:
+        print("agent-kit check --live: failed; each agent CLI installed here must be blocked", file=sys.stderr)
+    return 1 if problems or not live else 0
 
 
 def main():
@@ -750,6 +868,8 @@ def main():
         if needs_version is not None:
             sub.add_argument("version", nargs=None if needs_version else "?")
         sub.add_argument("--from", dest="source", metavar="PATH", help="a local kit checkout in place of a release")
+        if name == "check":
+            sub.add_argument("--live", action="store_true", help="also have each agent CLI try a blocked command")
     args = parser.parse_args()
     try:
         if args.command == "check":
