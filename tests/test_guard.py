@@ -414,6 +414,14 @@ class RuleTest(unittest.TestCase):
     def test_git_stash_drop_is_blocked_in_every_checkout(self):
         self.assert_verdicts([(2, "git stash drop", MAIN), (2, "git stash drop", FEATURE)])
 
+    def test_git_stash_m_drop_and_git_stash_message_clear_pass(self):
+        self.assert_verdicts([(0, "git stash -m drop", MAIN), (0, "git stash -m clear", FEATURE),
+                              (0, "git stash --message clear", MAIN), (0, "git stash --message drop", FEATURE)])
+
+    def test_git_clean_nfd_passes_and_git_clean_fd_is_blocked_in_the_main_checkout(self):
+        self.assert_verdicts([(0, "git clean -nfd", MAIN), (0, "git clean --dry-run -fd", MAIN),
+                              (2, "git clean -fd", MAIN)])
+
     def test_gh_pr_merge_is_blocked_in_every_checkout(self):
         self.assert_verdicts([(2, "gh pr merge 12", MAIN), (2, "gh pr merge 12", FEATURE)])
 

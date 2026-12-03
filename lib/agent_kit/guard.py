@@ -35,6 +35,8 @@ class Rule(NamedTuple):
     words: tuple
     where: str
     reason: str
+    # Options that make the command harmless.
+    unless: tuple = ()
 
 
 RULES = (
@@ -45,7 +47,7 @@ RULES = (
     Rule("git reset", ("--hard",), MAIN, "discards uncommitted work"),
     Rule("git checkout", ("-f", "--force"), MAIN, "discards uncommitted work"),
     Rule("git switch", ("-f", "--force", "--discard-changes"), MAIN, "discards uncommitted work"),
-    Rule("git clean", ("-f", "--force"), MAIN, "deletes untracked files"),
+    Rule("git clean", ("-f", "--force"), MAIN, "deletes untracked files", unless=("-n", "--dry-run")),
 )
 
 
@@ -70,6 +72,7 @@ SUBCOMMAND_OPTIONS = {
     "git switch": Options(short="cC", long=frozenset({"--create", "--force-create", "--orphan"})),
     "git checkout": Options(short="bB", long=frozenset({"--orphan"})),
     "git clean": Options(short="e", long=frozenset({"--exclude"})),
+    "git stash": Options(short="m", long=frozenset({"--message", "--pathspec-from-file"})),
     "gh pr": GH_OPTIONS,
 }
 
@@ -460,7 +463,7 @@ def judge(words, here, checkouts):
     for rule in RULES:
         word = next((word for word in rule.words
                      if (word in options if word.startswith("-") else word == argument)), None)
-        if rule.command != command or word is None:
+        if rule.command != command or word is None or options.intersection(rule.unless):
             continue
         kind = checkouts(target)
         if kind and (rule.where == EVERY or kind == MAIN_CHECKOUT):
