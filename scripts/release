@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Cuts the kit's next release: tags origin/main as the next vMAJOR.MINOR.PATCH, annotated with
 the `BREAKING CHANGE:` footers since the previous tag (`First release` for the first), and pushes
-the tag. The tag runs `.github/workflows/release.yml`, publishing the PyPI packages `epicycle` and
-`ecy` at its version.
+the tag. The tag runs `.github/workflows/release.yml`, publishing the PyPI package `epicycle` at
+its version.
 
 The commits since the previous tag pick the version: a `!` header or a `BREAKING CHANGE:` footer
 bumps the major (the minor while the major is 0), else a `feat` the minor, else the patch. The

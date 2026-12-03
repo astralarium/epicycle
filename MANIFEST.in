@@ -2,4 +2,3 @@
 global-exclude *
 include pyproject.toml README.md LICENSE
 graft packaging
-prune packaging/ecy

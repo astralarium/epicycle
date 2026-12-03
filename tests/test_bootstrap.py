@@ -1,4 +1,4 @@
-"""The installed epicycle command (packaging/epicycle_bootstrap.py) and its packages.
+"""The installed epicycle command (packaging/epicycle_bootstrap.py) and its package.
 
 The fixture kit is a git repository whose bin/epicycle is a stub printing the kit's lib/release
 and its arguments, tagged v0.9.0 and v0.10.0 (as strings, v0.10.0 sorts first), served by a local
@@ -23,7 +23,7 @@ from test_epicycle import ENV, FIXTURES, ROOT, git, run
 BOOTSTRAP = ROOT / "packaging" / "epicycle_bootstrap.py"
 STUB = FIXTURES / "bootstrap" / "epicycle"
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
-# The kit files the packages build from.
+# The kit files the package builds from.
 PACKAGE_FILES = ("pyproject.toml", "MANIFEST.in", "packaging", "README.md", "LICENSE")
 # Distribution -> the oldest version the build-system tables require; None for any.
 BUILD_TOOLS = {"build": None, "setuptools": 77, "setuptools-scm": 8}
@@ -153,7 +153,7 @@ class BootstrapTest(unittest.TestCase):
 @unittest.skipIf(missing_build_tools(), "python -m build --no-isolation needs, in this Python: "
                  + ", ".join(missing_build_tools()))
 class PackageTest(unittest.TestCase):
-    """Both packages built once, as the release workflow builds them, from a throwaway repository
+    """The package built once, as the release workflow builds it, from a throwaway repository
     tagged VERSION."""
 
     VERSION = "1.2.3"
@@ -171,7 +171,7 @@ class PackageTest(unittest.TestCase):
             else:
                 shutil.copy2(ROOT / name, cls.source / name)
         git("add", "-A", cwd=cls.source)
-        git("commit", "-qm", "feat: packages", cwd=cls.source)
+        git("commit", "-qm", "feat: package", cwd=cls.source)
         git("tag", "-a", cls.tag, "-m", f"Release {cls.tag}", cwd=cls.source)
         workflow = WORKFLOW.read_text()
         cls.trigger = re.search(r"tags:\s*\n\s*- \"([^\"]+)\"", workflow).group(1)
@@ -182,13 +182,12 @@ class PackageTest(unittest.TestCase):
         cls.venvs = 0
 
     def venv(self, *requirements):
-        """A fresh virtual environment with requirements installed from the built packages alone."""
+        """A fresh virtual environment with requirements installed from the built package alone."""
         type(self).venvs += 1
         path = self.dir / f"venv-{self.venvs}"
         run(sys.executable, "-m", "venv", path, cwd=self.dir)
-        links = [arg for d in sorted(self.dists.iterdir()) for arg in ("--find-links", d)]
         run(path / "bin" / "python", "-m", "pip", "install", "-q", "--disable-pip-version-check",
-            "--no-index", *links, *requirements, cwd=self.dir)
+            "--no-index", "--find-links", self.dists, *requirements, cwd=self.dir)
         return path
 
     def installed(self, venv, name):
@@ -202,46 +201,32 @@ class PackageTest(unittest.TestCase):
         result = run(venv / "bin" / "epicycle", "check", cwd=project, env=ENV)
         self.assertEqual(result.stdout, "pinned check\n")
 
-    def test_the_ecy_command_runs_the_same_as_the_epicycle_command(self):
+    def test_the_epc_command_runs_the_same_as_the_epicycle_command(self):
         venv = self.venv("epicycle")
         env = dict(ENV, EPICYCLE_CACHE=str(self.dir / "cache"), EPICYCLE_REMOTE=str(REMOTE),
                    EPICYCLE_ARCHIVE=f"file://{ARCHIVES}/{{commit}}.tar.gz")
-        outside = self.dir / "ecy-outside"
+        outside = self.dir / "epc-outside"
         outside.mkdir()
-        project = consumer(self.dir / "ecy")
+        project = consumer(self.dir / "epc")
         for cwd, expected in ((project, "pinned check -v\n"), (outside, "v0.10.0 check -v\n")):
-            for command in ("epicycle", "ecy"):
+            for command in ("epicycle", "epc"):
                 with self.subTest(command=command, cwd=cwd.name):
                     self.assertEqual(run(venv / "bin" / command, "check", "-v", cwd=cwd, env=env).stdout, expected)
 
-    def test_the_ecy_companion_package_installs_the_epicycle_package_at_its_own_version(self):
-        venv = self.venv("ecy")
-        self.assertEqual(self.installed(venv, "ecy"), self.VERSION)
-        self.assertEqual(self.installed(venv, "epicycle"), self.VERSION)
-        requires = run(venv / "bin" / "python", "-c", "import importlib.metadata as m; print(*m.requires('ecy'))",
-                       cwd=self.dir).stdout.strip()
-        self.assertEqual(requires, f"epicycle=={self.VERSION}")
-        project = consumer(self.dir / "companion")
-        self.assertEqual(run(venv / "bin" / "ecy", "check", cwd=project, env=ENV).stdout, "pinned check\n")
-
-    def test_both_packages_build_at_the_version_of_the_tag_the_release_workflow_runs_for(self):
+    def test_the_package_builds_at_the_version_of_the_tag_the_release_workflow_runs_for(self):
         self.assertTrue(re.fullmatch(self.trigger.replace(".", r"\."), self.tag), self.trigger)
-        self.assertEqual(len(self.builds), 2, self.builds)
-        built = sorted(p.name for p in self.dists.rglob("*") if p.is_file())
-        self.assertEqual(built, sorted(f"{name}-{self.VERSION}{suffix}" for name in ("ecy", "epicycle")
-                                       for suffix in ("-py3-none-any.whl", ".tar.gz")))
+        self.assertEqual(len(self.builds), 1, self.builds)
+        built = sorted(p.name for p in self.dists.iterdir())
+        self.assertEqual(built, [f"epicycle-{self.VERSION}-py3-none-any.whl", f"epicycle-{self.VERSION}.tar.gz"])
 
-    def test_each_sdist_holds_its_packages_files_alone(self):
-        expected = {
-            "epicycle": ["LICENSE", "PKG-INFO", "README.md", "packaging/epicycle_bootstrap.py", "pyproject.toml",
-                         "setup.cfg"],
-            "ecy": ["LICENSE", "PKG-INFO", "README.md", "pyproject.toml", "setup.cfg", "setup.py"],
-        }
-        for name, files in expected.items():
-            with self.subTest(sdist=name), \
-                    tarfile.open(self.dists / name / f"{name}-{self.VERSION}.tar.gz") as sdist:
-                held = sorted(m.name.split("/", 1)[1] for m in sdist if m.isfile() and ".egg-info/" not in m.name)
-                self.assertEqual(held, files)
+    def test_the_release_workflow_publishes_from_the_pypi_environment_alone(self):
+        self.assertEqual(re.findall(r"environment: (\S+)", WORKFLOW.read_text()), ["pypi"])
+
+    def test_the_sdist_holds_the_packages_files_alone(self):
+        with tarfile.open(self.dists / f"epicycle-{self.VERSION}.tar.gz") as sdist:
+            held = sorted(m.name.split("/", 1)[1] for m in sdist if m.isfile() and ".egg-info/" not in m.name)
+        self.assertEqual(held, ["LICENSE", "PKG-INFO", "README.md", "packaging/epicycle_bootstrap.py",
+                                "pyproject.toml", "setup.cfg"])
 
 
 if __name__ == "__main__":

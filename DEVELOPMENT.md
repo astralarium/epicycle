@@ -59,10 +59,6 @@ the previous tag pick the bump (`v0.1.0` first). The tag message holds the `BREA
 footers since the previous tag (`First release` for the first). `--major` cuts the next major
 (`v1.0.0` from 0.x). The bump rules and what it refuses: its header.
 
-The tag runs `.github/workflows/release.yml`, which builds the PyPI packages `epicycle`
-(`pyproject.toml`) and `ecy` (`packaging/ecy/`) at the tag's version and publishes both through
-PyPI trusted publishing, from the GitHub environments `pypi` and `pypi-ecy`.
-
-Both packages install the `ecy` command, since pipx and `uv tool` install a package only for
-commands of its own. Uninstalling `ecy` from an environment holding both removes the command;
-reinstalling `epicycle` restores it.
+The tag runs `.github/workflows/release.yml`, which builds the PyPI package `epicycle`
+(`pyproject.toml`) at the tag's version and publishes it through PyPI trusted publishing, from
+the GitHub environment `pypi`.

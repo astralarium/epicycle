@@ -1,4 +1,4 @@
-# The `epicycle` package: the `epicycle` and `ecy` commands (packaging/epicycle_bootstrap.py),
+# The `epicycle` package: the `epicycle` command and its short form `epc` (packaging/epicycle_bootstrap.py),
 # at the version of the release tag it builds from.
 
 [build-system]
@@ -19,7 +19,7 @@ Source = "https://github.com/astralarium/epicycle"
 
 [project.scripts]
 epicycle = "epicycle_bootstrap:main"
-ecy = "epicycle_bootstrap:main"
+epc = "epicycle_bootstrap:main"
 
 [tool.setuptools]
 package-dir = { "" = "packaging" }
