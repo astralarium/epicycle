@@ -71,6 +71,16 @@ epc doctor
 A release is an annotated tag `vMAJOR.MINOR.PATCH`; its message, the release notes, lists the
 `BREAKING CHANGE:` footers since the previous tag.
 
+## Status board
+
+The PRs show the state of all work: a draft has agents working; a draft labelled
+`action-needed` has an item of yours pending, at the top of its body; a ready PR means merge
+now. An issue labelled `action-needed` holds an item due after a merge. `epc install` creates
+the label. Watch two saved GitHub searches:
+
+- `is:pr is:open draft:false`: PRs to merge;
+- `is:open label:action-needed`: PRs and issues waiting on you.
+
 ## Hooks and guard
 
 Before each commit the hooks verify the marked blocks against the kit's and run the project's

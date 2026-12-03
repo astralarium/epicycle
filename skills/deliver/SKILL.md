@@ -55,6 +55,13 @@ runs checks, merges reviewed task branches, rules on disputes and keeps the plan
 Work beyond one task outside an increment (without increments: outside an epic the user
 asks for) is a series of changes, stacked when one builds on another.
 
+**Status board.** The PRs show the user all work: a draft without the `action-needed` label
+has agents working; a draft with it has an item of the user's pending; a ready PR means
+merge now and never carries the label. One PR per feature in each repo it changes, titled
+with its conventional commit header. An epic keeps its plan doc; the user's pending items are
+found through the label. The commands here are GitHub's `gh`; another host takes its own CLI
+(`glab`, `tea`) and marks a draft with a `Draft:` title prefix.
+
 ## 1. Branch
 
 - Name: `<type>/<slug>` for a change, the type its conventional commit type
@@ -98,7 +105,9 @@ and no execution or review logs. Every edit to it keeps to this.
    - **Status** per task: Planned, In progress, Review n, Done, Blocked (current state only).
    - **Binding decisions**, **Rulings**, **User checks**, **Open items**: empty to start.
 2. Commit the plan and push; set the increment, if `AGENTS.md` names increments, to In
-   progress in the same commit.
+   progress in the same commit. Open the epic's draft PR at the epic branch's first push
+   holding a commit, this one or else the first task's landing
+   (`gh pr create --draft --base <base branch>`).
 
 ## 3. Task loop
 
@@ -122,7 +131,9 @@ yourself, go to the plan's Open items, or the PR of a change.
    (`git push -u origin HEAD`), an epic's task branch stays local. Messages follow the Git
    section of `AGENTS.md`. Every commit of an epic task, fix and advisory rounds included,
    carries the trailer `Task: <n>`. A change opens its draft PR at its first push
-   (`gh pr create --draft --base <base branch>`).
+   (`gh pr create --draft --base <base branch>`). In a repo without its own
+   `epicycle.json` that the user owns, create the label at the first PR there
+   (`gh label create action-needed --force`).
 2. **Check.** Run the task's check yourself on the branch head. Red: back to the same
    implementer (`SendMessage`) with the verbatim failure.
    Record `<review-base>`: the commit the task's branch was cut from.
@@ -180,8 +191,8 @@ Each route runs once per task:
 
 Still unsettled after its route: an epic leaves the task branch unmerged in its worktree
 and a change reverts the task's commits (`git revert`); set the task to Blocked with an open
-item (plan doc, or the change's PR), and continue with tasks that do not depend on it. Stop
-and report only when every remaining task depends on blocked work.
+item (plan doc, or the change's PR) and label the PR (§6), and continue with tasks that do
+not depend on it. Stop and report only when every remaining task depends on blocked work.
 
 ## 5. Milestone review (epic)
 
@@ -198,17 +209,29 @@ Tasks verified by the user still get implemented, checked and reviewed. Their ch
 OS or account, and what passes. Continue with other tasks; never mark a user check passed
 yourself.
 
+The moment you need the user (a user check, a decision, a blocked task), add the label to the
+draft PR (`gh pr edit <n> --add-label action-needed`) and put the item at the top of its
+body under "What's needed from you"; remove the label once the user answers
+(`gh pr edit <n> --remove-label action-needed`). An item due before the merge keeps the PR a
+labelled draft; the user marks it ready after doing it, or tells you. An item due after the
+merge (publishing, a release, a repository setting) gets an issue
+(`gh issue create --label action-needed`), named in the PR body.
+
 ## 7. Close
 
 1. Check: `check.merge` of `epicycle.json`; for an epic, after the last milestone's review
    and its fix tasks.
-2. Open the PR into the base branch (`gh pr create --base <base branch>`; a change marks its
-   draft ready with `gh pr ready`). Its body holds:
+2. Finish the body of the draft PR opened at the first push (a change: §3; an epic: §2).
+   Its body opens with "What's needed from you", the user's items, or "Nothing: ready to
+   merge"; then:
    - what it delivers (for an epic, by spec section, if `AGENTS.md` names a spec);
    - verification: commands run and results;
-   - user checks, rulings, open items and any spec commits;
+   - the review summary: user checks, rulings, open items and any spec commits;
    - for an epic, each Blocked task's branch and worktree;
    - the request to merge with a merge commit, never a squash, so stacked branches stay valid.
+
+   Mark it ready (`gh pr ready`) only when `check.merge` passes, its reviews are settled, its
+   body is final and no item of the user's is due before the merge; remove the label first.
 3. An epic's increment, if `AGENTS.md` names increments, stays In progress until the user
    has cleared every user check. The commit setting it to Done goes on the epic branch, or
    on the current epic's branch once the PR is merged.
@@ -217,12 +240,16 @@ yourself.
 
 ## Resuming
 
-Read the plan doc's statuses, `git log --grep 'Task: '`, the open PRs (`gh pr list`) and
-the worktrees (`git worktree list`): work resumes in its branch's worktree, an open task's
-status names its branch, a merged task branch that still has a worktree needs only step 6's
-cleanup, an epic's worktree with a merge in progress resumes at step 6 (its check, or the
-conflict route when `git status` shows unmerged paths), draft PRs of changes hold their
-state, and a PR whose base branch has merged needs retargeting (§1).
+At the start of each session and when the user says so, read first the labelled PRs and
+issues (`gh pr list --label action-needed`, `gh issue list --label action-needed`) and
+what changed on your PRs and issues: merged, commented, closed, labelled
+(`gh pr list --state all`, `gh issue list --state all`). Then read the plan doc's statuses,
+`git log --grep 'Task: '`, the open PRs (`gh pr list`) and the worktrees
+(`git worktree list`): work resumes in its branch's worktree, an open task's status names
+its branch, a merged task branch that still has a worktree needs only step 6's cleanup, an
+epic's worktree with a merge in progress resumes at step 6 (its check, or the conflict route
+when `git status` shows unmerged paths), draft PRs hold their state, and a PR whose base
+branch has merged needs retargeting (§1).
 A task in Review with an unknown round count resumes at its last round.
 
 ## Briefs
