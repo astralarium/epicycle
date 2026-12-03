@@ -16,7 +16,7 @@ from dataclasses import dataclass
 LABEL = "action-needed"
 LABEL_COLOR = "d93f0b"
 LABEL_DESCRIPTION = "An item of the user's is pending"
-# Seconds the provider's CLI gets to create the label.
+# Seconds each call of the provider's CLI gets.
 TIMEOUT = 30
 
 
@@ -41,6 +41,8 @@ class GitHub:
     name = "GitHub"
     # An origin URL on github.com, https, ssh or scp-like, any user; the group is owner/repo.
     URL = re.compile(r"^(?:https://|ssh://)?(?:[^/@]+@)?github\.com[:/]([^/]+/[^/]+?)(?:\.git)?/?$")
+    # API statuses meaning the token or the repo is wrong; a rate-limited 403 is none of them.
+    FATAL = (401, 403, 404, 410, 422)
 
     def repo(self, url):
         """The owner/repo of a GitHub origin URL, or None."""
@@ -82,6 +84,12 @@ class GitHub:
     def headers(self, token):
         return {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28"}
+
+    def refused(self, status, headers):
+        """Whether an API error answer with status and headers is final: a wrong token or repo.
+        A rate limit and a server error pass in time."""
+        limited = headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in headers
+        return status in self.FATAL and not (status == 403 and limited)
 
     def item(self, data):
         """The Item of one entry of the issues list."""

@@ -5,7 +5,7 @@ Usage:
   epc install [<version>] [--from <kit checkout>]
   epc update [<version>] [--from <kit checkout>]
   epc doctor [--from <kit checkout>]
-  epc watch --pr <n> [--pr <n> …]
+  epc watch --pr <n> [--pr <n> …] [--since <time>]
 
   install   copies the kit at <version> into `.epicycle/`, links every skill and agent of it
             from `.claude/` and `.agents/`, fills the marked blocks, adds the conventions block to
@@ -21,7 +21,9 @@ Usage:
             settings, a leftover `## Workflow` section of `AGENTS.md` (each key with its home),
             and the verify block of the verify skill, where the project holds one
   watch     waits for a change to the PRs <n> or the `action-needed` issues on the origin,
-            prints one line per changed item and exits 0; GitHub alone (lib/epicycle/watch.py)
+            prints one line per changed item and exits 0; an item updated at or after <time>
+            (ISO 8601, UTC unless it names an offset) counts as changed; GitHub alone
+            (lib/epicycle/watch.py)
   --from    a local kit checkout in place of the kit's remote; <version> is any revision there
 
 A release is an annotated tag vMAJOR.MINOR.PATCH on the kit's remote; its message holds the
@@ -1019,6 +1021,14 @@ def doctor(args):
     return 1 if problems else 0
 
 
+def since_time(text):
+    """The --since time in the host's format."""
+    try:
+        return watch.stamp(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is no ISO 8601 time") from None
+
+
 def main():
     if sys.argv[1:2] == ["check"]:
         print("epc check: renamed; run epc doctor", file=sys.stderr)
@@ -1033,10 +1043,12 @@ def main():
     sub = commands.add_parser("watch")
     sub.add_argument("--pr", dest="prs", type=int, action="append", required=True, metavar="N",
                      help="a PR of the feature; repeat for each")
+    sub.add_argument("--since", type=since_time, metavar="TIME",
+                     help="count each item updated at or after TIME (ISO 8601) as changed")
     args = parser.parse_args()
     try:
         if args.command == "watch":
-            return watch.main(checkout_root(), args.prs)
+            return watch.main(checkout_root(), args.prs, args.since)
         if args.command == "doctor":
             return doctor(args)
         return install(args, update=args.command == "update")

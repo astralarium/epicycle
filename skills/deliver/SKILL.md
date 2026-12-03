@@ -129,8 +129,8 @@ the provider (step 3).
      repo. Private notes go in `<ws>/.plans/`, untracked.
    - **PR**: open the epic's draft PR at the epic branch's first push holding a commit, step
      2's or else the first task's landing
-     (`gh pr create --draft --base <base branch> --milestone "<epic>"`). Its body says
-     `Closes #<feature issue>`; task commits carry no closing keyword. A feature across
+     (`gh pr create --draft --base <base branch> --milestone "<epic>"`), then fill the feature
+     issue's `PR:` line. Its body says `Closes #<feature issue>`; task commits carry no closing keyword. A feature across
      repos: each PR says `Part of <owner>/<lead>#<n>`, the last to merge
      `Closes <owner>/<lead>#<n>`.
 
@@ -242,12 +242,15 @@ labelled draft; the user marks it ready after doing it, or tells you. An item du
 merge (publishing, a release, a repository setting) gets an issue
 (`gh issue create --label action-needed`), named in the PR body.
 
-Watch only when every open task waits on the user (a labelled draft or a ready PR): in Claude
-Code on GitHub, run `epc watch --pr <n> …` (each open PR of the feature) in each repo's
-checkout as a background command. It costs no tokens while it waits and exits on a change,
-one line per changed item. On its exit read those items and act: §7 step 4 after a merge,
-answer a comment, drop the label; re-arm it while the user is still awaited. Stop it once
-agents work.
+Watch only when every open task waits on the user (a labelled draft or a ready PR), in Claude
+Code on GitHub. Before each arm: note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`), then read the
+board (Resuming's reads); if it shows anything new, act and start over. After a read showing
+nothing new, run `epc watch --pr <n> … --since <the last noted time>` (each open PR of the
+feature) in each repo's checkout as a background command. It costs no tokens while it waits and exits on a
+change, one line per changed item. On its exit read those items and act: §7 step 4 after a
+merge, answer a comment, drop the label; re-arm it while the user is still awaited. Stop it
+once agents work. When it exits 1 (a refused token, an unknown repo, an unsupported host), keep
+the reads of Resuming.
 Codex, GitLab and Forgejo keep the reads of Resuming.
 
 ## 7. Close

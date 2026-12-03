@@ -188,6 +188,27 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(status, 0, self.err.getvalue())
         self.assertEqual(out.getvalue(), "pr #3 draft comments=1 labels=: item 3\n")
 
+    def test_the_watcher_reports_an_item_updated_after_its_since_though_its_start_read_holds_the_change(self):
+        merged = entry(4, pr=True, state="closed", merged=True, updated=stamp(-300))
+        self.server.entries = [entry(3, pr=True, comments=2, updated=stamp(-900)), merged]
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory(prefix="epicycle-") as scratch:
+            env = scratch_repo(scratch, "git@github.com:owner/repo.git", EPICYCLE_GITHUB_API=self.api,
+                               GH_TOKEN="token")
+            with mock.patch.dict(os.environ, env, clear=True):
+                status = watch.main(scratch, [3, 4], watch.stamp(stamp(-600)), out=out, err=self.err,
+                                    schedule=lambda idle: 0, sleep=self.sleeper([], []))
+        self.assertEqual(status, 0, self.err.getvalue())
+        self.assertEqual(out.getvalue(), "pr #4 merged comments=0 labels=: item 4\n")
+
+    def test_epc_watch_refuses_a_since_that_is_no_iso_8601_time(self):
+        with tempfile.TemporaryDirectory(prefix="epicycle-") as scratch:
+            env = scratch_repo(scratch, "git@github.com:owner/repo.git")
+            run = subprocess.run([sys.executable, ROOT / "bin" / "epc", "watch", "--pr", "3", "--since", "noon"],
+                                 cwd=scratch, env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.returncode, 2)
+        self.assertIn("'noon' is no ISO 8601 time", run.stderr)
+
     def test_the_watcher_sends_the_stored_etag_and_keeps_polling_on_a_304(self):
         self.server.entries = [entry(3, pr=True)]
         changed, _ = self.run_watch([3], [lambda: None] * 3 + [self.set(entry(3, pr=True, comments=1, updated=LATER))])
@@ -198,7 +219,7 @@ class WatchTest(unittest.TestCase):
         self.assertIsNotNone(tags[1])
         self.assertEqual(len(set(tags[1:])), 1)
 
-    def test_the_watcher_reports_a_label_change_whose_updated_at_is_unchanged(self):
+    def test_the_watcher_reports_a_label_change_to_an_item_stamped_after_its_windows_start_whose_updated_at_is_unchanged(self):
         self.server.entries = [entry(3, pr=True, updated=SINCE)]
         changed, _ = self.run_watch([3], [self.set(entry(3, pr=True, labels=("action-needed",), updated=SINCE))])
         self.assertEqual(changed, ["pr #3 draft comments=0 labels=action-needed: item 3"])
@@ -278,6 +299,16 @@ class WatchTest(unittest.TestCase):
         changed, _ = self.run_watch([], [self.set(entry(5, updated=LATER))])
         self.assertEqual(changed, ["issue #5 open comments=0 labels=: item 5"])
 
+    def test_the_watcher_narrows_its_scope_to_the_labelled_issues_once_a_poll_succeeds_after_a_retried_start_read(self):
+        self.server.entries = [entry(5, labels=("action-needed",)), entry(6)]
+        self.server.faults = [None]
+        other = entry(6, comments=1, updated=LATER)
+        changed, sleeps = self.run_watch([], [lambda: None, self.set(entry(5, labels=("action-needed",)), other),
+                                              self.set(entry(5, labels=("action-needed",), comments=1,
+                                                             updated=LATER), other)])
+        self.assertEqual(changed, ["issue #5 open comments=1 labels=action-needed: item 5"])
+        self.assertEqual(len(sleeps), 3)
+
     def test_the_watcher_retries_a_rate_limited_403_and_ends_on_any_other(self):
         self.server.entries = [entry(3, pr=True)]
         self.server.faults = [(403, {"X-RateLimit-Remaining": "0"}), (403, {"Retry-After": "1"})]
@@ -308,10 +339,19 @@ class DeliverWatchTest(unittest.TestCase):
     def test_the_skill_starts_the_watcher_only_when_every_open_task_waits_on_the_user(self):
         text = " ".join(DELIVER.read_text(encoding="utf-8").split())
         self.assertIn("Watch only when every open task waits on the user (a labelled draft or a ready PR)", text)
-        self.assertIn("run `epc watch --pr <n> …`", text)
+        self.assertIn("run `epc watch --pr <n> … --since <the last noted time>`", text)
         self.assertIn("as a background command", text)
         self.assertIn("re-arm it while the user is still awaited. Stop it once agents work.", text)
         self.assertIn("Codex, GitLab and Forgejo keep the reads of Resuming.", text)
+
+    def test_the_skill_reads_the_board_and_passes_since_at_each_arm(self):
+        text = " ".join(DELIVER.read_text(encoding="utf-8").split())
+        note = text.index("Before each arm: note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`)")
+        read = text.index("then read the board (Resuming's reads); if it shows anything new, act and start over.")
+        arm = text.index("After a read showing nothing new, run `epc watch --pr <n> … --since <the last noted time>`")
+        self.assertLess(note, read)
+        self.assertLess(read, arm)
+        self.assertIn("exits 1 (a refused token, an unknown repo, an unsupported host)", text)
 
 
 if __name__ == "__main__":

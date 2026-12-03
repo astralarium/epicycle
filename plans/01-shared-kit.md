@@ -266,6 +266,7 @@ The workspace root holds the kit and the agent harness; a repo holds neither (Co
 | `epc install`, `epc update` | the checkout holding the current directory: its pin and marked blocks; outside any checkout, the workspace: its pin and harness |
 | `epc hook <name>` | the checkout holding the current directory; the git hook shims call it |
 | `epc guard` | the command an agent is about to run; the harness's pre-command hooks call it |
+| `epc watch --pr <n> [--since <time>]` | the checkout holding the current directory: its origin's PRs and labelled issues |
 
 ## Config
 
@@ -383,7 +384,7 @@ the workspace, so they land with it: tasks 4.2, 4.3, 4.6 and 4.7.
 | # | Branch | Tasks | Delivers |
 |---|---|---|---|
 | 1 | `refactor/config` | 1.1 `epc`, the one command, and `epc doctor`; 1.2 `check` and `checkout`; 1.3 the whole kit, free scopes; 1.4 detected Git LFS, the default branch kept; 1.5 no Workflow section; 1.6 model tiers; 1.7 optional verify skill | `epicycle.json` as the pin, `check` and `checkout`; nothing else to configure |
-| 2 | `feat/pr-status-board` | 2.1 PRs as the status board; 2.2 notifications research; 2.3 work tracking research; 2.4 tracking on the provider; 2.5 the plan in its repos; 2.6 watch while waiting on the user; 2.7 local notes | draft, ready and the `action-needed` label in deliver; a watcher while the user is awaited; tracking on the provider, the plan a design doc in the kit |
+| 2 | `feat/pr-status-board` | 2.1 PRs as the status board; 2.2 notifications research; 2.3 work tracking research; 2.4 tracking on the provider; 2.5 the plan in its repos; 2.6 watch while waiting on the user; 2.7 local notes; 2.8 milestone fixes | draft, ready and the `action-needed` label in deliver; a watcher while the user is awaited; tracking on the provider, the plan a design doc in the kit |
 | 3 | `feat/role-agents` | 3.1 role agents; 3.2 Codex agents | agents carrying their whole role, on Claude Code and Codex |
 | 4 | `feat/workspaces` | 4.1 layout and workspace config; 4.2 version folders, `epc` from anywhere; 4.3 hook shims; 4.4 clone; 4.5 convert; 4.6 the workspace as the agent harness; 4.7 no kit copy in a repo; 4.8 doctor in a workspace; 4.9 repo add | the layout function, the workspace config, `epc clone`, `convert`, `repo add`, `epc` the same from anywhere; distribution by version folders, hook shims and the harness at the workspace root |
 | 5 | `feat/worktree-commands` | 5.1 worktree add; 5.2 worktree remove; 5.3 every repo in every folder; 5.4 sync; 5.5 land | `epc worktree add`, `worktree remove`, peers, `sync` (unused version folders too), `land` |
@@ -580,10 +581,10 @@ consumer edit, except 1.8 and 1.9:
 - **Feature**: 2, `feat/pr-status-board`.
 - **Goal**: an agent waiting on the user hears of a merge, comment, label change or closed
   issue within a minute, at no token cost while idle (Binding decisions, Notifications).
-  - `lib/epicycle/watch.py`, behind the provider seam: polls
-    `GET /repos/{owner}/{repo}/issues?state=all&since=<start>` with `If-None-Match`, scoped
-    to the feature's PRs and the `action-needed` issues; compares content, never `updated_at`
-    alone; prints one line per changed item and exits 0. It has no time limit: it runs until
+  - `epc watch --pr <n> [--since <time>]`, in `lib/epicycle/watch.py` behind the provider
+    seam: polls `GET /repos/{owner}/{repo}/issues?state=all&since=<start>` with
+    `If-None-Match`, scoped to the feature's PRs and the `action-needed` issues; among the
+    items the host stamped after the window's start, compares content; prints one line per changed item and exits 0. It has no time limit: it runs until
     a change or the session's end. Its interval starts at 30 s and backs off while nothing
     changes, to 5 min after an hour. It retries on network errors. Python standard library; the token from
     `GH_TOKEN` or `gh auth token`.
@@ -593,12 +594,13 @@ consumer edit, except 1.8 and 1.9:
     awaited. It never runs while agents work; the baseline covers that.
   - The seam names GitHub as its one implementation; on GitLab and Forgejo, and in Codex,
     deliver keeps the baseline.
-- **Repo**: kit. Files: `lib/epicycle/watch.py`, `lib/epicycle/provider.py`,
+- **Repo**: kit. Files: `lib/epicycle/watch.py`, `lib/epicycle/provider.py`, `bin/epc`,
   `skills/deliver/SKILL.md`, `tests/`.
 - **Acceptance tests**:
   - The watcher exits 0 and names the item when a stub API's issue list changes.
   - The watcher sends the stored ETag and keeps polling on a 304.
-  - The watcher reports a label change whose updated_at is unchanged.
+  - The watcher reports a label change to an item stamped after its window's start whose
+    updated_at is unchanged.
   - The watcher keeps polling through a network error and reports a change made during it.
   - The watcher lengthens its interval while nothing changes, to its ceiling, and has no
     time limit.
@@ -623,12 +625,49 @@ consumer edit, except 1.8 and 1.9:
   - The layout reserves `.plans` in a workspace: no repo or feature folder takes the name,
     and the kit's commands leave it alone (task 4.1 holds it in the layout function).
 - **Repo**: kit. Files: `blocks/conventions.md`, `AGENTS.md` (its marked block),
-  `skills/deliver/SKILL.md` (§2), `bin/epc` (the `Plan` line), `README.md` (Workspaces, a line), `tests/`.
+  `skills/deliver/SKILL.md` (§2), `bin/epc` (the `Plan` line), `README.md` (a line, under
+  Status board until task 4.1 adds Workspaces), `tests/`.
 - **Acceptance tests**:
   - The conventions block names `<ws>/.plans/` as the home of local notes.
   - The conventions block keeps the workspace folder out of committed docs, issues and PRs.
   - The skill points private notes at `<ws>/.plans/`.
   - The skill's design doc defaults to plans/<nn>-<slug>.md.
+- **Check**: `./check`.
+- **Verified by**: agent.
+
+### 2.8 Milestone fixes
+
+- **Feature**: 2, `feat/pr-status-board`.
+- **Goal**: the fixes of feature 2's milestone review.
+  - A change between a watcher's exit and its re-arm is reported: `epc watch --since <time>`
+    (ISO 8601) counts an in-scope item whose `updated_at` is at or after `<time>` as changed
+    on the first poll that returns it; the window reaches back to `<time>`. Without
+    `--since` it keeps its start-state rules.
+  - Deliver §6, before each arm and re-arm: note the time, then read the feature's PRs and
+    labelled issues (Resuming's reads); anything new, act and start over. After a read
+    showing nothing new, arm with `--since` the last noted time, so a change made during the
+    act wakes the watcher. When
+    `epc watch` exits 1 (a refused token, an unknown repo, an unsupported host), deliver keeps
+    Resuming's reads, at session start and when the user says so.
+  - After a retried label-list start read, the watcher reads the labelled issues again before
+    its first poll and narrows its scope to them once that poll succeeds.
+  - The module header and the content-compare test state what the `since` window gives: the
+    poll sees the items the host stamped after the window's start.
+  - The provider classifies an API error as final or passing (`GitHub.refused`: its statuses,
+    `X-RateLimit-Remaining`, `Retry-After`); `provider.TIMEOUT` bounds every `gh` call.
+  - Deliver §2 fills the feature issue's `PR:` line when the PR opens.
+  - This doc names `epc watch` in 2.6, the Workspaces command table and the binding decisions,
+    and the Milestones row for feature 2 covers 2.1–2.8.
+- **Repo**: kit. Files: `lib/epicycle/watch.py`, `lib/epicycle/provider.py`, `bin/epc`,
+  `skills/deliver/SKILL.md` (§2, §6), `plans/01-shared-kit.md`, `tests/`.
+- **Acceptance tests**:
+  - The watcher reports an item updated after its --since though its start read holds the
+    change.
+  - The skill reads the board and passes --since at each arm.
+  - The watcher narrows its scope to the labelled issues once a poll succeeds after a retried
+    start read.
+  - The watcher reports a label change to an item stamped after its window's start whose
+    updated_at is unchanged.
 - **Check**: `./check`.
 - **Verified by**: agent.
 
@@ -1441,7 +1480,7 @@ A senior-tier review runs at the end of each feature, before its PR is marked re
 | Feature | Review covers |
 |---|---|
 | 1 `refactor/config` | the one command; the config's closed schema; each removed field and Workflow key with its new home; no model names; deliver and the agents without a verify skill; a release that still copies the kit into a checkout |
-| 2 `feat/pr-status-board` | draft, ready and `action-needed` in deliver; the label from install |
+| 2 `feat/pr-status-board` | tasks 2.1–2.8: draft, ready and `action-needed` in deliver; the label from install; tracking on the provider; the watcher and its re-arm; local notes |
 | 3 `feat/role-agents` | the agents on both CLIs |
 | 4 `feat/workspaces` | the layout function, the workspace config, `clone`, `convert`, `repo add`, `epc` from anywhere; the version folders, the shims and the harness; no kit copy, link, guard entry or `core.hooksPath` left in a repo, the kit's own included |
 | 5 `feat/worktree-commands` | `add`, `remove`, every repo in every folder and `sync`, over one repo and several; `sync` keeping every pinned version folder |
@@ -1601,7 +1640,8 @@ Workspaces:
   `worktree list`, `sync`, `doctor`. `clone` runs outside a workspace; `convert` converts the
   checkout holding its path. `install` and `update` act on the checkout holding the current
   directory, and outside any checkout on the workspace: its pin and its harness. `install`,
-  `update` and `doctor` refuse outside a workspace, naming `epc convert`.
+  `update` and `doctor` refuse outside a workspace, naming `epc convert`. `watch --pr <n>
+  [--since <time>]` acts on the checkout holding the current directory.
 - `epc clone <url>` builds a workspace; `epc convert` turns an existing checkout or a folder
   of checkouts into one in place; `epc repo add` adds a repo and migrates the one-repo layout
   to the several-repo one with `git worktree move` and `repair`.
@@ -1746,6 +1786,9 @@ Notifications:
   `304` free of the rate limit, 30 MB. `gh event listen` covers PR events alone and is off for
   this account; `/loop` costs a turn every interval; the notifications API omits the
   account's own actions.
+- Before each arm and re-arm, deliver notes the time, then reads the board, acting and
+  starting over while it shows anything new; it arms with `--since` the last noted time
+  (task 2.8).
 
 Consumers:
 
