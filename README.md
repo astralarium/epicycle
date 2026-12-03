@@ -85,6 +85,9 @@ An epic's design doc, committed in its lead repo, holds its scope, tasks and dec
 tracking lives on the provider. Its milestone links the design doc; each feature has an issue
 whose task list carries each task's status, and each open question an issue.
 
+Private and local notes live in the workspace folder's `.plans/`, outside every repo; no repo
+or feature folder takes the name `.plans`.
+
 ## Hooks and guard
 
 Before each commit the hooks verify the marked blocks against the kit's and run the project's

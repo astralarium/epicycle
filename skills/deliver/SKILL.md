@@ -90,7 +90,7 @@ It changes only when the design does. Statuses, the user's items and open questi
 the provider (step 3).
 
 1. Brief a senior-tier subagent to write the design doc (the plan doc the user names, else
-   `plan/<nn>-<slug>.md`), committed in the epic's lead repo, from the increment's entry, if
+   `plans/<nn>-<slug>.md`), committed in the epic's lead repo, from the increment's entry, if
    `AGENTS.md` names increments, and every spec section it cites, or, without increments, from
    the user's request; add the epic's acceptance entries, if `AGENTS.md` names accepted
    designs. Its sections:
@@ -126,7 +126,7 @@ the provider (step 3).
    - A design doc in another repo is linked by commit permalink
      (`https://github.com/<owner>/<repo>/blob/<commit>/<path>`).
    - References run from private repos to public ones only: no public item names a private
-     repo.
+     repo. Private notes go in `<ws>/.plans/`, untracked.
    - **PR**: open the epic's draft PR at the epic branch's first push holding a commit, step
      2's or else the first task's landing
      (`gh pr create --draft --base <base branch> --milestone "<epic>"`). Its body says

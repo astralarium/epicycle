@@ -86,7 +86,7 @@ WORKFLOW_HOMES = {
     "Spec": OWN_PROSE,
     "Increments": OWN_PROSE,
     "Epic preconditions": OWN_PROSE,
-    "Plan": "deliver states it: the plan doc the user names, else plan/<nn>-<slug>.md; delete it",
+    "Plan": "deliver states it: the plan doc the user names, else plans/<nn>-<slug>.md; delete it",
     "Commit format": "the conventions block states it; delete it",
     "Branches": "deliver and the conventions block state them: <type>/<slug>; delete it",
     "Worktree": "deliver states its git worktree commands; delete it",
