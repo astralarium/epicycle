@@ -38,11 +38,13 @@ Hooks and guard).
 
 ## Releases
 
-From a clean checkout, with `gh` signed in (`gh auth login`):
+From a clean checkout:
 
 ```sh
 scripts/release
 ```
 
-It tags `origin/main` as the next `vN` (`v1` first) and creates its GitHub release, noted with
-the `BREAKING CHANGE:` footers since the previous `vN`. What it refuses: its header.
+It tags `origin/main` as the next `vMAJOR.MINOR.PATCH` and pushes the tag; the commits since
+the previous tag pick the bump (`v0.1.0` first). The tag message holds the `BREAKING CHANGE:`
+footers since the previous tag (`First release` for the first). `--major` cuts the next major
+(`v1.0.0` from 0.x). The bump rules and what it refuses: its header.

@@ -16,7 +16,10 @@ Usage:
             replacement), the conventions block in `AGENTS.md`, a `CLAUDE.md` importing
             `AGENTS.md`, config, `core.hooksPath`, agent settings, Workflow keys, and the verify
             skill when deliver, implementer or reviewer is taken
-  --from    a local kit checkout in place of the GitHub releases; <version> is any revision there
+  --from    a local kit checkout in place of the kit's remote; <version> is any revision there
+
+A release is an annotated tag vMAJOR.MINOR.PATCH on the kit's remote; its message holds the
+release notes. Releases order by semantic version; a <version> of 1.2.3 names v1.2.3.
 
 Runs in the git checkout holding the current directory, configured by `epicycle.json` at
 its root (fields in brackets are optional):
@@ -89,7 +92,7 @@ ASK = tuple(
 
 NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
 COMMIT = re.compile(r"[0-9a-f]{40}")
-RELEASE = re.compile(r"v[1-9][0-9]*")
+RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 MARKER = re.compile(r" {0,3}<!-- epicycle:([a-z0-9][a-z0-9-]*) -->[ \t]*")
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
 MARKER_TEXT = "<!-- epicycle:"
@@ -199,7 +202,8 @@ class LocalKit:
 
 
 class ReleaseKit:
-    """GitHub releases: tags from the remote, commit archives cached by commit."""
+    """Releases from the kit's remote: vMAJOR.MINOR.PATCH tags, their messages as notes, and
+    commit archives cached by commit."""
 
     def __init__(self):
         self.remote = os.environ.get("EPICYCLE_REMOTE") or REMOTE
@@ -216,7 +220,8 @@ class ReleaseKit:
 
     def resolve(self, version):
         if not RELEASE.fullmatch(version):
-            raise Failure(f"{version} is not a release version (vN); pass --from <kit checkout> for other revisions")
+            raise Failure(f"{version} is not a release version (vMAJOR.MINOR.PATCH); "
+                          "pass --from <kit checkout> for other revisions")
         name = self.tag_entry(version)
         try:
             commit = (self.cache / name).read_text(encoding="utf-8").strip()
@@ -261,8 +266,8 @@ class ReleaseKit:
     def lacking(self, commit, versions):
         """The versions after the highest release at commit; None for a commit no release tags, as
         the shallow tags hold no history to place it among them."""
-        at = [release_number(v) for v, c in self.listed.items() if c == commit and RELEASE.fullmatch(v)]
-        return [v for v in versions if release_number(v) > max(at)] if at else None
+        at = [release_key(v) for v, c in self.listed.items() if c == commit and RELEASE.fullmatch(v)]
+        return [v for v in versions if release_key(v) > max(at)] if at else None
 
     def __str__(self):
         return self.remote
@@ -302,15 +307,21 @@ def kit_source(args):
     return LocalKit(args.source) if args.source else ReleaseKit()
 
 
-def release_number(version):
-    """N of a release version vN; 0 for anything else."""
-    return int(version[1:]) if isinstance(version, str) and RELEASE.fullmatch(version) else 0
+def release_key(version):
+    """(major, minor, patch) of a release version; None for anything else."""
+    match = RELEASE.fullmatch(version) if isinstance(version, str) else None
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def requested_version(version):
+    """The version argument, a bare MAJOR.MINOR.PATCH taking its v."""
+    return f"v{version}" if version and RELEASE.fullmatch(f"v{version}") else version
 
 
 def newest_release(source, releases):
     if not releases:
-        raise Failure(f"{source} has no release (vN tag); pass a version")
-    return max(releases, key=release_number)
+        raise Failure(f"{source} has no release (vMAJOR.MINOR.PATCH tag); pass a version")
+    return max(releases, key=release_key)
 
 
 def tag_messages(repository, versions):
@@ -651,13 +662,14 @@ def install(args, update):
     pinned = [value if isinstance(value, str) and value else None
               for value in (config.get("version"), config.get("commit"))]
     source = kit_source(args)
-    from_pin = not args.version and not update and bool(pinned[0])
-    newest = not args.version and not from_pin
+    requested = requested_version(args.version)
+    from_pin = not requested and not update and bool(pinned[0])
+    newest = not requested and not from_pin
     problems = pin_field_problems(config, pinned=True) if newest and update else []
     if problems:
         raise Failure("\n".join(f"{CONFIG}: {p}" for p in problems))
     releases = source.releases() if newest else []
-    version = args.version or (pinned[0] if from_pin else newest_release(source, releases))
+    version = requested or (pinned[0] if from_pin else newest_release(source, releases))
     commit = source.resolve(version)
     if from_pin and pinned[1] and pinned[1] != commit:
         raise Failure(f"{version} points at {short(commit)}, but {CONFIG} pins {short(pinned[1])}")
@@ -666,11 +678,10 @@ def install(args, update):
         if pinned == [version, commit]:
             print(f"epicycle: already on the newest release {version} ({short(commit)})")
             return 0
-        since = release_number(pinned[0])
-        if since > release_number(version):
+        since, last = release_key(pinned[0]), release_key(version)
+        if since and since > last:
             raise Failure(f"{CONFIG} pins {pinned[0]}, past {version}, the newest release of {source}")
-        after = sorted((v for v in releases if since < release_number(v) <= release_number(version)),
-                       key=release_number)
+        after = sorted((v for v in releases if (since or ()) < release_key(v) <= last), key=release_key)
         heading = f"since {pinned[0]}"
         if not since:
             lacking = source.lacking(pinned[1], after)

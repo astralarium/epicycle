@@ -35,7 +35,7 @@ def setUpModule():
             shutil.copytree(ROOT / name, KIT / name, symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
     git("add", "-A", cwd=KIT)
     git("commit", "-qm", "feat: kit", cwd=KIT)
-    git("tag", "-a", "v1", "-m", "Release", cwd=KIT)
+    git("tag", "-a", "v0.1.0", "-m", "Release", cwd=KIT)
 
 
 def tearDownModule():
@@ -63,7 +63,7 @@ class ConventionBlocksTest(unittest.TestCase):
     def installed(self, shape="titled"):
         """A consumer of the shape with the kit installed and core.hooksPath set."""
         path = self.consumer(SHAPES / shape)
-        self.epicycle(path, "install", "--from", KIT, "v1")
+        self.epicycle(path, "install", "--from", KIT, "v0.1.0")
         git("config", "core.hooksPath", ".epicycle/hooks", cwd=path)
         return path
 
@@ -76,7 +76,7 @@ class ConventionBlocksTest(unittest.TestCase):
                 names = sorted(p.name for p in shape.glob("*.md"))
                 before = {name: (path / name).read_text() for name in names}
 
-                self.epicycle(path, "install", "--from", KIT, "v1")
+                self.epicycle(path, "install", "--from", KIT, "v0.1.0")
                 git("config", "core.hooksPath", ".epicycle/hooks", cwd=path)
                 self.epicycle(path, "check", "--from", KIT)
 
@@ -87,7 +87,7 @@ class ConventionBlocksTest(unittest.TestCase):
                 for name in names:
                     self.assertEqual(without_blocks(after[name]), before[name])
 
-                self.epicycle(path, "install", "--from", KIT, "v1")
+                self.epicycle(path, "install", "--from", KIT, "v0.1.0")
                 self.assertEqual({name: (path / name).read_text() for name in names}, after)
 
     def test_epicycle_install_adds_the_conventions_block_to_an_agents_md_lacking_it_and_keeps_the_projects_text(self):
@@ -98,7 +98,7 @@ class ConventionBlocksTest(unittest.TestCase):
                 (path / "AGENTS.md").write_text(before)
                 git("commit", "-qam", "docs: drop the conventions markers", cwd=path)
 
-                result = self.epicycle(path, "install", "--from", KIT, "v1")
+                result = self.epicycle(path, "install", "--from", KIT, "v0.1.0")
                 self.assertIn("added the conventions block to AGENTS.md", result.stdout)
                 after = (path / "AGENTS.md").read_text()
                 self.assertEqual(block(after, "conventions"), CONVENTIONS)
@@ -106,14 +106,14 @@ class ConventionBlocksTest(unittest.TestCase):
                 self.assertNotRegex(without_blocks(after), r"\S\n" + re.escape(PAIR))
                 git("config", "core.hooksPath", ".epicycle/hooks", cwd=path)
                 self.epicycle(path, "check", "--from", KIT)
-                self.epicycle(path, "install", "--from", KIT, "v1")
+                self.epicycle(path, "install", "--from", KIT, "v0.1.0")
                 self.assertEqual((path / "AGENTS.md").read_text(), after)
 
     def test_epicycle_install_creates_agents_md_holding_the_conventions_block_in_a_consumer_without_one(self):
         path = self.consumer(SHAPES / "titled")
         git("rm", "-q", "AGENTS.md", cwd=path)
         git("commit", "-qm", "docs: drop AGENTS.md", cwd=path)
-        result = self.epicycle(path, "install", "--from", KIT, "v1")
+        result = self.epicycle(path, "install", "--from", KIT, "v0.1.0")
         self.assertIn("created AGENTS.md holding the conventions block", result.stdout)
         agents = (path / "AGENTS.md").read_text()
         self.assertEqual(without_blocks(agents), PAIR)
@@ -140,8 +140,8 @@ class ConventionBlocksTest(unittest.TestCase):
                 result = self.epicycle(path, "check", "--from", KIT, ok=False)
                 self.assertIn(f"AGENTS.md:{line}: block {name} is retired; the conventions block replaces it",
                               result.stderr)
-                result = self.epicycle(path, "install", "--from", KIT, "v1", ok=False)
-                self.assertIn(f"AGENTS.md: kit v1 has no block {name} (retired; the conventions block replaces it)",
+                result = self.epicycle(path, "install", "--from", KIT, "v0.1.0", ok=False)
+                self.assertIn(f"AGENTS.md: kit v0.1.0 has no block {name} (retired; the conventions block replaces it)",
                               result.stderr)
 
     def test_epicycle_check_fails_when_claude_md_exists_without_importing_agents_md(self):
@@ -163,7 +163,7 @@ class ConventionBlocksTest(unittest.TestCase):
         path = self.consumer(SHAPES / "titled")
         (path / "AGENTS.md").write_text("# Project\n\nIntro.\n\n```\ncode\n")
         git("commit", "-qam", "docs: an open fence", cwd=path)
-        self.epicycle(path, "install", "--from", KIT, "v1")
+        self.epicycle(path, "install", "--from", KIT, "v0.1.0")
         agents = (path / "AGENTS.md").read_text()
         self.assertEqual(without_blocks(agents), "# Project\n\nIntro.\n\n" + PAIR + "\n```\ncode\n")
         self.assertEqual(block(agents, "conventions"), CONVENTIONS)
@@ -171,7 +171,7 @@ class ConventionBlocksTest(unittest.TestCase):
         result = self.epicycle(path, "check", "--from", KIT, ok=False)
         self.assertEqual(result.stderr, "epicycle check: AGENTS.md has no ## Workflow section\n"
                                         "epicycle check: 1 failed\n")
-        self.epicycle(path, "install", "--from", KIT, "v1")
+        self.epicycle(path, "install", "--from", KIT, "v0.1.0")
         self.assertEqual((path / "AGENTS.md").read_text(), agents)
 
     def test_epicycle_check_names_a_conventions_block_outside_agents_md(self):
@@ -187,7 +187,7 @@ class ConventionBlocksTest(unittest.TestCase):
         (path / "CLAUDE.md").write_text((path / "AGENTS.md").read_text())
         (path / "AGENTS.md").unlink()
         (path / "AGENTS.md").symlink_to("CLAUDE.md")
-        self.epicycle(path, "install", "--from", KIT, "v1")
+        self.epicycle(path, "install", "--from", KIT, "v0.1.0")
         self.assertEqual((path / "CLAUDE.md").read_text().count("<!-- epicycle:conventions -->"), 2)
         self.epicycle(path, "check", "--from", KIT)
 
@@ -200,7 +200,7 @@ class ConventionBlocksTest(unittest.TestCase):
         git("add", "-A", cwd=path)
         git("commit", "-qm", "docs: link AGENTS.md to CLAUDE.md", cwd=path)
 
-        result = self.epicycle(path, "install", "--from", KIT, "v1")
+        result = self.epicycle(path, "install", "--from", KIT, "v0.1.0")
         self.assertIn("added the conventions block to AGENTS.md", result.stdout)
         self.assertTrue((path / "AGENTS.md").is_symlink())
         after = (path / "CLAUDE.md").read_text()
@@ -214,19 +214,19 @@ class ConventionBlocksTest(unittest.TestCase):
         run("git", "clone", "-q", KIT, kit, cwd=TMP)
         git("commit", "-q", "--allow-empty", "-m", "feat(blocks)!: retire the prose block", cwd=kit)
         notes = "BREAKING CHANGE:\nreplace the prose block's markers with the conventions block's"
-        git("tag", "-a", "v2", "-m", notes, cwd=kit)
+        git("tag", "-a", "v0.2.0", "-m", notes, cwd=kit)
         path = self.consumer(SHAPES / "titled")
-        self.epicycle(path, "install", "--from", kit, "v1")
+        self.epicycle(path, "install", "--from", kit, "v0.1.0")
         with open(path / "AGENTS.md", "a") as f:
             f.write("\n<!-- epicycle:prose -->\n<!-- epicycle:prose -->\n")
         git("add", "-A", cwd=path)
         git("commit", "-qm", "chore: take epicycle", cwd=path)
 
         result = self.epicycle(path, "update", "--from", kit, ok=False)
-        self.assertIn("AGENTS.md: kit v2 has no block prose (retired; the conventions block replaces it)", result.stderr)
-        self.assertEqual(result.stdout, "epicycle: release notes since v1; make the edits they name:\nv2:\n"
+        self.assertIn("AGENTS.md: kit v0.2.0 has no block prose (retired; the conventions block replaces it)", result.stderr)
+        self.assertEqual(result.stdout, "epicycle: release notes since v0.1.0; make the edits they name:\nv0.2.0:\n"
                                         "  BREAKING CHANGE:\n  replace the prose block's markers with the conventions block's\n")
-        self.assertEqual(json.loads((path / "epicycle.json").read_text())["version"], "v1")
+        self.assertEqual(json.loads((path / "epicycle.json").read_text())["version"], "v0.1.0")
 
 
 if __name__ == "__main__":

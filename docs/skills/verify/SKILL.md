@@ -33,7 +33,7 @@ Run from the checkout root. Each level includes the one before it.
 | 0 | `bin/epicycle check` | the kit consuming its own working tree: links, the marked blocks in `AGENTS.md` and `docs/skills/verify/SKILL.md` against `blocks/`, `epicycle.json`, `core.hooksPath`, the agent settings, the Workflow keys | seconds |
 | 1 | `./check` | level 0, the script tests (`tests/test_*.py`) and the distribution into fixture consumers (`tests/test-distribution`) | about two minutes |
 | user | an agent session runs `git stash drop 'stash@{9999}'` | the guard smoke test: the guard blocks the command; unguarded, it only errors that no such stash exists; run after setting up a machine, upgrading an agent CLI or a change to the guard, the hooks or the agent settings | a minute |
-| user | `scripts/release` | cuts the next `vN` from `origin/main`: see `DEVELOPMENT.md` | minutes |
+| user | `scripts/release` | tags `origin/main` as the next `vMAJOR.MINOR.PATCH`: see `DEVELOPMENT.md` | minutes |
 
 ## Gate per change kind
 

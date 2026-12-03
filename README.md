@@ -55,8 +55,9 @@ In one change on a branch:
 .epicycle/bin/epicycle check
 ```
 
-Release notes list the `BREAKING CHANGE:` footers since the previous release. After an update
-touching the guard, the hooks or the agent settings, run the guard smoke test (Hooks and guard).
+A release is an annotated tag `vMAJOR.MINOR.PATCH`; its message, the release notes, lists the
+`BREAKING CHANGE:` footers since the previous tag. After an update touching the guard, the hooks
+or the agent settings, run the guard smoke test (Hooks and guard).
 
 ## Hooks and guard
 
