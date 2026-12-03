@@ -58,10 +58,10 @@ Conventional commits: `type(scope): summary`.
   of their own.
 - Headers git writes itself pass: merges, reverts, `fixup!`, `squash!`, `amend!`.
 
-All work happens on a branch and reaches `main` through a PR the user merges with a merge
-commit. Commit each step whose check passes, then push it; an epic's task branches stay local.
-Undo with `git revert`. Never merge to `main`, force-push, rewrite pushed history, or skip
-hooks.
+All work happens on a branch `<type>/<slug>`, the type its commit type (`fix/block-compare`),
+and reaches `main` through a PR the user merges with a merge commit. Commit each step whose
+check passes, then push it; an epic's task branches stay local. Undo with `git revert`. Never
+merge to `main`, force-push, rewrite pushed history, or skip hooks.
 
 What holds these rules, once `core.hooksPath` is `.epicycle/hooks`:
 
@@ -79,7 +79,7 @@ What holds these rules, once `core.hooksPath` is `.epicycle/hooks`:
 ## Delegation
 
 Utilize subagents for self-contained tasks.
-Pick the right model based on task complexity, by role (Workflow: Models):
+Pick the right model based on task complexity, by role:
 
 - the worker model: the orchestrator, implementation, review rounds, sweeps, lookups;
 - the senior model, as subagents: planning an epic, milestone and final reviews, dispute
@@ -94,23 +94,6 @@ Group findings by root cause.
 One structural fix that deletes the mechanism beats per-finding patches,
 but consider if simpler fixes are better.
 <!-- epicycle:conventions -->
-
-## Workflow
-
-This project's values for the workflow skills and agents, cited as (Workflow: *key*).
-A key left out takes the kit's default.
-
-- **Models**: worker = Opus, senior = Fable.
-- **Plan**: the plan doc the user names; plans live outside this repository.
-- **Commit format**: the Git and Commits sections.
-- **Branches**: `<type>/<slug>` for a change (the commit type: `fix/block-compare`),
-  `epic/<nn>-<slug>` for an epic.
-- **Base check**: `./check` passes on the base.
-- **Gates**: `./check` for every change; `./check --full` for milestones and close.
-- **Always reviewed**: changes touching `bin/`, `hooks/`, `lib/`, `blocks/`, `skills/`,
-  `agents/`, `scripts/`, `check`, `epicycle.json`, `.claude/` or `.codex/`; every consumer
-  runs the kit's paths.
-- **User checks**: releases (`scripts/release`).
 
 ## Names
 
@@ -128,9 +111,9 @@ Tests build throwaway repositories from `tests/fixtures/` in a temporary directo
 
 - Scopes: `epicycle` (the `epc` command), `guard`, `hooks`, `commit-msg`, `blocks`, `skills`,
   `agents`, `release`. Omit for kit-wide changes.
-- `!` marks a change to the consumer interface: a Workflow key, a config field, a block name,
-  a hook's contract. Its `BREAKING CHANGE:` footer names the edit each consumer makes; release
-  notes are these footers.
+- `!` marks a change to the consumer interface: a config field, a block name, a hook's
+  contract. Its `BREAKING CHANGE:` footer names the edit each consumer makes; release notes
+  are these footers.
 - No attribution lines in commits or PRs.
 
 Pre-authorized, no confirmation needed: running `./check` and `bin/epc doctor`; deleting

@@ -342,7 +342,7 @@ class EpicycleTest(KitTest):
         (path / ".epicycle/hooks/pre-rebase").write_text("#!/bin/sh\n")
         os.symlink("../../.epicycle/skills/skill-gone", path / ".agents/skills/skill-gone")
         agents = (path / "AGENTS.md").read_text()
-        agents = agents.replace("second bullet", "third bullet").replace("- **Gates**", "- **Gate**")
+        agents = agents.replace("second bullet", "third bullet")
         (path / "AGENTS.md").write_text(agents)
         self.edit_config(path, checkout={"setup": ""})
         git("config", "--unset", "core.hooksPath", cwd=path)
@@ -356,12 +356,11 @@ class EpicycleTest(KitTest):
                       f"untracked file .epicycle/hooks/pre-rebase is not in {at}",
                       "link .agents/skills/skill-gone is broken",
                       "block block-one differs from",
-                      "unknown Workflow key 'Gate'",
                       "epicycle.json: checkout.setup must be a non-empty string",
                       "core.hooksPath is unset",
                       ".claude/settings.json: missing the deny entry Bash(git commit --no-verify:*)"):
             self.assertIn(named, result.stderr)
-        self.assertIn("epc doctor: 8 failed", result.stderr)
+        self.assertIn("epc doctor: 7 failed", result.stderr)
 
     def test_epc_check_exits_non_zero_naming_epc_doctor(self):
         path = self.consumer()
@@ -562,16 +561,31 @@ class EpicycleTest(KitTest):
         self.assertFalse((path / ".epicycle").exists())
         self.assertEqual(git("status", "--porcelain", "--", "AGENTS.md", "CLAUDE.md", "epicycle.json", cwd=path), "")
 
-    def test_doctor_names_each_workflow_bullet_outside_the_key_form(self):
+    def test_epc_doctor_names_a_leftover_workflow_section_and_where_each_of_its_keys_lives(self):
         path = self.consumer()
         agents = (path / "AGENTS.md").read_text()
-        bullets = "- **Gate:** x\n- Gate: x\n- **Gate** — x\n"
-        (path / "AGENTS.md").write_text(agents.replace("- **Gates**: `true`.\n", "- **Gates**: `true`.\n" + bullets))
-        line = agents.split("\n").index("- **Gates**: `true`.") + 2
+        section = ("## Workflow\n\nValues for the workflow skills.\n\n"
+                   "- **Spec**: `docs/spec.md`.\n- **Gates**: `true`.\n- **Models**: worker and senior.\n"
+                   "- **Notes**: a key the kit never had.\n\n")
+        (path / "AGENTS.md").write_text(agents.replace("<!-- epicycle:block-one -->\n", section + "<!-- epicycle:block-one -->\n", 1))
+        line = len(agents[:agents.index("<!-- epicycle:block-one -->")].splitlines()) + 1
         result = self.epc(path, "doctor", "--from", KIT, ok=False)
-        for number in (line, line + 1, line + 2):
-            self.assertIn(f"AGENTS.md:{number}: Workflow bullet is not in the form - **Key**: value", result.stderr)
-        self.assertIn("epc doctor: 3 failed", result.stderr)
+        self.assertEqual(result.stderr.splitlines(), [
+            f"epc doctor: AGENTS.md:{line}: the ## Workflow section is removed; move each value to its home, "
+            "then delete the section",
+            f"epc doctor: AGENTS.md:{line + 4}: Workflow key Spec: a section of the project's own in AGENTS.md "
+            "states it",
+            f"epc doctor: AGENTS.md:{line + 5}: Workflow key Gates: the verify skill holds the gate per change "
+            "kind; check.merge of epicycle.json, the Milestone and Close gates",
+            f"epc doctor: AGENTS.md:{line + 6}: Workflow key Models: deliver and the conventions block state the "
+            "model per role; delete it",
+            "epc doctor: 4 failed"])
+
+    def test_epc_doctor_passes_on_an_agents_md_without_a_workflow_section(self):
+        path = self.consumer()
+        self.assertNotIn("## Workflow", (path / "AGENTS.md").read_text())
+        result = self.epc(path, "doctor", "--from", KIT)
+        self.assertEqual(result.stderr, "")
 
     def test_install_from_a_checkout_pins_a_tag_by_name_and_another_revision_by_commit(self):
         kit = self.dir / "kit"

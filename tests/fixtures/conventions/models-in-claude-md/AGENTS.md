@@ -2,10 +2,6 @@
 
 Asset repository and pipeline.
 
-## Workflow
-
-- **Gates**: `true` for every change.
-
 <!-- epicycle:conventions -->
 <!-- epicycle:conventions -->
 

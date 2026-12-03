@@ -1,10 +1,5 @@
 # Project
 
-## Workflow
-
-- **Plan**: `plan/<nn>-<slug>.md`.
-- **Gates**: `true` for every change.
-
 <!-- epicycle:conventions -->
 <!-- epicycle:conventions -->
 

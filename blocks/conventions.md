@@ -46,10 +46,10 @@ Conventional commits: `type(scope): summary`.
   of their own.
 - Headers git writes itself pass: merges, reverts, `fixup!`, `squash!`, `amend!`.
 
-All work happens on a branch and reaches `main` through a PR the user merges with a merge
-commit. Commit each step whose check passes, then push it; an epic's task branches stay local.
-Undo with `git revert`. Never merge to `main`, force-push, rewrite pushed history, or skip
-hooks.
+All work happens on a branch `<type>/<slug>`, the type its commit type (`fix/block-compare`),
+and reaches `main` through a PR the user merges with a merge commit. Commit each step whose
+check passes, then push it; an epic's task branches stay local. Undo with `git revert`. Never
+merge to `main`, force-push, rewrite pushed history, or skip hooks.
 
 What holds these rules, once `core.hooksPath` is `.epicycle/hooks`:
 
@@ -67,7 +67,7 @@ What holds these rules, once `core.hooksPath` is `.epicycle/hooks`:
 ## Delegation
 
 Utilize subagents for self-contained tasks.
-Pick the right model based on task complexity, by role (Workflow: Models):
+Pick the right model based on task complexity, by role:
 
 - the worker model: the orchestrator, implementation, review rounds, sweeps, lookups;
 - the senior model, as subagents: planning an epic, milestone and final reviews, dispute

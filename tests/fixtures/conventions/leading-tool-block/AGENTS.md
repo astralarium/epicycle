@@ -11,11 +11,6 @@ Use the repository's installed tool.
 
 The tool is a global install; the workspace root is `code/`.
 
-## Workflow
-
-- **Plan**: `plan/<nn>-<slug>.md`.
-- **Gates**: `true` for every change.
-
 <!-- epicycle:conventions -->
 <!-- epicycle:conventions -->
 

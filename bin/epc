@@ -15,8 +15,8 @@ Usage:
   doctor    names each missing or stale piece: copy, links, blocks (a retired one with its
             replacement), the conventions block in `AGENTS.md`, a `CLAUDE.md` importing
             `AGENTS.md`, config (a removed field with its home), `core.hooksPath`, agent
-            settings, Workflow keys, and the verify skill when the kit has deliver, implementer or
-            reviewer
+            settings, a leftover `## Workflow` section of `AGENTS.md` (each key with its home),
+            and the verify skill when the kit has deliver, implementer or reviewer
   --from    a local kit checkout in place of the kit's remote; <version> is any revision there
 
 A release is an annotated tag vMAJOR.MINOR.PATCH on the kit's remote; its message holds the
@@ -75,11 +75,29 @@ ALWAYS_TAKEN = ("hooks", "bin", "lib", "blocks", "skills", "agents")
 # ../../.epicycle/<folder>/<name><suffix>.
 LINKS = ((".claude/skills", "skills", ""), (".agents/skills", "skills", ""), (".claude/agents", "agents", ".md"))
 
-WORKFLOW_KEYS = (
-    "Models", "Spec", "Increments", "Epic preconditions", "Plan", "Commit format", "Branches",
-    "Worktree", "Base check", "Gates", "Always reviewed", "Architecture", "Acceptance",
-    "User checks", "UI driver", "Design phase",
-)
+WORKFLOW = "## Workflow"
+OWN_PROSE = "a section of the project's own in AGENTS.md states it"
+# Key of the removed ## Workflow section of AGENTS.md -> where its value lives now.
+WORKFLOW_HOMES = {
+    "Models": "deliver and the conventions block state the model per role; delete it",
+    "Spec": OWN_PROSE,
+    "Increments": OWN_PROSE,
+    "Epic preconditions": OWN_PROSE,
+    "Plan": "deliver states it: the plan doc the user names, else plan/<nn>-<slug>.md; delete it",
+    "Commit format": "the conventions block states it; delete it",
+    "Branches": "deliver and the conventions block state them: <type>/<slug>; delete it",
+    "Worktree": "deliver states its git worktree commands; delete it",
+    "Base check": "the verify skill holds it",
+    "Gates": "the verify skill holds the gate per change kind; check.merge of epicycle.json, the "
+             "Milestone and Close gates",
+    "Always reviewed": "deliver reviews every change and every task; delete it",
+    "Architecture": OWN_PROSE,
+    "Acceptance": OWN_PROSE,
+    "User checks": "the verify skill holds them",
+    "UI driver": "found by its block markers: the skill holding ui-workflow, the agent holding "
+                 "ui-driver; delete it",
+    "Design phase": OWN_PROSE,
+}
 
 CLAUDE_SETTINGS = ".claude/settings.json"
 CODEX_HOOKS = ".codex/hooks.json"
@@ -847,33 +865,28 @@ def check_claude_import(root):
 
 
 def check_workflow(root):
-    path = root / "AGENTS.md"
+    """A leftover ## Workflow section of AGENTS.md, and per key in it, where its value lives."""
+    path = root / AGENTS_MD
     if not path.is_file():
-        return ["AGENTS.md is missing; it holds the ## Workflow section"]
+        return []
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except UnicodeDecodeError as error:
-        return [f"AGENTS.md is not valid UTF-8 ({error.reason} at byte {error.start})"]
-    try:
-        start = next(i for i, line in enumerate(lines) if line.strip() == "## Workflow")
-    except StopIteration:
-        return ["AGENTS.md has no ## Workflow section"]
-    problems, seen = [], set()
-    for number, line in enumerate(lines[start + 1:], start + 2):
-        if re.match(r"#{1,2}\s", line):
+        lines = read_lines(root, AGENTS_MD)
+    except Failure as error:
+        return [str(error)]
+    start = next((i for i, line in outside_code(lines) if line.strip() == WORKFLOW), None)
+    if start is None:
+        return []
+    problems = [f"{AGENTS_MD}:{start + 1}: the {WORKFLOW} section is removed; move each value to its "
+                "home, then delete the section"]
+    for i, line in outside_code(lines):
+        if i <= start:
+            continue
+        if re.match(r"#{1,2}\s", line) or line.startswith(MARKER_TEXT):
             break
-        if not re.match(r"[-*+]\s", line):
-            continue
-        match = re.match(r"[-*+]\s+(\*\*|__)(.+?)\1\s*:", line)
-        if not match:
-            problems.append(f"AGENTS.md:{number}: Workflow bullet is not in the form - **Key**: value")
-            continue
-        key = match.group(2).strip()
-        if key not in WORKFLOW_KEYS:
-            problems.append(f"AGENTS.md:{number}: unknown Workflow key {key!r}")
-        elif key in seen:
-            problems.append(f"AGENTS.md:{number}: Workflow key {key!r} appears twice")
-        seen.add(key)
+        match = re.match(r"\s*[-*+]\s+(\*\*|__)(.+?)\1\s*:", line)
+        key = match and match.group(2).strip()
+        if key in WORKFLOW_HOMES:
+            problems.append(f"{AGENTS_MD}:{i + 1}: Workflow key {key}: {WORKFLOW_HOMES[key]}")
     return problems
 
 

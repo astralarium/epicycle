@@ -39,7 +39,11 @@ Run from the checkout root; `epicycle.json` names them.
   about three minutes.
 
 `bin/epc doctor` checks the rest of the kit consuming itself: links, `epicycle.json`,
-`core.hooksPath`, the agent settings, the Workflow keys.
+`core.hooksPath`, the agent settings.
+
+## Base check
+
+`./check` passes on the base before work starts.
 
 ## Gate per change kind
 

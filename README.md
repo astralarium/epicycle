@@ -47,9 +47,9 @@ names anything missing or out of date. Commands and options: the `bin/epc` heade
 |---|---|
 | Conventions | `AGENTS.md`, the `conventions` block (`epc install` adds it, creating `AGENTS.md`); a `CLAUDE.md` imports it with a line `@AGENTS.md` |
 | Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `conventions` block |
-| Workflow keys | `AGENTS.md`, `## Workflow` (below) |
+| Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, if any | `AGENTS.md`, the project's own sections naming them; deliver and the agents follow what it names |
 | Kit config | `epicycle.json` |
-| Verify ladder | `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex |
+| Verify ladder: the gate per change kind, the base check, user checks | `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex |
 | UI driver, if any | a workflow skill opening with `ui-workflow` (then Driver, Launch and session, Limits) and a driver agent opening with `ui-driver` (then Tools, App notes); a Codex `.toml` agent holds its block in `developer_instructions` |
 | Guard hooks and permission entries | `.claude/settings.json`, `.codex/hooks.json` |
 | Hooks setup | the project's setup command: `git config core.hooksPath .epicycle/hooks` |
@@ -98,30 +98,6 @@ guard="$(git rev-parse --show-toplevel 2>/dev/null)/.epicycle/bin/guard-git-comm
 [ -x "$guard" ] || exit 0   # a checkout without the kit runs unguarded
 exec "$guard" --cwd "$PWD" -- "$1"   # $1: the command about to run
 ```
-
-## Workflow keys
-
-`AGENTS.md` sets one `- **Key**: value` bullet per key under `## Workflow`; skills and agents
-cite them as (Workflow: *Key*). A key left out takes the default.
-
-| Key | Holds | Default |
-|---|---|---|
-| Models | worker and senior model | worker = Opus, senior = Fable |
-| Spec | the document deciding behaviour | absent |
-| Increments | the spec's units of work | absent |
-| Epic preconditions | what holds before an epic starts | absent |
-| Plan | where plan docs live | `plan/<nn>-<slug>.md` |
-| Commit format | the commit message rules | the Git section of `AGENTS.md` |
-| Branches | branch names per kind of work | `<type>/<slug>` for a change, `epic/<nn>-<slug>` for an epic |
-| Worktree | creating and removing a worktree | `git worktree add` in `../<repo>.worktrees/`, one folder per branch; `git worktree remove` |
-| Base check | what passes on a base before work | level 0 of the `verify` ladder |
-| Gates | gates per change, milestone and close | the `verify` skill: Gate per change kind, Milestone, Close |
-| Always reviewed | paths always reviewed | `.epicycle/`, `epicycle.json`, `.claude/`, `.codex/` |
-| Architecture | module map and dependency rules | absent |
-| Acceptance | accepted designs UI work cites | absent |
-| User checks | what only the user verifies | the `verify` ladder's user levels |
-| UI driver | the skill and agent driving the running app | absent |
-| Design phase | the skill producing proposed designs | absent |
 
 ## Development
 

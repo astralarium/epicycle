@@ -171,9 +171,7 @@ class ConventionBlocksTest(unittest.TestCase):
         self.assertEqual(without_blocks(agents), "# Project\n\nIntro.\n\n" + PAIR + "\n```\ncode\n")
         self.assertEqual(block(agents, "conventions"), CONVENTIONS)
         git("config", "core.hooksPath", ".epicycle/hooks", cwd=path)
-        result = self.epc(path, "doctor", "--from", KIT, ok=False)
-        self.assertEqual(result.stderr, "epc doctor: AGENTS.md has no ## Workflow section\n"
-                                        "epc doctor: 1 failed\n")
+        self.epc(path, "doctor", "--from", KIT)
         self.epc(path, "install", "--from", KIT, "v0.1.0")
         self.assertEqual((path / "AGENTS.md").read_text(), agents)
 
