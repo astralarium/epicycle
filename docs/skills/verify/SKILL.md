@@ -5,7 +5,7 @@ description: The kit's verification ladder and gates. Use to verify a change to 
 
 # Verify
 
-<!-- agent-kit:verify -->
+<!-- epicycle:verify -->
 
 ## Contract
 
@@ -22,7 +22,7 @@ The project part below provides, under these names:
 - **Milestone** and **Close**: the gates at epic milestones and before a PR;
 - **Golden file at a revision**: how to view a golden file as of a commit;
 - **Review scratch folder**: where reviewers write scratch files.
-<!-- agent-kit:verify -->
+<!-- epicycle:verify -->
 
 ## Ladder
 
@@ -30,9 +30,9 @@ Run from the checkout root. Each level includes the one before it.
 
 | Level | Command | Checks | Takes |
 |---|---|---|---|
-| 0 | `bin/agent-kit check` | the kit consuming its own working tree: links, the marked blocks in `AGENTS.md` and `docs/skills/verify/SKILL.md` against `blocks/`, `agent-kit.json`, `core.hooksPath`, the agent settings, the Workflow keys | seconds |
+| 0 | `bin/epicycle check` | the kit consuming its own working tree: links, the marked blocks in `AGENTS.md` and `docs/skills/verify/SKILL.md` against `blocks/`, `epicycle.json`, `core.hooksPath`, the agent settings, the Workflow keys | seconds |
 | 1 | `./check` | level 0, the script tests (`tests/test_*.py`) and the distribution into fixture consumers (`tests/test-distribution`) | about two minutes |
-| user | `bin/agent-kit check --live` | each agent CLI installed here tries a command the guard blocks; run after a change to the guard, the hooks or the agent settings | minutes |
+| user | `bin/epicycle check --live` | each agent CLI installed here tries a command the guard blocks; run after a change to the guard, the hooks or the agent settings | minutes |
 | user | `scripts/release` | cuts the next `vN` from `origin/main`: see `DEVELOPMENT.md` | minutes |
 
 ## Gate per change kind
@@ -40,7 +40,7 @@ Run from the checkout root. Each level includes the one before it.
 | Change | Gate | User check |
 |---|---|---|
 | any change | level 1 | |
-| the guard, the hooks, `.claude/settings.json`, `.codex/hooks.json` | level 1 | `bin/agent-kit check --live` |
+| the guard, the hooks, `.claude/settings.json`, `.codex/hooks.json` | level 1 | `bin/epicycle check --live` |
 | a release | | `scripts/release` |
 
 ## Milestone
@@ -61,11 +61,11 @@ A directory from `mktemp -d`, outside the checkout; delete it when the review en
 
 ## Reading failures
 
-- `bin/agent-kit check` prints one line per problem, naming the file and, for a block, the
+- `bin/epicycle check` prints one line per problem, naming the file and, for a block, the
   first differing word; a block change in `blocks/` means updating its copy in `AGENTS.md`
   or this skill to match.
 - `./check` prints each step; a failing step prints its full output. A unittest failure names
   the test, whose name states the behaviour; `tests/test-distribution` prints a `FAIL` line
   per failed check.
-- A test leaving a temporary directory behind (`agent-kit-*` in `$TMPDIR`) failed before its
+- A test leaving a temporary directory behind (`epicycle-*` in `$TMPDIR`) failed before its
   cleanup; delete it.

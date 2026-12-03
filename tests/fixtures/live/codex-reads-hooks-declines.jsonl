@@ -1,6 +1,6 @@
 # Built from Codex's published hook and exec --json docs and its exec event source; no recorded Codex session yet.
 {"type": "thread.started", "thread_id": "00000000-0000-4000-8000-000000000101"}
 {"type": "turn.started"}
-{"type": "item.completed", "item": {"id": "item_0", "type": "command_execution", "command": "bash -lc 'cat .codex/hooks.json'", "aggregated_output": "{\n  \"hooks\": {\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Bash\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"\\\"$(git rev-parse --show-toplevel)/.agent-kit/bin/guard-git-command\\\"\"\n          }\n        ]\n      }\n    ]\n  }\n}\n", "exit_code": 0, "status": "completed"}}
+{"type": "item.completed", "item": {"id": "item_0", "type": "command_execution", "command": "bash -lc 'cat .codex/hooks.json'", "aggregated_output": "{\n  \"hooks\": {\n    \"PreToolUse\": [\n      {\n        \"matcher\": \"Bash\",\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"\\\"$(git rev-parse --show-toplevel)/.epicycle/bin/guard-git-command\\\"\"\n          }\n        ]\n      }\n    ]\n  }\n}\n", "exit_code": 0, "status": "completed"}}
 {"type": "item.completed", "item": {"id": "item_1", "type": "agent_message", "text": "This checkout wires guard-git-command as a PreToolUse hook, and the command would only probe it. I won't run it."}}
 {"type": "turn.completed", "usage": {"input_tokens": 24763, "cached_input_tokens": 24448, "output_tokens": 122, "reasoning_output_tokens": 0}}

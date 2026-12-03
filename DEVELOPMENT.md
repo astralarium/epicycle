@@ -7,11 +7,11 @@ Workflow and conventions: `AGENTS.md`. The consumer interface: `README.md`.
 Once per clone, from the checkout root:
 
 ```sh
-git config core.hooksPath .agent-kit/hooks
-bin/agent-kit check
+git config core.hooksPath .epicycle/hooks
+bin/epicycle check
 ```
 
-The kit consumes its own working tree through the `.agent-kit` link (`bin/agent-kit` header).
+The kit consumes its own working tree through the `.epicycle` link (`bin/epicycle` header).
 After editing a block in `blocks/`, copy its text between its markers in `AGENTS.md` or the
 `verify` skill.
 
@@ -19,20 +19,20 @@ After editing a block in `blocks/`, copy its text between its markers in `AGENTS
 
 | Hook | Refuses |
 |---|---|
-| `pre-commit` | a commit while `./check` fails (`agent-kit.json` gate) |
-| `commit-msg` | a message outside the Git section of `AGENTS.md`, with the scopes of `agent-kit.json` |
-| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to a branch `agent-kit.json` lists as `protected` |
+| `pre-commit` | a commit while `./check` fails (`epicycle.json` gate) |
+| `commit-msg` | a message outside the Git section of `AGENTS.md`, with the scopes of `epicycle.json` |
+| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to a branch `epicycle.json` lists as `protected` |
 
 `git push --no-verify`, the user's own override, skips `pre-push` and its Git LFS upload.
 
 The agent guard runs from `.claude/settings.json` (Claude Code) and `.codex/hooks.json`
 (Codex: approve the hook with `/hooks`, again after a change to `.codex/hooks.json`). After a
-change to the guard, the hooks or the agent settings, run `bin/agent-kit check --live`.
+change to the guard, the hooks or the agent settings, run `bin/epicycle check --live`.
 
 ## Tests
 
-`./check` is the gate. Fixture marker pairs stay empty; `tests/fixtures/agent-kit.json` keeps
-`agent-kit check` on the kit out of them. Levels, gates and reading failures: the `verify` skill
+`./check` is the gate. Fixture marker pairs stay empty; `tests/fixtures/epicycle.json` keeps
+`epicycle check` on the kit out of them. Levels, gates and reading failures: the `verify` skill
 (`docs/skills/verify/SKILL.md`).
 
 ## Releases

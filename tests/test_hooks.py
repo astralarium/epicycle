@@ -1,5 +1,5 @@
-"""The kit's git hooks in consumer checkouts: `.agent-kit/` holding the kit's hooks/, bin/ and
-lib/, `agent-kit.json` at the root and core.hooksPath at `.agent-kit/hooks`.
+"""The kit's git hooks in consumer checkouts: `.epicycle/` holding the kit's hooks/, bin/ and
+lib/, `epicycle.json` at the root and core.hooksPath at `.epicycle/hooks`.
 
 Each hook case runs in its own repository with a local bare remote, once in the main checkout
 and once in a linked worktree, starting on main, while a second linked worktree of the same
@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 KIT_PATHS = ("hooks", "bin", "lib")
 
 ENV = {k: v for k, v in os.environ.items()
-       if not k.startswith(("GIT_", "AGENT_KIT_", "KIT_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
+       if not k.startswith(("GIT_", "EPICYCLE_", "KIT_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
 ENV.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", XDG_CONFIG_HOME=os.devnull,
            GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.invalid",
            GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid")
@@ -65,11 +65,11 @@ def git(*args, cwd, env=None, check=True):
 
 
 def take_kit(checkout, data):
-    """The kit's working-tree hooks, bin and lib in .agent-kit/, the config and core.hooksPath."""
+    """The kit's working-tree hooks, bin and lib in .epicycle/, the config and core.hooksPath."""
     for path in KIT_PATHS:
-        shutil.copytree(ROOT / path, checkout / ".agent-kit" / path, ignore=shutil.ignore_patterns("__pycache__"))
-    (checkout / "agent-kit.json").write_text(json.dumps(data, indent=2) + "\n")
-    git("config", "core.hooksPath", ".agent-kit/hooks", cwd=checkout)
+        shutil.copytree(ROOT / path, checkout / ".epicycle" / path, ignore=shutil.ignore_patterns("__pycache__"))
+    (checkout / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
+    git("config", "core.hooksPath", ".epicycle/hooks", cwd=checkout)
 
 
 def consumer(checkout, data, env, branch="main"):
@@ -77,12 +77,12 @@ def consumer(checkout, data, env, branch="main"):
     git("init", "-q", "-b", branch, checkout, cwd=checkout.parent)
     take_kit(checkout, data)
     git("add", "-A", cwd=checkout)
-    git("commit", "-q", "--no-verify", "-m", "chore: take the agent kit", cwd=checkout, env=env)
+    git("commit", "-q", "--no-verify", "-m", "chore: take epicycle", cwd=checkout, env=env)
 
 
 def setUpModule():
     global TMP, STUBS
-    TMP = Path(tempfile.mkdtemp(prefix="agent-kit-hooks.")).resolve()
+    TMP = Path(tempfile.mkdtemp(prefix="epicycle-hooks.")).resolve()
     STUBS = TMP / "stubs"
     STUBS.mkdir()
     (STUBS / "git-lfs").write_text(STUB_LFS)
@@ -125,9 +125,9 @@ class HookCase(NamedTuple):
     args: list
     # The refusal's stderr text up to a `:`, opening with the hook's name; None for success.
     refusal: Optional[str]
-    # Git LFS on in agent-kit.json.
+    # Git LFS on in epicycle.json.
     lfs: bool = False
-    # agent-kit.json's protected list; None leaves it out.
+    # epicycle.json's protected list; None leaves it out.
     protected: Optional[list] = None
     # The stub git-lfs first on PATH; otherwise the installed git-lfs runs.
     stub_lfs: bool = True
@@ -415,15 +415,15 @@ class HookTest(unittest.TestCase):
         git("add", "code.txt", cwd=work)
         self.commit(work, "feat: add code")
         git("push", "-q", "origin", "feature", cwd=work, env=self.env)
-        guard = run(work / ".agent-kit" / "bin" / "guard-git-command", "--cwd", work, "--", "git reset --hard",
+        guard = run(work / ".epicycle" / "bin" / "guard-git-command", "--cwd", work, "--", "git reset --hard",
                     cwd=work, env=self.env, check=False)
         self.assertEqual(guard.returncode, 2, guard.stderr)
         self.assertIn("git-lfs pre-push", lfs_log(self.dir))
-        self.assertEqual([str(p.relative_to(work)) for p in (work / ".agent-kit").rglob("__pycache__")], [])
+        self.assertEqual([str(p.relative_to(work)) for p in (work / ".epicycle").rglob("__pycache__")], [])
 
     def test_pre_push_refuses_input_it_cannot_read(self):
         work = self.lfs_consumer(lfs=False)
-        result = run(work / ".agent-kit" / "hooks" / "pre-push", "origin", self.dir / "remote.git", cwd=work,
+        result = run(work / ".epicycle" / "hooks" / "pre-push", "origin", self.dir / "remote.git", cwd=work,
                      env=self.env, check=False, input="refs/heads/feature garbage\n")
         self.assertEqual(result.returncode, 1)
         self.assertIn("pre-push: cannot read pre-push input: refs/heads/feature garbage", result.stderr)
@@ -436,7 +436,7 @@ class HookTest(unittest.TestCase):
         git("remote", "add", "origin", self.dir / "remote.git", cwd=work)
         result = git("push", "-q", "origin", "main", cwd=work, env=self.env, check=False)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("pre-push: refusing an update of main on origin: agent-kit.json lists it as protected; "
+        self.assertIn("pre-push: refusing an update of main on origin: epicycle.json lists it as protected; "
                       "the user's override is `git push --no-verify`", result.stderr)
         self.assertEqual(git("for-each-ref", cwd=self.dir / "remote.git").stdout, "")
 
@@ -464,10 +464,10 @@ class HookTest(unittest.TestCase):
         before_kit = git("rev-parse", "HEAD", cwd=main).stdout.strip()
         take_kit(main, config(lfs=True))
         git("add", "-A", cwd=main)
-        self.commit(main, "chore: take the agent kit", env=self.env)
+        self.commit(main, "chore: take epicycle", env=self.env)
         # Another kit commit's post-checkout: the kit's, logging the path of the copy that runs.
         git("switch", "-q", "-c", "other", cwd=main)
-        hook = main / ".agent-kit" / "hooks" / "post-checkout"
+        hook = main / ".epicycle" / "hooks" / "post-checkout"
         shebang, rest = hook.read_text().split("\n", 1)
         hook.write_text(f"{shebang}\nimport os; open(os.environ['KIT_TEST_HOOK_LOG'], 'a')"
                         f".write(os.path.realpath(__file__) + '\\n')\n{rest}")
@@ -479,7 +479,7 @@ class HookTest(unittest.TestCase):
         env = dict(self.env, KIT_TEST_HOOK_LOG=str(hook_log))
         (self.dir / "lfs.log").unlink()
         git("worktree", "add", "-q", "../other", "other", cwd=main, env=env)
-        own = (self.dir / "other" / ".agent-kit" / "hooks" / "post-checkout").resolve()
+        own = (self.dir / "other" / ".epicycle" / "hooks" / "post-checkout").resolve()
         self.assertEqual(hook_log.read_text().split(), [str(own)])
         self.assertEqual(lfs_log(self.dir).count("git-lfs post-checkout"), 1)
 

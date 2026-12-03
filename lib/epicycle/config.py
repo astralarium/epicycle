@@ -1,6 +1,6 @@
-"""The checkout and its `agent-kit.json`, as the hooks and the commit checker read them.
+"""The checkout and its `epicycle.json`, as the hooks and the commit checker read them.
 
-Holds the schema of gate, scopes, lfs and protected (fields: the `bin/agent-kit` header); the
+Holds the schema of gate, scopes, lfs and protected (fields: the `bin/epicycle` header); the
 hooks refuse a config that breaks it.
 """
 
@@ -10,7 +10,7 @@ import re
 import subprocess
 from pathlib import Path
 
-CONFIG = "agent-kit.json"
+CONFIG = "epicycle.json"
 # A commit scope: the characters package and directory names use.
 SCOPE = r"[A-Za-z0-9._-]+"
 SCOPE_WORDS = "letters, digits, `.`, `_` and `-`"

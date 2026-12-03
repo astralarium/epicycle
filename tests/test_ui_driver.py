@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_agent_kit import AGENT_KIT, ENV, FIXTURES, ROOT, block, git, run, without_blocks
+from test_epicycle import EPICYCLE, ENV, FIXTURES, ROOT, block, git, run, without_blocks
 
 try:
     import tomllib
@@ -36,7 +36,7 @@ HOLDERS = {
 
 def setUpModule():
     global TMP, KIT
-    TMP = Path(tempfile.mkdtemp(prefix="agent-kit-ui-driver."))
+    TMP = Path(tempfile.mkdtemp(prefix="epicycle-ui-driver."))
     KIT = TMP / "kit"
     run("git", "init", "-q", "-b", "main", KIT, cwd=TMP)
     for name in KIT_PATHS:
@@ -62,13 +62,13 @@ class UiDriverBlocksTest(unittest.TestCase):
         shutil.copytree(shape, path, dirs_exist_ok=True)
         for settings in (".claude", ".codex"):
             shutil.copytree(FIXTURES / "consumers" / "consumer-subset" / settings, path / settings)
-        (path / "agent-kit.json").write_text(json.dumps(CONFIG, indent=2) + "\n")
+        (path / "epicycle.json").write_text(json.dumps(CONFIG, indent=2) + "\n")
         git("add", "-A", cwd=path)
         git("commit", "-qm", "chore: start", cwd=path)
         return path
 
-    def agent_kit(self, cwd, *args):
-        result = run(AGENT_KIT, *args, cwd=cwd, env=ENV, check=False)
+    def epicycle(self, cwd, *args):
+        result = run(EPICYCLE, *args, cwd=cwd, env=ENV, check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
@@ -79,22 +79,22 @@ class UiDriverBlocksTest(unittest.TestCase):
                 path = self.consumer(SHAPES / shape)
                 before = {rel: (path / rel).read_text() for rel in holders}
 
-                self.agent_kit(path, "install", "--from", KIT, "v1")
-                git("config", "core.hooksPath", ".agent-kit/hooks", cwd=path)
-                self.agent_kit(path, "check", "--from", KIT)
+                self.epicycle(path, "install", "--from", KIT, "v1")
+                git("config", "core.hooksPath", ".epicycle/hooks", cwd=path)
+                self.epicycle(path, "check", "--from", KIT)
 
                 after = {rel: (path / rel).read_text() for rel in holders}
                 for rel, name in holders.items():
                     self.assertEqual(block(after[rel], name), kit_block(name), rel)
                     self.assertEqual(without_blocks(after[rel]), before[rel], rel)
 
-                self.agent_kit(path, "install", "--from", KIT, "v1")
+                self.epicycle(path, "install", "--from", KIT, "v1")
                 self.assertEqual({rel: (path / rel).read_text() for rel in holders}, after)
 
     @unittest.skipIf(tomllib is None, "tomllib needs Python 3.11")
     def test_the_codex_driver_stays_valid_toml_with_the_block_in_its_developer_instructions(self):
         path = self.consumer(SHAPES / "browser")
-        self.agent_kit(path, "install", "--from", KIT, "v1")
+        self.epicycle(path, "install", "--from", KIT, "v1")
         with open(path / "docs" / "agents" / "browser-driver.toml", "rb") as f:
             agent = tomllib.load(f)
         self.assertIn(kit_block("ui-driver"), agent["developer_instructions"])

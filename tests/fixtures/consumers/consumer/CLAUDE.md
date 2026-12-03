@@ -2,7 +2,7 @@
 
 Project text.
 
-<!-- agent-kit:block-two -->
-<!-- agent-kit:block-two -->
+<!-- epicycle:block-two -->
+<!-- epicycle:block-two -->
 
 @AGENTS.md

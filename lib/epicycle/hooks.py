@@ -87,7 +87,7 @@ def post_checkout(here, args):
     """`git worktree add` runs the calling checkout's post-checkout inside the new worktree: the
     copy `here` hands off to that worktree's own copy, and does nothing where it has none."""
     try:
-        own = config.checkout_root() / ".agent-kit" / "hooks" / "post-checkout"
+        own = config.checkout_root() / ".epicycle" / "hooks" / "post-checkout"
     except config.ConfigError:
         return 0
     if own.resolve() != Path(here).resolve():

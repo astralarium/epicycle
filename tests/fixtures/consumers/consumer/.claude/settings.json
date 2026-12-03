@@ -5,10 +5,10 @@
       "Bash(git commit -n:*)"
     ],
     "ask": [
-      "Edit(/.agent-kit/**)",
-      "Write(/.agent-kit/**)",
-      "Edit(/agent-kit.json)",
-      "Write(/agent-kit.json)",
+      "Edit(/.epicycle/**)",
+      "Write(/.epicycle/**)",
+      "Edit(/epicycle.json)",
+      "Write(/epicycle.json)",
       "Edit(/.claude/settings.json)",
       "Write(/.claude/settings.json)",
       "Edit(/.claude/settings.local.json)",
@@ -24,7 +24,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$CLAUDE_PROJECT_DIR\"/.agent-kit/bin/guard-git-command"
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.epicycle/bin/guard-git-command"
           }
         ]
       }

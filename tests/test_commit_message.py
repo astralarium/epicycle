@@ -1,4 +1,4 @@
-"""bin/check-commit-message in a checkout whose agent-kit.json lists scopes and names a scope
+"""bin/check-commit-message in a checkout whose epicycle.json lists scopes and names a scope
 command."""
 
 import json
@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 CHECKER = ROOT / "bin" / "check-commit-message"
 
 ENV = {k: v for k, v in os.environ.items()
-       if not k.startswith(("GIT_", "AGENT_KIT_", "KIT_")) and k != "CLAUDE_PROJECT_DIR"}
+       if not k.startswith(("GIT_", "EPICYCLE_", "KIT_")) and k != "CLAUDE_PROJECT_DIR"}
 ENV.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
 
 CONFIG = {"version": "", "commit": "", "skills": [], "agents": [], "gate": {"command": "true"},
@@ -48,13 +48,13 @@ def bang_message(paragraph):
 
 class CommitMessageTest(unittest.TestCase):
     def setUp(self):
-        self.dir = Path(tempfile.mkdtemp(prefix="agent-kit-commit-msg.")).resolve()
+        self.dir = Path(tempfile.mkdtemp(prefix="epicycle-commit-msg.")).resolve()
         self.addCleanup(shutil.rmtree, self.dir)
         subprocess.run(["git", "init", "-q", str(self.dir)], env=ENV, check=True)
         self.configure(CONFIG)
 
     def configure(self, data):
-        (self.dir / "agent-kit.json").write_text(json.dumps(data))
+        (self.dir / "epicycle.json").write_text(json.dumps(data))
 
     def checker(self, *args):
         return subprocess.run([str(CHECKER), *args], cwd=self.dir, env=ENV, capture_output=True, text=True)
@@ -83,7 +83,7 @@ class CommitMessageTest(unittest.TestCase):
 
     def test_refuses_a_listed_scope_outside_the_scope_characters_naming_it(self):
         self.configure(dict(CONFIG, scopes={"list": ["app", "my pkg"]}))
-        self.assert_refuses("feat(app): add a thing\n", "agent-kit.json: scopes.list: `my pkg` is not a scope")
+        self.assert_refuses("feat(app): add a thing\n", "epicycle.json: scopes.list: `my pkg` is not a scope")
 
     def test_refuses_a_scope_the_scope_command_prints_outside_the_scope_characters_naming_it(self):
         self.configure(dict(CONFIG, scopes={"list": ["app"], "command": "printf '@org/pkg\\n'"}))
@@ -151,7 +151,7 @@ class CommitMessageTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("commit message: message is not valid UTF-8", result.stderr)
 
-    def test_refuses_a_config_without_a_required_field_naming_it_as_agent_kit_check_does(self):
+    def test_refuses_a_config_without_a_required_field_naming_it_as_epicycle_check_does(self):
         without_lfs = {k: v for k, v in CONFIG.items() if k != "lfs"}
         for data, named in ((dict(CONFIG, scopes={"command": "printf 'tools\\n'"}), "scopes.list is required"),
                             (dict(CONFIG, scopes={"list": "app"}), "scopes.list must be a list of non-empty strings"),
@@ -160,7 +160,7 @@ class CommitMessageTest(unittest.TestCase):
                 self.configure(data)
                 result = self.checker("--scopes")
                 self.assertEqual(result.returncode, 1)
-                self.assertIn(f"agent-kit.json: {named}", result.stderr)
+                self.assertIn(f"epicycle.json: {named}", result.stderr)
 
     def test_scopes_prints_the_configured_list_plus_the_scope_command_output(self):
         result = self.checker("--scopes")

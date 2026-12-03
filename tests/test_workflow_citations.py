@@ -1,5 +1,5 @@
 """(Workflow: Key) citations in the kit's agents, skills and blocks against the keys
-bin/agent-kit knows and the README's Workflow keys table."""
+bin/epicycle knows and the README's Workflow keys table."""
 
 import ast
 import re
@@ -12,12 +12,12 @@ CITATION = re.compile(r"\(Workflow:\s*([^)]*)\)")
 
 
 def known_keys():
-    """WORKFLOW_KEYS of bin/agent-kit, read without running it."""
-    tree = ast.parse((ROOT / "bin" / "agent-kit").read_text(encoding="utf-8"))
+    """WORKFLOW_KEYS of bin/epicycle, read without running it."""
+    tree = ast.parse((ROOT / "bin" / "epicycle").read_text(encoding="utf-8"))
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "WORKFLOW_KEYS" for t in node.targets):
             return set(ast.literal_eval(node.value))
-    raise AssertionError("bin/agent-kit defines no WORKFLOW_KEYS")
+    raise AssertionError("bin/epicycle defines no WORKFLOW_KEYS")
 
 
 def readme_keys():
@@ -45,14 +45,14 @@ class WorkflowCitationTest(unittest.TestCase):
     def test_the_agents_cite_workflow_keys(self):
         self.assertTrue(any(path.startswith("agents/") for path, _ in citations()))
 
-    def test_each_citation_names_a_key_agent_kit_knows_and_the_readme_lists(self):
+    def test_each_citation_names_a_key_epicycle_knows_and_the_readme_lists(self):
         known, listed = known_keys(), readme_keys()
         for path, key in citations():
             with self.subTest(path=path, key=key):
                 self.assertIn(key, known)
                 self.assertIn(key, listed)
 
-    def test_the_readme_table_lists_exactly_the_keys_agent_kit_knows(self):
+    def test_the_readme_table_lists_exactly_the_keys_epicycle_knows(self):
         self.assertEqual(readme_keys(), known_keys())
 
 

@@ -2,7 +2,7 @@
 (bin/guard-git-command).
 
 Each simple command is judged against the checkout it targets: a literal `cd` or `git -C` before
-it in the text, else the payload's cwd. Rules apply in checkouts holding .agent-kit/, some in every
+it in the text, else the payload's cwd. Rules apply in checkouts holding .epicycle/, some in every
 one, some in the main checkout alone. A target the guard cannot resolve (a variable, a directory
 not yet created) takes the every-checkout rules. Text the shell refuses to run (an unclosed quote)
 passes. Scope: an agent's mistakes. A command written to get around the guard is out of scope; the
@@ -19,11 +19,11 @@ from typing import NamedTuple
 
 from . import config
 
-KIT = ".agent-kit"
+KIT = ".epicycle"
 # Where a rule applies.
 EVERY = "every checkout"
 MAIN = "the main checkout"
-# The kinds of checkout holding .agent-kit/ a command targets.
+# The kinds of checkout holding .epicycle/ a command targets.
 MAIN_CHECKOUT = "main"
 # A linked worktree, or a target the guard cannot resolve.
 OTHER_CHECKOUT = "other"

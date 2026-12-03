@@ -36,7 +36,7 @@ no edit justifications, no debugging history.
 Conventional commits: `type(scope): summary`.
 
 - Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `ci`, `chore`, `style`, `revert`.
-- Scopes: those `agent-kit.json` lists or its scopes command prints; comma-separate several;
+- Scopes: those `epicycle.json` lists or its scopes command prints; comma-separate several;
   omit for project-wide changes.
 - Header: at most 72 characters, then a blank line. Summary: imperative, lowercase start, no
   period.
@@ -51,11 +51,11 @@ commit. Commit each step whose gate passes, then push it; an epic's task branche
 Undo with `git revert`. Never merge to `main`, force-push, rewrite pushed history, or skip
 hooks.
 
-What holds these rules, once `core.hooksPath` is `.agent-kit/hooks`:
+What holds these rules, once `core.hooksPath` is `.epicycle/hooks`:
 
-- `pre-commit` runs the gate of `agent-kit.json`; `commit-msg` checks the format above.
+- `pre-commit` runs the gate of `epicycle.json`; `commit-msg` checks the format above.
 - `pre-push` refuses a remote ref deletion, a non-fast-forward update and an update of a branch
-  `agent-kit.json` lists as `protected`. `git push --no-verify` is the user's override.
+  `epicycle.json` lists as `protected`. `git push --no-verify` is the user's override.
 - The agent guard blocks, in every checkout, skipping the hooks (`commit -n`,
   `commit --no-verify`, `push --no-verify`), `stash drop` and `stash clear` (every worktree
   shares the stash) and `gh pr merge`; in the main checkout, discarding uncommitted work

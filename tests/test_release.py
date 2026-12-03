@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_agent_kit import ENV, FIXTURES, ROOT, git, run
+from test_epicycle import ENV, FIXTURES, ROOT, git, run
 from test_commit_message import FOOTER_CASES, bang_message
 
 RELEASE = ROOT / "scripts" / "release"
@@ -22,7 +22,7 @@ STUBS = FIXTURES / "release"
 
 def setUpModule():
     global TMP
-    TMP = Path(tempfile.mkdtemp(prefix="agent-kit-release-test."))
+    TMP = Path(tempfile.mkdtemp(prefix="epicycle-release-test."))
 
 
 def tearDownModule():
@@ -108,11 +108,11 @@ class ReleaseTest(unittest.TestCase):
         self.push("feat!: an early change\n\nBREAKING CHANGE: rename an early field")
         self.released()
         self.push("feat(blocks)!: rename a block\n\nBody.\n\nBREAKING CHANGE: rename the block marker\n"
-                  "  `<!-- agent-kit:old -->` to `new` in AGENTS.md\n\nRefs: #1\n")
+                  "  `<!-- epicycle:old -->` to `new` in AGENTS.md\n\nRefs: #1\n")
         self.push("fix: a plain fix\n\nBody without a footer.\n")
         head = self.push("feat!: drop a key\n\nBREAKING CHANGE: remove the Spec key from ## Workflow\n")
         self.released()
-        self.assert_released("v2", head, "- rename the block marker `<!-- agent-kit:old -->` to `new` in AGENTS.md\n"
+        self.assert_released("v2", head, "- rename the block marker `<!-- epicycle:old -->` to `new` in AGENTS.md\n"
                                          "- remove the Spec key from ## Workflow")
         self.assertNotEqual(git("rev-parse", "HEAD", cwd=self.kit), head)
         self.assertEqual(self.remote_tags(), ["v1", "v2"])

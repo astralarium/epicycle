@@ -2,8 +2,8 @@
 three ways an agent hook calls it, and its failures, which block.
 
 Case checkouts: main/ on main, the main checkout of a repository whose commit holds a copy of the
-kit's hooks/, bin/ and lib/ in .agent-kit/; feature/ on epic/01-data, a linked worktree of it; and
-beside them plain/ on main, a repository without .agent-kit/.
+kit's hooks/, bin/ and lib/ in .epicycle/; feature/ on epic/01-data, a linked worktree of it; and
+beside them plain/ on main, a repository without .epicycle/.
 """
 
 import ast
@@ -20,22 +20,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures"
 KIT_PATHS = ("hooks", "bin", "lib")
-GUARD = Path(".agent-kit", "bin", "guard-git-command")
+GUARD = Path(".epicycle", "bin", "guard-git-command")
 
 ENV = {k: v for k, v in os.environ.items()
-       if not k.startswith(("GIT_", "AGENT_KIT_", "KIT_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
+       if not k.startswith(("GIT_", "EPICYCLE_", "KIT_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
 ENV.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", XDG_CONFIG_HOME=os.devnull,
            GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.invalid",
            GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid")
 
 
 def required(name):
-    """A constant of bin/agent-kit, read without running it: the hook commands check requires."""
-    tree = ast.parse((ROOT / "bin" / "agent-kit").read_text(encoding="utf-8"))
+    """A constant of bin/epicycle, read without running it: the hook commands check requires."""
+    tree = ast.parse((ROOT / "bin" / "epicycle").read_text(encoding="utf-8"))
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == name for t in node.targets):
             return ast.literal_eval(node.value)
-    raise AssertionError(f"bin/agent-kit defines no {name}")
+    raise AssertionError(f"bin/epicycle defines no {name}")
 
 
 CLAUDE_HOOK = required("CLAUDE_GUARD")
@@ -228,20 +228,20 @@ ALLOWED = [
     "git config get core.hooksPath",
     "git config --get-regexp hookspath",
     "git config --list --show-origin",
-    "git config core.hooksPath .agent-kit/hooks",
-    "git config set core.hooksPath .agent-kit/hooks",
-    "git -c core.hooksPath=.agent-kit/hooks commit -m x",
+    "git config core.hooksPath .epicycle/hooks",
+    "git config set core.hooksPath .epicycle/hooks",
+    "git -c core.hooksPath=.epicycle/hooks commit -m x",
     "env git push origin HEAD",
     "rm -rf build",
-    "cat .agent-kit/hooks/pre-push > /tmp/pre-push",
-    "cat < .agent-kit/hooks/pre-push",
+    "cat .epicycle/hooks/pre-push > /tmp/pre-push",
+    "cat < .epicycle/hooks/pre-push",
     "sed -i '' 's/a/b/' docs/SPEC.md",
-    "git show main:.agent-kit/hooks/pre-push",
-    "git diff main -- .agent-kit/hooks",
+    "git show main:.epicycle/hooks/pre-push",
+    "git diff main -- .epicycle/hooks",
     "echo x > notes.md 2>&1",
     "echo git reset --hard",
-    "cat .agent-kit/bin/guard-git-command .claude/settings.json .codex/hooks.json",
-    "cd build/scratch && git rm -q .agent-kit/bin/guard-git-command",
+    "cat .epicycle/bin/guard-git-command .claude/settings.json .codex/hooks.json",
+    "cd build/scratch && git rm -q .epicycle/bin/guard-git-command",
     # main: the remote's ruleset decides
     "git switch main",
     "git checkout main",
@@ -307,7 +307,7 @@ def git(*args, cwd):
 
 def take_kit(checkout):
     for path in KIT_PATHS:
-        shutil.copytree(ROOT / path, checkout / ".agent-kit" / path, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(ROOT / path, checkout / ".epicycle" / path, ignore=shutil.ignore_patterns("__pycache__"))
 
 
 def payload(shape, command, cwd):
@@ -348,13 +348,13 @@ def wrong_verdicts(cases, verdict):
 
 def setUpModule():
     global TMP, CASES, MAIN, FEATURE, PLAIN
-    TMP = Path(tempfile.mkdtemp(prefix="agent-kit-guard.")).resolve()
+    TMP = Path(tempfile.mkdtemp(prefix="epicycle-guard.")).resolve()
     CASES = TMP / "cases"
     MAIN, FEATURE, PLAIN = CASES / "main", CASES / "feature", CASES / "plain"
     git("init", "-q", "-b", "main", MAIN, cwd=TMP)
     take_kit(MAIN)
     git("add", "-A", cwd=MAIN)
-    git("commit", "-q", "-m", "chore: take the agent kit", cwd=MAIN)
+    git("commit", "-q", "-m", "chore: take epicycle", cwd=MAIN)
     git("worktree", "add", "-q", "-b", "epic/01-data", FEATURE, cwd=MAIN)
     git("init", "-q", "-b", "main", PLAIN, cwd=TMP)
 
@@ -466,7 +466,7 @@ class RuleTest(unittest.TestCase):
         self.assert_verdicts([(0, 'git reset --hard "unclosed', MAIN), (0, "git commit -n -m 'oops", FEATURE),
                               (0, 'echo "it\'s', MAIN), (0, "echo $(git stash drop", MAIN)])
 
-    def test_a_command_in_a_checkout_without_agent_kit_passes(self):
+    def test_a_command_in_a_checkout_without_epicycle_passes(self):
         cases = [(0, "plain", command) for command in BLOCKED_EVERYWHERE + BLOCKED_IN_MAIN]
         failures = wrong_verdicts(cases, lambda command, cwd: claude(MAIN, command, cwd))
         failures += wrong_verdicts(cases, lambda command, cwd: cwd_form(MAIN / GUARD, command, cwd))
@@ -513,7 +513,7 @@ class FailureTest(unittest.TestCase):
         broken = self.dir / "broken"
         git("init", "-q", "-b", "main", broken, cwd=self.dir)
         take_kit(broken)
-        rules = broken / ".agent-kit" / "lib" / "agent_kit" / "guard.py"
+        rules = broken / ".epicycle" / "lib" / "epicycle" / "guard.py"
         rules.write_text(rules.read_text() + "\n\ndef check(*args):\n    raise RuntimeError('rules broke')\n")
         result = codex("git status", broken)
         self.assertEqual(result.returncode, 2)

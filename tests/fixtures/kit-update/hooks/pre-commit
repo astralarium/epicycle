@@ -2,7 +2,7 @@
 # Fixture hook: records that it ran, its revision and the path of the copy that ran.
 rev=2
 path=$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")
-echo "pre-commit rev=$rev path=$path" >>"$(git rev-parse --git-dir)/agent-kit-hooks.log"
+echo "pre-commit rev=$rev path=$path" >>"$(git rev-parse --git-dir)/epicycle-hooks.log"
 # KIT_FIXTURE_HOOK_DELAY holds the commit open; KIT_FIXTURE_HOOK_BUSY, a folder the commits
 # share, marks this hook open there and records `overlap` when another hook is open at the same time.
 busy=${KIT_FIXTURE_HOOK_BUSY:-}

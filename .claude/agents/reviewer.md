@@ -1,1 +1,1 @@
-../../.agent-kit/agents/reviewer.md
+../../.epicycle/agents/reviewer.md

@@ -21,7 +21,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True  # runs leave no __pycache__ in lib/
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-from agent_kit import commit_message  # noqa: E402
+from epicycle import commit_message  # noqa: E402
 
 REMOTE = "origin"
 BRANCH = f"refs/remotes/{REMOTE}/main"
@@ -76,7 +76,7 @@ def previous_release(root):
 
 def check_passes(root, commit):
     """Runs ./check on commit in a temporary worktree, its output shown."""
-    scratch = Path(tempfile.mkdtemp(prefix="agent-kit-release."))
+    scratch = Path(tempfile.mkdtemp(prefix="epicycle-release."))
     worktree = scratch / "kit"
     try:
         git("worktree", "add", "--detach", "--quiet", str(worktree), commit, cwd=root)
