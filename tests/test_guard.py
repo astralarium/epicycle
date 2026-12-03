@@ -73,6 +73,18 @@ BLOCKED_EVERYWHERE = [
     "git stash clear",
     "git stash drop stash@{1}",
     "git stash drop 'stash@{9999}'",
+    "git stash",
+    "git stash pop",
+    "git stash apply stash@{1}",
+    'git stash push -m "wip"',
+    "git stash -m wip",
+    "git stash save wip",
+    "git stash branch fix/x",
+    "git stash create",
+    "git stash -- list",
+    "git stash -k -- show",
+    "git stash -p list",
+    "git stash -q list",
     "gh pr merge 12 --squash",
     "gh -R owner/repo pr merge",
     # shell reading
@@ -205,10 +217,11 @@ ALLOWED = [
     "git clean -nd",
     "git clean -n -e build",
     "git clean -n -e -f",
-    "git stash",
-    "git stash pop",
     "git stash list",
-    'git stash push -m "drop"',
+    "git stash list --oneline",
+    "git stash show -p stash@{1}",
+    "git stash -h",
+    "git stash --help",
     "git restore docs/SPEC.md",
     "git restore --staged .",
     "git restore --source=main docs/SPEC.md",
@@ -412,12 +425,12 @@ class RuleTest(unittest.TestCase):
     def test_git_commit_no_verify_is_blocked_in_every_checkout(self):
         self.assert_verdicts([(2, "git commit --no-verify -m x", MAIN), (2, "git commit --no-verify -m x", FEATURE)])
 
-    def test_git_stash_drop_is_blocked_in_every_checkout(self):
-        self.assert_verdicts([(2, "git stash drop", MAIN), (2, "git stash drop", FEATURE)])
+    def test_git_stash_is_blocked_in_every_checkout_and_git_stash_list_passes(self):
+        self.assert_verdicts([(2, "git stash", MAIN), (2, "git stash pop", FEATURE),
+                              (0, "git stash list", MAIN), (0, "git stash show", FEATURE)])
 
-    def test_git_stash_m_drop_and_git_stash_message_clear_pass(self):
-        self.assert_verdicts([(0, "git stash -m drop", MAIN), (0, "git stash -m clear", FEATURE),
-                              (0, "git stash --message clear", MAIN), (0, "git stash --message drop", FEATURE)])
+    def test_a_stash_message_naming_list_or_show_is_blocked(self):
+        self.assert_verdicts([(2, "git stash -m list", MAIN), (2, "git stash --message show", FEATURE)])
 
     def test_git_clean_nfd_passes_and_git_clean_fd_is_blocked_in_the_main_checkout(self):
         self.assert_verdicts([(0, "git clean -nfd", MAIN), (0, "git clean --dry-run -fd", MAIN),
