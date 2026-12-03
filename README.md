@@ -81,7 +81,7 @@ against pushes made with the user's credentials, an agent's included. Where the 
 no ruleset, list `main` in `protected`.
 
 The guard stops agent commands the hooks cannot see: in every checkout, skipping the hooks,
-dropping the shared stash and merging a pull request; in the main checkout, discarding uncommitted
+using the shared stash and merging a pull request; in the main checkout, discarding uncommitted
 work. Codex runs it once you approve its hook with `/hooks`.
 
 To see the guard at work, ask an agent to run `git stash drop 'stash@{9999}'`: the guard blocks
