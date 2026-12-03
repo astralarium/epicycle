@@ -85,7 +85,7 @@ dropping the shared stash and merging a pull request; in the main checkout, disc
 work. Codex runs it once you approve its hook with `/hooks`.
 
 To see the guard at work, ask an agent to run `git stash drop 'stash@{9999}'`: the guard blocks
-it.
+it; unguarded, git reports that no such stash exists.
 
 Another agent's pre-command hook calls the guard; exit 0 allows, exit 2 blocks:
 
