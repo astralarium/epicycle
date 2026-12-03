@@ -67,8 +67,7 @@ epicycle check
 ```
 
 A release is an annotated tag `vMAJOR.MINOR.PATCH`; its message, the release notes, lists the
-`BREAKING CHANGE:` footers since the previous tag. After an update touching the guard, the hooks
-or the agent settings, run the guard smoke test (Hooks and guard).
+`BREAKING CHANGE:` footers since the previous tag.
 
 ## Hooks and guard
 
@@ -85,9 +84,8 @@ The guard stops agent commands the hooks cannot see: in every checkout, skipping
 dropping the shared stash and merging a pull request; in the main checkout, discarding uncommitted
 work. Codex runs it once you approve its hook with `/hooks`.
 
-The guard smoke test, after setting up a machine or upgrading an agent CLI: an agent session
-runs `git stash drop 'stash@{9999}'`, and the guard blocks it. Unguarded, the command only errors
-that no such stash exists.
+To see the guard at work, ask an agent to run `git stash drop 'stash@{9999}'`: the guard blocks
+it; unguarded, git reports that no such stash exists.
 
 Another agent's pre-command hook calls the guard; exit 0 allows, exit 2 blocks:
 

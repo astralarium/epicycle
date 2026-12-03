@@ -110,8 +110,7 @@ A key left out takes the kit's default.
 - **Always reviewed**: changes touching `bin/`, `hooks/`, `lib/`, `blocks/`, `skills/`,
   `agents/`, `scripts/`, `check`, `epicycle.json`, `.claude/` or `.codex/`; every consumer
   runs the kit's paths.
-- **User checks**: releases (`scripts/release`); the guard smoke test (`README.md`, Hooks and
-  guard) after a change to the guard, the hooks or the agent settings.
+- **User checks**: releases (`scripts/release`).
 
 ## Names
 
