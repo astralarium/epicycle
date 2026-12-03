@@ -73,7 +73,8 @@ What holds these rules, once `core.hooksPath` is `.agent-kit/hooks`:
   shares the stash) and `gh pr merge`; in the main checkout, discarding uncommitted work
   (`reset --hard`, `checkout -f`, `switch -f` or `--discard-changes`, `clean -f`). Work in a
   linked worktree.
-- The remote's branch protection keeps `main`.
+- The remote's branch protection keeps `main`; where the remote has none, list `main` in
+  `protected`.
 
 ## Delegation
 

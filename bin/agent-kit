@@ -11,7 +11,7 @@ Usage:
             `AGENTS.md` (creating it) when the kit has one, pins the version and stages the copy
             and the links; <version> defaults to the pinned one, else the newest release
   update    without <version>, moves to the newest release and prints the release notes since
-            the pin, or says it is already there; with one, installs it
+            the pin, also when it refuses, or says it is already there; with one, installs it
   check     names each missing or stale piece: copy, links, blocks (a retired one with its
             replacement), the conventions block in `AGENTS.md`, a `CLAUDE.md` importing
             `AGENTS.md`, config, `core.hooksPath`, agent settings, Workflow keys, and the verify
@@ -681,14 +681,19 @@ def install(args, update):
                 after, heading = lacking, f"since {short(pinned[1])}"
         notes = (heading, source.notes(after)) if after else None
     version = source.pin(version, commit)
+    # The notes name the edits an update needs, so a refused update prints them too.
+    try:
+        return lay_out(root, args, update, text, config, version, commit, source.files(commit))
+    finally:
+        if notes:
+            print_notes(*notes)
 
-    files = source.files(commit)
+
+def lay_out(root, args, update, text, config, version, commit, files):
+    """Install the kit files of version at commit: the copy, the links, the blocks and the pin."""
     # A version with another installer installs itself, so each version lays out its own copy.
     if "bin/agent-kit" in files and os.environ.get(HANDED_OFF) != "1" and not runs_installer(files):
-        code = hand_off(files, [args.command, version, *(["--from", args.source] if args.source else [])])
-        if code == 0 and notes:
-            print_notes(*notes)
-        return code
+        return hand_off(files, [args.command, version, *(["--from", args.source] if args.source else [])])
     problems = config_problems(config, pinned=update)
     if problems:
         raise Failure("\n".join(f"{CONFIG}: {p}" for p in problems))
@@ -696,7 +701,7 @@ def install(args, update):
     if missing:
         raise Failure(f"kit {version} ({short(commit)}) has no " + ", ".join(missing))
     texts = blocks(files)
-    edits = {}  # project file -> its new lines
+    edits = {}  # project file, resolved through links -> its new lines
     for rel, lines, found in project_blocks(root):
         unknown = sorted({b.name for b in found if b.name not in texts})
         if unknown:
@@ -705,14 +710,15 @@ def install(args, update):
                 for name in unknown))
         new = filled(lines, found, texts)
         if new != lines:
-            edits[rel] = new
+            edits[(root / rel).resolve()] = new
     conventions = None  # what install does to AGENTS.md for the conventions block
     if CONVENTIONS in texts:
-        agents = edits.get(AGENTS_MD) or read_lines(root, AGENTS_MD)
+        agents_path = (root / AGENTS_MD).resolve()
+        agents = edits.get(agents_path) or read_lines(root, AGENTS_MD)
         if not any(b.name == CONVENTIONS for b in find_blocks(AGENTS_MD, agents)):
             conventions = (f"added the conventions block to {AGENTS_MD}" if (root / AGENTS_MD).exists()
                            else f"created {AGENTS_MD} holding the conventions block")
-            edits[AGENTS_MD] = with_conventions(agents, texts[CONVENTIONS])
+            edits[agents_path] = with_conventions(agents, texts[CONVENTIONS])
     for directory in sorted({d for d, _, _ in LINKS}):
         for folder in (root / directory, root / directory.split("/")[0]):
             if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
@@ -754,8 +760,8 @@ def install(args, update):
         link.parent.mkdir(parents=True, exist_ok=True)
         os.symlink(target, link)
         changed.append(link)
-    for rel, lines in edits.items():
-        with open(root / rel, "w", encoding="utf-8", newline="") as f:
+    for path, lines in edits.items():
+        with open(path, "w", encoding="utf-8", newline="") as f:
             f.write("".join(lines))
     (root / CONFIG).write_text(pinned_text(text, config, version, commit), encoding="utf-8")
 
@@ -773,8 +779,6 @@ def install(args, update):
         print(f"agent-kit: {conventions}")
     if hooks_path(root) != HOOKS_PATH:
         print(f"agent-kit: set up hooks with: git config core.hooksPath {HOOKS_PATH}")
-    if notes:
-        print_notes(*notes)
     return 0
 
 

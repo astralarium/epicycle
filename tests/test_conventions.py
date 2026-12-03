@@ -191,6 +191,43 @@ class ConventionBlocksTest(unittest.TestCase):
         self.assertEqual((path / "CLAUDE.md").read_text().count("<!-- agent-kit:conventions -->"), 2)
         self.agent_kit(path, "check", "--from", KIT)
 
+    def test_agent_kit_install_through_an_agents_md_linked_to_claude_md_fills_claude_mds_other_blocks_and_adds_the_conventions_block_in_one_run(self):
+        path = self.consumer(SHAPES / "titled")
+        claude = (path / "AGENTS.md").read_text().replace(PAIR + "\n", "")
+        (path / "CLAUDE.md").write_text(f"{claude}\n<!-- agent-kit:verify -->\nstale text\n<!-- agent-kit:verify -->\n")
+        (path / "AGENTS.md").unlink()
+        (path / "AGENTS.md").symlink_to("CLAUDE.md")
+        git("add", "-A", cwd=path)
+        git("commit", "-qm", "docs: link AGENTS.md to CLAUDE.md", cwd=path)
+
+        result = self.agent_kit(path, "install", "--from", KIT, "v1")
+        self.assertIn("added the conventions block to AGENTS.md", result.stdout)
+        self.assertTrue((path / "AGENTS.md").is_symlink())
+        after = (path / "CLAUDE.md").read_text()
+        self.assertEqual(block(after, "verify"), (ROOT / "blocks" / "verify.md").read_text())
+        self.assertEqual(block(after, "conventions"), CONVENTIONS)
+        git("config", "core.hooksPath", ".agent-kit/hooks", cwd=path)
+        self.agent_kit(path, "check", "--from", KIT)
+
+    def test_agent_kit_update_refused_for_a_retired_block_prints_the_release_notes_since_the_pin(self):
+        kit = Path(tempfile.mkdtemp(dir=TMP)) / "kit"
+        run("git", "clone", "-q", KIT, kit, cwd=TMP)
+        git("commit", "-q", "--allow-empty", "-m", "feat(blocks)!: retire the prose block", cwd=kit)
+        notes = "BREAKING CHANGE:\nreplace the prose block's markers with the conventions block's"
+        git("tag", "-a", "v2", "-m", notes, cwd=kit)
+        path = self.consumer(SHAPES / "titled")
+        self.agent_kit(path, "install", "--from", kit, "v1")
+        with open(path / "AGENTS.md", "a") as f:
+            f.write("\n<!-- agent-kit:prose -->\n<!-- agent-kit:prose -->\n")
+        git("add", "-A", cwd=path)
+        git("commit", "-qm", "chore: take the agent kit", cwd=path)
+
+        result = self.agent_kit(path, "update", "--from", kit, ok=False)
+        self.assertIn("AGENTS.md: kit v2 has no block prose (retired; the conventions block replaces it)", result.stderr)
+        self.assertEqual(result.stdout, "agent-kit: release notes since v1; make the edits they name:\nv2:\n"
+                                        "  BREAKING CHANGE:\n  replace the prose block's markers with the conventions block's\n")
+        self.assertEqual(json.loads((path / "agent-kit.json").read_text())["version"], "v1")
+
 
 if __name__ == "__main__":
     unittest.main()
