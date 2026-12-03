@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Runs agent-kit.json's gate in its directory unless the commit touches only its skip paths
-(lib/agent_kit/gate.py)."""
+"""Runs epicycle.json's gate in its directory unless the commit touches only its skip paths
+(lib/epicycle/gate.py)."""
 import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True  # runs leave no __pycache__ in lib/
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-from agent_kit import gate  # noqa: E402
+from epicycle import gate  # noqa: E402
 
 sys.exit(gate.run())

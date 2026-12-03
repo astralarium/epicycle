@@ -19,7 +19,7 @@ Design work uses the design-phase skill, if any (Workflow: Design phase).
 | Worktree        | `git worktree add` in `../<repo>.worktrees/`, one folder per branch; `git worktree remove` |
 | Base check      | level 0 of the `verify` ladder                                                             |
 | Gates           | the `verify` skill: Gate per change kind, Milestone, Close                                 |
-| Always reviewed | `.agent-kit/`, `agent-kit.json`, `.claude/`, `.codex/`                                     |
+| Always reviewed | `.epicycle/`, `epicycle.json`, `.claude/`, `.codex/`                                       |
 | User checks     | the `verify` ladder's user levels                                                          |
 
 | Role                       | Agent                                                     | Model (Workflow: Models) |

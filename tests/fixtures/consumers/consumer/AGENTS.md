@@ -8,8 +8,8 @@ Project text before the kit's block.
 - **Plan**: `plan/<nn>-<slug>.md`.
 - **Gates**: `true`.
 
-<!-- agent-kit:block-one -->
-<!-- agent-kit:block-one -->
+<!-- epicycle:block-one -->
+<!-- epicycle:block-one -->
 
 ## Project section
 

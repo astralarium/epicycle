@@ -1,4 +1,4 @@
-"""The pre-commit gate: `agent-kit.json` gate.command, run in gate.directory, unless every
+"""The pre-commit gate: `epicycle.json` gate.command, run in gate.directory, unless every
 staged path matches a gate.skip entry, a git pathspec from the root (`*.md`, `research/`)."""
 
 import subprocess

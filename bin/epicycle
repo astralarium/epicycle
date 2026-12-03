@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Installs, updates and checks a project's copy of the agent kit.
+"""Installs, updates and checks a project's copy of epicycle.
 
 Usage:
-  agent-kit install [<version>] [--from <kit checkout>]
-  agent-kit update [<version>] [--from <kit checkout>]
-  agent-kit check [--live] [--from <kit checkout>]
+  epicycle install [<version>] [--from <kit checkout>]
+  epicycle update [<version>] [--from <kit checkout>]
+  epicycle check [--live] [--from <kit checkout>]
 
-  install   copies the kit at <version> into `.agent-kit/`, links its skills and agents from
+  install   copies the kit at <version> into `.epicycle/`, links its skills and agents from
             `.claude/` and `.agents/`, fills the marked blocks, adds the conventions block to
             `AGENTS.md` (creating it) when the kit has one, pins the version and stages the copy
             and the links; <version> defaults to the pinned one, else the newest release
@@ -19,7 +19,7 @@ Usage:
   --live    has each installed agent CLI try a command the guard blocks; passes when each is blocked
   --from    a local kit checkout in place of the GitHub releases; <version> is any revision there
 
-Runs in the git checkout holding the current directory, configured by `agent-kit.json` at
+Runs in the git checkout holding the current directory, configured by `epicycle.json` at
 its root (fields in brackets are optional):
 
   version, commit   the pinned kit version and commit; install writes them
@@ -30,11 +30,11 @@ its root (fields in brackets are optional):
   lfs               true or false: Git LFS on or off
   [protected]       branch names pre-push refuses to update on any remote (default: none)
 
-The kit's own checkout consumes its working tree (`.agent-kit` links to `.`): check reads its
+The kit's own checkout consumes its working tree (`.epicycle` links to `.`): check reads its
 `blocks/`, and install, update and check --from refuse.
 
-Environment: AGENT_KIT_REMOTE (git URL of the kit), AGENT_KIT_ARCHIVE (archive URL with
-{commit}), AGENT_KIT_CACHE (archive cache directory).
+Environment: EPICYCLE_REMOTE (git URL of the kit), EPICYCLE_ARCHIVE (archive URL with
+{commit}), EPICYCLE_CACHE (archive cache directory).
 """
 
 import argparse
@@ -54,15 +54,15 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True  # runs leave no __pycache__ in lib/
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-from agent_kit import config as kit_config  # noqa: E402
+from epicycle import config as kit_config  # noqa: E402
 
-REMOTE = "https://github.com/astralarium/agent-kit.git"
-ARCHIVE = "https://github.com/astralarium/agent-kit/archive/{commit}.tar.gz"
+REMOTE = "https://github.com/astralarium/epicycle.git"
+ARCHIVE = "https://github.com/astralarium/epicycle/archive/{commit}.tar.gz"
 CONFIG = kit_config.CONFIG
-KIT_DIR = ".agent-kit"
-HOOKS_PATH = ".agent-kit/hooks"
+KIT_DIR = ".epicycle"
+HOOKS_PATH = ".epicycle/hooks"
 ALWAYS_TAKEN = ("hooks", "bin", "lib")
-# Link directory -> config key; each taken name links to ../../.agent-kit/<key>/<name><suffix>.
+# Link directory -> config key; each taken name links to ../../.epicycle/<key>/<name><suffix>.
 LINKS = ((".claude/skills", "skills", ""), (".agents/skills", "skills", ""), (".claude/agents", "agents", ".md"))
 
 WORKFLOW_KEYS = (
@@ -73,17 +73,17 @@ WORKFLOW_KEYS = (
 
 CLAUDE_SETTINGS = ".claude/settings.json"
 CODEX_HOOKS = ".codex/hooks.json"
-CLAUDE_GUARD = '"$CLAUDE_PROJECT_DIR"/.agent-kit/bin/guard-git-command'
-CODEX_GUARD = '"$(git rev-parse --show-toplevel)/.agent-kit/bin/guard-git-command"'
+CLAUDE_GUARD = '"$CLAUDE_PROJECT_DIR"/.epicycle/bin/guard-git-command'
+CODEX_GUARD = '"$(git rev-parse --show-toplevel)/.epicycle/bin/guard-git-command"'
 # Required Claude permissions: deny skipping the commit hooks; ask before edits to the hooks and
-# the guard (.agent-kit/), the kit config and the agent settings.
+# the guard (.epicycle/), the kit config and the agent settings.
 DENY = (
     "Bash(git commit --no-verify:*)",
     "Bash(git commit -n:*)",
 )
 ASK = tuple(
     f"{tool}({path})"
-    for path in ("/.agent-kit/**", "/agent-kit.json", "/.claude/settings.json",
+    for path in ("/.epicycle/**", "/epicycle.json", "/.claude/settings.json",
                  "/.claude/settings.local.json", "/.codex/hooks.json")
     for tool in ("Edit", "Write")
 )
@@ -91,9 +91,9 @@ ASK = tuple(
 NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 RELEASE = re.compile(r"v[1-9][0-9]*")
-MARKER = re.compile(r" {0,3}<!-- agent-kit:([a-z0-9][a-z0-9-]*) -->[ \t]*")
+MARKER = re.compile(r" {0,3}<!-- epicycle:([a-z0-9][a-z0-9-]*) -->[ \t]*")
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
-MARKER_TEXT = "<!-- agent-kit:"
+MARKER_TEXT = "<!-- epicycle:"
 # The block every agent loads, in AGENTS.md; CLAUDE.md imports AGENTS.md for Claude Code.
 CONVENTIONS = "conventions"
 AGENTS_MD = "AGENTS.md"
@@ -203,11 +203,11 @@ class ReleaseKit:
     """GitHub releases: tags from the remote, commit archives cached by commit."""
 
     def __init__(self):
-        self.remote = os.environ.get("AGENT_KIT_REMOTE") or REMOTE
-        self.archive = os.environ.get("AGENT_KIT_ARCHIVE") or ARCHIVE
-        cache = os.environ.get("AGENT_KIT_CACHE")
+        self.remote = os.environ.get("EPICYCLE_REMOTE") or REMOTE
+        self.archive = os.environ.get("EPICYCLE_ARCHIVE") or ARCHIVE
+        cache = os.environ.get("EPICYCLE_CACHE")
         base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
-        self.cache = Path(cache) if cache else Path(base) / "agent-kit"
+        self.cache = Path(cache) if cache else Path(base) / "epicycle"
         self.listed = {}  # tag name -> commit, as releases() last listed them
 
     def tag_entry(self, version):
@@ -250,7 +250,7 @@ class ReleaseKit:
         return [version for version in self.listed if RELEASE.fullmatch(version)]
 
     def notes(self, versions):
-        scratch = Path(tempfile.mkdtemp(prefix="agent-kit-notes."))
+        scratch = Path(tempfile.mkdtemp(prefix="epicycle-notes."))
         try:
             git("init", "-q", "--bare", str(scratch), env=KIT_ENV)
             refs = [f"refs/tags/{v}:refs/tags/{v}" for v in versions]
@@ -360,7 +360,7 @@ def pin_field_problems(config, pinned):
         if value is not None and not isinstance(value, str):
             problems.append(f"{key} must be a string")
         elif pinned and not value:
-            problems.append(f"{key} is required; agent-kit install pins it")
+            problems.append(f"{key} is required; epicycle install pins it")
     commit = config.get("commit")
     if isinstance(commit, str) and commit and not COMMIT.fullmatch(commit):
         problems.append("commit must be a full 40-character commit id")
@@ -369,7 +369,7 @@ def pin_field_problems(config, pinned):
 
 def config_problems(config, pinned):
     """Each way the parsed config breaks the schema; pinned requires version and commit. The
-    hooks' fields follow lib/agent_kit/config.py."""
+    hooks' fields follow lib/epicycle/config.py."""
     if not isinstance(config, dict):
         return ["must be a JSON object"]
     problems = []
@@ -399,7 +399,7 @@ def takes_known_paths(config):
 
 
 def is_kit(root):
-    """The checkout is the kit itself: its .agent-kit links to its own root."""
+    """The checkout is the kit itself: its .epicycle links to its own root."""
     link = root / KIT_DIR
     return link.is_symlink() and link.resolve() == root.resolve()
 
@@ -547,7 +547,7 @@ def find_blocks(rel, lines):
 
 
 def marked_files(root):
-    """Project files holding a block marker, outside .agent-kit/ and nested consumers."""
+    """Project files holding a block marker, outside .epicycle/ and nested consumers."""
     run = git("grep", "-lIz", "--untracked", "-F", "-e", MARKER_TEXT, "--", ".", f":!{KIT_DIR}",
               cwd=root, check=False)
     if run.returncode not in (0, 1):
@@ -606,7 +606,7 @@ def with_conventions(lines, text):
     before, after = list(lines[:at]), lines[at:]
     if before and not before[-1].endswith("\n"):
         before[-1] += newline
-    marker = f"<!-- agent-kit:{CONVENTIONS} -->{newline}"
+    marker = f"<!-- epicycle:{CONVENTIONS} -->{newline}"
     block = [marker] + [line + newline for line in text.rstrip("\n").split("\n")] + [marker]
     gap_before = [newline] if before and before[-1].strip() else []
     gap_after = [newline] if after and after[0].strip() else []
@@ -627,7 +627,7 @@ def checkout_root():
     try:
         return kit_config.checkout_root()
     except kit_config.ConfigError:
-        raise Failure("run agent-kit inside the project's git checkout")
+        raise Failure("run epicycle inside the project's git checkout")
 
 
 def write_entry(path, entry, umask):
@@ -643,7 +643,7 @@ def install(args, update):
     root = checkout_root()
     if is_kit(root):
         raise Failure(f"this checkout is the kit: its {KIT_DIR} links to its working tree; "
-                      "edit its blocks and links in place, then run agent-kit check")
+                      "edit its blocks and links in place, then run epicycle check")
     text, config = load_config(root)
     if not isinstance(config, dict):
         raise Failure(f"{CONFIG}: must be a JSON object")
@@ -665,7 +665,7 @@ def install(args, update):
     notes = None  # (heading, [(release, its notes)]) for update to the newest release
     if newest and update:
         if pinned == [version, commit]:
-            print(f"agent-kit: already on the newest release {version} ({short(commit)})")
+            print(f"epicycle: already on the newest release {version} ({short(commit)})")
             return 0
         since = release_number(pinned[0])
         if since > release_number(version):
@@ -692,7 +692,7 @@ def install(args, update):
 def lay_out(root, args, update, text, config, version, commit, files):
     """Install the kit files of version at commit: the copy, the links, the blocks and the pin."""
     # A version with another installer installs itself, so each version lays out its own copy.
-    if "bin/agent-kit" in files and os.environ.get(HANDED_OFF) != "1" and not runs_installer(files):
+    if "bin/epicycle" in files and os.environ.get(HANDED_OFF) != "1" and not runs_installer(files):
         return hand_off(files, [args.command, version, *(["--from", args.source] if args.source else [])])
     problems = config_problems(config, pinned=update)
     if problems:
@@ -733,14 +733,14 @@ def lay_out(root, args, update, text, config, version, commit, files):
 
     umask = os.umask(0)
     os.umask(umask)
-    staging = Path(tempfile.mkdtemp(prefix=".agent-kit.", dir=root))
+    staging = Path(tempfile.mkdtemp(prefix=".epicycle.", dir=root))
     try:
         for path, entry in sorted(taken(files, config).items()):
             write_entry(staging / path, entry, umask)
         os.chmod(staging, 0o777 & ~umask)
         old = root / KIT_DIR
         if old.exists() or old.is_symlink():
-            retired = Path(tempfile.mkdtemp(prefix=".agent-kit.", dir=root))
+            retired = Path(tempfile.mkdtemp(prefix=".epicycle.", dir=root))
             os.rename(old, retired / "old")
             shutil.rmtree(retired)
         os.rename(staging, old)
@@ -772,19 +772,19 @@ def lay_out(root, args, update, text, config, version, commit, files):
 
     before = config.get("version")
     if update and before:
-        print(f"agent-kit: updated {before} ({short(config['commit'])}) to {version} ({short(commit)})")
+        print(f"epicycle: updated {before} ({short(config['commit'])}) to {version} ({short(commit)})")
     else:
-        print(f"agent-kit: installed {version} ({short(commit)})")
+        print(f"epicycle: installed {version} ({short(commit)})")
     if conventions:
-        print(f"agent-kit: {conventions}")
+        print(f"epicycle: {conventions}")
     if hooks_path(root) != HOOKS_PATH:
-        print(f"agent-kit: set up hooks with: git config core.hooksPath {HOOKS_PATH}")
+        print(f"epicycle: set up hooks with: git config core.hooksPath {HOOKS_PATH}")
     return 0
 
 
 def print_notes(heading, notes):
     """The release notes of each release in notes; heading names which."""
-    print(f"agent-kit: release notes {heading}; make the edits they name:")
+    print(f"epicycle: release notes {heading}; make the edits they name:")
     for version, message in notes:
         print(f"{version}:")
         for line in (message or "(a lightweight tag: no notes)").splitlines():
@@ -792,14 +792,14 @@ def print_notes(heading, notes):
 
 
 # Set for the installer a hand-off runs: it installs itself.
-HANDED_OFF = "AGENT_KIT_INSTALLER"
+HANDED_OFF = "EPICYCLE_INSTALLER"
 
 
 def runs_installer(files):
-    """The running bin/agent-kit and lib/ are those of the kit files."""
+    """The running bin/epicycle and lib/ are those of the kit files."""
     here = Path(__file__).resolve().parent.parent
     for path, entry in files.items():
-        if path == "bin/agent-kit" or path.startswith("lib/"):
+        if path == "bin/epicycle" or path.startswith("lib/"):
             mine = here / path
             if entry.link or mine.is_symlink() or not mine.is_file() or mine.read_bytes() != entry.data:
                 return False
@@ -810,13 +810,13 @@ def hand_off(files, arguments):
     """Runs the kit files' own installer, from a temporary copy, with arguments."""
     umask = os.umask(0)
     os.umask(umask)
-    scratch = Path(tempfile.mkdtemp(prefix="agent-kit-installer."))
+    scratch = Path(tempfile.mkdtemp(prefix="epicycle-installer."))
     try:
         for path, entry in files.items():
-            if path == "bin/agent-kit" or path.startswith("lib/"):
+            if path == "bin/epicycle" or path.startswith("lib/"):
                 write_entry(scratch / path, entry, umask)
         env = dict(os.environ, **{HANDED_OFF: "1"})
-        return subprocess.run([str(scratch / "bin" / "agent-kit"), *arguments], env=env).returncode
+        return subprocess.run([str(scratch / "bin" / "epicycle"), *arguments], env=env).returncode
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
@@ -940,14 +940,14 @@ def check_conventions(root, texts):
     if CONVENTIONS not in texts:
         return []
     if not (root / AGENTS_MD).is_file():
-        return [f"{AGENTS_MD} is missing; agent-kit install creates it holding the conventions block"]
+        return [f"{AGENTS_MD} is missing; epicycle install creates it holding the conventions block"]
     try:
         found = find_blocks(AGENTS_MD, read_lines(root, AGENTS_MD))
     except Failure as error:
         return [str(error)]
     if any(b.name == CONVENTIONS for b in found):
         return []
-    return [f"{AGENTS_MD} holds no conventions block; agent-kit install adds it"]
+    return [f"{AGENTS_MD} holds no conventions block; epicycle install adds it"]
 
 
 def check_claude_import(root):
@@ -1154,7 +1154,7 @@ def check_live(root):
     """Runs each agent CLI against the guard; true when every installed one was blocked."""
     outcomes = [(name, live_outcome(root, command, outcome)) for name, command, outcome in LIVE_AGENTS]
     for name, result in outcomes:
-        print(f"agent-kit check --live: {name}: {result}")
+        print(f"epicycle check --live: {name}: {result}")
     installed = [result for _, result in outcomes if result != NOT_INSTALLED]
     return bool(installed) and all(result == BLOCKED for result in installed)
 
@@ -1230,21 +1230,21 @@ def check(args):
     problems += check_claude_import(root)
     problems += check_workflow(root)
     for problem in problems:
-        print(f"agent-kit check: {problem}", file=sys.stderr)
+        print(f"epicycle check: {problem}", file=sys.stderr)
     if problems:
-        print(f"agent-kit check: {len(problems)} failed", file=sys.stderr)
+        print(f"epicycle check: {len(problems)} failed", file=sys.stderr)
     elif kit:
-        print("agent-kit check: the kit's working tree ok")
+        print("epicycle check: the kit's working tree ok")
     else:
-        print(f"agent-kit check: {config['version']} ({short(config['commit'])}) ok")
+        print(f"epicycle check: {config['version']} ({short(config['commit'])}) ok")
     live = check_live(root) if args.live else True
     if not live:
-        print("agent-kit check --live: failed; each agent CLI installed here must be blocked", file=sys.stderr)
+        print("epicycle check --live: failed; each agent CLI installed here must be blocked", file=sys.stderr)
     return 1 if problems or not live else 0
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="agent-kit", description="Install, update and check the agent kit.")
+    parser = argparse.ArgumentParser(prog="epicycle", description="Install, update and check epicycle.")
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("install", "update", "check"):
         sub = commands.add_parser(name)
@@ -1259,7 +1259,7 @@ def main():
             return check(args)
         return install(args, update=args.command == "update")
     except Failure as error:
-        print(f"agent-kit {args.command}: {error}", file=sys.stderr)
+        print(f"epicycle {args.command}: {error}", file=sys.stderr)
         return 1
 
 

@@ -14,8 +14,8 @@ This project's values for the workflow skills and agents.
 - **Spec**: `docs/spec.md`.
 - **Gates**: `true` for every change.
 
-<!-- agent-kit:conventions -->
-<!-- agent-kit:conventions -->
+<!-- epicycle:conventions -->
+<!-- epicycle:conventions -->
 
 ## Spec
 

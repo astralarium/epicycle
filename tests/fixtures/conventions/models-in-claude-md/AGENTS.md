@@ -6,8 +6,8 @@ Asset repository and pipeline.
 
 - **Gates**: `true` for every change.
 
-<!-- agent-kit:conventions -->
-<!-- agent-kit:conventions -->
+<!-- epicycle:conventions -->
+<!-- epicycle:conventions -->
 
 Document interfaces/types/functions/constants.
 

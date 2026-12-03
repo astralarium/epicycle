@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Distribution test: the copy agent-kit install writes into a consumer, with core.hooksPath as
+# Distribution test: the copy epicycle install writes into a consumer, with core.hooksPath as
 # the one setup step, gives every clone and worktree its own hooks, guard, skills and agents,
-# and agent-kit update is an ordinary diff. Prints one pass/FAIL line per assertion (note lines
+# and epicycle update is an ordinary diff. Prints one pass/FAIL line per assertion (note lines
 # record observed git behaviour); exits 1 on any failure.
 #
 # Usage: tests/test-distribution   (a ./check step)
@@ -13,7 +13,7 @@ set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd -P)
 fixtures=$here/fixtures
-agent_kit=$here/../bin/agent-kit
+epicycle=$here/../bin/epicycle
 
 # Isolate from the caller's git config and environment.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -22,7 +22,7 @@ export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
 unset CLAUDE_PROJECT_DIR KIT_FIXTURE_HOOK_DELAY KIT_FIXTURE_HOOK_BUSY GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE PYTHONDONTWRITEBYTECODE
 export LC_ALL=C # sort as git ls-tree does
 
-T=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/agent-kit-dist.XXXXXX")" && pwd -P)
+T=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/epicycle-dist.XXXXXX")" && pwd -P)
 mounted=""
 cleanup() {
   if [ -n "$mounted" ]; then
@@ -45,7 +45,7 @@ json_list() { python3 -c 'import json, sys; print("\n".join(json.load(open(sys.a
 pretool_command() { # <settings or hooks json>: the first PreToolUse command
   python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["hooks"]["PreToolUse"][0]["hooks"][0]["command"])' "$1"
 }
-hook_log() { echo "$(git -C "$1" rev-parse --absolute-git-dir)/agent-kit-hooks.log"; }
+hook_log() { echo "$(git -C "$1" rev-parse --absolute-git-dir)/epicycle-hooks.log"; }
 payload() { # <command> <cwd>
   python3 -c 'import json, sys; print(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": sys.argv[1]}, "cwd": sys.argv[2]}))' "$1" "$2"
 }
@@ -68,10 +68,10 @@ git -C "$kit" add -A && git -C "$kit" commit -qm "feat: fixture kit update" && g
 kit_v1=$(git -C "$kit" rev-parse 'v1^{commit}')
 kit_v2=$(git -C "$kit" rev-parse 'v2^{commit}')
 
-# install_kit <consumer> <tag>: agent-kit install from the fixture kit checkout.
-install_kit() { (cd "$1" && "$agent_kit" install --from "$kit" "$2" >/dev/null); }
-# kit_check <checkout>: agent-kit check against the fixture kit checkout.
-kit_check() { (cd "$1" && "$agent_kit" check --from "$kit" >/dev/null); }
+# install_kit <consumer> <tag>: epicycle install from the fixture kit checkout.
+install_kit() { (cd "$1" && "$epicycle" install --from "$kit" "$2" >/dev/null); }
+# kit_check <checkout>: epicycle check against the fixture kit checkout.
+kit_check() { (cd "$1" && "$epicycle" check --from "$kit" >/dev/null); }
 
 # make_consumer <name>: a bare origin whose main is a pre-kit commit, then the kit at v1.
 make_consumer() {
@@ -81,33 +81,33 @@ make_consumer() {
   git -C "$work" add -A && git -C "$work" commit -qm "chore: start" || return 1
   cp -R "$fixtures/consumers/$name/." "$work/"
   install_kit "$work" v1 || return 1
-  git -C "$work" add -A && git -C "$work" commit -qm "chore: take the agent kit" || return 1
+  git -C "$work" add -A && git -C "$work" commit -qm "chore: take epicycle" || return 1
   git clone -q --bare "$work" "$T/$name.git"
 }
 make_consumer consumer || die "consumer"
 make_consumer consumer-subset || die "consumer-subset"
 
-# identical <checkout> <tag>: the committed .agent-kit holds, for every taken path, exactly the
+# identical <checkout> <tag>: the committed .epicycle holds, for every taken path, exactly the
 # kit tag's tree or blob, and nothing else.
 identical() {
   local dir=$1 tag=$2 p skills agents
-  skills=$(json_list "$dir/agent-kit.json" skills | sort)
-  agents=$(json_list "$dir/agent-kit.json" agents | sort | sed 's/$/.md/')
+  skills=$(json_list "$dir/epicycle.json" skills | sort)
+  agents=$(json_list "$dir/epicycle.json" agents | sort | sed 's/$/.md/')
   for p in hooks bin lib $(sed 's|^|skills/|' <<<"$skills") $(sed 's|^|agents/|' <<<"$agents"); do
-    [ "$(git -C "$dir" rev-parse "HEAD:.agent-kit/$p")" = "$(git -C "$kit" rev-parse "$tag:$p")" ] || return 1
+    [ "$(git -C "$dir" rev-parse "HEAD:.epicycle/$p")" = "$(git -C "$kit" rev-parse "$tag:$p")" ] || return 1
   done
-  [ "$(git -C "$dir" ls-tree --name-only HEAD:.agent-kit | tr '\n' ' ')" = "agents bin hooks lib skills " ] &&
-    [ "$(git -C "$dir" ls-tree --name-only HEAD:.agent-kit/skills)" = "$skills" ] &&
-    [ "$(git -C "$dir" ls-tree --name-only HEAD:.agent-kit/agents)" = "$agents" ]
+  [ "$(git -C "$dir" ls-tree --name-only HEAD:.epicycle | tr '\n' ' ')" = "agents bin hooks lib skills " ] &&
+    [ "$(git -C "$dir" ls-tree --name-only HEAD:.epicycle/skills)" = "$skills" ] &&
+    [ "$(git -C "$dir" ls-tree --name-only HEAD:.epicycle/agents)" = "$agents" ]
 }
 
 # links_resolve <checkout> <link dir> <json key> <suffix>: every listed entry's link resolves
-# into the checkout's own .agent-kit, and to a file (SKILL.md for skills).
+# into the checkout's own .epicycle, and to a file (SKILL.md for skills).
 links_resolve() {
   local dir=$1 links=$2 key=$3 suffix=$4 n
-  for n in $(json_list "$dir/agent-kit.json" "$key"); do
+  for n in $(json_list "$dir/epicycle.json" "$key"); do
     [ -f "$dir/$links/$n$suffix" ] || return 1
-    [ "$(realpath_ "$dir/$links/$n$suffix")" = "$dir/.agent-kit/$key/$n$suffix" ] || return 1
+    [ "$(realpath_ "$dir/$links/$n$suffix")" = "$dir/.epicycle/$key/$n$suffix" ] || return 1
   done
 }
 
@@ -120,16 +120,16 @@ check_checkout() {
   printf '%s\n' "$label" >>"$dir/commits.txt"
   git -C "$dir" add commits.txt && git -C "$dir" commit -qm "test: commit in $label"
   t "$n $label: pre-commit fired from this checkout's copy" \
-    'grep -qxF "pre-commit rev=$rev path=$dir/.agent-kit/hooks/pre-commit" "$log"'
+    'grep -qxF "pre-commit rev=$rev path=$dir/.epicycle/hooks/pre-commit" "$log"'
   t "$n $label: commit-msg fired from this checkout's copy" \
-    'grep -qxF "commit-msg rev=1 path=$dir/.agent-kit/hooks/commit-msg" "$log"'
-  t "$n $label: no other copy's hook fired" '! grep -qv "path=$dir/.agent-kit/hooks/" "$log"'
+    'grep -qxF "commit-msg rev=1 path=$dir/.epicycle/hooks/commit-msg" "$log"'
+  t "$n $label: no other copy's hook fired" '! grep -qv "path=$dir/.epicycle/hooks/" "$log"'
 
   # Codex runs the command in the session cwd and puts that cwd in the payload.
   cmd=$(pretool_command "$dir/.codex/hooks.json")
   run_guard "$dir/.claude" "$cmd" "$(payload 'git push --force origin HEAD' "$dir/.claude")"
   t "$n $label: Codex session in a subdirectory: this checkout's guard blocks (exit 2)" \
-    '[ "$guard_code" = 2 ] && [[ "$guard_err" == "$dir/.agent-kit/bin/guard-git-command: refusing"* ]]'
+    '[ "$guard_code" = 2 ] && [[ "$guard_err" == "$dir/.epicycle/bin/guard-git-command: refusing"* ]]'
 
   t "$n $label: .claude/skills links resolve to this checkout's SKILL.md copies" \
     'links_resolve "$dir" .claude/skills skills /SKILL.md'
@@ -139,27 +139,27 @@ check_checkout() {
     'links_resolve "$dir" .claude/agents agents .md'
   t "$n $label: checkout is clean after hooks and guard ran (bytecode stays ignored)" \
     '[ -z "$(git -C "$dir" status --porcelain)" ]'
-  t "$n $label: agent-kit check passes" 'kit_check "$dir"'
+  t "$n $label: epicycle check passes" 'kit_check "$dir"'
 }
 
 # --- 1. fresh clone, worktree, two worktrees at once ---------------------------------------
 clone=$T/clone
 git clone -q "$T/consumer.git" "$clone" || die "clone"
 t "1 clone: no kit hook fired during a plain clone" '[ ! -s "$(hook_log "$clone")" ]'
-git -C "$clone" config core.hooksPath .agent-kit/hooks # the one setup step
-t "1 clone: committed .agent-kit is identical to kit v1 for every taken path, and holds nothing else" \
+git -C "$clone" config core.hooksPath .epicycle/hooks # the one setup step
+t "1 clone: committed .epicycle is identical to kit v1 for every taken path, and holds nothing else" \
   'identical "$clone" v1'
 check_checkout 1 "$clone" clone 1
 : >"$(hook_log "$clone")"
 (cd "$clone/Kit" && echo sub >>../commits.txt && git add ../commits.txt && git commit -qm "test: commit from a subdirectory")
 t "1 clone: a commit from a subdirectory fires the top-level copy's pre-commit" \
-  'grep -qxF "pre-commit rev=1 path=$clone/.agent-kit/hooks/pre-commit" "$(hook_log "$clone")"'
+  'grep -qxF "pre-commit rev=1 path=$clone/.epicycle/hooks/pre-commit" "$(hook_log "$clone")"'
 
 git -C "$clone" worktree add -q -b wt-one "$T/wt-one" || die "worktree add"
 t "1 worktree: git worktree add ran the calling checkout's post-checkout (in the new worktree), not the new copy" \
-  '[ "$(cat "$(hook_log "$T/wt-one")")" = "post-checkout rev=1 path=$clone/.agent-kit/hooks/post-checkout" ]'
+  '[ "$(cat "$(hook_log "$T/wt-one")")" = "post-checkout rev=1 path=$clone/.epicycle/hooks/post-checkout" ]'
 t "1 worktree: no per-worktree setup: core.hooksPath comes from the shared config, no config.worktree" \
-  '[ "$(git -C "$T/wt-one" config --show-origin core.hooksPath)" = "file:$clone/.git/config	.agent-kit/hooks" ] &&
+  '[ "$(git -C "$T/wt-one" config --show-origin core.hooksPath)" = "file:$clone/.git/config	.epicycle/hooks" ] &&
    [ ! -e "$(git -C "$T/wt-one" rev-parse --absolute-git-dir)/config.worktree" ]'
 check_checkout 1 "$T/wt-one" worktree 1
 
@@ -187,8 +187,8 @@ t "1 concurrent: a commit's pre-commit ran while the other worktree's was open" 
 for w in wt-a wt-b; do
   t "1 concurrent: $w has 3 new commits, each firing $w's own pre-commit and commit-msg" \
     '[ "$(git -C "$clone" rev-list --count main..$w)" = 3 ] &&
-     [ "$(grep -cxF "pre-commit rev=1 path=$T/$w/.agent-kit/hooks/pre-commit" "$(hook_log "$T/$w")")" = 3 ] &&
-     [ "$(grep -cxF "commit-msg rev=1 path=$T/$w/.agent-kit/hooks/commit-msg" "$(hook_log "$T/$w")")" = 3 ] &&
+     [ "$(grep -cxF "pre-commit rev=1 path=$T/$w/.epicycle/hooks/pre-commit" "$(hook_log "$T/$w")")" = 3 ] &&
+     [ "$(grep -cxF "commit-msg rev=1 path=$T/$w/.epicycle/hooks/commit-msg" "$(hook_log "$T/$w")")" = 3 ] &&
      [ "$(wc -l <"$(hook_log "$T/$w")" | tr -d " ")" = 6 ]'
   check_checkout 1 "$T/$w" "concurrent $w" 1
 done
@@ -199,12 +199,12 @@ prekit=$(git -C "$clone" rev-parse origin/main~1)
 out=$(git -C "$clone" -c advice.detachedHead=false switch -q --detach "$prekit" 2>&1)
 code=$?
 t "2 pre-kit checkout: git switch exits 0 and prints nothing" '[ $code = 0 ] && [ -z "$out" ]'
-t "2 pre-kit checkout: .claude, .agents and every .agent-kit file but bytecode are gone" \
+t "2 pre-kit checkout: .claude, .agents and every .epicycle file but bytecode are gone" \
   '[ ! -e "$clone/.claude" ] && [ ! -e "$clone/.agents" ] &&
-   [ -z "$(cd "$clone" && find .agent-kit -type f ! -path "*/__pycache__/*" 2>/dev/null)" ]'
+   [ -z "$(cd "$clone" && find .epicycle -type f ! -path "*/__pycache__/*" 2>/dev/null)" ]'
 leftover=$(git -C "$clone" status --porcelain --untracked-files=all)
 t "2 pre-kit checkout: git status lists at most bytecode from earlier imports, untracked now that lib/.gitignore is gone" \
-  '[ -z "$leftover" ] || ! grep -qv "^?? .agent-kit/lib/__pycache__/" <<<"$leftover"'
+  '[ -z "$leftover" ] || ! grep -qv "^?? .epicycle/lib/__pycache__/" <<<"$leftover"'
 t "2 pre-kit checkout: no kit hook fired for the switch" '[ ! -s "$(hook_log "$clone")" ]'
 out=$(git -C "$clone" commit -q --allow-empty -m "test: commit without the kit" 2>&1)
 code=$?
@@ -212,13 +212,13 @@ t "2 pre-kit checkout: a commit succeeds silently with no kit hook" \
   '[ $code = 0 ] && [ -z "$out" ] && [ ! -s "$(hook_log "$clone")" ]'
 git -C "$clone" switch -q main
 t "2 back on a kit commit: post-checkout fires again from the restored copy" \
-  'grep -qxF "post-checkout rev=1 path=$clone/.agent-kit/hooks/post-checkout" "$(hook_log "$clone")"'
+  'grep -qxF "post-checkout rev=1 path=$clone/.epicycle/hooks/post-checkout" "$(hook_log "$clone")"'
 out=$(git -C "$clone" worktree add -q --detach "$T/wt-old" "$prekit" 2>&1)
 code=$?
 t "2 pre-kit worktree: git worktree add exits 0 and prints nothing" '[ $code = 0 ] && [ -z "$out" ]'
 t "2 pre-kit worktree: the add itself ran the calling checkout's post-checkout in the new worktree" \
-  '[ "$(cat "$(hook_log "$T/wt-old")")" = "post-checkout rev=1 path=$clone/.agent-kit/hooks/post-checkout" ] &&
-   [ ! -e "$T/wt-old/.agent-kit" ]'
+  '[ "$(cat "$(hook_log "$T/wt-old")")" = "post-checkout rev=1 path=$clone/.epicycle/hooks/post-checkout" ] &&
+   [ ! -e "$T/wt-old/.epicycle" ]'
 : >"$(hook_log "$T/wt-old")"
 out=$(git -C "$T/wt-old" commit -q --allow-empty -m "test: commit without the kit" 2>&1)
 code=$?
@@ -230,42 +230,42 @@ t "2 Codex hooks command run in the pre-kit worktree finds no guard (exit 127, n
 # --- 3. a consumer taking a subset -------------------------------------------------------
 subset=$T/subset
 git clone -q "$T/consumer-subset.git" "$subset" || die "subset clone"
-git -C "$subset" config core.hooksPath .agent-kit/hooks
-listed_skills=$(json_list "$subset/agent-kit.json" skills | sort)
-listed_agents=$(json_list "$subset/agent-kit.json" agents | sort)
+git -C "$subset" config core.hooksPath .epicycle/hooks
+listed_skills=$(json_list "$subset/epicycle.json" skills | sort)
+listed_agents=$(json_list "$subset/epicycle.json" agents | sort)
 t "3 subset: lists skills [$(echo $listed_skills)] and agents [$(echo $listed_agents)] of the kit's 3 and 2" \
   '[ "$listed_skills" = skill-one ] && [ "$listed_agents" = agent-two ]'
-t "3 subset: .agent-kit/skills, .claude/skills and .agents/skills hold exactly the listed skills" \
-  '[ "$(ls "$subset/.agent-kit/skills")" = "$listed_skills" ] &&
+t "3 subset: .epicycle/skills, .claude/skills and .agents/skills hold exactly the listed skills" \
+  '[ "$(ls "$subset/.epicycle/skills")" = "$listed_skills" ] &&
    [ "$(ls "$subset/.claude/skills")" = "$listed_skills" ] &&
    [ "$(ls "$subset/.agents/skills")" = "$listed_skills" ]'
-t "3 subset: .agent-kit/agents and .claude/agents hold exactly the listed agents" \
-  '[ "$(ls "$subset/.agent-kit/agents" | sed "s/\.md$//")" = "$listed_agents" ] &&
+t "3 subset: .epicycle/agents and .claude/agents hold exactly the listed agents" \
+  '[ "$(ls "$subset/.epicycle/agents" | sed "s/\.md$//")" = "$listed_agents" ] &&
    [ "$(ls "$subset/.claude/agents" | sed "s/\.md$//")" = "$listed_agents" ]'
 t "3 subset: hooks, bin and lib are taken whole" \
-  '[ "$(ls "$subset/.agent-kit/hooks")" = "$(git -C "$kit" ls-tree --name-only v1:hooks)" ] &&
-   [ -x "$subset/.agent-kit/bin/guard-git-command" ] && [ -f "$subset/.agent-kit/lib/kit_rules.py" ]'
-t "3 subset: committed .agent-kit is identical to kit v1 for every taken path, and holds nothing else" \
+  '[ "$(ls "$subset/.epicycle/hooks")" = "$(git -C "$kit" ls-tree --name-only v1:hooks)" ] &&
+   [ -x "$subset/.epicycle/bin/guard-git-command" ] && [ -f "$subset/.epicycle/lib/kit_rules.py" ]'
+t "3 subset: committed .epicycle is identical to kit v1 for every taken path, and holds nothing else" \
   'identical "$subset" v1'
 check_checkout 3 "$subset" subset 1
 
-# --- 4. a consumer script imports from .agent-kit/lib -----------------------------------
+# --- 4. a consumer script imports from .epicycle/lib -----------------------------------
 for dir in "$clone" "$T/wt-one"; do
   # In-place bytecode, whatever cache prefix the interpreter defaults to.
   out=$(cd "$T" && python3 -X pycache_prefix= "$dir/scripts/kit-rules" git push --force origin HEAD)
-  t "4 $(basename "$dir"): scripts/kit-rules imports kit_rules from its own .agent-kit/lib" \
-    '[ "$(sed -n 1p <<<"$out")" = "$dir/.agent-kit/lib/kit_rules.py" ] &&
+  t "4 $(basename "$dir"): scripts/kit-rules imports kit_rules from its own .epicycle/lib" \
+    '[ "$(sed -n 1p <<<"$out")" = "$dir/.epicycle/lib/kit_rules.py" ] &&
      [ "$(sed -n 2p <<<"$out")" = revision=1 ] && [[ "$(sed -n 3p <<<"$out")" == refusing* ]]'
-  t "4 $(basename "$dir"): the import wrote bytecode, which .agent-kit/lib/.gitignore ignores: status is clean" \
-    '[ -d "$dir/.agent-kit/lib/__pycache__" ] && [ -z "$(git -C "$dir" status --porcelain)" ]'
-  t "4 $(basename "$dir"): agent-kit check passes beside the bytecode" 'kit_check "$dir"'
+  t "4 $(basename "$dir"): the import wrote bytecode, which .epicycle/lib/.gitignore ignores: status is clean" \
+    '[ -d "$dir/.epicycle/lib/__pycache__" ] && [ -z "$(git -C "$dir" status --porcelain)" ]'
+  t "4 $(basename "$dir"): epicycle check passes beside the bytecode" 'kit_check "$dir"'
 done
 
 # --- 5. a non-Claude agent finds the skills under .agents/skills ------------------------
 for dir in "$clone" "$subset"; do
   t "5 $(basename "$dir"): .agents/skills entries are committed relative symlinks" \
-    '(for s in $(json_list "$dir/agent-kit.json" skills); do
-       [ "$(readlink "$dir/.agents/skills/$s")" = "../../.agent-kit/skills/$s" ] &&
+    '(for s in $(json_list "$dir/epicycle.json" skills); do
+       [ "$(readlink "$dir/.agents/skills/$s")" = "../../.epicycle/skills/$s" ] &&
        [ "$(git -C "$dir" ls-files -s ".agents/skills/$s" | cut -d" " -f1)" = 120000 ] || exit 1
      done)'
   found=$(cd "$dir" && python3 -c '
@@ -275,48 +275,48 @@ for root, dirs, files in os.walk(".agents/skills", followlinks=True):
         path = os.path.join(root, "SKILL.md")
         print(os.path.basename(root), os.path.realpath(path))
 ' | sort)
-  want=$(for s in $(json_list "$dir/agent-kit.json" skills); do echo "$s $dir/.agent-kit/skills/$s/SKILL.md"; done | sort)
+  want=$(for s in $(json_list "$dir/epicycle.json" skills); do echo "$s $dir/.epicycle/skills/$s/SKILL.md"; done | sort)
   t "5 $(basename "$dir"): walking .agents/skills finds SKILL.md for exactly the listed skills, in its own copy" \
     '[ "$found" = "$want" ]'
 done
 
 # --- 6. an update between two kit commits ------------------------------------------------
-expect_full='M	.agent-kit/hooks/pre-commit
-A	.agent-kit/hooks/pre-push
-M	.agent-kit/lib/kit_rules.py
-A	.agent-kit/skills/skill-one/reference.md
-D	.agent-kit/skills/skill-two/notes.md
+expect_full='M	.epicycle/hooks/pre-commit
+A	.epicycle/hooks/pre-push
+M	.epicycle/lib/kit_rules.py
+A	.epicycle/skills/skill-one/reference.md
+D	.epicycle/skills/skill-two/notes.md
 M	AGENTS.md
-M	agent-kit.json'
-expect_subset='M	.agent-kit/hooks/pre-commit
-A	.agent-kit/hooks/pre-push
-M	.agent-kit/lib/kit_rules.py
-A	.agent-kit/skills/skill-one/reference.md
+M	epicycle.json'
+expect_subset='M	.epicycle/hooks/pre-commit
+A	.epicycle/hooks/pre-push
+M	.epicycle/lib/kit_rules.py
+A	.epicycle/skills/skill-one/reference.md
 M	AGENTS.md
-M	agent-kit.json'
+M	epicycle.json'
 # check_update <n> <checkout> <label> <expected name-status>: update to v2 and inspect the diff.
 check_update() {
   local n=$1 dir=$2 label=$3 want=$4 p
   git -C "$dir" switch -q -c kit-update || return 1
-  (cd "$dir" && "$agent_kit" update --from "$kit" v2 >/dev/null) || return 1
+  (cd "$dir" && "$epicycle" update --from "$kit" v2 >/dev/null) || return 1
   git -C "$dir" add -A
   t "$n $label update: staged diff names exactly the changed, added and removed kit files and the pin" \
     '[ "$(git -C "$dir" diff --cached --name-status)" = "$want" ]'
   t "$n $label update: no mode changes; executable bits survive the copy" \
     '! git -C "$dir" diff --cached --summary | grep -q "mode change" &&
      (for p in hooks/pre-commit hooks/commit-msg hooks/post-checkout hooks/pre-push bin/guard-git-command; do
-       [ "$(git -C "$dir" ls-files -s ".agent-kit/$p" | cut -d" " -f1)" = 100755 ] && [ -x "$dir/.agent-kit/$p" ] || exit 1
+       [ "$(git -C "$dir" ls-files -s ".epicycle/$p" | cut -d" " -f1)" = 100755 ] && [ -x "$dir/.epicycle/$p" ] || exit 1
      done)'
-  t "$n $label update: the pin in agent-kit.json moves from v1 to v2" \
-    'git -C "$dir" diff --cached -U0 agent-kit.json | grep -qxFe "-  \"commit\": \"$kit_v1\"," &&
-     git -C "$dir" diff --cached -U0 agent-kit.json | grep -qxFe "+  \"commit\": \"$kit_v2\"," &&
-     git -C "$dir" diff --cached -U0 agent-kit.json | grep -qxFe "+  \"version\": \"v2\","'
+  t "$n $label update: the pin in epicycle.json moves from v1 to v2" \
+    'git -C "$dir" diff --cached -U0 epicycle.json | grep -qxFe "-  \"commit\": \"$kit_v1\"," &&
+     git -C "$dir" diff --cached -U0 epicycle.json | grep -qxFe "+  \"commit\": \"$kit_v2\"," &&
+     git -C "$dir" diff --cached -U0 epicycle.json | grep -qxFe "+  \"version\": \"v2\","'
   git -C "$dir" diff --cached --stat | sed 's/^/      /'
   : >"$(hook_log "$dir")"
-  git -C "$dir" commit -qm "chore: update the agent kit to v2"
+  git -C "$dir" commit -qm "chore: update epicycle to v2"
   t "$n $label update: the update commit fires the updated (rev 2) pre-commit from this checkout" \
-    'grep -qxF "pre-commit rev=2 path=$dir/.agent-kit/hooks/pre-commit" "$(hook_log "$dir")"'
-  t "$n $label update: committed .agent-kit is identical to kit v2 for every taken path, and holds nothing else" \
+    'grep -qxF "pre-commit rev=2 path=$dir/.epicycle/hooks/pre-commit" "$(hook_log "$dir")"'
+  t "$n $label update: committed .epicycle is identical to kit v2 for every taken path, and holds nothing else" \
     'identical "$dir" v2'
 }
 check_update 6 "$clone" clone "$expect_full"
@@ -327,15 +327,15 @@ check_checkout 6 "$T/wt-one" "worktree still on v1" 1
 check_checkout 6 "$clone" "clone on v2" 2
 check_update 6 "$subset" subset "$expect_subset"
 
-# --- 7. .agent-kit/ beside Kit/ on a case-insensitive volume -----------------------------
+# --- 7. .epicycle/ beside Kit/ on a case-insensitive volume -----------------------------
 is_ci() { mkdir -p "$1/ci-probe" && : >"$1/ci-probe/lower" && [ -e "$1/ci-probe/LOWER" ]; }
 # make_ci_image: attach a fresh APFS image (case-insensitive, the APFS default) at $T/ci-mnt.
 # macOS 27 refuses `hdiutil create -fs`, so diskutil's image verbs come first.
 make_ci_image() {
-  if diskutil image create blank --fs APFS --size 64m --volumeName agent-kit-dist "$T/ci.dmg" >/dev/null 2>&1; then
+  if diskutil image create blank --fs APFS --size 64m --volumeName epicycle-dist "$T/ci.dmg" >/dev/null 2>&1; then
     diskutil image attach --nobrowse --mountPoint "$T/ci-mnt" "$T/ci.dmg" >/dev/null 2>&1 || return 1
     how="an APFS image made with diskutil image"
-  elif hdiutil create -quiet -size 64m -fs "Case-insensitive APFS" -volname agent-kit-dist -o "$T/ci.dmg" 2>/dev/null; then
+  elif hdiutil create -quiet -size 64m -fs "Case-insensitive APFS" -volname epicycle-dist -o "$T/ci.dmg" 2>/dev/null; then
     mkdir -p "$T/ci-mnt" && hdiutil attach -quiet -nobrowse -noverify -mountpoint "$T/ci-mnt" "$T/ci.dmg" || return 1
     how="a case-insensitive APFS image made with hdiutil"
   else
@@ -362,11 +362,11 @@ else
   t "7 the volume is case-insensitive" 'is_ci "$ci_root"'
   ci=$ci_root/ci-consumer
   git clone -q "$T/consumer.git" "$ci" || die "case-insensitive clone"
-  git -C "$ci" config core.hooksPath .agent-kit/hooks
+  git -C "$ci" config core.hooksPath .epicycle/hooks
   t "7 git detected it: core.ignorecase is true in the clone" '[ "$(git -C "$ci" config core.ignorecase)" = true ]'
-  t "7 .agent-kit/ and Kit/ are separate directories, each listed once" \
-    '[ -d "$ci/.agent-kit/hooks" ] && [ -f "$ci/Kit/README.md" ] &&
-     [ "$(ls -a "$ci" | grep -ci "^kit$")" = 1 ] && [ "$(ls -a "$ci" | grep -ci "^\.agent-kit$")" = 1 ] &&
+  t "7 .epicycle/ and Kit/ are separate directories, each listed once" \
+    '[ -d "$ci/.epicycle/hooks" ] && [ -f "$ci/Kit/README.md" ] &&
+     [ "$(ls -a "$ci" | grep -ci "^kit$")" = 1 ] && [ "$(ls -a "$ci" | grep -ci "^\.epicycle$")" = 1 ] &&
      [ "$(ls "$ci/Kit")" = README.md ]'
   t "7 Kit/ keeps its own content" 'cmp -s "$ci/Kit/README.md" "$fixtures/consumers/consumer/Kit/README.md"'
   t "7 every committed path is present and the checkout is clean" \
@@ -377,8 +377,8 @@ else
 fi
 
 # --- observed behaviour that later tasks depend on ----------------------------------------
-git clone -q -c core.hooksPath=.agent-kit/hooks "$T/consumer.git" "$T/clone-c"
-note "git clone -c core.hooksPath=.agent-kit/hooks ran during the clone: $(sed 's/ rev=1 path=/ from /' "$(hook_log "$T/clone-c")" | tr '\n' ' ')"
+git clone -q -c core.hooksPath=.epicycle/hooks "$T/consumer.git" "$T/clone-c"
+note "git clone -c core.hooksPath=.epicycle/hooks ran during the clone: $(sed 's/ rev=1 path=/ from /' "$(hook_log "$T/clone-c")" | tr '\n' ' ')"
 git -c core.symlinks=false clone -q "$T/consumer.git" "$T/clone-nolinks"
 if [ -L "$T/clone-nolinks/.claude/skills/skill-one" ]; then
   note "with core.symlinks=false the skill links are still symlinks"

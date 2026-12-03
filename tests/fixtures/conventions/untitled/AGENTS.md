@@ -3,8 +3,8 @@
 - **Spec**: the rules doc and the app doc in `design/docs/`.
 - **Gates**: `true` for every change.
 
-<!-- agent-kit:conventions -->
-<!-- agent-kit:conventions -->
+<!-- epicycle:conventions -->
+<!-- epicycle:conventions -->
 
 ## Design
 

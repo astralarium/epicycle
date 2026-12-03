@@ -2,6 +2,6 @@
   "skills": ["deliver"],
   "agents": ["implementer", "reviewer"],
   "gate": { "command": "./check" },
-  "scopes": { "list": ["agent-kit", "guard", "hooks", "commit-msg", "blocks", "skills", "agents", "release"] },
+  "scopes": { "list": ["epicycle", "guard", "hooks", "commit-msg", "blocks", "skills", "agents", "release"] },
   "lfs": false
 }

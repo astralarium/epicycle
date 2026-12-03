@@ -5,8 +5,8 @@ description: Run browser checks through browser-driver while the main agent owns
 
 # Browser workflow
 
-<!-- agent-kit:ui-workflow -->
-<!-- agent-kit:ui-workflow -->
+<!-- epicycle:ui-workflow -->
+<!-- epicycle:ui-workflow -->
 
 ## Driver
 

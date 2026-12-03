@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Agent guard: blocks shell commands that skip the hooks, discard shared or uncommitted work or
-merge a pull request (lib/agent_kit/guard.py).
+merge a pull request (lib/epicycle/guard.py).
 
 Usage: guard-git-command < <payload>                (Claude Code or Codex PreToolUse hook)
        guard-git-command --cwd <dir> -- <command>   (any agent's pre-command hook)
 
 The payload is the hook's JSON: tool_input.command, run in cwd. Exits 0 to allow, 2 with the
 reason on stderr to block; any failure blocks. Each command is judged against the checkout it
-targets; a target outside a checkout with .agent-kit/ runs unguarded.
+targets; a target outside a checkout with .epicycle/ runs unguarded.
 """
 import sys
 from pathlib import Path
@@ -15,7 +15,7 @@ from pathlib import Path
 try:
     sys.dont_write_bytecode = True  # runs leave no __pycache__ in lib/
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
-    from agent_kit import guard
+    from epicycle import guard
 except BaseException as error:  # the guard blocks whatever stops it from loading
     print(f"Blocked by {__file__}: the guard failed and fails closed ({type(error).__name__}: {error}).",
           file=sys.stderr)

@@ -5,8 +5,8 @@ model: opus
 tools: Bash, Read
 ---
 
-<!-- agent-kit:ui-driver -->
-<!-- agent-kit:ui-driver -->
+<!-- epicycle:ui-driver -->
+<!-- epicycle:ui-driver -->
 
 ## Tools
 

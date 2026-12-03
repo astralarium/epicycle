@@ -5,8 +5,8 @@ description: Check the running app in a simulator through one simulator-driver s
 
 # Simulator workflow
 
-<!-- agent-kit:ui-workflow -->
-<!-- agent-kit:ui-workflow -->
+<!-- epicycle:ui-workflow -->
+<!-- epicycle:ui-workflow -->
 
 ## Driver
 

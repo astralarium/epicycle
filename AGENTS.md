@@ -1,15 +1,15 @@
-# agent-kit
+# epicycle
 
 Shared agent workflow: skills, subagents, convention blocks, git hooks, the commit-message
-checker and the agent git guard. Projects take a plain copy of it in `.agent-kit/`.
+checker and the agent git guard. Projects take a plain copy of it in `.epicycle/`.
 
 - Layout, the consumer interface, consuming and updating: `README.md`.
 - Setup, the hooks and releases: `DEVELOPMENT.md`.
-- The kit consumes its own working tree: `.agent-kit` links to `.`.
+- The kit consumes its own working tree: `.epicycle` links to `.`.
 - Skills: the kit's in `skills/`; its own `verify` skill in `docs/skills/verify/`.
 - Gate: `./check`.
 
-<!-- agent-kit:conventions -->
+<!-- epicycle:conventions -->
 
 ## Writing
 
@@ -48,7 +48,7 @@ no edit justifications, no debugging history.
 Conventional commits: `type(scope): summary`.
 
 - Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `ci`, `chore`, `style`, `revert`.
-- Scopes: those `agent-kit.json` lists or its scopes command prints; comma-separate several;
+- Scopes: those `epicycle.json` lists or its scopes command prints; comma-separate several;
   omit for project-wide changes.
 - Header: at most 72 characters, then a blank line. Summary: imperative, lowercase start, no
   period.
@@ -63,11 +63,11 @@ commit. Commit each step whose gate passes, then push it; an epic's task branche
 Undo with `git revert`. Never merge to `main`, force-push, rewrite pushed history, or skip
 hooks.
 
-What holds these rules, once `core.hooksPath` is `.agent-kit/hooks`:
+What holds these rules, once `core.hooksPath` is `.epicycle/hooks`:
 
-- `pre-commit` runs the gate of `agent-kit.json`; `commit-msg` checks the format above.
+- `pre-commit` runs the gate of `epicycle.json`; `commit-msg` checks the format above.
 - `pre-push` refuses a remote ref deletion, a non-fast-forward update and an update of a branch
-  `agent-kit.json` lists as `protected`. `git push --no-verify` is the user's override.
+  `epicycle.json` lists as `protected`. `git push --no-verify` is the user's override.
 - The agent guard blocks, in every checkout, skipping the hooks (`commit -n`,
   `commit --no-verify`, `push --no-verify`), `stash drop` and `stash clear` (every worktree
   shares the stash) and `gh pr merge`; in the main checkout, discarding uncommitted work
@@ -93,7 +93,7 @@ Set goals and scope, but let the agent explore on its own.
 Group findings by root cause.
 One structural fix that deletes the mechanism beats per-finding patches,
 but consider if simpler fixes are better.
-<!-- agent-kit:conventions -->
+<!-- epicycle:conventions -->
 
 ## Workflow
 
@@ -108,9 +108,9 @@ A key left out takes the kit's default.
 - **Base check**: `./check` passes on the base.
 - **Gates**: `./check` for every change, milestone and close.
 - **Always reviewed**: changes touching `bin/`, `hooks/`, `lib/`, `blocks/`, `skills/`,
-  `agents/`, `scripts/`, `check`, `agent-kit.json`, `.claude/` or `.codex/`; every consumer
+  `agents/`, `scripts/`, `check`, `epicycle.json`, `.claude/` or `.codex/`; every consumer
   runs the kit's paths.
-- **User checks**: releases (`scripts/release`); `bin/agent-kit check --live` after a change
+- **User checks**: releases (`scripts/release`); `bin/epicycle check --live` after a change
   to the guard, the hooks or the agent settings.
 
 ## Names
@@ -127,12 +127,12 @@ Tests build throwaway repositories from `tests/fixtures/` in a temporary directo
 
 ## Commits
 
-- Scopes: `agent-kit.json` lists them: `agent-kit` (the command), `guard`, `hooks`,
+- Scopes: `epicycle.json` lists them: `epicycle` (the command), `guard`, `hooks`,
   `commit-msg`, `blocks`, `skills`, `agents`, `release`. Omit for kit-wide changes.
 - `!` marks a change to the consumer interface: a Workflow key, a config field, a block name,
   a hook's contract. Its `BREAKING CHANGE:` footer names the edit each consumer makes; release
   notes are these footers.
 - No attribution lines in commits or PRs.
 
-Pre-authorized, no confirmation needed: running `./check` and `bin/agent-kit check`; deleting
+Pre-authorized, no confirmation needed: running `./check` and `bin/epicycle check`; deleting
 the temporary directories the tests leave.

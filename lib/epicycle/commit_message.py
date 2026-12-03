@@ -1,4 +1,4 @@
-"""Conventional-commit rules: `type(scope): summary`, scopes from `agent-kit.json`.
+"""Conventional-commit rules: `type(scope): summary`, scopes from `epicycle.json`.
 
 Header: a known type and scopes, at most 72 characters, a summary opening lowercase and ending
 without a period; a blank second line. `!` needs a `BREAKING CHANGE:` footer. Headers git writes

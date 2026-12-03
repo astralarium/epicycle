@@ -4,8 +4,8 @@ description: Runs browser checks and returns facts without browser noise.
 model: opus
 ---
 
-<!-- agent-kit:ui-driver -->
-<!-- agent-kit:ui-driver -->
+<!-- epicycle:ui-driver -->
+<!-- epicycle:ui-driver -->
 
 ## Tools
 
