@@ -1,6 +1,6 @@
 """The installed `epicycle` command: runs the kit's `bin/epicycle` with the given arguments.
 
-Usage: epicycle [--kit <version>] <command> [<arguments>]   (`ecy` is the same command)
+Usage: epicycle [--kit <version>] <command> [<arguments>]   (`epc` is the same command)
 
   Inside a checkout holding `.epicycle/`, runs that copy's `bin/epicycle`, the pinned version.
   Elsewhere, and for `clone` and `convert` everywhere, runs the `bin/epicycle` of the newest

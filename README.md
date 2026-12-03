@@ -14,7 +14,7 @@ checker and the agent git guard. A project takes a plain copy, pinned to a relea
 | `hooks/` | git hooks |
 | `bin/` | `epicycle`, the agent guard and the commit checker |
 | `lib/` | modules behind `bin/`, importable by project scripts |
-| `pyproject.toml`, `packaging/` | the PyPI packages installing the `epicycle` command |
+| `pyproject.toml`, `packaging/` | the PyPI package installing the `epicycle` command |
 
 ## Install
 
@@ -25,8 +25,8 @@ pipx install epicycle   # or run it as `uvx epicycle`
 ```
 
 Inside a project holding `.epicycle/`, `epicycle` runs that pinned copy's `bin/epicycle`;
-elsewhere, the newest release's. `epicycle --kit <version>` runs a given release's. `ecy` is the
-short form for typing: the same command, also a package of its own.
+elsewhere, the newest release's. `epicycle --kit <version>` runs a given release's. `epc` is the
+short form for typing: the same command.
 
 Write `epicycle.json` at the project root (fields: the `bin/epicycle` header), then:
 

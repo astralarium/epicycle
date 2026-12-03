@@ -32,7 +32,7 @@ Run from the checkout root. Each level includes the one before it.
 |---|---|---|---|
 | 0 | `bin/epicycle check` | the kit consuming its own working tree: links, the marked blocks in `AGENTS.md` and `docs/skills/verify/SKILL.md` against `blocks/`, `epicycle.json`, `core.hooksPath`, the agent settings, the Workflow keys | seconds |
 | 1 | `./check` | level 0, the script tests (`tests/test_*.py`) and the distribution into fixture consumers (`tests/test-distribution`) | about two minutes |
-| 2 | `PATH="<build venv>/bin:$PATH" ./check` | level 1 with the package tests in `tests/test_bootstrap.py`, which skip in a Python lacking `build`, `setuptools>=77` and `setuptools-scm>=8`: they build both PyPI packages offline and install them into fresh virtual environments; the build venv: `DEVELOPMENT.md`, Tests | about three minutes |
+| 2 | `PATH="<build venv>/bin:$PATH" ./check` | level 1 with the package tests in `tests/test_bootstrap.py`, which skip in a Python lacking `build`, `setuptools>=77` and `setuptools-scm>=8`: they build the PyPI package offline and install it into fresh virtual environments; the build venv: `DEVELOPMENT.md`, Tests | about three minutes |
 | user | an agent session runs `git stash drop 'stash@{9999}'` | the guard smoke test: the guard blocks the command; unguarded, it only errors that no such stash exists; run after setting up a machine, upgrading an agent CLI or a change to the guard, the hooks or the agent settings | a minute |
 | user | `scripts/release` | tags `origin/main` as the next `vMAJOR.MINOR.PATCH`: see `DEVELOPMENT.md` | minutes |
 
