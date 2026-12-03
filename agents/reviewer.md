@@ -1,8 +1,6 @@
 ---
 name: reviewer
 description: Reviews one task's or milestone's diff against its goal; returns classified findings, never edits.
-# opus for every project; a per-project model is a `!` change in the kit
-model: opus
 tools: Read, Grep, Glob, Bash
 ---
 

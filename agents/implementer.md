@@ -1,8 +1,6 @@
 ---
 name: implementer
 description: Implements one planned task inside its modules, with its acceptance tests, until its gate passes.
-# opus for every project; a per-project model is a `!` change in the kit
-model: opus
 ---
 
 Implement the task you are given: its goal, spec sections, if `AGENTS.md` names a spec,

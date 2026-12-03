@@ -67,11 +67,12 @@ What holds these rules, once `core.hooksPath` is `.epicycle/hooks`:
 ## Delegation
 
 Utilize subagents for self-contained tasks.
-Pick the right model based on task complexity, by role:
+Pick the model tier by role; the orchestrator picks the real models at launch:
 
-- the worker model: the orchestrator, implementation, review rounds, sweeps, lookups;
-- the senior model, as subagents: planning an epic, milestone and final reviews, dispute
-  rulings, a stuck check after two failed worker attempts.
+- worker, the session's default model: the orchestrator, implementation, review rounds,
+  sweeps, lookups;
+- senior, the most capable model available, as subagents: planning an epic, milestone and
+  final reviews, dispute rulings, a stuck check after two failed worker attempts.
 
 Be coy when launching subagent code reviews.
 Set goals and scope, but let the agent explore on its own.

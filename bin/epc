@@ -79,7 +79,7 @@ WORKFLOW = "## Workflow"
 OWN_PROSE = "a section of the project's own in AGENTS.md states it"
 # Key of the removed ## Workflow section of AGENTS.md -> where its value lives now.
 WORKFLOW_HOMES = {
-    "Models": "deliver and the conventions block state the model per role; delete it",
+    "Models": "deliver and the conventions block state the model tier per role; delete it",
     "Spec": OWN_PROSE,
     "Increments": OWN_PROSE,
     "Epic preconditions": OWN_PROSE,

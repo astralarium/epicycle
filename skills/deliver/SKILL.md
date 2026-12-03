@@ -1,6 +1,6 @@
 ---
 name: deliver
-description: Deliver code on a branch through implementation, gates and review rounds, ending in a PR, as a single change (bugfix, small feature, chore) or an epic (an increment of the spec; without increments, work the user asks to plan as one; with a plan doc and senior-model milestone reviews). Use when starting or resuming code work outside the design phase.
+description: Deliver code on a branch through implementation, gates and review rounds, ending in a PR, as a single change (bugfix, small feature, chore) or an epic (an increment of the spec; without increments, work the user asks to plan as one; with a plan doc and senior-tier milestone reviews). Use when starting or resuming code work outside the design phase.
 ---
 
 # Deliver
@@ -11,16 +11,17 @@ accepted designs, architecture doc and design skill, each if it has one; a step 
 `AGENTS.md` names one. The `verify` skill holds the gate per change kind, the base check and
 the user checks; `check.merge` of `epicycle.json` is the milestone and close check.
 
-Models: worker = Opus, senior = Fable.
+Tiers: worker, the session's default model; senior, the most capable model available. The
+orchestrator picks the real models at launch and names the tier at each subagent launch.
 
-| Role                       | Agent                                                     | Model  |
+| Role                       | Agent                                                     | Tier   |
 | -------------------------- | --------------------------------------------------------- | ------ |
 | Plan an epic               | general-purpose subagent writing the plan doc             | senior |
 | Implement a task           | `implementer` (a change: the main agent may implement it) | worker |
 | Review a task              | `reviewer`                                                | worker |
-| Milestone and final review | `reviewer` on the senior model                            | senior |
-| Escalation: dispute        | `reviewer` on the senior model                            | senior |
-| Escalation: stuck gate     | `implementer` on the senior model                         | senior |
+| Milestone and final review | `reviewer`                                                | senior |
+| Escalation: dispute        | `reviewer`                                                | senior |
+| Escalation: stuck gate     | `implementer`                                             | senior |
 
 Agents work on branches, commit and push each step once its gate passes and open the PRs;
 the user merges each PR with a merge commit. This holds in every project. An epic's task
@@ -74,7 +75,7 @@ The plan doc holds scope, sequencing and binding decisions: what implementers an
 need, current state only, one line per changed decision (the outcome, not the deliberation),
 and no execution or review logs. Every edit to it keeps to this.
 
-1. Brief a senior-model subagent to write the plan doc (the doc the user names, else
+1. Brief a senior-tier subagent to write the plan doc (the doc the user names, else
    `plan/<nn>-<slug>.md`) from the increment's entry, if `AGENTS.md` names increments, and
    every spec section it cites, or, without increments, from the user's request; add the
    epic's acceptance entries, if `AGENTS.md` names accepted designs. Its sections:
@@ -110,21 +111,21 @@ modules and neither depends on the other; otherwise they run in plan order.
 Open items (a spec gap or contradiction, out-of-scope work), reported by any agent or found
 yourself, go to the plan's Open items, or the PR of a change.
 
-1. **Implement.** Brief the `implementer` (template below), or make a change yourself. The
-   implementer (or you, for a change you make) commits each step whose gate passes, staging
-   the task's files by path; a change pushes each commit (`git push -u origin HEAD`), an
-   epic's task branch stays local. Messages follow the Git section of `AGENTS.md`. Every
-   commit of an epic task, fix and advisory rounds included, carries the trailer
-   `Task: <n>`. A change opens its draft PR at its first push
+1. **Implement.** Brief a worker-tier `implementer` (template below), or make a change
+   yourself. The implementer (or you, for a change you make) commits each step whose gate
+   passes, staging the task's files by path; a change pushes each commit
+   (`git push -u origin HEAD`), an epic's task branch stays local. Messages follow the Git
+   section of `AGENTS.md`. Every commit of an epic task, fix and advisory rounds included,
+   carries the trailer `Task: <n>`. A change opens its draft PR at its first push
    (`gh pr create --draft --base <base branch>`).
 2. **Gate.** Run the task's gate yourself on the branch head. Red: back to the same
    implementer (`SendMessage`) with the verbatim failure.
    Record `<review-base>`: the commit the task's branch was cut from.
-3. **Review, round 1.** A fresh `reviewer` gets the goal, the spec sections, if `AGENTS.md`
-   names a spec, the acceptance entries, if it names accepted designs, the acceptance tests
-   and the range `<review-base>..<branch>`, with `<branch>` the task's branch, never the
-   implementer's summary. Findings are **blocking**
-   or **advisory** (`reviewer` agent). Every change and every task is reviewed.
+3. **Review, round 1.** A fresh worker-tier `reviewer` gets the goal, the spec sections, if
+   `AGENTS.md` names a spec, the acceptance entries, if it names accepted designs, the
+   acceptance tests and the range `<review-base>..<branch>`, with `<branch>` the task's
+   branch, never the implementer's summary. Findings are **blocking** or **advisory**
+   (`reviewer` agent). Every change and every task is reviewed.
 4. **Settle.**
    - No blocking findings: the same implementer (or you, for a change you make) makes one
      pass on the advisory findings worth taking, gates and commits. Advisory fixes get no
@@ -157,8 +158,8 @@ yourself, go to the plan's Open items, or the PR of a change.
 | Trigger | Route |
 |---|---|
 | Round 3 ends with blocking findings, or the blocking count stops falling between rounds, and the implementer accepts each open finding | **Late fix**: the implementer fixes the accepted findings. |
-| Round 3 ends with, or the count stops falling on, a blocking finding the implementer disputes; a finding reopened after it closed; a fix undoing an earlier fix | **Dispute**: a fresh senior-model `reviewer` gets the goal, spec text, if `AGENTS.md` names a spec, the open findings and both positions with evidence, and rules. Binding; recorded with the rulings. |
-| The same gate failure twice in a row, or a third red gate on one task | **Stuck gate**: one senior-model `implementer` pass with the failure, the task and the attempts so far. |
+| Round 3 ends with, or the count stops falling on, a blocking finding the implementer disputes; a finding reopened after it closed; a fix undoing an earlier fix | **Dispute**: a fresh senior-tier `reviewer` gets the goal, spec text, if `AGENTS.md` names a spec, the open findings and both positions with evidence, and rules. Binding; recorded with the rulings. |
+| The same gate failure twice in a row, or a third red gate on one task | **Stuck gate**: one senior-tier `implementer` pass with the failure, the task and the attempts so far. |
 | The implementer needs modules outside the task | **Re-plan**: split or re-scope the task in the plan doc (a change: into stacked changes), then restart it. |
 
 Each route runs once per task:
@@ -167,7 +168,7 @@ Each route runs once per task:
   the same reviewer confirms once (`SendMessage`).
 - **Dispute**: the same implementer makes one pass on the upheld findings, gate, commit;
   the ruling reviewer confirms once (`SendMessage`).
-- **Stuck gate**: the senior-model pass, then the gate.
+- **Stuck gate**: the senior-tier pass, then the gate.
 - **Re-plan**: the re-scoped task keeps its branch and restarts at round 1; each task split
   from it gets a new task branch cut from the epic head. Tasks split from it share its spent
   routes: a second Re-plan in that lineage sets them Blocked.
@@ -179,11 +180,11 @@ and report only when every remaining task depends on blocked work.
 
 ## 5. Milestone review (epic)
 
-After each milestone task: `check.merge` of `epicycle.json`, then a fresh senior-model
+After each milestone task: `check.merge` of `epicycle.json`, then a fresh senior-tier
 `reviewer` briefed with the epic's goal, its spec sections, if `AGENTS.md` names a spec,
 the range since the previous milestone, and the Rulings so far to audit. Its blocking
 findings become numbered fix tasks in the plan and run through the task loop with
-worker-model reviewers. The senior model re-reviews only a finding disputed against it.
+worker-tier reviewers. The senior tier re-reviews only a finding disputed against it.
 
 ## 6. Work only the user can do
 

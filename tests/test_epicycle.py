@@ -578,7 +578,7 @@ class EpicycleTest(KitTest):
             f"epc doctor: AGENTS.md:{line + 5}: Workflow key Gates: the verify skill holds the gate per change "
             "kind; check.merge of epicycle.json, the Milestone and Close gates",
             f"epc doctor: AGENTS.md:{line + 6}: Workflow key Models: deliver and the conventions block state the "
-            "model per role; delete it",
+            "model tier per role; delete it",
             "epc doctor: 4 failed"])
 
     def test_epc_doctor_passes_on_an_agents_md_without_a_workflow_section(self):

@@ -1,7 +1,6 @@
 ---
 name: simulator-driver
 description: Drives the app in a simulator and returns facts without UI noise.
-model: opus
 tools: Bash, Read
 ---
 
