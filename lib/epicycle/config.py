@@ -1,19 +1,15 @@
-"""The checkout and its `epicycle.json`, as the hooks and the commit checker read them.
+"""The checkout and its `epicycle.json`, as the hooks read them.
 
-Holds the schema of check, checkout, scopes, lfs and protected (fields: the `bin/epc` header);
+Holds the schema of check, checkout, lfs and protected (fields: the `bin/epc` header);
 the hooks refuse a config that breaks it.
 """
 
 import json
 import os
-import re
 import subprocess
 from pathlib import Path
 
 CONFIG = "epicycle.json"
-# A commit scope: the characters package and directory names use.
-SCOPE = r"[A-Za-z0-9._-]+"
-SCOPE_WORDS = "letters, digits, `.`, `_` and `-`"
 
 # The repository a hook runs for, as git exports it to hooks; a project command run from a
 # hook finds its repository from its working directory instead.
@@ -41,10 +37,6 @@ def non_empty(value):
     return isinstance(value, str) and value.strip() != ""
 
 
-def non_empty_list(value):
-    return isinstance(value, list) and all(non_empty(v) for v in value)
-
-
 def is_branch(name):
     """Whether git takes `name` as a branch name; a full ref name (`refs/...`) fails."""
     return isinstance(name, str) and "\0" not in name and not name.startswith(("-", "refs/")) and \
@@ -54,15 +46,11 @@ def is_branch(name):
 
 # A field's kind: its test and the words naming it.
 STRING = (non_empty, "a non-empty string")
-STRINGS = (non_empty_list, "a list of non-empty strings")
 FLAG = (lambda value: isinstance(value, bool), "true or false")
 BRANCHES = (lambda value: isinstance(value, list) and all(is_branch(v) for v in value),
             "a list of branch names: `main` for refs/heads/main")
 
-# The fields the hooks serve: section -> field -> (kind, required), and top-level fields.
-SECTIONS = {
-    "scopes": {"list": (STRINGS, True), "command": (STRING, False)},
-}
+# The top-level fields the hooks serve: field -> (kind, required).
 FIELDS = {"lfs": (FLAG, True), "protected": (BRANCHES, False)}
 # The closed groups of shell commands, run from the checkout root: group -> key -> required.
 # check: commit runs on every commit; merge, before a merge, defaults to commit. A string
@@ -75,6 +63,10 @@ GROUPS = {
 REMOVED = {
     "gate": 'check.commit holds its command (`"check": "<command>"`); a gate.directory becomes '
             '`cd <directory> && <command>`; gate.skip goes',
+    "skills": "install takes every skill of the kit; delete the field",
+    "agents": "install takes every agent of the kit; delete the field",
+    "scopes": "a commit scope is free-form; the project's AGENTS.md describes its scopes; delete the field "
+              "and any scopes command script",
 }
 
 
@@ -111,30 +103,9 @@ def problems(data):
     """Each way the parsed config breaks the schema of the fields the hooks serve."""
     out = [f"{key} is removed; {home}" for key, home in REMOVED.items() if key in data]
     out += group_problems(data)
-    for key, fields in SECTIONS.items():
-        section = data.get(key)
-        if section is None:
-            out.append(f"{key} is required")
-        elif not isinstance(section, dict):
-            out.append(f"{key} must be an object")
-        else:
-            for name, (kind, required) in fields.items():
-                out += field_problems(f"{key}.{name}", section.get(name), kind, required)
     for key, (kind, required) in FIELDS.items():
         out += field_problems(key, data.get(key), kind, required)
-    scopes = data.get("scopes")
-    listed = scopes.get("list") if isinstance(scopes, dict) else None
-    if non_empty_list(listed):
-        out += [f"scopes.list: {scope_problem(scope)}" for scope in listed if not is_scope(scope)]
     return out
-
-
-def is_scope(name):
-    return re.fullmatch(SCOPE, name) is not None
-
-
-def scope_problem(name):
-    return f"`{name}` is not a scope: a scope holds {SCOPE_WORDS}"
 
 
 class Config:
@@ -142,13 +113,11 @@ class Config:
         found = problems(data)
         if found:
             raise ConfigError(f"{CONFIG}: " + "; ".join(found))
-        check, scopes = data["check"], data["scopes"]
+        check = data["check"]
         check = {"commit": check} if isinstance(check, str) else check
         self.check_commit = check["commit"]
         self.check_merge = check.get("merge") or check["commit"]
         self.checkout = dict(data.get("checkout") or {})
-        self.scope_list = scopes["list"]
-        self.scope_command = scopes.get("command")
         self.lfs = data["lfs"]
         self.protected = data.get("protected") or []
 

@@ -9,7 +9,7 @@ checker and the agent git guard. A project takes a plain copy, pinned to a relea
 
 | Path | Holds |
 |---|---|
-| `skills/`, `agents/` | skills and subagents a project takes by name |
+| `skills/`, `agents/` | skills and subagents; a project takes them all |
 | `blocks/` | shared text a project keeps between `<!-- epicycle:<name> -->` markers: `conventions`, `verify`, `ui-workflow`, `ui-driver` |
 | `hooks/` | git hooks |
 | `bin/` | `epc`, the agent guard and the commit checker |
@@ -46,7 +46,7 @@ names anything missing or out of date. Commands and options: the `bin/epc` heade
 | Item | Where |
 |---|---|
 | Conventions | `AGENTS.md`, the `conventions` block (`epc install` adds it, creating `AGENTS.md`); a `CLAUDE.md` imports it with a line `@AGENTS.md` |
-| Scope meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `conventions` block |
+| Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `conventions` block |
 | Workflow keys | `AGENTS.md`, `## Workflow` (below) |
 | Kit config | `epicycle.json` |
 | Verify ladder | `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex |
@@ -74,10 +74,10 @@ A release is an annotated tag `vMAJOR.MINOR.PATCH`; its message, the release not
 ## Hooks and guard
 
 Before each commit the hooks verify the marked blocks against the kit's and run the project's
-check (`check.commit` of `epicycle.json`); they hold messages to conventional commits and
-refuse remote ref deletions, non-fast-forward pushes and any push to a branch `epicycle.json`
-lists as `protected`. `git push --no-verify`, the user's override, skips `pre-push` and its Git
-LFS upload.
+check (`check.commit` of `epicycle.json`); they hold messages to conventional commits, any
+well-formed scope passing, and refuse remote ref deletions, non-fast-forward pushes and any
+push to a branch `epicycle.json` lists as `protected`. `git push --no-verify`, the user's
+override, skips `pre-push` and its Git LFS upload.
 
 The remote keeps `main`: protect it with a ruleset whose bypass list is empty, so it holds
 against pushes made with the user's credentials, an agent's included. Where the remote offers

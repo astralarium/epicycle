@@ -167,27 +167,43 @@ class KitTest(unittest.TestCase):
         (path / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
 
     def assert_installed(self, path, rev):
-        config = json.loads((path / "epicycle.json").read_text())
-        paths = ["hooks", "bin", "lib", "blocks"] + [f"skills/{s}" for s in config["skills"]] + [f"agents/{a}.md" for a in config["agents"]]
+        paths = ["hooks", "bin", "lib", "blocks", "skills", "agents"]
         self.assertEqual(tree(path / ".epicycle"), kit_tree(KIT, rev, *paths))
 
 
 class EpicycleTest(KitTest):
-    def test_install_writes_the_taken_paths_of_the_pinned_version_their_links_and_the_blocks(self):
-        path = self.consumer("consumer-subset", pin=("v0.9.0", KIT_FIRST), install=False)
+    def test_epc_install_takes_every_skill_and_agent_of_the_kit_from_a_config_holding_check_alone(self):
+        path = self.consumer("consumer-two", install=False)
+        # lfs stays required until the kit detects Git LFS.
+        (path / "epicycle.json").write_text(json.dumps({"check": "true", "lfs": False}))
+        self.epc(path, "install", "--from", KIT, "v0.9.0")
+
+        self.assert_installed(path, "v0.9.0")
+        skills, agents = ["skill-one", "skill-three", "skill-two"], ["agent-one.md", "agent-two.md"]
+        self.assertEqual(sorted(os.listdir(path / ".epicycle" / "skills")), skills)
+        self.assertEqual(sorted(os.listdir(path / ".epicycle" / "agents")), agents)
+        for directory, folder, names in ((".claude/skills", "skills", skills), (".agents/skills", "skills", skills),
+                                         (".claude/agents", "agents", agents)):
+            self.assertEqual(sorted(os.listdir(path / directory)), names)
+            for name in names:
+                self.assertEqual(os.readlink(path / directory / name), f"../../.epicycle/{folder}/{name}")
+                self.assertTrue((path / directory / name).exists())
+        self.assertEqual(set(json.loads((path / "epicycle.json").read_text())), {"version", "commit", "check", "lfs"})
+        git("config", "core.hooksPath", ".epicycle/hooks", cwd=path)
+        self.epc(path, "doctor", "--from", KIT)
+
+    def test_install_writes_the_kit_paths_of_the_pinned_version_their_links_and_the_blocks(self):
+        path = self.consumer("consumer-two", pin=("v0.9.0", KIT_FIRST), install=False)
         before = (path / "AGENTS.md").read_text()
         result = self.epc(path, "install", "--from", KIT)
         self.assertIn(f"installed v0.9.0 ({KIT_FIRST[:12]})", result.stdout)
 
         self.assert_installed(path, "v0.9.0")
-        self.assertEqual(sorted(os.listdir(path / ".epicycle" / "skills")), ["skill-one"])
-        self.assertEqual(sorted(os.listdir(path / ".epicycle" / "agents")), ["agent-two.md"])
         for link, target in ((".claude/skills/skill-one", "../../.epicycle/skills/skill-one"),
                              (".agents/skills/skill-one", "../../.epicycle/skills/skill-one"),
                              (".claude/agents/agent-two.md", "../../.epicycle/agents/agent-two.md")):
             self.assertEqual(os.readlink(path / link), target)
             self.assertTrue((path / link).exists())
-        self.assertEqual(sorted(os.listdir(path / ".claude" / "skills")), ["skill-one"])
 
         agents = (path / "AGENTS.md").read_text()
         self.assertEqual(block(agents, "block-one"), (FIXTURES / "kit/blocks/block-one.md").read_text())
@@ -198,19 +214,19 @@ class EpicycleTest(KitTest):
         self.assertIn(".epicycle/hooks/pre-commit", staged)
         self.assertIn(".agents/skills/skill-one", staged)
 
-    def test_install_into_a_config_with_inline_arrays_and_no_pin_keys_changes_only_the_pin_keys(self):
+    def test_install_into_a_config_with_an_inline_object_and_no_pin_keys_changes_only_the_pin_keys(self):
         path = self.consumer(install=False)
         fixture = (path / "epicycle.json").read_text()
         unpinned = fixture.replace('  "version": "",\n  "commit": "",\n', "")
-        self.assertIn('"skills": ["skill-one", "skill-two", "skill-three"],', unpinned)
+        self.assertIn('"check": { "commit": "true", "merge": "true" },', unpinned)
         (path / "epicycle.json").write_text(unpinned)
         self.epc(path, "install", "--from", KIT, "v0.9.0")
         pinned = fixture.replace('"version": ""', '"version": "v0.9.0"').replace('"commit": ""', f'"commit": "{KIT_FIRST}"')
         self.assertEqual((path / "epicycle.json").read_text(), pinned)
 
     def test_install_from_a_release_takes_the_tagged_commit_archive_and_pins_both(self):
-        path = self.consumer("consumer-subset", install=False)
-        local = self.consumer("consumer-subset", install=False, at="local")
+        path = self.consumer("consumer-two", install=False)
+        local = self.consumer("consumer-two", install=False, at="local")
         self.epc(path, "install", "v0.9.0")
         self.epc(local, "install", "--from", KIT, "v0.9.0")
         self.assertEqual(tree(path / ".epicycle"), tree(local / ".epicycle"))
@@ -391,7 +407,7 @@ class EpicycleTest(KitTest):
         path = self.consumer()
         cases = {
             "{": "epicycle.json is not valid JSON",
-            '{"version": "v0.9.0"}': "epicycle.json: skills is required",
+            '{"version": "v0.9.0"}': "epicycle.json: check.commit is required",
             json.dumps({"skils": []}): "epicycle.json: unknown field 'skils'",
         }
         for text, named in cases.items():
@@ -403,11 +419,7 @@ class EpicycleTest(KitTest):
                               ({"check": {"merge": "true"}}, "check.commit is required"),
                               ({"check": ""}, "check must be a command or an object holding commit and [merge]"),
                               ({"checkout": {"setup": ""}}, "checkout.setup must be a non-empty string"),
-                              ({"scopes": {"list": "app"}}, "scopes.list must be a list of non-empty strings"),
-                              ({"scopes": {}}, "scopes.list is required"),
-                              ({"scopes": {"list": ["app", "my pkg"]}}, "scopes.list: `my pkg` is not a scope"),
-                              ({"lfs": None}, "lfs is required"),
-                              ({"skills": ["skill-one", "skill-nine"]}, f"kit commit {KIT_FIRST[:12]} has no skill skill-nine")):
+                              ({"lfs": None}, "lfs is required")):
             with self.subTest(fields=fields):
                 git("checkout", "epicycle.json", cwd=path)
                 self.edit_config(path, **fields)
@@ -420,6 +432,17 @@ class EpicycleTest(KitTest):
         self.assertIn("epicycle.json: gate is removed; check.commit holds its command", stderr)
         self.assertIn("a gate.directory becomes `cd <directory> && <command>`; gate.skip goes", stderr)
         self.assertNotIn("unknown field 'gate'", stderr)
+
+    def test_epc_doctor_names_leftover_skills_agents_and_scopes_fields_with_where_each_went(self):
+        path = self.consumer()
+        self.edit_config(path, skills=["skill-one"], agents=["agent-two"], scopes={"list": ["app"], "command": "x"})
+        stderr = self.epc(path, "doctor", "--from", KIT, ok=False).stderr
+        for named in ("epicycle.json: skills is removed; install takes every skill of the kit",
+                      "epicycle.json: agents is removed; install takes every agent of the kit",
+                      "epicycle.json: scopes is removed; a commit scope is free-form; the project's AGENTS.md "
+                      "describes its scopes; delete the field and any scopes command script"):
+            self.assertIn(named, stderr)
+        self.assertNotIn("unknown field", stderr)
 
     def test_epc_doctor_fails_on_a_protected_that_is_not_a_list_of_branch_names(self):
         path = self.consumer()
@@ -607,13 +630,18 @@ class EpicycleTest(KitTest):
             self.assertEqual(without_blocks((path / name).read_text()), text)
         self.epc(path, "doctor", "--from", KIT)
 
-    def test_install_removes_the_copies_and_links_of_skills_dropped_from_the_config(self):
+    def test_install_removes_the_links_of_skills_and_agents_the_kit_lacks(self):
         path = self.consumer()
-        self.edit_config(path, skills=["skill-one", "skill-three"])
+        gone = (".claude/skills/skill-gone", ".agents/skills/skill-gone", ".claude/agents/agent-gone.md")
+        for link in gone:
+            folder = "agents" if link.endswith(".md") else "skills"
+            os.symlink(f"../../.epicycle/{folder}/{Path(link).name}", path / link)
+        git("add", "-A", cwd=path)
+        git("commit", "-qm", "chore: link a skill and an agent the kit lacks", cwd=path)
         self.epc(path, "install", "--from", KIT)
-        for gone in (".epicycle/skills/skill-two", ".claude/skills/skill-two", ".agents/skills/skill-two"):
-            self.assertFalse(os.path.lexists(path / gone), gone)
-        self.assertIn("D  .claude/skills/skill-two", git("status", "--porcelain", cwd=path).split("\n"))
+        for link in gone:
+            self.assertFalse(os.path.lexists(path / link), link)
+        self.assertIn("D  .claude/skills/skill-gone", git("status", "--porcelain", cwd=path).split("\n"))
         self.epc(path, "doctor", "--from", KIT)
 
     def test_doctor_leaves_blocks_of_a_nested_consumer_to_that_consumer(self):
@@ -638,7 +666,7 @@ class DefaultVersionTest(KitTest):
     def test_a_first_install_without_a_version_pins_the_newest_release(self):
         for name, source in self.sources():
             with self.subTest(source=name):
-                path = self.consumer("consumer-subset", install=False, at=name)
+                path = self.consumer("consumer-two", install=False, at=name)
                 result = self.epc(path, "install", *source)
                 self.assertIn(f"installed v0.10.0 ({KIT_SECOND[:12]})", result.stdout)
                 self.assertEqual(self.pin(path), ("v0.10.0", KIT_SECOND))

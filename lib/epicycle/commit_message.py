@@ -1,22 +1,25 @@
-"""Conventional-commit rules: `type(scope): summary`, scopes from `epicycle.json`.
+"""Conventional-commit rules: `type(scope): summary`, any well-formed scope.
 
-Header: a known type and scopes, at most 72 characters, a summary opening lowercase and ending
-without a period; a blank second line. `!` needs a `BREAKING CHANGE:` footer. Headers git writes
-itself (merges, reverts, fixup!, squash!, amend!) pass.
+Header: a known type, scopes of letters, digits, `.`, `_` and `-`, at most 72 characters, a
+summary opening lowercase and ending without a period; a blank second line. `!` needs a
+`BREAKING CHANGE:` footer. Headers git writes itself (merges, reverts, fixup!, squash!, amend!)
+pass.
 """
 
 import re
-import subprocess
 import sys
 from pathlib import Path
-
-from . import config
 
 TYPES = ("feat", "fix", "perf", "refactor", "test", "docs", "build", "ci", "chore", "style", "revert")
 MAX_HEADER = 72
 SCISSORS = "# ------------------------ >8 ------------------------"
-HEADER = re.compile(rf"(?P<type>[a-z]+)(?:\((?P<scopes>{config.SCOPE}(?:,{config.SCOPE})*)\))?(?P<breaking>!)?: "
+# A commit scope: the characters package and directory names use; several are comma-separated.
+SCOPE = r"[A-Za-z0-9._-]+"
+SCOPE_WORDS = "letters, digits, `.`, `_` and `-`"
+HEADER = re.compile(rf"(?P<type>[a-z]+)(?:\((?P<scopes>{SCOPE}(?:,{SCOPE})*)\))?(?P<breaking>!)?: "
                     r"(?P<summary>\S.*)")
+# HEADER with any text for scopes, so check names each bad scope beside the header's other errors.
+LOOSE_HEADER = re.compile(r"(?P<type>[a-z]+)(?:\((?P<scopes>[^()]*)\))?(?P<breaking>!)?: (?P<summary>\S.*)")
 GIT_GENERATED = re.compile(r"Merge |Revert \"|fixup! |squash! |amend! ")
 FOOTER = re.compile(r"BREAKING[ -]CHANGE:(.*)")
 TRAILER = re.compile(r"[A-Za-z][A-Za-z0-9-]*: ")
@@ -24,25 +27,7 @@ NEEDS_FOOTER = ("`!` needs a `BREAKING CHANGE:` footer naming the change: at a l
                 "its text on that line or the next")
 PREFIX = "commit message"
 
-USAGE = """usage: check-commit-message <message file>   (the commit-msg hook)
-       check-commit-message --scopes          (prints the allowed scopes)"""
-
-
-def scopes(root, cfg):
-    """scopes.list plus each line scopes.command prints at the root, sorted."""
-    found = set(cfg.scope_list)
-    if cfg.scope_command:
-        run = subprocess.run(cfg.scope_command, shell=True, cwd=root, env=config.project_env(),
-                             capture_output=True, text=True)
-        if run.returncode != 0:
-            raise config.ConfigError(f"scopes.command `{cfg.scope_command}` exited {run.returncode}: "
-                                     f"{run.stderr.strip()}")
-        printed = [line.strip() for line in run.stdout.splitlines() if line.strip()]
-        bad = [config.scope_problem(name) for name in printed if not config.is_scope(name)]
-        if bad:
-            raise config.ConfigError(f"scopes.command `{cfg.scope_command}` printed " + "; ".join(bad))
-        found.update(printed)
-    return sorted(found)
+USAGE = "usage: check-commit-message <message file>   (the commit-msg hook)"
 
 
 def breaking_change(lines):
@@ -86,24 +71,22 @@ def message_lines(message, committed=False):
     return lines
 
 
-def check(message, allowed):
-    """The rule violations of a commit message; allowed() gives the scopes, asked only for a scoped header."""
+def check(message):
+    """The rule violations of a commit message."""
     lines = message_lines(message)
     if not lines or not lines[0].strip():
         return ["empty message"]
     header = lines[0]
     if GIT_GENERATED.match(header):
         return []
-    match = HEADER.fullmatch(header)
+    match = LOOSE_HEADER.fullmatch(header)
     if not match:
         return [f"header must be `type(scope): summary`, got: {header}"]
-    errors = []
+    scopes = match["scopes"].split(",") if match["scopes"] is not None else []
+    errors = [f"scope `{scope}` is not a scope: a scope holds {SCOPE_WORDS}"
+              for scope in scopes if not re.fullmatch(SCOPE, scope)]
     if match["type"] not in TYPES:
         errors.append(f"type `{match['type']}` is not one of: {', '.join(TYPES)}")
-    if match["scopes"]:
-        known = allowed()
-        errors += [f"scope `{scope}` is not one of: {', '.join(known)}"
-                   for scope in match["scopes"].split(",") if scope not in known]
     if len(header) > MAX_HEADER:
         errors.append(f"header is {len(header)} characters; the limit is {MAX_HEADER}")
     if match["summary"][0].isupper():
@@ -117,25 +100,14 @@ def check(message, allowed):
 
 
 def main(argv):
-    if len(argv) != 1 or (argv[0].startswith("-") and argv[0] != "--scopes"):
+    if len(argv) != 1 or argv[0].startswith("-"):
         print(USAGE, file=sys.stderr)
         return 2
     try:
-        if argv[0] == "--scopes":
-            root = config.checkout_root()
-            print("\n".join(scopes(root, config.load(root))))
-            return 0
-        try:
-            message = Path(argv[0]).read_bytes().decode("utf-8")
-        except UnicodeDecodeError:
-            raise config.ConfigError("message is not valid UTF-8")
-
-        def allowed():
-            root = config.checkout_root()
-            return scopes(root, config.load(root))
-
-        errors = check(message, allowed)
-    except (config.ConfigError, OSError) as error:
+        errors = check(Path(argv[0]).read_bytes().decode("utf-8"))
+    except UnicodeDecodeError:
+        errors = ["message is not valid UTF-8"]
+    except OSError as error:
         errors = [str(error)]
     for error in errors:
         print(f"{PREFIX}: {error}", file=sys.stderr)

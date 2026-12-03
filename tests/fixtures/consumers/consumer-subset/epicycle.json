@@ -1,9 +1,0 @@
-{
-  "version": "",
-  "commit": "",
-  "skills": ["skill-one"],
-  "agents": ["agent-two"],
-  "check": "true",
-  "scopes": { "list": [], "command": "echo app" },
-  "lfs": true
-}

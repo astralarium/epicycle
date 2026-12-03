@@ -36,8 +36,8 @@ no edit justifications, no debugging history.
 Conventional commits: `type(scope): summary`.
 
 - Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `ci`, `chore`, `style`, `revert`.
-- Scopes: those `epicycle.json` lists or its scopes command prints; comma-separate several;
-  omit for project-wide changes.
+- Scopes: the project's `AGENTS.md` describes them; letters, digits, `.`, `_` and `-`;
+  comma-separate several; omit for project-wide changes.
 - Header: at most 72 characters, then a blank line. Summary: imperative, lowercase start, no
   period.
 - Body: what changed and why.

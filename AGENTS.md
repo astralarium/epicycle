@@ -48,8 +48,8 @@ no edit justifications, no debugging history.
 Conventional commits: `type(scope): summary`.
 
 - Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `ci`, `chore`, `style`, `revert`.
-- Scopes: those `epicycle.json` lists or its scopes command prints; comma-separate several;
-  omit for project-wide changes.
+- Scopes: the project's `AGENTS.md` describes them; letters, digits, `.`, `_` and `-`;
+  comma-separate several; omit for project-wide changes.
 - Header: at most 72 characters, then a blank line. Summary: imperative, lowercase start, no
   period.
 - Body: what changed and why.
@@ -127,8 +127,8 @@ Tests build throwaway repositories from `tests/fixtures/` in a temporary directo
 
 ## Commits
 
-- Scopes: `epicycle.json` lists them: `epicycle` (the `epc` command), `guard`, `hooks`,
-  `commit-msg`, `blocks`, `skills`, `agents`, `release`. Omit for kit-wide changes.
+- Scopes: `epicycle` (the `epc` command), `guard`, `hooks`, `commit-msg`, `blocks`, `skills`,
+  `agents`, `release`. Omit for kit-wide changes.
 - `!` marks a change to the consumer interface: a Workflow key, a config field, a block name,
   a hook's contract. Its `BREAKING CHANGE:` footer names the edit each consumer makes; release
   notes are these footers.

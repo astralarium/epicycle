@@ -1,7 +1,4 @@
 {
-  "skills": ["deliver"],
-  "agents": ["implementer", "reviewer"],
   "check": { "commit": "./check", "merge": "./check --full" },
-  "scopes": { "list": ["epicycle", "guard", "hooks", "commit-msg", "blocks", "skills", "agents", "release"] },
   "lfs": false
 }

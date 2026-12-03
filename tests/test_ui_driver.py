@@ -3,7 +3,7 @@ project: a workflow skill and a Markdown driver agent each, and the browser one'
 driver holding the block inside its developer_instructions.
 
 Each directory under tests/fixtures/ui-driver holds a consumer's files with empty block markers;
-the consumer's settings come from the subset fixture consumer. The kit is the working tree's bin/,
+the consumer's settings come from the consumer-two fixture. The kit is the working tree's bin/,
 lib/, hooks/ and blocks/ committed to a throwaway repository.
 """
 
@@ -22,8 +22,7 @@ except ImportError:  # Python before 3.11
 
 SHAPES = FIXTURES / "ui-driver"
 KIT_PATHS = ("bin", "lib", "hooks", "blocks")
-CONFIG = {"version": "", "commit": "", "skills": [], "agents": [], "check": "true",
-          "scopes": {"list": ["docs"]}, "lfs": False}
+CONFIG = {"version": "", "commit": "", "check": "true", "lfs": False}
 # Path within a shape -> the block it holds.
 HOLDERS = {
     "simulator": {"docs/skills/simulator-workflow/SKILL.md": "ui-workflow",
@@ -61,7 +60,7 @@ class UiDriverBlocksTest(unittest.TestCase):
         run("git", "init", "-q", "-b", "main", path, cwd=TMP)
         shutil.copytree(shape, path, dirs_exist_ok=True)
         for settings in (".claude", ".codex"):
-            shutil.copytree(FIXTURES / "consumers" / "consumer-subset" / settings, path / settings)
+            shutil.copytree(FIXTURES / "consumers" / "consumer-two" / settings, path / settings)
         (path / "epicycle.json").write_text(json.dumps(CONFIG, indent=2) + "\n")
         git("add", "-A", cwd=path)
         git("commit", "-qm", "chore: start", cwd=path)

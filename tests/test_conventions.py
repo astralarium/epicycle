@@ -2,7 +2,7 @@
 and epc doctor's demands on AGENTS.md and CLAUDE.md.
 
 Each directory under tests/fixtures/conventions holds a consumer's Markdown files with an empty
-conventions marker pair; the consumer's settings come from the subset fixture consumer. The kit is
+conventions marker pair; the consumer's settings come from the consumer-two fixture. The kit is
 the working tree's bin/, lib/, hooks/, blocks/, agents/ and skills/ committed to a throwaway
 repository.
 """
@@ -21,8 +21,7 @@ PAIR = "<!-- epicycle:conventions -->\n<!-- epicycle:conventions -->\n"
 SHAPES = FIXTURES / "conventions"
 KIT_PATHS = ("bin", "lib", "hooks", "blocks", "agents", "skills")
 CONVENTIONS = (ROOT / "blocks" / "conventions.md").read_text()
-CONFIG = {"version": "", "commit": "", "skills": [], "agents": [], "check": "true",
-          "scopes": {"list": ["docs"]}, "lfs": False}
+CONFIG = {"version": "", "commit": "", "check": "true", "lfs": False}
 
 
 def setUpModule():
@@ -44,12 +43,16 @@ def tearDownModule():
 
 class ConventionBlocksTest(unittest.TestCase):
     def consumer(self, shape):
-        """A committed consumer of the shape's Markdown files, the agent settings and an unpinned config."""
+        """A committed consumer of the shape's Markdown files, the agent settings, an unpinned config
+        and a verify skill with an empty verify block, which the kit's deliver loads."""
         path = Path(tempfile.mkdtemp(dir=TMP)) / shape.name
         run("git", "init", "-q", "-b", "main", path, cwd=TMP)
         shutil.copytree(shape, path, dirs_exist_ok=True)
         for settings in (".claude", ".codex"):
-            shutil.copytree(FIXTURES / "consumers" / "consumer-subset" / settings, path / settings)
+            shutil.copytree(FIXTURES / "consumers" / "consumer-two" / settings, path / settings)
+        verify = path / ".claude" / "skills" / "verify" / "SKILL.md"
+        verify.parent.mkdir(parents=True)
+        verify.write_text("# Verify\n\n<!-- epicycle:verify -->\n<!-- epicycle:verify -->\n")
         (path / "epicycle.json").write_text(json.dumps(CONFIG, indent=2) + "\n")
         git("add", "-A", cwd=path)
         git("commit", "-qm", "chore: start", cwd=path)

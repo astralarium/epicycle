@@ -2,10 +2,9 @@
 """Checks a commit message against the conventional-commit rules (lib/epicycle/commit_message.py).
 
 Usage: check-commit-message <message file>   (the commit-msg hook)
-       check-commit-message --scopes          (prints the allowed scopes)
 
-Runs in the git checkout holding the current directory. Scopes: epicycle.json's scopes.list
-plus the lines scopes.command prints. Exits 1 with each violation on stderr.
+Reads no config: a scope is any run of letters, digits, `.`, `_` and `-`. Exits 1 with each
+violation on stderr.
 """
 import sys
 from pathlib import Path

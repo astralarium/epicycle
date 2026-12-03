@@ -6,16 +6,17 @@ Usage:
   epc update [<version>] [--from <kit checkout>]
   epc doctor [--from <kit checkout>]
 
-  install   copies the kit at <version> into `.epicycle/`, links its skills and agents from
-            `.claude/` and `.agents/`, fills the marked blocks, adds the conventions block to
+  install   copies the kit at <version> into `.epicycle/`, links every skill and agent of it
+            from `.claude/` and `.agents/`, fills the marked blocks, adds the conventions block to
             `AGENTS.md` (creating it) when the kit has one, pins the version and stages the copy
             and the links; <version> defaults to the pinned one, else the newest release
   update    without <version>, moves to the newest release and prints the release notes since
             the pin, also when it refuses, or says it is already there; with one, installs it
   doctor    names each missing or stale piece: copy, links, blocks (a retired one with its
             replacement), the conventions block in `AGENTS.md`, a `CLAUDE.md` importing
-            `AGENTS.md`, config, `core.hooksPath`, agent settings, Workflow keys, and the verify
-            skill when deliver, implementer or reviewer is taken
+            `AGENTS.md`, config (a removed field with its home), `core.hooksPath`, agent
+            settings, Workflow keys, and the verify skill when the kit has deliver, implementer or
+            reviewer
   --from    a local kit checkout in place of the kit's remote; <version> is any revision there
 
 A release is an annotated tag vMAJOR.MINOR.PATCH on the kit's remote; its message holds the
@@ -25,13 +26,11 @@ Runs in the git checkout holding the current directory, configured by `epicycle.
 its root (fields in brackets are optional):
 
   version, commit   the pinned kit version and commit; install writes them
-  skills, agents    the names taken from the kit's skills/ and agents/
   check             the project's check, run from the checkout root: a command, or commit
                     (pre-commit runs it on every commit) and [merge] (what passes before a
                     merge; default: commit); a command string names both
   [checkout]        commands run from a checkout's root: [setup] after its creation,
                     [teardown] before its removal, [prune] sweeping leftovers of checkouts gone
-  scopes            commit scopes: list, and [command] printing more
   lfs               true or false: Git LFS on or off
   [protected]       branch names pre-push refuses to update on any remote (default: none)
 
@@ -70,8 +69,9 @@ ARCHIVE = "https://github.com/astralarium/epicycle/archive/{commit}.tar.gz"
 CONFIG = kit_config.CONFIG
 KIT_DIR = ".epicycle"
 HOOKS_PATH = ".epicycle/hooks"
-ALWAYS_TAKEN = ("hooks", "bin", "lib", "blocks")
-# Link directory -> config key; each taken name links to ../../.epicycle/<key>/<name><suffix>.
+ALWAYS_TAKEN = ("hooks", "bin", "lib", "blocks", "skills", "agents")
+# Link directory -> kit folder; each skill or agent of the kit links to
+# ../../.epicycle/<folder>/<name><suffix>.
 LINKS = ((".claude/skills", "skills", ""), (".agents/skills", "skills", ""), (".claude/agents", "agents", ".md"))
 
 WORKFLOW_KEYS = (
@@ -97,7 +97,6 @@ ASK = tuple(
     for tool in ("Edit", "Write")
 )
 
-NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 MARKER_TEXT = "<!-- epicycle:"
@@ -336,11 +335,20 @@ def tag_messages(repository, versions):
     return [(v, found.get(v)) for v in versions]
 
 
-def taken(files, config):
-    """The kit files the config takes, keyed by kit path."""
-    prefixes = [f"{p}/" for p in ALWAYS_TAKEN] + [f"skills/{s}/" for s in config["skills"]]
-    exact = {f"agents/{a}.md" for a in config["agents"]}
-    return {p: e for p, e in files.items() if p in exact or any(p.startswith(x) for x in prefixes)}
+def taken(files):
+    """The kit files install takes, keyed by kit path: every skill and agent among them."""
+    prefixes = tuple(f"{p}/" for p in ALWAYS_TAKEN)
+    return {p: e for p, e in files.items() if p.startswith(prefixes)}
+
+
+def kit_names(files):
+    """Kit folder -> the names of the kit's skills (skills/<name>/SKILL.md) or agents
+    (agents/<name>.md), sorted."""
+    skills = {p.split("/")[1] for p in files if p.startswith("skills/") and p.count("/") == 2
+              and p.endswith("/SKILL.md")}
+    agents = {p[len("agents/"):-len(".md")] for p in files if p.startswith("agents/") and p.count("/") == 1
+              and p.endswith(".md")}
+    return {"skills": sorted(skills), "agents": sorted(agents)}
 
 
 def blocks(files):
@@ -348,18 +356,7 @@ def blocks(files):
             if p.startswith("blocks/") and p.endswith(".md") and "/" not in p[len("blocks/"):]}
 
 
-def missing_names(files, config):
-    """Taken skills and agents the kit lacks."""
-    out = [f"skill {s}" for s in config["skills"] if f"skills/{s}/SKILL.md" not in files]
-    return out + [f"agent {a}" for a in config["agents"] if f"agents/{a}.md" not in files]
-
-
 # --- config ------------------------------------------------------------------------------
-
-
-def names(value):
-    """A list of skill or agent names."""
-    return isinstance(value, list) and all(isinstance(n, str) and NAME.fullmatch(n) for n in value)
 
 
 def pin_field_problems(config, pinned):
@@ -383,30 +380,15 @@ def config_problems(config, pinned):
     if not isinstance(config, dict):
         return ["must be a JSON object"]
     problems = []
-    known = {"version", "commit", "skills", "agents", *kit_config.SECTIONS, *kit_config.FIELDS,
-             *kit_config.GROUPS, *kit_config.REMOVED}
+    known = {"version", "commit", *kit_config.FIELDS, *kit_config.GROUPS, *kit_config.REMOVED}
     problems += [f"unknown field {k!r}" for k in config if k not in known]
     problems += pin_field_problems(config, pinned)
-    for key in ("skills", "agents"):
-        problems += kit_config.field_problems(key, config.get(key), (names, "a list of names"), True)
-        value = config.get(key)
-        if isinstance(value, list) and len(set(map(str, value))) != len(value):
-            problems.append(f"{key} lists a name twice")
-    for key, fields in kit_config.SECTIONS.items():
-        value = config.get(key)
-        if isinstance(value, dict):
-            problems += [f"unknown field '{key}.{k}'" for k in value if k not in fields]
     return problems + kit_config.problems(config)
 
 
-def names_valid(config):
-    """The config names its skills and agents validly."""
-    return names(config.get("skills")) and names(config.get("agents"))
-
-
-def takes_known_paths(config):
-    """The config pins a commit and names its skills and agents validly."""
-    return names_valid(config) and isinstance(config.get("commit"), str) and bool(COMMIT.fullmatch(config["commit"]))
+def pins_commit(config):
+    """The config pins a full commit id."""
+    return isinstance(config.get("commit"), str) and bool(COMMIT.fullmatch(config["commit"]))
 
 
 def is_kit(root):
@@ -603,9 +585,6 @@ def lay_out(root, args, update, text, config, version, commit, files):
     problems = config_problems(config, pinned=update)
     if problems:
         raise Failure("\n".join(f"{CONFIG}: {p}" for p in problems))
-    missing = missing_names(files, config)
-    if missing:
-        raise Failure(f"kit {version} ({short(commit)}) has no " + ", ".join(missing))
     texts = blocks(files)
     edits = {}  # project file, resolved through links -> its new lines
     for rel, lines, found in project_blocks(root):
@@ -630,8 +609,9 @@ def lay_out(root, args, update, text, config, version, commit, files):
             if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
                 raise Failure(f"{folder.relative_to(root)} must be a directory, not a link or file")
     links = []
+    kit = kit_names(files)
     for directory, key, suffix in LINKS:
-        for name in config[key]:
+        for name in kit[key]:
             link = root / directory / f"{name}{suffix}"
             if (link.exists() or link.is_symlink()) and not is_kit_link(link):
                 raise Failure(f"{directory}/{name}{suffix} exists and is the project's own; rename it to take the kit's")
@@ -641,7 +621,7 @@ def lay_out(root, args, update, text, config, version, commit, files):
     os.umask(umask)
     staging = Path(tempfile.mkdtemp(prefix=".epicycle.", dir=root))
     try:
-        for path, entry in sorted(taken(files, config).items()):
+        for path, entry in sorted(taken(files).items()):
             write_entry(staging / path, entry, umask)
         os.chmod(staging, 0o777 & ~umask)
         old = root / KIT_DIR
@@ -771,11 +751,12 @@ def check_copy(root, kit_files, commit):
     return problems
 
 
-def check_links(root, config):
+def check_links(root, names):
+    """The links to each skill and agent of the kit; names: kit_names of its files."""
     problems = []
     expected = set()
     for directory, key, suffix in LINKS:
-        for name in config[key]:
+        for name in names[key]:
             link = root / directory / f"{name}{suffix}"
             expected.add(link)
             target = f"../../{KIT_DIR}/{key}/{name}{suffix}"
@@ -794,19 +775,19 @@ def check_links(root, config):
     return problems
 
 
-# Taken skills and agents that load the project's verify skill, which holds the verify block.
+# Kit skills and agents that load the project's verify skill, which holds the verify block.
 VERIFY_USERS = ("deliver", "implementer", "reviewer")
 VERIFY_SKILL = kit_check.VERIFY_SKILL
 
 
-def check_verify_skill(root, config, texts, at):
-    """The verify skill the taken skills and agents load: present, holding the verify block with the
-    kit's words. A file check_blocks reads already has its words compared; a git-ignored one does
-    not."""
-    users = [name for name in config["skills"] + config["agents"] if name in VERIFY_USERS]
+def check_verify_skill(root, names, texts, at):
+    """The verify skill the kit's skills and agents load (names: kit_names of its files): present,
+    holding the verify block with the kit's words. A file check_blocks reads already has its words
+    compared; a git-ignored one does not."""
+    users = [name for name in names["skills"] + names["agents"] if name in VERIFY_USERS]
     if not users:
         return []
-    need = f"the taken {', '.join(users)} load the verify skill, which holds the verify block"
+    need = f"the kit's {', '.join(users)} load the verify skill, which holds the verify block"
     path = root / VERIFY_SKILL
     if not path.is_file():
         return [f"{VERIFY_SKILL} is missing; {need}"]
@@ -973,19 +954,16 @@ def doctor(args):
     if config is not None and kit:
         problems += [f"{CONFIG}: {key} stays unset in the kit, which consumes its working tree"
                      for key in ("version", "commit") if key in config]
-        if names_valid(config):
-            files = working_tree(root)
-            missing = missing_names(files, config)
-            if missing:
-                problems.append(f"{CONFIG}: the kit's working tree has no " + ", ".join(missing))
-            problems += check_links(root, config)
-            problems += check_verify_skill(root, config, blocks(files), "the kit's working tree")
-            try:
-                problems += check_blocks(root, blocks(files), "the kit's working tree")
-            except Failure as error:
-                problems.append(str(error))
-            problems += check_conventions(root, blocks(files))
-    elif config is not None and takes_known_paths(config):
+        files = working_tree(root)
+        names = kit_names(files)
+        problems += check_links(root, names)
+        problems += check_verify_skill(root, names, blocks(files), "the kit's working tree")
+        try:
+            problems += check_blocks(root, blocks(files), "the kit's working tree")
+        except Failure as error:
+            problems.append(str(error))
+        problems += check_conventions(root, blocks(files))
+    elif config is not None and pins_commit(config):
         commit = config["commit"]
         source = kit_source(args)
         problems += pin_problems(source, config)
@@ -994,19 +972,17 @@ def doctor(args):
         except Failure as error:
             problems.append(str(error))
         else:
-            missing = missing_names(files, config)
-            if missing:
-                problems.append(f"{CONFIG}: kit commit {short(commit)} has no " + ", ".join(missing))
-            problems += check_copy(root, taken(files, config), commit)
-            problems += check_links(root, config)
-            problems += check_verify_skill(root, config, blocks(files), f"kit commit {short(commit)}")
+            names = kit_names(files)
+            problems += check_copy(root, taken(files), commit)
+            problems += check_links(root, names)
+            problems += check_verify_skill(root, names, blocks(files), f"kit commit {short(commit)}")
             try:
                 problems += check_blocks(root, blocks(files), f"kit commit {short(commit)}")
             except Failure as error:
                 problems.append(str(error))
             problems += check_conventions(root, blocks(files))
     elif config is not None:
-        problems.append(f"copy, links and blocks unchecked until {CONFIG} pins a commit and names valid skills and agents")
+        problems.append(f"copy, links and blocks unchecked until {CONFIG} pins a commit")
     if hooks_path(root) != HOOKS_PATH:
         current = hooks_path(root) or "unset"
         problems.append(f"core.hooksPath is {current}, not {HOOKS_PATH}; run: git config core.hooksPath {HOOKS_PATH}")

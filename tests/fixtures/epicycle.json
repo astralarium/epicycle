@@ -1,7 +1,4 @@
 {
-  "skills": [],
-  "agents": [],
   "check": "true",
-  "scopes": { "list": ["fixture"] },
   "lfs": false
 }

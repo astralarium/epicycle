@@ -128,22 +128,21 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertIn("link .claude/skills/deliver is broken", result.stderr)
         self.assertIn("link .agents/skills/deliver is broken", result.stderr)
 
-    def consumer(self, skills=(), agents=(), verify=False):
-        """A committed fixture consumer with an unpinned config taking skills and agents; verify adds a
-        project verify skill with an empty verify block, linked from .claude/skills."""
+    def consumer(self, verify=True):
+        """A committed fixture consumer with an unpinned config; verify adds a project verify skill
+        with an empty verify block, linked from .claude/skills, which the kit's deliver loads."""
         consumer = self.kit.parent / "consumer"
         run("git", "init", "-q", "-b", "main", consumer, cwd=TMP)
         shutil.copytree(FIXTURES / "conventions" / "titled", consumer, dirs_exist_ok=True)
         for settings in (".claude", ".codex"):
-            shutil.copytree(FIXTURES / "consumers" / "consumer-subset" / settings, consumer / settings)
+            shutil.copytree(FIXTURES / "consumers" / "consumer-two" / settings, consumer / settings)
         if verify:
             skill = consumer / "docs" / "skills" / "verify" / "SKILL.md"
             skill.parent.mkdir(parents=True)
             skill.write_text("# Verify\n\n<!-- epicycle:verify -->\n<!-- epicycle:verify -->\n\n## Ladder\n")
             (consumer / ".claude" / "skills").mkdir(parents=True)
             os.symlink("../../docs/skills/verify", consumer / ".claude" / "skills" / "verify")
-        config = {"version": "", "commit": "", "skills": list(skills), "agents": list(agents),
-                  "check": "true", "scopes": {"list": ["docs"]}, "lfs": False}
+        config = {"version": "", "commit": "", "check": "true", "lfs": False}
         (consumer / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         git("add", "-A", cwd=consumer)
         git("commit", "-qm", "chore: start", cwd=consumer)
@@ -157,7 +156,7 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_a_consumer_installs_from_the_kit_checkout_and_passes_doctor(self):
-        consumer = self.consumer(["deliver"], ["implementer", "reviewer"], verify=True)
+        consumer = self.consumer()
         self.assert_ok(self.consumer_epc(consumer, "install", "--from", self.kit, "HEAD",
                                                command=self.kit / "bin" / "epc"))
         git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
@@ -171,14 +170,14 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in (consumer / ".claude" / "skills").iterdir()), ["deliver", "verify"])
         self.assertIn("## Contract", (consumer / "docs" / "skills" / "verify" / "SKILL.md").read_text())
 
-    def test_doctor_requires_a_verify_skill_holding_the_verify_block_when_its_users_are_taken(self):
-        consumer = self.consumer(["deliver"], ["reviewer"])
+    def test_doctor_requires_a_verify_skill_holding_the_verify_block_when_the_kit_has_its_users(self):
+        consumer = self.consumer(verify=False)
         self.assert_ok(self.consumer_epc(consumer, "install", "--from", self.kit, "HEAD",
                                                command=self.kit / "bin" / "epc"))
         git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
         missing = self.consumer_epc(consumer, "doctor", "--from", self.kit)
         self.assertEqual(missing.returncode, 1)
-        self.assertIn(".claude/skills/verify/SKILL.md is missing; the taken deliver, reviewer load the verify skill",
+        self.assertIn(".claude/skills/verify/SKILL.md is missing; the kit's deliver, implementer, reviewer load the verify skill",
                       missing.stderr)
 
         skill = consumer / ".claude" / "skills" / "verify" / "SKILL.md"
@@ -188,8 +187,10 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertEqual(unmarked.returncode, 1)
         self.assertIn(".claude/skills/verify/SKILL.md holds no verify block", unmarked.stderr)
 
-    def test_doctor_asks_for_no_verify_skill_when_none_of_its_users_is_taken(self):
-        consumer = self.consumer()
+    def test_doctor_asks_for_no_verify_skill_from_a_kit_without_its_users(self):
+        git("rm", "-q", "-r", "skills/deliver", "agents/implementer.md", "agents/reviewer.md", cwd=self.kit)
+        git("commit", "-qm", "feat(skills): drop the verify skill's users", cwd=self.kit)
+        consumer = self.consumer(verify=False)
         self.assert_ok(self.consumer_epc(consumer, "install", "--from", self.kit, "HEAD",
                                                command=self.kit / "bin" / "epc"))
         git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
@@ -205,9 +206,9 @@ class SelfConsumptionTest(unittest.TestCase):
         git("switch", "-q", "-c", "feat/extra", cwd=self.kit)
         installer = self.kit / "bin" / "epc"
         text = installer.read_text()
-        self.assertIn('ALWAYS_TAKEN = ("hooks", "bin", "lib", "blocks")', text)
-        installer.write_text(text.replace('ALWAYS_TAKEN = ("hooks", "bin", "lib", "blocks")',
-                                          'ALWAYS_TAKEN = ("hooks", "bin", "lib", "blocks", "extra")'))
+        self.assertIn('ALWAYS_TAKEN = ("hooks", "bin", "lib", "blocks", "skills", "agents")', text)
+        installer.write_text(text.replace('ALWAYS_TAKEN = ("hooks", "bin", "lib", "blocks", "skills", "agents")',
+                                          'ALWAYS_TAKEN = ("hooks", "bin", "lib", "blocks", "skills", "agents", "extra")'))
         (self.kit / "extra").mkdir()
         (self.kit / "extra" / "note.md").write_text("A path the new version takes.\n")
         git("add", "-A", cwd=self.kit)
@@ -227,8 +228,8 @@ class SelfConsumptionTest(unittest.TestCase):
 
         git("switch", "-q", "-c", "feat/extra", cwd=self.kit)
         installer = self.kit / "bin" / "epc"
-        installer.write_text(installer.read_text().replace('ALWAYS_TAKEN = ("hooks", "bin", "lib", "blocks")',
-                                                           'ALWAYS_TAKEN = ("hooks", "bin", "lib", "blocks", "extra")'))
+        installer.write_text(installer.read_text().replace('ALWAYS_TAKEN = ("hooks", "bin", "lib", "blocks", "skills", "agents")',
+                                                           'ALWAYS_TAKEN = ("hooks", "bin", "lib", "blocks", "skills", "agents", "extra")'))
         (self.kit / "extra").mkdir()
         (self.kit / "extra" / "note.md").write_text("A path the new version takes.\n")
         git("add", "-A", cwd=self.kit)
@@ -253,7 +254,7 @@ class SelfConsumptionTest(unittest.TestCase):
         git("switch", "-q", "-c", "feat/extra-field", cwd=self.kit)
         installer = self.kit / "bin" / "epc"
         text = installer.read_text()
-        for old, new in (('known = {"version", "commit", "skills", "agents",', 'known = {"extra", "version", "commit", "skills", "agents",'),
+        for old, new in (('known = {"version", "commit",', 'known = {"extra", "version", "commit",'),
                          ("    return problems + kit_config.problems(config)\n",
                           '    problems += [] if "extra" in config else ["extra is required"]\n'
                           "    return problems + kit_config.problems(config)\n")):
@@ -273,7 +274,7 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assert_ok(self.consumer_epc(consumer, "doctor", "--from", self.kit))
 
     def test_doctor_compares_a_git_ignored_verify_skill_with_the_kits_verify_block(self):
-        consumer = self.consumer(["deliver"])
+        consumer = self.consumer(verify=False)
         self.assert_ok(self.consumer_epc(consumer, "install", "--from", self.kit, "HEAD",
                                                command=self.kit / "bin" / "epc"))
         git("config", "core.hooksPath", HOOKS_PATH, cwd=consumer)
@@ -311,14 +312,6 @@ class SelfConsumptionTest(unittest.TestCase):
                      env=ENV, check=False)
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("Blocked by ", result.stderr)
-
-    def test_epc_doctor_names_a_skill_the_kits_working_tree_lacks(self):
-        config = json.loads((self.kit / "epicycle.json").read_text())
-        config["skills"].append("absent")
-        (self.kit / "epicycle.json").write_text(json.dumps(config))
-        result = self.epc("doctor")
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("epicycle.json: the kit's working tree has no skill absent", result.stderr)
 
 
 if __name__ == "__main__":

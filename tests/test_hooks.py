@@ -44,9 +44,7 @@ if [ "$1" = pre-push ]; then cat >>"$log"; fi
 
 def config(**changes):
     """The test config; a change to None leaves its field out."""
-    data = {"version": "", "commit": "", "skills": [], "agents": [],
-            "check": CHECK,
-            "scopes": {"list": ["app"], "command": "printf 'tools\\n'"}, "lfs": False}
+    data = {"version": "", "commit": "", "check": CHECK, "lfs": False}
     for key, value in changes.items():
         data[key] = value
     return {k: v for k, v in data.items() if v is not None}
@@ -173,12 +171,10 @@ HOOK_CASES = [
     HookCase("pre-commit refuses a commit whose check fails", [*ON_FEATURE, Write("code.txt", "a\n"),
              ["add", "code.txt"]], ["commit", "-q", "-m", "feat: add code"], "pre-commit",
              env=CHECK_FAILS),
-    HookCase("commit-msg takes a listed scope", ON_FEATURE,
+    HookCase("commit-msg takes a scope the config never lists", ON_FEATURE,
              ["commit", "-q", "--allow-empty", "-m", "feat(app): add a thing"], None),
-    HookCase("commit-msg takes a scope the scope command prints", ON_FEATURE,
-             ["commit", "-q", "--allow-empty", "-m", "fix(tools): mend a tool"], None),
-    HookCase("commit-msg refuses an unknown scope", ON_FEATURE,
-             ["commit", "-q", "--allow-empty", "-m", "fix(nowhere): mend a tool"], MESSAGE),
+    HookCase("commit-msg refuses a scope with a space", ON_FEATURE,
+             ["commit", "-q", "--allow-empty", "-m", "fix(my tool): mend a tool"], MESSAGE),
     HookCase("commit-msg refuses a message outside the commit format", ON_FEATURE,
              ["commit", "-q", "--allow-empty", "-m", "x"], MESSAGE),
     HookCase("pre-push takes an update of main when the list is empty or absent", MAIN_AHEAD,
@@ -362,6 +358,13 @@ class ConfigTest(unittest.TestCase):
 
     def test_the_hooks_name_a_leftover_gate_field_and_check_commit_as_its_home(self):
         self.assertIn("gate is removed; check.commit holds its command", self.refusal(gate={"command": "true"}))
+
+    def test_the_hooks_name_leftover_skills_agents_and_scopes_fields_with_where_each_went(self):
+        refusal = self.refusal(skills=["deliver"], agents=["reviewer"], scopes={"list": ["app"]})
+        for named in ("skills is removed; install takes every skill of the kit",
+                      "agents is removed; install takes every agent of the kit",
+                      "scopes is removed; a commit scope is free-form; the project's AGENTS.md describes its scopes"):
+            self.assertIn(named, refusal)
 
 
 # --- pre-commit, pre-push and post-checkout -----------------------------------------------------
