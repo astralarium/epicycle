@@ -696,7 +696,8 @@ consumer edit, except 1.8 and 1.9:
   - The brief carries: the task number and goal; the branch, its worktree and the trailer;
     the files in scope; the acceptance tests; the check; binding decisions; for a review, the
     range and the round; for fixes, the findings by ID.
-- **Repo**: kit. Files: `agents/`, `skills/deliver/SKILL.md` (Briefs), `tests/test_deliver.py`.
+- **Repo**: kit. Files: `agents/`, `skills/deliver/SKILL.md` (Briefs), `tests/test_deliver.py`,
+  `tests/test_agents.py`.
 - **Acceptance tests**:
   - The implementer agent states each implementer duty.
   - The reviewer agent states each reviewer duty and the Reviews lines.

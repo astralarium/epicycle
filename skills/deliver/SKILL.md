@@ -151,36 +151,28 @@ Open items (a spec gap or contradiction, out-of-scope work), reported by any age
 yourself, become open-question issues (§2), or open items in the PR of a change.
 
 1. **Implement.** Brief a worker-tier `implementer` (template below), or make a change
-   yourself. The implementer (or you, for a change you make) commits each step whose check
-   passes, staging the task's files by path; a change pushes each commit
-   (`git push -u origin HEAD`), an epic's task branch stays local. Messages follow the Git
-   section of `AGENTS.md`. Every commit of an epic task, fix and advisory rounds included,
-   carries the trailer `Task: <n>`. A change opens its draft PR at its first push
-   (`gh pr create --draft --base <base branch>`). In a repo without its own
-   `epicycle.json` that the user owns, create the label at the first PR there
-   (`gh label create action-needed --force`).
+   yourself: commit each checked step in the format of the Git section of `AGENTS.md`,
+   staging its files by path; a change pushes each commit (`git push -u origin HEAD`). Every
+   commit of an epic task, fix and advisory rounds included, carries the trailer `Task: <n>`.
+   A change opens its draft PR at its first push (`gh pr create --draft --base <base branch>`).
+   In a repo without its own `epicycle.json` that the user owns, create the label at the
+   first PR there (`gh label create action-needed --force`).
 2. **Check.** Run the task's check yourself on the branch head. Red: back to the same
    implementer (`SendMessage`) with the verbatim failure.
    Record `<review-base>`: the commit the task's branch was cut from.
-3. **Review, round 1.** A fresh worker-tier `reviewer` gets the goal, the spec sections, if
-   `AGENTS.md` names a spec, the acceptance entries, if it names accepted designs, the
-   acceptance tests and the range `<review-base>..<branch>`, with `<branch>` the task's
-   branch, never the implementer's summary. Findings are **blocking** or **advisory**
-   (`reviewer` agent). Every change and every task is reviewed. At each round, here and in
-   step 5, set the task's line to Review <n>.
+3. **Review, round 1.** Brief a fresh worker-tier `reviewer` (template below) with the range
+   `<review-base>..<branch>`, `<branch>` the task's branch. Every change and every task is
+   reviewed. At each round, here and in step 5, set the task's line to Review <n>.
 4. **Settle.**
    - No blocking findings: the same implementer (or you, for a change you make) makes one
-     pass on the advisory findings worth taking, checks and commits. Advisory fixes get no
-     further review.
-   - Blocking findings: the same implementer answers each: _fixed_, or _disputed_ with
-     evidence. It checks and commits the fixes.
+     pass on the advisory findings. Advisory fixes get no further review.
+   - Blocking findings: the same implementer answers each.
    - **Rulings.** You may close a disputed blocking finding only with a citation: spec text,
      a test, or a measurement. Record each with that citation in the PR's review summary; a
      ruling that shapes later tasks also goes to the design doc's binding decisions. A
      dispute over work you implemented yourself goes to the Dispute route (§4).
 5. **Review, rounds 2–3.** The same reviewer (`SendMessage`) gets the range of the fix
-   commits and the answers. It raises only unresolved blocking findings and regressions from
-   the fixes. Resolved and ruled findings stay closed.
+   commits and the answers. Resolved and ruled findings stay closed.
 6. **Done** when the check is green and nothing blocking remains. A change updates its
    status in its PR. An epic task merges in the epic's worktree:
    - `git merge --no-ff --no-commit -m "Merge branch '<branch>'" -m "Task: <n>" <branch>`,
@@ -296,7 +288,7 @@ A task in Review with an unknown round count resumes at its last round.
 
 | Brief | Contents |
 |---|---|
-| Implementer | Task number and goal; the branch, its worktree and the commit trailer; spec sections, if `AGENTS.md` names a spec; acceptance entries, if it names accepted designs; modules in scope; acceptance tests; check; binding decisions; for fixes, the findings by ID |
-| Reviewer | Goal; the branch and its worktree; spec sections, if `AGENTS.md` names a spec, and acceptance entries, if it names accepted designs, with where their references were at `<review-base>`; acceptance tests; commit range; round number and what it may raise |
+| Implementer | Task number and goal; the branch, its worktree and the trailer; files in scope; acceptance tests; check; binding decisions; spec sections and acceptance entries, if `AGENTS.md` names them; for fixes, the findings by ID |
+| Reviewer | Goal; the branch and its worktree; acceptance tests; binding decisions; spec sections and acceptance entries, if `AGENTS.md` names them, with where their references were at `<review-base>`; commit range; round |
 
-Point at files rather than pasting them. Reviewers get no hypothesis to confirm.
+Point at files rather than pasting them.
