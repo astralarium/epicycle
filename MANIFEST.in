@@ -1,0 +1,5 @@
+# The epicycle sdist: the package's own files; setuptools-scm adds every tracked file before this.
+global-exclude *
+include pyproject.toml README.md LICENSE
+graft packaging
+prune packaging/ecy
