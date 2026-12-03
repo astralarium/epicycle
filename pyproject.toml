@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "epicycle"
 dynamic = ["version"]
-description = "Agentic development with the human outside the loop: runs a project's pinned epicycle kit."
+description = "Agentic development with the human outside the loop"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
