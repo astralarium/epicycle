@@ -101,7 +101,7 @@ layout's places.
   `origin/main`, or the previous feature's branch while it is unmerged.
 - A task: `git worktree add --no-track -b task/<branch>/<task> ../.tasks/<branch folder>/<task>
   <branch>`. The implementer and the reviewer work there.
-- Landing a reviewed task, in its task worktree, until `epc land` (task 5.5) exists:
+- Landing a reviewed task, in its task worktree, until `epc worktree squash` (task 5.5) exists:
   `git switch --detach <branch>`, `git merge --squash task/<branch>/<task>`, a commit with
   the trailer `Task: <n>`, the check; then, in the feature worktree,
   `git merge --ff-only <commit>` and `git push -u origin <branch>`; then `git worktree remove`
@@ -387,7 +387,7 @@ the workspace, so they land with it: tasks 4.2, 4.3, 4.6 and 4.7.
 | 2 | `feat/pr-status-board` | 2.1 PRs as the status board; 2.2 notifications research; 2.3 work tracking research; 2.4 tracking on the provider; 2.5 the plan in its repos; 2.6 watch while waiting on the user; 2.7 local notes; 2.8 milestone fixes | draft, ready and the `action-needed` label in deliver; a watcher while the user is awaited; tracking on the provider, the plan a design doc in the kit |
 | 3 | `feat/role-agents` | 3.1 role agents; 3.2 Codex agents; 3.3 milestone fixes | agents carrying their whole role, on Claude Code and Codex |
 | 4 | `feat/workspaces` | 4.1 layout and workspace config; 4.2 version folders, `epc` from anywhere; 4.3 hook shims; 4.4 clone; 4.5 convert; 4.6 the workspace as the agent harness; 4.7 no kit copy in a repo; 4.8 doctor in a workspace; 4.9 repo add | the layout function, the workspace config, `epc clone`, `convert`, `repo add`, `epc` the same from anywhere; distribution by version folders, hook shims and the harness at the workspace root |
-| 5 | `feat/worktree-commands` | 5.1 worktree add; 5.2 worktree remove; 5.3 every repo in every folder; 5.4 sync; 5.5 land | `epc worktree add`, `worktree remove`, peers, `sync` (unused version folders too), `land` |
+| 5 | `feat/worktree-commands` | 5.1 worktree add; 5.2 worktree remove; 5.3 every repo in every folder; 5.4 sync; 5.5 worktree squash | `epc worktree add`, `worktree remove`, peers, `sync` (unused version folders too), `worktree squash` |
 | 6 | `feat/worktree-list` | 6.1 worktree list | `epc worktree list` |
 | 7 | `feat/guard-worktrees` | 7.1 guard for the layout | the guard's branch, primary-checkout and feature-worktree rules |
 | 8 | `feat/deliver-essentials` | 8.1 deliver, the essentials; 8.2 agents and conventions on the delivery model | deliver rewritten on the delivery model, generic, at most 90 lines |
@@ -1254,10 +1254,10 @@ consumer edit, except 1.8 and 1.9:
 - **Check**: `./check`.
 - **Verified by**: agent.
 
-### 5.5 Land
+### 5.5 Worktree squash
 
 - **Feature**: 5, `feat/worktree-commands`.
-- **Goal**: `epc land <task>` lands a reviewed task on its feature branch as one commit, the
+- **Goal**: `epc worktree squash <task>` lands a reviewed task on its feature branch as one commit, the
   sequence deliver spelled out in plain git. In the task worktree it detaches at the feature
   branch's head, squashes the task branch with `git merge --squash`, and commits with the
   task's summary and the trailer `Task: <n>` (pre-commit runs `check.commit`). It then
@@ -1271,14 +1271,14 @@ consumer edit, except 1.8 and 1.9:
   branch, fix it there, land again.
 - **Repo**: kit. Files: `bin/epc`, `lib/epicycle/`, `README.md`, `tests/`.
 - **Acceptance tests**:
-  - epc land squashes a task into one commit on its feature branch with its Task trailer.
-  - epc land pushes the feature branch and removes the task worktree and its branch.
-  - epc land removes the task folder's locked peers.
-  - epc land prints each git command it runs.
-  - epc land reapplies a task onto a feature branch rebased under it.
-  - epc land refuses a reapplied task whose diff differs from the task's.
-  - epc land leaves the feature branch unchanged when the squash conflicts.
-  - epc land leaves the feature branch unchanged when the check fails.
+  - epc worktree squash makes a task one commit on its feature branch with its Task trailer.
+  - epc worktree squash pushes the feature branch and removes the task worktree and its branch.
+  - epc worktree squash removes the task folder's locked peers.
+  - epc worktree squash prints each git command it runs.
+  - epc worktree squash reapplies a task onto a feature branch rebased under it.
+  - epc worktree squash refuses a reapplied task whose diff differs from the task's.
+  - epc worktree squash leaves the feature branch unchanged when the squash conflicts.
+  - epc worktree squash leaves the feature branch unchanged when the check fails.
 - **Check**: `./check`.
 - **Verified by**: agent.
 
@@ -1385,9 +1385,9 @@ consumer edit, except 1.8 and 1.9:
       every task is reviewed.
     - Settle: the implementer answers each blocking finding *fixed* or *disputed* with
       evidence; the reviewer confirms; advisory findings get one pass.
-    - Land: `epc land <task>` (task 5.5). A squash that conflicts or fails its check leaves
+    - Land: `epc worktree squash <task>` (task 5.5). A squash that conflicts or fails its check leaves
       the feature branch unchanged: the implementer merges the feature branch into the task
-      branch and fixes it there, the reviewer confirms once, and `epc land` reruns.
+      branch and fixes it there, the reviewer confirms once, and `epc worktree squash` reruns.
     - A repo without its own `epicycle.json` runs no pre-commit check: deliver runs its
       `check.commit`, from the workspace config, before each commit lands.
   - **Stop rules**: late fix, dispute (a senior-tier ruling), stuck check (a senior-tier
@@ -1605,7 +1605,7 @@ Delivery model:
   agents never rewrite pushed history themselves.
 - The workflow uses plain git where git does the job; `epc` commands exist for what git
   lacks: the layout, `setup` and `teardown`, `sync`, landing a task, install and doctor.
-  `epc land` prints each git command it runs.
+  `epc worktree squash` prints each git command it runs.
 - Deliver holds the essentials alone and is generic: sizing, plan, task loop, stop rules,
   milestone reviews, the user's items, close, resuming.
 - Stop rules: late fix, dispute, stuck check, re-plan; each once per task, then Blocked.
