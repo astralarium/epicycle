@@ -58,7 +58,7 @@ and reaches `main` through a PR the user merges with a merge commit. Commit each
 check passes, then push it; an epic's task branches stay local. Undo with `git revert`. Never
 merge to `main`, force-push, rewrite pushed history, or skip hooks.
 
-What holds these rules, once `core.hooksPath` is `.epicycle/hooks`:
+What holds these rules, through the hook shims `epc install` writes:
 
 - `pre-commit` verifies the marked blocks against the kit's, then runs `check.commit` of
   `epicycle.json`; `commit-msg` checks the format above.

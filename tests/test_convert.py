@@ -41,6 +41,13 @@ def without(tree, *prefixes):
             if not any(path == prefix or path.startswith(f"{prefix}/") for prefix in prefixes)}
 
 
+def unrefreshed(tree, git_dir):
+    """tree, a snapshot, without what a git read rewrites in git_dir: its index and its own mtime."""
+    tree = without(tree, f"{git_dir}/index")
+    content, mode, _ = tree[git_dir]
+    return dict(tree, **{git_dir: (content, mode, None)})
+
+
 class ConvertTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
@@ -265,10 +272,10 @@ class ConvertTest(unittest.TestCase):
         (app / "README.md").write_text("# main\n")
         git("commit", "-qam", "feat: main", cwd=app)
         self.assertEqual(run("git", "rebase", "-q", "topic", cwd=app, check=False).returncode, 1)
-        before = snapshot(self.outside)
+        before = unrefreshed(snapshot(self.outside), "app/.git")
         self.assertEqual(self.refused(cwd=app),
                          f"epc convert: {app} is in the middle of a rebase; finish or abort it, then convert\n")
-        self.assertEqual(snapshot(self.outside), before)
+        self.assertEqual(unrefreshed(snapshot(self.outside), "app/.git"), before)
 
     def test_epc_convert_refuses_a_checkout_with_a_locked_worktree_before_anything_moves(self):
         app = self.checkout(self.remote(), self.outside / "app")

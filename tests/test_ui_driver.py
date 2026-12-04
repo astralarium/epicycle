@@ -3,8 +3,9 @@ project: a workflow skill and a Markdown driver agent each, and the browser one'
 driver holding the block inside its developer_instructions.
 
 Each directory under tests/fixtures/ui-driver holds a consumer's files with empty block markers;
-the consumer's settings come from the consumer-two fixture. The kit is the working tree's bin/,
-lib/, hooks/ and blocks/ committed to a throwaway repository.
+each consumer is the primary checkout of a one-repo workspace. The kit is the working tree's bin/,
+lib/, hooks/ and blocks/ committed to a throwaway repository, tagged v0.1.0 and served by a local
+bare remote and file:// archives.
 """
 
 import json
@@ -13,7 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_epicycle import EPC, ENV, FIXTURES, ROOT, block, git, run, without_blocks
+from test_epicycle import EPC, FIXTURES, ROOT, block, commit, git, run, serve, served, without_blocks, workspace
 
 try:
     import tomllib
@@ -34,7 +35,7 @@ HOLDERS = {
 
 
 def setUpModule():
-    global TMP, KIT
+    global TMP, KIT, RELEASES
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-ui-driver."))
     KIT = TMP / "kit"
     run("git", "init", "-q", "-b", "main", KIT, cwd=TMP)
@@ -43,6 +44,7 @@ def setUpModule():
     git("add", "-A", cwd=KIT)
     git("commit", "-qm", "feat: kit", cwd=KIT)
     git("tag", "-a", "v0.1.0", "-m", "Release", cwd=KIT)
+    RELEASES = served(*serve(KIT, TMP), TMP / "cache")
 
 
 def tearDownModule():
@@ -55,19 +57,15 @@ def kit_block(name):
 
 class UiDriverBlocksTest(unittest.TestCase):
     def consumer(self, shape):
-        """A committed consumer of the shape's files, the agent settings and an unpinned config."""
-        path = Path(tempfile.mkdtemp(dir=TMP)) / shape.name
-        run("git", "init", "-q", "-b", "main", path, cwd=TMP)
+        """A committed consumer of the shape's files and an unpinned config."""
+        path = workspace(Path(tempfile.mkdtemp(dir=TMP)) / "ws", shape.name)
         shutil.copytree(shape, path, dirs_exist_ok=True)
-        for settings in (".claude", ".codex"):
-            shutil.copytree(FIXTURES / "consumers" / "consumer-two" / settings, path / settings)
         (path / "epicycle.json").write_text(json.dumps(CONFIG, indent=2) + "\n")
-        git("add", "-A", cwd=path)
-        git("commit", "-qm", "chore: start", cwd=path)
+        commit(path, "chore: start")
         return path
 
     def epc(self, cwd, *args):
-        result = run(EPC, *args, cwd=cwd, env=ENV, check=False)
+        result = run(EPC, *args, cwd=cwd, env=RELEASES, check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
@@ -78,22 +76,21 @@ class UiDriverBlocksTest(unittest.TestCase):
                 path = self.consumer(SHAPES / shape)
                 before = {rel: (path / rel).read_text() for rel in holders}
 
-                self.epc(path, "install", "--from", KIT, "v0.1.0")
-                git("config", "core.hooksPath", ".epicycle/hooks", cwd=path)
-                self.epc(path, "doctor", "--from", KIT)
+                self.epc(path, "install", "v0.1.0")
+                self.epc(path, "doctor")
 
                 after = {rel: (path / rel).read_text() for rel in holders}
                 for rel, name in holders.items():
                     self.assertEqual(block(after[rel], name), kit_block(name), rel)
                     self.assertEqual(without_blocks(after[rel]), before[rel], rel)
 
-                self.epc(path, "install", "--from", KIT, "v0.1.0")
+                self.epc(path, "install", "v0.1.0")
                 self.assertEqual({rel: (path / rel).read_text() for rel in holders}, after)
 
     @unittest.skipIf(tomllib is None, "tomllib needs Python 3.11")
     def test_the_codex_driver_stays_valid_toml_with_the_block_in_its_developer_instructions(self):
         path = self.consumer(SHAPES / "browser")
-        self.epc(path, "install", "--from", KIT, "v0.1.0")
+        self.epc(path, "install", "v0.1.0")
         with open(path / "docs" / "agents" / "browser-driver.toml", "rb") as f:
             agent = tomllib.load(f)
         self.assertIn(kit_block("ui-driver"), agent["developer_instructions"])

@@ -1,34 +1,34 @@
 #!/usr/bin/env python3
-"""Installs, updates and examines a project's copy of epicycle.
+"""Pins a checkout to a kit release, fills its marked blocks and examines it; builds and
+refreshes the workspace around the checkouts.
 
 Usage:
-  epc install [<version>] [--from <kit checkout>]
-  epc update [<version>] [--from <kit checkout>]
-  epc doctor [--from <kit checkout>]
+  epc install [<version>]
+  epc update [<version>]
+  epc doctor
   epc watch --pr <n> [--pr <n> …] [--since <time>]
   epc hook <name> [<git's arguments>]
   epc guard < <PreToolUse payload> | epc guard --cwd <dir> -- <command>
   epc clone <url> [<path>]
   epc convert [<path>]
 
-  install   copies the kit at <version> into `.epicycle/`, links every skill and agent of it
-            from `.claude/` and `.agents/`, writes a Codex agent `.codex/agents/<name>.toml` for
-            each kit agent, fills the marked blocks, adds the conventions block to `AGENTS.md`
-            (creating it) when the kit has one, pins the version and stages the copy, the links
-            and the Codex agents, and creates the `action-needed` label on the origin through its
-            provider's CLI (`gh` for GitHub), naming the label where it cannot; <version>
-            defaults to the pinned one, else the newest release; in a workspace outside any
-            checkout, pins the workspace at <version>, places its version folder and writes the
-            harness (lib/epicycle/harness.py), each repo keeping its own pin
+  install   in the checkout holding the current directory: pins <version> (default: the pinned
+            one, else the workspace's), places its version folder, fills the marked blocks from
+            that folder's `blocks/`, adds the conventions block to `AGENTS.md` (creating it) when
+            the kit has one, writes the repo's hook shims (lib/epicycle/hooks.py) and creates the
+            `action-needed` label on the origin through its provider's CLI (`gh` for GitHub),
+            naming the label where it cannot; in a workspace outside any checkout, pins the
+            workspace at <version>, places its version folder and writes the harness
+            (lib/epicycle/harness.py), each repo keeping its own pin
   update    without <version>, moves to the newest release and prints the release notes since
             the pin, also when it refuses, or says it is already there; with one, installs it;
             in a workspace outside any checkout, moves the workspace's pin and repoints the
             harness's links
-  doctor    names each missing or stale piece: copy, links, Codex agents, blocks (a retired
-            one with its replacement), the conventions block in `AGENTS.md`, a `CLAUDE.md`
-            importing `AGENTS.md`, config (a removed field with its home), `core.hooksPath`,
-            agent settings, a leftover `## Workflow` section of `AGENTS.md` (each key with its home),
-            and the verify block of the verify skill, where the project holds one
+  doctor    names each missing or stale piece of the checkout: config (a removed field with its
+            home), pin, blocks (a retired one with its replacement), the conventions block in
+            `AGENTS.md`, a `CLAUDE.md` importing `AGENTS.md`, a leftover `## Workflow` section of
+            `AGENTS.md` (each key with its home), and the verify block of the verify skill, where
+            the project holds one
   watch     waits for a change to the PRs <n> or the `action-needed` issues on the origin,
             prints one line per changed item and exits 0; an item updated at or after <time>
             (ISO 8601, UTC unless it names an offset) counts as changed; GitHub alone
@@ -56,10 +56,12 @@ Usage:
             version folder, the shims, setup and the harness as clone does; refuses a checkout mid-rebase
             or mid-merge or with a locked worktree before anything moves; a rerun keeps the
             checkouts and the workspace's `epicycle.json` (lib/epicycle/workspace.py)
-  --from    a local kit checkout in place of the kit's remote; <version> is any revision there
 
-A release is an annotated tag vMAJOR.MINOR.PATCH on the kit's remote; its message holds the
-release notes. Releases order by semantic version; a <version> of 1.2.3 names v1.2.3.
+install, update and doctor refuse outside a workspace, naming epc convert. A release is an
+annotated tag vMAJOR.MINOR.PATCH on the kit's remote; its message holds the release notes.
+Releases order by semantic version; a <version> of 1.2.3 names v1.2.3. A version folder is
+`<workspace>/.epicycle/<version>/`, the release's tree, fetched at its first use
+(lib/epicycle/launcher.py).
 
 Runs in the git checkout holding the current directory, configured by `epicycle.json` at
 its root (fields in brackets are optional):
@@ -84,8 +86,8 @@ Any other field is refused. A checkout takes its own `epicycle.json`, else its r
 the workspace's. Git LFS is on where a tracked `.gitattributes` sets
 `filter=lfs` on a non-comment line; pre-push refuses every update of the remote's default branch.
 
-The kit's own checkout consumes its working tree (`.epicycle` links to `.`): doctor reads its
-`blocks/`, and install, update and doctor --from refuse.
+A checkout of the kit itself (it holds `bin/epc` and `lib/epicycle/`) runs its working tree:
+doctor reads its `blocks/`, and install and update refuse.
 
 Environment: EPICYCLE_REMOTE (git URL of the kit), EPICYCLE_ARCHIVE (archive URL with
 {commit}), EPICYCLE_CACHE (archive cache directory); watch: EPICYCLE_GITHUB_API (API base
@@ -93,18 +95,12 @@ URL), GH_TOKEN (default: `gh auth token`).
 """
 
 import argparse
-import hashlib
-import io
-import json
 import os
 import re
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 sys.dont_write_bytecode = True  # runs leave no __pycache__ in lib/
@@ -117,20 +113,14 @@ from epicycle import hooks as kit_hooks  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import watch  # noqa: E402
-from epicycle import guard, harness, launcher, workspace  # noqa: E402
+from epicycle import guard, launcher, workspace  # noqa: E402
 from epicycle.check import (  # noqa: E402
     AGENTS_MD, CONVENTIONS, block_problems, find_blocks, first_difference, outside_code, read_lines,
-    retired_block, split_code, words)
+    retired_block, words)
 
-REMOTE = "https://github.com/astralarium/epicycle.git"
-ARCHIVE = "https://github.com/astralarium/epicycle/archive/{commit}.tar.gz"
 CONFIG = kit_config.CONFIG
-KIT_DIR = ".epicycle"
-HOOKS_PATH = ".epicycle/hooks"
-ALWAYS_TAKEN = ("hooks", "bin", "lib", "blocks", "skills", "agents")
-# Link directory -> kit folder; each skill or agent of the kit links to
-# ../../.epicycle/<folder>/<name><suffix>.
-LINKS = ((".claude/skills", "skills", ""), (".agents/skills", "skills", ""), (".claude/agents", "agents", ".md"))
+# A leftover kit copy of a checkout, which the project's marked files leave out.
+COPY = ".epicycle"
 
 WORKFLOW = "## Workflow"
 OWN_PROSE = "a section of the project's own in AGENTS.md states it"
@@ -156,30 +146,30 @@ WORKFLOW_HOMES = {
     "Design phase": OWN_PROSE,
 }
 
-CLAUDE_SETTINGS = ".claude/settings.json"
-CODEX_HOOKS = ".codex/hooks.json"
-CLAUDE_GUARD = '"$CLAUDE_PROJECT_DIR"/.epicycle/bin/guard-git-command'
-CODEX_GUARD = '"$(git rev-parse --show-toplevel)/.epicycle/bin/guard-git-command"'
-
-COMMIT = re.compile(r"[0-9a-f]{40}")
-RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+RELEASE = launcher.RELEASE
+COMMIT = launcher.COMMIT
 MARKER_TEXT = "<!-- epicycle:"
 # CONVENTIONS, the block every agent loads, sits in AGENTS_MD; CLAUDE.md imports AGENTS.md for
 # Claude Code.
 CLAUDE_MD = "CLAUDE.md"
 AGENTS_IMPORT = re.compile(r"(?:^|\s)@(?:\./)?AGENTS\.md(?=\s|$)")
+CONVERT = "runs inside a workspace; make one of this checkout: epc convert"
+# The kit path of the installer, this command.
+INSTALLER = "bin/epc"
+# Set for the installer of the version install and update move to: it lays the checkout out.
+HANDED_OFF = "EPICYCLE_INSTALLER"
 # A refusal with its reason; the command exits 1.
 Failure = kit_config.ConfigError
 
 
-def git(*args, cwd=None, check=True, env=None):
-    run = subprocess.run(["git", *args], cwd=cwd, capture_output=True, env=env)
+def git(*args, cwd=None, check=True):
+    run = subprocess.run(["git", *args], cwd=cwd, capture_output=True, env=KIT_ENV)
     if check and run.returncode != 0:
         raise Failure(f"git {' '.join(args)}: {run.stderr.decode(errors='replace').strip()}")
     return run
 
 
-# A hook's git environment names the project's repository; kit checkout commands drop it.
+# A hook's git environment names the project's repository; kit commands drop it.
 KIT_ENV = kit_config.project_env()
 
 
@@ -187,141 +177,27 @@ def short(commit):
     return commit[:12]
 
 
-# --- kit sources ---------------------------------------------------------------------------
+# --- releases ------------------------------------------------------------------------------
 
 
-class Entry:
-    """One kit file: a regular file (executable or not) or a symlink."""
-
-    def __init__(self, link, executable, data):
-        self.link, self.executable, self.data = link, executable, data
-
-
-def read_archive(data, commit, strip):
-    """Kit files of a tar archive, keyed by kit path; strip drops the top directory."""
-    files = {}
-    try:
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tar:
-            for member in tar:
-                parts = member.name.split("/")[1 if strip else 0:]
-                if not parts or parts == [""] or member.isdir():
-                    continue
-                if any(p in ("", ".", "..") for p in parts) or member.name.startswith("/"):
-                    raise Failure(f"archive of {short(commit)} holds an unsafe path: {member.name}")
-                path = "/".join(parts)
-                if member.issym():
-                    files[path] = Entry(True, False, member.linkname.encode())
-                elif member.isreg():
-                    files[path] = Entry(False, bool(member.mode & 0o100), tar.extractfile(member).read())
-            stamped = tar.pax_headers.get("comment")
-    except tarfile.TarError as error:
-        raise Failure(f"archive of {short(commit)} is unreadable: {error}")
-    if stamped and stamped != commit:
-        raise Failure(f"archive for {short(commit)} holds commit {short(stamped)}")
-    return files
-
-
-class LocalKit:
-    """A kit checkout given with --from; versions are any revision in it."""
-
-    def __init__(self, path):
-        self.path = Path(path).resolve()
-        if git("-C", str(self.path), "rev-parse", "--git-dir", check=False, env=KIT_ENV).returncode != 0:
-            raise Failure(f"--from {path}: not a git checkout")
-
-    def resolve(self, version):
-        run = git("-C", str(self.path), "rev-parse", "--verify", "--quiet", f"{version}^{{commit}}",
-                  check=False, env=KIT_ENV)
-        if run.returncode != 0:
-            raise Failure(f"{version} is not a commit in {self.path}")
-        return run.stdout.decode().strip()
-
-    def pin(self, version, commit):
-        """The tag name for a tag, else the commit."""
-        tag = git("-C", str(self.path), "show-ref", "--verify", "--quiet", f"refs/tags/{version}",
-                  check=False, env=KIT_ENV)
-        return version if tag.returncode == 0 else commit
-
-    def files(self, commit):
-        self.resolve(commit)
-        archive = git("-C", str(self.path), "archive", "--format=tar", commit, env=KIT_ENV).stdout
-        return read_archive(archive, commit, False)
-
-    def releases(self):
-        run = git("-C", str(self.path), "for-each-ref", "--format=%(refname:strip=2)", "refs/tags", env=KIT_ENV)
-        return [v for v in run.stdout.decode().split() if RELEASE.fullmatch(v)]
-
-    def notes(self, versions):
-        return tag_messages(self.path, versions)
-
-    def lacking(self, commit, versions):
-        """The versions whose commit is no ancestor of commit."""
-        return [v for v in versions
-                if git("-C", str(self.path), "merge-base", "--is-ancestor", f"{v}^{{commit}}", commit,
-                       check=False, env=KIT_ENV).returncode != 0]
-
-    def __str__(self):
-        return str(self.path)
-
-
-class ReleaseKit:
-    """Releases from the kit's remote: vMAJOR.MINOR.PATCH tags, their messages as notes, and
-    commit archives cached by commit."""
+class Releases(launcher.Releases):
+    """The kit remote's releases (launcher.Releases), their notes and their order."""
 
     def __init__(self):
-        self.remote = os.environ.get("EPICYCLE_REMOTE") or REMOTE
-        self.archive = os.environ.get("EPICYCLE_ARCHIVE") or ARCHIVE
-        cache = os.environ.get("EPICYCLE_CACHE")
-        base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
-        self.cache = Path(cache) if cache else Path(base) / "epicycle"
-        self.listed = {}  # tag name -> commit, as releases() last listed them
+        super().__init__()
+        self.listed = {}  # release -> commit, as listed_releases() last read them
 
-    def tag_entry(self, version):
-        """The cache entry of a tag's commit, per remote, so doctor runs offline once the archive is
-        cached too."""
-        return f"{hashlib.sha256(self.remote.encode()).hexdigest()[:16]}-{version}.commit"
-
-    def resolve(self, version):
-        if not RELEASE.fullmatch(version):
-            raise Failure(f"{version} is not a release version (vMAJOR.MINOR.PATCH); "
-                          "pass --from <kit checkout> for other revisions")
-        name = self.tag_entry(version)
-        try:
-            commit = (self.cache / name).read_text(encoding="utf-8").strip()
-        except (OSError, UnicodeDecodeError):
-            commit = ""
-        if COMMIT.fullmatch(commit):
-            return commit
-        commit = self.listed.get(version) or self.remote_tag(version)
-        self.store(name, commit.encode())
-        return commit
-
-    def remote_tags(self, *patterns):
-        """{tag ref: commit} of the remote's tags matching patterns, annotated tags peeled."""
-        run = git("ls-remote", "--tags", self.remote, *patterns, check=False, env=KIT_ENV)
-        if run.returncode != 0:
-            raise Failure(f"cannot list the tags of {self.remote}: {run.stderr.decode(errors='replace').strip()}")
-        refs = dict(reversed(line.split("\t")) for line in run.stdout.decode().splitlines() if "\t" in line)
-        return {ref: refs.get(f"{ref}^{{}}", sha) for ref, sha in refs.items() if not ref.endswith("^{}")}
-
-    def remote_tag(self, version):
-        tag = f"refs/tags/{version}"
-        commit = self.remote_tags(tag, f"{tag}^{{}}").get(tag)
-        if not commit:
-            raise Failure(f"{self.remote} has no tag {version}")
-        return commit
-
-    def releases(self):
-        tags = self.remote_tags("refs/tags/v*")
-        self.listed = {ref[len("refs/tags/"):]: commit for ref, commit in tags.items()}
-        return [version for version in self.listed if RELEASE.fullmatch(version)]
+    def listed_releases(self):
+        """The remote's releases; remembers their commits."""
+        self.listed = self.tags("refs/tags/v*")
+        return list(self.listed)
 
     def notes(self, versions):
         scratch = Path(tempfile.mkdtemp(prefix="epicycle-notes."))
         try:
-            git("init", "-q", "--bare", str(scratch), env=KIT_ENV)
+            git("init", "-q", "--bare", str(scratch))
             refs = [f"refs/tags/{v}:refs/tags/{v}" for v in versions]
-            git("-C", str(scratch), "fetch", "-q", "--depth=1", "--no-tags", self.remote, *refs, env=KIT_ENV)
+            git("-C", str(scratch), "fetch", "-q", "--depth=1", "--no-tags", self.remote, *refs)
             return tag_messages(scratch, versions)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
@@ -329,45 +205,8 @@ class ReleaseKit:
     def lacking(self, commit, versions):
         """The versions after the highest release at commit; None for a commit no release tags, as
         the shallow tags hold no history to place it among them."""
-        at = [release_key(v) for v, c in self.listed.items() if c == commit and RELEASE.fullmatch(v)]
+        at = [release_key(v) for v, c in self.listed.items() if c == commit]
         return [v for v in versions if release_key(v) > max(at)] if at else None
-
-    def __str__(self):
-        return self.remote
-
-    def pin(self, version, commit):
-        return version
-
-    def files(self, commit):
-        path = self.cache / f"{commit}.tar.gz"
-        if path.is_file():
-            return read_archive(path.read_bytes(), commit, True)
-        url = self.archive.format(commit=commit)
-        try:
-            with urllib.request.urlopen(url, timeout=120) as response:
-                data = response.read()
-        except (urllib.error.URLError, OSError, ValueError) as error:
-            raise Failure(f"cannot download {url}: {error}")
-        files = read_archive(data, commit, True)
-        self.store(f"{commit}.tar.gz", data)
-        return files
-
-    def store(self, name, data):
-        """Writes a cache entry; a cache that cannot take it only costs a later download."""
-        tmp = None
-        try:
-            self.cache.mkdir(parents=True, exist_ok=True)
-            fd, tmp = tempfile.mkstemp(dir=self.cache, prefix=f".{name}.")
-            with os.fdopen(fd, "wb") as f:
-                f.write(data)
-            os.replace(tmp, self.cache / name)
-        except OSError:
-            if tmp and os.path.exists(tmp):
-                os.unlink(tmp)
-
-
-def kit_source(args):
-    return LocalKit(args.source) if args.source else ReleaseKit()
 
 
 def release_key(version):
@@ -381,43 +220,22 @@ def requested_version(version):
     return f"v{version}" if version and RELEASE.fullmatch(f"v{version}") else version
 
 
-def newest_release(source, releases):
-    if not releases:
-        raise Failure(f"{source} has no release (vMAJOR.MINOR.PATCH tag); pass a version")
-    return max(releases, key=release_key)
+def newest_release(releases, listed):
+    if not listed:
+        raise Failure(f"{releases.remote} has no release (vMAJOR.MINOR.PATCH tag); pass a version")
+    return max(listed, key=release_key)
 
 
 def tag_messages(repository, versions):
     """[(version, message)] of the tags in a repository; None for a lightweight tag."""
     run = git("-C", str(repository), "for-each-ref",
               "--format=%(refname:strip=2)%00%(objecttype)%00%(contents)%00%(contents:signature)%00",
-              *[f"refs/tags/{v}" for v in versions], env=KIT_ENV)
+              *[f"refs/tags/{v}" for v in versions])
     fields = run.stdout.decode(errors="replace").split("\0")
     found = {}
     for name, kind, contents, signature in zip(fields[0::4], fields[1::4], fields[2::4], fields[3::4]):
         found[name.strip()] = contents[:len(contents) - len(signature)].strip() if kind == "tag" else None
     return [(v, found.get(v)) for v in versions]
-
-
-def taken(files):
-    """The kit files install takes, keyed by kit path: every skill and agent among them."""
-    prefixes = tuple(f"{p}/" for p in ALWAYS_TAKEN)
-    return {p: e for p, e in files.items() if p.startswith(prefixes)}
-
-
-def kit_names(files):
-    """Kit folder -> the names of the kit's skills (skills/<name>/SKILL.md) or agents
-    (agents/<name>.md), sorted."""
-    skills = {p.split("/")[1] for p in files if p.startswith("skills/") and p.count("/") == 2
-              and p.endswith("/SKILL.md")}
-    agents = {p[len("agents/"):-len(".md")] for p in files if p.startswith("agents/") and p.count("/") == 1
-              and p.endswith(".md")}
-    return {"skills": sorted(skills), "agents": sorted(agents)}
-
-
-def blocks(files):
-    return {p[len("blocks/"):-len(".md")]: e.data.decode() for p, e in files.items()
-            if p.startswith("blocks/") and p.endswith(".md") and "/" not in p[len("blocks/"):]}
 
 
 # --- config ------------------------------------------------------------------------------
@@ -452,31 +270,11 @@ def pins_commit(config):
     return isinstance(config.get("commit"), str) and bool(COMMIT.fullmatch(config["commit"]))
 
 
-def is_kit(root):
-    """The checkout is the kit itself: its .epicycle links to its own root."""
-    link = root / KIT_DIR
-    return link.is_symlink() and link.resolve() == root.resolve()
-
-
-def working_tree(root):
-    """The kit's own blocks, skills and agents as its working tree holds them, keyed by kit path."""
-    listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "blocks", "skills", "agents",
-                 cwd=root).stdout.decode().split("\0")
-    files = {}
-    for path in filter(None, listed):
-        here = root / path
-        if here.is_symlink():
-            files[path] = Entry(True, False, os.readlink(here).encode())
-        elif here.is_file():
-            files[path] = Entry(False, bool(here.stat().st_mode & 0o100), here.read_bytes())
-    return files
-
-
 # --- blocks ------------------------------------------------------------------------------
 
 def marked_files(root):
-    """Project files holding a block marker, outside .epicycle/ and nested consumers."""
-    run = git("grep", "-lIz", "--untracked", "-F", "-e", MARKER_TEXT, "--", ".", f":!{KIT_DIR}",
+    """Project files holding a block marker, outside a leftover kit copy and nested consumers."""
+    run = git("grep", "-lIz", "--untracked", "-F", "-e", MARKER_TEXT, "--", ".", f":!{COPY}",
               cwd=root, check=False)
     if run.returncode not in (0, 1):
         raise Failure(f"git grep: {run.stderr.decode(errors='replace').strip()}")
@@ -524,42 +322,57 @@ def checkout_root():
         raise Failure("run epc inside the project's git checkout")
 
 
-def write_entry(path, entry, umask):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if entry.link:
-        os.symlink(entry.data.decode(), path)
-    else:
-        path.write_bytes(entry.data)
-        os.chmod(path, (0o777 if entry.executable else 0o666) & ~umask)
+def is_kit(root):
+    """The checkout is the kit itself: it holds bin/epc and lib/epicycle/."""
+    return (root / "bin" / "epc").is_file() and (root / "lib" / "epicycle").is_dir()
+
+
+def checkout_place():
+    """The Place of the current directory; refuses outside a workspace and in the kit's own
+    checkout."""
+    place = layout.locate(Path.cwd())
+    root = place.root if place else launcher.checkout_holding(Path.cwd().resolve())
+    if root is not None and is_kit(root):
+        raise Failure("this checkout is the kit: it runs its own working tree; edit its blocks in place, "
+                      "then run epc doctor")
+    if place is None:
+        raise Failure(CONVERT)
+    return place
+
+
+def release_pin(version, commit):
+    """[version, commit], each None but for a non-empty string."""
+    return [value if isinstance(value, str) and value else None for value in (version, commit)]
 
 
 def install(args, update):
-    place = layout.locate(Path.cwd())
-    if place is not None and place.root is None:
-        if args.source:
-            raise Failure("--from installs into a checkout; the workspace pins a release")
-        return workspace.install(place.workspace.root, requested_version(args.version), update)
-    root = checkout_root()
-    if is_kit(root):
-        raise Failure(f"this checkout is the kit: its {KIT_DIR} links to its working tree; "
-                      "edit its blocks and links in place, then run epc doctor")
+    place = checkout_place()
+    requested = requested_version(args.version)
+    if place.root is None:
+        return workspace.install(place.workspace.root, requested, update)
+    root = place.root
     text, config = kit_config.read(root)
     if not isinstance(config, dict):
         raise Failure(f"{CONFIG}: must be a JSON object")
-    # The version and the pin alone pick the installer; that version's installer checks the rest of
-    # the config against its own schema.
-    pinned = [value if isinstance(value, str) and value else None
-              for value in (config.get("version"), config.get("commit"))]
-    source = kit_source(args)
-    requested = requested_version(args.version)
+    if place.workspace.version == layout.MAIN:
+        if requested:
+            raise Failure(f"{place.workspace.root / CONFIG} pins {layout.MAIN}, which runs the kit's primary "
+                          "checkout for every command; install and update take no version here")
+        primary = launcher.kit_primary(place.workspace)
+        return lay_out(root, update, text, config, None, None, kit_check.kit_blocks(primary))
+    pinned = release_pin(config.get("version"), config.get("commit"))
+    releases = Releases()
     from_pin = not requested and not update and bool(pinned[0])
-    newest = not requested and not from_pin
+    newest = not requested and (update or not (pinned[0] or RELEASE.fullmatch(place.workspace.version or "")))
     problems = pin_field_problems(config, pinned=True) if newest and update else []
     if problems:
         raise Failure("\n".join(f"{CONFIG}: {p}" for p in problems))
-    releases = source.releases() if newest else []
-    version = requested or (pinned[0] if from_pin else newest_release(source, releases))
-    commit = source.resolve(version)
+    listed = releases.listed_releases() if newest else []
+    version = requested or (pinned[0] if from_pin else newest_release(releases, listed) if newest
+                            else place.workspace.version)
+    if not RELEASE.fullmatch(version):
+        raise Failure(f"{version} is not a release version (vMAJOR.MINOR.PATCH)")
+    commit = releases.listed.get(version) or releases.resolve(version)
     if from_pin and pinned[1] and pinned[1] != commit:
         raise Failure(f"{version} points at {short(commit)}, but {CONFIG} pins {short(pinned[1])}")
     notes = None  # (heading, [(release, its notes)]) for update to the newest release
@@ -569,39 +382,50 @@ def install(args, update):
             return 0
         since, last = release_key(pinned[0]), release_key(version)
         if since and since > last:
-            raise Failure(f"{CONFIG} pins {pinned[0]}, past {version}, the newest release of {source}")
-        after = sorted((v for v in releases if (since or ()) < release_key(v) <= last), key=release_key)
+            raise Failure(f"{CONFIG} pins {pinned[0]}, past {version}, the newest release of {releases.remote}")
+        after = sorted((v for v in listed if (since or ()) < release_key(v) <= last), key=release_key)
         heading = f"since {pinned[0]}"
         if not since:
-            lacking = source.lacking(pinned[1], after)
+            lacking = releases.lacking(pinned[1], after)
             if lacking is None:
                 heading = f"of every release to {version}, as the pin {short(pinned[1])} is a commit"
             else:
                 after, heading = lacking, f"since {short(pinned[1])}"
-        notes = (heading, source.notes(after)) if after else None
-    version = source.pin(version, commit)
+        notes = (heading, releases.notes(after)) if after else None
     # The notes name the edits an update needs, so a refused update prints them too.
     try:
-        return lay_out(root, args, update, text, config, version, commit, source.files(commit))
+        folder = launcher.workspace_release(place.workspace, version, commit, releases)
+        if os.environ.get(HANDED_OFF) != "1" and not runs_installer(folder):
+            # Each version lays the checkout out by its own rules: its schema, its blocks.
+            command = folder / INSTALLER
+            env = dict(os.environ, **{HANDED_OFF: "1"})
+            return subprocess.run([str(command), "update" if update else "install", version], env=env).returncode
+        return lay_out(root, update, text, config, version, commit, kit_check.kit_blocks(folder))
     finally:
         if notes:
             print_notes(*notes)
 
 
-def lay_out(root, args, update, text, config, version, commit, files):
-    """Install the kit files of version at commit: the copy, the links, the blocks and the pin."""
-    # A version with another installer installs itself, so each version lays out its own copy.
-    if INSTALLER in files and os.environ.get(HANDED_OFF) != "1" and not runs_installer(files):
-        return hand_off(files, [args.command, version, *(["--from", args.source] if args.source else [])])
-    problems = config_problems(config, pinned=update)
+def runs_installer(folder):
+    """The running bin/epc and lib/epicycle/ are those of the kit tree folder."""
+    def sources(kit):
+        return {path.relative_to(kit).as_posix(): path.read_bytes()
+                for path in [kit / INSTALLER, *sorted((kit / "lib" / "epicycle").glob("*.py"))] if path.is_file()}
+    return sources(folder) == sources(KIT)
+
+
+def lay_out(root, update, text, config, version, commit, texts):
+    """Fills the checkout's blocks from texts, the blocks of version at commit, pins it and writes
+    the repo's shims; a version of None, the kit's working tree a workspace pinned to main runs,
+    writes no pin."""
+    problems = config_problems(config, pinned=update and version is not None)
     if problems:
         raise Failure("\n".join(f"{CONFIG}: {p}" for p in problems))
-    texts = blocks(files)
     edits = {}  # project file, resolved through links -> its new lines
     for rel, lines, found in project_blocks(root):
         unknown = sorted({b.name for b in found if b.name not in texts})
         if unknown:
-            raise Failure(f"{rel}: kit {version} has no block " + ", ".join(
+            raise Failure(f"{rel}: kit {version or 'working tree'} has no block " + ", ".join(
                 f"{name} ({retired_block(name, texts)})" if retired_block(name, texts) else name
                 for name in unknown))
         new = filled(lines, found, texts)
@@ -615,69 +439,21 @@ def lay_out(root, args, update, text, config, version, commit, files):
             conventions = (f"added the conventions block to {AGENTS_MD}" if (root / AGENTS_MD).exists()
                            else f"created {AGENTS_MD} holding the conventions block")
             edits[agents_path] = with_conventions(agents, texts[CONVENTIONS])
-    for directory in sorted({d for d, _, _ in LINKS}):
-        for folder in (root / directory, root / directory.split("/")[0]):
-            if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
-                raise Failure(f"{folder.relative_to(root)} must be a directory, not a link or file")
-    links = []
-    kit = kit_names(files)
-    for directory, key, suffix in LINKS:
-        for name in kit[key]:
-            link = root / directory / f"{name}{suffix}"
-            if (link.exists() or link.is_symlink()) and not is_kit_link(link):
-                raise Failure(f"{directory}/{name}{suffix} exists and is the project's own; rename it to take the kit's")
-            links.append((link, f"../../{KIT_DIR}/{key}/{name}{suffix}"))
-    codex = codex_agents(root, files)
-
-    umask = os.umask(0)
-    os.umask(umask)
-    staging = Path(tempfile.mkdtemp(prefix=".epicycle.", dir=root))
-    try:
-        for path, entry in sorted(taken(files).items()):
-            write_entry(staging / path, entry, umask)
-        os.chmod(staging, 0o777 & ~umask)
-        old = root / KIT_DIR
-        if old.exists() or old.is_symlink():
-            retired = Path(tempfile.mkdtemp(prefix=".epicycle.", dir=root))
-            os.rename(old, retired / "old")
-            shutil.rmtree(retired)
-        os.rename(staging, old)
-    finally:
-        if staging.exists():
-            shutil.rmtree(staging)
-
-    changed = []
-    for directory, _, _ in LINKS:
-        folder = root / directory
-        if folder.is_dir():
-            for entry in folder.iterdir():
-                if is_kit_link(entry):
-                    entry.unlink()
-                    changed.append(entry)
-    for link, target in links:
-        link.parent.mkdir(parents=True, exist_ok=True)
-        os.symlink(target, link)
-        changed.append(link)
-    changed += write_codex_agents(root, codex)
+    kit_hooks.write_shims(root)
     for path, lines in edits.items():
         with open(path, "w", encoding="utf-8", newline="") as f:
             f.write("".join(lines))
-    (root / CONFIG).write_text(kit_config.pinned_text(text, config, version, commit), encoding="utf-8")
-
-    names = sorted({str(p.relative_to(root)) for p in changed})
-    tracked = set(git("ls-files", "-z", "--", *names, cwd=root).stdout.decode().split("\0")) if names else set()
-    stage = [n for n in names if os.path.lexists(root / n) or n in tracked]
-    git("add", "-A", "-f", "--", KIT_DIR, *stage, cwd=root)
-
     before = config.get("version")
-    if update and before:
-        print(f"epc: updated {before} ({short(config['commit'])}) to {version} ({short(commit)})")
+    if version is None:
+        print("epc: filled the blocks from the kit's working tree, which this workspace runs")
     else:
-        print(f"epc: installed {version} ({short(commit)})")
+        (root / CONFIG).write_text(kit_config.pinned_text(text, config, version, commit), encoding="utf-8")
+        if update and before:
+            print(f"epc: updated {before} ({short(config['commit'])}) to {version} ({short(commit)})")
+        else:
+            print(f"epc: installed {version} ({short(commit)})")
     if conventions:
         print(f"epc: {conventions}")
-    if hooks_path(root) != HOOKS_PATH:
-        print(f"epc: set up hooks with: git config core.hooksPath {HOOKS_PATH}")
     if not update:
         print(f"epc: {provider.create_label(root)}")
     return 0
@@ -692,169 +468,7 @@ def print_notes(heading, notes):
             print(f"  {line}" if line else "")
 
 
-# Set for the installer a hand-off runs: it installs itself.
-HANDED_OFF = "EPICYCLE_INSTALLER"
-# The kit path of the installer, this command.
-INSTALLER = "bin/epc"
-
-
-def runs_installer(files):
-    """The running bin/epc and lib/ are those of the kit files."""
-    for path, entry in files.items():
-        if path == INSTALLER or path.startswith("lib/"):
-            mine = KIT / path
-            if entry.link or mine.is_symlink() or not mine.is_file() or mine.read_bytes() != entry.data:
-                return False
-    return True
-
-
-def hand_off(files, arguments):
-    """Runs the kit files' own installer, from a temporary copy, with arguments."""
-    umask = os.umask(0)
-    os.umask(umask)
-    scratch = Path(tempfile.mkdtemp(prefix="epicycle-installer."))
-    try:
-        for path, entry in files.items():
-            if path == INSTALLER or path.startswith("lib/"):
-                write_entry(scratch / path, entry, umask)
-        env = dict(os.environ, **{HANDED_OFF: "1"})
-        return subprocess.run([str(scratch / INSTALLER), *arguments], env=env).returncode
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
-
-
-def is_kit_link(path):
-    return path.is_symlink() and os.readlink(path).startswith(f"../../{KIT_DIR}/")
-
-
-def hooks_path(root):
-    return git("config", "core.hooksPath", cwd=root, check=False).stdout.decode().strip()
-
-
-# --- Codex agents --------------------------------------------------------------------------
-
-
-def codex_agent(path, entry):
-    """The Codex agent TOML for the kit agent at path, an Entry (harness.codex_agent)."""
-    try:
-        text = None if entry.link else entry.data.decode("utf-8")
-    except UnicodeDecodeError:
-        text = None
-    return harness.codex_agent(path, text, f"{KIT_DIR}/{path}")
-
-
-def codex_agents(folder, files):
-    """Each Codex agent of the kit files for folder, the folder holding .codex/: its path and text.
-    Refuses where the project's own file holds a kit agent's name."""
-    directory = folder / harness.CODEX_AGENTS
-    for at in (directory, directory.parent):
-        if at.is_symlink() or (at.exists() and not at.is_dir()):
-            raise Failure(f"{at.relative_to(folder)} must be a directory, not a link or file")
-    agents = {}
-    for name in kit_names(files)["agents"]:
-        path = directory / f"{name}.toml"
-        if (path.exists() or path.is_symlink()) and not harness.is_kit_codex_agent(path):
-            raise Failure(f"{harness.CODEX_AGENTS}/{name}.toml exists and is the project's own; rename it to take the kit's")
-        agents[path] = codex_agent(f"agents/{name}.md", files[f"agents/{name}.md"])
-    return agents
-
-
-def write_codex_agents(folder, agents):
-    """Writes agents, codex_agents of folder, into folder's .codex/agents/ and removes the Codex
-    agents epc wrote for agents the kit lacks; the paths it changed."""
-    directory = folder / harness.CODEX_AGENTS
-    changed = []
-    if directory.is_dir():
-        for path in sorted(directory.glob("*.toml")):
-            if path not in agents and harness.is_kit_codex_agent(path):
-                path.unlink()
-                changed.append(path)
-    for path, text in agents.items():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "w", encoding="utf-8", newline="") as f:
-            f.write(text)
-        changed.append(path)
-    return changed
-
-
-def check_codex_agents(folder, files, at):
-    """Each Codex agent of the kit files in folder's .codex/agents/, against its agent at at."""
-    try:
-        agents = codex_agents(folder, files)
-    except Failure as error:
-        return [str(error)]
-    problems = []
-    for path, text in agents.items():
-        shown = f"{harness.CODEX_AGENTS}/{path.name}"
-        source = f"agents/{path.stem}.md"
-        if not path.is_file():
-            problems.append(f"Codex agent {shown} is missing; epc install writes it from {source}")
-        elif path.read_bytes() != text.encode():
-            problems.append(f"Codex agent {shown} differs from {source} of {at}; epc install rewrites it")
-    directory = folder / harness.CODEX_AGENTS
-    for path in sorted(directory.glob("*.toml")) if directory.is_dir() else []:
-        if path not in agents and harness.is_kit_codex_agent(path):
-            problems.append(f"Codex agent {harness.CODEX_AGENTS}/{path.name} is the kit's, for an agent {at} lacks; "
-                            "epc install removes it")
-    return problems
-
-
 # --- doctor ------------------------------------------------------------------------------
-
-
-def check_copy(root, kit_files, commit):
-    problems = []
-    listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", KIT_DIR, cwd=root)
-    untracked = git("ls-files", "-z", "--others", "--exclude-standard", "--", KIT_DIR, cwd=root)
-    listed = {p[len(KIT_DIR) + 1:] for p in listed.stdout.decode().split("\0") if p}
-    untracked = {p[len(KIT_DIR) + 1:] for p in untracked.stdout.decode().split("\0") if p}
-    at = f"kit commit {short(commit)}"
-    for path in sorted(listed - set(kit_files)):
-        kind = "untracked file" if path in untracked else "file"
-        problems.append(f"{kind} {KIT_DIR}/{path} is not in {at}")
-    for path, want in sorted(kit_files.items()):
-        here = root / KIT_DIR / path
-        shown = f"{KIT_DIR}/{path}"
-        if not (here.exists() or here.is_symlink()):
-            problems.append(f"{shown} is missing; {at} has it")
-            continue
-        if path not in listed:
-            problems.append(f"{shown} is ignored by git; {at} has it")
-            continue
-        if path in untracked:
-            problems.append(f"{shown} is untracked; git add it")
-        if want.link:
-            if not here.is_symlink() or os.readlink(here).encode() != want.data:
-                problems.append(f"{shown} differs from {at}")
-        elif here.is_symlink() or not here.is_file() or here.read_bytes() != want.data:
-            problems.append(f"{shown} differs from {at}")
-        elif bool(here.stat().st_mode & 0o100) != want.executable:
-            problems.append(f"{shown} is {'not ' if want.executable else ''}executable, unlike {at}")
-    return problems
-
-
-def check_links(root, names):
-    """The links to each skill and agent of the kit; names: kit_names of its files."""
-    problems = []
-    expected = set()
-    for directory, key, suffix in LINKS:
-        for name in names[key]:
-            link = root / directory / f"{name}{suffix}"
-            expected.add(link)
-            target = f"../../{KIT_DIR}/{key}/{name}{suffix}"
-            shown = f"{directory}/{name}{suffix}"
-            if not link.is_symlink():
-                problems.append(f"link {shown} is missing; it points at {target}")
-            elif os.readlink(link) != target:
-                problems.append(f"link {shown} points at {os.readlink(link)}, not {target}")
-            elif not link.exists():
-                problems.append(f"link {shown} is broken")
-        folder = root / directory
-        if folder.is_dir():
-            for entry in sorted(folder.iterdir()):
-                if entry not in expected and is_kit_link(entry) and not entry.exists():
-                    problems.append(f"link {directory}/{entry.name} is broken")
-    return problems
 
 
 VERIFY_SKILL = kit_check.VERIFY_SKILL
@@ -954,108 +568,77 @@ def check_workflow(root):
     return problems
 
 
-def read_json(root, rel):
-    path = root / rel
-    if not path.is_file():
-        return None, f"{rel} is missing"
-    try:
-        return json.loads(path.read_text(encoding="utf-8")), None
-    except ValueError as error:
-        return None, f"{rel} is not valid JSON: {error}"
-
-
-def check_settings(root):
-    problems = []
-    claude, error = read_json(root, CLAUDE_SETTINGS)
-    if error:
-        problems.append(error)
-    else:
-        if not harness.has_hook(claude, CLAUDE_GUARD):
-            problems.append(f"{CLAUDE_SETTINGS}: missing the PreToolUse Bash guard hook {CLAUDE_GUARD}")
-        permissions = claude.get("permissions") if isinstance(claude, dict) else None
-        permissions = permissions if isinstance(permissions, dict) else {}
-        for kind, wanted in (("deny", harness.DENY), ("ask", harness.ASK)):
-            present = permissions.get(kind) if isinstance(permissions.get(kind), list) else []
-            problems += [f"{CLAUDE_SETTINGS}: missing the {kind} entry {e}" for e in wanted if e not in present]
-    codex, error = read_json(root, CODEX_HOOKS)
-    if error:
-        problems.append(error)
-    elif not harness.has_hook(codex, CODEX_GUARD):
-        problems.append(f"{CODEX_HOOKS}: missing the PreToolUse Bash guard hook {CODEX_GUARD}")
-    return problems
-
-
-def pin_problems(source, config):
+def pin_problems(releases, config):
     """The pinned version against the pinned commit, as install compares them; a version that is
     no non-empty string is config_problems' to report."""
     version, commit = config.get("version"), config["commit"]
     if not isinstance(version, str) or not version or version == commit:
         return []
+    if not RELEASE.fullmatch(version):
+        return [f"{CONFIG}: {version} is not a release version (vMAJOR.MINOR.PATCH)"]
     try:
-        resolved = source.resolve(version)
-    except Failure as error:
+        resolved = releases.resolve(version)
+    except launcher.Failure as error:
         return [f"{CONFIG}: {error}"]
     return [] if resolved == commit else [f"{CONFIG}: {version} points at {short(resolved)}, but {CONFIG} pins {short(commit)}"]
 
 
-def doctor(args):
-    root = checkout_root()
-    kit = is_kit(root)
-    if kit and args.source:
-        raise Failure(f"this checkout is the kit: its {KIT_DIR} links to its working tree, which doctor reads; "
-                      "drop --from")
+def pinned_blocks(place, config):
+    """(the blocks of the version folder the checkout pins, the problems reading them)."""
+    releases = Releases()
+    problems = pin_problems(releases, config)
+    if problems:
+        return None, problems
+    try:
+        folder = launcher.workspace_release(place.workspace, config["version"], config["commit"], releases)
+        return kit_check.kit_blocks(folder), []
+    except (launcher.Failure, Failure, OSError) as error:
+        return None, [str(error)]
+
+
+def doctor():
+    place = layout.locate(Path.cwd())
+    root = place.root if place and place.root else launcher.checkout_holding(Path.cwd().resolve())
+    kit = root is not None and is_kit(root)
+    if not kit and (place is None or place.root is None):
+        raise Failure(CONVERT if place is None else "examines a checkout; run it inside one")
+    # A workspace pinned to main runs the kit primary's working tree for every checkout.
+    primary = launcher.kit_primary(place.workspace) if place and place.workspace.version == layout.MAIN else None
     problems = []
     config = None
     try:
         _, config = kit_config.read(root)
-        problems += [f"{CONFIG}: {p}" for p in config_problems(config, pinned=not kit)]
+        problems += [f"{CONFIG}: {p}" for p in config_problems(config, pinned=not kit and primary is None)]
         config = config if isinstance(config, dict) else None
     except Failure as error:
         problems.append(str(error))
+    texts, at = None, None
     if config is not None and kit:
-        problems += [f"{CONFIG}: {key} stays unset in the kit, which consumes its working tree"
+        problems += [f"{CONFIG}: {key} stays unset in the kit, which runs its working tree"
                      for key in ("version", "commit") if key in config]
-        files = working_tree(root)
-        names = kit_names(files)
-        problems += check_links(root, names)
-        problems += check_verify_skill(root, blocks(files), "the kit's working tree")
-        try:
-            problems += check_blocks(root, blocks(files), "the kit's working tree")
-        except Failure as error:
-            problems.append(str(error))
-        problems += check_conventions(root, blocks(files))
-    elif config is not None and pins_commit(config):
-        commit = config["commit"]
-        source = kit_source(args)
-        problems += pin_problems(source, config)
-        try:
-            files = source.files(commit)
-        except Failure as error:
-            problems.append(str(error))
-        else:
-            names = kit_names(files)
-            problems += check_copy(root, taken(files), commit)
-            problems += check_links(root, names)
-            problems += check_codex_agents(root, files, f"kit commit {short(commit)}")
-            problems += check_verify_skill(root, blocks(files), f"kit commit {short(commit)}")
-            try:
-                problems += check_blocks(root, blocks(files), f"kit commit {short(commit)}")
-            except Failure as error:
-                problems.append(str(error))
-            problems += check_conventions(root, blocks(files))
+        texts, at = kit_check.kit_blocks(root), "the kit's working tree"
+    elif config is not None and primary is not None:
+        texts, at = kit_check.kit_blocks(primary), f"the kit's working tree at {primary}"
+    elif config is not None and pins_commit(config) and release_pin(config.get("version"), None)[0]:
+        texts, found = pinned_blocks(place, config)
+        problems += found
+        at = f"kit commit {short(config['commit'])}"
     elif config is not None:
-        problems.append(f"copy, links and blocks unchecked until {CONFIG} pins a commit")
-    if hooks_path(root) != HOOKS_PATH:
-        current = hooks_path(root) or "unset"
-        problems.append(f"core.hooksPath is {current}, not {HOOKS_PATH}; run: git config core.hooksPath {HOOKS_PATH}")
-    problems += check_settings(root)
+        problems.append(f"blocks unchecked until {CONFIG} pins a release and its commit")
+    if texts is not None:
+        problems += check_verify_skill(root, texts, at)
+        try:
+            problems += check_blocks(root, texts, at)
+        except Failure as error:
+            problems.append(str(error))
+        problems += check_conventions(root, texts)
     problems += check_claude_import(root)
     problems += check_workflow(root)
     for problem in problems:
         print(f"epc doctor: {problem}", file=sys.stderr)
     if problems:
         print(f"epc doctor: {len(problems)} failed", file=sys.stderr)
-    elif kit:
+    elif kit or primary is not None:
         print("epc doctor: the kit's working tree ok")
     else:
         print(f"epc doctor: {config['version']} ({short(config['commit'])}) ok")
@@ -1093,20 +676,18 @@ def main():
         print("epc check: renamed; run epc doctor", file=sys.stderr)
         return 1
     if sys.argv[1:2] == ["guard"]:
-        return guard.main(__file__, sys.argv[2:], sys.stdin.buffer, guard.WorkspaceCheckouts, "epc guard")
+        return guard.main(sys.argv[2:], sys.stdin.buffer)
     if sys.argv[1:2] == ["hook"]:  # git's arguments pass through unparsed
         try:
             return hook(sys.argv[2:])
         except (Failure, layout.LayoutError) as error:
             print(f"epc hook: {error}", file=sys.stderr)
             return 1
-    parser = argparse.ArgumentParser(prog="epc", description="Install, update and examine a project's copy of epicycle.")
+    parser = argparse.ArgumentParser(prog="epc", description="Pin, fill and examine a checkout; build its workspace.")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("install", "update", "doctor"):
-        sub = commands.add_parser(name)
-        if name != "doctor":
-            sub.add_argument("version", nargs="?")
-        sub.add_argument("--from", dest="source", metavar="PATH", help="a local kit checkout in place of a release")
+    for name in ("install", "update"):
+        commands.add_parser(name).add_argument("version", nargs="?")
+    commands.add_parser("doctor")
     sub = commands.add_parser("clone")
     sub.add_argument("url")
     sub.add_argument("path", nargs="?")
@@ -1126,7 +707,7 @@ def main():
         if args.command == "watch":
             return watch.main(checkout_root(), args.prs, args.since)
         if args.command == "doctor":
-            return doctor(args)
+            return doctor()
         return install(args, update=args.command == "update")
     except (Failure, workspace.Failure, launcher.Failure, layout.LayoutError) as error:
         print(f"epc {args.command}: {error}", file=sys.stderr)

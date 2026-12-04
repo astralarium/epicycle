@@ -31,6 +31,8 @@ def setUpModule():
     kit = TMP / "kit"
     run("git", "init", "-q", "-b", "main", kit, cwd=TMP)
     shutil.copytree(FIXTURES / "kit", kit, dirs_exist_ok=True, symlinks=True)
+    (kit / "bin").mkdir()
+    (kit / "lib").mkdir()
     shutil.copy2(STUB, kit / "bin" / "epc")
     (kit / "lib" / "release").write_text("v0.9.0\n")
     ARCHIVES = TMP / "archives"
@@ -317,6 +319,43 @@ class HarnessTest(unittest.TestCase):
         ask = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())["permissions"]["ask"]
         for entry in ("Edit(/epicycle.json)", "Edit(/**/epicycle.json)", "Write(/**/epicycle.json)"):
             self.assertIn(entry, ask)
+
+
+def agent_parts(text):
+    """The name, description and body of a fixture agent file."""
+    _, front, body = text.split("---\n", 2)
+    fields = dict(line.split(": ", 1) for line in front.splitlines())
+    return fields["name"], fields["description"], body.strip("\n") + "\n"
+
+
+class CodexAgentTest(unittest.TestCase):
+    """harness.codex_agent on the fixture kit's agents."""
+
+    def test_a_kit_agents_codex_agent_holds_its_name_description_and_body_as_developer_instructions(self):
+        for agent in (FIXTURES / "kit/agents/agent-one.md", FIXTURES / "kit/agents/agent-two.md",
+                      FIXTURES / "kit-update/agents/agent-one.md"):
+            with self.subTest(agent=agent.relative_to(FIXTURES)):
+                text = harness.codex_agent(f"agents/{agent.name}", agent.read_text(), f".epicycle/v0.9.0/agents/{agent.name}")
+                self.assertTrue(text.startswith(f"# Written by epc from .epicycle/v0.9.0/agents/{agent.name};"), text)
+                try:
+                    import tomllib
+                except ImportError:  # Python before 3.11
+                    continue
+                name, description, body = agent_parts(agent.read_text())
+                self.assertEqual(tomllib.loads(text), {"name": name, "description": description,
+                                                       "developer_instructions": body})
+
+    def test_a_kit_agent_whose_name_or_description_is_quoted_or_a_block_scalar_is_refused(self):
+        plain = (FIXTURES / "kit/agents/agent-two.md").read_text()
+        for edited, named in ((plain.replace("name: agent-two", "name: 'agent-two'"), "name"),
+                              (plain.replace("description: Fixture", 'description: "Fixture'), "description"),
+                              (plain.replace("description: Fixture agent agent-two.", "description: >\n  Folded."),
+                               "description"),
+                              (plain.replace("description: Fixture agent agent-two.", "description: |"), "description")):
+            with self.subTest(edited=edited):
+                with self.assertRaises(harness.Failure) as raised:
+                    harness.codex_agent("agents/agent-two.md", edited, "agents/agent-two.md")
+                self.assertIn(f"agents/agent-two.md: its front matter's {named} must be a plain value", str(raised.exception))
 
 
 if __name__ == "__main__":

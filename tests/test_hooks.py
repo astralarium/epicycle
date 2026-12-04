@@ -506,7 +506,7 @@ class HookTest(unittest.TestCase):
         git("commit", "-q", "--no-verify", "--allow-empty", "-m", "feat: y", cwd=work)
         return work
 
-    def test_hooks_and_the_guard_leave_no_bytecode_in_the_kit_copy(self):
+    def test_the_hooks_leave_no_bytecode_in_the_kit_copy(self):
         # Bytecode on and written in place, as a consumer's interpreter may have it.
         self.env = {k: v for k, v in self.env.items() if k != "PYTHONPYCACHEPREFIX"}
         work = self.lfs_consumer(lfs=True)
@@ -514,9 +514,6 @@ class HookTest(unittest.TestCase):
         git("add", "code.txt", cwd=work)
         self.commit(work, "feat: add code")
         git("push", "-q", "origin", "feature", cwd=work, env=self.env)
-        guard = run(work / ".epicycle" / "bin" / "guard-git-command", "--cwd", work, "--", "git reset --hard",
-                    cwd=work, env=self.env, check=False)
-        self.assertEqual(guard.returncode, 2, guard.stderr)
         self.assertIn("git-lfs pre-push", lfs_log(self.dir))
         self.assertEqual([str(p.relative_to(work)) for p in (work / ".epicycle").rglob("__pycache__")], [])
 

@@ -43,8 +43,8 @@ Run from the checkout root; `epicycle.json` names them.
   run `PATH="<build venv>/bin:$PATH" ./check --full` (the build venv: `DEVELOPMENT.md`, Tests);
   about three minutes.
 
-`bin/epc doctor` checks the rest of the kit consuming itself: links, `epicycle.json`,
-`core.hooksPath`, the agent settings.
+`bin/epc doctor` checks the rest of the kit's own checkout: `epicycle.json`, its blocks, the verify
+skill and the `CLAUDE.md` import.
 
 ## Base check
 
