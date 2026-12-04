@@ -2,3 +2,4 @@
 global-exclude *
 include pyproject.toml README.md LICENSE
 graft packaging
+include lib/epicycle/__init__.py lib/epicycle/launcher.py lib/epicycle/layout.py

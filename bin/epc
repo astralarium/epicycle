@@ -46,7 +46,8 @@ Any other field is refused. A workspace is the folder holding an `epicycle.json`
   repos             repo name -> origin (its URL) and, for a repo holding no `epicycle.json`,
                     its [check] and [checkout] as above; a repo with no check in either
                     serves as a peer alone
-  [version, commit] the workspace's kit pin
+  [version, commit] the workspace's kit pin; version main, with no commit, runs the kit's
+                    primary checkout in place (lib/epicycle/launcher.py)
 
 Any other field is refused. A checkout takes its own `epicycle.json`, else its repo's entry in
 the workspace's. Git LFS is on where a tracked `.gitattributes` sets

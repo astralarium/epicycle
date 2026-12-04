@@ -55,7 +55,7 @@ Run from the checkout root; `epicycle.json` names them.
 | Change | Check |
 |---|---|
 | any change | `./check` |
-| `pyproject.toml`, `MANIFEST.in`, `packaging/`, `.github/workflows/` | `./check --full` |
+| `pyproject.toml`, `MANIFEST.in`, `packaging/`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py`, `.github/workflows/` | `./check --full` |
 
 ## User checks
 

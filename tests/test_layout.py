@@ -219,7 +219,7 @@ class LayoutTest(unittest.TestCase):
     def test_a_workspace_candidate_whose_epicycle_json_fails_to_parse_is_refused_naming_the_file(self):
         self.ws.mkdir()
         (self.ws / "epicycle.json").write_text('{"repos": {},}')
-        with self.assertRaisesRegex(config.ConfigError, f"{self.ws / 'epicycle.json'} is not valid JSON"):
+        with self.assertRaisesRegex(layout.LayoutError, f"{self.ws / 'epicycle.json'} is not valid JSON"):
             layout.locate(self.ws)
 
     def test_a_workspace_candidate_whose_repos_is_no_non_empty_object_is_refused_naming_the_file(self):
@@ -227,7 +227,7 @@ class LayoutTest(unittest.TestCase):
         for repos in (1, ["app"], {}):
             (self.ws / "epicycle.json").write_text(json.dumps({"repos": repos}))
             with self.subTest(repos=repos), self.assertRaisesRegex(
-                    config.ConfigError, f"{self.ws / 'epicycle.json'}: repos must be a non-empty object"):
+                    layout.LayoutError, f"{self.ws / 'epicycle.json'}: repos must be a non-empty object"):
                 layout.locate(self.ws / "main")
 
     def test_the_layout_refuses_a_branch_folder_named_main_which_the_primary_takes(self):
@@ -263,6 +263,19 @@ class LayoutTest(unittest.TestCase):
             with self.subTest(named=named), self.assertRaises(config.ConfigError) as raised:
                 write_workspace(self.ws, data)
             self.assertIn(named, str(raised.exception))
+
+    def test_a_workspace_pin_breaking_its_shape_is_refused_naming_it(self):
+        cases = [
+            (dict(FIXTURE, version=""), "version must be a non-empty string"),
+            (dict(FIXTURE, commit=1), "commit must be a non-empty string"),
+            ({"repos": FIXTURE["repos"], "commit": "c"}, "commit takes the version it belongs to"),
+            (dict(FIXTURE, version="main", commit="c"), "version main runs the kit's primary checkout and takes no commit"),
+        ]
+        for data, named in cases:
+            with self.subTest(named=named), self.assertRaises(config.ConfigError) as raised:
+                write_workspace(self.ws, data)
+            self.assertIn(named, str(raised.exception))
+        self.assertEqual(write_workspace(self.ws, dict(FIXTURE, version="main")).version, "main")
 
     def test_a_repo_name_opening_with_a_dot_or_holding_a_slash_or_backslash_is_refused(self):
         for name in (".git", ".hidden", "a/b", "a\\b", ""):

@@ -1,0 +1,351 @@
+"""The installed `epc` command: picks the kit a command runs and runs that kit's `bin/epc`.
+
+Usage: epc [--kit <version>] <command> [<arguments>]
+
+The kit a command runs (kit_tree), from the current directory:
+
+  - `epc hook` in a checkout of the kit itself (it holds `bin/epc`, its `epicycle.json` no pin):
+    that checkout's working tree;
+  - in a workspace pinned to `main`: the working tree of the primary checkout holding the kit,
+    for every command;
+  - `clone` and `convert`: the newest release;
+  - `epc hook` in a workspace: the release the checkout holding the current directory pins, else
+    the workspace's;
+  - every other command in a workspace: the release the workspace pins;
+  - outside a workspace: a checkout of the kit runs its own working tree, anything else the
+    newest release; so does a workspace that pins nothing.
+
+`--kit <version>` runs that release, everywhere. A release a workspace pins runs from its version
+folder `<ws>/.epicycle/<version>/`, fetched at its first use and never rewritten; the newest
+release and `--kit` run from the cache, `<cache>/<commit>/`. A release is a tag
+vMAJOR.MINOR.PATCH on the kit's remote; a <version> of 1.2.3 names v1.2.3. The command runs in
+the current directory, so its path arguments resolve against it. Of the workspace's
+`epicycle.json` it reads `repos` and the pin alone; the kit that runs checks the rest.
+
+Environment: EPICYCLE_REMOTE (git URL of the kit), EPICYCLE_ARCHIVE (archive URL with
+{commit}), EPICYCLE_CACHE (cache directory; default: $XDG_CACHE_HOME/epicycle).
+"""
+
+import contextlib
+import hashlib
+import io
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.error
+import urllib.request
+import zlib
+from pathlib import Path
+
+from . import layout
+
+REMOTE = "https://github.com/astralarium/epicycle.git"
+ARCHIVE = "https://github.com/astralarium/epicycle/archive/{commit}.tar.gz"
+# The workspace's folder of version folders.
+VERSIONS = ".epicycle"
+COMMAND = Path("bin") / "epc"
+HOOK = "hook"
+# Commands the newest release runs.
+NEWEST = ("clone", "convert")
+RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+COMMIT = re.compile(r"[0-9a-f]{40}")
+
+
+class Failure(Exception):
+    """A refusal with its reason; the command exits 1."""
+
+
+def short(commit):
+    return commit[:12]
+
+
+def release_key(version):
+    return tuple(int(part) for part in RELEASE.fullmatch(version).groups())
+
+
+class Releases:
+    """The kit remote's release tags and commit archives. remote, archive and cache default to
+    the environment's; the cache holds each tag's commit, each downloaded archive and the
+    launcher's own version folders."""
+
+    def __init__(self, remote=None, archive=None, cache=None):
+        self.remote = remote or os.environ.get("EPICYCLE_REMOTE") or REMOTE
+        self.archive = archive or os.environ.get("EPICYCLE_ARCHIVE") or ARCHIVE
+        cache = cache or os.environ.get("EPICYCLE_CACHE")
+        base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+        self.cache = Path(cache) if cache else Path(base) / "epicycle"
+
+    def tags(self, *patterns):
+        """{version: commit} of the remote's release tags matching patterns, annotated tags peeled."""
+        try:
+            run = subprocess.run(["git", "ls-remote", "--tags", self.remote, *patterns],
+                                 capture_output=True, text=True)
+        except OSError as error:
+            raise Failure(f"cannot run git: {error.strerror}")
+        if run.returncode != 0:
+            raise Failure(f"cannot list the tags of {self.remote}: {run.stderr.strip()}")
+        refs = dict(reversed(line.split("\t")) for line in run.stdout.splitlines() if "\t" in line)
+        tags = {ref[len("refs/tags/"):]: refs.get(f"{ref}^{{}}", sha)
+                for ref, sha in refs.items() if not ref.endswith("^{}")}
+        return {version: commit for version, commit in tags.items() if RELEASE.fullmatch(version)}
+
+    def tag_entry(self, version):
+        return f"{hashlib.sha256(self.remote.encode()).hexdigest()[:16]}-{version}.commit"
+
+    def newest(self):
+        """(version, commit) of the newest release."""
+        tags = self.tags("refs/tags/v*")
+        if not tags:
+            raise Failure(f"{self.remote} has no release (vMAJOR.MINOR.PATCH tag)")
+        version = max(tags, key=release_key)
+        self.store(self.tag_entry(version), tags[version].encode())
+        return version, tags[version]
+
+    def resolve(self, version):
+        """The commit of a release, from the cache once listed."""
+        name = self.tag_entry(version)
+        try:
+            commit = (self.cache / name).read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError):
+            commit = ""
+        if COMMIT.fullmatch(commit):
+            return commit
+        tag = f"refs/tags/{version}"
+        commit = self.tags(tag, f"{tag}^{{}}").get(version)
+        if not commit:
+            raise Failure(f"{self.remote} has no tag {version}")
+        self.store(name, commit.encode())
+        return commit
+
+    def cached(self, commit):
+        """The cached archive of commit; None where the cache holds none."""
+        try:
+            return (self.cache / f"{commit}.tar.gz").read_bytes()
+        except OSError:
+            return None
+
+    def forget(self, commit):
+        with contextlib.suppress(OSError):
+            (self.cache / f"{commit}.tar.gz").unlink()
+
+    def download(self, commit):
+        url = self.archive.format(commit=commit)
+        try:
+            with urllib.request.urlopen(url, timeout=120) as response:
+                return response.read()
+        except (urllib.error.URLError, OSError, ValueError) as error:
+            raise Failure(f"cannot download {url}: {error}")
+
+    def store(self, name, data):
+        """Writes a cache entry; a cache that cannot take it only costs a later download."""
+        tmp = None
+        try:
+            self.cache.mkdir(parents=True, exist_ok=True)
+            fd, tmp = tempfile.mkstemp(dir=self.cache, prefix=f".{name}.")
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            os.replace(tmp, self.cache / name)
+        except OSError:
+            if tmp and os.path.exists(tmp):
+                os.unlink(tmp)
+
+
+def write_tree(data, commit, target):
+    """Writes the tree of commit's archive, its top directory dropped, into the empty folder
+    target; a file under a symlink of the archive is refused."""
+    umask = os.umask(0)
+    os.umask(umask)
+    links = set()
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tar:
+            stamped = tar.pax_headers.get("comment")
+            if stamped and stamped != commit:
+                raise Failure(f"archive for {short(commit)} holds commit {short(stamped)}")
+            for member in tar:
+                parts = member.name.rstrip("/").split("/")[1:]
+                if not parts:
+                    continue
+                if member.name.startswith("/") or any(p in ("", ".", "..") for p in parts) \
+                        or any("/".join(parts[:i]) in links for i in range(1, len(parts))):
+                    raise Failure(f"archive of {short(commit)} holds an unsafe path: {member.name}")
+                path = target.joinpath(*parts)
+                if member.isdir():
+                    path.mkdir(parents=True, exist_ok=True)
+                elif member.issym():
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    os.symlink(member.linkname, path)
+                    links.add("/".join(parts))
+                elif member.isreg():
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(tar.extractfile(member).read())
+                    path.chmod((0o777 if member.mode & 0o100 else 0o666) & ~umask)
+    except (tarfile.TarError, EOFError, zlib.error) as error:
+        raise Failure(f"archive of {short(commit)} is unreadable: {error}")
+    if not (target / COMMAND).is_file():
+        raise Failure(f"the kit at {short(commit)} holds no {COMMAND}")
+
+
+def fill(target, commit, releases):
+    """Writes commit's tree into the empty folder target: from the cached archive, else a
+    download, cached once it writes; a cached archive that fails to write is downloaded again."""
+    data = releases.cached(commit)
+    if data is not None:
+        try:
+            return write_tree(data, commit, target)
+        except (Failure, OSError):
+            releases.forget(commit)
+            shutil.rmtree(target)
+            target.mkdir()
+    data = releases.download(commit)
+    write_tree(data, commit, target)
+    releases.store(f"{commit}.tar.gz", data)
+
+
+def version_folder(folder, version, commit=None, releases=None):
+    """folder, holding the tree of release version: a folder in place is kept as it is; a missing
+    one is fetched, refusing a release whose commit differs from commit where given, written
+    under a temporary name and renamed into place."""
+    folder = Path(folder)
+    if folder.is_dir():
+        return folder
+    releases = releases or Releases()
+    resolved = releases.resolve(version)
+    if commit and resolved != commit:
+        raise Failure(f"{version} points at {short(resolved)}, but the pin's commit is {short(commit)}")
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(dir=folder.parent, prefix=f".{folder.name}."))
+    try:
+        umask = os.umask(0)
+        os.umask(umask)
+        tmp.chmod(0o777 & ~umask)
+        fill(tmp, resolved, releases)
+        try:
+            os.rename(tmp, folder)
+        except OSError:
+            if not folder.is_dir():  # a concurrent run placed it first
+                raise
+    finally:
+        if tmp.exists():
+            shutil.rmtree(tmp, ignore_errors=True)
+    return folder
+
+
+def workspace_release(workspace, version, commit=None, releases=None):
+    """The workspace's version folder of release version, fetched where missing."""
+    if not isinstance(version, str) or not RELEASE.fullmatch(version):
+        raise Failure(f"{version!r} is no release version (vMAJOR.MINOR.PATCH)")
+    return version_folder(Path(workspace.root) / VERSIONS / version, version, commit, releases)
+
+
+def cached_release(version=None, releases=None):
+    """The cache's version folder of release version, the newest for None."""
+    releases = releases or Releases()
+    if version:
+        commit = releases.resolve(version)
+    else:
+        version, commit = releases.newest()
+    return version_folder(releases.cache / commit, version, commit, releases)
+
+
+def checkout_holding(directory):
+    """The root of the git checkout holding directory, found as git finds .git; None outside one."""
+    return next((folder for folder in (directory, *directory.parents) if (folder / ".git").exists()), None)
+
+
+def read_pin(root):
+    """(version, commit) of the epicycle.json at root; (None, None) where it pins nothing or
+    fails to read, which the kit that runs reports."""
+    try:
+        data = layout.read_config(root) or {}
+    except layout.LayoutError:
+        data = {}
+    pin = [data.get(key) for key in ("version", "commit")]
+    return tuple(value if isinstance(value, str) and value else None for value in pin)
+
+
+def is_own_kit(root):
+    """root is a checkout of the kit: it holds bin/epc, and its epicycle.json no pin."""
+    return (root is not None and (root / COMMAND).is_file() and (root / layout.CONFIG).is_file()
+            and read_pin(root)[0] is None)
+
+
+def kit_primary(workspace):
+    """The primary checkout holding the kit, which a workspace pinned to main runs."""
+    for repo in workspace.repos:
+        primary = layout.path(workspace, repo)
+        if (primary / COMMAND).is_file():
+            return primary
+    raise Failure(f"{workspace.root / layout.CONFIG} pins {layout.MAIN}, and no primary checkout holds {COMMAND}")
+
+
+def kit_tree(directory, command, releases=None):
+    """The kit tree whose bin/epc runs command called in directory: a working tree, or a version
+    folder, fetched where missing (module header)."""
+    directory = Path(directory).resolve()
+    own = checkout_holding(directory)
+    own = own if is_own_kit(own) else None
+    if command == HOOK and own:
+        return own
+    root = layout.find_workspace(directory)
+    if root is None:
+        return own or cached_release(releases=releases)
+    workspace = layout.read_workspace(root)
+    if workspace.commit is not None and not workspace.version:
+        raise Failure(f"{root / layout.CONFIG} pins a commit and no version")
+    if workspace.version == layout.MAIN:
+        return kit_primary(workspace)
+    if command in NEWEST:
+        return cached_release(releases=releases)
+    version, commit = workspace.version, workspace.commit
+    if command == HOOK:
+        checkout = layout.place(workspace, directory).root
+        if checkout and (checkout / layout.CONFIG).is_file():
+            pinned = read_pin(checkout)
+            version, commit = pinned if pinned[0] else (version, commit)
+    if not version:
+        return cached_release(releases=releases)
+    return workspace_release(workspace, version, commit, releases)
+
+
+def split_kit(argv):
+    """(the --kit version or None, the remaining arguments); --kit leads the arguments."""
+    if argv[:1] == ["--kit"]:
+        if len(argv) < 2:
+            raise Failure("--kit takes a version")
+        version, rest = argv[1], argv[2:]
+    elif argv[:1] and argv[0].startswith("--kit="):
+        version, rest = argv[0][len("--kit="):], argv[1:]
+    else:
+        return None, argv
+    version = version if version.startswith("v") else f"v{version}"
+    if not RELEASE.fullmatch(version):
+        raise Failure(f"--kit {version} is not a release version (MAJOR.MINOR.PATCH)")
+    return version, rest
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    try:
+        version, arguments = split_kit(argv)
+        if version:
+            tree = cached_release(version)
+        else:
+            tree = kit_tree(Path.cwd(), arguments[0] if arguments else None)
+        command = tree / COMMAND
+        try:
+            os.execv(str(command), [str(command), *arguments])
+        except OSError as error:
+            raise Failure(f"cannot run {command}: {error.strerror}")
+    except (Failure, layout.LayoutError) as error:
+        print(f"epc: {error}", file=sys.stderr)
+        return 1
+    except OSError as error:  # a version folder failing to write
+        where = f": {error.filename}" if error.filename else ""
+        print(f"epc: {error.strerror or error}{where}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130

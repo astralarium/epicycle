@@ -1,5 +1,5 @@
-# The `epicycle` package: the `epc` command
-# (packaging/epicycle_bootstrap.py), at the version of the release tag it builds from.
+# The `epicycle` package: the `epc` command (packaging/epicycle_bootstrap.py) and the kit modules
+# it runs on (lib/epicycle: launcher.py, layout.py), at the version of the release tag it builds from.
 
 [build-system]
 requires = ["setuptools>=77", "setuptools-scm>=8"]
@@ -21,7 +21,7 @@ Source = "https://github.com/astralarium/epicycle"
 epc = "epicycle_bootstrap:main"
 
 [tool.setuptools]
-package-dir = { "" = "packaging" }
-py-modules = ["epicycle_bootstrap"]
+package-dir = { "" = "packaging", "epicycle" = "lib/epicycle" }
+py-modules = ["epicycle_bootstrap", "epicycle.__init__", "epicycle.launcher", "epicycle.layout"]
 
 [tool.setuptools_scm]

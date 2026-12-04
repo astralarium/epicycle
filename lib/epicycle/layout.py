@@ -3,13 +3,18 @@
 One repo:      <ws>/main, <ws>/<branch folder>, <ws>/.tasks/<branch folder>/<task>
 Several repos: each of those with /<repo> appended.
 
-Reads the filesystem alone and runs no git.
+Reads the filesystem alone and runs no git. Reads of the workspace's epicycle.json the fields
+it needs alone, leniently: lib/epicycle/config.py holds its schema.
 """
 
+import json
 from pathlib import Path
 
-from . import config
-
+CONFIG = "epicycle.json"
+# A folder name the layout keeps for the workspace's local notes.
+RESERVED = ".plans"
+# The workspace pin running the kit's primary checkout in place.
+MAIN = "main"
 PRIMARY = "main"
 TASKS = ".tasks"
 # The lock reason of a peer: `git worktree add --detach --lock --reason "epicycle peer"`.
@@ -23,9 +28,57 @@ class LayoutError(Exception):
 def branch_folder(branch):
     """The folder of a branch: its name with / as -."""
     folder = branch.replace("/", "-")
-    if folder in ("", ".", "..", PRIMARY, config.RESERVED):
+    if folder in ("", ".", "..", PRIMARY, RESERVED):
         raise LayoutError(f"branch {branch!r} takes the folder {folder!r}, which the layout keeps")
     return folder
+
+
+class Workspace:
+    """A workspace's root folder and the fields of its epicycle.json the layout and the launcher
+    read.
+
+    root     the workspace folder
+    repos    repo name -> its entry
+    version  the pin's version, as written; None where unpinned
+    commit   the pin's commit, as written; None where unpinned
+    """
+
+    def __init__(self, root, repos, version=None, commit=None):
+        self.root, self.repos, self.version, self.commit = Path(root), repos, version, commit
+
+
+def read_config(folder):
+    """The JSON object of folder's epicycle.json; None where folder holds none."""
+    path = Path(folder) / CONFIG
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as error:
+        raise LayoutError(f"{path} is not valid JSON: {error}")
+    if not isinstance(data, dict):
+        raise LayoutError(f"{path} must be a JSON object")
+    return data
+
+
+def workspace_repos(folder):
+    """The repos of folder's epicycle.json; None where it holds none. A config there that fails
+    to parse, or whose repos is no non-empty object, is refused."""
+    data = read_config(folder)
+    if data is None or "repos" not in data:
+        return None
+    if not isinstance(data["repos"], dict) or not data["repos"]:
+        raise LayoutError(f"{Path(folder) / CONFIG}: repos must be a non-empty object, repo name to its entry")
+    return data["repos"]
+
+
+def read_workspace(root):
+    """The Workspace at root; any other field of its config is left to config.load_workspace."""
+    repos = workspace_repos(root)
+    if repos is None:
+        raise LayoutError(f"{Path(root) / CONFIG} holds no repos")
+    data = read_config(root)
+    return Workspace(root, dict(repos), data.get("version"), data.get("commit"))
 
 
 def several(workspace):
@@ -53,7 +106,7 @@ def path(workspace, repo, branch=None, task=None):
 class Place:
     """A directory's place in its workspace. Each field is None where the place has none.
 
-    workspace  the config.Workspace holding the directory
+    workspace  the Workspace holding the directory
     root       the checkout's root folder
     repo       the checkout's repo
     folder     the branch folder: main for a primary
@@ -71,7 +124,7 @@ def is_workspace(folder):
     and the primary checkout of a listed repo."""
     if (folder / ".git").exists():
         return False
-    repos = config.workspace_repos(folder)
+    repos = workspace_repos(folder)
     if repos is None:
         return False
     primaries = [folder / PRIMARY] if len(repos) == 1 else [folder / PRIMARY / repo for repo in repos]
@@ -115,7 +168,7 @@ def kind(root, in_tasks):
 def locate(directory):
     """The Place of directory; None outside a workspace."""
     root = find_workspace(directory)
-    return None if root is None else place(config.load_workspace(root), directory)
+    return None if root is None else place(read_workspace(root), directory)
 
 
 def place(workspace, directory):

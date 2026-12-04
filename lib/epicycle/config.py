@@ -9,7 +9,9 @@ import os
 import subprocess
 from pathlib import Path
 
-CONFIG = "epicycle.json"
+from . import layout
+
+CONFIG = layout.CONFIG
 
 # The repository a hook runs for, as git exports it to hooks; a project command run from a
 # hook finds its repository from its working directory instead.
@@ -137,8 +139,7 @@ WORKSPACE_FIELDS = ("repos", *PIN)
 # A repos entry: origin, the URL, required; check and checkout for a repo without its own config.
 REPO_FIELDS = ("origin", *GROUPS)
 REPOS_SHAPE = "repos must be a non-empty object, repo name to its entry"
-# A folder name the layout keeps for the workspace's local notes.
-RESERVED = ".plans"
+MAIN = layout.MAIN
 
 
 def repo_problems(name, entry):
@@ -157,6 +158,13 @@ def workspace_problems(data):
     """Each way the parsed workspace config breaks its schema."""
     out = [f"unknown field {key!r}; the workspace's {CONFIG} holds {', '.join(WORKSPACE_FIELDS)}"
            for key in data if key not in WORKSPACE_FIELDS]
+    for key in PIN:
+        out += field_problems(key, data.get(key), False)
+    if data.get("commit") is not None:
+        if data.get("version") is None:
+            out.append("commit takes the version it belongs to")
+        elif data.get("version") == MAIN:
+            out.append(f"version {MAIN} runs the kit's primary checkout and takes no commit")
     repos = data.get("repos")
     if not isinstance(repos, dict) or not repos:
         return out + [REPOS_SHAPE]
@@ -165,40 +173,14 @@ def workspace_problems(data):
     return out
 
 
-class Workspace:
-    """A workspace: its root folder and its config."""
-
-    def __init__(self, root, data):
-        found = workspace_problems(data)
-        if found:
-            raise ConfigError(f"{Path(root) / CONFIG}: " + "; ".join(found))
-        self.root = Path(root)
-        self.repos = {name: dict(entry) for name, entry in data["repos"].items()}
-        self.version = data.get("version")
-        self.commit = data.get("commit")
-
-
-def workspace_repos(folder):
-    """The repos of folder's epicycle.json; None where it holds none. A config there that fails
-    to parse, or whose repos breaks its shape, is refused."""
-    path = Path(folder) / CONFIG
-    if not path.is_file():
-        return None
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except ValueError as error:
-        raise ConfigError(f"{path} is not valid JSON: {error}")
-    if not isinstance(data, dict):
-        raise ConfigError(f"{path} must be a JSON object")
-    if "repos" not in data:
-        return None
-    if not isinstance(data["repos"], dict) or not data["repos"]:
-        raise ConfigError(f"{path}: {REPOS_SHAPE}")
-    return data["repos"]
-
-
 def load_workspace(root):
-    return Workspace(root, read_object(root))
+    """The layout.Workspace at root, its config checked against the schema."""
+    data = read_object(root)
+    found = workspace_problems(data)
+    if found:
+        raise ConfigError(f"{Path(root) / CONFIG}: " + "; ".join(found))
+    return layout.Workspace(root, {name: dict(entry) for name, entry in data["repos"].items()},
+                            data.get("version"), data.get("commit"))
 
 
 def checkout_commands(workspace, repo, root):
