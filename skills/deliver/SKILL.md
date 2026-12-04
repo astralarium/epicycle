@@ -98,11 +98,11 @@ the provider (step 3).
      leaves to later work.
    - **Features**: each feature's branch, base and repos.
    - **Tasks**: ordered, numbered. Each has a goal; spec sections, if `AGENTS.md` names a
-     spec; acceptance entries for UI work, if `AGENTS.md` names accepted designs; modules;
+     spec; acceptance entries for UI work, if `AGENTS.md` names accepted designs; files;
      acceptance tests named as sentences: spec sentences, if `AGENTS.md` names a spec; its
      check (Checks above); and **Verified by**: agent, or user (the verify skill's user
      checks, §6).
-     Size: one implementer pass, one module or one vertical slice.
+     Size: one implementer pass, one set of files or one vertical slice.
    - **Milestones**: tasks after which a senior review runs: points later tasks build on
      (a schema, a merge function, a protocol), and always the last planned task.
      Fix tasks from a milestone review are never milestones.
@@ -146,7 +146,7 @@ project has one (the skill holding the `ui-workflow` block and the agent holding
 `ui-driver` block). Set its line on the feature issue to In progress (`<branch>`) before
 cutting the task branch. The epic branch receives each task as one
 merge once its review passes (step 6). Tasks may run at once when they touch disjoint
-modules and neither depends on the other; otherwise they run in plan order.
+files and neither depends on the other; otherwise they run in plan order.
 Open items (a spec gap or contradiction, out-of-scope work), reported by any agent or found
 yourself, become open-question issues (§2), or open items in the PR of a change.
 
@@ -194,7 +194,7 @@ yourself, become open-question issues (§2), or open items in the PR of a change
 | Round 3 ends with blocking findings, or the blocking count stops falling between rounds, and the implementer accepts each open finding | **Late fix**: the implementer fixes the accepted findings. |
 | Round 3 ends with, or the count stops falling on, a blocking finding the implementer disputes; a finding reopened after it closed; a fix undoing an earlier fix | **Dispute**: a fresh senior-tier `reviewer` gets the goal, spec text, if `AGENTS.md` names a spec, the open findings and both positions with evidence, and rules. Binding; recorded with the rulings. |
 | The same check failure twice in a row, or a third red check on one task | **Stuck check**: one senior-tier `implementer` pass with the failure, the task and the attempts so far. |
-| The implementer needs modules outside the task | **Re-plan**: split or re-scope the task in the design doc and on the feature issue (a change: into stacked changes), then restart it. |
+| The implementer needs files outside the task | **Re-plan**: split or re-scope the task in the design doc and on the feature issue (a change: into stacked changes), then restart it. |
 
 Each route runs once per task:
 
@@ -288,7 +288,7 @@ A task in Review with an unknown round count resumes at its last round.
 
 | Brief | Contents |
 |---|---|
-| Implementer | Task number and goal; the branch, its worktree and the trailer; files in scope; acceptance tests; check; binding decisions; spec sections and acceptance entries, if `AGENTS.md` names them; for fixes, the findings by ID |
+| Implementer | Task number and goal; the branch and its worktree; the trailer, for an epic task; files in scope; acceptance tests; check; binding decisions; spec sections and acceptance entries, if `AGENTS.md` names them; for fixes, the findings by ID |
 | Reviewer | Goal; the branch and its worktree; acceptance tests; binding decisions; spec sections and acceptance entries, if `AGENTS.md` names them, with where their references were at `<review-base>`; commit range; round |
 
 Point at files rather than pasting them.

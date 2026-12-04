@@ -1,11 +1,20 @@
 """The implementer and reviewer agents against their roles, the deliver skill's briefs and the
 conventions block."""
 
+import importlib.machinery
+import importlib.util
 import re
+import sys
 import unittest
 from pathlib import Path
 
+try:
+    import tomllib
+except ImportError:
+    tomllib = None
+
 ROOT = Path(__file__).resolve().parent.parent
+EPC = ROOT / "bin" / "epc"
 IMPLEMENTER = ROOT / "agents" / "implementer.md"
 REVIEWER = ROOT / "agents" / "reviewer.md"
 DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
@@ -18,13 +27,14 @@ IMPLEMENTER_DUTIES = {
     "works in the brief's worktree on its branch": r"Work in the brief's worktree, on its branch",
     "stays inside the task's files": r"Stay inside the task's files",
     "reports a change elsewhere": r"change elsewhere: stop and report it",
-    "follows binding decisions and accepted designs":
-        r"Follow the binding decisions, and the accepted designs if `AGENTS\.md` names them",
+    "follows binding decisions, the architecture doc and accepted designs":
+        r"Follow the binding decisions, the architecture doc, if `AGENTS\.md` names one, and the "
+        r"accepted designs, if it names them",
     "uses the UI workflow skill, if any": r"UI work uses the project's UI workflow skill .*, if it holds one",
     "writes acceptance tests named by their sentences":
         r"Write the acceptance tests with the code, each named by its sentence",
     "commits checked steps with the trailer, by path":
-        r"Commit each checked step with the brief's trailer, staging the task's files by path",
+        r"Commit each checked step with the brief's trailer, if it gives one, staging the task's files by path",
     "runs the check before returning": r"Run the check before returning",
     "reports a deciding spec gap": r"spec gap or contradiction that decides an acceptance test: stop and report it",
     "merges only as the brief directs": r"Merge only as the brief directs",
@@ -38,6 +48,7 @@ REVIEWER_DUTIES = {
     "reads the verify skill, else check.commit":
         r"verify skill, `\.claude/skills/verify/SKILL\.md`, if it holds one; without one, the check is `check\.commit`",
     "reviews the range against its goal": r"Review the commit range your brief gives .* against its goal, .*\(never the implementer's summary\)",
+    "reviews in the brief's worktree": r"Review in the brief's worktree",
     "explores alone": r"Explore the code alone; trust only what you verify",
     "never edits or commits": r"Never edit tracked files or commit",
     "classifies findings with evidence": r"\*\*Blocking\*\*.*\*\*Advisory\*\*.*Each finding carries evidence",
@@ -51,11 +62,24 @@ REVIEWS_LINES = ("Group findings by root cause.",
 
 SPEC = "spec sections and acceptance entries, if `AGENTS.md` names them"
 BRIEF_CONTENTS = {
-    "Implementer": ("Task number and goal", "the branch, its worktree and the trailer", "files in scope",
+    "Implementer": ("Task number and goal", "the branch and its worktree",
+                    "the trailer, for an epic task", "files in scope",
                     "acceptance tests", "check", "binding decisions", SPEC, "for fixes, the findings by ID"),
     "Reviewer": ("Goal", "the branch and its worktree", "acceptance tests", "binding decisions",
                  SPEC + ", with where their references were at `<review-base>`", "commit range", "round"),
 }
+
+
+def load_epc():
+    """bin/epc as a module."""
+    loader = importlib.machinery.SourceFileLoader("epc", str(EPC))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("epc", loader))
+    written, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = written
+    return module
 
 
 def flat(text):
@@ -132,6 +156,21 @@ class AgentsTest(unittest.TestCase):
         for path in (IMPLEMENTER, REVIEWER):
             with self.subTest(path=path.name):
                 self.assertEqual(runs(body(path)) & rules, set())
+
+    def test_the_codex_converter_turns_each_kit_agent_into_a_codex_agent(self):
+        epc = load_epc()
+        agents = sorted((ROOT / "agents").glob("*.md"))
+        self.assertTrue(agents)
+        for path in agents:
+            with self.subTest(agent=path.name):
+                entry = epc.Entry(None, False, path.read_bytes())
+                text = epc.codex_agent(f"agents/{path.name}", entry)
+                if tomllib is None:
+                    self.assertIn("developer_instructions = ", text)
+                    continue
+                agent = tomllib.loads(text)
+                self.assertEqual(agent["name"], path.stem)
+                self.assertEqual(agent["developer_instructions"], body(path).strip("\n") + "\n")
 
 
 if __name__ == "__main__":

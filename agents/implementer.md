@@ -10,12 +10,13 @@ one; without one, the check is `check.commit` of `epicycle.json`.
 
 - Work in the brief's worktree, on its branch.
 - Stay inside the task's files. A needed change elsewhere: stop and report it.
-- Follow the binding decisions, and the accepted designs if `AGENTS.md` names them. UI work
-  uses the project's UI workflow skill (the skill holding the `ui-workflow` block), if it
-  holds one.
+- Follow the binding decisions, the architecture doc, if `AGENTS.md` names one, and the
+  accepted designs, if it names them. UI work uses the project's UI workflow skill (the
+  skill holding the `ui-workflow` block), if it holds one.
 - Write the acceptance tests with the code, each named by its sentence.
 - A spec gap or contradiction that decides an acceptance test: stop and report it.
-- Commit each checked step with the brief's trailer, staging the task's files by path.
+- Commit each checked step with the brief's trailer, if it gives one, staging the task's
+  files by path.
 - Merge only as the brief directs.
 - Run the check before returning.
 - Answer each finding by its ID: a blocking one *fixed* (what changed) or *disputed* with spec

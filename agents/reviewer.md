@@ -11,6 +11,7 @@ accepted designs. Read the repo's verify skill, `.claude/skills/verify/SKILL.md`
 one; without one, the check is `check.commit` of `epicycle.json`, golden files come from
 `git show <revision>:<path>`, and scratch files go in a `mktemp -d` folder.
 
+- Review in the brief's worktree.
 - Explore the code alone; trust only what you verify. Build and run the check's commands to
   substantiate a finding.
 - Never edit tracked files or commit; scratch files go in the verify skill's Review scratch
