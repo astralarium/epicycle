@@ -21,6 +21,7 @@ import unittest
 from pathlib import Path
 
 from test_epicycle import ENV, FIXTURES, ROOT, git, run
+from test_layout import off_layout_worktrees
 
 BOOTSTRAP = ROOT / "packaging" / "epicycle_bootstrap.py"
 STUB = FIXTURES / "bootstrap" / "epc"
@@ -33,6 +34,9 @@ LAUNCHER_MODULES = ("epicycle/__init__.py", "epicycle/launcher.py", "epicycle/la
 # Distribution -> the oldest version the build-system tables require; None for any.
 BUILD_TOOLS = {"build": None, "setuptools": 77, "setuptools-scm": 8}
 
+
+# The remedy the launcher names for a workspace pin that cannot run.
+REPIN = "pin the workspace to a release that runs, at its root: epc --kit <version> install <version>"
 
 # The build output .gitignore ignores, which a local build or editable install leaves behind.
 BUILD_OUTPUT = ("__pycache__", "build", "dist", "*.egg-info")
@@ -177,7 +181,7 @@ class BootstrapTest(unittest.TestCase):
         ws = workspace(self.dir / "ws", "v0.9.0", COMMITS["v0.10.0"])
         stderr = self.refused("doctor", cwd=ws / "main")
         self.assertEqual(stderr, f"epc: v0.9.0 points at {COMMITS['v0.9.0'][:12]}, "
-                                 f"but the pin's commit is {COMMITS['v0.10.0'][:12]}\n")
+                                 f"but the pin's commit is {COMMITS['v0.10.0'][:12]}; {REPIN}\n")
         self.assertEqual(self.versions(ws), [])
 
     def test_a_fetch_that_fails_midway_leaves_no_version_folder(self):
@@ -202,6 +206,31 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(self.epc("doctor", cwd=ws / "main"), "v0.10.0 doctor\n")
         self.assertEqual(self.versions(ws), ["v0.10.0", "v0.9.0"])
 
+    def test_epc_hook_in_a_linked_worktree_off_the_layouts_places_runs_the_version_that_worktree_pins(self):
+        for shape, (ws, worktree) in off_layout_worktrees(self.dir).items():
+            with self.subTest(shape):
+                data = json.loads((ws / "epicycle.json").read_text())
+                (ws / "epicycle.json").write_text(json.dumps(dict(data, version="v0.10.0")))
+                (worktree / "epicycle.json").write_text(json.dumps(
+                    {"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true"}))
+                self.assertEqual(self.epc("hook", "pre-commit", cwd=worktree / "src"), "v0.9.0 hook pre-commit\n")
+                self.assertEqual(self.epc("doctor", cwd=worktree), "v0.10.0 doctor\n")
+
+    def test_epc_hook_outside_a_workspace_refuses_without_the_network_naming_epc_convert(self):
+        project = checkout(self.dir / "project", pin=("v0.9.0", COMMITS["v0.9.0"]))
+        self.offline()
+        self.assertEqual(self.refused("hook", "pre-commit", cwd=project / "src"),
+                         "epc: runs inside a workspace; make one of this checkout: epc convert\n")
+
+    def test_epc_hook_in_a_linked_worktree_outside_its_primarys_workspace_refuses_without_the_network_naming_the_move(self):
+        ws = workspace(self.dir / "ws", "v0.9.0", pin=("v0.9.0", COMMITS["v0.9.0"]))
+        beside = self.dir / "beside"
+        git("worktree", "add", "-q", "-b", "fix/b", beside, cwd=ws / "main")
+        self.offline()
+        self.assertEqual(self.refused("hook", "pre-commit", cwd=beside),
+                         "epc: runs inside a workspace; move this worktree into its workspace: "
+                         f"git worktree move {beside} {ws / 'fix-b'}\n")
+
     def test_a_workspace_field_unknown_to_the_launcher_still_runs_the_pinned_version(self):
         ws = workspace(self.dir / "ws", "v0.9.0")
         data = json.loads((ws / "epicycle.json").read_text())
@@ -218,7 +247,7 @@ class BootstrapTest(unittest.TestCase):
         del data["version"]
         data["commit"] = COMMITS["v0.9.0"]
         (ws / "epicycle.json").write_text(json.dumps(data))
-        self.assertEqual(self.refused("doctor", cwd=ws), f"epc: {ws / 'epicycle.json'} pins a commit and no version\n")
+        self.assertEqual(self.refused("doctor", cwd=ws), f"epc: {ws / 'epicycle.json'} pins a commit and no version; {REPIN}\n")
 
     def test_epc_hook_in_a_checkout_holding_no_epicycle_json_runs_the_workspaces_version(self):
         ws = workspace(self.dir / "ws", "v0.9.0")
@@ -304,7 +333,7 @@ class BootstrapTest(unittest.TestCase):
 
     def test_the_epc_command_refuses_a_workspace_pin_that_names_no_release(self):
         ws = workspace(self.dir / "ws", "v0.9")
-        self.assertEqual(self.refused("doctor", cwd=ws), "epc: 'v0.9' is no release version (vMAJOR.MINOR.PATCH)\n")
+        self.assertEqual(self.refused("doctor", cwd=ws), f"epc: 'v0.9' is no release version (vMAJOR.MINOR.PATCH); {REPIN}\n")
 
     def test_the_epc_command_names_a_kit_it_cannot_run_without_a_traceback(self):
         ws = workspace(self.dir / "ws", "main", kit="working tree")

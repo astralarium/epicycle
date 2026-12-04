@@ -10,13 +10,18 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from test_layout import off_layout_worktrees
+
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures"
+sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import harness  # noqa: E402
 
 ENV = {k: v for k, v in os.environ.items()
        if not k.startswith(("GIT_", "EPICYCLE_", "KIT_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
@@ -26,7 +31,7 @@ ENV.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", XDG_CONFIG_HOM
 
 
 # The guard command the workspace's agent settings call.
-HOOK = "epc guard"
+HOOK = harness.GUARD
 # A recorded Claude Code PreToolUse payload.
 CLAUDE_PAYLOAD = json.loads((FIXTURES / "guard" / "claude-pretooluse.json").read_text())
 # A Codex PreToolUse payload that matches a recorded Codex payload.
@@ -486,6 +491,30 @@ class RuleTest(unittest.TestCase):
             with self.subTest(cwd=str(cwd.relative_to(TMP))):
                 self.assertEqual(claude(WS, "git commit -n", cwd).returncode, 0)
                 self.assertEqual(cwd_form("git commit -n", cwd).returncode, 0)
+
+    def test_a_linked_worktree_off_the_layouts_places_takes_a_feature_worktrees_rules_and_its_primary_the_main_checkouts(self):
+        folder = Path(tempfile.mkdtemp(dir=TMP))
+        for shape, (ws, worktree) in off_layout_worktrees(folder).items():
+            primary = ws / "main" / ("app" if (ws / "main" / "app").is_dir() else "")
+            with self.subTest(shape):
+                self.assertEqual(cwd_form("git reset --hard", worktree / "src").returncode, 0)
+                self.assertEqual(cwd_form("git commit -n", worktree).returncode, 2)
+                self.assertEqual(cwd_form("git reset --hard", primary).returncode, 2)
+
+    def test_a_clone_inside_a_workspace_takes_the_every_checkout_rules_alone(self):
+        clone = WS / "tmp" / "foo"
+        if not clone.exists():
+            git("clone", "-q", MAIN, clone, cwd=TMP)
+        self.assertEqual(cwd_form("git reset --hard", clone).returncode, 0)
+        self.assertEqual(cwd_form("git commit -n", clone).returncode, 2)
+
+    def test_the_guard_hook_blocks_with_exit_2_naming_the_install_where_epc_is_missing_from_path(self):
+        empty = Path(tempfile.mkdtemp(dir=TMP))
+        (empty / "sh").symlink_to(shutil.which("sh"))
+        for result in (claude(MAIN, "git status", MAIN, env=dict(ENV, PATH=str(empty))),
+                       codex("git status", MAIN, env=dict(ENV, PATH=str(empty)))):
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("epc guard: epc is missing from PATH; install it: pipx install epicycle", result.stderr)
 
     def test_a_cwd_in_a_workspace_that_does_not_exist_takes_the_rules_of_every_checkout(self):
         missing = WS / "missing"

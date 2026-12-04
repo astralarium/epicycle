@@ -37,6 +37,12 @@ exec "$0.kit" "$@"
 EPC = """#!/bin/sh
 PYTHONPATH="{lib}" exec "{python}" -B "{bootstrap}" "$@"
 """
+# The shim every kit version writes and checks, byte for byte: a frozen interface.
+FROZEN_SHIM = (b'#!/bin/sh\n'
+               b'# Written by epc: runs the {name} hook of the kit version the checkout pins.\n'
+               b'command -v epc >/dev/null 2>&1 || { echo "{name}: epc is missing from PATH; install it: '
+               b'pipx install epicycle" >&2; exit 1; }\n'
+               b'exec epc hook {name} "$@"\n')
 STUB_LFS = """#!/bin/sh
 echo "git-lfs $*" >>"$KIT_TEST_LFS_LOG"
 """
@@ -187,6 +193,40 @@ class ShimTest(unittest.TestCase):
         (tools / "git").symlink_to(shutil.which("git", path=ENV.get("PATH")))
         result = self.commit(main, ok=False, env=dict(self.env, PATH=str(tools)))
         self.assertEqual(result.stderr, "pre-commit: epc is missing from PATH; install it: pipx install epicycle\n")
+        self.assertEqual(self.logged(), [])
+
+    def test_the_shims_hold_the_frozen_bytes_every_kit_version_writes(self):
+        ws = self.workspace()
+        self.write_shims(ws / "main")
+        for name in NAMES:
+            with self.subTest(name):
+                self.assertEqual((self.hooks_dir(ws / "main") / name).read_bytes(),
+                                 FROZEN_SHIM.replace(b"{name}", name.encode()))
+
+    def test_a_commit_in_a_linked_worktree_inside_the_primary_checkout_runs_the_version_that_worktree_pins(self):
+        ws = self.workspace(pin="v1.0.0")
+        main, inner = ws / "main", ws / "main" / ".wt" / "in"
+        self.write_shims(main)
+        self.git("worktree", "add", "-q", "-b", "feat/in", inner, cwd=main)
+        self.pin(inner, "v2.0.0")
+        self.logged()
+        self.commit(inner)
+        self.assertEqual(self.logged(), [f"v2.0.0 pre-commit {inner}", f"check {inner}",
+                                         f"v2.0.0 commit-msg {inner}", f"v2.0.0 post-commit {inner}"])
+
+    def test_epc_hook_in_a_linked_worktree_outside_its_primarys_workspace_refuses_naming_the_move(self):
+        ws = self.workspace(pin="v1.0.0")
+        self.write_shims(ws / "main")
+        beside = self.dir / "beside"
+        refusal = ("epc: runs inside a workspace; move this worktree into its workspace: "
+                   f"git worktree move {beside} {ws / 'fix-b'}\n")
+        added = self.git("worktree", "add", "-q", "-b", "fix/b", beside, cwd=ws / "main", check=False)
+        self.assertEqual(added.stderr, refusal)
+        self.assertEqual(self.commit(beside, ok=False).stderr, refusal)
+        result = run(sys.executable, "-B", ROOT / "bin" / "epc", "hook", "pre-commit", cwd=beside, env=self.env,
+                     check=False)
+        self.assertEqual(result.stderr, "epc hook: runs inside a workspace; move this worktree into its workspace: "
+                                        f"git worktree move {beside} {ws / 'fix-b'}\n")
         self.assertEqual(self.logged(), [])
 
     def test_epc_hook_outside_a_workspace_refuses_naming_epc_convert(self):

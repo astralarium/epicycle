@@ -163,6 +163,52 @@ class ConvertTest(unittest.TestCase):
                          [f"worktree {main}", f"worktree {beside}", f"worktree {moved}"])
         self.assertNotIn("prunable", listed)
 
+    def test_epc_convert_names_the_move_into_the_workspace_of_a_linked_worktree_outside_it_and_epc_convert_there_names_it_too(self):
+        app = self.checkout(self.remote(), self.outside / "app")
+        beside = self.outside / "app-feature"
+        git("worktree", "add", "-q", "-b", "feat/beside", beside, cwd=app)
+        move = f"git worktree move {beside} {app / 'feat-beside'}"
+        out = self.convert(cwd=app).stdout
+        self.assertIn(f"epc: the linked worktree {beside} sits outside the workspace, where its hooks refuse to run; "
+                      f"move it in: {move}\n", out)
+        self.assertIn(f"move it in: {move}\n", self.convert(cwd=app).stdout)
+        before = snapshot(self.outside)
+        self.assertEqual(self.refused(cwd=beside),
+                         f"epc convert: {beside} is a linked worktree of a workspace's primary checkout; move it into "
+                         f"the workspace: {move}\n")
+        self.assertEqual(snapshot(self.outside), before)
+
+    def test_epc_convert_names_what_of_the_repos_own_agent_setup_stays_in_its_checkout(self):
+        app = self.checkout(self.remote(), self.outside / "app")
+        out = self.convert(cwd=app).stdout
+        self.assertIn(f"epc: a session at {app} loads the workspace's harness; each repo's own "
+                      ".claude/settings.json, .claude/settings.local.json, .claude/commands, .claude/rules, .mcp.json "
+                      "and CLAUDE.md text beyond @AGENTS.md stay in its checkout under main", out)
+
+    def test_epc_convert_refuses_a_pin_that_cannot_run_before_anything_moves(self):
+        for name, config in (("mismatch", {"version": "v0.9.0", "commit": COMMITS["v0.10.0"], "check": "true"}),
+                             ("absent", {"version": "v0.8.0", "check": "true"})):
+            with self.subTest(name):
+                app = self.checkout(self.remote(config, name=name), self.outside / name)
+                before = snapshot(self.outside)
+                stderr = self.refused(cwd=app)
+                self.assertRegex(stderr, r"^epc convert: (v0\.9\.0 points at|.* has no tag v0\.8\.0)")
+                self.assertEqual(snapshot(self.outside), before)
+                self.assertFalse((self.dir / "cache" / f"{COMMITS['v0.10.0']}").exists())
+
+    def test_epc_convert_beside_a_folder_it_cannot_write_refuses_naming_it_before_anything_moves(self):
+        folder = self.outside / "locked"
+        folder.mkdir()
+        app = self.checkout(self.pinned(), folder / "app")
+        before = snapshot(self.outside)
+        folder.chmod(0o555)
+        self.addCleanup(folder.chmod, 0o755)
+        stderr = self.refused(cwd=app)
+        self.assertTrue(stderr.startswith(f"epc convert: cannot place the version folder of v0.9.0 beside {app}, "
+                                          "and moved nothing: "), stderr)
+        folder.chmod(0o755)
+        self.assertEqual(snapshot(self.outside), before)
+
     def test_epc_convert_turns_a_folder_of_checkouts_into_a_several_repo_workspace(self):
         folder = self.outside / "project"
         folder.mkdir()
@@ -272,10 +318,10 @@ class ConvertTest(unittest.TestCase):
         (app / "README.md").write_text("# main\n")
         git("commit", "-qam", "feat: main", cwd=app)
         self.assertEqual(run("git", "rebase", "-q", "topic", cwd=app, check=False).returncode, 1)
-        before = unrefreshed(snapshot(self.outside), "app/.git")
+        before = snapshot(self.outside)
         self.assertEqual(self.refused(cwd=app),
                          f"epc convert: {app} is in the middle of a rebase; finish or abort it, then convert\n")
-        self.assertEqual(unrefreshed(snapshot(self.outside), "app/.git"), before)
+        self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_convert_refuses_a_checkout_with_a_locked_worktree_before_anything_moves(self):
         app = self.checkout(self.remote(), self.outside / "app")

@@ -11,7 +11,7 @@ release each one pins.
 | Path | Holds |
 |---|---|
 | `skills/`, `agents/` | skills and subagents; the workspace links them all, each agent also as a Codex agent in `.codex/agents/<name>.toml` |
-| `blocks/` | shared text a project keeps between `<!-- epicycle:<name> -->` markers: `conventions`, `verify`, `ui-workflow`, `ui-driver` |
+| `blocks/` | shared text a project keeps between `<!-- epicycle:<name> -->` markers: `conventions`, `verify`, `ui-workflow`, `ui-driver`, `workspace` |
 | `hooks/` | git hooks |
 | `bin/` | `epc` and the commit checker |
 | `lib/` | modules behind `bin/` |
@@ -19,11 +19,14 @@ release each one pins.
 
 ## Install
 
-Install the `epc` command once per machine:
+Install the `epc` command once per machine, on `PATH`, where the hook shims and the guard hook
+call it:
 
 ```sh
-pipx install epicycle   # or run it as `uvx --from epicycle epc`
+pipx install epicycle
 ```
+
+`uvx --from epicycle epc <command>` runs a one-off command.
 
 Make a workspace: `epc clone <url>` builds one from a remote; `epc convert` turns an existing
 checkout into one in place. Open editor and agent sessions in the workspace folder: its harness

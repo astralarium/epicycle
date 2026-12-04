@@ -20,6 +20,9 @@ from . import config, hooks, layout
 KIT = Path(__file__).resolve().parent.parent.parent
 CONVENTIONS = "conventions"
 AGENTS_MD = "AGENTS.md"
+# Claude Code's instructions file, which imports AGENTS.md.
+CLAUDE_MD = "CLAUDE.md"
+AGENTS_IMPORT = re.compile(r"(?:^|\s)@(?:\./)?AGENTS\.md(?=\s|$)")
 VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
 # Retired block -> the block holding its text.
 RETIRED = {"subagents": CONVENTIONS, "prose": CONVENTIONS, "comments": CONVENTIONS, "reviews": CONVENTIONS}

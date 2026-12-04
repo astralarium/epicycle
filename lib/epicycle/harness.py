@@ -28,19 +28,21 @@ import os
 import re
 from pathlib import Path
 
-from . import check, config, layout
+from . import check, config, hooks, launcher, layout
 
 # The kit holding this module: lib/epicycle/harness.py.
 KIT = Path(__file__).resolve().parent.parent.parent
-VERSIONS = ".epicycle"
 BLOCK = "workspace"
 AGENTS_MD = check.AGENTS_MD
-CLAUDE_MD = "CLAUDE.md"
-AGENTS_IMPORT = re.compile(r"(?:^|\s)@(?:\./)?AGENTS\.md(?=\s|$)")
-GUARD = "epc guard"
-# The guard commands of a checkout holding the kit's copy; `epc guard` replaces them.
+CLAUDE_MD = check.CLAUDE_MD
+# The guard hook: `epc guard`, blocking (exit 2) where epc is missing from PATH, as an agent takes
+# any other failing exit for a pass.
+GUARD = ('command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing from PATH; install it: '
+         f'{hooks.INSTALL}" >&2; exit 2; }}; exec epc guard')
+# The guard commands GUARD replaces: a checkout's kit copy's, and the bare `epc guard`.
 CHECKOUT_GUARDS = ('"$CLAUDE_PROJECT_DIR"/.epicycle/bin/guard-git-command',
                    '"$(git rev-parse --show-toplevel)/.epicycle/bin/guard-git-command"')
+REPLACED_GUARDS = (*CHECKOUT_GUARDS, "epc guard")
 CLAUDE_SETTINGS = ".claude/settings.json"
 CODEX_HOOKS = ".codex/hooks.json"
 # Required Claude permissions: deny skipping the commit hooks; ask before edits to the kit
@@ -67,7 +69,7 @@ IGNORES = (".ignore", ".gitignore")
 IGNORED = ".tasks/"
 VSCODE_SETTINGS = ".vscode/settings.json"
 # A checkout-level kit link: ../../.epicycle/<folder>/<name>.
-CHECKOUT_LINK = f"../../{VERSIONS}/"
+CHECKOUT_LINK = f"../../{layout.VERSIONS}/"
 
 
 class Failure(config.ConfigError):
@@ -170,7 +172,7 @@ def with_guard(data, rel, permissions):
         commands = entry.get("hooks") if isinstance(entry, dict) else None
         if not isinstance(commands, list):
             continue
-        kept = [hook for hook in commands if not (isinstance(hook, dict) and hook.get("command") in CHECKOUT_GUARDS)]
+        kept = [hook for hook in commands if not (isinstance(hook, dict) and hook.get("command") in REPLACED_GUARDS)]
         if len(kept) != len(commands):
             if kept:
                 entry["hooks"] = kept
@@ -198,9 +200,9 @@ def guard_commands(settings):
 def settings_gaps(data, permissions):
     """Each way the agent settings data differ from with_guard's: a missing guard hook, a checkout's
     guard and, with permissions, each missing deny and ask entry."""
-    gaps = [] if has_hook(data, GUARD) else [f"lacks the guard hook `{GUARD}` of the Bash matcher"]
-    gaps += [f"holds the checkout's guard `{command}`; `{GUARD}` replaces it"
-             for command in guard_commands(data) if command in CHECKOUT_GUARDS]
+    gaps = [] if has_hook(data, GUARD) else ["lacks the guard hook `epc guard` of the Bash matcher"]
+    gaps += [f"holds the guard `{command}`, which the guard hook replaces"
+             for command in guard_commands(data) if command in REPLACED_GUARDS]
     allowed = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
     for kind, wanted in (("deny", DENY), ("ask", WORKSPACE_ASK)) if permissions else ():
         present = allowed.get(kind) if isinstance(allowed.get(kind), list) else []
@@ -319,8 +321,8 @@ class Harness:
         parts, name = self.target(link), link.name
         if parts is None:
             return False
-        if key and (parts == (VERSIONS, key, name) or
-                    (len(parts) == 4 and parts[0] == VERSIONS and parts[2:] == (key, name))):
+        if key and (parts == (layout.VERSIONS, key, name) or
+                    (len(parts) == 4 and parts[0] == layout.VERSIONS and parts[2:] == (key, name))):
             return True
         for _, primary in self.primaries():
             base = Path(os.path.relpath(primary, self.root)).parts
@@ -335,7 +337,7 @@ class Harness:
         for at in (folder.parent, folder):
             if at == self.root:
                 continue
-            if at == folder and at.is_symlink() and key and self.target(at) == (VERSIONS, key):
+            if at == folder and at.is_symlink() and key and self.target(at) == (layout.VERSIONS, key):
                 if self.dry:
                     self.stale.append(f"{self.rel(at)} links the checkout's kit copy; the harness makes it a folder")
                     return None
@@ -437,12 +439,11 @@ class Harness:
     # --- AGENTS.md and CLAUDE.md
 
     def block_text(self, held):
-        """The workspace block: the kit's text, then an import of each primary's AGENTS.md but
-        those in held, the imports the user's text holds."""
+        """The workspace block: the kit's text, then an import of each repo's primary AGENTS.md,
+        present or not, but those in held, the imports the user's text holds."""
         source = self.tree / "blocks" / f"{BLOCK}.md"
         text = (source if source.is_file() else KIT / "blocks" / f"{BLOCK}.md").read_text(encoding="utf-8")
-        imports = [f"@{self.rel(primary / AGENTS_MD)}" for _, primary in self.primaries()
-                   if (primary / AGENTS_MD).is_file()]
+        imports = [f"@{self.rel(layout.path(self.workspace, repo) / AGENTS_MD)}" for repo in self.workspace.repos]
         imports = [line for line in imports if line not in held]
         return text.rstrip("\n") + "\n" + ("\n" + "\n".join(imports) + "\n" if imports else "")
 
@@ -471,7 +472,7 @@ class Harness:
         if path.resolve() == (self.root / AGENTS_MD).resolve() or not self.writable(path):
             return
         lines = check.read_lines(self.root, CLAUDE_MD)
-        if any(AGENTS_IMPORT.search(line) for _, line in check.outside_code(lines)):
+        if any(check.AGENTS_IMPORT.search(line) for _, line in check.outside_code(lines)):
             return
         text = "".join(lines)
         self.write_file(path, text + ("" if not text or text.endswith("\n") else "\n")
@@ -532,20 +533,11 @@ class Harness:
 
 
 def kit_tree(workspace):
-    """The kit tree the workspace pins: the primary checkout holding the kit for main, else the
-    version folder."""
-    if workspace.version == layout.MAIN:
-        for repo in workspace.repos:
-            primary = layout.path(workspace, repo)
-            if (primary / "bin" / "epc").is_file():
-                return primary
-        raise Failure(f"{workspace.root / layout.CONFIG} pins {layout.MAIN}, and no primary checkout holds bin/epc")
-    if not workspace.version:
-        raise Failure(f"{workspace.root / layout.CONFIG} pins no version; epc install pins it")
-    folder = Path(workspace.root) / VERSIONS / workspace.version
-    if not folder.is_dir():
-        raise Failure(f"the version folder {folder} is missing; epc install fetches it")
-    return folder
+    """The kit tree the workspace pins (launcher.pinned_tree)."""
+    try:
+        return launcher.pinned_tree(workspace)
+    except launcher.Failure as error:
+        raise Failure(str(error)) from None
 
 
 def write(workspace):

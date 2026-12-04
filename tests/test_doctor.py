@@ -50,7 +50,7 @@ class DoctorTest(KitTest):
         ws = path.parent
         (ws / ".claude" / "skills" / "skill-one").unlink()
         settings = ws / harness.CLAUDE_SETTINGS
-        settings.write_text(settings.read_text().replace('"epc guard"', '"epc guard --verbose"'))
+        settings.write_text(settings.read_text().replace(json.dumps(harness.GUARD), '"epc guard --verbose"'))
         result = self.epc(ws, "doctor", ok=False)
         self.assertIn("epc doctor: the harness's .claude/skills/skill-one is missing", result.stderr)
         self.assertIn("epc doctor: the harness's .claude/settings.json lacks the guard hook `epc guard`", result.stderr)
@@ -61,6 +61,16 @@ class DoctorTest(KitTest):
         self.epc(path, "update", "v0.10.0")
         result = self.epc(path.parent, "doctor")
         self.assertIn("epc doctor: main pins v0.10.0, and the workspace v0.9.0", result.stdout)
+
+    def test_epc_doctor_names_no_version_folder_that_a_linked_worktree_off_the_layouts_places_alone_pins(self):
+        path = self.consumer()
+        for rel in ("odd/place", ".wts/dot"):
+            worktree = path.parent / rel
+            git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", f"feat/{worktree.name}", worktree,
+                cwd=path)
+        self.epc(path.parent / "odd" / "place", "update", "v0.10.0")
+        self.assertEqual(self.versions(path), ["v0.10.0", "v0.9.0"])
+        self.assertNotIn(".epicycle/", self.epc(path.parent, "doctor").stdout)
 
     def test_epc_doctor_names_a_version_folder_no_checkout_and_not_the_workspace_pins_and_none_that_a_task_worktree_alone_pins(self):
         path = self.consumer()

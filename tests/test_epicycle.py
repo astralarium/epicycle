@@ -19,6 +19,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from test_layout import off_layout_worktrees
+
 ROOT = Path(__file__).resolve().parent.parent
 EPC = ROOT / "bin" / "epc"
 FIXTURES = ROOT / "tests" / "fixtures"
@@ -29,7 +31,10 @@ ENV = {k: v for k, v in os.environ.items()
        if not k.startswith(("GIT_", "EPICYCLE_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
 ENV.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
            GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.invalid",
-           GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid")
+           GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid",
+           # Off: the detached auto-maintenance a commit starts, which packs objects and rewrites
+           # .git/objects while a test clones or snapshots the repo.
+           GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="false")
 
 # block-one as a Markdown formatter rewrites it: emphasis, bullets, wrapping, table padding
 # and escapes change; the words stay.
@@ -243,6 +248,35 @@ class EpicycleTest(KitTest):
         self.assertEqual(self.pin(path), ("v0.10.0", KIT_SECOND))
         self.assertEqual(block((path / "AGENTS.md").read_text(), "block-one"),
                          (FIXTURES / "kit-update/blocks/block-one.md").read_text())
+
+    def test_epc_install_in_a_linked_worktree_off_the_layouts_places_pins_that_worktree_alone(self):
+        for shape, (ws, worktree) in off_layout_worktrees(self.dir).items():
+            with self.subTest(shape):
+                data = json.loads((ws / "epicycle.json").read_text())
+                (ws / "epicycle.json").write_text(json.dumps(dict(data, version="v0.9.0", commit=KIT_FIRST)))
+                primary = ws / "main" / ("app" if (ws / "main" / "app").is_dir() else "")
+                before = (ws / "epicycle.json").read_bytes(), (primary / "epicycle.json").read_bytes()
+                result = self.epc(worktree / "src", "install", "v0.10.0")
+                self.assertIn(f"installed v0.10.0 ({KIT_SECOND[:12]})", result.stdout)
+                self.assertEqual(self.pin(worktree), ("v0.10.0", KIT_SECOND))
+                self.assertEqual(((ws / "epicycle.json").read_bytes(), (primary / "epicycle.json").read_bytes()),
+                                 before)
+
+    def test_epc_install_in_a_clone_inside_a_workspace_refuses_and_leaves_the_workspace_as_it_is(self):
+        path = self.consumer()
+        ws = path.parent
+        for folder in (ws / "tmp", ws / ".scratch"):
+            with self.subTest(folder=folder.name):
+                clone = folder / "foo"
+                run("git", "clone", "-q", path, clone, cwd=self.dir)
+                before = (ws / "epicycle.json").read_bytes(), (clone / "epicycle.json").read_bytes()
+                result = self.epc(clone, "install", "v0.10.0", ok=False)
+                self.assertEqual(result.stderr,
+                                 f"epc install: {clone.resolve()} is no checkout of the workspace's repos: neither a primary "
+                                 "checkout nor a linked worktree of one; run epc in one, or at the workspace root "
+                                 "outside any checkout\n")
+                self.assertEqual(((ws / "epicycle.json").read_bytes(), (clone / "epicycle.json").read_bytes()),
+                                 before)
 
     def test_epc_install_without_a_version_in_a_workspace_pinning_no_release_pins_the_newest_release(self):
         path = self.consumer("consumer-two", install=False, workspace_pin=None)

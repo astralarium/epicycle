@@ -202,10 +202,13 @@ folder is `main`, whatever each repo's default branch.
   branch, read-only by the guard's rule. In a feature folder it is each repo the feature leaves unchanged, at
   `origin/<default branch>`, moved forward by `sync`. In a task folder it is every repo but
   the task's, at the feature folder's `HEAD` for that repo, fixed for the task's life.
-- A checkout's kind comes from the layout and git's own worktree lock. A checkout whose `.git`
-  is a directory is the primary. A linked worktree whose admin dir holds a `locked` file with
-  the reason `epicycle peer` is a peer. Any other path under `<ws>/.tasks/` is a task, and any
-  other linked worktree a feature.
+- A directory's checkout is the nearest folder up holding `.git`; its kind comes from that `.git`
+  and git's own worktree lock. A `.git` directory at a listed repo's primary path is the
+  primary. A linked worktree of a listed repo whose admin dir holds a `locked` file with the
+  reason `epicycle peer` is a peer; any other one is a task under `<ws>/.tasks/` and a feature
+  elsewhere, wherever it sits. Any other `.git` directory or file (a clone, a submodule, a
+  separate git dir) gives no kind, and the guard's every-checkout rules alone. The repo, branch
+  folder and task come from the checkout's place in the layout where it sits at one.
 - The kind is read as files, running no git: the worktree's `.git` file names its gitdir (a
   relative path is relative to the worktree), and the gitdir holds `locked`. It holds under
   git's reftable ref format, mid-rebase and mid-bisect, and a feature worktree an agent
@@ -1682,9 +1685,10 @@ Workspaces:
   add --peers` limits the peers to a subset, used at the agent's judgement. No config declares
   peers.
 - A peer is always detached, with no branch, and read-only; Workspaces states where it sits.
-- A checkout's kind comes from the layout and the peer lock: a `.git` directory is the
-  primary; a worktree locked with the reason `epicycle peer` a peer; any other path under
-  `.tasks/` a task; any other linked worktree a feature. It is read as files, running no git.
+- A checkout's kind comes from its `.git` and the peer lock: a `.git` directory at a listed
+  repo's primary path is the primary; a linked worktree of a listed repo locked with the reason
+  `epicycle peer` a peer, any other one a task under `.tasks/` and a feature elsewhere, wherever
+  it sits; any other `.git` directory or file no kind. It is read as files, running no git.
 - A feature's base, plan doc and `--peers` choice live in git's branch config:
   `branch.<name>.epicycleBase`, `epicyclePlan` and `epicyclePeers`.
 - The kit writes no per-worktree config: `extensions.worktreeConfig` changes the repo format.

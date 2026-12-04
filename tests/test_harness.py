@@ -1,9 +1,9 @@
 """The workspace as the agent harness (lib/epicycle/harness.py) and `epc guard`
 (lib/epicycle/guard.py).
 
-The fixture kit is tests/fixtures/kit with a stub bin/epc (tests/fixtures/bootstrap/epc), tagged
-v0.9.0, then without skill-three as v0.10.0, served by a local bare remote and by file://
-archives. Each test builds its workspace with epc clone or epc convert from projects pinned at
+The fixture kit is tests/fixtures/kit with this kit's bin/epc and lib/epicycle, so each release
+writes the harness as this kit does, tagged v0.9.0, then without skill-three as v0.10.0, served by
+a local bare remote and by file:// archives. Each test builds its workspace with epc clone or epc convert from projects pinned at
 v0.9.0; an `epc` on PATH runs this kit's bin/epc, as the harness's guard hooks call it.
 """
 
@@ -20,7 +20,7 @@ from test_clone import STUB, snapshot
 from test_epicycle import ENV, EPC, FIXTURES, ROOT, git, run
 
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import harness, launcher  # noqa: E402
+from epicycle import config, harness, launcher  # noqa: E402
 
 LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle.launcher import main; sys.exit(main())"
 
@@ -32,8 +32,8 @@ def setUpModule():
     run("git", "init", "-q", "-b", "main", kit, cwd=TMP)
     shutil.copytree(FIXTURES / "kit", kit, dirs_exist_ok=True, symlinks=True)
     (kit / "bin").mkdir()
-    (kit / "lib").mkdir()
-    shutil.copy2(STUB, kit / "bin" / "epc")
+    shutil.copy2(EPC, kit / "bin" / "epc")
+    shutil.copytree(ROOT / "lib" / "epicycle", kit / "lib" / "epicycle", ignore=shutil.ignore_patterns("__pycache__"))
     (kit / "lib" / "release").write_text("v0.9.0\n")
     ARCHIVES = TMP / "archives"
     ARCHIVES.mkdir()
@@ -111,7 +111,7 @@ class HarnessTest(unittest.TestCase):
         """The guard hook of the settings rel run as the agent CLI runs it, on a payload of command."""
         settings = json.loads((ws / rel).read_text())
         hooks = [h["command"] for e in settings["hooks"]["PreToolUse"] if e["matcher"] == "Bash" for h in e["hooks"]]
-        self.assertEqual(hooks, ["epc guard"])
+        self.assertEqual(hooks, [harness.GUARD])
         payload = json.dumps({"cwd": str(cwd), "tool_name": "Bash", "tool_input": {"command": command}})
         return self.piped(["sh", "-c", hooks[0]], cwd, payload)
 
@@ -167,9 +167,6 @@ class HarnessTest(unittest.TestCase):
     def test_epc_guard_blocks_a_command_when_its_kits_guard_module_raises_at_import(self):
         ws = self.workspace()
         folder = ws / ".epicycle" / "v0.9.0"
-        shutil.copy2(EPC, folder / "bin" / "epc")
-        shutil.copytree(ROOT / "lib" / "epicycle", folder / "lib" / "epicycle",
-                        ignore=shutil.ignore_patterns("__pycache__"))
         (folder / "lib" / "epicycle" / "guard.py").write_text('raise RuntimeError("a broken guard")\n')
         result = self.piped([sys.executable, "-B", "-c", LAUNCHER, "guard", "--cwd", ws, "--", "git status"], ws, "")
         self.assertEqual(result.returncode, 2, result.stderr)
@@ -227,6 +224,17 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(self.link(ws / ".claude/agents/kit-agent.md"), "../../main/agents/kit-agent.md")
         self.assertTrue((ws / ".codex/agents/kit-agent.toml").is_file())
         self.assertFalse((ws / ".epicycle").exists())
+
+    def test_the_workspace_agents_md_imports_each_repos_agents_md_whether_its_primary_holds_one_or_not(self):
+        ws = self.workspace()
+        main = ws / "main"
+        git("rm", "-q", "AGENTS.md", cwd=main)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: drop AGENTS.md", cwd=main)
+        self.epc("install", cwd=ws)
+        self.assertIn("\n@main/AGENTS.md\n", (ws / "AGENTS.md").read_text())
+        git("-c", "core.hooksPath=/dev/null", "revert", "--no-edit", "HEAD", cwd=main)
+        workspace = config.load_workspace(ws)
+        self.assertEqual(harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write().stale, [])
 
     def test_a_second_install_keeps_the_users_text_in_the_workspace_agents_md_and_the_users_entries_in_its_settings(self):
         ws = self.workspace()

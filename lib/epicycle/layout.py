@@ -8,6 +8,7 @@ it needs alone, leniently: lib/epicycle/config.py holds its schema.
 """
 
 import json
+import os
 from pathlib import Path
 
 CONFIG = "epicycle.json"
@@ -15,8 +16,11 @@ CONFIG = "epicycle.json"
 RESERVED = ".plans"
 # The workspace pin running the kit's primary checkout in place.
 MAIN = "main"
+# The folder of the primary checkouts.
 PRIMARY = "main"
 TASKS = ".tasks"
+# The workspace's folder of version folders, <ws>/.epicycle/<version>/.
+VERSIONS = ".epicycle"
 # The lock reason of a peer: `git worktree add --detach --lock --reason "epicycle peer"`.
 PEER_LOCK = "epicycle peer"
 
@@ -137,32 +141,79 @@ def find_workspace(directory):
     return next((folder for folder in (start, *start.parents) if is_workspace(folder)), None)
 
 
-def locked_as_peer(root):
-    """Whether the worktree at root is locked with the peer's reason, read from its .git file."""
+def gitdir_of(root):
+    """The git dir of the checkout at root, read as files: its .git folder, else the folder its
+    .git file names (a relative path is relative to root); None where it names none."""
+    dotgit = root / ".git"
+    if dotgit.is_dir():
+        return dotgit
     try:
-        text = (root / ".git").read_text(encoding="utf-8")
+        text = dotgit.read_text(encoding="utf-8")
     except (OSError, ValueError):
-        return False
+        return None
     if not text.startswith("gitdir:"):
-        return False
-    gitdir = root / text[len("gitdir:"):].strip()
+        return None
+    return (root / text[len("gitdir:"):].strip()).resolve()
+
+
+def common_dir(gitdir):
+    """The common dir of a git dir: the folder its commondir file names, else the git dir itself."""
+    try:
+        text = (gitdir / "commondir").read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return gitdir.resolve()
+    return (gitdir / text).resolve()
+
+
+def locked_as_peer(gitdir):
+    """Whether the worktree of gitdir is locked with the peer's reason."""
     try:
         return (gitdir / "locked").read_text(encoding="utf-8").strip() == PEER_LOCK
     except (OSError, ValueError):
         return False
 
 
-def kind(root, in_tasks):
-    """A checkout's kind: a .git directory makes the primary, the peer lock a peer, else the
-    place: a task under .tasks, a feature elsewhere."""
-    dotgit = root / ".git"
-    if dotgit.is_dir():
-        return "primary"
-    if not dotgit.is_file():
+def branch_of(gitdir):
+    """The branch checked out in the worktree of gitdir; None where its HEAD is detached."""
+    try:
+        head = (gitdir / "HEAD").read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
         return None
-    if locked_as_peer(root):
-        return "peer"
-    return "task" if in_tasks else "feature"
+    return head[len("ref: refs/heads/"):] if head.startswith("ref: refs/heads/") else None
+
+
+def checkout_root(directory, top=None):
+    """The root of the git checkout holding directory: the nearest folder up holding .git, as git
+    finds it, read as files. The walk stops at top, where given, and at each folder of
+    GIT_CEILING_DIRECTORIES above directory. None outside a checkout."""
+    start = Path(directory).resolve()
+    ceilings = {Path(folder).resolve() for folder in os.environ.get("GIT_CEILING_DIRECTORIES", "").split(os.pathsep)
+                if folder}
+    for folder in (start, *start.parents):
+        if folder == top or (folder != start and folder in ceilings):
+            return None
+        if (folder / ".git").exists():
+            return folder
+    return None
+
+
+def is_linked(gitdir):
+    """gitdir is a linked worktree's admin dir, which names the common dir in commondir; a
+    submodule's or a separate git dir holds none."""
+    return (gitdir / "commondir").is_file()
+
+
+def linked_worktrees(primary):
+    """The root of each linked worktree of the primary checkout at primary, read as files: each
+    admin dir's gitdir file names the worktree's .git file."""
+    out = []
+    for admin in sorted((Path(primary) / ".git" / "worktrees").glob("*")):
+        try:
+            dotgit = Path((admin / "gitdir").read_text(encoding="utf-8").strip())
+        except (OSError, ValueError):
+            continue
+        out.append((admin / dotgit).parent if not dotgit.is_absolute() else dotgit.parent)
+    return out
 
 
 def locate(directory):
@@ -171,32 +222,88 @@ def locate(directory):
     return None if root is None else place(read_workspace(root), directory)
 
 
-def place(workspace, directory):
-    """The Place of directory in workspace."""
-    root = workspace.root.resolve()
-    parts = Path(directory).resolve().relative_to(root).parts
+def laid_out(workspace, parts):
+    """(repo, branch folder, task) of the checkout at the parts of its path under the workspace
+    root, where they match a place of the layout; (None, None, None) elsewhere."""
+    nowhere = (None, None, None)
     if parts[:1] == (TASKS,):
         if len(parts) < 3:
-            return Place(workspace, folder=parts[1] if len(parts) == 2 else None)
+            return nowhere
         folder, task, rest = parts[1], parts[2], parts[3:]
-        base = root / TASKS / folder / task
-    elif not parts or parts[0].startswith("."):
-        # .plans, .epicycle and the harness's folders hold no checkout; a branch folder opens
-        # with no dot, as git refuses such a branch name.
-        return Place(workspace)
-    else:
+    elif parts and not parts[0].startswith("."):
         folder, task, rest = parts[0], None, parts[1:]
-        base = root / folder
-    if several(workspace):
-        repo = rest[0] if rest and rest[0] in workspace.repos else None
-        checkout = base / repo if repo else None
     else:
-        repo = next(iter(workspace.repos), None)
-        checkout = base if repo else None
-    found = kind(checkout, task is not None) if checkout else None
-    if found is None:
-        return Place(workspace, folder=folder, task=task)
+        return nowhere
+    if several(workspace):
+        return (rest[0], folder, task) if len(rest) == 1 and rest[0] in workspace.repos else nowhere
+    return nowhere if rest else (next(iter(workspace.repos)), folder, task)
+
+
+def repo_of(workspace, gitdir):
+    """The repo whose primary checkout holds the common dir of gitdir; None for none."""
+    common = common_dir(gitdir)
+    return next((repo for repo in workspace.repos if (path(workspace, repo) / ".git").resolve() == common), None)
+
+
+def kind(workspace, checkout, in_tasks):
+    """(kind, repo) of the checkout at checkout: the primary at a listed repo's primary path; a
+    linked worktree of a listed repo a peer by its lock, else a task under .tasks, a feature
+    elsewhere; (None, None) for any other .git folder or file."""
+    if (checkout / ".git").is_dir():
+        repo = next((repo for repo in workspace.repos if path(workspace, repo).resolve() == checkout), None)
+        return ("primary", repo) if repo else (None, None)
+    gitdir = gitdir_of(checkout)
+    repo = repo_of(workspace, gitdir) if gitdir is not None and is_linked(gitdir) else None
+    if repo is None:
+        return None, None
+    return ("peer" if locked_as_peer(gitdir) else "task" if in_tasks else "feature"), repo
+
+
+def place(workspace, directory):
+    """The Place of directory in workspace: its checkout is the nearest folder up holding .git, below
+    the workspace root; kind() gives its kind and repo, the layout its branch folder and task where
+    it sits at a place of the layout. Under a top-level dot folder other than .tasks a checkout
+    of no kind holds no place."""
+    root = workspace.root.resolve()
+    parts = Path(directory).resolve().relative_to(root).parts
+    checkout = checkout_root(directory, top=root)
+    rel = checkout.relative_to(root).parts if checkout else ()
+    found, repo = kind(workspace, checkout, rel[0] == TASKS) if checkout else (None, None)
+    # .plans, .epicycle and the harness's folders hold no checkout of the layout's; a branch folder
+    # opens with no dot, as git refuses such a branch name.
+    if checkout is None or (found is None and rel[0].startswith(".") and rel[0] != TASKS):
+        if parts[:1] == (TASKS,):
+            return Place(workspace, folder=parts[1] if len(parts) > 1 else None,
+                         task=parts[2] if len(parts) > 2 else None)
+        return Place(workspace, folder=parts[0] if parts and not parts[0].startswith(".") else None)
+    laid, folder, task = laid_out(workspace, rel) if found else (None, None, None)
+    if laid is not None and laid != repo:
+        folder, task = None, None
     return Place(workspace, checkout, repo, folder, task, found)
+
+
+def worktree_move(checkout):
+    """`git worktree move <checkout> <its place>` for the linked worktree at checkout whose primary
+    checkout sits in a workspace that does not hold it; None for any other checkout."""
+    gitdir = gitdir_of(Path(checkout))
+    if gitdir is None or not is_linked(gitdir):
+        return None
+    common = common_dir(gitdir)
+    found = find_workspace(common.parent) if common.name == ".git" else None
+    checkout = Path(checkout).resolve()
+    if found is None or found == checkout or found in checkout.parents:
+        return None
+    workspace = read_workspace(found)
+    repo, branch = repo_of(workspace, gitdir), branch_of(gitdir)
+    if repo is None:
+        return None
+    try:
+        target = path(workspace, repo, branch) if branch else None
+    except LayoutError:
+        target = None
+    if target is None:
+        target = found / "<branch folder>" / (repo if several(workspace) else "")
+    return f"git worktree move {checkout} {str(target).rstrip(os.sep)}"
 
 
 def subfolders(folder, dot=True):

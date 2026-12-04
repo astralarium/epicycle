@@ -3,6 +3,9 @@ the git-lfs pass-through, on where a tracked .gitattributes sets filter=lfs on a
 
 A shim, `<git common dir>/hooks/<name>`, runs `epc hook <name>`: every worktree of the repo
 shares it, and each runs the hooks of the kit version its checkout pins.
+
+The shim text is a frozen interface: every kit version writes and checks the same bytes, so a
+checkout pinned at any version leaves the shims of a checkout pinned at another as they are.
 """
 
 import os

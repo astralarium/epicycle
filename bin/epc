@@ -19,8 +19,8 @@ Usage:
             the kit has one, writes the repo's hook shims (lib/epicycle/hooks.py) and creates the
             `action-needed` label on the origin through its provider's CLI (`gh` for GitHub),
             naming the label where it cannot; in a workspace outside any checkout, pins the
-            workspace at <version>, places its version folder and writes the harness
-            (lib/epicycle/harness.py), each repo keeping its own pin
+            workspace at <version>, places its version folder and has that version's bin/epc
+            write the harness (lib/epicycle/harness.py), each repo keeping its own pin
   update    without <version>, moves to the newest release and prints the release notes since
             the pin, also when it refuses, or says it is already there; with one, installs it;
             in a workspace outside any checkout, moves the workspace's pin and repoints the
@@ -43,7 +43,8 @@ Usage:
   hook      runs this kit's hooks/<name> in the checkout holding the current directory, with
             git's arguments and standard input; the repo's shims call it (lib/epicycle/hooks.py);
             in a checkout holding no `epicycle.json`, the Git LFS pass-through alone; refuses
-            outside a workspace
+            outside a workspace, naming epc convert, or in a linked worktree of a workspace's
+            primary checkout the `git worktree move` into the workspace
   guard     the agent guard the harness's pre-command hooks call: judges the command against
             the checkout it targets, by the workspace layout; exits 0 to allow, 2 with the
             reason on stderr to block; a target outside a workspace runs unguarded
@@ -59,10 +60,11 @@ Usage:
             `main`, carrying all it holds; a checkout already at `<folder>/main` stays, and
             `<folder>` becomes the workspace, losing a `.epicycle` link; a folder of checkouts
             becomes a workspace of several repos, each at `main/<repo>`; repairs and lists the
-            linked worktrees, which stay where they are, then writes the config, the pin, the
-            version folder, the shims, setup and the harness as clone does; refuses a checkout mid-rebase
-            or mid-merge, with a locked worktree or with a worktree holding checked-out submodules
-            the move strands, before anything moves; a rerun keeps the
+            linked worktrees, which stay where they are, naming the `git worktree move` into the
+            workspace of each outside it, then writes the config, the pin, the shims, setup and
+            the harness as clone does; refuses a checkout mid-rebase or mid-merge, with a locked
+            worktree or with a worktree holding checked-out submodules the move strands, and a pin
+            whose version folder cannot be placed, before anything moves; a rerun keeps the
             checkouts and the workspace's `epicycle.json` (lib/epicycle/workspace.py)
   repo add  from anywhere in a workspace, adds the repo <url> as <name> (default: the repo's
             name, as git clone names it): clones it into `main/<name>`, lists it under the
@@ -131,8 +133,9 @@ from epicycle import layout  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import watch  # noqa: E402
 from epicycle import guard, harness, launcher, workspace  # noqa: E402
+from epicycle.launcher import release_key, short  # noqa: E402
 from epicycle.check import (  # noqa: E402
-    AGENTS_MD, CONVENTIONS, block_problems, find_blocks, first_difference, outside_code, read_lines,
+    AGENTS_IMPORT, AGENTS_MD, CLAUDE_MD, CONVENTIONS, block_problems, find_blocks, first_difference, outside_code, read_lines,
     retired_block, words)
 
 CONFIG = kit_config.CONFIG
@@ -166,16 +169,12 @@ WORKFLOW_HOMES = {
 RELEASE = launcher.RELEASE
 COMMIT = launcher.COMMIT
 MARKER_TEXT = "<!-- epicycle:"
-# CONVENTIONS, the block every agent loads, sits in AGENTS_MD; CLAUDE.md imports AGENTS.md for
-# Claude Code.
-CLAUDE_MD = "CLAUDE.md"
-AGENTS_IMPORT = re.compile(r"(?:^|\s)@(?:\./)?AGENTS\.md(?=\s|$)")
-CONVERT = "runs inside a workspace; make one of this checkout: epc convert"
+CONVERT = launcher.CONVERT
 # The kit path of the installer, this command.
 INSTALLER = "bin/epc"
-# Set for the bin/epc of the version a checkout pins or moves to: install and update lay the
-# checkout out, doctor examines it alone.
-HANDED_OFF = "EPICYCLE_INSTALLER"
+# Set for the bin/epc of the version a checkout or the workspace pins or moves to: install and
+# update lay the checkout out or write the workspace's harness, doctor examines the checkout alone.
+HANDED_OFF = launcher.INSTALLER
 # A refusal with its reason; the command exits 1.
 Failure = kit_config.ConfigError
 
@@ -189,10 +188,6 @@ def git(*args, cwd=None, check=True):
 
 # A hook's git environment names the project's repository; kit commands drop it.
 KIT_ENV = kit_config.project_env()
-
-
-def short(commit):
-    return commit[:12]
 
 
 # --- releases ------------------------------------------------------------------------------
@@ -225,12 +220,6 @@ class Releases(launcher.Releases):
         the shallow tags hold no history to place it among them."""
         at = [release_key(v) for v, c in self.listed.items() if c == commit]
         return [v for v in versions if release_key(v) > max(at)] if at else None
-
-
-def release_key(version):
-    """(major, minor, patch) of a release version; None for anything else."""
-    match = RELEASE.fullmatch(version) if isinstance(version, str) else None
-    return tuple(int(part) for part in match.groups()) if match else None
 
 
 def requested_version(version):
@@ -334,10 +323,10 @@ def with_conventions(lines, text):
 
 
 def checkout_root():
-    try:
-        return kit_config.checkout_root()
-    except kit_config.ConfigError:
+    root = layout.checkout_root(Path.cwd())
+    if root is None:
         raise Failure("run epc inside the project's git checkout")
+    return root
 
 
 def is_kit(root):
@@ -349,12 +338,16 @@ def checkout_place():
     """The Place of the current directory; refuses outside a workspace and in the kit's own
     checkout."""
     place = layout.locate(Path.cwd())
-    root = place.root if place else launcher.checkout_holding(Path.cwd().resolve())
+    root = place.root if place else layout.checkout_root(Path.cwd())
     if root is not None and is_kit(root):
         raise Failure("this checkout is the kit: it runs its own working tree; edit its blocks in place, "
                       "then run epc doctor")
     if place is None:
         raise Failure(CONVERT)
+    found = layout.checkout_root(Path.cwd(), top=place.workspace.root.resolve())
+    if found is not None and place.kind is None:
+        raise Failure(f"{found} is no checkout of the workspace's repos: neither a primary checkout nor a linked "
+                      "worktree of one; run epc in one, or at the workspace root outside any checkout")
     return place
 
 
@@ -367,6 +360,8 @@ def install(args, update):
     place = checkout_place()
     requested = requested_version(args.version)
     if place.root is None:
+        if os.environ.get(HANDED_OFF) == "1":
+            return workspace.write_harness(place.workspace.root)
         return workspace.install(place.workspace.root, requested, update)
     root = place.root
     text, config = kit_config.read(root)
@@ -417,6 +412,7 @@ def install(args, update):
             # Each version lays the checkout out by its own rules: its schema, its blocks.
             command = folder / INSTALLER
             env = dict(os.environ, **{HANDED_OFF: "1"})
+            sys.stdout.flush()
             return subprocess.run([str(command), "update" if update else "install", version], env=env).returncode
         return lay_out(root, update, text, config, version, commit, kit_check.kit_blocks(folder))
     finally:
@@ -426,10 +422,7 @@ def install(args, update):
 
 def runs_installer(folder):
     """The running bin/epc and lib/epicycle/ are those of the kit tree folder."""
-    def sources(kit):
-        return {path.relative_to(kit).as_posix(): path.read_bytes()
-                for path in [kit / INSTALLER, *sorted((kit / "lib" / "epicycle").glob("*.py"))] if path.is_file()}
-    return sources(folder) == sources(KIT)
+    return launcher.same_kit(folder, KIT)
 
 
 def lay_out(root, update, text, config, version, commit, texts):
@@ -604,10 +597,11 @@ def pin_problems(releases, config):
 def placed_folder(workspace, version, where):
     """(the workspace's version folder of version, or None, the problems): a missing one is named,
     epc install run where fetching it."""
-    folder = Path(workspace.root) / launcher.VERSIONS / version
-    if (folder / INSTALLER).is_file():
+    folder = launcher.version_tree(workspace.root, version)
+    if folder is not None:
         return folder, []
-    return None, [f"the version folder {folder} is missing; epc install {where} fetches it"]
+    return None, [f"the version folder {Path(workspace.root) / layout.VERSIONS / version} is missing; "
+                  f"epc install {where} fetches it"]
 
 
 def pinned_blocks(workspace, config):
@@ -759,19 +753,22 @@ def leftovers(primary, rel):
             out.append(f"{rel}/{error}")
             continue
         for command in harness.guard_commands(data):
-            if command in harness.CHECKOUT_GUARDS or command == harness.GUARD:
+            if command in harness.REPLACED_GUARDS or command == harness.GUARD:
                 out.append(f"{rel}/{settings} holds the guard entry `{command}`; the workspace root's {settings} "
-                           f"runs `{harness.GUARD}` now: delete it")
+                           "runs `epc guard` now: delete it")
     return out
 
 
 def unused_versions(workspace):
-    """Each version folder no pin names: of a checkout in the workspace, or of the workspace."""
-    folder = Path(workspace.root) / launcher.VERSIONS
+    """Each version folder no pin names: of a checkout at a place of the layout or a linked worktree of
+    a repo's primary, wherever it sits, or of the workspace."""
+    folder = Path(workspace.root) / layout.VERSIONS
     if not folder.is_dir() or folder.is_symlink():
         return []
-    pins = {workspace.version} | {launcher.read_pin(found.root)[0] for found in layout.checkouts(workspace)}
-    return [f"{launcher.VERSIONS}/{entry.name} is a version folder no checkout and not the workspace pins; "
+    roots = {found.root for found in layout.checkouts(workspace)}
+    roots |= {worktree for repo in workspace.repos for worktree in layout.linked_worktrees(layout.path(workspace, repo))}
+    pins = {workspace.version} | {launcher.read_pin(root)[0] for root in roots}
+    return [f"{layout.VERSIONS}/{entry.name} is a version folder no checkout and not the workspace pins; "
             "delete it" for entry in sorted(folder.iterdir())
             if entry.is_dir() and not entry.name.startswith(".") and entry.name not in pins]
 
@@ -853,7 +850,7 @@ def hook(arguments):
         raise Failure(f"takes a hook name: {', '.join(kit_hooks.NAMES)}")
     name, args = arguments[0], arguments[1:]
     if layout.find_workspace(Path.cwd()) is None:
-        raise Failure("runs inside a workspace; make one of this checkout: epc convert")
+        raise Failure(launcher.outside_refusal(layout.checkout_root(Path.cwd())))
     root = checkout_root()
     if not (root / CONFIG).is_file():
         return kit_hooks.lfs_pass_through(name, args) if name in kit_hooks.LFS_HOOKS else 0

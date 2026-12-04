@@ -7,7 +7,6 @@ a config that breaks it.
 import json
 import os
 import re
-import subprocess
 from pathlib import Path
 
 from . import layout
@@ -30,10 +29,11 @@ def project_env():
 
 
 def checkout_root(cwd=None):
-    run = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True)
-    if run.returncode != 0 or not run.stdout.strip():
+    """The root of the git checkout holding cwd (default: the current directory)."""
+    root = layout.checkout_root(Path(cwd or os.getcwd()))
+    if root is None:
         raise ConfigError("not inside a git checkout")
-    return Path(run.stdout.strip())
+    return root
 
 
 def non_empty(value):
@@ -140,7 +140,6 @@ WORKSPACE_FIELDS = ("repos", *PIN)
 # A repos entry: origin, the URL, required; check and checkout for a repo without its own config.
 REPO_FIELDS = ("origin", *GROUPS)
 REPOS_SHAPE = "repos must be a non-empty object, repo name to its entry"
-MAIN = layout.MAIN
 
 
 def names_repo_folder(name):
@@ -169,8 +168,8 @@ def workspace_problems(data):
     if data.get("commit") is not None:
         if data.get("version") is None:
             out.append("commit takes the version it belongs to")
-        elif data.get("version") == MAIN:
-            out.append(f"version {MAIN} runs the kit's primary checkout and takes no commit")
+        elif data.get("version") == layout.MAIN:
+            out.append(f"version {layout.MAIN} runs the kit's primary checkout and takes no commit")
     repos = data.get("repos")
     if not isinstance(repos, dict) or not repos:
         return out + [REPOS_SHAPE]

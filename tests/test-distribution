@@ -198,7 +198,7 @@ check_commit 4 "$ws/feat-one" "worktree still on v0.1.0" v0.1.0 1
 
 # --- 5. the workspace's guard hook ------------------------------------------------------------
 cmd=$(pretool_command "$ws/.claude/settings.json")
-t "5 guard: the workspace's Claude Code hook calls epc guard" '[ "$cmd" = "epc guard" ]'
+t "5 guard: the workspace's Claude Code hook calls epc guard" '[[ "$cmd" == *"; exec epc guard" ]]'
 run_guard "$ws" "$cmd" "$(payload 'git -C main reset --hard' "$ws")"
 t "5 guard: a session at the workspace is blocked discarding work in the primary checkout (exit 2)" \
   '[ "$guard_code" = 2 ] && [[ "$guard_err" == "Blocked by epc guard: "* ]]'

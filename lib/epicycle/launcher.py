@@ -12,8 +12,13 @@ The kit a command runs (kit_tree), from the current directory:
   - `epc hook` in a workspace: the release the checkout holding the current directory pins, else
     the workspace's;
   - every other command in a workspace: the release the workspace pins;
-  - outside a workspace: a checkout of the kit runs its own working tree, anything else the
-    newest release; so does a workspace that pins nothing.
+  - outside a workspace: a checkout of the kit runs its own working tree, `epc hook` elsewhere is
+    refused, naming `epc convert` or, for a linked worktree of a workspace's primary checkout,
+    the move into the workspace; anything else runs the newest release, as in a workspace that
+    pins nothing.
+
+A workspace pin that names no release that runs is refused, naming `epc --kit <version> install
+<version>`.
 
 `epc guard` reads the disk alone: the workspace's pinned tree in place, else outside a workspace
 the newest release the cache holds, else it passes (exit 0); it blocks (exit 2) wherever its kit
@@ -48,8 +53,6 @@ from . import layout
 
 REMOTE = "https://github.com/astralarium/epicycle.git"
 ARCHIVE = "https://github.com/astralarium/epicycle/archive/{commit}.tar.gz"
-# The workspace's folder of version folders.
-VERSIONS = ".epicycle"
 COMMAND = Path("bin") / "epc"
 HOOK = "hook"
 # The agent guard: any failure to run it blocks the command, exit 2.
@@ -60,8 +63,21 @@ RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 
 
+# Set for the bin/epc a command hands its work to: the version a checkout or the workspace pins
+# or moves to.
+INSTALLER = "EPICYCLE_INSTALLER"
+# The refusal of a workspace pin that cannot run.
+REPIN = "pin the workspace to a release that runs, at its root: epc --kit <version> install <version>"
+CONVERT = "runs inside a workspace; make one of this checkout: epc convert"
+
+
 class Failure(Exception):
     """A refusal with its reason; the command exits 1."""
+
+
+class PinFailure(Failure):
+    """A pin naming no release that runs: no release version, no such tag, another commit, a tree
+    without bin/epc."""
 
 
 def short(commit):
@@ -69,7 +85,9 @@ def short(commit):
 
 
 def release_key(version):
-    return tuple(int(part) for part in RELEASE.fullmatch(version).groups())
+    """(major, minor, patch) of a release version; None for anything else."""
+    match = RELEASE.fullmatch(version) if isinstance(version, str) else None
+    return tuple(int(part) for part in match.groups()) if match else None
 
 
 class Releases:
@@ -122,7 +140,7 @@ class Releases:
         tag = f"refs/tags/{version}"
         commit = self.tags(tag, f"{tag}^{{}}").get(version)
         if not commit:
-            raise Failure(f"{self.remote} has no tag {version}")
+            raise PinFailure(f"{self.remote} has no tag {version}")
         self.store(name, commit.encode())
         return commit
 
@@ -212,7 +230,7 @@ def write_tree(data, commit, target):
     except (tarfile.TarError, EOFError, zlib.error) as error:
         raise Failure(f"archive of {short(commit)} is unreadable: {error}")
     if not (target / COMMAND).is_file():
-        raise Failure(f"the kit at {short(commit)} holds no {COMMAND}")
+        raise PinFailure(f"the kit at {short(commit)} holds no {COMMAND}")
 
 
 def fill(target, commit, releases):
@@ -241,7 +259,7 @@ def version_folder(folder, version, commit=None, releases=None):
     releases = releases or Releases()
     resolved = releases.resolve(version)
     if commit and resolved != commit:
-        raise Failure(f"{version} points at {short(resolved)}, but the pin's commit is {short(commit)}")
+        raise PinFailure(f"{version} points at {short(resolved)}, but the pin's commit is {short(commit)}")
     folder.parent.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(dir=folder.parent, prefix=f".{folder.name}."))
     try:
@@ -263,8 +281,8 @@ def version_folder(folder, version, commit=None, releases=None):
 def workspace_release(workspace, version, commit=None, releases=None):
     """The workspace's version folder of release version, fetched where missing."""
     if not isinstance(version, str) or not RELEASE.fullmatch(version):
-        raise Failure(f"{version!r} is no release version (vMAJOR.MINOR.PATCH)")
-    return version_folder(Path(workspace.root) / VERSIONS / version, version, commit, releases)
+        raise PinFailure(f"{version!r} is no release version (vMAJOR.MINOR.PATCH)")
+    return version_folder(Path(workspace.root) / layout.VERSIONS / version, version, commit, releases)
 
 
 def cached_release(version=None, releases=None):
@@ -275,11 +293,6 @@ def cached_release(version=None, releases=None):
     else:
         version, commit = releases.newest()
     return version_folder(releases.cache / commit, version, commit, releases)
-
-
-def checkout_holding(directory):
-    """The root of the git checkout holding directory, found as git finds .git; None outside one."""
-    return next((folder for folder in (directory, *directory.parents) if (folder / ".git").exists()), None)
 
 
 def read_pin(root):
@@ -299,6 +312,15 @@ def is_own_kit(root):
             and read_pin(root)[0] is None)
 
 
+def same_kit(tree, kit):
+    """The kit trees tree and kit hold the same bin/epc and lib/epicycle/."""
+    def sources(root):
+        root = Path(root)
+        return {path.relative_to(root).as_posix(): path.read_bytes()
+                for path in [root / COMMAND, *sorted((root / "lib" / "epicycle").glob("*.py"))] if path.is_file()}
+    return sources(tree) == sources(kit)
+
+
 def kit_primary(workspace):
     """The primary checkout holding the kit, which a workspace pinned to main runs."""
     for repo in workspace.repos:
@@ -308,50 +330,77 @@ def kit_primary(workspace):
     raise Failure(f"{workspace.root / layout.CONFIG} pins {layout.MAIN}, and no primary checkout holds {COMMAND}")
 
 
+def version_tree(root, version):
+    """The workspace's version folder of version at root, where it holds bin/epc; else None."""
+    folder = Path(root) / layout.VERSIONS / version
+    return folder if RELEASE.fullmatch(version or "") and (folder / COMMAND).is_file() else None
+
+
+def pinned_tree(workspace):
+    """The kit tree the workspace pins, read from disk alone: the primary checkout holding the kit
+    for main, else the version folder in place."""
+    if workspace.version == layout.MAIN:
+        return kit_primary(workspace)
+    if not workspace.version:
+        raise Failure(f"{workspace.root / layout.CONFIG} pins no version; epc install at the workspace root pins it")
+    tree = version_tree(workspace.root, workspace.version)
+    if tree is None:
+        raise Failure(f"the workspace's version folder {Path(workspace.root) / layout.VERSIONS / workspace.version} "
+                      "is missing; epc install at the workspace root fetches it")
+    return tree
+
+
 def guard_tree(directory, releases=None):
     """The kit tree whose bin/epc runs the guard called in directory, read from disk alone: the
     workspace's pinned tree in place, else the newest release the cache holds; None outside a
     workspace with an empty cache, where the guard passes."""
-    directory = Path(directory).resolve()
-    root = layout.find_workspace(directory)
+    root = layout.find_workspace(Path(directory).resolve())
     if root is None:
         return (releases or Releases()).newest_cached()
-    workspace = layout.read_workspace(root)
-    if workspace.version == layout.MAIN:
-        return kit_primary(workspace)
-    folder = root / VERSIONS / (workspace.version or "")
-    if not workspace.version or not RELEASE.fullmatch(workspace.version) or not (folder / COMMAND).is_file():
-        raise Failure(f"the workspace's version folder {folder} is missing; run epc install in a terminal to fetch it")
-    return folder
+    try:
+        return pinned_tree(layout.read_workspace(root))
+    except Failure as error:
+        raise Failure(f"{error}; run it in a terminal")
+
+
+def outside_refusal(checkout):
+    """The refusal of epc hook in the checkout at checkout, which no workspace holds: the move into
+    its workspace for a linked worktree whose primary sits in one, else epc convert."""
+    move = layout.worktree_move(checkout) if checkout else None
+    return f"runs inside a workspace; move this worktree into its workspace: {move}" if move else CONVERT
 
 
 def kit_tree(directory, command, releases=None):
     """The kit tree whose bin/epc runs command called in directory: a working tree, or a version
     folder, fetched where missing (module header)."""
     directory = Path(directory).resolve()
-    own = checkout_holding(directory)
-    own = own if is_own_kit(own) else None
+    checkout = layout.checkout_root(directory)
+    own = checkout if is_own_kit(checkout) else None
     if command == HOOK and own:
         return own
     root = layout.find_workspace(directory)
     if root is None:
+        if command == HOOK:
+            raise Failure(outside_refusal(checkout))
         return own or cached_release(releases=releases)
     workspace = layout.read_workspace(root)
     if workspace.commit is not None and not workspace.version:
-        raise Failure(f"{root / layout.CONFIG} pins a commit and no version")
+        raise Failure(f"{root / layout.CONFIG} pins a commit and no version; {REPIN}")
     if workspace.version == layout.MAIN:
         return kit_primary(workspace)
     if command in NEWEST:
         return cached_release(releases=releases)
-    version, commit = workspace.version, workspace.commit
     if command == HOOK:
         checkout = layout.place(workspace, directory).root
-        if checkout and (checkout / layout.CONFIG).is_file():
-            pinned = read_pin(checkout)
-            version, commit = pinned if pinned[0] else (version, commit)
-    if not version:
+        pinned = read_pin(checkout) if checkout else (None, None)
+        if pinned[0]:
+            return workspace_release(workspace, *pinned, releases)
+    if not workspace.version:
         return cached_release(releases=releases)
-    return workspace_release(workspace, version, commit, releases)
+    try:
+        return workspace_release(workspace, workspace.version, workspace.commit, releases)
+    except PinFailure as error:
+        raise PinFailure(f"{error}; {REPIN}")
 
 
 def split_kit(argv):

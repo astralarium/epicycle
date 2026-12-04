@@ -66,6 +66,23 @@ def build(root, repos):
     return ws
 
 
+def off_layout_worktrees(folder):
+    """{shape: (workspace root, linked worktree of app off the layout's places)} in folder: inside
+    the primary checkout, as an agent CLI places its own worktrees; elsewhere in a one-repo
+    workspace; under a top-level dot folder; in a two-repo workspace, a feature folder holding the
+    worktree itself."""
+    out = {}
+    for shape, repos, rel, branch in (("inside the primary", ["app"], "main/.wt/in", "feat/in"),
+                                      ("off-layout, one repo", ["app"], "odd/place", "feat/odd"),
+                                      ("under a dot folder", ["app"], ".wts/dot", "fix/dot"),
+                                      ("off-layout, two repos", ["app", "lib"], "fix-b", "fix/b")):
+        ws = build(folder / shape.replace(" ", "-").replace(",", ""), repos)
+        worktree = ws.root / rel
+        git("worktree", "add", "-q", "-b", branch, str(worktree), cwd=layout.path(ws, "app"))
+        out[shape] = (ws.root, worktree)
+    return out
+
+
 def place(directory):
     found = layout.locate(directory)
     return (found.workspace.root, found.repo, found.kind, found.folder, found.task, found.root)
@@ -172,6 +189,54 @@ class LayoutTest(unittest.TestCase):
              str(self.ws / "feat-data" / "app"), str(folder / "app"), str(folder / "lib")],
             env=dict(ENV, PATH=str(empty)), capture_output=True, text=True, check=True)
         self.assertEqual(result.stdout.split(), ["primary", "feature", "task", "peer"])
+
+    def test_the_layout_names_a_linked_worktree_off_its_places_a_feature_worktree_of_its_repo_rooted_at_its_own_folder(self):
+        for shape, (ws, worktree) in off_layout_worktrees(self.tmp).items():
+            with self.subTest(shape):
+                (worktree / "src" / "deep").mkdir()
+                self.assertEqual(place(worktree / "src" / "deep"), (ws, "app", "feature", None, None, worktree))
+                primary = ws / "main" / ("app" if (ws / "main" / "app").is_dir() else "")
+                self.assertEqual(layout.locate(primary / "src").root, primary.resolve())
+                self.assertEqual(layout.locate(primary / "src").kind, "primary")
+
+    def test_the_layout_gives_no_kind_to_a_clone_a_submodule_or_a_separate_git_dir_checkout_in_a_workspace(self):
+        build(self.ws, ["app"])
+        clone, separate = self.ws / "tmp" / "foo", self.ws / "tmp" / "sep"
+        git("clone", "-q", str(self.ws / "main"), str(clone), cwd=self.tmp)
+        git("clone", "-q", "--separate-git-dir", str(self.tmp / "sep.git"), str(self.ws / "main"), str(separate),
+            cwd=self.tmp)
+        git("-c", "protocol.file.allow=always", "submodule", "add", "-q", str(self.ws / "main"), "sub",
+            cwd=self.ws / "main")
+        for checkout in (clone, separate, self.ws / "main" / "sub"):
+            with self.subTest(checkout=checkout.name):
+                self.assertEqual(place(checkout / "src"), (self.ws, None, None, None, None, checkout))
+        (self.ws / ".scratch").mkdir()
+        git("clone", "-q", str(self.ws / "main"), str(self.ws / ".scratch" / "foo"), cwd=self.tmp)
+        self.assertIsNone(layout.locate(self.ws / ".scratch" / "foo").root)
+
+    def test_the_layout_lists_each_linked_worktree_of_a_primary_checkout_wherever_it_sits(self):
+        for shape, (ws, worktree) in off_layout_worktrees(self.tmp).items():
+            with self.subTest(shape):
+                primary = ws / "main" / ("app" if (ws / "main" / "app").is_dir() else "")
+                self.assertIn(worktree, layout.linked_worktrees(primary))
+
+    def test_the_layout_names_any_other_linked_worktree_under_tasks_a_task(self):
+        build(self.ws, ["app"])
+        worktree = self.ws / ".tasks" / "loose"
+        git("worktree", "add", "-q", "-b", "feat/loose", str(worktree), cwd=self.ws / "main")
+        self.assertEqual(place(worktree / "src"), (self.ws, "app", "task", None, None, worktree))
+
+    def test_the_layout_names_the_move_into_the_workspace_of_a_linked_worktree_outside_it(self):
+        build(self.ws, ["app", "lib"])
+        outside = self.tmp / "beside"
+        git("worktree", "add", "-q", "-b", "fix/b", str(outside), cwd=self.ws / "main" / "app")
+        self.assertEqual(layout.worktree_move(outside),
+                         f"git worktree move {outside} {self.ws / 'fix-b' / 'app'}")
+        git("checkout", "-q", "--detach", cwd=outside)
+        self.assertEqual(layout.worktree_move(outside),
+                         f"git worktree move {outside} {self.ws / '<branch folder>' / 'app'}")
+        for inside in (self.ws / "feat-data" / "app", self.ws / "main" / "app"):
+            self.assertIsNone(layout.worktree_move(inside), inside)
 
     def test_the_layout_lists_every_checkout_of_a_workspace_with_its_place(self):
         build(self.ws, ["app", "lib"])

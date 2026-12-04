@@ -238,6 +238,20 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertEqual(json.loads((consumer / "epicycle.json").read_text())["version"], "v0.2.0")
         self.assertTrue((consumer.parent / ".epicycle" / "v0.2.0" / "bin" / "epc").is_file())
 
+    def test_update_at_the_workspace_root_hands_the_harness_to_the_new_versions_installer(self):
+        consumer = self.consumer()
+        self.release("v0.2.0", "return workspace.write_harness(place.workspace.root)",
+                     'return print("epc: the harness by the v0.2.0 installer") or '
+                     "workspace.write_harness(place.workspace.root)")
+        result = self.installed_epc(consumer.parent, "update", "v0.2.0")
+        self.assert_ok(result)
+        self.assertIn("epc: the harness by the v0.2.0 installer\n", result.stdout)
+        self.assertLess(result.stdout.index("epc: the workspace moved from v0.1.0 to v0.2.0"),
+                        result.stdout.index("epc: the harness by the v0.2.0 installer"))
+        self.assertEqual(json.loads((consumer.parent / "epicycle.json").read_text())["version"], "v0.2.0")
+        self.assertEqual(os.readlink(consumer.parent / ".claude" / "agents" / "reviewer.md"),
+                         "../../.epicycle/v0.2.0/agents/reviewer.md")
+
     def test_update_to_a_release_adding_a_required_field_succeeds_once_the_consumer_adds_it(self):
         consumer = self.consumer()
         self.release("v0.2.0", "    return problems + kit_config.problems(config)\n",
