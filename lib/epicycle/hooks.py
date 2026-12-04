@@ -1,14 +1,30 @@
-"""The rules of the push and Git LFS hooks: pre-push's refusals and the git-lfs pass-through, on
-where a tracked .gitattributes sets filter=lfs on a non-comment line."""
+"""The repo's hook shims, and the rules of the push and Git LFS hooks: pre-push's refusals and
+the git-lfs pass-through, on where a tracked .gitattributes sets filter=lfs on a non-comment line.
+
+A shim, `<git common dir>/hooks/<name>`, runs `epc hook <name>`: every worktree of the repo
+shares it, and each runs the hooks of the kit version its checkout pins.
+"""
 
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from . import config
+
+# The hooks the kit runs, each through its shim.
+NAMES = ("pre-commit", "commit-msg", "pre-push", "post-checkout", "post-commit", "post-merge")
+# The hooks Git LFS installs, which the shims replace and pass through to git-lfs.
+LFS_HOOKS = ("pre-push", "post-checkout", "post-commit", "post-merge")
+INSTALL = "pipx install epicycle"
+SHIM = """#!/bin/sh
+# Written by epc: runs the {name} hook of the kit version the checkout pins.
+command -v epc >/dev/null 2>&1 || {{ echo "{name}: epc is missing from PATH; install it: {install}" >&2; exit 1; }}
+exec epc hook {name} "$@"
+"""
 
 ZERO = re.compile(r"0+")
 
@@ -125,15 +141,96 @@ def lfs_pass_through(hook, args):
     return subprocess.run(["git", "lfs", hook, *args]).returncode
 
 
-def post_checkout(here, args):
-    """`git worktree add` runs the calling checkout's post-checkout inside the new worktree: the
-    copy `here` hands off to that worktree's own copy, and does nothing where it has none."""
+# --- shims -------------------------------------------------------------------------------------
+
+
+def shim(name):
+    """The text of name's shim."""
+    return SHIM.format(name=name, install=INSTALL)
+
+
+def is_lfs_hook(name, text):
+    """text is Git LFS's own name hook: `command -v git-lfs …` guards, then `git lfs <name> "$@"`."""
+    lines = [line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#")]
+    return (name in LFS_HOOKS and bool(lines) and lines[-1] == f'git lfs {name} "$@"'
+            and all(line.startswith("command -v git-lfs ") for line in lines[:-1]))
+
+
+def git_output(root, *args):
+    """git's stdout in the checkout at root, None where git fails; the hooks' git variables aside."""
+    run = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, env=config.project_env())
+    return run.stdout.strip() if run.returncode == 0 else None
+
+
+def hooks_dir(root):
+    """The repo's common hooks dir, which every worktree of it shares."""
+    common = git_output(root, "rev-parse", "--git-common-dir")
+    if not common:
+        raise config.ConfigError(f"{root} is no git checkout")
+    return (Path(root) / common).resolve() / "hooks"
+
+
+def read_text(path):
     try:
-        own = config.checkout_root() / ".epicycle" / "hooks" / "post-checkout"
-    except config.ConfigError:
-        return 0
-    if own.resolve() != Path(here).resolve():
-        if own.is_file() and os.access(own, os.X_OK):
-            os.execv(str(own), [str(own), *args])
-        return 0
-    return lfs_pass_through("post-checkout", args)
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def is_shim(path, name):
+    return read_text(path) == shim(name) and os.access(path, os.X_OK)
+
+
+def write_shims(root):
+    """Writes the shims into the hooks dir of the repo holding the checkout at root: unsets the
+    repo's core.hooksPath, printing the value it held, and replaces Git LFS's own hook files. A
+    hook file of any other content stops it before it changes anything, naming the file. A shim
+    in place is left as it is."""
+    folder = hooks_dir(root)
+    for name in NAMES:
+        path = folder / name
+        text = read_text(path) if path.is_file() else None
+        if (path.exists() or path.is_symlink()) and text != shim(name) and not is_lfs_hook(name, text or ""):
+            raise config.ConfigError(f"{path} is a hook of the repo's own; move it aside, then write the shims again")
+    held = git_output(root, "config", "--local", "--get", "core.hooksPath")
+    if held is not None:
+        if git_output(root, "config", "--local", "--unset-all", "core.hooksPath") is None:
+            raise config.ConfigError(f"cannot unset core.hooksPath ({held})")
+        print(f"unset core.hooksPath, which held {held}")
+    folder.mkdir(parents=True, exist_ok=True)
+    umask = os.umask(0)
+    os.umask(umask)
+    for name in NAMES:
+        path = folder / name
+        if is_shim(path, name):
+            continue
+        fd, tmp = tempfile.mkstemp(dir=folder, prefix=f".{name}.")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(shim(name))
+            os.chmod(tmp, 0o777 & ~umask)
+            os.replace(tmp, path)
+        except BaseException:
+            os.unlink(tmp)
+            raise
+
+
+def shim_problems(root):
+    """Each shim of the repo holding the checkout at root that is missing or differs from this
+    kit's text, and the repo's core.hooksPath, which turns the shims aside."""
+    try:
+        folder = hooks_dir(root)
+    except config.ConfigError as error:
+        return [str(error)]
+    fix = "write the shims: epc install"
+    out = []
+    for name in NAMES:
+        path = folder / name
+        if not (path.exists() or path.is_symlink()):
+            out.append(f"the shim {path} is missing; {fix}")
+        elif not is_shim(path, name):
+            out.append(f"the shim {path} differs from this kit version's; {fix}")
+    held = git_output(root, "config", "--local", "--get", "core.hooksPath")
+    if held is not None:
+        out.append(f"core.hooksPath is {held}, which turns the shims aside; {fix}")
+    return out

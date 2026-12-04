@@ -6,6 +6,7 @@ Usage:
   epc update [<version>] [--from <kit checkout>]
   epc doctor [--from <kit checkout>]
   epc watch --pr <n> [--pr <n> …] [--since <time>]
+  epc hook <name> [<git's arguments>]
 
   install   copies the kit at <version> into `.epicycle/`, links every skill and agent of it
             from `.claude/` and `.agents/`, writes a Codex agent `.codex/agents/<name>.toml` for
@@ -25,6 +26,10 @@ Usage:
             prints one line per changed item and exits 0; an item updated at or after <time>
             (ISO 8601, UTC unless it names an offset) counts as changed; GitHub alone
             (lib/epicycle/watch.py)
+  hook      runs this kit's hooks/<name> in the checkout holding the current directory, with
+            git's arguments and standard input; the repo's shims call it (lib/epicycle/hooks.py);
+            in a checkout holding no `epicycle.json`, the Git LFS pass-through alone; refuses
+            outside a workspace
   --from    a local kit checkout in place of the kit's remote; <version> is any revision there
 
 A release is an annotated tag vMAJOR.MINOR.PATCH on the kit's remote; its message holds the
@@ -77,9 +82,13 @@ import urllib.request
 from pathlib import Path
 
 sys.dont_write_bytecode = True  # runs leave no __pycache__ in lib/
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+# The kit holding this command: bin/epc.
+KIT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(KIT / "lib"))
 from epicycle import config as kit_config  # noqa: E402
 from epicycle import check as kit_check  # noqa: E402
+from epicycle import hooks as kit_hooks  # noqa: E402
+from epicycle import layout  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import watch  # noqa: E402
 from epicycle.check import (  # noqa: E402
@@ -726,10 +735,9 @@ INSTALLER = "bin/epc"
 
 def runs_installer(files):
     """The running bin/epc and lib/ are those of the kit files."""
-    here = Path(__file__).resolve().parent.parent
     for path, entry in files.items():
         if path == INSTALLER or path.startswith("lib/"):
-            mine = here / path
+            mine = KIT / path
             if entry.link or mine.is_symlink() or not mine.is_file() or mine.read_bytes() != entry.data:
                 return False
     return True
@@ -1161,6 +1169,24 @@ def doctor(args):
     return 1 if problems else 0
 
 
+def hook(arguments):
+    """Runs this kit's hook arguments[0] with git's arguments, in the checkout holding the current
+    directory."""
+    if not arguments or arguments[0] not in kit_hooks.NAMES:
+        raise Failure(f"takes a hook name: {', '.join(kit_hooks.NAMES)}")
+    name, args = arguments[0], arguments[1:]
+    if layout.find_workspace(Path.cwd()) is None:
+        raise Failure("runs inside a workspace; make one of this checkout: epc convert")
+    root = checkout_root()
+    if not (root / CONFIG).is_file():
+        return kit_hooks.lfs_pass_through(name, args) if name in kit_hooks.LFS_HOOKS else 0
+    script = KIT / "hooks" / name
+    try:
+        os.execv(str(script), [str(script), *args])
+    except OSError as error:
+        raise Failure(f"cannot run {script}: {error.strerror}")
+
+
 def since_time(text):
     """The --since time in the host's format."""
     try:
@@ -1173,6 +1199,12 @@ def main():
     if sys.argv[1:2] == ["check"]:
         print("epc check: renamed; run epc doctor", file=sys.stderr)
         return 1
+    if sys.argv[1:2] == ["hook"]:  # git's arguments pass through unparsed
+        try:
+            return hook(sys.argv[2:])
+        except (Failure, layout.LayoutError) as error:
+            print(f"epc hook: {error}", file=sys.stderr)
+            return 1
     parser = argparse.ArgumentParser(prog="epc", description="Install, update and examine a project's copy of epicycle.")
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("install", "update", "doctor"):

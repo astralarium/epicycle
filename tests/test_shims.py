@@ -1,0 +1,278 @@
+"""The repo's hook shims (lib/epicycle/hooks.py) and `epc hook` (bin/epc).
+
+Each test builds a one-repo workspace whose version folders hold copies of the kit's working
+tree; each copy's hooks log their version and checkout to KIT_TEST_LOG, then run the kit's
+hook. `epc` on PATH is the launcher (packaging/epicycle_bootstrap.py), offline: every version a
+test runs sits in its version folder. The check logs its checkout too. A stub git-lfs on PATH
+logs its calls.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+LIB = ROOT / "lib"
+BOOTSTRAP = ROOT / "packaging" / "epicycle_bootstrap.py"
+KIT_PATHS = ("bin", "hooks", "lib", "blocks")
+NAMES = ("pre-commit", "commit-msg", "pre-push", "post-checkout", "post-commit", "post-merge")
+
+ENV = {k: v for k, v in os.environ.items()
+       if not k.startswith(("GIT_", "EPICYCLE_", "KIT_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
+ENV.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", XDG_CONFIG_HOME=os.devnull,
+           GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.invalid",
+           GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid")
+
+CHECK = 'echo "check $(pwd -P)" >>"$KIT_TEST_LOG"'
+# A version folder's hook: logs its version, then runs the kit's hook beside it.
+LOGGING_HOOK = """#!/bin/sh
+echo "{version} {name} $(pwd -P)" >>"$KIT_TEST_LOG"
+exec "$0.kit" "$@"
+"""
+EPC = """#!/bin/sh
+PYTHONPATH="{lib}" exec "{python}" -B "{bootstrap}" "$@"
+"""
+STUB_LFS = """#!/bin/sh
+echo "git-lfs $*" >>"$KIT_TEST_LFS_LOG"
+"""
+LFS_HOOK = """#!/bin/sh
+command -v git-lfs >/dev/null 2>&1 || { printf >&2 "\\n%s\\n\\n" "This repository is configured for Git LFS but \
+'git-lfs' was not found on your path. If you no longer wish to use Git LFS, remove this hook by deleting the \
+'{name}' file in the hooks directory (set by 'core.hookspath'; usually '.git/hooks')."; exit 2; }
+git lfs {name} "$@"
+"""
+WRITE_SHIMS = """import sys
+sys.path.insert(0, sys.argv[1])
+from epicycle import config, hooks
+try:
+    hooks.write_shims(sys.argv[2])
+except config.ConfigError as error:
+    print(error, file=sys.stderr)
+    sys.exit(1)
+"""
+
+
+def run(*args, cwd, env, check=True):
+    result = subprocess.run([str(a) for a in args], cwd=cwd, env=env, capture_output=True, text=True)
+    if check and result.returncode != 0:
+        raise AssertionError(f"{' '.join(map(str, args))} exited {result.returncode} in {cwd}:\n"
+                             f"{result.stdout}{result.stderr}")
+    return result
+
+
+def setUpModule():
+    global TMP
+    TMP = Path(tempfile.mkdtemp(prefix="epicycle-shims.")).resolve()
+
+
+def tearDownModule():
+    shutil.rmtree(TMP)
+
+
+class ShimTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(dir=TMP))
+        tools = self.dir / "tools"
+        tools.mkdir()
+        (tools / "epc").write_text(EPC.format(lib=LIB, python=sys.executable, bootstrap=BOOTSTRAP))
+        (tools / "git-lfs").write_text(STUB_LFS)
+        for tool in ("epc", "git-lfs"):
+            (tools / tool).chmod(0o755)
+        self.log = self.dir / "hooks.log"
+        self.lfs_log = self.dir / "lfs.log"
+        self.env = dict(ENV, PATH=f"{tools}{os.pathsep}{ENV.get('PATH', '')}", KIT_TEST_LOG=str(self.log),
+                        KIT_TEST_LFS_LOG=str(self.lfs_log), EPICYCLE_REMOTE=str(self.dir / "absent.git"),
+                        EPICYCLE_CACHE=str(self.dir / "cache"),
+                        EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz")
+
+    def git(self, *args, cwd, env=None, check=True):
+        return run("git", *args, cwd=cwd, env=env or self.env, check=check)
+
+    def workspace(self, version="v2.0.0", pin="v1.0.0", entry=None):
+        """A one-repo workspace pinned at version, its primary at main holding one commit, made
+        before any shim; pin, the checkout's own pin, else no epicycle.json and the workspace's
+        entry for the repo holding entry."""
+        ws = self.dir / "ws"
+        (ws / "main").mkdir(parents=True)
+        repo = {"origin": "https://example.invalid/app.git", **(entry or {})}
+        (ws / "epicycle.json").write_text(json.dumps({"repos": {"app": repo}, "version": version}))
+        for name in ("v1.0.0", "v2.0.0"):
+            self.version_folder(ws, name)
+        main = ws / "main"
+        self.git("init", "-q", "-b", "main", main, cwd=ws)
+        if pin:
+            self.pin(main, pin)
+        (main / "README.md").write_text("# app\n")
+        self.git("add", "-A", cwd=main)
+        self.git("commit", "-q", "-m", "chore: start", cwd=main)
+        return ws
+
+    def pin(self, checkout, version):
+        (checkout / "epicycle.json").write_text(json.dumps({"version": version, "check": CHECK}))
+
+    def version_folder(self, ws, version):
+        folder = ws / ".epicycle" / version
+        for path in KIT_PATHS:
+            shutil.copytree(ROOT / path, folder / path, ignore=shutil.ignore_patterns("__pycache__"))
+        for name in NAMES:
+            hook = folder / "hooks" / name
+            hook.rename(hook.with_name(f"{name}.kit"))
+            hook.write_text(LOGGING_HOOK.format(version=version, name=name))
+            hook.chmod(0o755)
+
+    def write_shims(self, checkout, ok=True):
+        result = run(sys.executable, "-B", "-c", WRITE_SHIMS, LIB, checkout, cwd=checkout, env=self.env, check=False)
+        self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
+        return result
+
+    def hooks_dir(self, checkout):
+        common = self.git("rev-parse", "--git-common-dir", cwd=checkout).stdout.strip()
+        return (checkout / common).resolve() / "hooks"
+
+    def commit(self, checkout, ok=True, env=None):
+        result = self.git("commit", "-q", "--allow-empty", "-m", "chore: x", cwd=checkout, env=env, check=False)
+        self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
+        return result
+
+    def logged(self):
+        lines = self.log.read_text().splitlines() if self.log.exists() else []
+        self.log.unlink(missing_ok=True)
+        return lines
+
+    def test_a_commit_in_a_workspace_checkout_runs_the_pre_commit_of_the_version_that_checkout_pins(self):
+        ws = self.workspace(version="v2.0.0", pin="v1.0.0")
+        main = ws / "main"
+        self.write_shims(main)
+        self.commit(main)
+        self.assertEqual(self.logged(), [f"v1.0.0 pre-commit {main}", f"check {main}",
+                                         f"v1.0.0 commit-msg {main}", f"v1.0.0 post-commit {main}"])
+
+    def test_two_worktrees_of_one_repo_pinned_at_different_versions_each_run_their_own_versions_hooks_through_the_same_shims(self):
+        ws = self.workspace(pin="v1.0.0")
+        main, feature = ws / "main", ws / "feat-data"
+        self.write_shims(main)
+        self.git("worktree", "add", "-q", "-b", "feat/data", feature, cwd=main)
+        self.pin(feature, "v2.0.0")
+        self.git("commit", "-q", "-am", "chore: pin v2.0.0", cwd=feature)
+        self.logged()
+        self.commit(main)
+        self.commit(feature)
+        self.assertEqual(self.logged(), [
+            f"v1.0.0 pre-commit {main}", f"check {main}", f"v1.0.0 commit-msg {main}", f"v1.0.0 post-commit {main}",
+            f"v2.0.0 pre-commit {feature}", f"check {feature}", f"v2.0.0 commit-msg {feature}",
+            f"v2.0.0 post-commit {feature}"])
+        self.assertEqual(self.hooks_dir(main), self.hooks_dir(feature))
+
+    def test_a_worktree_made_with_git_worktree_add_runs_the_hooks_with_no_further_step(self):
+        ws = self.workspace(pin="v1.0.0")
+        main, feature = ws / "main", ws / "feat-data"
+        self.write_shims(main)
+        self.git("worktree", "add", "-q", "-b", "feat/data", feature, cwd=main)
+        self.assertEqual(self.logged(), [f"v1.0.0 post-checkout {feature}"])
+        self.commit(feature)
+        self.assertEqual(self.logged(), [f"v1.0.0 pre-commit {feature}", f"check {feature}",
+                                         f"v1.0.0 commit-msg {feature}", f"v1.0.0 post-commit {feature}"])
+
+    def test_a_shim_without_epc_on_path_refuses_naming_the_install(self):
+        ws = self.workspace()
+        main = ws / "main"
+        self.write_shims(main)
+        tools = self.dir / "git-alone"
+        tools.mkdir()
+        (tools / "git").symlink_to(shutil.which("git", path=ENV.get("PATH")))
+        result = self.commit(main, ok=False, env=dict(self.env, PATH=str(tools)))
+        self.assertEqual(result.stderr, "pre-commit: epc is missing from PATH; install it: pipx install epicycle\n")
+        self.assertEqual(self.logged(), [])
+
+    def test_epc_hook_outside_a_workspace_refuses_naming_epc_convert(self):
+        project = self.dir / "project"
+        self.git("init", "-q", "-b", "main", project, cwd=self.dir)
+        self.pin(project, "v1.0.0")
+        result = run(sys.executable, "-B", ROOT / "bin" / "epc", "hook", "pre-commit", cwd=project, env=self.env,
+                     check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr, "epc hook: runs inside a workspace; make one of this checkout: epc convert\n")
+        self.assertEqual(self.logged(), [])
+
+    def test_epc_hook_in_a_checkout_holding_no_epicycle_json_runs_the_git_lfs_pass_through_and_no_check(self):
+        ws = self.workspace(version="v1.0.0", pin=None, entry={"check": CHECK})
+        main = ws / "main"
+        (main / ".gitattributes").write_text("*.bin filter=lfs diff=lfs merge=lfs -text\n")
+        self.git("add", ".gitattributes", cwd=main)
+        self.git("commit", "-q", "-m", "chore: track data with Git LFS", cwd=main)
+        self.write_shims(main)
+        self.commit(main)
+        self.assertEqual(self.logged(), [])
+        self.assertEqual(self.lfs_log.read_text(), "git-lfs post-commit\n")
+
+    def test_writing_the_shims_unsets_core_hookspath_and_prints_the_value_it_held(self):
+        main = self.workspace() / "main"
+        self.git("config", "core.hooksPath", ".epicycle/hooks", cwd=main)
+        result = self.write_shims(main)
+        self.assertEqual(result.stdout, "unset core.hooksPath, which held .epicycle/hooks\n")
+        self.assertEqual(self.git("config", "--get", "core.hooksPath", cwd=main, check=False).stdout, "")
+
+    def test_writing_the_shims_replaces_git_lfss_hook_files_and_stops_at_another_hook_file_naming_it(self):
+        main = self.workspace() / "main"
+        hooks = self.hooks_dir(main)
+        hooks.mkdir(exist_ok=True)
+        for name in ("pre-push", "post-merge"):
+            (hooks / name).write_text(LFS_HOOK.replace("{name}", name))
+        own = "#!/bin/sh\necho own\n"
+        (hooks / "commit-msg").write_text(own)
+        result = self.write_shims(main, ok=False)
+        self.assertEqual(result.stderr, f"{hooks / 'commit-msg'} is a hook of the repo's own; move it aside, "
+                                        f"then write the shims again\n")
+        self.assertEqual((hooks / "pre-push").read_text(), LFS_HOOK.replace("{name}", "pre-push"))
+        self.assertFalse((hooks / "pre-commit").exists())
+        (hooks / "commit-msg").unlink()
+        self.write_shims(main)
+        for name in ("pre-push", "post-merge"):
+            self.assertIn(f"exec epc hook {name} ", (hooks / name).read_text())
+
+    def test_writing_the_shims_a_second_time_changes_no_file(self):
+        main = self.workspace() / "main"
+        self.write_shims(main)
+        git_dir = main / ".git"
+
+        def files():
+            return {p.relative_to(git_dir).as_posix(): (p.read_bytes(), p.stat().st_mode, p.stat().st_mtime_ns)
+                    for p in [git_dir / "config", *sorted((git_dir / "hooks").iterdir())]}
+
+        before = files()
+        result = self.write_shims(main)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(files(), before)
+
+    def test_pre_commit_refuses_a_commit_in_a_repo_with_a_missing_or_edited_shim(self):
+        main = self.workspace(pin="v1.0.0") / "main"
+        hooks = self.hooks_dir(main)
+        fix = "write the shims: epc install"
+        cases = (
+            ("missing", lambda: (hooks / "post-merge").unlink(),
+             f"pre-commit: the shim {hooks / 'post-merge'} is missing; {fix}\n"),
+            ("edited", lambda: (hooks / "commit-msg").write_text((hooks / "commit-msg").read_text() + "# edited\n"),
+             f"pre-commit: the shim {hooks / 'commit-msg'} differs from this kit version's; {fix}\n"),
+            ("core.hooksPath", lambda: self.git("config", "core.hooksPath", hooks, cwd=main),
+             f"pre-commit: core.hooksPath is {hooks}, which turns the shims aside; {fix}\n"),
+        )
+        for label, change, refusal in cases:
+            with self.subTest(label):
+                self.git("config", "--unset-all", "core.hooksPath", cwd=main, check=False)
+                for name in NAMES:
+                    (hooks / name).unlink(missing_ok=True)
+                self.write_shims(main)
+                change()
+                self.logged()
+                result = self.commit(main, ok=False)
+                self.assertEqual(result.stderr, refusal)
+                self.assertEqual(self.logged(), [f"v1.0.0 pre-commit {main}"])
+
+
+if __name__ == "__main__":
+    unittest.main()
