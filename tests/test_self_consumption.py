@@ -83,6 +83,7 @@ class SelfConsumptionTest(unittest.TestCase):
         copy_kit(self.kit)
         hooks.write_shims(self.kit)
         self.env = dict(ENV, PATH=f"{BIN}{os.pathsep}{ENV['PATH']}")
+        self.assert_ok(self.epc("install", cwd=self.kit.parent))
 
     def epc(self, *args, cwd=None):
         return run(self.kit / "bin" / "epc", *args, cwd=cwd or self.kit, env=self.env, check=False)
@@ -97,6 +98,15 @@ class SelfConsumptionTest(unittest.TestCase):
         result = self.epc("doctor")
         self.assert_ok(result)
         self.assertIn("the kit's working tree ok", result.stdout)
+
+    def test_epc_doctor_passes_in_a_workspace_pinned_to_main(self):
+        git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", "feat/x", self.kit.parent / "feat-x",
+            cwd=self.kit)
+        for cwd in (self.kit.parent, self.kit.parent / "feat-x"):
+            with self.subTest(cwd=cwd.name):
+                result = self.epc("doctor", cwd=cwd)
+                self.assert_ok(result)
+                self.assertEqual(result.stdout, "epc doctor: the kit's working tree ok\n")
 
     def test_epc_doctor_compares_the_kits_blocks_with_its_working_tree(self):
         conventions = self.kit / "blocks" / "conventions.md"
@@ -179,7 +189,7 @@ class SelfConsumptionTest(unittest.TestCase):
 
     def consumer(self, verify=True):
         """A committed fixture consumer with an unpinned config, the primary checkout of a workspace
-        served the kit's release v0.1.0; verify adds a project verify skill with an empty verify
+        served the kit's release v0.1.0, its harness written; verify adds a project verify skill with an empty verify
         block, linked from .claude/skills."""
         git("tag", "-a", "v0.1.0", "-m", "First release", cwd=self.kit)
         self.serve("v0.1.0")
@@ -195,6 +205,7 @@ class SelfConsumptionTest(unittest.TestCase):
         (consumer / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         commit(consumer, "chore: start")
         self.assert_ok(self.epc("install", "v0.1.0", cwd=consumer))
+        self.assert_ok(self.epc("install", cwd=consumer.parent))
         return consumer
 
     def serve(self, version):
@@ -241,6 +252,25 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assert_ok(self.installed_epc(consumer, "update", "v0.2.0"))
         self.assertEqual(json.loads((consumer / "epicycle.json").read_text())["version"], "v0.2.0")
 
+    def test_epc_doctor_examines_a_repo_pinned_at_another_release_than_the_workspace_by_that_releases_doctor(self):
+        consumer = self.consumer()
+        self.release("v0.2.0", "    return problems + kit_config.problems(config)\n",
+                     '    problems += [] if "extra" in config else ["extra is required"]\n'
+                     '    return problems + kit_config.problems({k: v for k, v in config.items() if k != "extra"})\n')
+        config = json.loads((consumer / "epicycle.json").read_text())
+        (consumer / "epicycle.json").write_text(json.dumps(dict(config, extra=True), indent=2) + "\n")
+        self.assert_ok(self.installed_epc(consumer, "update", "v0.2.0"))
+        self.assertEqual(json.loads((consumer.parent / "epicycle.json").read_text())["version"], "v0.1.0")
+        doctor = self.installed_epc(consumer, "doctor")
+        self.assert_ok(doctor)
+        self.assertIn("epc doctor: main pins v0.2.0, and the workspace v0.1.0", doctor.stdout)
+        config = json.loads((consumer / "epicycle.json").read_text())
+        del config["extra"]
+        (consumer / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
+        doctor = self.installed_epc(consumer, "doctor")
+        self.assertEqual(doctor.returncode, 1, doctor.stdout + doctor.stderr)
+        self.assertEqual(doctor.stderr, "epc doctor: main: epicycle.json: extra is required\nepc doctor: 1 failed\n")
+
     def test_a_repo_in_a_workspace_pinned_to_main_takes_the_kit_primarys_blocks_commits_and_passes_doctor(self):
         ws = self.dir / "both"
         (ws / "main").mkdir(parents=True)
@@ -250,11 +280,12 @@ class SelfConsumptionTest(unittest.TestCase):
         for repo in (kit, app):
             run("git", "init", "-q", "-b", "main", repo, cwd=ws)
         copy_kit(kit)
+        hooks.write_shims(kit)
         shutil.copytree(FIXTURES / "conventions" / "titled", app, dirs_exist_ok=True)
         (app / "epicycle.json").write_text(json.dumps({"check": "true"}) + "\n")
         commit(app, "chore: start")
-        conventions = kit / "blocks" / "conventions.md"
-        conventions.write_text(conventions.read_text().replace("fewest words", "fewest possible words"))
+        for rel in ("blocks/conventions.md", "AGENTS.md"):
+            (kit / rel).write_text((kit / rel).read_text().replace("fewest words", "fewest possible words"))
 
         result = self.installed_epc(app, "install")
         self.assert_ok(result)
@@ -263,6 +294,7 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertIn("fewest possible words", (app / "AGENTS.md").read_text())
         run("git", "add", "-A", cwd=app)
         self.assert_ok(run("git", "commit", "-qm", "chore: take epicycle", cwd=app, env=self.env, check=False))
+        self.assert_ok(self.installed_epc(ws, "install"))
         doctor = self.installed_epc(app, "doctor")
         self.assert_ok(doctor)
         self.assertIn("the kit's working tree ok", doctor.stdout)
@@ -317,6 +349,7 @@ class SelfConsumptionTest(unittest.TestCase):
         skill.parent.mkdir(parents=True)
         verify = (self.kit / "blocks" / "verify.md").read_text()
         skill.write_text(f"# Verify\n\n<!-- epicycle:verify -->\n{verify}<!-- epicycle:verify -->\n")
+        self.assert_ok(self.epc("install", cwd=consumer.parent))
         self.assert_ok(self.epc("doctor", cwd=consumer))
 
         skill.write_text(f"# Verify\n\n<!-- epicycle:verify -->\n{verify}A stale line.\n<!-- epicycle:verify -->\n")

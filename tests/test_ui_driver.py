@@ -57,11 +57,13 @@ def kit_block(name):
 
 class UiDriverBlocksTest(unittest.TestCase):
     def consumer(self, shape):
-        """A committed consumer of the shape's files and an unpinned config."""
+        """A committed consumer of the shape's files and an unpinned config, in a workspace pinning
+        the kit's release, its harness written."""
         path = workspace(Path(tempfile.mkdtemp(dir=TMP)) / "ws", shape.name)
         shutil.copytree(shape, path, dirs_exist_ok=True)
         (path / "epicycle.json").write_text(json.dumps(CONFIG, indent=2) + "\n")
         commit(path, "chore: start")
+        self.epc(path.parent, "install")
         return path
 
     def epc(self, cwd, *args):

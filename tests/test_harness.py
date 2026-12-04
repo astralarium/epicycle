@@ -164,6 +164,18 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("the guard fails closed", result.stderr)
 
+    def test_epc_guard_blocks_a_command_when_its_kits_guard_module_raises_at_import(self):
+        ws = self.workspace()
+        folder = ws / ".epicycle" / "v0.9.0"
+        shutil.copy2(EPC, folder / "bin" / "epc")
+        shutil.copytree(ROOT / "lib" / "epicycle", folder / "lib" / "epicycle",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        (folder / "lib" / "epicycle" / "guard.py").write_text('raise RuntimeError("a broken guard")\n')
+        result = self.piped([sys.executable, "-B", "-c", LAUNCHER, "guard", "--cwd", ws, "--", "git status"], ws, "")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("RuntimeError: a broken guard", result.stderr)
+        self.assertIn("the guard exited 1 and fails closed", result.stderr)
+
     def test_the_workspace_links_the_kits_skills_and_agents_from_its_pinned_version_folder_and_a_repos_own_skill_from_its_primary_checkout(self):
         ws = self.workspace(files=OWN_SKILL)
         for rel, own in ((".claude/skills", ["own-skill"]), (".agents/skills", [])):

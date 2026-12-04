@@ -174,7 +174,8 @@ class KitTest(unittest.TestCase):
 
     def consumer(self, name="consumer", pin=None, install=True, ws="ws", workspace_pin=("v0.9.0", None)):
         """A committed fixture consumer, the primary checkout of the workspace ws pinning
-        workspace_pin (a commit of None: the version's); install takes v0.9.0."""
+        workspace_pin (a commit of None: the version's); install takes v0.9.0 and writes the
+        harness of a pinned workspace."""
         if workspace_pin and workspace_pin[0] and not workspace_pin[1]:
             workspace_pin = (workspace_pin[0], {"v0.9.0": KIT_FIRST, "v0.10.0": KIT_SECOND}[workspace_pin[0]])
         path = workspace(self.dir / ws, name, workspace_pin)
@@ -185,7 +186,13 @@ class KitTest(unittest.TestCase):
         if install:
             self.epc(path, "install", "v0.9.0")
             commit(path, "chore: take epicycle")
+            if workspace_pin:
+                self.harness(path)
         return path
+
+    def harness(self, path):
+        """Writes the harness of the one-repo workspace holding the primary checkout path."""
+        self.epc(path.parent, "install")
 
     def edit_config(self, path, **fields):
         config = json.loads((path / "epicycle.json").read_text())
@@ -317,19 +324,22 @@ class EpicycleTest(KitTest):
             self.assertEqual((folder / rel).read_bytes(), (FIXTURES / "kit" / rel).read_bytes())
         self.assertTrue((self.dir / "cache" / f"{KIT_FIRST}.tar.gz").is_file())
 
-    def test_doctor_reads_the_version_folder_in_place_and_fetches_a_missing_one(self):
+    def test_doctor_reads_the_version_folder_in_place_and_names_a_missing_one(self):
         path = self.consumer(install=False)
         remote = self.dir / "remote.git"
         shutil.copytree(REMOTE, remote)
         self.env["EPICYCLE_REMOTE"] = str(remote)
         self.epc(path, "install", "v0.9.0")
+        self.harness(path)
         self.env["EPICYCLE_ARCHIVE"] = f"file://{self.dir}/absent/{{commit}}.tar.gz"
         shutil.rmtree(remote)
         self.epc(path, "doctor")
         shutil.rmtree(path.parent / ".epicycle")
-        (self.dir / "cache" / f"{KIT_FIRST}.tar.gz").unlink()
+        folder = (path.parent / ".epicycle" / "v0.9.0").resolve()
         result = self.epc(path, "doctor", ok=False)
-        self.assertIn(f"cannot download file://{self.dir}/absent/{KIT_FIRST}.tar.gz", result.stderr)
+        for named in (f"the version folder {folder} is missing; epc install at the workspace root fetches it",
+                      f"main: the version folder {folder} is missing; epc install in the checkout fetches it"):
+            self.assertIn(f"epc doctor: {named}", result.stderr)
 
     def test_install_and_doctor_pass_with_a_cache_that_cannot_be_written(self):
         path = self.consumer(install=False)
@@ -337,6 +347,7 @@ class EpicycleTest(KitTest):
         blocked.write_text("a file where the cache directory would go\n")
         self.env["EPICYCLE_CACHE"] = str(blocked)
         self.epc(path, "install", "v0.9.0")
+        self.harness(path)
         self.epc(path, "doctor")
 
     def test_doctor_names_a_missing_or_non_string_version_without_failing_itself(self):
@@ -541,6 +552,7 @@ class EpicycleTest(KitTest):
         commit(path, "docs: marker examples")
         self.epc(path, "install", "v0.9.0")
         self.assertTrue((path / "CLAUDE.md").read_text().endswith("\n" + examples))
+        self.harness(path)
         self.epc(path, "doctor")
 
     def test_epc_doctor_names_a_leftover_workflow_section_and_where_each_of_its_keys_lives(self):
@@ -553,14 +565,14 @@ class EpicycleTest(KitTest):
         line = len(agents[:agents.index("<!-- epicycle:block-one -->")].splitlines()) + 1
         result = self.epc(path, "doctor", ok=False)
         self.assertEqual(result.stderr.splitlines(), [
-            f"epc doctor: AGENTS.md:{line}: the ## Workflow section is removed; move each value to its home, "
+            f"epc doctor: main: AGENTS.md:{line}: the ## Workflow section is removed; move each value to its home, "
             "then delete the section",
-            f"epc doctor: AGENTS.md:{line + 4}: Workflow key Spec: a section of the project's own in AGENTS.md "
+            f"epc doctor: main: AGENTS.md:{line + 4}: Workflow key Spec: a section of the project's own in AGENTS.md "
             "states it",
-            f"epc doctor: AGENTS.md:{line + 5}: Workflow key Gates: the verify skill holds the check per change "
+            f"epc doctor: main: AGENTS.md:{line + 5}: Workflow key Gates: the verify skill holds the check per change "
             "kind, else check.commit of epicycle.json; check.merge of epicycle.json runs at each milestone and "
             "before a PR is marked ready",
-            f"epc doctor: AGENTS.md:{line + 6}: Workflow key Models: deliver and the conventions block state the "
+            f"epc doctor: main: AGENTS.md:{line + 6}: Workflow key Models: deliver and the conventions block state the "
             "model tier per role; delete it",
             "epc doctor: 4 failed"])
 
@@ -588,6 +600,7 @@ class EpicycleTest(KitTest):
         (path / "AGENTS.md").write_text("```inline``` shows triple backticks.\n\n" + agents)
         commit(path, "docs: inline span")
         self.epc(path, "install", "v0.9.0")
+        self.harness(path)
         self.epc(path, "doctor")
         agents = (path / "AGENTS.md").read_text()
         (path / "AGENTS.md").write_text(agents.replace("second bullet", "third bullet"))

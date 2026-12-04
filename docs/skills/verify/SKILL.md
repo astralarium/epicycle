@@ -43,8 +43,9 @@ Run from the checkout root; `epicycle.json` names them.
   run `PATH="<build venv>/bin:$PATH" ./check --full` (the build venv: `DEVELOPMENT.md`, Tests);
   about three minutes.
 
-`bin/epc doctor` checks the rest of the kit's own checkout: `epicycle.json`, its blocks, the verify
-skill and the `CLAUDE.md` import.
+`epc doctor` checks the workspace and each repo's primary checkout: `epicycle.json`, the blocks,
+the verify skill, the `CLAUDE.md` import, the hook shims and the harness; a branch's change is
+verified by its pre-commit.
 
 ## Base check
 

@@ -19,7 +19,8 @@ At the workspace root:
 A rerun changes only what differs. The user's own text, entries and files stay: a name the user's
 own file holds, a name two repos share and a repo's name the kit takes stay unlinked, each
 reported. The harness claims a link alone whose target is one it writes; it writes through no
-link and leaves a link in a harness file's or folder's place as it is, reported.
+link and leaves a link in a harness file's or folder's place as it is, reported. A dry run
+(`epc doctor`) changes nothing and names each piece a write would change.
 """
 
 import json
@@ -185,6 +186,28 @@ def with_guard(data, rel, permissions):
     return data
 
 
+def guard_commands(settings):
+    """The command of each PreToolUse hook settings holds."""
+    hooks = settings.get("hooks") if isinstance(settings, dict) else None
+    entries = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
+    return [hook.get("command") for entry in (entries if isinstance(entries, list) else [])
+            if isinstance(entry, dict) and isinstance(entry.get("hooks"), list)
+            for hook in entry["hooks"] if isinstance(hook, dict)]
+
+
+def settings_gaps(data, permissions):
+    """Each way the agent settings data differ from with_guard's: a missing guard hook, a checkout's
+    guard and, with permissions, each missing deny and ask entry."""
+    gaps = [] if has_hook(data, GUARD) else [f"lacks the guard hook `{GUARD}` of the Bash matcher"]
+    gaps += [f"holds the checkout's guard `{command}`; `{GUARD}` replaces it"
+             for command in guard_commands(data) if command in CHECKOUT_GUARDS]
+    allowed = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
+    for kind, wanted in (("deny", DENY), ("ask", WORKSPACE_ASK)) if permissions else ():
+        present = allowed.get(kind) if isinstance(allowed.get(kind), list) else []
+        gaps += [f"lacks the permissions.{kind} entry {entry}" for entry in wanted if entry not in present]
+    return gaps
+
+
 def json_text(data, before):
     """data as JSON, indented as the text before was, else by two spaces."""
     indent = re.search(r"\n([ \t]+)\S", before or "")
@@ -211,14 +234,36 @@ def read_json(path, rel):
 class Harness:
     """The harness of the workspace at root, linking the kit tree tree.
 
+    dry      writes nothing; stale names each piece a write would change
     changed  the paths written or removed, relative to root
+    stale    each piece missing or differing, with how
     notes    each entry left out, with why
     """
 
-    def __init__(self, workspace, tree):
-        self.workspace, self.tree = workspace, Path(tree)
+    def __init__(self, workspace, tree, dry=False):
+        self.workspace, self.tree, self.dry = workspace, Path(tree), dry
         self.root = Path(workspace.root)
-        self.changed, self.notes = [], []
+        self.changed, self.stale, self.notes = [], [], []
+
+    def remove(self, path):
+        """Unlinks path, a link or a Codex agent the harness wrote."""
+        rel = self.rel(path)
+        if self.dry:
+            self.stale.append(f"{rel} is stale; the harness removes it")
+        else:
+            path.unlink()
+        self.changed.append(rel)
+
+    def link(self, path, value):
+        """Links path to value; a dry run names the link in place or its absence."""
+        rel = self.rel(path)
+        if self.dry:
+            self.stale.append(f"{rel} points at {os.readlink(path)}; the harness links it to {value}"
+                              if path.is_symlink() else f"{rel} is missing; the harness links it to {value}")
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(value, path)
+        self.changed.append(rel)
 
     def primaries(self):
         """(repo, its primary checkout) of each repo whose primary checkout is in place."""
@@ -250,9 +295,13 @@ class Harness:
             return
         if path.is_file() and path.read_bytes() == text.encode():
             return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "w", encoding="utf-8", newline="") as f:
-            f.write(text)
+        if self.dry:
+            state = "differs from what the harness writes" if path.is_file() else "is missing"
+            self.stale.append(f"{self.rel(path)} {state}")
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                f.write(text)
         self.changed.append(self.rel(path))
 
     def target(self, link):
@@ -287,6 +336,9 @@ class Harness:
             if at == self.root:
                 continue
             if at == folder and at.is_symlink() and key and self.target(at) == (VERSIONS, key):
+                if self.dry:
+                    self.stale.append(f"{self.rel(at)} links the checkout's kit copy; the harness makes it a folder")
+                    return None
                 at.unlink()
                 self.changed.append(self.rel(at))
             if at.is_symlink() or (at.exists() and not at.is_dir()):
@@ -333,15 +385,17 @@ class Harness:
             return
         wanted = {name: (kind, os.path.relpath(self.root / value, folder) if kind == "link" else value)
                   for name, (kind, value) in wanted.items()}
+        replaced = set()  # names of a dry run's links pointing elsewhere
         if folder.is_dir():
             for entry in sorted(folder.iterdir()):
                 if self.owned(entry, rel, key):
                     if wanted.get(entry.name) != ("link", os.readlink(entry)):
-                        entry.unlink()
-                        self.changed.append(self.rel(entry))
+                        if self.dry and entry.name in wanted:
+                            replaced.add(entry.name)
+                        else:
+                            self.remove(entry)
                 elif is_kit_codex_agent(entry) and entry.name not in wanted:
-                    entry.unlink()
-                    self.changed.append(self.rel(entry))
+                    self.remove(entry)
         for name, (kind, value) in sorted(wanted.items()):
             path = folder / name
             if kind == "link" and path.is_symlink() and os.readlink(path) == value:
@@ -349,13 +403,11 @@ class Harness:
             if kind == "file" and is_kit_codex_agent(path):
                 self.write_file(path, value)
                 continue
-            if path.exists() or path.is_symlink():
+            if (path.exists() or path.is_symlink()) and name not in replaced:
                 self.note(f"{rel}/{name} is the workspace's own and stays; the harness leaves out its own")
                 continue
-            folder.mkdir(parents=True, exist_ok=True)
             if kind == "link":
-                os.symlink(value, path)
-                self.changed.append(self.rel(path))
+                self.link(path, value)
             else:
                 self.write_file(path, value)
 
@@ -434,7 +486,9 @@ class Harness:
                 continue
             text, data = read_json(path, rel)
             data = with_guard(data, rel, permissions)
-            if not text or json.loads(text) != data:
+            if self.dry and text:
+                self.stale += [f"{rel} {gap}" for gap in settings_gaps(json.loads(text), permissions)]
+            elif not text or json.loads(text) != data:
                 self.write_file(path, json_text(data, text))
 
     def ignores(self):

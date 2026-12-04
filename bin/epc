@@ -24,11 +24,17 @@ Usage:
             the pin, also when it refuses, or says it is already there; with one, installs it;
             in a workspace outside any checkout, moves the workspace's pin and repoints the
             harness's links
-  doctor    names each missing or stale piece of the checkout: config (a removed field with its
-            home), pin, blocks (a retired one with its replacement), the conventions block in
-            `AGENTS.md`, a `CLAUDE.md` importing `AGENTS.md`, a leftover `## Workflow` section of
-            `AGENTS.md` (each key with its home), and the verify block of the verify skill, where
-            the project holds one
+  doctor    from anywhere in a workspace, names each missing or stale piece of it: the workspace's
+            config, pin, version folder and harness; in each repo's primary checkout, its config
+            (a removed field with its home) and pin, its blocks against its pinned version's (a
+            retired one with its replacement), the conventions block in `AGENTS.md`, a `CLAUDE.md`
+            importing `AGENTS.md`, a leftover `## Workflow` section of `AGENTS.md` (each key with
+            its home), the verify block of the verify skill, where the project holds one, its
+            shims and `core.hooksPath` where it holds `epicycle.json`, and each leftover of the kit
+            copy with its new home; a checkout pinning another version than this kit is examined
+            by that version's bin/epc; notes each repo pinned at another version than the
+            workspace and each version folder no pin names; writes nothing, naming a missing
+            version folder; feature and task worktrees are pre-commit's to verify
   watch     waits for a change to the PRs <n> or the `action-needed` issues on the origin,
             prints one line per changed item and exits 0; an item updated at or after <time>
             (ISO 8601, UTC unless it names an offset) counts as changed; GitHub alone
@@ -113,7 +119,7 @@ from epicycle import hooks as kit_hooks  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import watch  # noqa: E402
-from epicycle import guard, launcher, workspace  # noqa: E402
+from epicycle import guard, harness, launcher, workspace  # noqa: E402
 from epicycle.check import (  # noqa: E402
     AGENTS_MD, CONVENTIONS, block_problems, find_blocks, first_difference, outside_code, read_lines,
     retired_block, words)
@@ -156,7 +162,8 @@ AGENTS_IMPORT = re.compile(r"(?:^|\s)@(?:\./)?AGENTS\.md(?=\s|$)")
 CONVERT = "runs inside a workspace; make one of this checkout: epc convert"
 # The kit path of the installer, this command.
 INSTALLER = "bin/epc"
-# Set for the installer of the version install and update move to: it lays the checkout out.
+# Set for the bin/epc of the version a checkout pins or moves to: install and update lay the
+# checkout out, doctor examines it alone.
 HANDED_OFF = "EPICYCLE_INSTALLER"
 # A refusal with its reason; the command exits 1.
 Failure = kit_config.ConfigError
@@ -583,27 +590,36 @@ def pin_problems(releases, config):
     return [] if resolved == commit else [f"{CONFIG}: {version} points at {short(resolved)}, but {CONFIG} pins {short(commit)}"]
 
 
-def pinned_blocks(place, config):
+def placed_folder(workspace, version, where):
+    """(the workspace's version folder of version, or None, the problems): a missing one is named,
+    epc install run where fetching it."""
+    folder = Path(workspace.root) / launcher.VERSIONS / version
+    if (folder / INSTALLER).is_file():
+        return folder, []
+    return None, [f"the version folder {folder} is missing; epc install {where} fetches it"]
+
+
+def pinned_blocks(workspace, config):
     """(the blocks of the version folder the checkout pins, the problems reading them)."""
-    releases = Releases()
-    problems = pin_problems(releases, config)
+    problems = pin_problems(Releases(), config)
     if problems:
         return None, problems
+    folder, problems = placed_folder(workspace, config["version"], "in the checkout")
+    if folder is None:
+        return None, problems
     try:
-        folder = launcher.workspace_release(place.workspace, config["version"], config["commit"], releases)
         return kit_check.kit_blocks(folder), []
-    except (launcher.Failure, Failure, OSError) as error:
+    except (Failure, OSError) as error:
         return None, [str(error)]
 
 
-def doctor():
-    place = layout.locate(Path.cwd())
-    root = place.root if place and place.root else launcher.checkout_holding(Path.cwd().resolve())
-    kit = root is not None and is_kit(root)
-    if not kit and (place is None or place.root is None):
-        raise Failure(CONVERT if place is None else "examines a checkout; run it inside one")
+def checkout_problems(workspace, root):
+    """Each missing or stale piece of the checkout at root: its config and pin, its marked blocks
+    against its pinned version's, the conventions block, the CLAUDE.md import and a leftover
+    Workflow section."""
+    kit = is_kit(root)
     # A workspace pinned to main runs the kit primary's working tree for every checkout.
-    primary = launcher.kit_primary(place.workspace) if place and place.workspace.version == layout.MAIN else None
+    primary = launcher.kit_primary(workspace) if workspace.version == layout.MAIN else None
     problems = []
     config = None
     try:
@@ -620,7 +636,7 @@ def doctor():
     elif config is not None and primary is not None:
         texts, at = kit_check.kit_blocks(primary), f"the kit's working tree at {primary}"
     elif config is not None and pins_commit(config) and release_pin(config.get("version"), None)[0]:
-        texts, found = pinned_blocks(place, config)
+        texts, found = pinned_blocks(workspace, config)
         problems += found
         at = f"kit commit {short(config['commit'])}"
     elif config is not None:
@@ -634,15 +650,189 @@ def doctor():
         problems += check_conventions(root, texts)
     problems += check_claude_import(root)
     problems += check_workflow(root)
+    return problems
+
+
+# A summary line of a handed-off doctor.
+FAILED = re.compile(r"[0-9]+ failed")
+
+
+def handed_off(folder, root):
+    """The problems the doctor of the kit tree folder names in the checkout at root."""
+    command = folder / INSTALLER
+    env = dict(os.environ, **{HANDED_OFF: "1"})
+    try:
+        run = subprocess.run([str(command), "doctor"], cwd=root, env=env, capture_output=True, text=True)
+    except OSError as error:
+        return [f"cannot run {command}: {error.strerror}"]
+    prefix = "epc doctor: "
+    found = [line[len(prefix):] for line in run.stderr.splitlines()
+             if line.startswith(prefix) and not FAILED.fullmatch(line[len(prefix):])]
+    if run.returncode != 0 and not found:
+        found = [f"{command} doctor exited {run.returncode}: {run.stderr.strip()}"]
+    return found if run.returncode != 0 else []
+
+
+def repo_checkout_problems(workspace, root):
+    """checkout_problems of the checkout at root, read by the kit version it pins: a version other
+    than this kit hands the checkout to that version's doctor."""
+    try:
+        config = kit_config.read_object(root)
+    except Failure:
+        config = None
+    if (config is not None and workspace.version != layout.MAIN and not is_kit(root) and pins_commit(config)
+            and isinstance(config.get("version"), str) and RELEASE.fullmatch(config["version"])):
+        problems = pin_problems(Releases(), config)
+        if problems:
+            return problems
+        folder, problems = placed_folder(workspace, config["version"], "in the checkout")
+        if folder is None:
+            return problems
+        if not runs_installer(folder):
+            return handed_off(folder, root)
+    return checkout_problems(workspace, root)
+
+
+def workspace_pin_problems(workspace):
+    """(problems, the kit tree the workspace pins or None) of the workspace's config, pin and
+    version folder."""
+    label = f"the workspace's {CONFIG}"
+    try:
+        problems = [f"{label}: {p}" for p in kit_config.workspace_problems(kit_config.read_object(workspace.root))]
+    except Failure as error:
+        return [f"{label}: {error}"], None
+    version, commit = workspace.version, workspace.commit
+    if version == layout.MAIN:
+        try:
+            return problems, launcher.kit_primary(workspace)
+        except launcher.Failure as error:
+            return problems + [str(error)], None
+    if not isinstance(version, str) or not version:
+        return problems + [f"{label} pins no version; epc install at the workspace root pins it"], None
+    if not RELEASE.fullmatch(version):
+        return problems + [f"{label}: {version} is not a release version (vMAJOR.MINOR.PATCH)"], None
+    if isinstance(commit, str) and commit:
+        found = pin_problems(Releases(), {"version": version, "commit": commit})
+        if found:
+            return problems + [f"{label}: {p.split(': ', 1)[1]}" for p in found], None
+    folder, found = placed_folder(workspace, version, "at the workspace root")
+    return problems + found, folder
+
+
+# Agent settings of a checkout, which hold no guard entry in a workspace.
+AGENT_SETTINGS = (harness.CLAUDE_SETTINGS, harness.CODEX_HOOKS)
+
+
+def leftovers(primary, rel):
+    """Each leftover of the kit copy in the primary checkout at primary, with its new home; rel
+    names the checkout."""
+    out = []
+    copy = primary / COPY
+    if copy.exists() or copy.is_symlink():
+        out.append(f"{rel}/{COPY} is a leftover of the kit copy; the workspace's version folders, "
+                   f"<workspace>/{COPY}/<version>/, hold the kit now: delete it")
+    inside = os.path.normpath(copy)
+    for folder in (*harness.LINKS, harness.CODEX_AGENTS):
+        path = primary / folder
+        entries = [path] if path.is_symlink() else sorted(path.iterdir()) if path.is_dir() else []
+        for entry in entries:
+            target = os.path.normpath(entry.parent / os.readlink(entry)) if entry.is_symlink() else None
+            if (target and (target == inside or target.startswith(inside + os.sep))) or \
+                    harness.is_kit_codex_agent(entry):
+                out.append(f"{rel}/{entry.relative_to(primary).as_posix()} is a leftover of the kit copy; "
+                           f"the workspace root's {folder} holds the kit's now: delete it")
+    for settings in AGENT_SETTINGS:
+        try:
+            _, data = harness.read_json(primary / settings, settings)
+        except harness.Failure as error:
+            out.append(f"{rel}/{error}")
+            continue
+        for command in harness.guard_commands(data):
+            if command in harness.CHECKOUT_GUARDS or command == harness.GUARD:
+                out.append(f"{rel}/{settings} holds the guard entry `{command}`; the workspace root's {settings} "
+                           f"runs `{harness.GUARD}` now: delete it")
+    return out
+
+
+def unused_versions(workspace):
+    """Each version folder no pin names: of a checkout in the workspace, or of the workspace."""
+    folder = Path(workspace.root) / launcher.VERSIONS
+    if not folder.is_dir() or folder.is_symlink():
+        return []
+    pins = {workspace.version} | {launcher.read_pin(found.root)[0] for found in layout.checkouts(workspace)}
+    return [f"{launcher.VERSIONS}/{entry.name} is a version folder no checkout and not the workspace pins; "
+            "delete it" for entry in sorted(folder.iterdir())
+            if entry.is_dir() and not entry.name.startswith(".") and entry.name not in pins]
+
+
+def workspace_doctor(workspace):
+    """(problems, notices) of the workspace: its config, pin, version folder and harness; each repo's
+    primary checkout, its shims and the kit copy's leftovers; repos pinned at another version than
+    the workspace; unused version folders."""
+    workspace = layout.Workspace(Path(workspace.root).resolve(), workspace.repos, workspace.version,
+                                 workspace.commit)
+    problems, tree = workspace_pin_problems(workspace)
+    notices = []
+    if tree is not None:
+        try:
+            dry = harness.Harness(workspace, tree, dry=True).write()
+            problems += [f"the harness's {stale}; epc install at the workspace root rewrites the harness"
+                         for stale in dry.stale]
+            notices += [f"the harness: {note}" for note in dry.notes]
+        except (harness.Failure, Failure) as error:
+            problems.append(f"the harness: {error}")
+    released = isinstance(workspace.version, str) and RELEASE.fullmatch(workspace.version)
+    for repo in workspace.repos:
+        primary = layout.path(workspace, repo)
+        rel = Path(os.path.relpath(primary, workspace.root)).as_posix()
+        if not (primary / ".git").is_dir():
+            problems.append(f"{rel}: the primary checkout of the repo {repo} is missing")
+            continue
+        if (primary / CONFIG).is_file():
+            try:
+                problems += [f"{rel}: {p}" for p in repo_checkout_problems(workspace, primary)]
+            except launcher.Failure as error:
+                problems.append(f"{rel}: {error}")
+            problems += [f"{rel}: {p}" for p in kit_hooks.shim_problems(primary)]
+            pinned = launcher.read_pin(primary)[0]
+            if released and pinned and pinned != workspace.version:
+                notices.append(f"{rel} pins {pinned}, and the workspace {workspace.version}")
+        else:
+            problems += [f"{rel}: {p}" for p in check_claude_import(primary)]
+        problems += leftovers(primary, rel)
+    notices += unused_versions(workspace)
+    return problems, notices
+
+
+def report(problems, notices, ok):
+    """Prints the notices, the problems and the result: ok where none failed."""
+    for notice in notices:
+        print(f"epc doctor: {notice}")
     for problem in problems:
         print(f"epc doctor: {problem}", file=sys.stderr)
     if problems:
         print(f"epc doctor: {len(problems)} failed", file=sys.stderr)
-    elif kit or primary is not None:
-        print("epc doctor: the kit's working tree ok")
     else:
-        print(f"epc doctor: {config['version']} ({short(config['commit'])}) ok")
+        print(f"epc doctor: {ok} ok")
     return 1 if problems else 0
+
+
+def pin_label(version, commit):
+    return f"{version} ({short(commit)})" if isinstance(commit, str) and commit else str(version)
+
+
+def doctor():
+    place = layout.locate(Path.cwd())
+    if place is None:
+        raise Failure(CONVERT)
+    workspace = place.workspace
+    if os.environ.get(HANDED_OFF) == "1":
+        if place.root is None:
+            raise Failure("examines a checkout; run it inside one")
+        return report(checkout_problems(workspace, place.root), [], pin_label(*launcher.read_pin(place.root)))
+    problems, notices = workspace_doctor(workspace)
+    pinned = pin_label(workspace.version, workspace.commit)
+    return report(problems, notices, "the kit's working tree" if workspace.version == layout.MAIN else pinned)
 
 
 def hook(arguments):

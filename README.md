@@ -38,7 +38,7 @@ pre-commit runs `check.commit` on every commit. Then, in the checkout:
 
 ```sh
 epc install   # pin the workspace's release, fill the blocks, write the hook shims
-epc doctor    # name anything missing or stale
+epc doctor    # name anything missing or stale in the workspace
 ```
 
 `epc install` reinstalls the pinned release; `install <version>` pins another. The repo holds
@@ -66,8 +66,11 @@ In one change on a branch:
 ```sh
 epc update   # move to the newest release; prints the release notes since the pin
 # make the edits the release notes name
-epc doctor
+git commit   # pre-commit verifies the change
 ```
+
+`epc doctor` checks the workspace and each repo's primary checkout; a branch's change is verified
+by its pre-commit.
 
 A release is an annotated tag `vMAJOR.MINOR.PATCH`; its message, the release notes, lists the
 `BREAKING CHANGE:` footers since the previous tag.
