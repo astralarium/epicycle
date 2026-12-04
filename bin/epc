@@ -7,6 +7,7 @@ Usage:
   epc doctor [--from <kit checkout>]
   epc watch --pr <n> [--pr <n> …] [--since <time>]
   epc hook <name> [<git's arguments>]
+  epc clone <url> [<path>]
 
   install   copies the kit at <version> into `.epicycle/`, links every skill and agent of it
             from `.claude/` and `.agents/`, writes a Codex agent `.codex/agents/<name>.toml` for
@@ -30,6 +31,12 @@ Usage:
             git's arguments and standard input; the repo's shims call it (lib/epicycle/hooks.py);
             in a checkout holding no `epicycle.json`, the Git LFS pass-through alone; refuses
             outside a workspace
+  clone     outside a workspace, builds one at <path> (default: the repo's name, as git clone
+            names it): clones <url> into <path>/main, writes the workspace's `epicycle.json`
+            with the repo and the pin (the repo's pin, else the newest release), places that
+            version's folder, writes the shims in a repo holding its own `epicycle.json` and
+            runs the repo's setup; a rerun keeps the checkout and the workspace's
+            `epicycle.json` (lib/epicycle/workspace.py)
   --from    a local kit checkout in place of the kit's remote; <version> is any revision there
 
 A release is an annotated tag vMAJOR.MINOR.PATCH on the kit's remote; its message holds the
@@ -91,6 +98,7 @@ from epicycle import hooks as kit_hooks  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import watch  # noqa: E402
+from epicycle import launcher, workspace  # noqa: E402
 from epicycle.check import (  # noqa: E402
     AGENTS_MD, CONVENTIONS, block_problems, find_blocks, first_difference, outside_code, read_lines,
     retired_block, split_code, words)
@@ -1212,6 +1220,9 @@ def main():
         if name != "doctor":
             sub.add_argument("version", nargs="?")
         sub.add_argument("--from", dest="source", metavar="PATH", help="a local kit checkout in place of a release")
+    sub = commands.add_parser("clone")
+    sub.add_argument("url")
+    sub.add_argument("path", nargs="?")
     sub = commands.add_parser("watch")
     sub.add_argument("--pr", dest="prs", type=int, action="append", required=True, metavar="N",
                      help="a PR of the feature; repeat for each")
@@ -1219,12 +1230,14 @@ def main():
                      help="count each item updated at or after TIME (ISO 8601) as changed")
     args = parser.parse_args()
     try:
+        if args.command == "clone":
+            return workspace.clone(args.url, args.path)
         if args.command == "watch":
             return watch.main(checkout_root(), args.prs, args.since)
         if args.command == "doctor":
             return doctor(args)
         return install(args, update=args.command == "update")
-    except Failure as error:
+    except (Failure, workspace.Failure, launcher.Failure, layout.LayoutError) as error:
         print(f"epc {args.command}: {error}", file=sys.stderr)
         return 1
 

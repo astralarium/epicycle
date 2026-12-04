@@ -142,9 +142,14 @@ REPOS_SHAPE = "repos must be a non-empty object, repo name to its entry"
 MAIN = layout.MAIN
 
 
+def names_repo_folder(name):
+    """name serves as a repo's folder: non-empty, opening with no dot, holding no path separator."""
+    return name != "" and not name.startswith(".") and "/" not in name and "\\" not in name
+
+
 def repo_problems(name, entry):
     """Each way a repos entry breaks its schema: its name, its fields, its origin and groups."""
-    if name == "" or name.startswith(".") or "/" in name or "\\" in name:
+    if not names_repo_folder(name):
         return [f"repos holds {name!r}, which names no repo folder"]
     if not isinstance(entry, dict):
         return [f"repos.{name} must be an object holding origin, [check] and [checkout]"]
