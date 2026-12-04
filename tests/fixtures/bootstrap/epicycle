@@ -1,3 +1,0 @@
-#!/bin/sh
-# Stub bin/epicycle: prints the kit it belongs to (the kit's lib/release) and its arguments.
-printf '%s %s\n' "$(cat "$(dirname "$0")/../lib/release")" "$*"

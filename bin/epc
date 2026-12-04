@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
-"""Installs, updates and checks a project's copy of epicycle.
+"""Installs, updates and examines a project's copy of epicycle.
 
 Usage:
-  epicycle install [<version>] [--from <kit checkout>]
-  epicycle update [<version>] [--from <kit checkout>]
-  epicycle check [--from <kit checkout>]
+  epc install [<version>] [--from <kit checkout>]
+  epc update [<version>] [--from <kit checkout>]
+  epc doctor [--from <kit checkout>]
 
-  install   copies the kit at <version> into `.epicycle/`, links its skills and agents from
-            `.claude/` and `.agents/`, fills the marked blocks, adds the conventions block to
+  install   copies the kit at <version> into `.epicycle/`, links every skill and agent of it
+            from `.claude/` and `.agents/`, fills the marked blocks, adds the conventions block to
             `AGENTS.md` (creating it) when the kit has one, pins the version and stages the copy
             and the links; <version> defaults to the pinned one, else the newest release
   update    without <version>, moves to the newest release and prints the release notes since
             the pin, also when it refuses, or says it is already there; with one, installs it
-  check     names each missing or stale piece: copy, links, blocks (a retired one with its
+  doctor    names each missing or stale piece: copy, links, blocks (a retired one with its
             replacement), the conventions block in `AGENTS.md`, a `CLAUDE.md` importing
-            `AGENTS.md`, config, `core.hooksPath`, agent settings, Workflow keys, and the verify
-            skill when deliver, implementer or reviewer is taken
+            `AGENTS.md`, config (a removed field with its home), `core.hooksPath`, agent
+            settings, a leftover `## Workflow` section of `AGENTS.md` (each key with its home),
+            and the verify block of the verify skill, where the project holds one
   --from    a local kit checkout in place of the kit's remote; <version> is any revision there
 
 A release is an annotated tag vMAJOR.MINOR.PATCH on the kit's remote; its message holds the
@@ -25,15 +26,17 @@ Runs in the git checkout holding the current directory, configured by `epicycle.
 its root (fields in brackets are optional):
 
   version, commit   the pinned kit version and commit; install writes them
-  skills, agents    the names taken from the kit's skills/ and agents/
-  gate              the pre-commit gate: command, [directory] (default: the root) and
-                    [skip] (the paths whose commits skip it)
-  scopes            commit scopes: list, and [command] printing more
-  lfs               true or false: Git LFS on or off
-  [protected]       branch names pre-push refuses to update on any remote (default: none)
+  check             the project's check, run from the checkout root: a command, or commit
+                    (pre-commit runs it on every commit) and [merge] (what passes before a
+                    merge; default: commit); a command string names both
+  [checkout]        commands run from a checkout's root: [setup] after its creation,
+                    [teardown] before its removal, [prune] sweeping leftovers of checkouts gone
 
-The kit's own checkout consumes its working tree (`.epicycle` links to `.`): check reads its
-`blocks/`, and install, update and check --from refuse.
+Any other field is refused. Git LFS is on where a tracked `.gitattributes` sets
+`filter=lfs` on a non-comment line; pre-push refuses every update of the remote's default branch.
+
+The kit's own checkout consumes its working tree (`.epicycle` links to `.`): doctor reads its
+`blocks/`, and install, update and doctor --from refuse.
 
 Environment: EPICYCLE_REMOTE (git URL of the kit), EPICYCLE_ARCHIVE (archive URL with
 {commit}), EPICYCLE_CACHE (archive cache directory).
@@ -57,21 +60,44 @@ from pathlib import Path
 sys.dont_write_bytecode = True  # runs leave no __pycache__ in lib/
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 from epicycle import config as kit_config  # noqa: E402
+from epicycle import check as kit_check  # noqa: E402
+from epicycle.check import (  # noqa: E402
+    AGENTS_MD, CONVENTIONS, block_problems, find_blocks, first_difference, outside_code, read_lines,
+    retired_block, split_code, words)
 
 REMOTE = "https://github.com/astralarium/epicycle.git"
 ARCHIVE = "https://github.com/astralarium/epicycle/archive/{commit}.tar.gz"
 CONFIG = kit_config.CONFIG
 KIT_DIR = ".epicycle"
 HOOKS_PATH = ".epicycle/hooks"
-ALWAYS_TAKEN = ("hooks", "bin", "lib")
-# Link directory -> config key; each taken name links to ../../.epicycle/<key>/<name><suffix>.
+ALWAYS_TAKEN = ("hooks", "bin", "lib", "blocks", "skills", "agents")
+# Link directory -> kit folder; each skill or agent of the kit links to
+# ../../.epicycle/<folder>/<name><suffix>.
 LINKS = ((".claude/skills", "skills", ""), (".agents/skills", "skills", ""), (".claude/agents", "agents", ".md"))
 
-WORKFLOW_KEYS = (
-    "Models", "Spec", "Increments", "Epic preconditions", "Plan", "Commit format", "Branches",
-    "Worktree", "Base check", "Gates", "Always reviewed", "Architecture", "Acceptance",
-    "User checks", "UI driver", "Design phase",
-)
+WORKFLOW = "## Workflow"
+OWN_PROSE = "a section of the project's own in AGENTS.md states it"
+# Key of the removed ## Workflow section of AGENTS.md -> where its value lives now.
+WORKFLOW_HOMES = {
+    "Models": "deliver and the conventions block state the model tier per role; delete it",
+    "Spec": OWN_PROSE,
+    "Increments": OWN_PROSE,
+    "Epic preconditions": OWN_PROSE,
+    "Plan": "deliver states it: the plan doc the user names, else plan/<nn>-<slug>.md; delete it",
+    "Commit format": "the conventions block states it; delete it",
+    "Branches": "deliver and the conventions block state them: <type>/<slug>; delete it",
+    "Worktree": "deliver states its git worktree commands; delete it",
+    "Base check": "the verify skill holds it, else check.commit of epicycle.json",
+    "Gates": "the verify skill holds the check per change kind, else check.commit of epicycle.json; "
+             "check.merge of epicycle.json runs at each milestone and before a PR is marked ready",
+    "Always reviewed": "deliver reviews every change and every task; delete it",
+    "Architecture": OWN_PROSE,
+    "Acceptance": OWN_PROSE,
+    "User checks": "the verify skill holds them",
+    "UI driver": "found by its block markers: the skill holding ui-workflow, the agent holding "
+                 "ui-driver; delete it",
+    "Design phase": OWN_PROSE,
+}
 
 CLAUDE_SETTINGS = ".claude/settings.json"
 CODEX_HOOKS = ".codex/hooks.json"
@@ -90,23 +116,15 @@ ASK = tuple(
     for tool in ("Edit", "Write")
 )
 
-NAME = re.compile(r"[a-z0-9][a-z0-9._-]*")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
-MARKER = re.compile(r" {0,3}<!-- epicycle:([a-z0-9][a-z0-9-]*) -->[ \t]*")
-FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
 MARKER_TEXT = "<!-- epicycle:"
-# The block every agent loads, in AGENTS.md; CLAUDE.md imports AGENTS.md for Claude Code.
-CONVENTIONS = "conventions"
-AGENTS_MD = "AGENTS.md"
+# CONVENTIONS, the block every agent loads, sits in AGENTS_MD; CLAUDE.md imports AGENTS.md for
+# Claude Code.
 CLAUDE_MD = "CLAUDE.md"
 AGENTS_IMPORT = re.compile(r"(?:^|\s)@(?:\./)?AGENTS\.md(?=\s|$)")
-# Retired block -> the block holding its text.
-RETIRED = {"subagents": CONVENTIONS, "prose": CONVENTIONS, "comments": CONVENTIONS, "reviews": CONVENTIONS}
-
-
-class Failure(Exception):
-    """A refusal with its reason; the command exits 1."""
+# A refusal with its reason; the command exits 1.
+Failure = kit_config.ConfigError
 
 
 def git(*args, cwd=None, check=True, env=None):
@@ -214,7 +232,7 @@ class ReleaseKit:
         self.listed = {}  # tag name -> commit, as releases() last listed them
 
     def tag_entry(self, version):
-        """The cache entry of a tag's commit, per remote, so check runs offline once the archive is
+        """The cache entry of a tag's commit, per remote, so doctor runs offline once the archive is
         cached too."""
         return f"{hashlib.sha256(self.remote.encode()).hexdigest()[:16]}-{version}.commit"
 
@@ -336,11 +354,20 @@ def tag_messages(repository, versions):
     return [(v, found.get(v)) for v in versions]
 
 
-def taken(files, config):
-    """The kit files the config takes, keyed by kit path."""
-    prefixes = [f"{p}/" for p in ALWAYS_TAKEN] + [f"skills/{s}/" for s in config["skills"]]
-    exact = {f"agents/{a}.md" for a in config["agents"]}
-    return {p: e for p, e in files.items() if p in exact or any(p.startswith(x) for x in prefixes)}
+def taken(files):
+    """The kit files install takes, keyed by kit path: every skill and agent among them."""
+    prefixes = tuple(f"{p}/" for p in ALWAYS_TAKEN)
+    return {p: e for p, e in files.items() if p.startswith(prefixes)}
+
+
+def kit_names(files):
+    """Kit folder -> the names of the kit's skills (skills/<name>/SKILL.md) or agents
+    (agents/<name>.md), sorted."""
+    skills = {p.split("/")[1] for p in files if p.startswith("skills/") and p.count("/") == 2
+              and p.endswith("/SKILL.md")}
+    agents = {p[len("agents/"):-len(".md")] for p in files if p.startswith("agents/") and p.count("/") == 1
+              and p.endswith(".md")}
+    return {"skills": sorted(skills), "agents": sorted(agents)}
 
 
 def blocks(files):
@@ -348,18 +375,7 @@ def blocks(files):
             if p.startswith("blocks/") and p.endswith(".md") and "/" not in p[len("blocks/"):]}
 
 
-def missing_names(files, config):
-    """Taken skills and agents the kit lacks."""
-    out = [f"skill {s}" for s in config["skills"] if f"skills/{s}/SKILL.md" not in files]
-    return out + [f"agent {a}" for a in config["agents"] if f"agents/{a}.md" not in files]
-
-
 # --- config ------------------------------------------------------------------------------
-
-
-def names(value):
-    """A list of skill or agent names."""
-    return isinstance(value, list) and all(isinstance(n, str) and NAME.fullmatch(n) for n in value)
 
 
 def pin_field_problems(config, pinned):
@@ -370,7 +386,7 @@ def pin_field_problems(config, pinned):
         if value is not None and not isinstance(value, str):
             problems.append(f"{key} must be a string")
         elif pinned and not value:
-            problems.append(f"{key} is required; epicycle install pins it")
+            problems.append(f"{key} is required; epc install pins it")
     commit = config.get("commit")
     if isinstance(commit, str) and commit and not COMMIT.fullmatch(commit):
         problems.append("commit must be a full 40-character commit id")
@@ -382,30 +398,13 @@ def config_problems(config, pinned):
     hooks' fields follow lib/epicycle/config.py."""
     if not isinstance(config, dict):
         return ["must be a JSON object"]
-    problems = []
-    known = {"version", "commit", "skills", "agents", *kit_config.SECTIONS, *kit_config.FIELDS}
-    problems += [f"unknown field {k!r}" for k in config if k not in known]
-    problems += pin_field_problems(config, pinned)
-    for key in ("skills", "agents"):
-        problems += kit_config.field_problems(key, config.get(key), (names, "a list of names"), True)
-        value = config.get(key)
-        if isinstance(value, list) and len(set(map(str, value))) != len(value):
-            problems.append(f"{key} lists a name twice")
-    for key, fields in kit_config.SECTIONS.items():
-        value = config.get(key)
-        if isinstance(value, dict):
-            problems += [f"unknown field '{key}.{k}'" for k in value if k not in fields]
+    problems = pin_field_problems(config, pinned)
     return problems + kit_config.problems(config)
 
 
-def names_valid(config):
-    """The config names its skills and agents validly."""
-    return names(config.get("skills")) and names(config.get("agents"))
-
-
-def takes_known_paths(config):
-    """The config pins a commit and names its skills and agents validly."""
-    return names_valid(config) and isinstance(config.get("commit"), str) and bool(COMMIT.fullmatch(config["commit"]))
+def pins_commit(config):
+    """The config pins a full commit id."""
+    return isinstance(config.get("commit"), str) and bool(COMMIT.fullmatch(config["commit"]))
 
 
 def is_kit(root):
@@ -428,11 +427,19 @@ def working_tree(root):
     return files
 
 
-def load_config(root):
-    try:
-        return kit_config.read(root)
-    except kit_config.ConfigError as error:
-        raise Failure(str(error))
+def nesting(text, at):
+    """How many JSON objects and arrays enclose position at of text, strings aside."""
+    depth, quoted, escaped = 0, False, False
+    for char in text[:at]:
+        if quoted:
+            escaped, quoted = (False, True) if escaped else (char == "\\", char != '"')
+        elif char == '"':
+            quoted = True
+        elif char in "{[":
+            depth += 1
+        elif char in "}]":
+            depth -= 1
+    return depth
 
 
 def pinned_text(text, config, version, commit):
@@ -441,8 +448,10 @@ def pinned_text(text, config, version, commit):
     edited, missing = text, []
     for key, value in (("version", version), ("commit", commit)):
         pattern = re.compile(rf'("{key}"\s*:\s*)"[^"\\]*"')
-        edited, found = pattern.subn(lambda m: m.group(1) + json.dumps(value), edited, count=1)
-        if not found:
+        top = next((m for m in pattern.finditer(edited) if nesting(edited, m.start()) == 1), None)
+        if top:
+            edited = edited[:top.start()] + top.group(1) + json.dumps(value) + edited[top.end():]
+        else:
             missing.append(f'"{key}": {json.dumps(value)},')
     # Missing keys open the object, each followed by the space before its first key.
     opening = re.match(r"\s*\{(\s*)", edited)
@@ -460,102 +469,6 @@ def pinned_text(text, config, version, commit):
 
 # --- blocks ------------------------------------------------------------------------------
 
-SEPARATOR_ROW = re.compile(r"\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?")
-RULE = re.compile(r"([-*_=])(\s*\1){2,}")
-LINE_MARKUP = re.compile(r"(>\s*)*([-*+]\s+|\d+[.)]\s+|#{1,6}\s+)?")
-ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
-CELL_BORDER = re.compile(r"(?<!\\)\|")
-CODE_SPAN = re.compile(r"(`+)(.+?)\1")
-# Emphasis delimiters: a run of * or _ opening a word, or closing it before trailing punctuation.
-EMPHASIS = re.compile(r"^[*_]+|[*_]+(?=[^\w*_]*$)")
-
-
-def words(text):
-    """The words of Markdown text with whitespace, markup and escapes aside; code spans literal."""
-    out, paragraph = [], []
-    for line in text.splitlines() + [""]:
-        line = line.strip()
-        if not line:
-            out += paragraph_words(" ".join(paragraph))
-            paragraph = []
-        elif not (RULE.fullmatch(line) or ("-" in line and SEPARATOR_ROW.fullmatch(line))):
-            paragraph.append(line[LINE_MARKUP.match(line).end():])
-    return out
-
-
-def paragraph_words(text):
-    """The words of one paragraph, its lines joined, so a code span may wrap."""
-    out, at = [], 0
-    for span in [*CODE_SPAN.finditer(text), None]:
-        prose = text[at:span.start() if span else len(text)]
-        prose = ESCAPE.sub(r"\1", CELL_BORDER.sub(" ", prose))
-        out += [w for w in (EMPHASIS.sub("", w) for w in prose.split()) if w]
-        if span:
-            out.append("`" + " ".join(span.group(2).split()) + "`")
-            at = span.end()
-    return out
-
-
-def first_difference(kit, here):
-    for i, (a, b) in enumerate(zip(kit, here)):
-        if a != b:
-            return f'at word {i + 1}: "{a}" in the kit, "{b}" here'
-    if len(kit) > len(here):
-        return f'at word {len(here) + 1}: "{kit[len(here)]}" in the kit, the block ends here'
-    return f'at word {len(kit) + 1}: the kit block ends, "{here[len(kit)]}" here'
-
-
-class Block:
-    """One marked block in a project file: the marker lines and the lines between them."""
-
-    def __init__(self, name, start, end):
-        self.name, self.start, self.end = name, start, end
-
-
-def split_code(lines):
-    """([(index, line without its newline)] of the lines outside fenced code blocks and their fences,
-    the index of the opening line of a fence the file leaves open, else None)."""
-    outside, fence, opened = [], None, None
-    for i, line in enumerate(lines):
-        line = line.rstrip("\r\n")
-        opens = FENCE.match(line)
-        if opens and opens.group(1)[0] == "`" and "`" in line[opens.end():]:
-            opens = None  # a backtick fence's info string holds no backtick
-        if fence:
-            if opens and opens.group(1)[0] == fence[0] and len(opens.group(1)) >= len(fence) \
-                    and not line[opens.end():].strip():
-                fence = None
-            continue
-        if opens:
-            fence, opened = opens.group(1), i
-            continue
-        outside.append((i, line))
-    return outside, opened if fence else None
-
-
-def outside_code(lines):
-    return split_code(lines)[0]
-
-
-def find_blocks(rel, lines):
-    """The marker pairs of a file's lines, code blocks aside; raises on an unpaired or crossed marker."""
-    found, open_at = [], None
-    for i, line in outside_code(lines):
-        match = MARKER.fullmatch(line)
-        if not match:
-            continue
-        if open_at is None:
-            open_at = (match.group(1), i)
-        elif match.group(1) != open_at[0]:
-            raise Failure(f"{rel}:{open_at[1] + 1}: block {open_at[0]} is closed by a {match.group(1)} marker at line {i + 1}")
-        else:
-            found.append(Block(open_at[0], open_at[1], i))
-            open_at = None
-    if open_at:
-        raise Failure(f"{rel}:{open_at[1] + 1}: block {open_at[0]} has no closing marker")
-    return found
-
-
 def marked_files(root):
     """Project files holding a block marker, outside .epicycle/ and nested consumers."""
     run = git("grep", "-lIz", "--untracked", "-F", "-e", MARKER_TEXT, "--", ".", f":!{KIT_DIR}",
@@ -564,18 +477,6 @@ def marked_files(root):
         raise Failure(f"git grep: {run.stderr.decode(errors='replace').strip()}")
     rels = sorted(p for p in run.stdout.decode().split("\0") if p)
     return [rel for rel in rels if not any((root / d / CONFIG).is_file() for d in list(Path(rel).parents)[:-1])]
-
-
-def read_lines(root, rel, why=""):
-    """A project file's lines with their newlines; [] for a missing file. why prefixes the reason
-    of the failure for a file that is not UTF-8."""
-    try:
-        with open(root / rel, encoding="utf-8", newline="") as f:
-            return f.readlines()
-    except FileNotFoundError:
-        return []
-    except UnicodeDecodeError as error:
-        raise Failure(f"{rel}: {why}is not valid UTF-8 ({error.reason} at byte {error.start})")
 
 
 def project_blocks(root):
@@ -591,7 +492,7 @@ def project_blocks(root):
 
 def filled(lines, found, texts):
     """The lines with each block's content replaced by the kit text, but for a block whose words
-    already match it (as check compares them), which keeps the project's formatting."""
+    already match it (as doctor compares them), which keeps the project's formatting."""
     out, at = [], 0
     for block in found:
         out += lines[at:block.start + 1]
@@ -623,13 +524,6 @@ def with_conventions(lines, text):
     return before + gap_before + block + gap_after + after
 
 
-def retired_block(name, texts):
-    """For a retired block whose replacement the kit has: what replaces it; else None."""
-    if RETIRED.get(name) in texts:
-        return f"retired; the {RETIRED[name]} block replaces it"
-    return None
-
-
 # --- install and update ------------------------------------------------------------------
 
 
@@ -637,7 +531,7 @@ def checkout_root():
     try:
         return kit_config.checkout_root()
     except kit_config.ConfigError:
-        raise Failure("run epicycle inside the project's git checkout")
+        raise Failure("run epc inside the project's git checkout")
 
 
 def write_entry(path, entry, umask):
@@ -653,8 +547,8 @@ def install(args, update):
     root = checkout_root()
     if is_kit(root):
         raise Failure(f"this checkout is the kit: its {KIT_DIR} links to its working tree; "
-                      "edit its blocks and links in place, then run epicycle check")
-    text, config = load_config(root)
+                      "edit its blocks and links in place, then run epc doctor")
+    text, config = kit_config.read(root)
     if not isinstance(config, dict):
         raise Failure(f"{CONFIG}: must be a JSON object")
     # The version and the pin alone pick the installer; that version's installer checks the rest of
@@ -676,7 +570,7 @@ def install(args, update):
     notes = None  # (heading, [(release, its notes)]) for update to the newest release
     if newest and update:
         if pinned == [version, commit]:
-            print(f"epicycle: already on the newest release {version} ({short(commit)})")
+            print(f"epc: already on the newest release {version} ({short(commit)})")
             return 0
         since, last = release_key(pinned[0]), release_key(version)
         if since and since > last:
@@ -702,14 +596,11 @@ def install(args, update):
 def lay_out(root, args, update, text, config, version, commit, files):
     """Install the kit files of version at commit: the copy, the links, the blocks and the pin."""
     # A version with another installer installs itself, so each version lays out its own copy.
-    if "bin/epicycle" in files and os.environ.get(HANDED_OFF) != "1" and not runs_installer(files):
+    if INSTALLER in files and os.environ.get(HANDED_OFF) != "1" and not runs_installer(files):
         return hand_off(files, [args.command, version, *(["--from", args.source] if args.source else [])])
     problems = config_problems(config, pinned=update)
     if problems:
         raise Failure("\n".join(f"{CONFIG}: {p}" for p in problems))
-    missing = missing_names(files, config)
-    if missing:
-        raise Failure(f"kit {version} ({short(commit)}) has no " + ", ".join(missing))
     texts = blocks(files)
     edits = {}  # project file, resolved through links -> its new lines
     for rel, lines, found in project_blocks(root):
@@ -734,8 +625,9 @@ def lay_out(root, args, update, text, config, version, commit, files):
             if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
                 raise Failure(f"{folder.relative_to(root)} must be a directory, not a link or file")
     links = []
+    kit = kit_names(files)
     for directory, key, suffix in LINKS:
-        for name in config[key]:
+        for name in kit[key]:
             link = root / directory / f"{name}{suffix}"
             if (link.exists() or link.is_symlink()) and not is_kit_link(link):
                 raise Failure(f"{directory}/{name}{suffix} exists and is the project's own; rename it to take the kit's")
@@ -745,7 +637,7 @@ def lay_out(root, args, update, text, config, version, commit, files):
     os.umask(umask)
     staging = Path(tempfile.mkdtemp(prefix=".epicycle.", dir=root))
     try:
-        for path, entry in sorted(taken(files, config).items()):
+        for path, entry in sorted(taken(files).items()):
             write_entry(staging / path, entry, umask)
         os.chmod(staging, 0o777 & ~umask)
         old = root / KIT_DIR
@@ -782,19 +674,19 @@ def lay_out(root, args, update, text, config, version, commit, files):
 
     before = config.get("version")
     if update and before:
-        print(f"epicycle: updated {before} ({short(config['commit'])}) to {version} ({short(commit)})")
+        print(f"epc: updated {before} ({short(config['commit'])}) to {version} ({short(commit)})")
     else:
-        print(f"epicycle: installed {version} ({short(commit)})")
+        print(f"epc: installed {version} ({short(commit)})")
     if conventions:
-        print(f"epicycle: {conventions}")
+        print(f"epc: {conventions}")
     if hooks_path(root) != HOOKS_PATH:
-        print(f"epicycle: set up hooks with: git config core.hooksPath {HOOKS_PATH}")
+        print(f"epc: set up hooks with: git config core.hooksPath {HOOKS_PATH}")
     return 0
 
 
 def print_notes(heading, notes):
     """The release notes of each release in notes; heading names which."""
-    print(f"epicycle: release notes {heading}; make the edits they name:")
+    print(f"epc: release notes {heading}; make the edits they name:")
     for version, message in notes:
         print(f"{version}:")
         for line in (message or "(a lightweight tag: no notes)").splitlines():
@@ -803,13 +695,15 @@ def print_notes(heading, notes):
 
 # Set for the installer a hand-off runs: it installs itself.
 HANDED_OFF = "EPICYCLE_INSTALLER"
+# The kit path of the installer, this command.
+INSTALLER = "bin/epc"
 
 
 def runs_installer(files):
-    """The running bin/epicycle and lib/ are those of the kit files."""
+    """The running bin/epc and lib/ are those of the kit files."""
     here = Path(__file__).resolve().parent.parent
     for path, entry in files.items():
-        if path == "bin/epicycle" or path.startswith("lib/"):
+        if path == INSTALLER or path.startswith("lib/"):
             mine = here / path
             if entry.link or mine.is_symlink() or not mine.is_file() or mine.read_bytes() != entry.data:
                 return False
@@ -823,10 +717,10 @@ def hand_off(files, arguments):
     scratch = Path(tempfile.mkdtemp(prefix="epicycle-installer."))
     try:
         for path, entry in files.items():
-            if path == "bin/epicycle" or path.startswith("lib/"):
+            if path == INSTALLER or path.startswith("lib/"):
                 write_entry(scratch / path, entry, umask)
         env = dict(os.environ, **{HANDED_OFF: "1"})
-        return subprocess.run([str(scratch / "bin" / "epicycle"), *arguments], env=env).returncode
+        return subprocess.run([str(scratch / INSTALLER), *arguments], env=env).returncode
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
@@ -839,7 +733,7 @@ def hooks_path(root):
     return git("config", "core.hooksPath", cwd=root, check=False).stdout.decode().strip()
 
 
-# --- check -------------------------------------------------------------------------------
+# --- doctor ------------------------------------------------------------------------------
 
 
 def check_copy(root, kit_files, commit):
@@ -873,11 +767,12 @@ def check_copy(root, kit_files, commit):
     return problems
 
 
-def check_links(root, config):
+def check_links(root, names):
+    """The links to each skill and agent of the kit; names: kit_names of its files."""
     problems = []
     expected = set()
     for directory, key, suffix in LINKS:
-        for name in config[key]:
+        for name in names[key]:
             link = root / directory / f"{name}{suffix}"
             expected.add(link)
             target = f"../../{KIT_DIR}/{key}/{name}{suffix}"
@@ -896,22 +791,20 @@ def check_links(root, config):
     return problems
 
 
-# Taken skills and agents that load the project's verify skill, which holds the verify block.
-VERIFY_USERS = ("deliver", "implementer", "reviewer")
-VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
+VERIFY_SKILL = kit_check.VERIFY_SKILL
 
 
-def check_verify_skill(root, config, texts, at):
-    """The verify skill the taken skills and agents load: present, holding the verify block with the
-    kit's words. A file check_blocks reads already has its words compared; a git-ignored one does
-    not."""
-    users = [name for name in config["skills"] + config["agents"] if name in VERIFY_USERS]
-    if not users:
-        return []
-    need = f"the taken {', '.join(users)} load the verify skill, which holds the verify block"
+def check_verify_skill(root, texts, at):
+    """The project's optional verify skill: where present, holding the verify block with the kit's
+    words. A file check_blocks reads already has its words compared; a git-ignored one does not."""
     path = root / VERIFY_SKILL
+    parts = Path(VERIFY_SKILL).parts
+    for i in range(1, len(parts) + 1):
+        link = root.joinpath(*parts[:i])
+        if link.is_symlink() and not link.exists():
+            return [f"link {Path(*parts[:i]).as_posix()} is broken; it points at {os.readlink(link)}"]
     if not path.is_file():
-        return [f"{VERIFY_SKILL} is missing; {need}"]
+        return []
     try:
         with open(path, encoding="utf-8", newline="") as f:
             lines = f.readlines()
@@ -920,7 +813,7 @@ def check_verify_skill(root, config, texts, at):
     except (UnicodeDecodeError, Failure) as error:
         return [f"{VERIFY_SKILL}: {error}"]
     if not found:
-        return [f"{VERIFY_SKILL} holds no verify block; {need}"]
+        return [f"{VERIFY_SKILL} holds no verify block; a verify skill opens with it"]
     if path.resolve() in compared or "verify" not in texts:
         return []
     kit = words(texts["verify"])
@@ -933,15 +826,10 @@ def check_blocks(root, texts, at):
     problems = []
     for rel, lines, found in project_blocks(root):
         for block in found:
-            where = f"{rel}:{block.start + 1}"
-            if block.name not in texts:
-                problems.append(f"{where}: block {block.name} is {retired_block(block.name, texts) or f'not in {at}'}")
-                continue
             if block.name == CONVENTIONS and (root / rel).resolve() != (root / AGENTS_MD).resolve():
-                problems.append(f"{where}: block {CONVENTIONS} belongs in {AGENTS_MD} alone, which every agent loads")
-            kit, here = words(texts[block.name]), words("".join(lines[block.start + 1:block.end]))
-            if kit != here:
-                problems.append(f"{where}: block {block.name} differs from {at} {first_difference(kit, here)}")
+                problems.append(f"{rel}:{block.start + 1}: block {CONVENTIONS} belongs in {AGENTS_MD} alone, "
+                                "which every agent loads")
+        problems += block_problems(rel, lines, found, texts, at)
     return problems
 
 
@@ -950,14 +838,14 @@ def check_conventions(root, texts):
     if CONVENTIONS not in texts:
         return []
     if not (root / AGENTS_MD).is_file():
-        return [f"{AGENTS_MD} is missing; epicycle install creates it holding the conventions block"]
+        return [f"{AGENTS_MD} is missing; epc install creates it holding the conventions block"]
     try:
         found = find_blocks(AGENTS_MD, read_lines(root, AGENTS_MD))
     except Failure as error:
         return [str(error)]
     if any(b.name == CONVENTIONS for b in found):
         return []
-    return [f"{AGENTS_MD} holds no conventions block; epicycle install adds it"]
+    return [f"{AGENTS_MD} holds no conventions block; epc install adds it"]
 
 
 def check_claude_import(root):
@@ -975,33 +863,28 @@ def check_claude_import(root):
 
 
 def check_workflow(root):
-    path = root / "AGENTS.md"
+    """A leftover ## Workflow section of AGENTS.md, and per key in it, where its value lives."""
+    path = root / AGENTS_MD
     if not path.is_file():
-        return ["AGENTS.md is missing; it holds the ## Workflow section"]
+        return []
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except UnicodeDecodeError as error:
-        return [f"AGENTS.md is not valid UTF-8 ({error.reason} at byte {error.start})"]
-    try:
-        start = next(i for i, line in enumerate(lines) if line.strip() == "## Workflow")
-    except StopIteration:
-        return ["AGENTS.md has no ## Workflow section"]
-    problems, seen = [], set()
-    for number, line in enumerate(lines[start + 1:], start + 2):
-        if re.match(r"#{1,2}\s", line):
+        lines = read_lines(root, AGENTS_MD)
+    except Failure as error:
+        return [str(error)]
+    start = next((i for i, line in outside_code(lines) if line.strip() == WORKFLOW), None)
+    if start is None:
+        return []
+    problems = [f"{AGENTS_MD}:{start + 1}: the {WORKFLOW} section is removed; move each value to its "
+                "home, then delete the section"]
+    for i, line in outside_code(lines):
+        if i <= start:
+            continue
+        if re.match(r"#{1,2}\s", line) or line.startswith(MARKER_TEXT):
             break
-        if not re.match(r"[-*+]\s", line):
-            continue
-        match = re.match(r"[-*+]\s+(\*\*|__)(.+?)\1\s*:", line)
-        if not match:
-            problems.append(f"AGENTS.md:{number}: Workflow bullet is not in the form - **Key**: value")
-            continue
-        key = match.group(2).strip()
-        if key not in WORKFLOW_KEYS:
-            problems.append(f"AGENTS.md:{number}: unknown Workflow key {key!r}")
-        elif key in seen:
-            problems.append(f"AGENTS.md:{number}: Workflow key {key!r} appears twice")
-        seen.add(key)
+        match = re.match(r"\s*[-*+]\s+(\*\*|__)(.+?)\1\s*:", line)
+        key = match and match.group(2).strip()
+        if key in WORKFLOW_HOMES:
+            problems.append(f"{AGENTS_MD}:{i + 1}: Workflow key {key}: {WORKFLOW_HOMES[key]}")
     return problems
 
 
@@ -1063,16 +946,16 @@ def pin_problems(source, config):
     return [] if resolved == commit else [f"{CONFIG}: {version} points at {short(resolved)}, but {CONFIG} pins {short(commit)}"]
 
 
-def check(args):
+def doctor(args):
     root = checkout_root()
     kit = is_kit(root)
     if kit and args.source:
-        raise Failure(f"this checkout is the kit: its {KIT_DIR} links to its working tree, which check reads; "
+        raise Failure(f"this checkout is the kit: its {KIT_DIR} links to its working tree, which doctor reads; "
                       "drop --from")
     problems = []
     config = None
     try:
-        _, config = load_config(root)
+        _, config = kit_config.read(root)
         problems += [f"{CONFIG}: {p}" for p in config_problems(config, pinned=not kit)]
         config = config if isinstance(config, dict) else None
     except Failure as error:
@@ -1080,19 +963,16 @@ def check(args):
     if config is not None and kit:
         problems += [f"{CONFIG}: {key} stays unset in the kit, which consumes its working tree"
                      for key in ("version", "commit") if key in config]
-        if names_valid(config):
-            files = working_tree(root)
-            missing = missing_names(files, config)
-            if missing:
-                problems.append(f"{CONFIG}: the kit's working tree has no " + ", ".join(missing))
-            problems += check_links(root, config)
-            problems += check_verify_skill(root, config, blocks(files), "the kit's working tree")
-            try:
-                problems += check_blocks(root, blocks(files), "the kit's working tree")
-            except Failure as error:
-                problems.append(str(error))
-            problems += check_conventions(root, blocks(files))
-    elif config is not None and takes_known_paths(config):
+        files = working_tree(root)
+        names = kit_names(files)
+        problems += check_links(root, names)
+        problems += check_verify_skill(root, blocks(files), "the kit's working tree")
+        try:
+            problems += check_blocks(root, blocks(files), "the kit's working tree")
+        except Failure as error:
+            problems.append(str(error))
+        problems += check_conventions(root, blocks(files))
+    elif config is not None and pins_commit(config):
         commit = config["commit"]
         source = kit_source(args)
         problems += pin_problems(source, config)
@@ -1101,19 +981,17 @@ def check(args):
         except Failure as error:
             problems.append(str(error))
         else:
-            missing = missing_names(files, config)
-            if missing:
-                problems.append(f"{CONFIG}: kit commit {short(commit)} has no " + ", ".join(missing))
-            problems += check_copy(root, taken(files, config), commit)
-            problems += check_links(root, config)
-            problems += check_verify_skill(root, config, blocks(files), f"kit commit {short(commit)}")
+            names = kit_names(files)
+            problems += check_copy(root, taken(files), commit)
+            problems += check_links(root, names)
+            problems += check_verify_skill(root, blocks(files), f"kit commit {short(commit)}")
             try:
                 problems += check_blocks(root, blocks(files), f"kit commit {short(commit)}")
             except Failure as error:
                 problems.append(str(error))
             problems += check_conventions(root, blocks(files))
     elif config is not None:
-        problems.append(f"copy, links and blocks unchecked until {CONFIG} pins a commit and names valid skills and agents")
+        problems.append(f"copy, links and blocks unchecked until {CONFIG} pins a commit")
     if hooks_path(root) != HOOKS_PATH:
         current = hooks_path(root) or "unset"
         problems.append(f"core.hooksPath is {current}, not {HOOKS_PATH}; run: git config core.hooksPath {HOOKS_PATH}")
@@ -1121,31 +999,34 @@ def check(args):
     problems += check_claude_import(root)
     problems += check_workflow(root)
     for problem in problems:
-        print(f"epicycle check: {problem}", file=sys.stderr)
+        print(f"epc doctor: {problem}", file=sys.stderr)
     if problems:
-        print(f"epicycle check: {len(problems)} failed", file=sys.stderr)
+        print(f"epc doctor: {len(problems)} failed", file=sys.stderr)
     elif kit:
-        print("epicycle check: the kit's working tree ok")
+        print("epc doctor: the kit's working tree ok")
     else:
-        print(f"epicycle check: {config['version']} ({short(config['commit'])}) ok")
+        print(f"epc doctor: {config['version']} ({short(config['commit'])}) ok")
     return 1 if problems else 0
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="epicycle", description="Install, update and check epicycle.")
+    if sys.argv[1:2] == ["check"]:
+        print("epc check: renamed; run epc doctor", file=sys.stderr)
+        return 1
+    parser = argparse.ArgumentParser(prog="epc", description="Install, update and examine a project's copy of epicycle.")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("install", "update", "check"):
+    for name in ("install", "update", "doctor"):
         sub = commands.add_parser(name)
-        if name != "check":
+        if name != "doctor":
             sub.add_argument("version", nargs="?")
         sub.add_argument("--from", dest="source", metavar="PATH", help="a local kit checkout in place of a release")
     args = parser.parse_args()
     try:
-        if args.command == "check":
-            return check(args)
+        if args.command == "doctor":
+            return doctor(args)
         return install(args, update=args.command == "update")
     except Failure as error:
-        print(f"epicycle {args.command}: {error}", file=sys.stderr)
+        print(f"epc {args.command}: {error}", file=sys.stderr)
         return 1
 
 

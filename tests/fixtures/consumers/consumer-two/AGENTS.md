@@ -1,8 +1,4 @@
-# Consumer subset
-
-## Workflow
-
-- **Gates**: `true`.
+# Consumer two
 
 <!-- epicycle:block-one -->
 <!-- epicycle:block-one -->

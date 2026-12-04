@@ -1,5 +1,5 @@
-"""bin/check-commit-message in a checkout whose epicycle.json lists scopes and names a scope
-command."""
+"""bin/check-commit-message, and the commit-msg hook running it, in a checkout whose epicycle.json
+lists no scopes: any well-formed scope passes."""
 
 import json
 import os
@@ -12,13 +12,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CHECKER = ROOT / "bin" / "check-commit-message"
+HOOK = ROOT / "hooks" / "commit-msg"
 
 ENV = {k: v for k, v in os.environ.items()
        if not k.startswith(("GIT_", "EPICYCLE_", "KIT_")) and k != "CLAUDE_PROJECT_DIR"}
 ENV.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
 
-CONFIG = {"version": "", "commit": "", "skills": [], "agents": [], "gate": {"command": "true"},
-          "scopes": {"list": ["app", "docs"], "command": "printf 'tools\\ndocs\\n'"}, "lfs": False}
+CONFIG = {"version": "", "commit": "", "check": "true"}
 
 # The footers of a `!` commit's closing paragraph, as commit-msg and scripts/release read them:
 # (case, closing paragraph, footer texts, the refusal or None).
@@ -51,10 +51,7 @@ class CommitMessageTest(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp(prefix="epicycle-commit-msg.")).resolve()
         self.addCleanup(shutil.rmtree, self.dir)
         subprocess.run(["git", "init", "-q", str(self.dir)], env=ENV, check=True)
-        self.configure(CONFIG)
-
-    def configure(self, data):
-        (self.dir / "epicycle.json").write_text(json.dumps(data))
+        (self.dir / "epicycle.json").write_text(json.dumps(CONFIG))
 
     def checker(self, *args):
         return subprocess.run([str(CHECKER), *args], cwd=self.dir, env=ENV, capture_output=True, text=True)
@@ -73,28 +70,37 @@ class CommitMessageTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, f"{message!r} passed")
         self.assertIn(f"commit message: {reason}", result.stderr)
 
-    def test_accepts_a_listed_scope_a_scope_the_scope_command_prints_several_scopes_and_none(self):
+    def test_commit_msg_passes_a_scope_the_project_never_listed_and_refuses_a_scope_with_a_space(self):
+        (self.dir / "message").write_text("feat(never-listed): add a thing\n")
+        passed = subprocess.run([str(HOOK), str(self.dir / "message")], cwd=self.dir, env=ENV, capture_output=True,
+                                text=True)
+        self.assertEqual(passed.returncode, 0, passed.stderr)
+        (self.dir / "message").write_text("feat(my pkg): add a thing\n")
+        refused = subprocess.run([str(HOOK), str(self.dir / "message")], cwd=self.dir, env=ENV, capture_output=True,
+                                 text=True)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("commit message: scope `my pkg` is not a scope: a scope holds letters, digits", refused.stderr)
+
+    def test_accepts_any_scope_several_scopes_and_none(self):
         self.assert_accepts("feat(app): add a thing\n", "fix(tools): mend a tool\n",
                             "docs(app,tools): describe both\n", "chore: tidy up\n")
 
     def test_accepts_a_scope_with_the_characters_package_names_use(self):
-        self.configure(dict(CONFIG, scopes={"list": ["My_pkg.v2-x"], "command": "printf 'other_pkg.js\\n'"}))
         self.assert_accepts("chore(My_pkg.v2-x): tidy up\n", "fix(other_pkg.js,My_pkg.v2-x): mend both\n")
 
-    def test_refuses_a_listed_scope_outside_the_scope_characters_naming_it(self):
-        self.configure(dict(CONFIG, scopes={"list": ["app", "my pkg"]}))
-        self.assert_refuses("feat(app): add a thing\n", "epicycle.json: scopes.list: `my pkg` is not a scope")
+    def test_refuses_a_scope_outside_the_scope_characters_naming_each(self):
+        self.assert_refuses("feat(app,@org/pkg): add a thing\n", "scope `@org/pkg` is not a scope")
+        self.assert_refuses("feat(app,): add a thing\n", "scope `` is not a scope")
 
-    def test_refuses_a_scope_the_scope_command_prints_outside_the_scope_characters_naming_it(self):
-        self.configure(dict(CONFIG, scopes={"list": ["app"], "command": "printf '@org/pkg\\n'"}))
-        self.assert_refuses("feat(app): add a thing\n", "scopes.command `printf '@org/pkg\\n'` printed `@org/pkg` "
-                                                         "is not a scope")
+    def test_names_a_bad_scope_beside_the_headers_other_errors(self):
+        result = self.check("feat(ok,a b): Upper.\n")
+        self.assertEqual(result.returncode, 1)
+        for reason in ("scope `a b` is not a scope", "summary starts with an uppercase letter",
+                       "summary ends with a period"):
+            self.assertIn(f"commit message: {reason}", result.stderr)
 
     def test_refuses_an_unknown_type(self):
         self.assert_refuses("feature(app): add a thing\n", "type `feature` is not one of")
-
-    def test_refuses_an_unknown_scope(self):
-        self.assert_refuses("feat(nowhere): add a thing\n", "scope `nowhere` is not one of: app, docs, tools")
 
     def test_refuses_a_header_over_72_characters(self):
         header = "feat(app): " + "a" * 62
@@ -151,35 +157,10 @@ class CommitMessageTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("commit message: message is not valid UTF-8", result.stderr)
 
-    def test_refuses_a_config_without_a_required_field_naming_it_as_epicycle_check_does(self):
-        without_lfs = {k: v for k, v in CONFIG.items() if k != "lfs"}
-        for data, named in ((dict(CONFIG, scopes={"command": "printf 'tools\\n'"}), "scopes.list is required"),
-                            (dict(CONFIG, scopes={"list": "app"}), "scopes.list must be a list of non-empty strings"),
-                            (without_lfs, "lfs is required")):
-            with self.subTest(named=named):
-                self.configure(data)
-                result = self.checker("--scopes")
-                self.assertEqual(result.returncode, 1)
-                self.assertIn(f"epicycle.json: {named}", result.stderr)
-
-    def test_scopes_prints_the_configured_list_plus_the_scope_command_output(self):
+    def test_refuses_an_option_with_the_usage(self):
         result = self.checker("--scopes")
-        self.assertEqual((result.returncode, result.stdout), (0, "app\ndocs\ntools\n"), result.stderr)
-
-    def test_scopes_prints_the_list_alone_without_a_scope_command(self):
-        self.configure(dict(CONFIG, scopes={"list": ["app"]}))
-        self.assertEqual(self.checker("--scopes").stdout, "app\n")
-
-    def test_refuses_a_scoped_message_when_the_scope_command_fails_naming_it(self):
-        self.configure(dict(CONFIG, scopes={"list": ["app"], "command": "echo broken >&2; exit 3"}))
-        self.assert_refuses("feat(app): add a thing\n", "scopes.command `echo broken >&2; exit 3` exited 3: broken")
-
-    def test_runs_the_scope_command_at_the_checkout_root(self):
-        self.configure(dict(CONFIG, scopes={"list": [], "command": "cat scopes.txt"}))
-        (self.dir / "scopes.txt").write_text("rooted\n")
-        (self.dir / "sub").mkdir()
-        result = subprocess.run([str(CHECKER), "--scopes"], cwd=self.dir / "sub", env=ENV, capture_output=True, text=True)
-        self.assertEqual(result.stdout, "rooted\n", result.stderr)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("usage: check-commit-message <message file>", result.stderr)
 
     def test_the_kits_git_section_lists_the_types_the_checker_enforces(self):
         agents = (ROOT / "AGENTS.md").read_text()

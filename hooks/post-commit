@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Runs Git LFS's post-commit step (read-only lockable files) when epicycle.json turns Git LFS
-on and git-lfs is installed."""
+"""Runs Git LFS's post-commit step (read-only lockable files) where a tracked .gitattributes
+sets filter=lfs and git-lfs is installed."""
 import sys
 from pathlib import Path
 

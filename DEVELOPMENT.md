@@ -8,10 +8,10 @@ Once per clone, from the checkout root:
 
 ```sh
 git config core.hooksPath .epicycle/hooks
-bin/epicycle check
+bin/epc doctor
 ```
 
-The kit consumes its own working tree through the `.epicycle` link (`bin/epicycle` header).
+The kit consumes its own working tree through the `.epicycle` link (`bin/epc` header).
 After editing a block in `blocks/`, copy its text between its markers in `AGENTS.md` or the
 `verify` skill.
 
@@ -19,9 +19,9 @@ After editing a block in `blocks/`, copy its text between its markers in `AGENTS
 
 | Hook | Refuses |
 |---|---|
-| `pre-commit` | a commit while `./check` fails (`epicycle.json` gate) |
-| `commit-msg` | a message outside the Git section of `AGENTS.md`, with the scopes of `epicycle.json` |
-| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to a branch `epicycle.json` lists as `protected` |
+| `pre-commit` | a commit whose marked blocks differ from `blocks/`, or while `./check` fails (`epicycle.json` check.commit) |
+| `commit-msg` | a message outside the Git section of `AGENTS.md`; any well-formed scope passes |
+| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch |
 
 `git push --no-verify`, the user's own override, skips `pre-push` and its Git LFS upload.
 
@@ -30,26 +30,28 @@ The agent guard runs from `.claude/settings.json` (Claude Code) and `.codex/hook
 
 ## Tests
 
-`./check` is the gate. Fixture marker pairs stay empty; `tests/fixtures/epicycle.json` keeps
-`epicycle check` on the kit out of them. Levels, gates and reading failures: the `verify` skill
+`./check` is the check every commit runs; `./check --full`, the check before a merge, adds the
+package tests. Fixture marker pairs stay empty; `tests/fixtures/epicycle.json` keeps `epc doctor`
+on the kit out of them. The check per change kind and reading failures: the `verify` skill
 (`docs/skills/verify/SKILL.md`).
 
 The package tests in `tests/test_bootstrap.py` need `build`, `setuptools>=77` and
-`setuptools-scm>=8` in the Python running `./check`, and skip without them. Run them from a
-build venv, once set up anywhere outside the checkout:
+`setuptools-scm>=8` in the Python running `./check --full`, which fails without them. Run it
+from a build venv, once set up anywhere outside the checkout:
 
 ```sh
 python3 -m venv <build venv>
 <build venv>/bin/pip install build 'setuptools>=77' 'setuptools-scm>=8'
-PATH="<build venv>/bin:$PATH" ./check
+PATH="<build venv>/bin:$PATH" ./check --full
 ```
 
 ## Releases
 
-From a clean checkout:
+From a clean checkout, with the build venv of Tests on PATH, as the release runs
+`./check --full`:
 
 ```sh
-scripts/release
+PATH="<build venv>/bin:$PATH" scripts/release
 ```
 
 It tags `origin/main` as the next `vMAJOR.MINOR.PATCH` and pushes the tag; the commits since

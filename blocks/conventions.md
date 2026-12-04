@@ -36,8 +36,8 @@ no edit justifications, no debugging history.
 Conventional commits: `type(scope): summary`.
 
 - Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `ci`, `chore`, `style`, `revert`.
-- Scopes: those `epicycle.json` lists or its scopes command prints; comma-separate several;
-  omit for project-wide changes.
+- Scopes: the project's `AGENTS.md` describes them; letters, digits, `.`, `_` and `-`;
+  comma-separate several; omit for project-wide changes.
 - Header: at most 72 characters, then a blank line. Summary: imperative, lowercase start, no
   period.
 - Body: what changed and why.
@@ -46,32 +46,33 @@ Conventional commits: `type(scope): summary`.
   of their own.
 - Headers git writes itself pass: merges, reverts, `fixup!`, `squash!`, `amend!`.
 
-All work happens on a branch and reaches `main` through a PR the user merges with a merge
-commit. Commit each step whose gate passes, then push it; an epic's task branches stay local.
-Undo with `git revert`. Never merge to `main`, force-push, rewrite pushed history, or skip
-hooks.
+All work happens on a branch `<type>/<slug>`, the type its commit type (`fix/block-compare`),
+and reaches `main` through a PR the user merges with a merge commit. Commit each step whose
+check passes, then push it; an epic's task branches stay local. Undo with `git revert`. Never
+merge to `main`, force-push, rewrite pushed history, or skip hooks.
 
 What holds these rules, once `core.hooksPath` is `.epicycle/hooks`:
 
-- `pre-commit` runs the gate of `epicycle.json`; `commit-msg` checks the format above.
-- `pre-push` refuses a remote ref deletion, a non-fast-forward update and an update of a branch
-  `epicycle.json` lists as `protected`. `git push --no-verify` is the user's override.
+- `pre-commit` verifies the marked blocks against the kit's, then runs `check.commit` of
+  `epicycle.json`; `commit-msg` checks the format above.
+- `pre-push` refuses a remote ref deletion, a non-fast-forward update and every update of the
+  remote's default branch. `git push --no-verify` is the user's override.
 - The agent guard blocks, in every checkout, skipping the hooks (`commit -n`,
   `commit --no-verify`, `push --no-verify`), every `git stash` except `list` and `show` (every
   worktree shares the stash; commit work in progress on its branch) and `gh pr merge`; in the
   main checkout, discarding uncommitted work (`reset --hard`, `checkout -f`, `switch -f` or
   `--discard-changes`, `clean -f`). Work in a linked worktree.
-- The remote's branch protection keeps `main`; where the remote has none, list `main` in
-  `protected`.
+- The remote's branch protection keeps `main`.
 
 ## Delegation
 
 Utilize subagents for self-contained tasks.
-Pick the right model based on task complexity, by role (Workflow: Models):
+Pick the model tier by role; the orchestrator picks the real models at launch:
 
-- the worker model: the orchestrator, implementation, review rounds, sweeps, lookups;
-- the senior model, as subagents: planning an epic, milestone and final reviews, dispute
-  rulings, a stuck gate after two failed worker attempts.
+- worker, the session's default model: the orchestrator, implementation, review rounds,
+  sweeps, lookups;
+- senior, the most capable model available, as subagents: planning an epic, milestone and
+  final reviews, dispute rulings, a stuck check after two failed worker attempts.
 
 Be coy when launching subagent code reviews.
 Set goals and scope, but let the agent explore on its own.

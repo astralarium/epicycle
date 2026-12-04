@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Runs Git LFS's post-checkout step when epicycle.json turns Git LFS on. In a worktree
-`git worktree add` creates, hands off to that worktree's own copy (lib/epicycle/hooks.py)."""
+"""Runs Git LFS's post-checkout step where a tracked .gitattributes sets filter=lfs. In a
+worktree `git worktree add` creates, hands off to that worktree's own copy (lib/epicycle/hooks.py)."""
 import sys
 from pathlib import Path
 

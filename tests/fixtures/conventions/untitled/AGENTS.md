@@ -1,8 +1,3 @@
-## Workflow
-
-- **Spec**: the rules doc and the app doc in `design/docs/`.
-- **Gates**: `true` for every change.
-
 <!-- epicycle:conventions -->
 <!-- epicycle:conventions -->
 

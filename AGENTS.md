@@ -7,7 +7,7 @@ checker and the agent git guard. Projects take a plain copy of it in `.epicycle/
 - Setup, the hooks and releases: `DEVELOPMENT.md`.
 - The kit consumes its own working tree: `.epicycle` links to `.`.
 - Skills: the kit's in `skills/`; its own `verify` skill in `docs/skills/verify/`.
-- Gate: `./check`.
+- Check: `./check` on every commit; `./check --full` before a merge.
 
 <!-- epicycle:conventions -->
 
@@ -48,8 +48,8 @@ no edit justifications, no debugging history.
 Conventional commits: `type(scope): summary`.
 
 - Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `ci`, `chore`, `style`, `revert`.
-- Scopes: those `epicycle.json` lists or its scopes command prints; comma-separate several;
-  omit for project-wide changes.
+- Scopes: the project's `AGENTS.md` describes them; letters, digits, `.`, `_` and `-`;
+  comma-separate several; omit for project-wide changes.
 - Header: at most 72 characters, then a blank line. Summary: imperative, lowercase start, no
   period.
 - Body: what changed and why.
@@ -58,32 +58,33 @@ Conventional commits: `type(scope): summary`.
   of their own.
 - Headers git writes itself pass: merges, reverts, `fixup!`, `squash!`, `amend!`.
 
-All work happens on a branch and reaches `main` through a PR the user merges with a merge
-commit. Commit each step whose gate passes, then push it; an epic's task branches stay local.
-Undo with `git revert`. Never merge to `main`, force-push, rewrite pushed history, or skip
-hooks.
+All work happens on a branch `<type>/<slug>`, the type its commit type (`fix/block-compare`),
+and reaches `main` through a PR the user merges with a merge commit. Commit each step whose
+check passes, then push it; an epic's task branches stay local. Undo with `git revert`. Never
+merge to `main`, force-push, rewrite pushed history, or skip hooks.
 
 What holds these rules, once `core.hooksPath` is `.epicycle/hooks`:
 
-- `pre-commit` runs the gate of `epicycle.json`; `commit-msg` checks the format above.
-- `pre-push` refuses a remote ref deletion, a non-fast-forward update and an update of a branch
-  `epicycle.json` lists as `protected`. `git push --no-verify` is the user's override.
+- `pre-commit` verifies the marked blocks against the kit's, then runs `check.commit` of
+  `epicycle.json`; `commit-msg` checks the format above.
+- `pre-push` refuses a remote ref deletion, a non-fast-forward update and every update of the
+  remote's default branch. `git push --no-verify` is the user's override.
 - The agent guard blocks, in every checkout, skipping the hooks (`commit -n`,
   `commit --no-verify`, `push --no-verify`), every `git stash` except `list` and `show` (every
   worktree shares the stash; commit work in progress on its branch) and `gh pr merge`; in the
   main checkout, discarding uncommitted work (`reset --hard`, `checkout -f`, `switch -f` or
   `--discard-changes`, `clean -f`). Work in a linked worktree.
-- The remote's branch protection keeps `main`; where the remote has none, list `main` in
-  `protected`.
+- The remote's branch protection keeps `main`.
 
 ## Delegation
 
 Utilize subagents for self-contained tasks.
-Pick the right model based on task complexity, by role (Workflow: Models):
+Pick the model tier by role; the orchestrator picks the real models at launch:
 
-- the worker model: the orchestrator, implementation, review rounds, sweeps, lookups;
-- the senior model, as subagents: planning an epic, milestone and final reviews, dispute
-  rulings, a stuck gate after two failed worker attempts.
+- worker, the session's default model: the orchestrator, implementation, review rounds,
+  sweeps, lookups;
+- senior, the most capable model available, as subagents: planning an epic, milestone and
+  final reviews, dispute rulings, a stuck check after two failed worker attempts.
 
 Be coy when launching subagent code reviews.
 Set goals and scope, but let the agent explore on its own.
@@ -94,23 +95,6 @@ Group findings by root cause.
 One structural fix that deletes the mechanism beats per-finding patches,
 but consider if simpler fixes are better.
 <!-- epicycle:conventions -->
-
-## Workflow
-
-This project's values for the workflow skills and agents, cited as (Workflow: *key*).
-A key left out takes the kit's default.
-
-- **Models**: worker = Opus, senior = Fable.
-- **Plan**: the plan doc the user names; plans live outside this repository.
-- **Commit format**: the Git and Commits sections.
-- **Branches**: `<type>/<slug>` for a change (the commit type: `fix/block-compare`),
-  `epic/<nn>-<slug>` for an epic.
-- **Base check**: `./check` passes on the base.
-- **Gates**: `./check` for every change, milestone and close.
-- **Always reviewed**: changes touching `bin/`, `hooks/`, `lib/`, `blocks/`, `skills/`,
-  `agents/`, `scripts/`, `check`, `epicycle.json`, `.claude/` or `.codex/`; every consumer
-  runs the kit's paths.
-- **User checks**: releases (`scripts/release`).
 
 ## Names
 
@@ -126,12 +110,12 @@ Tests build throwaway repositories from `tests/fixtures/` in a temporary directo
 
 ## Commits
 
-- Scopes: `epicycle.json` lists them: `epicycle` (the command), `guard`, `hooks`,
-  `commit-msg`, `blocks`, `skills`, `agents`, `release`. Omit for kit-wide changes.
-- `!` marks a change to the consumer interface: a Workflow key, a config field, a block name,
-  a hook's contract. Its `BREAKING CHANGE:` footer names the edit each consumer makes; release
-  notes are these footers.
+- Scopes: `epicycle` (the `epc` command), `guard`, `hooks`, `commit-msg`, `blocks`, `skills`,
+  `agents`, `release`. Omit for kit-wide changes.
+- `!` marks a change to the consumer interface: a config field, a block name, a hook's
+  contract. Its `BREAKING CHANGE:` footer names the edit each consumer makes; release notes
+  are these footers.
 - No attribution lines in commits or PRs.
 
-Pre-authorized, no confirmation needed: running `./check` and `bin/epicycle check`; deleting
+Pre-authorized, no confirmation needed: running `./check` and `bin/epc doctor`; deleting
 the temporary directories the tests leave.

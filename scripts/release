@@ -13,9 +13,11 @@ Usage: scripts/release [--major]   (in the kit's checkout; the user's command)
 
 Refuses a working tree with changes, a local tag differing from origin's tag of its name, an
 origin/main already released or lacking the previous tag, a footer commit-msg refuses, a local tag
-of the next version and a red ./check on origin/main.
+of the next version and a red `./check --full` on origin/main: the full check runs the package
+tests, as the tag publishes the package.
 
-Environment: git and python3, with push access to origin.
+Environment: git and python3, with push access to origin; the package tests' build tools on PATH
+(a build venv: DEVELOPMENT.md, Tests).
 """
 
 import argparse
@@ -111,13 +113,13 @@ def previous_release(tags):
 
 
 def check_passes(root, commit):
-    """Runs ./check on commit in a temporary worktree, its output shown."""
+    """Runs ./check --full on commit in a temporary worktree, its output shown."""
     scratch = Path(tempfile.mkdtemp(prefix="epicycle-release."))
     worktree = scratch / "kit"
     try:
         git("worktree", "add", "--detach", "--quiet", str(worktree), commit, cwd=root)
-        print(f"release: ./check on {REMOTE}/main ({commit[:12]})", flush=True)
-        return subprocess.run(["./check"], cwd=worktree).returncode == 0
+        print(f"release: ./check --full on {REMOTE}/main ({commit[:12]})", flush=True)
+        return subprocess.run(["./check", "--full"], cwd=worktree).returncode == 0
     finally:
         subprocess.run(["git", "worktree", "remove", "--force", str(worktree)], cwd=root, capture_output=True)
         shutil.rmtree(scratch, ignore_errors=True)
@@ -152,7 +154,7 @@ def release(major):
                       capture_output=True).returncode == 0:
         raise Refusal(f"a local tag {tag} exists, which {REMOTE} lacks; delete it (git tag --delete {tag})")
     if not check_passes(root, target):
-        raise Refusal(f"./check failed on {REMOTE}/main ({target[:12]})")
+        raise Refusal(f"./check --full failed on {REMOTE}/main ({target[:12]})")
 
     git("tag", "--annotate", "--cleanup=verbatim", tag, "--message", text, target, cwd=root)
     try:

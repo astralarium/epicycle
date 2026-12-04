@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Distribution test: the copy epicycle install writes into a consumer, with core.hooksPath as
+# Distribution test: the copy epc install writes into a consumer, with core.hooksPath as
 # the one setup step, gives every clone and worktree its own hooks, guard, skills and agents,
-# and epicycle update is an ordinary diff. Prints one pass/FAIL line per assertion (note lines
+# and epc update is an ordinary diff. Prints one pass/FAIL line per assertion (note lines
 # record observed git behaviour); exits 1 on any failure.
 #
 # Usage: tests/test-distribution   (a ./check step)
@@ -13,7 +13,7 @@ set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd -P)
 fixtures=$here/fixtures
-epicycle=$here/../bin/epicycle
+epc=$here/../bin/epc
 
 # Isolate from the caller's git config and environment.
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -41,7 +41,8 @@ die() { printf 'test setup failed: %s\n' "$*" >&2; exit 1; }
 t() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
 
 realpath_() { python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
-json_list() { python3 -c 'import json, sys; print("\n".join(json.load(open(sys.argv[1]))[sys.argv[2]]))' "$1" "$2"; }
+# kit_names <tag> <skills|agents>: the kit's skills (folders) or agents (.md files) at tag, sorted.
+kit_names() { git -C "$kit" ls-tree --name-only "$1:$2" | sed 's/\.md$//'; }
 pretool_command() { # <settings or hooks json>: the first PreToolUse command
   python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["hooks"]["PreToolUse"][0]["hooks"][0]["command"])' "$1"
 }
@@ -68,10 +69,10 @@ git -C "$kit" add -A && git -C "$kit" commit -qm "feat: fixture kit update" && g
 kit_first=$(git -C "$kit" rev-parse 'v0.1.0^{commit}')
 kit_second=$(git -C "$kit" rev-parse 'v0.2.0^{commit}')
 
-# install_kit <consumer> <tag>: epicycle install from the fixture kit checkout.
-install_kit() { (cd "$1" && "$epicycle" install --from "$kit" "$2" >/dev/null); }
-# kit_check <checkout>: epicycle check against the fixture kit checkout.
-kit_check() { (cd "$1" && "$epicycle" check --from "$kit" >/dev/null); }
+# install_kit <consumer> <tag>: epc install from the fixture kit checkout.
+install_kit() { (cd "$1" && "$epc" install --from "$kit" "$2" >/dev/null); }
+# kit_doctor <checkout>: epc doctor against the fixture kit checkout.
+kit_doctor() { (cd "$1" && "$epc" doctor --from "$kit" >/dev/null); }
 
 # make_consumer <name>: a bare origin whose main is a pre-kit commit, then the kit at v0.1.0.
 make_consumer() {
@@ -85,27 +86,24 @@ make_consumer() {
   git clone -q --bare "$work" "$T/$name.git"
 }
 make_consumer consumer || die "consumer"
-make_consumer consumer-subset || die "consumer-subset"
 
-# identical <checkout> <tag>: the committed .epicycle holds, for every taken path, exactly the
-# kit tag's tree or blob, and nothing else.
+# identical <checkout> <tag>: the committed .epicycle holds exactly the kit tag's hooks, bin,
+# lib, blocks, skills and agents, and nothing else.
 identical() {
-  local dir=$1 tag=$2 p skills agents
-  skills=$(json_list "$dir/epicycle.json" skills | sort)
-  agents=$(json_list "$dir/epicycle.json" agents | sort | sed 's/$/.md/')
-  for p in hooks bin lib $(sed 's|^|skills/|' <<<"$skills") $(sed 's|^|agents/|' <<<"$agents"); do
+  local dir=$1 tag=$2 p
+  for p in hooks bin lib blocks skills agents; do
     [ "$(git -C "$dir" rev-parse "HEAD:.epicycle/$p")" = "$(git -C "$kit" rev-parse "$tag:$p")" ] || return 1
   done
-  [ "$(git -C "$dir" ls-tree --name-only HEAD:.epicycle | tr '\n' ' ')" = "agents bin hooks lib skills " ] &&
-    [ "$(git -C "$dir" ls-tree --name-only HEAD:.epicycle/skills)" = "$skills" ] &&
-    [ "$(git -C "$dir" ls-tree --name-only HEAD:.epicycle/agents)" = "$agents" ]
+  [ "$(git -C "$dir" ls-tree --name-only HEAD:.epicycle | tr '\n' ' ')" = "agents bin blocks hooks lib skills " ]
 }
 
-# links_resolve <checkout> <link dir> <json key> <suffix>: every listed entry's link resolves
-# into the checkout's own .epicycle, and to a file (SKILL.md for skills).
+# links_resolve <checkout> <link dir> <kit folder> <suffix>: the link dir holds a link for each
+# skill or agent of the kit, each resolving into the checkout's own .epicycle, to a file
+# (SKILL.md for skills).
 links_resolve() {
   local dir=$1 links=$2 key=$3 suffix=$4 n
-  for n in $(json_list "$dir/epicycle.json" "$key"); do
+  [ "$(ls "$dir/$links" | sed 's/\.md$//')" = "$(kit_names v0.1.0 "$key")" ] || return 1
+  for n in $(kit_names v0.1.0 "$key"); do
     [ -f "$dir/$links/$n$suffix" ] || return 1
     [ "$(realpath_ "$dir/$links/$n$suffix")" = "$dir/.epicycle/$key/$n$suffix" ] || return 1
   done
@@ -139,7 +137,7 @@ check_checkout() {
     'links_resolve "$dir" .claude/agents agents .md'
   t "$n $label: checkout is clean after hooks and guard ran (bytecode stays ignored)" \
     '[ -z "$(git -C "$dir" status --porcelain)" ]'
-  t "$n $label: epicycle check passes" 'kit_check "$dir"'
+  t "$n $label: epc doctor passes" 'kit_doctor "$dir"'
 }
 
 # --- 1. fresh clone, worktree, two worktrees at once ---------------------------------------
@@ -227,27 +225,18 @@ t "2 pre-kit worktree: a commit there succeeds silently with no kit hook" \
 run_guard "$T/wt-old" "$(pretool_command "$clone/.codex/hooks.json")" "$(payload 'git push --force origin HEAD' "$T/wt-old")"
 t "2 Codex hooks command run in the pre-kit worktree finds no guard (exit 127, not a block)" '[ "$guard_code" = 127 ]'
 
-# --- 3. a consumer taking a subset -------------------------------------------------------
-subset=$T/subset
-git clone -q "$T/consumer-subset.git" "$subset" || die "subset clone"
-git -C "$subset" config core.hooksPath .epicycle/hooks
-listed_skills=$(json_list "$subset/epicycle.json" skills | sort)
-listed_agents=$(json_list "$subset/epicycle.json" agents | sort)
-t "3 subset: lists skills [$(echo $listed_skills)] and agents [$(echo $listed_agents)] of the kit's 3 and 2" \
-  '[ "$listed_skills" = skill-one ] && [ "$listed_agents" = agent-two ]'
-t "3 subset: .epicycle/skills, .claude/skills and .agents/skills hold exactly the listed skills" \
-  '[ "$(ls "$subset/.epicycle/skills")" = "$listed_skills" ] &&
-   [ "$(ls "$subset/.claude/skills")" = "$listed_skills" ] &&
-   [ "$(ls "$subset/.agents/skills")" = "$listed_skills" ]'
-t "3 subset: .epicycle/agents and .claude/agents hold exactly the listed agents" \
-  '[ "$(ls "$subset/.epicycle/agents" | sed "s/\.md$//")" = "$listed_agents" ] &&
-   [ "$(ls "$subset/.claude/agents" | sed "s/\.md$//")" = "$listed_agents" ]'
-t "3 subset: hooks, bin and lib are taken whole" \
-  '[ "$(ls "$subset/.epicycle/hooks")" = "$(git -C "$kit" ls-tree --name-only v0.1.0:hooks)" ] &&
-   [ -x "$subset/.epicycle/bin/guard-git-command" ] && [ -f "$subset/.epicycle/lib/kit_rules.py" ]'
-t "3 subset: committed .epicycle is identical to kit v0.1.0 for every taken path, and holds nothing else" \
-  'identical "$subset" v0.1.0'
-check_checkout 3 "$subset" subset 1
+# --- 3. a consumer takes the whole kit -----------------------------------------------
+t "3 whole kit: the config names no skill or agent" \
+  '! grep -qE "\"(skills|agents)\"" "$clone/epicycle.json"'
+t "3 whole kit: .epicycle/skills, .claude/skills and .agents/skills hold the kit's 3 skills" \
+  '[ "$(kit_names v0.1.0 skills | tr "\n" " ")" = "skill-one skill-three skill-two " ] &&
+   [ "$(ls "$clone/.epicycle/skills")" = "$(kit_names v0.1.0 skills)" ] &&
+   [ "$(ls "$clone/.claude/skills")" = "$(kit_names v0.1.0 skills)" ] &&
+   [ "$(ls "$clone/.agents/skills")" = "$(kit_names v0.1.0 skills)" ]'
+t "3 whole kit: .epicycle/agents and .claude/agents hold the kit's 2 agents" \
+  '[ "$(kit_names v0.1.0 agents | tr "\n" " ")" = "agent-one agent-two " ] &&
+   [ "$(ls "$clone/.epicycle/agents" | sed "s/\.md$//")" = "$(kit_names v0.1.0 agents)" ] &&
+   [ "$(ls "$clone/.claude/agents" | sed "s/\.md$//")" = "$(kit_names v0.1.0 agents)" ]'
 
 # --- 4. a consumer script imports from .epicycle/lib -----------------------------------
 for dir in "$clone" "$T/wt-one"; do
@@ -258,47 +247,40 @@ for dir in "$clone" "$T/wt-one"; do
      [ "$(sed -n 2p <<<"$out")" = revision=1 ] && [[ "$(sed -n 3p <<<"$out")" == refusing* ]]'
   t "4 $(basename "$dir"): the import wrote bytecode, which .epicycle/lib/.gitignore ignores: status is clean" \
     '[ -d "$dir/.epicycle/lib/__pycache__" ] && [ -z "$(git -C "$dir" status --porcelain)" ]'
-  t "4 $(basename "$dir"): epicycle check passes beside the bytecode" 'kit_check "$dir"'
+  t "4 $(basename "$dir"): epc doctor passes beside the bytecode" 'kit_doctor "$dir"'
 done
 
 # --- 5. a non-Claude agent finds the skills under .agents/skills ------------------------
-for dir in "$clone" "$subset"; do
-  t "5 $(basename "$dir"): .agents/skills entries are committed relative symlinks" \
-    '(for s in $(json_list "$dir/epicycle.json" skills); do
-       [ "$(readlink "$dir/.agents/skills/$s")" = "../../.epicycle/skills/$s" ] &&
-       [ "$(git -C "$dir" ls-files -s ".agents/skills/$s" | cut -d" " -f1)" = 120000 ] || exit 1
-     done)'
-  found=$(cd "$dir" && python3 -c '
+t "5 clone: .agents/skills entries are committed relative symlinks" \
+  '(for s in $(kit_names v0.1.0 skills); do
+     [ "$(readlink "$clone/.agents/skills/$s")" = "../../.epicycle/skills/$s" ] &&
+     [ "$(git -C "$clone" ls-files -s ".agents/skills/$s" | cut -d" " -f1)" = 120000 ] || exit 1
+   done)'
+found=$(cd "$clone" && python3 -c '
 import os
 for root, dirs, files in os.walk(".agents/skills", followlinks=True):
     if "SKILL.md" in files:
         path = os.path.join(root, "SKILL.md")
         print(os.path.basename(root), os.path.realpath(path))
 ' | sort)
-  want=$(for s in $(json_list "$dir/epicycle.json" skills); do echo "$s $dir/.epicycle/skills/$s/SKILL.md"; done | sort)
-  t "5 $(basename "$dir"): walking .agents/skills finds SKILL.md for exactly the listed skills, in its own copy" \
-    '[ "$found" = "$want" ]'
-done
+want=$(for s in $(kit_names v0.1.0 skills); do echo "$s $clone/.epicycle/skills/$s/SKILL.md"; done | sort)
+t "5 clone: walking .agents/skills finds SKILL.md for exactly the kit's skills, in its own copy" \
+  '[ "$found" = "$want" ]'
 
 # --- 6. an update between two kit commits ------------------------------------------------
-expect_full='M	.epicycle/hooks/pre-commit
+expect_full='M	.epicycle/blocks/block-one.md
+M	.epicycle/hooks/pre-commit
 A	.epicycle/hooks/pre-push
 M	.epicycle/lib/kit_rules.py
 A	.epicycle/skills/skill-one/reference.md
 D	.epicycle/skills/skill-two/notes.md
 M	AGENTS.md
 M	epicycle.json'
-expect_subset='M	.epicycle/hooks/pre-commit
-A	.epicycle/hooks/pre-push
-M	.epicycle/lib/kit_rules.py
-A	.epicycle/skills/skill-one/reference.md
-M	AGENTS.md
-M	epicycle.json'
 # check_update <n> <checkout> <label> <expected name-status>: update to v0.2.0 and inspect the diff.
 check_update() {
   local n=$1 dir=$2 label=$3 want=$4 p
   git -C "$dir" switch -q -c kit-update || return 1
-  (cd "$dir" && "$epicycle" update --from "$kit" v0.2.0 >/dev/null) || return 1
+  (cd "$dir" && "$epc" update --from "$kit" v0.2.0 >/dev/null) || return 1
   git -C "$dir" add -A
   t "$n $label update: staged diff names exactly the changed, added and removed kit files and the pin" \
     '[ "$(git -C "$dir" diff --cached --name-status)" = "$want" ]'
@@ -325,7 +307,6 @@ t "6 clone update: the consumer script now imports revision 2 and its new rule" 
   '[ "$(sed -n 2p <<<"$out")" = revision=2 ] && [[ "$(sed -n 3p <<<"$out")" == *"reset --hard"* ]]'
 check_checkout 6 "$T/wt-one" "worktree still on v0.1.0" 1
 check_checkout 6 "$clone" "clone on v0.2.0" 2
-check_update 6 "$subset" subset "$expect_subset"
 
 # --- 7. .epicycle/ beside Kit/ on a case-insensitive volume -----------------------------
 is_ci() { mkdir -p "$1/ci-probe" && : >"$1/ci-probe/lower" && [ -e "$1/ci-probe/LOWER" ]; }

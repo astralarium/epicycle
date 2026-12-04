@@ -1,7 +1,3 @@
 {
-  "skills": ["deliver"],
-  "agents": ["implementer", "reviewer"],
-  "gate": { "command": "./check" },
-  "scopes": { "list": ["epicycle", "guard", "hooks", "commit-msg", "blocks", "skills", "agents", "release"] },
-  "lfs": false
+  "check": { "commit": "./check", "merge": "./check --full" }
 }

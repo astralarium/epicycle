@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Refuses remote ref deletions, non-fast-forward updates and updates of the branches
-epicycle.json lists as protected, then uploads the pushed refs' Git LFS objects when
-epicycle.json turns Git LFS on (lib/epicycle/hooks.py)."""
+"""Refuses remote ref deletions, non-fast-forward updates and updates of the remote's default
+branch, then uploads the pushed refs' Git LFS objects where a tracked .gitattributes sets
+filter=lfs (lib/epicycle/hooks.py)."""
 import sys
 from pathlib import Path
 

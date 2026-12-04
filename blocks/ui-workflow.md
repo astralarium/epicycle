@@ -39,5 +39,4 @@ The project part below provides, under these names:
 - **Driver**: the driver agent, its tools and their setup;
 - **Launch and session**: launch, session start and end, the device or page and the app identity, relaunch
   after a fix, and the driver's tools the main agent calls;
-- **Limits**: what the driver cannot check; those checks go to the user (Workflow: User
-  checks).
+- **Limits**: what the driver cannot check; those checks go to the user as user checks.

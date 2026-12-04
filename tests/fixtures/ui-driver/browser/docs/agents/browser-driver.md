@@ -1,7 +1,6 @@
 ---
 name: browser-driver
 description: Runs browser checks and returns facts without browser noise.
-model: opus
 ---
 
 <!-- epicycle:ui-driver -->

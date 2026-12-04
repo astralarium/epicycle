@@ -3,7 +3,7 @@ project: a workflow skill and a Markdown driver agent each, and the browser one'
 driver holding the block inside its developer_instructions.
 
 Each directory under tests/fixtures/ui-driver holds a consumer's files with empty block markers;
-the consumer's settings come from the subset fixture consumer. The kit is the working tree's bin/,
+the consumer's settings come from the consumer-two fixture. The kit is the working tree's bin/,
 lib/, hooks/ and blocks/ committed to a throwaway repository.
 """
 
@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_epicycle import EPICYCLE, ENV, FIXTURES, ROOT, block, git, run, without_blocks
+from test_epicycle import EPC, ENV, FIXTURES, ROOT, block, git, run, without_blocks
 
 try:
     import tomllib
@@ -22,8 +22,7 @@ except ImportError:  # Python before 3.11
 
 SHAPES = FIXTURES / "ui-driver"
 KIT_PATHS = ("bin", "lib", "hooks", "blocks")
-CONFIG = {"version": "", "commit": "", "skills": [], "agents": [], "gate": {"command": "true"},
-          "scopes": {"list": ["docs"]}, "lfs": False}
+CONFIG = {"version": "", "commit": "", "check": "true"}
 # Path within a shape -> the block it holds.
 HOLDERS = {
     "simulator": {"docs/skills/simulator-workflow/SKILL.md": "ui-workflow",
@@ -61,40 +60,40 @@ class UiDriverBlocksTest(unittest.TestCase):
         run("git", "init", "-q", "-b", "main", path, cwd=TMP)
         shutil.copytree(shape, path, dirs_exist_ok=True)
         for settings in (".claude", ".codex"):
-            shutil.copytree(FIXTURES / "consumers" / "consumer-subset" / settings, path / settings)
+            shutil.copytree(FIXTURES / "consumers" / "consumer-two" / settings, path / settings)
         (path / "epicycle.json").write_text(json.dumps(CONFIG, indent=2) + "\n")
         git("add", "-A", cwd=path)
         git("commit", "-qm", "chore: start", cwd=path)
         return path
 
-    def epicycle(self, cwd, *args):
-        result = run(EPICYCLE, *args, cwd=cwd, env=ENV, check=False)
+    def epc(self, cwd, *args):
+        result = run(EPC, *args, cwd=cwd, env=ENV, check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
 
-    def test_each_shape_takes_the_workflow_and_driver_blocks_keeps_its_own_text_and_passes_check(self):
+    def test_each_shape_takes_the_workflow_and_driver_blocks_keeps_its_own_text_and_passes_doctor(self):
         self.assertEqual(sorted(p.name for p in SHAPES.iterdir() if p.is_dir()), sorted(HOLDERS))
         for shape, holders in HOLDERS.items():
             with self.subTest(shape=shape):
                 path = self.consumer(SHAPES / shape)
                 before = {rel: (path / rel).read_text() for rel in holders}
 
-                self.epicycle(path, "install", "--from", KIT, "v0.1.0")
+                self.epc(path, "install", "--from", KIT, "v0.1.0")
                 git("config", "core.hooksPath", ".epicycle/hooks", cwd=path)
-                self.epicycle(path, "check", "--from", KIT)
+                self.epc(path, "doctor", "--from", KIT)
 
                 after = {rel: (path / rel).read_text() for rel in holders}
                 for rel, name in holders.items():
                     self.assertEqual(block(after[rel], name), kit_block(name), rel)
                     self.assertEqual(without_blocks(after[rel]), before[rel], rel)
 
-                self.epicycle(path, "install", "--from", KIT, "v0.1.0")
+                self.epc(path, "install", "--from", KIT, "v0.1.0")
                 self.assertEqual({rel: (path / rel).read_text() for rel in holders}, after)
 
     @unittest.skipIf(tomllib is None, "tomllib needs Python 3.11")
     def test_the_codex_driver_stays_valid_toml_with_the_block_in_its_developer_instructions(self):
         path = self.consumer(SHAPES / "browser")
-        self.epicycle(path, "install", "--from", KIT, "v0.1.0")
+        self.epc(path, "install", "--from", KIT, "v0.1.0")
         with open(path / "docs" / "agents" / "browser-driver.toml", "rb") as f:
             agent = tomllib.load(f)
         self.assertIn(kit_block("ui-driver"), agent["developer_instructions"])
