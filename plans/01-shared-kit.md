@@ -1090,10 +1090,12 @@ consumer edit, except 1.8 and 1.9:
 - **Goal**: `epc repo add <url> [<name>]` adds a repo to a workspace: it clones into the
   primary folder, adds the repo to `repos`, writes the shims where the repo holds its own
   `epicycle.json`, runs `setup` and refreshes the workspace files. Adding a second repo
-  migrates the one-repo layout first: the primary checkout moves to `<ws>/main/<repo>`
-  (`git worktree repair`) and each feature and task worktree one level down
-  (`git worktree move`). It refuses while a checkout holds a rebase or merge in progress or a
-  locked worktree.
+  migrates the one-repo layout first: the primary checkout moves to `<ws>/main/<repo>` and
+  each feature and task worktree one level down, by renames that roll back on any failure,
+  then `git worktree repair`. The new repo is cloned and its config and hooks checked before
+  anything moves. When checkouts move, it refuses beforehand a checkout holding a rebase or
+  merge in progress, a locked worktree or a moving worktree with checked-out submodules; a
+  repo joining a several-repo workspace moves none.
 - **Repo**: kit. Files: `bin/epc`, `lib/epicycle/`, `tests/`.
 - **Acceptance tests**:
   - epc repo add to a one-repo workspace moves the primary checkout and its feature and
@@ -1675,7 +1677,7 @@ Workspaces:
   [--since <time>]` acts on the checkout holding the current directory.
 - `epc clone <url>` builds a workspace; `epc convert` turns an existing checkout or a folder
   of checkouts into one in place; `epc repo add` adds a repo and migrates the one-repo layout
-  to the several-repo one with `git worktree move` and `repair`.
+  to the several-repo one by renames, then `git worktree repair`.
 - Every feature and task folder holds every repo in the workspace by default. `epc worktree
   add --peers` limits the peers to a subset, used at the agent's judgement. No config declares
   peers.

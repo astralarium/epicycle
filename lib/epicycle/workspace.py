@@ -1,13 +1,15 @@
 """Builds a workspace around its primary checkouts: its config and pin, its version folder, each
 repo's shims and setup, and the agent harness (lib/epicycle/harness.py). `epc clone` builds one
-from a remote; `epc convert` builds one around checkouts in place; `epc install` and `epc update`
-at the workspace move its pin and refresh its harness.
+from a remote; `epc convert` builds one around checkouts in place; `epc repo add` adds a repo,
+moving a one-repo workspace's checkouts into the several-repo layout; `epc install` and
+`epc update` at the workspace move its pin and refresh its harness.
 """
 
 import contextlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -297,12 +299,46 @@ def linked_worktrees(checkout):
     return [(path, lock) for path, lock in out if path.resolve() != checkout.resolve()]
 
 
+def in_progress(git_dir):
+    """The operations a checkout whose git dir is git_dir is in the middle of: a rebase, a merge."""
+    states = {"rebase-merge": "a rebase", "rebase-apply": "a rebase", "MERGE_HEAD": "a merge"}
+    return sorted({state for path, state in states.items() if (git_dir / path).exists()})
+
+
+def gitdir_of(worktree):
+    """The git dir a linked worktree's .git file names; None where it names none."""
+    try:
+        text = (worktree / ".git").read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    if not text.startswith("gitdir:"):
+        return None
+    return (worktree / text[len("gitdir:"):].strip()).resolve()
+
+
+def stranded_submodules(worktrees, moved, then):
+    """A refusal per linked worktree among worktrees holding checked-out submodules whose way to
+    its git dir the moves change: each submodule's .git file and core.worktree name the other
+    relative to the depth they sit at. moved maps a path to where it sits after the moves."""
+    out = []
+    for path in worktrees:
+        path = path.resolve()
+        gitdir = gitdir_of(path)
+        if gitdir is None or not (gitdir / "modules").is_dir():
+            continue
+        if not git("submodule", "foreach", "--quiet", "--recursive", "pwd", cwd=path):
+            continue
+        if os.path.relpath(gitdir, path) != os.path.relpath(moved(gitdir), moved(path)):
+            out.append(f"the worktree {path} holds submodules, which lose their git dirs in the move; "
+                       f"deinit them: git -C {path} submodule deinit --all, then {then}")
+    return out
+
+
 def refusals(move):
     """Each reason the checkout of move stays as it is."""
-    source, out = move.source, []
-    states = {"rebase-merge": "a rebase", "rebase-apply": "a rebase", "MERGE_HEAD": "a merge"}
-    for name in sorted({state for path, state in states.items() if (source / ".git" / path).exists()}):
-        out.append(f"{source} is in the middle of {name}; finish or abort it, then convert")
+    source = move.source
+    out = [f"{source} is in the middle of {name}; finish or abort it, then convert"
+           for name in in_progress(source / ".git")]
     for path, lock in linked_worktrees(source):
         if lock is not None and lock != layout.PEER_LOCK:
             out.append(f"the worktree {path} is locked{f' ({lock})' if lock else ''}; unlock it: "
@@ -344,7 +380,7 @@ def holders(folder):
 
 def aside(source):
     """The sibling name a checkout takes while a new folder takes its path."""
-    return source.parent / f".{source.name}.epicycle-convert"
+    return source.parent / f".{source.name}.epicycle-move"
 
 
 def move_checkouts(moves):
@@ -439,6 +475,8 @@ def convert(path=None, cwd=None, releases=None):
         return finish(held, releases)
     root, moves = plan(target)
     found = [reason for move in moves for reason in refusals(move)]
+    found += stranded_submodules([path for move in moves for path, _ in linked_worktrees(move.source)],
+                                 lambda path: moved_path(path, moves), "convert")
     if (root / CONFIG).is_file() and all(move.source != root for move in moves) \
             and layout.workspace_repos(root) is None:
         found.append(f"{root / CONFIG} holds no repos; move it aside, then convert")
@@ -477,3 +515,153 @@ def convert(path=None, cwd=None, releases=None):
     if write_config(root, origins, version, commit):
         print(f"epc: wrote {root / CONFIG}")
     return finish(root, releases)
+
+
+# --- repo add ----------------------------------------------------------------------------------
+
+
+def clone_into(url, path, cwd):
+    """Clones url, as given in cwd, into path; git leaves nothing at path where it fails."""
+    git("clone", "-q", "--", url, str(path), cwd=cwd)
+    return git("remote", "get-url", "origin", cwd=path)
+
+
+def add_to_config(root, name, origin):
+    """Lists the repo name, cloned from origin, in the repos of the workspace's epicycle.json at root."""
+    path = Path(root) / CONFIG
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["repos"][name] = {"origin": origin}
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def migration(workspace):
+    """(a Move per checkout of the one-repo workspace's repo at a place in the layout, each one
+    level down into a folder named for the repo: the primary first; (path, lock reason or None) of
+    each of the repo's linked worktrees)."""
+    repo = next(iter(workspace.repos))
+    root = workspace.root.resolve()
+    primary = layout.path(workspace, repo).resolve()
+    worktrees = linked_worktrees(primary)
+    moves = [Move(repo, primary, primary / repo)]
+    for path, _ in worktrees:
+        path = path.resolve()
+        if root not in path.parents:
+            continue
+        found = layout.place(workspace, path)
+        if found.kind and found.root == path:
+            moves.append(Move(repo, path, path / repo))
+    return moves, worktrees
+
+
+def migration_refusals(moves, worktrees):
+    """Each reason the one-repo workspace's checkouts stay where they are."""
+    out = []
+    for move in moves:
+        git_dir = Path(git("rev-parse", "--absolute-git-dir", cwd=move.source))
+        out += [f"{move.source} is in the middle of {name}; finish or abort it, then add the repo"
+                for name in in_progress(git_dir)]
+    for path, lock in worktrees:
+        if lock is not None and lock != layout.PEER_LOCK:
+            out.append(f"the worktree {path} is locked{f' ({lock})' if lock else ''}; unlock it: "
+                       f"git worktree unlock {path}")
+    out += stranded_submodules([path for path, _ in worktrees], lambda path: moved_path(path, moves),
+                               "add the repo")
+    for move in moves:
+        parked = aside(move.source)
+        if parked.exists() or parked.is_symlink():
+            out.append(f"{parked} exists; move it aside, then add the repo")
+    return out
+
+
+def checked_clone(url, path, name, cwd):
+    """Clones url into path as the repo name and returns its origin; a clone whose own
+    epicycle.json or hooks the shims refuse is removed, naming the repo."""
+    origin = clone_into(url, path, cwd)
+    try:
+        if (path / CONFIG).is_file():
+            config.load(path)
+            own = hooks.own_hook(path)
+            if own:
+                raise config.ConfigError(f"{own} is a hook of the repo's own")
+    except config.ConfigError as error:
+        shutil.rmtree(path)
+        raise Failure(f"the repo {name} from {url} cannot join the workspace: {error}") from None
+    except BaseException:
+        shutil.rmtree(path)
+        raise
+    return origin
+
+
+def repo_add(url, name=None, cwd=None, releases=None):
+    """Adds the repo at url to the workspace holding cwd as name (default: the repo's name, as git
+    clone names it): clones it into the primary folder, lists it in the config and lays the
+    workspace out. A one-repo workspace first moves its checkouts into the several-repo layout. A
+    repo the workspace already lists keeps its checkout."""
+    cwd = Path(cwd or Path.cwd())
+    root = layout.find_workspace(cwd)
+    if root is None:
+        raise Failure(f"runs inside a workspace; build one from the repo: epc clone {url}")
+    if name is None:
+        name = repo_name(url)
+    elif not config.names_repo_folder(name):
+        raise Failure(f"{name!r} names no repo folder")
+    workspace = config.load_workspace(root)
+    if name in workspace.repos:
+        origin = workspace.repos[name]["origin"]
+        if not same_origin(url, origin, cwd):
+            raise Failure(f"the workspace holds {name} from {origin}, and {url} is another origin; "
+                          f"name the new repo: epc repo add {url} <name>")
+        primary = layout.path(workspace, name)
+        if (primary / ".git").exists():
+            held = git("remote", "get-url", "origin", cwd=primary)
+            if not same_origin(url, held, cwd):
+                raise Failure(f"{primary} holds a clone of {held}, and {url} is another origin")
+        else:
+            if primary.exists() or primary.is_symlink():
+                raise Failure(f"{primary} exists and holds no checkout")
+            primary.parent.mkdir(parents=True, exist_ok=True)
+            clone_into(url, primary, cwd)
+            print(f"epc: cloned {url} into {primary}")
+        return finish(root, releases)
+    target = root / layout.PRIMARY / name
+    if layout.several(workspace):
+        if target.exists() or target.is_symlink():
+            raise Failure(f"{target} exists")
+        add_to_config(root, name, checked_clone(url, target, name, cwd))
+        print(f"epc: cloned {url} into {target}")
+    else:
+        migrate(workspace, url, name, cwd)
+    print(f"epc: added {name} to {root / CONFIG}")
+    return finish(root, releases)
+
+
+def migrate(workspace, url, name, cwd):
+    """Moves the one-repo workspace's checkouts one level down and the clone of url beside its
+    primary as name, refusing before anything moves; lists the repo in the config, then repairs
+    and lists the linked worktrees."""
+    root = workspace.root.resolve()
+    moves, worktrees = migration(workspace)
+    staged = root / f".{name}.epicycle-clone"
+    found = migration_refusals(moves, worktrees)
+    if staged.exists() or staged.is_symlink():
+        found.append(f"{staged} exists; move it aside, then add the repo")
+    if found:
+        raise Failure("; ".join(found))
+    origin = checked_clone(url, staged, name, cwd)
+    try:
+        for move in moves:
+            for pid, command in holders(move.source):
+                print(f"epc: warning: process {pid} ({command}) works in {move.source}; it follows the "
+                      f"checkout to {move.target}", file=sys.stderr)
+        move_checkouts(moves + [Move(name, staged, root / layout.PRIMARY / name)])
+    except BaseException:
+        if staged.exists():
+            shutil.rmtree(staged)
+        raise
+    add_to_config(root, name, origin)
+    print(f"epc: cloned {url} into {root / layout.PRIMARY / name}")
+    for move in moves:
+        print(f"epc: moved {move.source} to {move.target}")
+    print("epc: update by hand the absolute paths naming the old checkout paths in scripts and aliases, "
+          "and editor settings naming them")
+    repair(moves[0].target, [(path.resolve(), moved_path(path.resolve(), moves)) for path, _ in worktrees])

@@ -255,7 +255,7 @@ class ConvertTest(unittest.TestCase):
                 raise OSError(28, "No space left on device")
             rename(source, target)
 
-        parked = self.outside / ".app.epicycle-convert"
+        parked = self.outside / ".app.epicycle-move"
         with mock.patch.object(workspace.os, "rename", failing):
             with self.assertRaises(workspace.Failure) as raised:
                 workspace.move_checkouts([workspace.Move("app", app, app / "main")])
@@ -285,6 +285,24 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(self.refused(cwd=app), f"epc convert: the worktree {beside} is locked (on a drive); "
                                                 f"unlock it: git worktree unlock {beside}\n")
         self.assertEqual(snapshot(self.outside), before)
+
+    def test_epc_convert_refuses_a_worktree_holding_submodules_whose_way_to_its_git_dir_the_move_changes(self):
+        app = self.checkout(self.remote(), self.outside / "app")
+        submodules = ("-c", "protocol.file.allow=always")
+        git(*submodules, "submodule", "add", "-q", self.remote(name="sub"), "sub", cwd=app)
+        git("commit", "-qm", "feat: sub", cwd=app)
+        beside, inside = self.outside / "app-feature", app / "trees" / "inner"
+        for worktree, branch in ((beside, "feat/beside"), (inside, "feat/inner")):
+            git("worktree", "add", "-q", "-b", branch, worktree, cwd=app)
+            git(*submodules, "submodule", "update", "-q", "--init", cwd=worktree)
+        before = snapshot(self.outside)
+        self.assertEqual(self.refused(cwd=app),
+                         f"epc convert: the worktree {beside} holds submodules, which lose their git dirs in the "
+                         f"move; deinit them: git -C {beside} submodule deinit --all, then convert\n")
+        self.assertEqual(snapshot(self.outside), before)
+        git("submodule", "deinit", "-q", "--all", cwd=beside)
+        self.convert(cwd=app)
+        self.assertEqual(git("status", "--porcelain", cwd=app / "main" / "trees" / "inner"), "")
 
     def test_epc_convert_on_a_checkout_already_at_main_under_its_folder_moves_nothing_writes_the_workspace_config_and_removes_a_epicycle_link_beside_it(self):
         remote = self.remote()

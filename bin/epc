@@ -11,6 +11,7 @@ Usage:
   epc guard < <PreToolUse payload> | epc guard --cwd <dir> -- <command>
   epc clone <url> [<path>]
   epc convert [<path>]
+  epc repo add <url> [<name>]
 
   install   in the checkout holding the current directory: pins <version> (default: the pinned
             one, else the workspace's), places its version folder, fills the marked blocks from
@@ -60,8 +61,18 @@ Usage:
             becomes a workspace of several repos, each at `main/<repo>`; repairs and lists the
             linked worktrees, which stay where they are, then writes the config, the pin, the
             version folder, the shims, setup and the harness as clone does; refuses a checkout mid-rebase
-            or mid-merge or with a locked worktree before anything moves; a rerun keeps the
+            or mid-merge, with a locked worktree or with a worktree holding checked-out submodules
+            the move strands, before anything moves; a rerun keeps the
             checkouts and the workspace's `epicycle.json` (lib/epicycle/workspace.py)
+  repo add  from anywhere in a workspace, adds the repo <url> as <name> (default: the repo's
+            name, as git clone names it): clones it into `main/<name>`, lists it under the
+            workspace's repos, writes its shims where it holds its own `epicycle.json`, runs setup
+            and refreshes the harness; adding a second repo first moves the primary checkout to
+            `main/<repo>` and each feature and task worktree one level down, repairing and listing
+            the linked worktrees; refuses before anything moves a checkout mid-rebase or
+            mid-merge, a locked worktree, a moving worktree with checked-out submodules and a repo
+            whose own `epicycle.json` or hooks the kit refuses; a rerun keeps the checkout
+            (lib/epicycle/workspace.py)
 
 install, update and doctor refuse outside a workspace, naming epc convert. A release is an
 annotated tag vMAJOR.MINOR.PATCH on the kit's remote; its message holds the release notes.
@@ -883,6 +894,9 @@ def main():
     sub.add_argument("path", nargs="?")
     sub = commands.add_parser("convert")
     sub.add_argument("path", nargs="?")
+    sub = commands.add_parser("repo").add_subparsers(dest="action", required=True).add_parser("add")
+    sub.add_argument("url")
+    sub.add_argument("name", nargs="?")
     sub = commands.add_parser("watch")
     sub.add_argument("--pr", dest="prs", type=int, action="append", required=True, metavar="N",
                      help="a PR of the feature; repeat for each")
@@ -894,13 +908,16 @@ def main():
             return workspace.clone(args.url, args.path)
         if args.command == "convert":
             return workspace.convert(args.path)
+        if args.command == "repo":
+            return workspace.repo_add(args.url, args.name)
         if args.command == "watch":
             return watch.main(checkout_root(), args.prs, args.since)
         if args.command == "doctor":
             return doctor()
         return install(args, update=args.command == "update")
     except (Failure, workspace.Failure, launcher.Failure, layout.LayoutError) as error:
-        print(f"epc {args.command}: {error}", file=sys.stderr)
+        label = " ".join(filter(None, (args.command, getattr(args, "action", None))))
+        print(f"epc {label}: {error}", file=sys.stderr)
         return 1
 
 
