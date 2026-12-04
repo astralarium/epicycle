@@ -6,7 +6,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
-IMPLEMENTER = ROOT / "agents" / "implementer.md"
 CLAUSE = re.compile(r"[.,;] ")
 
 
@@ -16,16 +15,14 @@ def flat(path):
 
 
 class DeliverTest(unittest.TestCase):
-    def test_the_skill_the_implementer_and_agents_md_keep_task_branches_local(self):
-        for path in (DELIVER, IMPLEMENTER, ROOT / "AGENTS.md"):
+    def test_the_skill_and_agents_md_keep_task_branches_local(self):
+        for path in (DELIVER, ROOT / "AGENTS.md"):
             with self.subTest(path=path.name):
                 self.assertRegex(flat(path), r"task branch(es)? stays? local")
-        for path in (DELIVER, IMPLEMENTER):
-            pushes = [c for c in CLAUSE.split(flat(path)) if "git push" in c]
-            with self.subTest(path=path.name):
-                self.assertTrue(pushes)
-                for clause in pushes:
-                    self.assertRegex(clause, r"\ba change\b")
+        pushes = [c for c in CLAUSE.split(flat(DELIVER)) if "git push" in c]
+        self.assertTrue(pushes)
+        for clause in pushes:
+            self.assertRegex(clause, r"\ba change\b")
 
     def test_the_skill_aborts_a_merge_the_check_fails_leaving_the_epic_branch_unchanged(self):
         text = flat(DELIVER)

@@ -268,7 +268,9 @@ t "5 clone: walking .agents/skills finds SKILL.md for exactly the kit's skills, 
   '[ "$found" = "$want" ]'
 
 # --- 6. an update between two kit commits ------------------------------------------------
-expect_full='M	.epicycle/blocks/block-one.md
+expect_full='M	.codex/agents/agent-one.toml
+M	.epicycle/agents/agent-one.md
+M	.epicycle/blocks/block-one.md
 M	.epicycle/hooks/pre-commit
 A	.epicycle/hooks/pre-push
 M	.epicycle/lib/kit_rules.py

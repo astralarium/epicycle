@@ -8,17 +8,18 @@ Usage:
   epc watch --pr <n> [--pr <n> …] [--since <time>]
 
   install   copies the kit at <version> into `.epicycle/`, links every skill and agent of it
-            from `.claude/` and `.agents/`, fills the marked blocks, adds the conventions block to
-            `AGENTS.md` (creating it) when the kit has one, pins the version and stages the copy
-            and the links, and creates the `action-needed` label on the origin through its
+            from `.claude/` and `.agents/`, writes a Codex agent `.codex/agents/<name>.toml` for
+            each kit agent, fills the marked blocks, adds the conventions block to `AGENTS.md`
+            (creating it) when the kit has one, pins the version and stages the copy, the links
+            and the Codex agents, and creates the `action-needed` label on the origin through its
             provider's CLI (`gh` for GitHub), naming the label where it cannot; <version>
             defaults to the pinned one, else the newest release
   update    without <version>, moves to the newest release and prints the release notes since
             the pin, also when it refuses, or says it is already there; with one, installs it
-  doctor    names each missing or stale piece: copy, links, blocks (a retired one with its
-            replacement), the conventions block in `AGENTS.md`, a `CLAUDE.md` importing
-            `AGENTS.md`, config (a removed field with its home), `core.hooksPath`, agent
-            settings, a leftover `## Workflow` section of `AGENTS.md` (each key with its home),
+  doctor    names each missing or stale piece: copy, links, Codex agents, blocks (a retired
+            one with its replacement), the conventions block in `AGENTS.md`, a `CLAUDE.md`
+            importing `AGENTS.md`, config (a removed field with its home), `core.hooksPath`,
+            agent settings, a leftover `## Workflow` section of `AGENTS.md` (each key with its home),
             and the verify block of the verify skill, where the project holds one
   watch     waits for a change to the PRs <n> or the `action-needed` issues on the origin,
             prints one line per changed item and exits 0; an item updated at or after <time>
@@ -642,6 +643,7 @@ def lay_out(root, args, update, text, config, version, commit, files):
             if (link.exists() or link.is_symlink()) and not is_kit_link(link):
                 raise Failure(f"{directory}/{name}{suffix} exists and is the project's own; rename it to take the kit's")
             links.append((link, f"../../{KIT_DIR}/{key}/{name}{suffix}"))
+    codex = codex_agents(root, files)
 
     umask = os.umask(0)
     os.umask(umask)
@@ -672,6 +674,7 @@ def lay_out(root, args, update, text, config, version, commit, files):
         link.parent.mkdir(parents=True, exist_ok=True)
         os.symlink(target, link)
         changed.append(link)
+    changed += write_codex_agents(root, codex)
     for path, lines in edits.items():
         with open(path, "w", encoding="utf-8", newline="") as f:
             f.write("".join(lines))
@@ -679,7 +682,7 @@ def lay_out(root, args, update, text, config, version, commit, files):
 
     names = sorted({str(p.relative_to(root)) for p in changed})
     tracked = set(git("ls-files", "-z", "--", *names, cwd=root).stdout.decode().split("\0")) if names else set()
-    stage = [n for n in names if (root / n).is_symlink() or n in tracked]
+    stage = [n for n in names if os.path.lexists(root / n) or n in tracked]
     git("add", "-A", "-f", "--", KIT_DIR, *stage, cwd=root)
 
     before = config.get("version")
@@ -743,6 +746,132 @@ def is_kit_link(path):
 
 def hooks_path(root):
     return git("config", "core.hooksPath", cwd=root, check=False).stdout.decode().strip()
+
+
+# --- Codex agents --------------------------------------------------------------------------
+
+
+CODEX_AGENTS = ".codex/agents"
+# First line of each Codex agent epc writes; a file opening otherwise is the project's own.
+CODEX_HEADER = "# Written by epc from {source}; epc install and update rewrite it.\n"
+CODEX_MARK = CODEX_HEADER.split("{")[0]
+
+
+def toml_string(text, multiline=False):
+    """A TOML basic string holding text; multiline: a multi-line one, text ending in a newline."""
+    out = []
+    for c in text:
+        if c in '"\\':
+            out.append("\\" + c)
+        elif c == "\n":
+            out.append("\n" if multiline else "\\n")
+        elif c == "\t" or ord(c) >= 0x20 and c != "\x7f":
+            out.append(c)
+        else:
+            out.append(f"\\u{ord(c):04x}")
+    return f'"""\n{"".join(out)}"""' if multiline else f'"{"".join(out)}"'
+
+
+def toml_text(text):
+    """A TOML multi-line string holding text, which ends in a newline: literal where text allows."""
+    if "'''" not in text and not any(c not in "\t\n" and (ord(c) < 0x20 or c == "\x7f") for c in text):
+        return f"'''\n{text}'''"
+    return toml_string(text, multiline=True)
+
+
+def codex_agent(path, entry):
+    """The Codex agent TOML for the kit agent at path: its front matter's name and description and
+    its Markdown body as developer_instructions."""
+    try:
+        text = None if entry.link else entry.data.decode("utf-8")
+    except UnicodeDecodeError:
+        text = None
+    lines = (text or "").split("\n")
+    end = next((i for i, line in enumerate(lines) if i and line.strip() == "---"), None)
+    if not lines or lines[0].strip() != "---" or end is None:
+        raise Failure(f"{path}: a kit agent opens with front matter between --- lines")
+    fields = {}
+    for line in lines[1:end]:
+        key, colon, value = line.partition(":")
+        if colon and not key.startswith((" ", "\t")):
+            fields[key.strip()] = value.strip()
+    missing = [key for key in ("name", "description") if not fields.get(key)]
+    if missing:
+        raise Failure(f"{path}: its front matter lacks {' and '.join(missing)}")
+    # A plain one-line value alone: quoted values and block scalars stay unread.
+    styled = [key for key in ("name", "description") if fields[key].startswith(('"', "'", ">", "|"))]
+    if styled:
+        raise Failure(f"{path}: its front matter's {' and '.join(styled)} must be a plain value, "
+                      "without quotes, > or |")
+    body = "\n".join(lines[end + 1:]).strip("\n") + "\n"
+    return (CODEX_HEADER.format(source=f"{KIT_DIR}/{path}")
+            + f"name = {toml_string(fields['name'])}\n"
+            + f"description = {toml_string(fields['description'])}\n"
+            + f"developer_instructions = {toml_text(body)}\n")
+
+
+def is_kit_codex_agent(path):
+    """path is a Codex agent epc wrote."""
+    if path.is_symlink() or not path.is_file():
+        return False
+    with open(path, "rb") as f:
+        return f.readline().startswith(CODEX_MARK.encode())
+
+
+def codex_agents(folder, files):
+    """Each Codex agent of the kit files for folder, the folder holding .codex/: its path and text.
+    Refuses where the project's own file holds a kit agent's name."""
+    directory = folder / CODEX_AGENTS
+    for at in (directory, directory.parent):
+        if at.is_symlink() or (at.exists() and not at.is_dir()):
+            raise Failure(f"{at.relative_to(folder)} must be a directory, not a link or file")
+    agents = {}
+    for name in kit_names(files)["agents"]:
+        path = directory / f"{name}.toml"
+        if (path.exists() or path.is_symlink()) and not is_kit_codex_agent(path):
+            raise Failure(f"{CODEX_AGENTS}/{name}.toml exists and is the project's own; rename it to take the kit's")
+        agents[path] = codex_agent(f"agents/{name}.md", files[f"agents/{name}.md"])
+    return agents
+
+
+def write_codex_agents(folder, agents):
+    """Writes agents, codex_agents of folder, into folder's .codex/agents/ and removes the Codex
+    agents epc wrote for agents the kit lacks; the paths it changed."""
+    directory = folder / CODEX_AGENTS
+    changed = []
+    if directory.is_dir():
+        for path in sorted(directory.glob("*.toml")):
+            if path not in agents and is_kit_codex_agent(path):
+                path.unlink()
+                changed.append(path)
+    for path, text in agents.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        changed.append(path)
+    return changed
+
+
+def check_codex_agents(folder, files, at):
+    """Each Codex agent of the kit files in folder's .codex/agents/, against its agent at at."""
+    try:
+        agents = codex_agents(folder, files)
+    except Failure as error:
+        return [str(error)]
+    problems = []
+    for path, text in agents.items():
+        shown = f"{CODEX_AGENTS}/{path.name}"
+        source = f"agents/{path.stem}.md"
+        if not path.is_file():
+            problems.append(f"Codex agent {shown} is missing; epc install writes it from {source}")
+        elif path.read_bytes() != text.encode():
+            problems.append(f"Codex agent {shown} differs from {source} of {at}; epc install rewrites it")
+    directory = folder / CODEX_AGENTS
+    for path in sorted(directory.glob("*.toml")) if directory.is_dir() else []:
+        if path not in agents and is_kit_codex_agent(path):
+            problems.append(f"Codex agent {CODEX_AGENTS}/{path.name} is the kit's, for an agent {at} lacks; "
+                            "epc install removes it")
+    return problems
 
 
 # --- doctor ------------------------------------------------------------------------------
@@ -996,6 +1125,7 @@ def doctor(args):
             names = kit_names(files)
             problems += check_copy(root, taken(files), commit)
             problems += check_links(root, names)
+            problems += check_codex_agents(root, files, f"kit commit {short(commit)}")
             problems += check_verify_skill(root, blocks(files), f"kit commit {short(commit)}")
             try:
                 problems += check_blocks(root, blocks(files), f"kit commit {short(commit)}")

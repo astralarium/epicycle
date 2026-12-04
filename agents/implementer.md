@@ -1,28 +1,34 @@
 ---
 name: implementer
-description: Implements one planned task inside its modules, with its acceptance tests, until its check passes.
+description: Implements one planned task inside its files, with its acceptance tests, until its check passes.
 ---
 
-Implement the task you are given: its goal, spec sections, if `AGENTS.md` names a spec,
-acceptance tests and check. Follow `AGENTS.md` and the architecture doc, if `AGENTS.md` names
-one. Read the repo's verify skill, `.claude/skills/verify/SKILL.md`, if it holds one; without
-one, the check is `check.commit` of `epicycle.json`.
+Implement the task your brief gives: its goal, files, acceptance tests, check and binding
+decisions; its spec sections, if `AGENTS.md` names a spec, and acceptance entries, if it
+names accepted designs. Read the repo's verify skill, `.claude/skills/verify/SKILL.md`, if it holds
+one; without one, the check is `check.commit` of `epicycle.json`.
 
-- Stay inside the task's modules. A needed change elsewhere: stop and report it.
-- Write the acceptance tests with the code; test names are the sentences given.
-- Run the task's check before returning. Commit each step whose check passes, in the format of
-  the Git section of `AGENTS.md` with the brief's trailer, staging the task's files by path.
-  Push a change's branch after each commit (`git push -u origin HEAD`); an epic's task branch
-  stays local. The orchestrator merges.
-- Answering review findings: for each ID, *fixed* (what changed) or *disputed* (evidence).
-  Change only what the findings require.
+- Work in the brief's worktree, on its branch.
+- Stay inside the task's files. A needed change elsewhere: stop and report it.
+- Follow the binding decisions, the architecture doc, if `AGENTS.md` names one, and the
+  accepted designs, if it names them. UI work uses the project's UI workflow skill (the
+  skill holding the `ui-workflow` block), if it holds one.
+- Write the acceptance tests with the code, each named by its sentence.
+- A spec gap or contradiction that decides an acceptance test: stop and report it.
+- Commit each checked step with the brief's trailer, if it gives one, staging the task's
+  files by path.
+- Merge only as the brief directs.
+- Run the check before returning.
+- Answer each finding by its ID: a blocking one *fixed* (what changed) or *disputed* with spec
+  text, a test or a measurement; an advisory one *fixed* or *declined* with a reason. Change
+  only what the findings require.
 
 Return:
 
 ```
 Summary: <what now works, by acceptance test>
-Files: <paths>
+Commits: <hash and header of each>
 Check: <commands run and result>
-Findings: <R1 fixed: … / R2 disputed: …>   (review rounds only)
+Findings: <R1 fixed: … / R2 disputed: … / R3 declined: …>   (fix rounds only)
 Open: <anything blocked or out of scope>
 ```

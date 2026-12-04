@@ -385,7 +385,7 @@ the workspace, so they land with it: tasks 4.2, 4.3, 4.6 and 4.7.
 |---|---|---|---|
 | 1 | `refactor/config` | 1.1 `epc`, the one command, and `epc doctor`; 1.2 `check` and `checkout`; 1.3 the whole kit, free scopes; 1.4 detected Git LFS, the default branch kept; 1.5 no Workflow section; 1.6 model tiers; 1.7 optional verify skill | `epicycle.json` as the pin, `check` and `checkout`; nothing else to configure |
 | 2 | `feat/pr-status-board` | 2.1 PRs as the status board; 2.2 notifications research; 2.3 work tracking research; 2.4 tracking on the provider; 2.5 the plan in its repos; 2.6 watch while waiting on the user; 2.7 local notes; 2.8 milestone fixes | draft, ready and the `action-needed` label in deliver; a watcher while the user is awaited; tracking on the provider, the plan a design doc in the kit |
-| 3 | `feat/role-agents` | 3.1 role agents; 3.2 Codex agents | agents carrying their whole role, on Claude Code and Codex |
+| 3 | `feat/role-agents` | 3.1 role agents; 3.2 Codex agents; 3.3 milestone fixes | agents carrying their whole role, on Claude Code and Codex |
 | 4 | `feat/workspaces` | 4.1 layout and workspace config; 4.2 version folders, `epc` from anywhere; 4.3 hook shims; 4.4 clone; 4.5 convert; 4.6 the workspace as the agent harness; 4.7 no kit copy in a repo; 4.8 doctor in a workspace; 4.9 repo add | the layout function, the workspace config, `epc clone`, `convert`, `repo add`, `epc` the same from anywhere; distribution by version folders, hook shims and the harness at the workspace root |
 | 5 | `feat/worktree-commands` | 5.1 worktree add; 5.2 worktree remove; 5.3 every repo in every folder; 5.4 sync; 5.5 land | `epc worktree add`, `worktree remove`, peers, `sync` (unused version folders too), `land` |
 | 6 | `feat/worktree-list` | 6.1 worktree list | `epc worktree list` |
@@ -678,14 +678,15 @@ consumer edit, except 1.8 and 1.9:
   Both read the verify skill, if any, and drop rules the conventions block holds. Each
   instruction reads for a project with no spec, verify skill or UI driver.
   - The implementer's duties: work in the brief's worktree on its branch; stay inside the
-    task's files, and stop and report a needed change elsewhere; follow binding decisions and
-    accepted designs; use the UI workflow skill for UI work, if the project holds one; write
-    the acceptance tests with the code, named by their sentences; commit each checked step
-    with the brief's trailer, staging files by path; run the check before returning; stop and
-    report a spec gap or contradiction that decides an acceptance test; merge only as the
-    brief directs; answer a blocking finding *fixed* or *disputed* with spec text, a test or
-    a measurement, an advisory one *fixed* or *declined* with a reason; return Summary,
-    Commits, Check, Findings, Open.
+    task's files, and stop and report a needed change elsewhere; follow binding decisions,
+    the architecture doc, if `AGENTS.md` names one, and accepted designs; use the UI workflow
+    skill for UI work, if the project holds one; write the acceptance tests with the code,
+    named by their sentences; commit each checked step with the brief's trailer, if it gives
+    one, staging files by path; run the check before returning; stop and report a spec gap or
+    contradiction that decides an acceptance test; merge only as the brief directs; answer a
+    blocking finding *fixed* or *disputed* with spec text, a test or a measurement, an
+    advisory one *fixed* or *declined* with a reason; return Summary, Commits, Check,
+    Findings, Open.
   - The reviewer's duties: review the range given against its goal, never the implementer's
     summary; explore alone and trust only what it verifies; never edit tracked files or
     commit; classify findings blocking or advisory, each with evidence; in later rounds raise
@@ -693,10 +694,12 @@ consumer edit, except 1.8 and 1.9:
     once. It takes the conventions block's Reviews lines it lacks: group findings by root
     cause; one structural fix beats per-finding patches; consider whether a simpler fix is
     better.
-  - The brief carries: the task number and goal; the branch, its worktree and the trailer;
-    the files in scope; the acceptance tests; the check; binding decisions; for a review, the
-    range and the round; for fixes, the findings by ID.
-- **Repo**: kit. Files: `agents/`, `skills/deliver/SKILL.md` (Briefs), `tests/test_deliver.py`.
+  - The brief carries: the task number and goal; the branch and its worktree; the trailer,
+    for an epic task; the files in scope; the acceptance tests; the check; binding decisions;
+    spec sections and acceptance entries, if `AGENTS.md` names them; for a review, the range
+    and the round; for fixes, the findings by ID.
+- **Repo**: kit. Files: `agents/`, `skills/deliver/SKILL.md` (§3 steps 1, 3, 4 and 5;
+  Briefs), `tests/test_deliver.py`, `tests/test_agents.py`.
 - **Acceptance tests**:
   - The implementer agent states each implementer duty.
   - The reviewer agent states each reviewer duty and the Reviews lines.
@@ -712,7 +715,12 @@ consumer edit, except 1.8 and 1.9:
   agent: `name`, `description`, and the Markdown body as `developer_instructions`;
   `epc doctor` compares them with the agent files. Codex agents a project owns stay
   project files. One function writes them, given the folder holding `.codex/`: the checkout,
-  beside today's agent links, until task 4.6 makes it the workspace root.
+  beside today's agent links, until task 4.6 makes it the workspace root. The kit's own
+  checkout, which install refuses, gets its Codex agents from task 4.6, written at the
+  workspace root.
+  - Install refuses a project's own file under a kit agent's name.
+  - Install and update remove a Codex agent epc wrote for an agent the kit dropped.
+  - A kit agent's `name` and `description` are plain one-line values.
 - **Repo**: kit. Files: `bin/epc`, `README.md`, `tests/`.
 - **Acceptance tests**:
   - epc install writes a Codex agent for each kit agent.
@@ -720,6 +728,29 @@ consumer edit, except 1.8 and 1.9:
   - epc update rewrites the Codex agents and keeps a project's own.
 - **Check**: `./check`.
 - **Verified by**: agent. The user's Codex run falls at the first consumer, a user check there.
+
+### 3.3 Milestone fixes
+
+- **Feature**: 3, `feat/role-agents`.
+- **Goal**: the fixes of feature 3's milestone review.
+  - The implementer follows the architecture doc, if `AGENTS.md` names one, as the reviewer
+    blocks on it.
+  - A test runs the kit's own agents through the Codex converter, parsing the result where
+    `tomllib` exists.
+  - The reviewer reviews in the brief's worktree. The Implementer brief carries the trailer
+    for an epic task; the implementer commits with the brief's trailer, if it gives one.
+    Deliver's plan and stop rules name a task's files.
+  - This doc's 3.1 names the §3 steps it changed and the brief's spec sections and acceptance
+    entries; 3.2's goal states install's refusal, the removal of a dropped agent's Codex
+    agent and the plain one-line front matter values.
+- **Repo**: kit. Files: `agents/`, `skills/deliver/SKILL.md` (§2, §3, §4, Briefs),
+  `plans/01-shared-kit.md`, `tests/test_agents.py`.
+- **Acceptance tests**:
+  - The implementer agent states each implementer duty.
+  - The reviewer agent states each reviewer duty and the Reviews lines.
+  - The Codex converter turns each kit agent into a Codex agent.
+- **Check**: `./check`.
+- **Verified by**: agent.
 
 ### 4.1 Layout and workspace config
 

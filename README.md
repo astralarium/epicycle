@@ -9,7 +9,7 @@ checker and the agent git guard. A project takes a plain copy, pinned to a relea
 
 | Path | Holds |
 |---|---|
-| `skills/`, `agents/` | skills and subagents; a project takes them all |
+| `skills/`, `agents/` | skills and subagents; a project takes them all, each agent also as a Codex agent in `.codex/agents/<name>.toml` |
 | `blocks/` | shared text a project keeps between `<!-- epicycle:<name> -->` markers: `conventions`, `verify`, `ui-workflow`, `ui-driver` |
 | `hooks/` | git hooks |
 | `bin/` | `epc`, the agent guard and the commit checker |
@@ -33,13 +33,14 @@ project's check, shell commands run from the checkout root: `"check": "<command>
 pre-commit runs `check.commit` on every commit. Then:
 
 ```sh
-epc install                                # copy the newest release into .epicycle/, link, fill the blocks, pin
+epc install                                # copy the newest release into .epicycle/, link, write the Codex agents, fill the blocks, pin
 git config core.hooksPath .epicycle/hooks  # once per clone
 .epicycle/bin/epc doctor                   # name anything missing or stale
 ```
 
 `epc install` reinstalls the pinned release; `install <version>` pins another. `epc doctor`
-names anything missing or out of date. Commands and options: the `bin/epc` header.
+names anything missing or out of date. The project's own Codex agents in `.codex/agents/` stay
+its own; a kit agent's name is the kit's. Commands and options: the `bin/epc` header.
 
 ## What a project provides
 

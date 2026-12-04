@@ -669,6 +669,120 @@ class EpicycleTest(KitTest):
         self.epc(path, "doctor", "--from", KIT)
 
 
+def agent_parts(text):
+    """The name, description and body of a fixture agent file."""
+    _, front, body = text.split("---\n", 2)
+    fields = dict(line.split(": ", 1) for line in front.splitlines())
+    return fields["name"], fields["description"], body.strip("\n") + "\n"
+
+
+def codex_text(name, *lines):
+    return "\n".join([f"# Written by epc from .epicycle/agents/{name}.md; epc install and update rewrite it.",
+                      f'name = "{name}"', *lines]) + "\n"
+
+
+# The Codex agent of each fixture kit agent, by its description.
+CODEX_TEXTS = {
+    f"Fixture agent {name}.": codex_text(name, f'description = "Fixture agent {name}."',
+                                         "developer_instructions = '''", "Fixture instructions.", "'''")
+    for name in ("agent-one", "agent-two")}
+CODEX_TEXTS['Fixture agent agent-one, "revised".'] = codex_text(
+    "agent-one", r'description = "Fixture agent agent-one, \"revised\"."', 'developer_instructions = """',
+    "Revised fixture instructions.", "", r"They quote ''' and \"\"\", a path C:\\kit\\n and a tab:" + "\tend.",
+    '"""')
+
+
+class CodexAgentTest(KitTest):
+    def assert_codex_agents(self, path, kit_agents):
+        """Each kit agent in kit_agents has its Codex agent, parsed back where tomllib exists."""
+        for agent in sorted(kit_agents.glob("*.md")):
+            toml = path / ".codex/agents" / f"{agent.stem}.toml"
+            text = toml.read_text()
+            self.assertTrue(text.startswith(f"# Written by epc from .epicycle/agents/{agent.name};"), text)
+            name, description, body = agent_parts(agent.read_text())
+            try:
+                import tomllib
+            except ImportError:
+                self.assertEqual(text, CODEX_TEXTS[description])
+                continue
+            self.assertEqual(tomllib.loads(text),
+                             {"name": name, "description": description, "developer_instructions": body})
+
+    def test_epc_install_writes_a_codex_agent_for_each_kit_agent(self):
+        path = self.consumer()
+        self.assertEqual(sorted(os.listdir(path / ".codex/agents")), ["agent-one.toml", "agent-two.toml"])
+        self.assert_codex_agents(path, path / ".epicycle/agents")
+        self.assertIn("'''\nFixture instructions.\n'''", (path / ".codex/agents/agent-one.toml").read_text())
+        self.assertEqual(git("status", "--porcelain", cwd=path), "")
+        self.assertIn(".codex/agents/agent-one.toml", git("ls-files", cwd=path).split("\n"))
+
+    def test_epc_doctor_names_a_missing_or_edited_codex_agent(self):
+        path = self.consumer()
+        (path / ".codex/agents/agent-one.toml").unlink()
+        with open(path / ".codex/agents/agent-two.toml", "a") as f:
+            f.write('model = "edited"\n')
+        (path / ".codex/agents/agent-gone.toml").write_text(
+            "# Written by epc from .epicycle/agents/agent-gone.md; epc install and update rewrite it.\n")
+        (path / ".codex/agents/own.toml").write_text('name = "own"\n')
+
+        result = self.epc(path, "doctor", "--from", KIT, ok=False)
+        at = f"kit commit {KIT_FIRST[:12]}"
+        for named in ("Codex agent .codex/agents/agent-one.toml is missing; epc install writes it from agents/agent-one.md",
+                      f"Codex agent .codex/agents/agent-two.toml differs from agents/agent-two.md of {at}",
+                      f"Codex agent .codex/agents/agent-gone.toml is the kit's, for an agent {at} lacks"):
+            self.assertIn(named, result.stderr)
+        self.assertNotIn("own.toml", result.stderr)
+        self.assertIn("epc doctor: 3 failed", result.stderr)
+
+        self.epc(path, "install", "--from", KIT)
+        self.epc(path, "doctor", "--from", KIT)
+
+    def test_epc_update_rewrites_the_codex_agents_and_keeps_a_projects_own(self):
+        path = self.consumer()
+        own = 'name = "own"\ndescription = "The project\'s own agent."\ndeveloper_instructions = "Own."\n'
+        (path / ".codex/agents/own.toml").write_text(own)
+        (path / ".codex/agents/agent-gone.toml").write_text(
+            "# Written by epc from .epicycle/agents/agent-gone.md; epc install and update rewrite it.\n")
+        git("add", "-A", cwd=path)
+        git("commit", "-qm", "chore: add codex agents", cwd=path)
+
+        self.epc(path, "update", "--from", KIT, "v0.10.0")
+        self.assert_codex_agents(path, path / ".epicycle/agents")
+        self.assertIn("Revised fixture instructions.", (path / ".codex/agents/agent-one.toml").read_text())
+        self.assertEqual((path / ".codex/agents/own.toml").read_text(), own)
+        self.assertFalse((path / ".codex/agents/agent-gone.toml").exists())
+        status = git("status", "--porcelain", cwd=path).split("\n")
+        self.assertIn("M  .codex/agents/agent-one.toml", status)
+        self.assertIn("D  .codex/agents/agent-gone.toml", status)
+        self.epc(path, "doctor", "--from", KIT)
+
+    def test_install_refuses_a_kit_agent_whose_name_or_description_is_quoted_or_a_block_scalar(self):
+        kit = self.dir / "kit"
+        run("git", "clone", "-q", KIT, kit, cwd=self.dir)
+        agent = kit / "agents/agent-two.md"
+        plain = agent.read_text()
+        path = self.consumer(install=False)
+        for edited, named in ((plain.replace("name: agent-two", "name: 'agent-two'"), "name"),
+                              (plain.replace("description: Fixture", 'description: "Fixture'), "description"),
+                              (plain.replace("description: Fixture agent agent-two.", "description: >\n  Folded."),
+                               "description"),
+                              (plain.replace("description: Fixture agent agent-two.", "description: |"), "description")):
+            agent.write_text(edited)
+            git("commit", "-qam", "test: style a front matter value", cwd=kit)
+            result = self.epc(path, "install", "--from", kit, "HEAD", ok=False)
+            self.assertIn(f"agents/agent-two.md: its front matter's {named} must be a plain value", result.stderr)
+            self.assertFalse((path / ".epicycle").exists())
+
+    def test_install_refuses_a_projects_own_codex_agent_holding_a_kit_agents_name_and_writes_nothing(self):
+        path = self.consumer(install=False)
+        (path / ".codex/agents").mkdir()
+        (path / ".codex/agents/agent-one.toml").write_text('name = "agent-one"\n')
+        result = self.epc(path, "install", "--from", KIT, "v0.9.0", ok=False)
+        self.assertIn(".codex/agents/agent-one.toml exists and is the project's own", result.stderr)
+        self.assertFalse((path / ".epicycle").exists())
+        self.assertEqual((path / ".codex/agents/agent-one.toml").read_text(), 'name = "agent-one"\n')
+
+
 class DefaultVersionTest(KitTest):
     """install and update without a version, from the release remote and from a kit checkout."""
 

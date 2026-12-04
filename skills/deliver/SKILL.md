@@ -98,11 +98,11 @@ the provider (step 3).
      leaves to later work.
    - **Features**: each feature's branch, base and repos.
    - **Tasks**: ordered, numbered. Each has a goal; spec sections, if `AGENTS.md` names a
-     spec; acceptance entries for UI work, if `AGENTS.md` names accepted designs; modules;
+     spec; acceptance entries for UI work, if `AGENTS.md` names accepted designs; files;
      acceptance tests named as sentences: spec sentences, if `AGENTS.md` names a spec; its
      check (Checks above); and **Verified by**: agent, or user (the verify skill's user
      checks, §6).
-     Size: one implementer pass, one module or one vertical slice.
+     Size: one implementer pass, one set of files or one vertical slice.
    - **Milestones**: tasks after which a senior review runs: points later tasks build on
      (a schema, a merge function, a protocol), and always the last planned task.
      Fix tasks from a milestone review are never milestones.
@@ -146,41 +146,33 @@ project has one (the skill holding the `ui-workflow` block and the agent holding
 `ui-driver` block). Set its line on the feature issue to In progress (`<branch>`) before
 cutting the task branch. The epic branch receives each task as one
 merge once its review passes (step 6). Tasks may run at once when they touch disjoint
-modules and neither depends on the other; otherwise they run in plan order.
+files and neither depends on the other; otherwise they run in plan order.
 Open items (a spec gap or contradiction, out-of-scope work), reported by any agent or found
 yourself, become open-question issues (§2), or open items in the PR of a change.
 
 1. **Implement.** Brief a worker-tier `implementer` (template below), or make a change
-   yourself. The implementer (or you, for a change you make) commits each step whose check
-   passes, staging the task's files by path; a change pushes each commit
-   (`git push -u origin HEAD`), an epic's task branch stays local. Messages follow the Git
-   section of `AGENTS.md`. Every commit of an epic task, fix and advisory rounds included,
-   carries the trailer `Task: <n>`. A change opens its draft PR at its first push
-   (`gh pr create --draft --base <base branch>`). In a repo without its own
-   `epicycle.json` that the user owns, create the label at the first PR there
-   (`gh label create action-needed --force`).
+   yourself: commit each checked step in the format of the Git section of `AGENTS.md`,
+   staging its files by path; a change pushes each commit (`git push -u origin HEAD`). Every
+   commit of an epic task, fix and advisory rounds included, carries the trailer `Task: <n>`.
+   A change opens its draft PR at its first push (`gh pr create --draft --base <base branch>`).
+   In a repo without its own `epicycle.json` that the user owns, create the label at the
+   first PR there (`gh label create action-needed --force`).
 2. **Check.** Run the task's check yourself on the branch head. Red: back to the same
    implementer (`SendMessage`) with the verbatim failure.
    Record `<review-base>`: the commit the task's branch was cut from.
-3. **Review, round 1.** A fresh worker-tier `reviewer` gets the goal, the spec sections, if
-   `AGENTS.md` names a spec, the acceptance entries, if it names accepted designs, the
-   acceptance tests and the range `<review-base>..<branch>`, with `<branch>` the task's
-   branch, never the implementer's summary. Findings are **blocking** or **advisory**
-   (`reviewer` agent). Every change and every task is reviewed. At each round, here and in
-   step 5, set the task's line to Review <n>.
+3. **Review, round 1.** Brief a fresh worker-tier `reviewer` (template below) with the range
+   `<review-base>..<branch>`, `<branch>` the task's branch. Every change and every task is
+   reviewed. At each round, here and in step 5, set the task's line to Review <n>.
 4. **Settle.**
    - No blocking findings: the same implementer (or you, for a change you make) makes one
-     pass on the advisory findings worth taking, checks and commits. Advisory fixes get no
-     further review.
-   - Blocking findings: the same implementer answers each: _fixed_, or _disputed_ with
-     evidence. It checks and commits the fixes.
+     pass on the advisory findings. Advisory fixes get no further review.
+   - Blocking findings: the same implementer answers each.
    - **Rulings.** You may close a disputed blocking finding only with a citation: spec text,
      a test, or a measurement. Record each with that citation in the PR's review summary; a
      ruling that shapes later tasks also goes to the design doc's binding decisions. A
      dispute over work you implemented yourself goes to the Dispute route (§4).
 5. **Review, rounds 2–3.** The same reviewer (`SendMessage`) gets the range of the fix
-   commits and the answers. It raises only unresolved blocking findings and regressions from
-   the fixes. Resolved and ruled findings stay closed.
+   commits and the answers. Resolved and ruled findings stay closed.
 6. **Done** when the check is green and nothing blocking remains. A change updates its
    status in its PR. An epic task merges in the epic's worktree:
    - `git merge --no-ff --no-commit -m "Merge branch '<branch>'" -m "Task: <n>" <branch>`,
@@ -202,7 +194,7 @@ yourself, become open-question issues (§2), or open items in the PR of a change
 | Round 3 ends with blocking findings, or the blocking count stops falling between rounds, and the implementer accepts each open finding | **Late fix**: the implementer fixes the accepted findings. |
 | Round 3 ends with, or the count stops falling on, a blocking finding the implementer disputes; a finding reopened after it closed; a fix undoing an earlier fix | **Dispute**: a fresh senior-tier `reviewer` gets the goal, spec text, if `AGENTS.md` names a spec, the open findings and both positions with evidence, and rules. Binding; recorded with the rulings. |
 | The same check failure twice in a row, or a third red check on one task | **Stuck check**: one senior-tier `implementer` pass with the failure, the task and the attempts so far. |
-| The implementer needs modules outside the task | **Re-plan**: split or re-scope the task in the design doc and on the feature issue (a change: into stacked changes), then restart it. |
+| The implementer needs files outside the task | **Re-plan**: split or re-scope the task in the design doc and on the feature issue (a change: into stacked changes), then restart it. |
 
 Each route runs once per task:
 
@@ -296,7 +288,7 @@ A task in Review with an unknown round count resumes at its last round.
 
 | Brief | Contents |
 |---|---|
-| Implementer | Task number and goal; the branch, its worktree and the commit trailer; spec sections, if `AGENTS.md` names a spec; acceptance entries, if it names accepted designs; modules in scope; acceptance tests; check; binding decisions; for fixes, the findings by ID |
-| Reviewer | Goal; the branch and its worktree; spec sections, if `AGENTS.md` names a spec, and acceptance entries, if it names accepted designs, with where their references were at `<review-base>`; acceptance tests; commit range; round number and what it may raise |
+| Implementer | Task number and goal; the branch and its worktree; the trailer, for an epic task; files in scope; acceptance tests; check; binding decisions; spec sections and acceptance entries, if `AGENTS.md` names them; for fixes, the findings by ID |
+| Reviewer | Goal; the branch and its worktree; acceptance tests; binding decisions; spec sections and acceptance entries, if `AGENTS.md` names them, with where their references were at `<review-base>`; commit range; round |
 
-Point at files rather than pasting them. Reviewers get no hypothesis to confirm.
+Point at files rather than pasting them.
