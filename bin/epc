@@ -40,7 +40,16 @@ its root (fields in brackets are optional):
   [checkout]        commands run from a checkout's root: [setup] after its creation,
                     [teardown] before its removal, [prune] sweeping leftovers of checkouts gone
 
-Any other field is refused. Git LFS is on where a tracked `.gitattributes` sets
+Any other field is refused. A workspace is the folder holding an `epicycle.json` with repos
+(lib/epicycle/config.py, lib/epicycle/layout.py):
+
+  repos             repo name -> origin (its URL) and, for a repo holding no `epicycle.json`,
+                    its [check] and [checkout] as above; a repo with no check in either
+                    serves as a peer alone
+  [version, commit] the workspace's kit pin
+
+Any other field is refused. A checkout takes its own `epicycle.json`, else its repo's entry in
+the workspace's. Git LFS is on where a tracked `.gitattributes` sets
 `filter=lfs` on a non-comment line; pre-push refuses every update of the remote's default branch.
 
 The kit's own checkout consumes its working tree (`.epicycle` links to `.`): doctor reads its
