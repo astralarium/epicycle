@@ -5,11 +5,14 @@ Usage:
   epc install [<version>] [--from <kit checkout>]
   epc update [<version>] [--from <kit checkout>]
   epc doctor [--from <kit checkout>]
+  epc watch --pr <n> [--pr <n> …] [--since <time>]
 
   install   copies the kit at <version> into `.epicycle/`, links every skill and agent of it
             from `.claude/` and `.agents/`, fills the marked blocks, adds the conventions block to
             `AGENTS.md` (creating it) when the kit has one, pins the version and stages the copy
-            and the links; <version> defaults to the pinned one, else the newest release
+            and the links, and creates the `action-needed` label on the origin through its
+            provider's CLI (`gh` for GitHub), naming the label where it cannot; <version>
+            defaults to the pinned one, else the newest release
   update    without <version>, moves to the newest release and prints the release notes since
             the pin, also when it refuses, or says it is already there; with one, installs it
   doctor    names each missing or stale piece: copy, links, blocks (a retired one with its
@@ -17,6 +20,10 @@ Usage:
             `AGENTS.md`, config (a removed field with its home), `core.hooksPath`, agent
             settings, a leftover `## Workflow` section of `AGENTS.md` (each key with its home),
             and the verify block of the verify skill, where the project holds one
+  watch     waits for a change to the PRs <n> or the `action-needed` issues on the origin,
+            prints one line per changed item and exits 0; an item updated at or after <time>
+            (ISO 8601, UTC unless it names an offset) counts as changed; GitHub alone
+            (lib/epicycle/watch.py)
   --from    a local kit checkout in place of the kit's remote; <version> is any revision there
 
 A release is an annotated tag vMAJOR.MINOR.PATCH on the kit's remote; its message holds the
@@ -39,7 +46,8 @@ The kit's own checkout consumes its working tree (`.epicycle` links to `.`): doc
 `blocks/`, and install, update and doctor --from refuse.
 
 Environment: EPICYCLE_REMOTE (git URL of the kit), EPICYCLE_ARCHIVE (archive URL with
-{commit}), EPICYCLE_CACHE (archive cache directory).
+{commit}), EPICYCLE_CACHE (archive cache directory); watch: EPICYCLE_GITHUB_API (API base
+URL), GH_TOKEN (default: `gh auth token`).
 """
 
 import argparse
@@ -61,6 +69,8 @@ sys.dont_write_bytecode = True  # runs leave no __pycache__ in lib/
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 from epicycle import config as kit_config  # noqa: E402
 from epicycle import check as kit_check  # noqa: E402
+from epicycle import provider  # noqa: E402
+from epicycle import watch  # noqa: E402
 from epicycle.check import (  # noqa: E402
     AGENTS_MD, CONVENTIONS, block_problems, find_blocks, first_difference, outside_code, read_lines,
     retired_block, split_code, words)
@@ -83,7 +93,7 @@ WORKFLOW_HOMES = {
     "Spec": OWN_PROSE,
     "Increments": OWN_PROSE,
     "Epic preconditions": OWN_PROSE,
-    "Plan": "deliver states it: the plan doc the user names, else plan/<nn>-<slug>.md; delete it",
+    "Plan": "deliver states it: the plan doc the user names, else plans/<nn>-<slug>.md; delete it",
     "Commit format": "the conventions block states it; delete it",
     "Branches": "deliver and the conventions block state them: <type>/<slug>; delete it",
     "Worktree": "deliver states its git worktree commands; delete it",
@@ -681,6 +691,8 @@ def lay_out(root, args, update, text, config, version, commit, files):
         print(f"epc: {conventions}")
     if hooks_path(root) != HOOKS_PATH:
         print(f"epc: set up hooks with: git config core.hooksPath {HOOKS_PATH}")
+    if not update:
+        print(f"epc: {provider.create_label(root)}")
     return 0
 
 
@@ -1009,6 +1021,14 @@ def doctor(args):
     return 1 if problems else 0
 
 
+def since_time(text):
+    """The --since time in the host's format."""
+    try:
+        return watch.stamp(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is no ISO 8601 time") from None
+
+
 def main():
     if sys.argv[1:2] == ["check"]:
         print("epc check: renamed; run epc doctor", file=sys.stderr)
@@ -1020,8 +1040,15 @@ def main():
         if name != "doctor":
             sub.add_argument("version", nargs="?")
         sub.add_argument("--from", dest="source", metavar="PATH", help="a local kit checkout in place of a release")
+    sub = commands.add_parser("watch")
+    sub.add_argument("--pr", dest="prs", type=int, action="append", required=True, metavar="N",
+                     help="a PR of the feature; repeat for each")
+    sub.add_argument("--since", type=since_time, metavar="TIME",
+                     help="count each item updated at or after TIME (ISO 8601) as changed")
     args = parser.parse_args()
     try:
+        if args.command == "watch":
+            return watch.main(checkout_root(), args.prs, args.since)
         if args.command == "doctor":
             return doctor(args)
         return install(args, update=args.command == "update")

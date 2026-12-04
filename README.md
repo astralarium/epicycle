@@ -71,6 +71,23 @@ epc doctor
 A release is an annotated tag `vMAJOR.MINOR.PATCH`; its message, the release notes, lists the
 `BREAKING CHANGE:` footers since the previous tag.
 
+## Status board
+
+The PRs show the state of all work: a draft has agents working; a draft labelled
+`action-needed` has an item of yours pending, at the top of its body; a ready PR means merge
+now. An issue labelled `action-needed` holds an item due after a merge. `epc install` creates
+the label. Watch two saved GitHub searches:
+
+- `is:pr is:open draft:false`: PRs to merge;
+- `is:open label:action-needed`: PRs and issues waiting on you.
+
+An epic's design doc, committed in its lead repo, holds its scope, tasks and decisions; its
+tracking lives on the provider. Its milestone links the design doc; each feature has an issue
+whose task list carries each task's status, and each open question an issue.
+
+Private and local notes live in the workspace folder's `.plans/`, outside every repo; no repo
+or feature folder takes the name `.plans`.
+
 ## Hooks and guard
 
 Before each commit the hooks verify the marked blocks against the kit's and run the project's

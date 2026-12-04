@@ -230,5 +230,18 @@ class ConventionBlocksTest(unittest.TestCase):
         self.assertEqual(json.loads((path / "epicycle.json").read_text())["version"], "v0.1.0")
 
 
+class LocalNotesTest(unittest.TestCase):
+    def setUp(self):
+        self.block = " ".join(CONVENTIONS.split())
+
+    def test_the_conventions_block_names_ws_plans_as_the_home_of_local_notes(self):
+        self.assertIn("Private and local notes (names kept out of a repo, checklists, briefs, scratch) "
+                      "go in `<ws>/.plans/`, untracked.", self.block)
+
+    def test_the_conventions_block_keeps_a_workspaces_own_paths_out_of_committed_docs_issues_and_prs(self):
+        self.assertIn("Committed docs, issues and PRs never name a workspace's own location, paths or notes; "
+                      "the `<ws>/…` layout placeholders are fine.", self.block)
+
+
 if __name__ == "__main__":
     unittest.main()

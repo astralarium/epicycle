@@ -9,8 +9,10 @@ them.
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -819,6 +821,82 @@ class DefaultVersionTest(KitTest):
                 result = self.epc(pinned, "update", *source, ok=False)
                 self.assertIn(f"{where} has no release (vMAJOR.MINOR.PATCH tag); pass a version", result.stderr)
                 self.assertEqual(git("status", "--porcelain", cwd=pinned), "")
+
+
+LABEL_COMMAND = ["gh", "label", "create", "action-needed", "--force", "--repo", "example/project",
+                 "--color", "d93f0b", "--description", "An item of the user's is pending"]
+
+
+class LabelTest(KitTest):
+    """The action-needed label epc install creates, against a stub gh on PATH."""
+
+    def setUp(self):
+        super().setUp()
+        # git and python3 alone on PATH; a test adds its gh.
+        self.bin = self.dir / "bin"
+        self.bin.mkdir()
+        for name, target in (("git", shutil.which("git", path=ENV.get("PATH"))),
+                             ("python3", os.path.realpath(sys.executable))):
+            os.symlink(target, self.bin / name)
+        self.env["PATH"] = str(self.bin)
+        self.log = self.dir / "gh.log"
+
+    def stub_gh(self, status, output=""):
+        gh = self.bin / "gh"
+        gh.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >> "{self.log}"\necho "{output}" >&2\nexit {status}\n')
+        gh.chmod(0o755)
+
+    def assert_printed_command(self, stdout):
+        """The fallback command install prints parses as the label command."""
+        line = next(line for line in stdout.splitlines() if "; run " in line)
+        self.assertEqual(shlex.split(line.split("; run ", 1)[1]), LABEL_COMMAND)
+
+    def github_consumer(self):
+        path = self.consumer("consumer-two", install=False)
+        git("remote", "add", "origin", "https://github.com/example/project.git", cwd=path)
+        return path
+
+    def test_epc_install_creates_the_action_needed_label_through_a_stub_gh_and_names_it_without_gh(self):
+        path = self.github_consumer()
+        self.stub_gh(0)
+        result = self.epc(path, "install", "--from", KIT, "v0.9.0")
+        self.assertIn("epc: created the label action-needed on GitHub (example/project)\n", result.stdout)
+        self.assertEqual(self.log.read_text().splitlines(), LABEL_COMMAND[1:])
+
+        (self.bin / "gh").unlink()
+        result = self.epc(path, "install", "--from", KIT, "v0.9.0")
+        self.assertIn("epc: create the label action-needed on GitHub: gh cannot run", result.stdout)
+        self.assert_printed_command(result.stdout)
+
+    def test_epc_install_names_the_label_when_gh_fails_or_the_origin_is_on_no_known_provider(self):
+        path = self.github_consumer()
+        self.stub_gh(1, "HTTP 403: Resource not accessible")
+        result = self.epc(path, "install", "--from", KIT, "v0.9.0")
+        self.assertIn("create the label action-needed on GitHub: HTTP 403: Resource not accessible; run gh label",
+                      result.stdout)
+        self.assert_printed_command(result.stdout)
+
+        git("remote", "set-url", "origin", "https://example.invalid/project.git", cwd=path)
+        self.log.unlink()
+        result = self.epc(path, "install", "--from", KIT, "v0.9.0")
+        self.assertIn("epc: create the label action-needed on the repo's code host: its origin, "
+                      "https://example.invalid/project.git, is on a host epc has no provider for", result.stdout)
+        self.assertFalse(self.log.exists())
+
+    def test_epc_install_names_the_label_for_a_checkout_without_an_origin(self):
+        path = self.consumer("consumer-two", install=False)
+        self.stub_gh(0)
+        result = self.epc(path, "install", "--from", KIT, "v0.9.0")
+        self.assertIn("epc: create the label action-needed on the repo's code host once it has an origin\n",
+                      result.stdout)
+        self.assertFalse(self.log.exists())
+
+    def test_epc_update_leaves_the_label_to_install(self):
+        path = self.github_consumer()
+        self.epc(path, "install", "--from", KIT, "v0.9.0")
+        self.stub_gh(0)
+        self.epc(path, "update", "--from", KIT, "v0.10.0")
+        self.assertFalse(self.log.exists())
 
 
 if __name__ == "__main__":
