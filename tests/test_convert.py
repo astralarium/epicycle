@@ -21,6 +21,10 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks, workspace  # noqa: E402
 
 
+# The harness files a workspace of the fixture kit holds at its root (lib/epicycle/harness.py).
+HARNESS = [".claude", ".codex", ".gitignore", ".ignore", ".vscode", "AGENTS.md", "CLAUDE.md"]
+
+
 def setUpModule():
     global TMP, KIT_REMOTE, ARCHIVES, COMMITS
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-convert-test.")).resolve()
@@ -101,7 +105,7 @@ class ConvertTest(unittest.TestCase):
         main = app / "main"
         self.assertTrue((main / ".git").is_dir())
         self.assertEqual((main / "src" / "code.txt").read_text(), "code\n")
-        self.assertEqual(sorted(p.name for p in app.iterdir()), [".epicycle", "epicycle.json", "main"])
+        self.assertEqual(sorted(p.name for p in app.iterdir()), sorted([".epicycle", "epicycle.json", "main", *HARNESS]))
         self.assertEqual(self.config(app), {"repos": {"app": {"origin": str(remote)}}, "version": "v0.9.0",
                                             "commit": COMMITS["v0.9.0"]})
         self.assertEqual(sorted(p.name for p in (app / ".epicycle").iterdir()), ["v0.9.0"])
@@ -164,7 +168,7 @@ class ConvertTest(unittest.TestCase):
             with self.subTest(repo=name):
                 self.assertTrue((folder / "main" / name / ".git").is_dir())
         self.assertEqual(sorted(p.name for p in folder.iterdir()),
-                         [".epicycle", "epicycle.json", "main", "notes.txt"])
+                         sorted([".epicycle", "epicycle.json", "main", "notes.txt", *HARNESS]))
         self.assertEqual(self.config(folder)["repos"],
                          {"app": {"origin": str(app_remote)}, "lib": {"origin": str(lib_remote)}})
         self.assertEqual(sorted(self.log.read_text().splitlines()),
@@ -288,7 +292,8 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual((snapshot(main), snapshot(feature)), before)
         self.assertNotIn("epc: moved", out)
         self.assertIn(f"epc: removed the link {folder / '.epicycle'}\n", out)
-        self.assertEqual(sorted(p.name for p in folder.iterdir()), [".epicycle", "epicycle.json", "feat-x", "main"])
+        self.assertEqual(sorted(p.name for p in folder.iterdir()),
+                         sorted([".epicycle", "epicycle.json", "feat-x", "main", *HARNESS]))
         self.assertFalse((folder / ".epicycle").is_symlink())
         self.assertEqual(self.config(folder)["repos"], {"app": {"origin": str(remote)}})
 

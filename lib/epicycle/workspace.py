@@ -1,6 +1,7 @@
-"""Builds a workspace around its primary checkouts: its config and pin, its version folder, and
-each repo's shims and setup. `epc clone` builds one from a remote; `epc convert` builds one around
-checkouts in place.
+"""Builds a workspace around its primary checkouts: its config and pin, its version folder, each
+repo's shims and setup, and the agent harness (lib/epicycle/harness.py). `epc clone` builds one
+from a remote; `epc convert` builds one around checkouts in place; `epc install` and `epc update`
+at the workspace move its pin and refresh its harness.
 """
 
 import contextlib
@@ -11,7 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import config, hooks, launcher, layout
+from . import config, harness, hooks, launcher, layout
 
 CONFIG = layout.CONFIG
 
@@ -87,9 +88,9 @@ def setup(workspace, repo, root):
 
 def lay_out(root, releases=None):
     """Completes the workspace at root around its primary checkouts: places the version folder
-    its config pins, writes the shims of each primary holding its own epicycle.json and runs each
-    primary's setup. Returns the workspace."""
-    workspace = config.load_workspace(root)
+    its config pins, writes the shims of each primary holding its own epicycle.json, runs each
+    primary's setup and writes the harness. Returns the workspace."""
+    workspace = config.load_workspace(Path(root).resolve())
     if workspace.version and workspace.version != layout.MAIN:
         launcher.workspace_release(workspace, workspace.version, workspace.commit, releases)
     for repo in workspace.repos:
@@ -97,6 +98,7 @@ def lay_out(root, releases=None):
         if (primary / CONFIG).is_file():
             hooks.write_shims(primary)
         setup(workspace, repo, primary)
+    harness.write(workspace)
     return workspace
 
 
@@ -151,6 +153,40 @@ def clone(url, path=None, cwd=None, releases=None):
         if write_config(root, {name: origin}, *pin([primary], releases)):
             print(f"epc: wrote {root / CONFIG}")
     return finish(root, releases)
+
+
+def install(root, version=None, update=False, releases=None):
+    """Pins the workspace at root and writes its harness: at version where given; else update
+    moves to the newest release and install keeps the pin, else takes the newest release. Places
+    the version folder; each repo keeps its own pin."""
+    root = Path(root).resolve()
+    workspace = config.load_workspace(root)
+    before = workspace.version
+    if before == layout.MAIN and not version:
+        if update:
+            raise Failure(f"{Path(root) / CONFIG} pins {layout.MAIN}, which runs the kit's primary checkout; "
+                          "it moves with that checkout")
+        harness.write(workspace)
+        return 0
+    releases = releases or launcher.Releases()
+    if version:
+        commit = releases.resolve(version)
+    elif before and not update:
+        version, commit = before, workspace.commit or releases.resolve(before)
+    else:
+        version, commit = releases.newest()
+    launcher.workspace_release(workspace, version, commit, releases)
+    path = Path(root) / CONFIG
+    text = path.read_text(encoding="utf-8")
+    data = json.loads(text)
+    if (data.get("version"), data.get("commit")) != (version, commit):
+        path.write_text(config.pinned_text(text, data, version, commit), encoding="utf-8")
+        print(f"epc: the workspace moved from {before or 'no pin'} to {version} ({launcher.short(commit)}); "
+              "each repo keeps its own pin")
+    else:
+        print(f"epc: the workspace runs {version} ({launcher.short(commit)})")
+    harness.write(config.load_workspace(root))
+    return 0
 
 
 # --- convert -----------------------------------------------------------------------------------

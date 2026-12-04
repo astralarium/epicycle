@@ -126,6 +126,26 @@ def find_blocks(rel, lines):
     return found
 
 
+# The first section of a project file: a level-2 heading or an HTML comment line.
+SECTION = re.compile(r" {0,3}(##(\s|$)|<!--)")
+
+
+def with_block(lines, name, text):
+    """The lines with the block name holding text added before the first section, else before a
+    fence left open to the end, else at the end, set off by blank lines."""
+    outside, opened = split_code(lines)
+    at = next((i for i, line in outside if SECTION.match(line)), len(lines) if opened is None else opened)
+    newline = "\r\n" if lines and lines[0].endswith("\r\n") else "\n"
+    before, after = list(lines[:at]), lines[at:]
+    if before and not before[-1].endswith("\n"):
+        before[-1] += newline
+    marker = f"<!-- epicycle:{name} -->{newline}"
+    block = [marker] + [line + newline for line in text.rstrip("\n").split("\n")] + [marker]
+    gap_before = [newline] if before and before[-1].strip() else []
+    gap_after = [newline] if after and after[0].strip() else []
+    return before + gap_before + block + gap_after + after
+
+
 def read_lines(root, rel, why=""):
     """A project file's lines with their newlines; [] for a missing file. why prefixes the reason
     of the failure for a file that is not UTF-8."""

@@ -15,7 +15,10 @@ The kit a command runs (kit_tree), from the current directory:
   - outside a workspace: a checkout of the kit runs its own working tree, anything else the
     newest release; so does a workspace that pins nothing.
 
-`--kit <version>` runs that release, everywhere. A release a workspace pins runs from its version
+`epc guard` reads the disk alone: the workspace's pinned tree in place, else outside a workspace
+the newest release the cache holds, else it passes (exit 0); it blocks (exit 2) wherever its kit
+fails to run. `--kit <version>` runs that release,
+everywhere. A release a workspace pins runs from its version
 folder `<ws>/.epicycle/<version>/`, fetched at its first use and never rewritten; the newest
 release and `--kit` run from the cache, `<cache>/<commit>/`. A release is a tag
 vMAJOR.MINOR.PATCH on the kit's remote; a <version> of 1.2.3 names v1.2.3. The command runs in
@@ -49,6 +52,8 @@ ARCHIVE = "https://github.com/astralarium/epicycle/archive/{commit}.tar.gz"
 VERSIONS = ".epicycle"
 COMMAND = Path("bin") / "epc"
 HOOK = "hook"
+# The agent guard: any failure to run it blocks the command, exit 2.
+GUARD = "guard"
 # Commands the newest release runs.
 NEWEST = ("clone", "convert")
 RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
@@ -120,6 +125,27 @@ class Releases:
             raise Failure(f"{self.remote} has no tag {version}")
         self.store(name, commit.encode())
         return commit
+
+    def newest_cached(self):
+        """The cache's version folder of the newest release of the remote it holds whole; None
+        where it holds none. Reads the cache alone."""
+        prefix = self.tag_entry("")[:-len(".commit")]
+        found = []
+        try:
+            entries = list(self.cache.iterdir())
+        except OSError:
+            return None
+        for entry in entries:
+            version = entry.name[len(prefix):-len(".commit")]
+            if not (entry.name.startswith(prefix) and entry.name.endswith(".commit") and RELEASE.fullmatch(version)):
+                continue
+            try:
+                commit = entry.read_text(encoding="utf-8").strip()
+            except (OSError, UnicodeDecodeError):
+                continue
+            if COMMIT.fullmatch(commit) and (self.cache / commit / COMMAND).is_file():
+                found.append((release_key(version), self.cache / commit))
+        return max(found)[1] if found else None
 
     def cached(self, commit):
         """The cached archive of commit; None where the cache holds none."""
@@ -282,6 +308,23 @@ def kit_primary(workspace):
     raise Failure(f"{workspace.root / layout.CONFIG} pins {layout.MAIN}, and no primary checkout holds {COMMAND}")
 
 
+def guard_tree(directory, releases=None):
+    """The kit tree whose bin/epc runs the guard called in directory, read from disk alone: the
+    workspace's pinned tree in place, else the newest release the cache holds; None outside a
+    workspace with an empty cache, where the guard passes."""
+    directory = Path(directory).resolve()
+    root = layout.find_workspace(directory)
+    if root is None:
+        return (releases or Releases()).newest_cached()
+    workspace = layout.read_workspace(root)
+    if workspace.version == layout.MAIN:
+        return kit_primary(workspace)
+    folder = root / VERSIONS / (workspace.version or "")
+    if not workspace.version or not RELEASE.fullmatch(workspace.version) or not (folder / COMMAND).is_file():
+        raise Failure(f"the workspace's version folder {folder} is missing; run epc install in a terminal to fetch it")
+    return folder
+
+
 def kit_tree(directory, command, releases=None):
     """The kit tree whose bin/epc runs command called in directory: a working tree, or a version
     folder, fetched where missing (module header)."""
@@ -327,25 +370,42 @@ def split_kit(argv):
     return version, rest
 
 
+def run_guard(command, arguments):
+    """Runs the guard, mapping any exit but 0 and 2 to 2, which blocks."""
+    status = subprocess.run([str(command), *arguments]).returncode
+    if status in (0, 2):
+        return status
+    print(f"epc: the guard exited {status} and fails closed", file=sys.stderr)
+    return 2
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    guarding = False
     try:
         version, arguments = split_kit(argv)
+        guarding = arguments[:1] == [GUARD]
+        if guarding and not version:
+            tree = guard_tree(Path.cwd())
+            return 0 if tree is None else run_guard(tree / COMMAND, arguments)
         if version:
             tree = cached_release(version)
         else:
             tree = kit_tree(Path.cwd(), arguments[0] if arguments else None)
         command = tree / COMMAND
+        if guarding:
+            return run_guard(command, arguments)
         try:
             os.execv(str(command), [str(command), *arguments])
         except OSError as error:
             raise Failure(f"cannot run {command}: {error.strerror}")
     except (Failure, layout.LayoutError) as error:
-        print(f"epc: {error}", file=sys.stderr)
-        return 1
+        print(f"epc: {error}{' (the guard fails closed)' if guarding else ''}", file=sys.stderr)
+        return 2 if guarding else 1
     except OSError as error:  # a version folder failing to write
         where = f": {error.filename}" if error.filename else ""
-        print(f"epc: {error.strerror or error}{where}", file=sys.stderr)
-        return 1
+        print(f"epc: {error.strerror or error}{where}{' (the guard fails closed)' if guarding else ''}",
+              file=sys.stderr)
+        return 2 if guarding else 1
     except KeyboardInterrupt:
         return 130

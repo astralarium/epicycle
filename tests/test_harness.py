@@ -1,0 +1,323 @@
+"""The workspace as the agent harness (lib/epicycle/harness.py) and `epc guard`
+(lib/epicycle/guard.py).
+
+The fixture kit is tests/fixtures/kit with a stub bin/epc (tests/fixtures/bootstrap/epc), tagged
+v0.9.0, then without skill-three as v0.10.0, served by a local bare remote and by file://
+archives. Each test builds its workspace with epc clone or epc convert from projects pinned at
+v0.9.0; an `epc` on PATH runs this kit's bin/epc, as the harness's guard hooks call it.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from test_clone import STUB, snapshot
+from test_epicycle import ENV, EPC, FIXTURES, ROOT, git, run
+
+sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import harness, launcher  # noqa: E402
+
+LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle.launcher import main; sys.exit(main())"
+
+
+def setUpModule():
+    global TMP, KIT_REMOTE, ARCHIVES, COMMITS, BIN
+    TMP = Path(tempfile.mkdtemp(prefix="epicycle-harness-test.")).resolve()
+    kit = TMP / "kit"
+    run("git", "init", "-q", "-b", "main", kit, cwd=TMP)
+    shutil.copytree(FIXTURES / "kit", kit, dirs_exist_ok=True, symlinks=True)
+    shutil.copy2(STUB, kit / "bin" / "epc")
+    (kit / "lib" / "release").write_text("v0.9.0\n")
+    ARCHIVES = TMP / "archives"
+    ARCHIVES.mkdir()
+    COMMITS = {}
+    for version in ("v0.9.0", "v0.10.0"):
+        if version == "v0.10.0":
+            git("rm", "-rq", "skills/skill-three", cwd=kit)
+            (kit / "lib" / "release").write_text("v0.10.0\n")
+        git("add", "-A", cwd=kit)
+        git("commit", "-qm", f"feat: kit {version}", cwd=kit)
+        git("tag", "-a", version, "-m", f"Release {version}", cwd=kit)
+        commit = COMMITS[version] = git("rev-parse", "HEAD", cwd=kit)
+        git("archive", "--format=tar.gz", f"--prefix=epicycle-{commit}/", "-o",
+            ARCHIVES / f"{commit}.tar.gz", commit, cwd=kit)
+    KIT_REMOTE = TMP / "kit.git"
+    run("git", "clone", "-q", "--bare", kit, KIT_REMOTE, cwd=TMP)
+    BIN = TMP / "bin"
+    BIN.mkdir()
+    (BIN / "epc").write_text(f'#!/bin/sh\nexec {sys.executable} -B {EPC} "$@"\n')
+    (BIN / "epc").chmod(0o755)
+
+
+def tearDownModule():
+    shutil.rmtree(TMP)
+
+
+OWN_SKILL = {".claude/skills/own-skill/SKILL.md": "# Own skill\n"}
+OWN_AGENT = {".codex/agents/own.toml": 'name = "own"\n'}
+
+
+class HarnessTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(dir=TMP))
+        self.env = dict(ENV, EPICYCLE_CACHE=str(self.dir / "cache"), EPICYCLE_REMOTE=str(KIT_REMOTE),
+                        EPICYCLE_ARCHIVE=f"file://{ARCHIVES}/{{commit}}.tar.gz",
+                        PATH=f"{BIN}{os.pathsep}{ENV['PATH']}")
+        self.outside = self.dir / "outside"
+        self.outside.mkdir()
+
+    def remote(self, name="app", files=None, config=None):
+        """A bare remote of a project name pinned at v0.9.0; files, path -> text."""
+        source = self.dir / f"{name}-source"
+        run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
+        config = config or {"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true"}
+        files = dict({"epicycle.json": json.dumps(config), "AGENTS.md": f"# {name}\n"}, **(files or {}))
+        for path, text in files.items():
+            (source / path).parent.mkdir(parents=True, exist_ok=True)
+            if text.startswith("->"):
+                os.symlink(text[2:], source / path)
+            else:
+                (source / path).write_text(text)
+        git("add", "-A", cwd=source)
+        git("commit", "-qm", "chore: start", cwd=source)
+        remote = self.dir / f"{name}.git"
+        run("git", "clone", "-q", "--bare", source, remote, cwd=self.dir)
+        return remote
+
+    def epc(self, *args, cwd, env=None):
+        result = run(sys.executable, "-B", EPC, *args, cwd=cwd, env=env or self.env, check=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result
+
+    def piped(self, argv, cwd, input, env=None):
+        return subprocess.run([str(a) for a in argv], cwd=cwd, env=env or self.env, input=input,
+                              capture_output=True, text=True)
+
+    def workspace(self, files=None, env=None):
+        self.epc("clone", self.remote(files=files), "ws", cwd=self.outside, env=env)
+        return self.outside / "ws"
+
+    def guard(self, cwd, *args, input=""):
+        return self.piped(["epc", "guard", *args], cwd, input)
+
+    def hook(self, ws, rel, command, cwd):
+        """The guard hook of the settings rel run as the agent CLI runs it, on a payload of command."""
+        settings = json.loads((ws / rel).read_text())
+        hooks = [h["command"] for e in settings["hooks"]["PreToolUse"] if e["matcher"] == "Bash" for h in e["hooks"]]
+        self.assertEqual(hooks, ["epc guard"])
+        payload = json.dumps({"cwd": str(cwd), "tool_name": "Bash", "tool_input": {"command": command}})
+        return self.piped(["sh", "-c", hooks[0]], cwd, payload)
+
+    def link(self, path):
+        self.assertTrue(path.is_symlink(), path)
+        self.assertTrue(path.exists(), path)
+        return os.readlink(path)
+
+    def test_the_workspaces_guard_hook_judges_a_command_targeting_a_feature_worktree_from_a_session_in_the_workspace(self):
+        ws = self.workspace()
+        git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", "feat/x", ws / "feat-x", cwd=ws / "main")
+        for rel in (harness.CLAUDE_SETTINGS, harness.CODEX_HOOKS):
+            with self.subTest(rel):
+                blocked = self.hook(ws, rel, "cd feat-x && git stash", ws)
+                self.assertEqual(blocked.returncode, 2, blocked.stderr)
+                self.assertIn("Blocked by epc guard: git stash uses the one stash list", blocked.stderr)
+                self.assertEqual(self.hook(ws, rel, "cd feat-x && git reset --hard", ws).returncode, 0)
+                self.assertEqual(self.hook(ws, rel, "git -C main reset --hard", ws).returncode, 2)
+
+    def test_epc_guard_given_cwd_and_a_command_judges_it_as_it_judges_the_same_hook_payload(self):
+        ws = self.workspace()
+        git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", "feat/x", ws / "feat-x", cwd=ws / "main")
+        for cwd, command in ((ws, "cd feat-x && git commit -n -m x"), (ws / "feat-x", "git reset --hard"),
+                             (ws / "main", "git reset --hard"), (ws / "main", "git status"),
+                             (ws, "gh pr merge 1")):
+            with self.subTest(cwd=cwd, command=command):
+                payload = json.dumps({"cwd": str(cwd), "tool_input": {"command": command}})
+                hooked = self.guard(ws, input=payload)
+                given = self.guard(ws, "--cwd", cwd, "--", command)
+                self.assertEqual((given.returncode, given.stderr), (hooked.returncode, hooked.stderr))
+                self.assertIn(hooked.returncode, (0, 2))
+
+    def test_epc_guard_passes_every_command_whose_target_sits_outside_a_workspace(self):
+        ws = self.workspace()
+        plain = self.outside / "plain"
+        git("init", "-q", "-b", "main", plain, cwd=self.outside)
+        (plain / ".epicycle").mkdir()
+        for command in ("git stash", "git reset --hard", "git commit -n -m x", "git push --no-verify", "gh pr merge 1"):
+            with self.subTest(command):
+                self.assertEqual(self.guard(ws, "--cwd", plain, "--", command).returncode, 0)
+                self.assertEqual(self.guard(ws, "--cwd", ws, "--", f"cd {plain} && {command}").returncode, 0)
+                self.assertEqual(self.guard(ws, "--cwd", ws / "main", "--", command).returncode, 2)
+
+    def test_epc_guard_blocks_a_command_when_its_kit_fails_to_run(self):
+        ws = self.workspace()
+        config = json.loads((ws / "epicycle.json").read_text())
+        config["version"] = "v9.9.9"
+        (ws / "epicycle.json").write_text(json.dumps(config))
+        result = self.piped([sys.executable, "-B", "-c", LAUNCHER, "guard", "--cwd", ws, "--", "git status"], ws, "")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("the guard fails closed", result.stderr)
+
+    def test_the_workspace_links_the_kits_skills_and_agents_from_its_pinned_version_folder_and_a_repos_own_skill_from_its_primary_checkout(self):
+        ws = self.workspace(files=OWN_SKILL)
+        for rel, own in ((".claude/skills", ["own-skill"]), (".agents/skills", [])):
+            with self.subTest(rel):
+                self.assertEqual(sorted(p.name for p in (ws / rel).iterdir()),
+                                 own + ["skill-one", "skill-three", "skill-two"])
+                self.assertEqual(self.link(ws / rel / "skill-one"), "../../.epicycle/v0.9.0/skills/skill-one")
+        self.assertEqual(self.link(ws / ".claude/skills/own-skill"), "../../main/.claude/skills/own-skill")
+        self.assertEqual(self.link(ws / ".claude/agents/agent-one.md"), "../../.epicycle/v0.9.0/agents/agent-one.md")
+        self.assertEqual((ws / ".claude/skills/own-skill/SKILL.md").read_text(), "# Own skill\n")
+
+    def test_a_skill_name_two_repos_share_is_left_out_of_the_workspaces_links(self):
+        folder = self.outside / "ws"
+        folder.mkdir()
+        shared = {".claude/skills/shared/SKILL.md": "# Shared\n"}
+        for name, files in (("app", dict(shared, **OWN_SKILL)), ("lib", shared)):
+            run("git", "clone", "-q", self.remote(name, files), folder / name, cwd=self.dir)
+        out = self.epc("convert", cwd=folder).stdout
+        self.assertIn("epc: .claude/skills/shared is left out: the repos app, lib each hold one\n", out)
+        self.assertFalse((folder / ".claude/skills/shared").exists())
+        self.assertEqual(self.link(folder / ".claude/skills/own-skill"), "../../main/app/.claude/skills/own-skill")
+        self.assertIn("skill-one", os.listdir(folder / ".claude/skills"))
+
+    def test_epc_update_at_the_workspace_root_moves_the_workspaces_pin_repoints_the_links_and_leaves_each_repos_pin(self):
+        ws = self.workspace(files=OWN_SKILL)
+        repo_config = (ws / "main" / "epicycle.json").read_bytes()
+        out = self.epc("update", cwd=ws).stdout
+        self.assertIn("epc: the workspace moved from v0.9.0 to v0.10.0", out)
+        config = json.loads((ws / "epicycle.json").read_text())
+        self.assertEqual((config["version"], config["commit"]), ("v0.10.0", COMMITS["v0.10.0"]))
+        self.assertEqual((ws / ".epicycle/v0.10.0/lib/release").read_text(), "v0.10.0\n")
+        self.assertEqual(self.link(ws / ".claude/skills/skill-one"), "../../.epicycle/v0.10.0/skills/skill-one")
+        self.assertEqual(self.link(ws / ".claude/agents/agent-two.md"), "../../.epicycle/v0.10.0/agents/agent-two.md")
+        self.assertEqual(sorted(p.name for p in (ws / ".claude/skills").iterdir()), ["own-skill", "skill-one", "skill-two"])
+        self.assertEqual((ws / "main" / "epicycle.json").read_bytes(), repo_config)
+
+    def test_the_links_of_a_workspace_pinned_to_main_point_into_its_primary_checkout(self):
+        files = {"bin/epc": STUB.read_text(), "skills/kit-skill/SKILL.md": "# Kit skill\n",
+                 "agents/kit-agent.md": "---\nname: kit-agent\ndescription: The kit's agent.\n---\n\nWork.\n",
+                 "docs/verify/SKILL.md": "# Verify\n", ".claude/skills/verify": "->../../docs/verify",
+                 ".claude/skills/kit-skill": "->../../.epicycle/skills/kit-skill"}
+        remote = self.remote("kit", files, config={"check": "true"})
+        env = dict(self.env, EPICYCLE_REMOTE=str(self.dir / "absent.git"),
+                   EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz")
+        self.epc("clone", remote, "ws", cwd=self.outside, env=env)
+        ws = self.outside / "ws"
+        self.assertEqual(self.link(ws / ".claude/skills/kit-skill"), "../../main/skills/kit-skill")
+        self.assertEqual(self.link(ws / ".claude/skills/verify"), "../../main/.claude/skills/verify")
+        self.assertEqual(self.link(ws / ".claude/agents/kit-agent.md"), "../../main/agents/kit-agent.md")
+        self.assertTrue((ws / ".codex/agents/kit-agent.toml").is_file())
+        self.assertFalse((ws / ".epicycle").exists())
+
+    def test_a_second_install_keeps_the_users_text_in_the_workspace_agents_md_and_the_users_entries_in_its_settings(self):
+        ws = self.workspace()
+        agents = (ws / "AGENTS.md").read_text()
+        self.assertIn("\n@main/AGENTS.md\n<!-- epicycle:workspace -->\n", agents)
+        before, after = "# My workspace\n\nMy  own *text*.\n\n", "\n## Mine\n\n- a note \n"
+        (ws / "AGENTS.md").write_text(before + agents + after)
+        settings = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())
+        settings["permissions"]["allow"] = ["Bash(make test)"]
+        settings["hooks"]["PreToolUse"].append({"matcher": "Edit", "hooks": [{"type": "command", "command": "fmt"}]})
+        settings["model"] = "my-model"
+        (ws / harness.CLAUDE_SETTINGS).write_text(json.dumps(settings, indent=4) + "\n")
+        mine = ws / ".claude/skills/mine"
+        mine.mkdir()
+        self.epc("install", cwd=ws)
+        state = snapshot(ws)
+        self.epc("install", cwd=ws)
+        self.assertEqual(snapshot(ws), state)
+        self.assertEqual((ws / "AGENTS.md").read_text(), before + agents + after)
+        self.assertEqual(json.loads((ws / harness.CLAUDE_SETTINGS).read_text()), settings)
+        self.assertEqual((ws / harness.CLAUDE_SETTINGS).read_text(), json.dumps(settings, indent=4) + "\n")
+        self.assertTrue(mine.is_dir() and not mine.is_symlink())
+
+    def test_the_workspace_holds_a_codex_agent_for_each_kit_agent_and_a_link_to_a_repos_own(self):
+        ws = self.workspace(files=OWN_AGENT)
+        folder = ws / ".codex/agents"
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), ["agent-one.toml", "agent-two.toml", "own.toml"])
+        for name in ("agent-one", "agent-two"):
+            with self.subTest(name):
+                kit = ws / ".epicycle/v0.9.0/agents" / f"{name}.md"
+                self.assertEqual((folder / f"{name}.toml").read_text(),
+                                 harness.codex_agent(f"agents/{name}.md", kit.read_text(),
+                                                     f".epicycle/v0.9.0/agents/{name}.md"))
+        self.assertEqual(self.link(folder / "own.toml"), "../../main/.codex/agents/own.toml")
+
+    def test_the_workspaces_ignore_files_hide_tasks(self):
+        ws = self.workspace()
+        for rel in (".ignore", ".gitignore"):
+            with self.subTest(rel):
+                self.assertIn(".tasks/", (ws / rel).read_text().splitlines())
+        vscode = json.loads((ws / ".vscode/settings.json").read_text())
+        self.assertIn(".tasks", vscode["git.repositoryScanIgnoredFolders"])
+        self.assertEqual(vscode["git.repositoryScanMaxDepth"], 1)
+
+    def test_epc_guard_outside_a_workspace_runs_the_newest_cached_release_else_passes_without_the_network(self):
+        env = dict(self.env, EPICYCLE_REMOTE=str(self.dir / "absent.git"),
+                   EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz")
+        guard = [sys.executable, "-B", "-c", LAUNCHER, "guard", "--cwd", self.outside, "--", "git stash"]
+        passed = self.piped(guard, self.outside, "", env)
+        self.assertEqual((passed.returncode, passed.stderr), (0, ""))
+        releases = launcher.Releases(remote=env["EPICYCLE_REMOTE"], cache=env["EPICYCLE_CACHE"])
+        for version, verdict in (("v0.9.0", 0), ("v0.10.0", 2)):
+            commit = COMMITS[version]
+            (releases.cache / commit / "bin").mkdir(parents=True)
+            stub = releases.cache / commit / "bin" / "epc"
+            stub.write_text(f"#!/bin/sh\necho \"{version} $*\" >&2\nexit {verdict}\n")
+            stub.chmod(0o755)
+            releases.store(releases.tag_entry(version), commit.encode())
+        ran = self.piped(guard, self.outside, "", env)
+        self.assertEqual((ran.returncode, ran.stderr), (2, f"v0.10.0 guard --cwd {self.outside} -- git stash\n"))
+
+    def test_epc_guard_judges_a_target_not_yet_created_by_its_nearest_existing_folder(self):
+        ws = self.workspace()
+        self.assertEqual(self.guard(ws, "--cwd", self.outside / "absent" / "deeper", "--", "git stash").returncode, 0)
+        self.assertEqual(self.guard(ws, "--cwd", ws / "feat-new", "--", "git stash").returncode, 2)
+        self.assertEqual(self.guard(ws, "--cwd", ws, "--", f"cd {self.outside / 'absent'} && git stash").returncode, 0)
+
+    def test_the_harness_keeps_a_users_link_and_writes_through_no_link(self):
+        ws = self.workspace(files=dict(OWN_SKILL, **{".claude/settings.json": '{"model": "repo"}\n',
+                                                      "tools/tool/SKILL.md": "# Tool\n", ".gitignore": "*.log\n"}))
+        main = ws / "main"
+        tool = ws / ".claude/skills/tool"
+        tool.symlink_to("../../main/tools/tool")
+        (ws / "AGENTS.md").unlink()
+        (ws / "AGENTS.md").symlink_to("main/AGENTS.md")
+        (ws / ".gitignore").unlink()
+        (ws / ".gitignore").symlink_to("main/.gitignore")
+        self.epc("install", cwd=ws)
+        self.assertEqual(os.readlink(tool), "../../main/tools/tool")
+        shutil.rmtree(ws / ".claude")
+        (ws / ".claude").symlink_to("main/.claude")
+        before = snapshot(main)
+        out = self.epc("install", cwd=ws).stdout
+        self.assertEqual(snapshot(main), before)
+        self.assertEqual(git("status", "--porcelain", cwd=main), "")
+        for rel in ("AGENTS.md", ".gitignore", ".claude"):
+            with self.subTest(rel):
+                self.assertTrue((ws / rel).is_symlink())
+                self.assertIn(f"epc: {rel} is a link", out)
+
+    def test_the_workspace_block_leaves_out_an_import_the_users_text_holds(self):
+        ws = self.workspace()
+        agents = (ws / "AGENTS.md").read_text()
+        (ws / "AGENTS.md").write_text("# Mine\n\n@main/AGENTS.md\n\n" + agents)
+        self.epc("install", cwd=ws)
+        text = (ws / "AGENTS.md").read_text()
+        self.assertEqual(text.count("@main/AGENTS.md"), 1)
+        self.assertTrue(text.startswith("# Mine\n\n@main/AGENTS.md\n\n<!-- epicycle:workspace -->"))
+
+    def test_the_workspace_settings_ask_before_edits_to_each_repos_config(self):
+        ws = self.workspace()
+        ask = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())["permissions"]["ask"]
+        for entry in ("Edit(/epicycle.json)", "Edit(/**/epicycle.json)", "Write(/**/epicycle.json)"):
+            self.assertIn(entry, ask)
+
+
+if __name__ == "__main__":
+    unittest.main()

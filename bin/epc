@@ -7,6 +7,7 @@ Usage:
   epc doctor [--from <kit checkout>]
   epc watch --pr <n> [--pr <n> …] [--since <time>]
   epc hook <name> [<git's arguments>]
+  epc guard < <PreToolUse payload> | epc guard --cwd <dir> -- <command>
   epc clone <url> [<path>]
   epc convert [<path>]
 
@@ -16,9 +17,13 @@ Usage:
             (creating it) when the kit has one, pins the version and stages the copy, the links
             and the Codex agents, and creates the `action-needed` label on the origin through its
             provider's CLI (`gh` for GitHub), naming the label where it cannot; <version>
-            defaults to the pinned one, else the newest release
+            defaults to the pinned one, else the newest release; in a workspace outside any
+            checkout, pins the workspace at <version>, places its version folder and writes the
+            harness (lib/epicycle/harness.py), each repo keeping its own pin
   update    without <version>, moves to the newest release and prints the release notes since
-            the pin, also when it refuses, or says it is already there; with one, installs it
+            the pin, also when it refuses, or says it is already there; with one, installs it;
+            in a workspace outside any checkout, moves the workspace's pin and repoints the
+            harness's links
   doctor    names each missing or stale piece: copy, links, Codex agents, blocks (a retired
             one with its replacement), the conventions block in `AGENTS.md`, a `CLAUDE.md`
             importing `AGENTS.md`, config (a removed field with its home), `core.hooksPath`,
@@ -32,11 +37,15 @@ Usage:
             git's arguments and standard input; the repo's shims call it (lib/epicycle/hooks.py);
             in a checkout holding no `epicycle.json`, the Git LFS pass-through alone; refuses
             outside a workspace
+  guard     the agent guard the harness's pre-command hooks call: judges the command against
+            the checkout it targets, by the workspace layout; exits 0 to allow, 2 with the
+            reason on stderr to block; a target outside a workspace runs unguarded
+            (lib/epicycle/guard.py)
   clone     outside a workspace, builds one at <path> (default: the repo's name, as git clone
             names it): clones <url> into <path>/main, writes the workspace's `epicycle.json`
             with the repo and the pin (the repo's pin, else the newest release), places that
-            version's folder, writes the shims in a repo holding its own `epicycle.json` and
-            runs the repo's setup; a rerun keeps the checkout and the workspace's
+            version's folder, writes the shims in a repo holding its own `epicycle.json`, runs
+            the repo's setup and writes the harness; a rerun keeps the checkout and the workspace's
             `epicycle.json` (lib/epicycle/workspace.py)
   convert   turns the checkout holding <path> (default: the current directory) into a workspace
             in place: the checkout's folder becomes the workspace and the checkout moves to its
@@ -44,7 +53,7 @@ Usage:
             `<folder>` becomes the workspace, losing a `.epicycle` link; a folder of checkouts
             becomes a workspace of several repos, each at `main/<repo>`; repairs and lists the
             linked worktrees, which stay where they are, then writes the config, the pin, the
-            version folder, the shims and runs setup as clone does; refuses a checkout mid-rebase
+            version folder, the shims, setup and the harness as clone does; refuses a checkout mid-rebase
             or mid-merge or with a locked worktree before anything moves; a rerun keeps the
             checkouts and the workspace's `epicycle.json` (lib/epicycle/workspace.py)
   --from    a local kit checkout in place of the kit's remote; <version> is any revision there
@@ -108,7 +117,7 @@ from epicycle import hooks as kit_hooks  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import watch  # noqa: E402
-from epicycle import launcher, workspace  # noqa: E402
+from epicycle import guard, harness, launcher, workspace  # noqa: E402
 from epicycle.check import (  # noqa: E402
     AGENTS_MD, CONVENTIONS, block_problems, find_blocks, first_difference, outside_code, read_lines,
     retired_block, split_code, words)
@@ -151,18 +160,6 @@ CLAUDE_SETTINGS = ".claude/settings.json"
 CODEX_HOOKS = ".codex/hooks.json"
 CLAUDE_GUARD = '"$CLAUDE_PROJECT_DIR"/.epicycle/bin/guard-git-command'
 CODEX_GUARD = '"$(git rev-parse --show-toplevel)/.epicycle/bin/guard-git-command"'
-# Required Claude permissions: deny skipping the commit hooks; ask before edits to the hooks and
-# the guard (.epicycle/), the kit config and the agent settings.
-DENY = (
-    "Bash(git commit --no-verify:*)",
-    "Bash(git commit -n:*)",
-)
-ASK = tuple(
-    f"{tool}({path})"
-    for path in ("/.epicycle/**", "/epicycle.json", "/.claude/settings.json",
-                 "/.claude/settings.local.json", "/.codex/hooks.json")
-    for tool in ("Edit", "Write")
-)
 
 COMMIT = re.compile(r"[0-9a-f]{40}")
 RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
@@ -475,46 +472,6 @@ def working_tree(root):
     return files
 
 
-def nesting(text, at):
-    """How many JSON objects and arrays enclose position at of text, strings aside."""
-    depth, quoted, escaped = 0, False, False
-    for char in text[:at]:
-        if quoted:
-            escaped, quoted = (False, True) if escaped else (char == "\\", char != '"')
-        elif char == '"':
-            quoted = True
-        elif char in "{[":
-            depth += 1
-        elif char in "}]":
-            depth -= 1
-    return depth
-
-
-def pinned_text(text, config, version, commit):
-    """The config text with the pin set, keeping the project's layout where it can."""
-    want = dict(config, version=version, commit=commit)
-    edited, missing = text, []
-    for key, value in (("version", version), ("commit", commit)):
-        pattern = re.compile(rf'("{key}"\s*:\s*)"[^"\\]*"')
-        top = next((m for m in pattern.finditer(edited) if nesting(edited, m.start()) == 1), None)
-        if top:
-            edited = edited[:top.start()] + top.group(1) + json.dumps(value) + edited[top.end():]
-        else:
-            missing.append(f'"{key}": {json.dumps(value)},')
-    # Missing keys open the object, each followed by the space before its first key.
-    opening = re.match(r"\s*\{(\s*)", edited)
-    if missing and opening:
-        space = opening.group(1) or " "
-        edited = edited[:opening.end()] + "".join(pin + space for pin in missing) + edited[opening.end():]
-    try:
-        if json.loads(edited) == want:
-            return edited
-    except ValueError:
-        pass
-    ordered = {"version": version, "commit": commit, **want}
-    return json.dumps(ordered, indent=2) + "\n"
-
-
 # --- blocks ------------------------------------------------------------------------------
 
 def marked_files(root):
@@ -552,24 +509,9 @@ def filled(lines, found, texts):
     return out + lines[at:]
 
 
-# The first section of a project file: a level-2 heading or an HTML comment line.
-SECTION = re.compile(r" {0,3}(##(\s|$)|<!--)")
-
-
 def with_conventions(lines, text):
-    """The lines with the conventions block added before the first section, else before a fence
-    left open to the end, else at the end, set off by blank lines."""
-    outside, opened = split_code(lines)
-    at = next((i for i, line in outside if SECTION.match(line)), len(lines) if opened is None else opened)
-    newline = "\r\n" if lines and lines[0].endswith("\r\n") else "\n"
-    before, after = list(lines[:at]), lines[at:]
-    if before and not before[-1].endswith("\n"):
-        before[-1] += newline
-    marker = f"<!-- epicycle:{CONVENTIONS} -->{newline}"
-    block = [marker] + [line + newline for line in text.rstrip("\n").split("\n")] + [marker]
-    gap_before = [newline] if before and before[-1].strip() else []
-    gap_after = [newline] if after and after[0].strip() else []
-    return before + gap_before + block + gap_after + after
+    """The lines with the conventions block added (check.with_block)."""
+    return kit_check.with_block(lines, CONVENTIONS, text)
 
 
 # --- install and update ------------------------------------------------------------------
@@ -592,6 +534,11 @@ def write_entry(path, entry, umask):
 
 
 def install(args, update):
+    place = layout.locate(Path.cwd())
+    if place is not None and place.root is None:
+        if args.source:
+            raise Failure("--from installs into a checkout; the workspace pins a release")
+        return workspace.install(place.workspace.root, requested_version(args.version), update)
     root = checkout_root()
     if is_kit(root):
         raise Failure(f"this checkout is the kit: its {KIT_DIR} links to its working tree; "
@@ -715,7 +662,7 @@ def lay_out(root, args, update, text, config, version, commit, files):
     for path, lines in edits.items():
         with open(path, "w", encoding="utf-8", newline="") as f:
             f.write("".join(lines))
-    (root / CONFIG).write_text(pinned_text(text, config, version, commit), encoding="utf-8")
+    (root / CONFIG).write_text(kit_config.pinned_text(text, config, version, commit), encoding="utf-8")
 
     names = sorted({str(p.relative_to(root)) for p in changed})
     tracked = set(git("ls-files", "-z", "--", *names, cwd=root).stdout.decode().split("\0")) if names else set()
@@ -787,85 +734,27 @@ def hooks_path(root):
 # --- Codex agents --------------------------------------------------------------------------
 
 
-CODEX_AGENTS = ".codex/agents"
-# First line of each Codex agent epc writes; a file opening otherwise is the project's own.
-CODEX_HEADER = "# Written by epc from {source}; epc install and update rewrite it.\n"
-CODEX_MARK = CODEX_HEADER.split("{")[0]
-
-
-def toml_string(text, multiline=False):
-    """A TOML basic string holding text; multiline: a multi-line one, text ending in a newline."""
-    out = []
-    for c in text:
-        if c in '"\\':
-            out.append("\\" + c)
-        elif c == "\n":
-            out.append("\n" if multiline else "\\n")
-        elif c == "\t" or ord(c) >= 0x20 and c != "\x7f":
-            out.append(c)
-        else:
-            out.append(f"\\u{ord(c):04x}")
-    return f'"""\n{"".join(out)}"""' if multiline else f'"{"".join(out)}"'
-
-
-def toml_text(text):
-    """A TOML multi-line string holding text, which ends in a newline: literal where text allows."""
-    if "'''" not in text and not any(c not in "\t\n" and (ord(c) < 0x20 or c == "\x7f") for c in text):
-        return f"'''\n{text}'''"
-    return toml_string(text, multiline=True)
-
-
 def codex_agent(path, entry):
-    """The Codex agent TOML for the kit agent at path: its front matter's name and description and
-    its Markdown body as developer_instructions."""
+    """The Codex agent TOML for the kit agent at path, an Entry (harness.codex_agent)."""
     try:
         text = None if entry.link else entry.data.decode("utf-8")
     except UnicodeDecodeError:
         text = None
-    lines = (text or "").split("\n")
-    end = next((i for i, line in enumerate(lines) if i and line.strip() == "---"), None)
-    if not lines or lines[0].strip() != "---" or end is None:
-        raise Failure(f"{path}: a kit agent opens with front matter between --- lines")
-    fields = {}
-    for line in lines[1:end]:
-        key, colon, value = line.partition(":")
-        if colon and not key.startswith((" ", "\t")):
-            fields[key.strip()] = value.strip()
-    missing = [key for key in ("name", "description") if not fields.get(key)]
-    if missing:
-        raise Failure(f"{path}: its front matter lacks {' and '.join(missing)}")
-    # A plain one-line value alone: quoted values and block scalars stay unread.
-    styled = [key for key in ("name", "description") if fields[key].startswith(('"', "'", ">", "|"))]
-    if styled:
-        raise Failure(f"{path}: its front matter's {' and '.join(styled)} must be a plain value, "
-                      "without quotes, > or |")
-    body = "\n".join(lines[end + 1:]).strip("\n") + "\n"
-    return (CODEX_HEADER.format(source=f"{KIT_DIR}/{path}")
-            + f"name = {toml_string(fields['name'])}\n"
-            + f"description = {toml_string(fields['description'])}\n"
-            + f"developer_instructions = {toml_text(body)}\n")
-
-
-def is_kit_codex_agent(path):
-    """path is a Codex agent epc wrote."""
-    if path.is_symlink() or not path.is_file():
-        return False
-    with open(path, "rb") as f:
-        return f.readline().startswith(CODEX_MARK.encode())
+    return harness.codex_agent(path, text, f"{KIT_DIR}/{path}")
 
 
 def codex_agents(folder, files):
     """Each Codex agent of the kit files for folder, the folder holding .codex/: its path and text.
     Refuses where the project's own file holds a kit agent's name."""
-    directory = folder / CODEX_AGENTS
+    directory = folder / harness.CODEX_AGENTS
     for at in (directory, directory.parent):
         if at.is_symlink() or (at.exists() and not at.is_dir()):
             raise Failure(f"{at.relative_to(folder)} must be a directory, not a link or file")
     agents = {}
     for name in kit_names(files)["agents"]:
         path = directory / f"{name}.toml"
-        if (path.exists() or path.is_symlink()) and not is_kit_codex_agent(path):
-            raise Failure(f"{CODEX_AGENTS}/{name}.toml exists and is the project's own; rename it to take the kit's")
+        if (path.exists() or path.is_symlink()) and not harness.is_kit_codex_agent(path):
+            raise Failure(f"{harness.CODEX_AGENTS}/{name}.toml exists and is the project's own; rename it to take the kit's")
         agents[path] = codex_agent(f"agents/{name}.md", files[f"agents/{name}.md"])
     return agents
 
@@ -873,11 +762,11 @@ def codex_agents(folder, files):
 def write_codex_agents(folder, agents):
     """Writes agents, codex_agents of folder, into folder's .codex/agents/ and removes the Codex
     agents epc wrote for agents the kit lacks; the paths it changed."""
-    directory = folder / CODEX_AGENTS
+    directory = folder / harness.CODEX_AGENTS
     changed = []
     if directory.is_dir():
         for path in sorted(directory.glob("*.toml")):
-            if path not in agents and is_kit_codex_agent(path):
+            if path not in agents and harness.is_kit_codex_agent(path):
                 path.unlink()
                 changed.append(path)
     for path, text in agents.items():
@@ -896,16 +785,16 @@ def check_codex_agents(folder, files, at):
         return [str(error)]
     problems = []
     for path, text in agents.items():
-        shown = f"{CODEX_AGENTS}/{path.name}"
+        shown = f"{harness.CODEX_AGENTS}/{path.name}"
         source = f"agents/{path.stem}.md"
         if not path.is_file():
             problems.append(f"Codex agent {shown} is missing; epc install writes it from {source}")
         elif path.read_bytes() != text.encode():
             problems.append(f"Codex agent {shown} differs from {source} of {at}; epc install rewrites it")
-    directory = folder / CODEX_AGENTS
+    directory = folder / harness.CODEX_AGENTS
     for path in sorted(directory.glob("*.toml")) if directory.is_dir() else []:
-        if path not in agents and is_kit_codex_agent(path):
-            problems.append(f"Codex agent {CODEX_AGENTS}/{path.name} is the kit's, for an agent {at} lacks; "
+        if path not in agents and harness.is_kit_codex_agent(path):
+            problems.append(f"Codex agent {harness.CODEX_AGENTS}/{path.name} is the kit's, for an agent {at} lacks; "
                             "epc install removes it")
     return problems
 
@@ -1065,20 +954,6 @@ def check_workflow(root):
     return problems
 
 
-def has_hook(settings, command):
-    hooks = settings.get("hooks") if isinstance(settings, dict) else None
-    entries = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
-    for entry in entries if isinstance(entries, list) else []:
-        # A matcher of Bash alone: the guard reads Bash payloads only.
-        if not isinstance(entry, dict) or entry.get("matcher") != "Bash":
-            continue
-        commands = entry.get("hooks")
-        for hook in commands if isinstance(commands, list) else []:
-            if isinstance(hook, dict) and hook.get("type") == "command" and hook.get("command") == command:
-                return True
-    return False
-
-
 def read_json(root, rel):
     path = root / rel
     if not path.is_file():
@@ -1095,17 +970,17 @@ def check_settings(root):
     if error:
         problems.append(error)
     else:
-        if not has_hook(claude, CLAUDE_GUARD):
+        if not harness.has_hook(claude, CLAUDE_GUARD):
             problems.append(f"{CLAUDE_SETTINGS}: missing the PreToolUse Bash guard hook {CLAUDE_GUARD}")
         permissions = claude.get("permissions") if isinstance(claude, dict) else None
         permissions = permissions if isinstance(permissions, dict) else {}
-        for kind, wanted in (("deny", DENY), ("ask", ASK)):
+        for kind, wanted in (("deny", harness.DENY), ("ask", harness.ASK)):
             present = permissions.get(kind) if isinstance(permissions.get(kind), list) else []
             problems += [f"{CLAUDE_SETTINGS}: missing the {kind} entry {e}" for e in wanted if e not in present]
     codex, error = read_json(root, CODEX_HOOKS)
     if error:
         problems.append(error)
-    elif not has_hook(codex, CODEX_GUARD):
+    elif not harness.has_hook(codex, CODEX_GUARD):
         problems.append(f"{CODEX_HOOKS}: missing the PreToolUse Bash guard hook {CODEX_GUARD}")
     return problems
 
@@ -1217,6 +1092,8 @@ def main():
     if sys.argv[1:2] == ["check"]:
         print("epc check: renamed; run epc doctor", file=sys.stderr)
         return 1
+    if sys.argv[1:2] == ["guard"]:
+        return guard.main(__file__, sys.argv[2:], sys.stdin.buffer, guard.WorkspaceCheckouts, "epc guard")
     if sys.argv[1:2] == ["hook"]:  # git's arguments pass through unparsed
         try:
             return hook(sys.argv[2:])

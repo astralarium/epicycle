@@ -6,6 +6,7 @@ a config that breaks it.
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -199,3 +200,43 @@ def checkout_commands(workspace, repo, root):
     if "check" not in entry:
         return None
     return Config({group: entry[group] for group in GROUPS if group in entry})
+
+
+def nesting(text, at):
+    """How many JSON objects and arrays enclose position at of text, strings aside."""
+    depth, quoted, escaped = 0, False, False
+    for char in text[:at]:
+        if quoted:
+            escaped, quoted = (False, True) if escaped else (char == "\\", char != '"')
+        elif char == '"':
+            quoted = True
+        elif char in "{[":
+            depth += 1
+        elif char in "}]":
+            depth -= 1
+    return depth
+
+
+def pinned_text(text, config, version, commit):
+    """The config text with the pin set, keeping the project's layout where it can."""
+    want = dict(config, version=version, commit=commit)
+    edited, missing = text, []
+    for key, value in (("version", version), ("commit", commit)):
+        pattern = re.compile(rf'("{key}"\s*:\s*)"[^"\\]*"')
+        top = next((m for m in pattern.finditer(edited) if nesting(edited, m.start()) == 1), None)
+        if top:
+            edited = edited[:top.start()] + top.group(1) + json.dumps(value) + edited[top.end():]
+        else:
+            missing.append(f'"{key}": {json.dumps(value)},')
+    # Missing keys open the object, each followed by the space before its first key.
+    opening = re.match(r"\s*\{(\s*)", edited)
+    if missing and opening:
+        space = opening.group(1) or " "
+        edited = edited[:opening.end()] + "".join(pin + space for pin in missing) + edited[opening.end():]
+    try:
+        if json.loads(edited) == want:
+            return edited
+    except ValueError:
+        pass
+    ordered = {"version": version, "commit": commit, **want}
+    return json.dumps(ordered, indent=2) + "\n"

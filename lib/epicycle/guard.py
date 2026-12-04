@@ -1,10 +1,11 @@
 """The agent guard's rules: a table of the git mistakes of an agent that the git hooks cannot see
-(bin/guard-git-command).
+(`epc guard`, bin/guard-git-command).
 
 Each simple command is judged against the checkout it targets: a literal `cd` or `git -C` before
-it in the text, else the payload's cwd. Rules apply in checkouts holding .epicycle/, some in every
-one, some in the main checkout alone. A target the guard cannot resolve (a variable, a directory
-not yet created) takes the every-checkout rules. Text the shell refuses to run (an unclosed quote)
+it in the text, else the payload's cwd. Rules apply to a target inside a workspace (`epc guard`,
+Workspaces) or in a checkout holding .epicycle/ (bin/guard-git-command), some everywhere there,
+some in the main checkout alone. A target the guard cannot resolve (a variable, a directory not
+yet created) takes the every-checkout rules. Text the shell refuses to run (an unclosed quote)
 passes. Scope: an agent's mistakes. A command written to get around the guard is out of scope; the
 remote's ruleset and PR review are the backstop.
 """
@@ -17,7 +18,7 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
-from . import config
+from . import config, layout
 
 KIT = ".epicycle"
 # Where a rule applies.
@@ -422,7 +423,8 @@ def invocation(name, args, here):
 
 
 class Checkouts:
-    """The kind of checkout per directory: MAIN_CHECKOUT, OTHER_CHECKOUT, or None for no rules."""
+    """The kind of checkout per directory, among checkouts holding .epicycle/: MAIN_CHECKOUT,
+    OTHER_CHECKOUT, or None for no rules."""
 
     def __init__(self):
         self.cache = {}
@@ -448,6 +450,29 @@ class Checkouts:
             return None
         main = Path(git_dir).resolve() == (Path(directory) / common_dir).resolve()
         return MAIN_CHECKOUT if main else OTHER_CHECKOUT
+
+
+class WorkspaceCheckouts(Checkouts):
+    """The kind of checkout per directory, by the workspace layout: MAIN_CHECKOUT for a primary
+    checkout, OTHER_CHECKOUT for any other directory in a workspace, None outside one. A directory
+    not yet created takes the place of its nearest existing ancestor."""
+
+    def __call__(self, directory):
+        if directory is None:
+            return OTHER_CHECKOUT
+        found = Path(os.path.abspath(directory))
+        while not found.is_dir() and found != found.parent:
+            found = found.parent
+        if str(found) not in self.cache:
+            self.cache[str(found)] = self.read(found)
+        return self.cache[str(found)]
+
+    @staticmethod
+    def read(directory):
+        place = layout.locate(directory)
+        if place is None:
+            return None
+        return MAIN_CHECKOUT if place.kind == "primary" else OTHER_CHECKOUT
 
 
 def judge(words, here, checkouts):
@@ -515,18 +540,19 @@ def check(command, cwd, checkouts=None):
 
 # --- the hook ---------------------------------------------------------------------------------
 
-USAGE = "usage: guard-git-command < <PreToolUse payload> | guard-git-command --cwd <dir> -- <command>"
+USAGE = "usage: {name} < <PreToolUse payload> | {name} --cwd <dir> -- <command>"
 
 
 class Refusal(Exception):
     """The guard cannot read its input; it blocks."""
 
 
-def read_payload(args, stdin):
-    """(cwd, command) from a PreToolUse payload on stdin or `--cwd <dir> -- <command>`."""
+def read_payload(args, stdin, name="guard-git-command"):
+    """(cwd, command) from a PreToolUse payload on stdin or `--cwd <dir> -- <command>`; name is
+    the command the usage names."""
     if args:
         if len(args) != 4 or args[0] != "--cwd" or args[2] != "--":
-            raise Refusal(USAGE)
+            raise Refusal(USAGE.format(name=name))
         return args[1], args[3]
     try:
         payload = json.loads(stdin.read())
@@ -546,12 +572,15 @@ def read_payload(args, stdin):
     return cwd, command
 
 
-def main(here, args, stdin):
-    """The hook's exit status: 0 allows the command, 2 blocks it with the reason on stderr."""
-    here = Path(here).resolve()
+def main(here, args, stdin, checkouts=Checkouts, name=None):
+    """The hook's exit status: 0 allows the command, 2 blocks it with the reason on stderr. here,
+    the guard script's path, names the guard in the reason, else name, the command; checkouts,
+    the class telling each target's kind."""
+    here = name or Path(here).resolve()
+    name = name or "guard-git-command"
     try:
-        cwd, command = read_payload(args, stdin)
-        reason = check(command, os.path.abspath(cwd))
+        cwd, command = read_payload(args, stdin, name)
+        reason = check(command, os.path.abspath(cwd), checkouts())
     except Refusal as error:
         reason = f"the guard cannot read its input and fails closed ({error})"
     except Exception as error:

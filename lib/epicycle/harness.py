@@ -1,0 +1,507 @@
+"""The workspace root as the agent harness: the files a session opened at the workspace loads.
+
+At the workspace root:
+
+  AGENTS.md                 the kit's workspace block, stating the layout and importing each
+                            primary checkout's AGENTS.md; the user's text stays outside it
+  CLAUDE.md                 imports AGENTS.md
+  .claude/settings.json     the guard hook, `epc guard`, and the deny and ask entries
+  .codex/hooks.json         the guard hook, `epc guard`
+  .claude/skills, .agents/skills, .claude/agents
+                            links to the skills and agents of the kit tree the workspace pins
+                            (its version folder, or the primary checkout for main), and to each
+                            repo's own, as the same folders of its primary checkout hold them
+  .codex/agents             a Codex agent per kit agent, and a link to each repo's own
+  .ignore, .gitignore       hide .tasks/
+  .vscode/settings.json     Source Control finds the primary checkouts and feature worktrees and
+                            skips .tasks/
+
+A rerun changes only what differs. The user's own text, entries and files stay: a name the user's
+own file holds, a name two repos share and a repo's name the kit takes stay unlinked, each
+reported. The harness claims a link alone whose target is one it writes; it writes through no
+link and leaves a link in a harness file's or folder's place as it is, reported.
+"""
+
+import json
+import os
+import re
+from pathlib import Path
+
+from . import check, config, layout
+
+# The kit holding this module: lib/epicycle/harness.py.
+KIT = Path(__file__).resolve().parent.parent.parent
+VERSIONS = ".epicycle"
+BLOCK = "workspace"
+AGENTS_MD = check.AGENTS_MD
+CLAUDE_MD = "CLAUDE.md"
+AGENTS_IMPORT = re.compile(r"(?:^|\s)@(?:\./)?AGENTS\.md(?=\s|$)")
+GUARD = "epc guard"
+# The guard commands of a checkout holding the kit's copy; `epc guard` replaces them.
+CHECKOUT_GUARDS = ('"$CLAUDE_PROJECT_DIR"/.epicycle/bin/guard-git-command',
+                   '"$(git rev-parse --show-toplevel)/.epicycle/bin/guard-git-command"')
+CLAUDE_SETTINGS = ".claude/settings.json"
+CODEX_HOOKS = ".codex/hooks.json"
+# Required Claude permissions: deny skipping the commit hooks; ask before edits to the kit
+# (.epicycle/), the kit config and the agent settings.
+DENY = (
+    "Bash(git commit --no-verify:*)",
+    "Bash(git commit -n:*)",
+)
+ASK = tuple(
+    f"{tool}({path})"
+    for path in ("/.epicycle/**", "/epicycle.json", "/.claude/settings.json",
+                 "/.claude/settings.local.json", "/.codex/hooks.json")
+    for tool in ("Edit", "Write")
+)
+# The workspace asks also before edits to each repo's config, in every checkout.
+WORKSPACE_ASK = ASK + tuple(f"{tool}(/**/epicycle.json)" for tool in ("Edit", "Write"))
+# Link folder -> (kit folder, suffix of an entry).
+LINKS = {".claude/skills": ("skills", ""), ".agents/skills": ("skills", ""), ".claude/agents": ("agents", ".md")}
+CODEX_AGENTS = ".codex/agents"
+# First line of each Codex agent epc writes; a file opening otherwise is the project's own.
+CODEX_HEADER = "# Written by epc from {source}; epc install and update rewrite it.\n"
+CODEX_MARK = CODEX_HEADER.split("{")[0]
+IGNORES = (".ignore", ".gitignore")
+IGNORED = ".tasks/"
+VSCODE_SETTINGS = ".vscode/settings.json"
+# A checkout-level kit link: ../../.epicycle/<folder>/<name>.
+CHECKOUT_LINK = f"../../{VERSIONS}/"
+
+
+class Failure(config.ConfigError):
+    """A harness file epc cannot write; the message says why."""
+
+
+# --- Codex agents ------------------------------------------------------------------------
+
+
+def toml_string(text, multiline=False):
+    """A TOML basic string holding text; multiline: a multi-line one, text ending in a newline."""
+    out = []
+    for c in text:
+        if c in '"\\':
+            out.append("\\" + c)
+        elif c == "\n":
+            out.append("\n" if multiline else "\\n")
+        elif c == "\t" or ord(c) >= 0x20 and c != "\x7f":
+            out.append(c)
+        else:
+            out.append(f"\\u{ord(c):04x}")
+    return f'"""\n{"".join(out)}"""' if multiline else f'"{"".join(out)}"'
+
+
+def toml_text(text):
+    """A TOML multi-line string holding text, which ends in a newline: literal where text allows."""
+    if "'''" not in text and not any(c not in "\t\n" and (ord(c) < 0x20 or c == "\x7f") for c in text):
+        return f"'''\n{text}'''"
+    return toml_string(text, multiline=True)
+
+
+def codex_agent(path, text, source):
+    """The Codex agent TOML for the kit agent at path, its text (None for a link or binary): its
+    front matter's name and description and its Markdown body as developer_instructions; source
+    names the agent in the header."""
+    lines = (text or "").split("\n")
+    end = next((i for i, line in enumerate(lines) if i and line.strip() == "---"), None)
+    if not lines or lines[0].strip() != "---" or end is None:
+        raise Failure(f"{path}: a kit agent opens with front matter between --- lines")
+    fields = {}
+    for line in lines[1:end]:
+        key, colon, value = line.partition(":")
+        if colon and not key.startswith((" ", "\t")):
+            fields[key.strip()] = value.strip()
+    missing = [key for key in ("name", "description") if not fields.get(key)]
+    if missing:
+        raise Failure(f"{path}: its front matter lacks {' and '.join(missing)}")
+    # A plain one-line value alone: quoted values and block scalars stay unread.
+    styled = [key for key in ("name", "description") if fields[key].startswith(('"', "'", ">", "|"))]
+    if styled:
+        raise Failure(f"{path}: its front matter's {' and '.join(styled)} must be a plain value, "
+                      "without quotes, > or |")
+    body = "\n".join(lines[end + 1:]).strip("\n") + "\n"
+    return (CODEX_HEADER.format(source=source)
+            + f"name = {toml_string(fields['name'])}\n"
+            + f"description = {toml_string(fields['description'])}\n"
+            + f"developer_instructions = {toml_text(body)}\n")
+
+
+def is_kit_codex_agent(path):
+    """path is a Codex agent epc wrote."""
+    if path.is_symlink() or not path.is_file():
+        return False
+    with open(path, "rb") as f:
+        return f.readline().startswith(CODEX_MARK.encode())
+
+
+# --- settings ----------------------------------------------------------------------------
+
+
+def has_hook(settings, command):
+    """settings holds a PreToolUse hook of the Bash matcher running command."""
+    hooks = settings.get("hooks") if isinstance(settings, dict) else None
+    entries = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
+    for entry in entries if isinstance(entries, list) else []:
+        # A matcher of Bash alone: the guard reads Bash payloads only.
+        if not isinstance(entry, dict) or entry.get("matcher") != "Bash":
+            continue
+        commands = entry.get("hooks")
+        for hook in commands if isinstance(commands, list) else []:
+            if isinstance(hook, dict) and hook.get("type") == "command" and hook.get("command") == command:
+                return True
+    return False
+
+
+def member(data, key, kind, rel, default):
+    """data[key], set to default where missing; a value of another kind is refused."""
+    value = data.setdefault(key, default)
+    if not isinstance(value, kind):
+        raise Failure(f"{rel}: {key} must be a JSON {'object' if kind is dict else 'array'}")
+    return value
+
+
+def with_guard(data, rel, permissions):
+    """data, an agent settings object, holding the guard hook in place of a checkout's guard, and
+    with permissions the deny and ask entries."""
+    hooks = member(data, "hooks", dict, rel, {})
+    entries = member(hooks, "PreToolUse", list, f"{rel}: hooks", [])
+    for entry in list(entries):
+        commands = entry.get("hooks") if isinstance(entry, dict) else None
+        if not isinstance(commands, list):
+            continue
+        kept = [hook for hook in commands if not (isinstance(hook, dict) and hook.get("command") in CHECKOUT_GUARDS)]
+        if len(kept) != len(commands):
+            if kept:
+                entry["hooks"] = kept
+            else:
+                entries.remove(entry)
+    if not has_hook(data, GUARD):
+        entries.append({"matcher": "Bash", "hooks": [{"type": "command", "command": GUARD}]})
+    if permissions:
+        allowed = member(data, "permissions", dict, rel, {})
+        for kind, wanted in (("deny", DENY), ("ask", WORKSPACE_ASK)):
+            present = member(allowed, kind, list, f"{rel}: permissions", [])
+            present += [entry for entry in wanted if entry not in present]
+    return data
+
+
+def json_text(data, before):
+    """data as JSON, indented as the text before was, else by two spaces."""
+    indent = re.search(r"\n([ \t]+)\S", before or "")
+    return json.dumps(data, indent=indent.group(1) if indent else 2, ensure_ascii=False) + "\n"
+
+
+def read_json(path, rel):
+    """(text, its JSON object) of the file at path; ("", {}) where it is missing."""
+    if not path.exists():
+        return "", {}
+    try:
+        text = path.read_text(encoding="utf-8")
+        data = json.loads(text)
+    except (OSError, ValueError) as error:
+        raise Failure(f"{rel} is no JSON file epc can read: {error}")
+    if not isinstance(data, dict):
+        raise Failure(f"{rel} must hold a JSON object")
+    return text, data
+
+
+# --- the writer --------------------------------------------------------------------------
+
+
+class Harness:
+    """The harness of the workspace at root, linking the kit tree tree.
+
+    changed  the paths written or removed, relative to root
+    notes    each entry left out, with why
+    """
+
+    def __init__(self, workspace, tree):
+        self.workspace, self.tree = workspace, Path(tree)
+        self.root = Path(workspace.root)
+        self.changed, self.notes = [], []
+
+    def primaries(self):
+        """(repo, its primary checkout) of each repo whose primary checkout is in place."""
+        for repo in self.workspace.repos:
+            primary = layout.path(self.workspace, repo)
+            if (primary / ".git").exists():
+                yield repo, primary
+
+    def rel(self, path):
+        return Path(os.path.relpath(path, self.root)).as_posix()
+
+    def note(self, text):
+        if text not in self.notes:
+            self.notes.append(text)
+
+    def writable(self, path):
+        """path and each folder above it up to the root is no link; notes the first link found."""
+        for at in [path, *path.parents]:
+            if at == self.root:
+                return True
+            if at.is_symlink():
+                self.note(f"{self.rel(at)} is a link; the harness leaves it as it is")
+                return False
+        return True
+
+    def write_file(self, path, text):
+        """Writes text to path where it differs, writing through no link."""
+        if not self.writable(path):
+            return
+        if path.is_file() and path.read_bytes() == text.encode():
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        self.changed.append(self.rel(path))
+
+    def target(self, link):
+        """The parts of link's target relative to the root, read lexically; None outside it."""
+        target = os.path.normpath(link.parent / os.readlink(link))
+        rel = os.path.relpath(target, self.root)
+        return None if rel == ".." or rel.startswith(f"..{os.sep}") else tuple(Path(rel).parts)
+
+    def owned(self, link, rel, key):
+        """link, an entry of the harness folder rel, is one the harness writes: to the kit's entry
+        key/<name> in a version folder or a primary checkout, to a primary's own rel/<name>, or
+        to the checkout-level kit copy's .epicycle/key/<name>."""
+        if not link.is_symlink():
+            return False
+        parts, name = self.target(link), link.name
+        if parts is None:
+            return False
+        if key and (parts == (VERSIONS, key, name) or
+                    (len(parts) == 4 and parts[0] == VERSIONS and parts[2:] == (key, name))):
+            return True
+        for _, primary in self.primaries():
+            base = Path(os.path.relpath(primary, self.root)).parts
+            if parts == base + tuple(rel.split("/")) + (name,) or (key and parts == base + (key, name)):
+                return True
+        return False
+
+    def folder(self, rel, key=None):
+        """The harness folder rel, None where a link or file holds its place, noted; the
+        checkout-level kit copy's folder link, .epicycle/<key>, gives way."""
+        folder = self.root / rel
+        for at in (folder.parent, folder):
+            if at == self.root:
+                continue
+            if at == folder and at.is_symlink() and key and self.target(at) == (VERSIONS, key):
+                at.unlink()
+                self.changed.append(self.rel(at))
+            if at.is_symlink() or (at.exists() and not at.is_dir()):
+                self.note(f"{self.rel(at)} is a {'link' if at.is_symlink() else 'file'}; the harness leaves it "
+                          "as it is and writes nothing under it")
+                return None
+        return folder
+
+    # --- links
+
+    def kit_names(self, key, suffix):
+        """The names of the kit tree's skills (skills/<name>/SKILL.md) or agents (agents/<name>.md)."""
+        folder = self.tree / key
+        if not folder.is_dir():
+            return []
+        if key == "skills":
+            return sorted(f.name for f in folder.iterdir() if (f / "SKILL.md").is_file())
+        return sorted(f.name for f in folder.iterdir() if f.suffix == suffix and f.is_file())
+
+    def repo_entries(self, rel, wanted, kit, keep):
+        """Adds to wanted a link to each repo's own entry of its primary's folder rel, a name two
+        repos share and a name kit takes left out; keep(path) tells a repo's own entry."""
+        found = {}
+        for repo, primary in self.primaries():
+            folder = primary / rel
+            if folder.is_dir() and not folder.is_symlink():
+                for entry in sorted(folder.iterdir()):
+                    if keep(entry):
+                        found.setdefault(entry.name, []).append((repo, entry))
+        for name, holders in sorted(found.items()):
+            if len(holders) > 1:
+                self.notes.append(f"{rel}/{name} is left out: the repos {', '.join(r for r, _ in holders)} each "
+                                  "hold one")
+            elif name in kit:
+                self.notes.append(f"{rel}/{name} of the repo {holders[0][0]} is left out: the kit's takes the name")
+            else:
+                wanted[name] = ("link", self.rel(holders[0][1]))
+
+    def place(self, rel, key, wanted):
+        """Makes the folder rel hold wanted, name -> ("link", target relative to the root) or
+        ("file", text): removes the harness's other entries and keeps the user's own."""
+        folder = self.folder(rel, key)
+        if folder is None:
+            return
+        wanted = {name: (kind, os.path.relpath(self.root / value, folder) if kind == "link" else value)
+                  for name, (kind, value) in wanted.items()}
+        if folder.is_dir():
+            for entry in sorted(folder.iterdir()):
+                if self.owned(entry, rel, key):
+                    if wanted.get(entry.name) != ("link", os.readlink(entry)):
+                        entry.unlink()
+                        self.changed.append(self.rel(entry))
+                elif is_kit_codex_agent(entry) and entry.name not in wanted:
+                    entry.unlink()
+                    self.changed.append(self.rel(entry))
+        for name, (kind, value) in sorted(wanted.items()):
+            path = folder / name
+            if kind == "link" and path.is_symlink() and os.readlink(path) == value:
+                continue
+            if kind == "file" and is_kit_codex_agent(path):
+                self.write_file(path, value)
+                continue
+            if path.exists() or path.is_symlink():
+                self.note(f"{rel}/{name} is the workspace's own and stays; the harness leaves out its own")
+                continue
+            folder.mkdir(parents=True, exist_ok=True)
+            if kind == "link":
+                os.symlink(value, path)
+                self.changed.append(self.rel(path))
+            else:
+                self.write_file(path, value)
+
+    def links(self):
+        for rel, (key, suffix) in LINKS.items():
+            kit = {name: ("link", self.rel(self.tree / key / name)) for name in self.kit_names(key, suffix)}
+            wanted = dict(kit)
+            self.repo_entries(rel, wanted, kit, lambda entry: not (
+                entry.is_symlink() and os.readlink(entry).startswith(CHECKOUT_LINK)))
+            self.place(rel, key, wanted)
+
+    def codex_agents(self):
+        wanted = {}
+        source = self.rel(self.tree)
+        for name in self.kit_names("agents", ".md"):
+            path = self.tree / "agents" / name
+            try:
+                text = None if path.is_symlink() else path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                text = None
+            wanted[f"{path.stem}.toml"] = ("file", codex_agent(f"agents/{name}", text, f"{source}/agents/{name}"))
+        kit = dict(wanted)
+        self.repo_entries(CODEX_AGENTS, wanted, kit, lambda entry: entry.suffix == ".toml"
+                          and not is_kit_codex_agent(entry))
+        self.place(CODEX_AGENTS, None, wanted)
+
+    # --- AGENTS.md and CLAUDE.md
+
+    def block_text(self, held):
+        """The workspace block: the kit's text, then an import of each primary's AGENTS.md but
+        those in held, the imports the user's text holds."""
+        source = self.tree / "blocks" / f"{BLOCK}.md"
+        text = (source if source.is_file() else KIT / "blocks" / f"{BLOCK}.md").read_text(encoding="utf-8")
+        imports = [f"@{self.rel(primary / AGENTS_MD)}" for _, primary in self.primaries()
+                   if (primary / AGENTS_MD).is_file()]
+        imports = [line for line in imports if line not in held]
+        return text.rstrip("\n") + "\n" + ("\n" + "\n".join(imports) + "\n" if imports else "")
+
+    def agents_md(self):
+        path = self.root / AGENTS_MD
+        if not self.writable(path):
+            return
+        lines = check.read_lines(self.root, AGENTS_MD)
+        found = [b for b in check.find_blocks(AGENTS_MD, lines) if b.name == BLOCK]
+        inside = {i for b in found for i in range(b.start, b.end + 1)}
+        held = {word for i, line in check.outside_code(lines) if i not in inside for word in line.split()}
+        text = self.block_text(held)
+        if not found:
+            lines = check.with_block(lines, BLOCK, text)
+        else:
+            newline = "\r\n" if lines[found[0].start].endswith("\r\n") else "\n"
+            content = [line + newline for line in text.rstrip("\n").split("\n")]
+            for block in reversed(found):
+                lines = lines[:block.start + 1] + content + lines[block.end:]
+        self.write_file(path, "".join(lines))
+
+    def claude_md(self):
+        path = self.root / CLAUDE_MD
+        if not path.exists() and not path.is_symlink():
+            return self.write_file(path, f"@{AGENTS_MD}\n")
+        if path.resolve() == (self.root / AGENTS_MD).resolve() or not self.writable(path):
+            return
+        lines = check.read_lines(self.root, CLAUDE_MD)
+        if any(AGENTS_IMPORT.search(line) for _, line in check.outside_code(lines)):
+            return
+        text = "".join(lines)
+        self.write_file(path, text + ("" if not text or text.endswith("\n") else "\n")
+                        + ("\n" if text.strip() else "") + f"@{AGENTS_MD}\n")
+
+    # --- settings
+
+    def settings(self):
+        for rel, permissions in ((CLAUDE_SETTINGS, True), (CODEX_HOOKS, False)):
+            path = self.root / rel
+            if self.folder(str(Path(rel).parent)) is None or not self.writable(path):
+                continue
+            text, data = read_json(path, rel)
+            data = with_guard(data, rel, permissions)
+            if not text or json.loads(text) != data:
+                self.write_file(path, json_text(data, text))
+
+    def ignores(self):
+        for rel in IGNORES:
+            path = self.root / rel
+            if not self.writable(path):
+                continue
+            text = path.read_text(encoding="utf-8") if path.is_file() else ""
+            if any(line.strip() in (".tasks", ".tasks/", "/.tasks", "/.tasks/") for line in text.splitlines()):
+                continue
+            self.write_file(path, text + ("\n" if text and not text.endswith("\n") else "") + IGNORED + "\n")
+
+    def vscode(self):
+        path = self.root / VSCODE_SETTINGS
+        if self.folder(".vscode") is None or not self.writable(path):
+            return
+        try:
+            text, data = read_json(path, VSCODE_SETTINGS)
+        except Failure as error:
+            self.notes.append(f"{error}; set git.repositoryScanIgnoredFolders to skip .tasks there by hand")
+            return
+        depth = 2 if layout.several(self.workspace) else 1
+        data.setdefault("git.autoRepositoryDetection", "subFolders")
+        if not isinstance(data.get("git.repositoryScanMaxDepth"), int) or data["git.repositoryScanMaxDepth"] < depth:
+            data["git.repositoryScanMaxDepth"] = depth
+        ignored = data.setdefault("git.repositoryScanIgnoredFolders", ["node_modules"])
+        if isinstance(ignored, list) and ".tasks" not in ignored:
+            ignored.append(".tasks")
+        if not text or json.loads(text) != data:
+            self.write_file(path, json_text(data, text))
+
+    def write(self):
+        self.links()
+        self.codex_agents()
+        self.agents_md()
+        self.claude_md()
+        self.settings()
+        self.ignores()
+        self.vscode()
+        return self
+
+
+def kit_tree(workspace):
+    """The kit tree the workspace pins: the primary checkout holding the kit for main, else the
+    version folder."""
+    if workspace.version == layout.MAIN:
+        for repo in workspace.repos:
+            primary = layout.path(workspace, repo)
+            if (primary / "bin" / "epc").is_file():
+                return primary
+        raise Failure(f"{workspace.root / layout.CONFIG} pins {layout.MAIN}, and no primary checkout holds bin/epc")
+    if not workspace.version:
+        raise Failure(f"{workspace.root / layout.CONFIG} pins no version; epc install pins it")
+    folder = Path(workspace.root) / VERSIONS / workspace.version
+    if not folder.is_dir():
+        raise Failure(f"the version folder {folder} is missing; epc install fetches it")
+    return folder
+
+
+def write(workspace):
+    """Writes the harness of workspace; prints what changed and each entry left out."""
+    workspace = layout.Workspace(Path(workspace.root).resolve(), workspace.repos, workspace.version, workspace.commit)
+    done = Harness(workspace, kit_tree(workspace)).write()
+    for note in done.notes:
+        print(f"epc: {note}")
+    folders = (*LINKS, CODEX_AGENTS)
+    shown = {next((f for f in folders if rel.startswith(f"{f}/")), rel) for rel in done.changed}
+    if shown:
+        print(f"epc: wrote the harness at {done.root}: {', '.join(sorted(shown))}")
+    return done
