@@ -3,44 +3,50 @@
 Agentic development with the human outside the loop.
 
 Shared agent workflow: skills, subagents, convention blocks, git hooks, the commit-message
-checker and the agent git guard. A project takes a plain copy, pinned to a release.
+checker and the agent git guard. A project works in a workspace that holds its repos and the kit
+release each one pins.
 
 ## Layout
 
 | Path | Holds |
 |---|---|
-| `skills/`, `agents/` | skills and subagents; a project takes them all, each agent also as a Codex agent in `.codex/agents/<name>.toml` |
-| `blocks/` | shared text a project keeps between `<!-- epicycle:<name> -->` markers: `conventions`, `verify`, `ui-workflow`, `ui-driver` |
+| `skills/`, `agents/` | skills and subagents; the workspace links them all, each agent also as a Codex agent in `.codex/agents/<name>.toml` |
+| `blocks/` | shared text a project keeps between `<!-- epicycle:<name> -->` markers: `conventions`, `verify`, `ui-workflow`, `ui-driver`, `workspace` |
 | `hooks/` | git hooks |
-| `bin/` | `epc`, the agent guard and the commit checker |
-| `lib/` | modules behind `bin/`, importable by project scripts |
-| `pyproject.toml`, `packaging/` | the PyPI package `epicycle`, installing the `epc` command |
+| `bin/` | `epc` and the commit checker |
+| `lib/` | modules behind `bin/` |
+| `pyproject.toml`, `packaging/`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py` | the PyPI package `epicycle`, installing the `epc` command |
 
 ## Install
 
-Install the `epc` command once per machine:
+Install the `epc` command once per machine, on `PATH`, where the hook shims and the guard hook
+call it:
 
 ```sh
-pipx install epicycle   # or run it as `uvx --from epicycle epc`
+pipx install epicycle
 ```
 
-Inside a project holding `.epicycle/`, `epc` runs that pinned copy's `bin/epc`; elsewhere, the
-newest release's. `epc --kit <version>` runs a given release's.
+`uvx --from epicycle epc <command>` runs a one-off command.
 
-Write `epicycle.json` at the project root (fields: the `bin/epc` header). Its `check` holds the
+Make a workspace: `epc clone <url>` builds one from a remote; `epc convert` turns an existing
+checkout into one in place. Open editor and agent sessions in the workspace folder: its harness
+links the kit's skills and agents and runs the guard. Inside a workspace, `epc` runs the version
+it pins (`epc hook`: the checkout's); elsewhere, the newest release. `epc --kit <version>` runs a
+given release.
+
+Write `epicycle.json` at the repo root (fields: the `bin/epc` header). Its `check` holds the
 project's check, shell commands run from the checkout root: `"check": "<command>"`, or
 `"check": {"commit": "<command>", "merge": "<command>"}` where more must pass before a merge.
-pre-commit runs `check.commit` on every commit. Then:
+pre-commit runs `check.commit` on every commit. Then, in the checkout:
 
 ```sh
-epc install                                # copy the newest release into .epicycle/, link, write the Codex agents, fill the blocks, pin
-git config core.hooksPath .epicycle/hooks  # once per clone
-.epicycle/bin/epc doctor                   # name anything missing or stale
+epc install   # pin the workspace's release, fill the blocks, write the hook shims
+epc doctor    # name anything missing or stale in the workspace
 ```
 
-`epc install` reinstalls the pinned release; `install <version>` pins another. `epc doctor`
-names anything missing or out of date. The project's own Codex agents in `.codex/agents/` stay
-its own; a kit agent's name is the kit's. Commands and options: the `bin/epc` header.
+`epc install` reinstalls the pinned release; `install <version>` pins another. The repo holds
+`epicycle.json`, its blocks and a `CLAUDE.md` importing `AGENTS.md`; the kit itself lives in the
+workspace's `.epicycle/<version>/`. Commands and options: the `bin/epc` header.
 
 ## What a project provides
 
@@ -52,9 +58,6 @@ its own; a kit agent's name is the kit's. Commands and options: the `bin/epc` he
 | Kit config | `epicycle.json` |
 | The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.commit` |
 | UI driver, if any | a workflow skill opening with `ui-workflow` (then Driver, Launch and session, Limits) and a driver agent opening with `ui-driver` (then Tools, App notes); a Codex `.toml` agent holds its block in `developer_instructions` |
-| Guard hooks and permission entries | `.claude/settings.json`, `.codex/hooks.json` |
-| Hooks setup | the project's setup command: `git config core.hooksPath .epicycle/hooks` |
-| Formatter ignores | skip `.epicycle/` |
 
 Shared text sits between a pair of block markers in the project's own files; each block names
 the project sections that follow it.
@@ -66,8 +69,11 @@ In one change on a branch:
 ```sh
 epc update   # move to the newest release; prints the release notes since the pin
 # make the edits the release notes name
-epc doctor
+git commit   # pre-commit verifies the change
 ```
+
+`epc doctor` checks the workspace and each repo's primary checkout; a branch's change is verified
+by its pre-commit.
 
 A release is an annotated tag `vMAJOR.MINOR.PATCH`; its message, the release notes, lists the
 `BREAKING CHANGE:` footers since the previous tag.
@@ -109,12 +115,11 @@ work. Codex runs it once you approve its hook with `/hooks`.
 To see the guard at work, ask an agent to run `git stash drop 'stash@{9999}'`: the guard blocks
 it; unguarded, git reports that no such stash exists.
 
-Another agent's pre-command hook calls the guard; exit 0 allows, exit 2 blocks:
+Another agent's pre-command hook calls the guard; exit 0 allows, exit 2 blocks, and a target
+outside a workspace passes:
 
 ```sh
-guard="$(git rev-parse --show-toplevel 2>/dev/null)/.epicycle/bin/guard-git-command"
-[ -x "$guard" ] || exit 0   # a checkout without the kit runs unguarded
-exec "$guard" --cwd "$PWD" -- "$1"   # $1: the command about to run
+exec epc guard --cwd "$PWD" -- "$1"   # $1: the command about to run
 ```
 
 ## Development

@@ -1,3 +1,5 @@
 #!/bin/sh
-# Stub bin/epc: prints the kit it belongs to (the kit's lib/release) and its arguments.
+# Stub bin/epc: prints the kit it belongs to (the kit's lib/release) and its arguments;
+# `where <dir>` prints the absolute path of <dir> instead.
+if [ "$1" = where ]; then cd "$2" && pwd -P; exit; fi
 printf '%s %s\n' "$(cat "$(dirname "$0")/../lib/release")" "$*"

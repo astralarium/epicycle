@@ -2,19 +2,24 @@
 and epc doctor's demands on AGENTS.md and CLAUDE.md.
 
 Each directory under tests/fixtures/conventions holds a consumer's Markdown files with an empty
-conventions marker pair; the consumer's settings come from the consumer-two fixture. The kit is
+conventions marker pair; each consumer is the primary checkout of a one-repo workspace. The kit is
 the working tree's bin/, lib/, hooks/, blocks/, agents/ and skills/ committed to a throwaway
-repository.
+repository, tagged v0.1.0 and served by a local bare remote and file:// archives.
 """
 
 import json
+import os
 import re
+import sys
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
 
-from test_epicycle import EPC, ENV, FIXTURES, ROOT, block, git, run, without_blocks
+from test_epicycle import EPC, FIXTURES, ROOT, block, commit, git, run, serve, served, without_blocks, workspace
+
+sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import hooks  # noqa: E402
 
 RETIRED = ("subagents", "prose", "comments", "reviews")
 PAIR = "<!-- epicycle:conventions -->\n<!-- epicycle:conventions -->\n"
@@ -25,7 +30,7 @@ CONFIG = {"version": "", "commit": "", "check": "true"}
 
 
 def setUpModule():
-    global TMP, KIT
+    global TMP, KIT, RELEASES
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-conventions."))
     KIT = TMP / "kit"
     run("git", "init", "-q", "-b", "main", KIT, cwd=TMP)
@@ -35,6 +40,7 @@ def setUpModule():
     git("add", "-A", cwd=KIT)
     git("commit", "-qm", "feat: kit", cwd=KIT)
     git("tag", "-a", "v0.1.0", "-m", "Release", cwd=KIT)
+    RELEASES = served(*serve(KIT, TMP), TMP / "cache")
 
 
 def tearDownModule():
@@ -43,31 +49,27 @@ def tearDownModule():
 
 class ConventionBlocksTest(unittest.TestCase):
     def consumer(self, shape):
-        """A committed consumer of the shape's Markdown files, the agent settings, an unpinned config
-        and a verify skill with an empty verify block."""
-        path = Path(tempfile.mkdtemp(dir=TMP)) / shape.name
-        run("git", "init", "-q", "-b", "main", path, cwd=TMP)
+        """A committed consumer of the shape's Markdown files, an unpinned config and a verify skill
+        with an empty verify block, in a workspace pinning the kit's release, its harness written."""
+        path = workspace(Path(tempfile.mkdtemp(dir=TMP)) / "ws", shape.name)
         shutil.copytree(shape, path, dirs_exist_ok=True)
-        for settings in (".claude", ".codex"):
-            shutil.copytree(FIXTURES / "consumers" / "consumer-two" / settings, path / settings)
         verify = path / ".claude" / "skills" / "verify" / "SKILL.md"
         verify.parent.mkdir(parents=True)
         verify.write_text("# Verify\n\n<!-- epicycle:verify -->\n<!-- epicycle:verify -->\n")
         (path / "epicycle.json").write_text(json.dumps(CONFIG, indent=2) + "\n")
-        git("add", "-A", cwd=path)
-        git("commit", "-qm", "chore: start", cwd=path)
+        commit(path, "chore: start")
+        self.epc(path.parent, "install")
         return path
 
-    def epc(self, cwd, *args, ok=True):
-        result = run(EPC, *args, cwd=cwd, env=ENV, check=False)
+    def epc(self, cwd, *args, ok=True, env=None):
+        result = run(EPC, *args, cwd=cwd, env=env or RELEASES, check=False)
         self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
         return result
 
     def installed(self, shape="titled"):
-        """A consumer of the shape with the kit installed and core.hooksPath set."""
+        """A consumer of the shape with the kit installed."""
         path = self.consumer(SHAPES / shape)
-        self.epc(path, "install", "--from", KIT, "v0.1.0")
-        git("config", "core.hooksPath", ".epicycle/hooks", cwd=path)
+        self.epc(path, "install", "v0.1.0")
         return path
 
     def test_each_consumer_shape_takes_the_conventions_block_once_in_agents_md_and_passes_doctor(self):
@@ -79,9 +81,8 @@ class ConventionBlocksTest(unittest.TestCase):
                 names = sorted(p.name for p in shape.glob("*.md"))
                 before = {name: (path / name).read_text() for name in names}
 
-                self.epc(path, "install", "--from", KIT, "v0.1.0")
-                git("config", "core.hooksPath", ".epicycle/hooks", cwd=path)
-                self.epc(path, "doctor", "--from", KIT)
+                self.epc(path, "install", "v0.1.0")
+                self.epc(path, "doctor")
 
                 after = {name: (path / name).read_text() for name in names}
                 holders = [n for n, text in after.items() for _ in range(text.count("<!-- epicycle:conventions -->") // 2)]
@@ -90,7 +91,7 @@ class ConventionBlocksTest(unittest.TestCase):
                 for name in names:
                     self.assertEqual(without_blocks(after[name]), before[name])
 
-                self.epc(path, "install", "--from", KIT, "v0.1.0")
+                self.epc(path, "install", "v0.1.0")
                 self.assertEqual({name: (path / name).read_text() for name in names}, after)
 
     def test_epc_install_adds_the_conventions_block_to_an_agents_md_lacking_it_and_keeps_the_projects_text(self):
@@ -99,24 +100,23 @@ class ConventionBlocksTest(unittest.TestCase):
                 path = self.consumer(shape)
                 before = (path / "AGENTS.md").read_text().replace(PAIR + "\n", "")
                 (path / "AGENTS.md").write_text(before)
-                git("commit", "-qam", "docs: drop the conventions markers", cwd=path)
+                commit(path, "docs: drop the conventions markers")
 
-                result = self.epc(path, "install", "--from", KIT, "v0.1.0")
+                result = self.epc(path, "install", "v0.1.0")
                 self.assertIn("added the conventions block to AGENTS.md", result.stdout)
                 after = (path / "AGENTS.md").read_text()
                 self.assertEqual(block(after, "conventions"), CONVENTIONS)
                 self.assertEqual(without_blocks(after).replace(PAIR + "\n", ""), before)
                 self.assertNotRegex(without_blocks(after), r"\S\n" + re.escape(PAIR))
-                git("config", "core.hooksPath", ".epicycle/hooks", cwd=path)
-                self.epc(path, "doctor", "--from", KIT)
-                self.epc(path, "install", "--from", KIT, "v0.1.0")
+                self.epc(path, "doctor")
+                self.epc(path, "install", "v0.1.0")
                 self.assertEqual((path / "AGENTS.md").read_text(), after)
 
     def test_epc_install_creates_agents_md_holding_the_conventions_block_in_a_consumer_without_one(self):
         path = self.consumer(SHAPES / "titled")
         git("rm", "-q", "AGENTS.md", cwd=path)
-        git("commit", "-qm", "docs: drop AGENTS.md", cwd=path)
-        result = self.epc(path, "install", "--from", KIT, "v0.1.0")
+        commit(path, "docs: drop AGENTS.md")
+        result = self.epc(path, "install", "v0.1.0")
         self.assertIn("created AGENTS.md holding the conventions block", result.stdout)
         agents = (path / "AGENTS.md").read_text()
         self.assertEqual(without_blocks(agents), PAIR)
@@ -126,11 +126,11 @@ class ConventionBlocksTest(unittest.TestCase):
         path = self.installed()
         agents = (path / "AGENTS.md").read_text()
         (path / "AGENTS.md").write_text(without_blocks(agents).replace(PAIR, ""))
-        result = self.epc(path, "doctor", "--from", KIT, ok=False)
-        self.assertIn("epc doctor: AGENTS.md holds no conventions block; epc install adds it", result.stderr)
+        result = self.epc(path, "doctor", ok=False)
+        self.assertIn("epc doctor: main: AGENTS.md holds no conventions block; epc install adds it", result.stderr)
         self.assertIn("epc doctor: 1 failed", result.stderr)
         (path / "AGENTS.md").unlink()
-        result = self.epc(path, "doctor", "--from", KIT, ok=False)
+        result = self.epc(path, "doctor", ok=False)
         self.assertIn("AGENTS.md is missing; epc install creates it holding the conventions block", result.stderr)
 
     def test_epc_doctor_names_a_retired_block_marker_and_the_conventions_block_replacing_it(self):
@@ -140,10 +140,10 @@ class ConventionBlocksTest(unittest.TestCase):
         for name in RETIRED:
             with self.subTest(block=name):
                 (path / "AGENTS.md").write_text(f"{agents}\n<!-- epicycle:{name} -->\n<!-- epicycle:{name} -->\n")
-                result = self.epc(path, "doctor", "--from", KIT, ok=False)
+                result = self.epc(path, "doctor", ok=False)
                 self.assertIn(f"AGENTS.md:{line}: block {name} is retired; the conventions block replaces it",
                               result.stderr)
-                result = self.epc(path, "install", "--from", KIT, "v0.1.0", ok=False)
+                result = self.epc(path, "install", "v0.1.0", ok=False)
                 self.assertIn(f"AGENTS.md: kit v0.1.0 has no block {name} (retired; the conventions block replaces it)",
                               result.stderr)
 
@@ -155,24 +155,23 @@ class ConventionBlocksTest(unittest.TestCase):
                          ("Conventions: @./AGENTS.md\n", True)):
             with self.subTest(text=text):
                 (path / "CLAUDE.md").write_text(text)
-                result = self.epc(path, "doctor", "--from", KIT, ok=ok)
+                result = self.epc(path, "doctor", ok=ok)
                 if not ok:
-                    self.assertIn("epc doctor: CLAUDE.md imports no AGENTS.md; add the line @AGENTS.md", result.stderr)
+                    self.assertIn("epc doctor: main: CLAUDE.md imports no AGENTS.md; add the line @AGENTS.md", result.stderr)
         (path / "CLAUDE.md").unlink()
         (path / "CLAUDE.md").symlink_to("AGENTS.md")
-        self.epc(path, "doctor", "--from", KIT)
+        self.epc(path, "doctor")
 
     def test_epc_install_puts_the_conventions_block_before_a_code_fence_left_open_to_the_end_of_agents_md(self):
         path = self.consumer(SHAPES / "titled")
         (path / "AGENTS.md").write_text("# Project\n\nIntro.\n\n```\ncode\n")
-        git("commit", "-qam", "docs: an open fence", cwd=path)
-        self.epc(path, "install", "--from", KIT, "v0.1.0")
+        commit(path, "docs: an open fence")
+        self.epc(path, "install", "v0.1.0")
         agents = (path / "AGENTS.md").read_text()
         self.assertEqual(without_blocks(agents), "# Project\n\nIntro.\n\n" + PAIR + "\n```\ncode\n")
         self.assertEqual(block(agents, "conventions"), CONVENTIONS)
-        git("config", "core.hooksPath", ".epicycle/hooks", cwd=path)
-        self.epc(path, "doctor", "--from", KIT)
-        self.epc(path, "install", "--from", KIT, "v0.1.0")
+        self.epc(path, "doctor")
+        self.epc(path, "install", "v0.1.0")
         self.assertEqual((path / "AGENTS.md").read_text(), agents)
 
     def test_epc_doctor_names_a_conventions_block_outside_agents_md(self):
@@ -180,7 +179,7 @@ class ConventionBlocksTest(unittest.TestCase):
         claude = (path / "CLAUDE.md").read_text()
         (path / "CLAUDE.md").write_text(f"{claude}\n<!-- epicycle:conventions -->\n{CONVENTIONS}<!-- epicycle:conventions -->\n")
         line = len(claude.splitlines()) + 2
-        result = self.epc(path, "doctor", "--from", KIT, ok=False)
+        result = self.epc(path, "doctor", ok=False)
         self.assertIn(f"CLAUDE.md:{line}: block conventions belongs in AGENTS.md alone, which every agent loads",
                       result.stderr)
         self.assertIn("epc doctor: 1 failed", result.stderr)
@@ -188,9 +187,9 @@ class ConventionBlocksTest(unittest.TestCase):
         (path / "CLAUDE.md").write_text((path / "AGENTS.md").read_text())
         (path / "AGENTS.md").unlink()
         (path / "AGENTS.md").symlink_to("CLAUDE.md")
-        self.epc(path, "install", "--from", KIT, "v0.1.0")
+        self.epc(path, "install", "v0.1.0")
         self.assertEqual((path / "CLAUDE.md").read_text().count("<!-- epicycle:conventions -->"), 2)
-        self.epc(path, "doctor", "--from", KIT)
+        self.epc(path, "doctor")
 
     def test_epc_install_through_an_agents_md_linked_to_claude_md_fills_claude_mds_other_blocks_and_adds_the_conventions_block_in_one_run(self):
         path = self.consumer(SHAPES / "titled")
@@ -198,36 +197,48 @@ class ConventionBlocksTest(unittest.TestCase):
         (path / "CLAUDE.md").write_text(f"{claude}\n<!-- epicycle:verify -->\nstale text\n<!-- epicycle:verify -->\n")
         (path / "AGENTS.md").unlink()
         (path / "AGENTS.md").symlink_to("CLAUDE.md")
-        git("add", "-A", cwd=path)
-        git("commit", "-qm", "docs: link AGENTS.md to CLAUDE.md", cwd=path)
+        commit(path, "docs: link AGENTS.md to CLAUDE.md")
 
-        result = self.epc(path, "install", "--from", KIT, "v0.1.0")
+        result = self.epc(path, "install", "v0.1.0")
         self.assertIn("added the conventions block to AGENTS.md", result.stdout)
         self.assertTrue((path / "AGENTS.md").is_symlink())
         after = (path / "CLAUDE.md").read_text()
         self.assertEqual(block(after, "verify"), (ROOT / "blocks" / "verify.md").read_text())
         self.assertEqual(block(after, "conventions"), CONVENTIONS)
-        git("config", "core.hooksPath", ".epicycle/hooks", cwd=path)
-        self.epc(path, "doctor", "--from", KIT)
+        self.epc(path, "doctor")
 
     def test_epc_update_refused_for_a_retired_block_prints_the_release_notes_since_the_pin(self):
-        kit = Path(tempfile.mkdtemp(dir=TMP)) / "kit"
-        run("git", "clone", "-q", KIT, kit, cwd=TMP)
+        folder = Path(tempfile.mkdtemp(dir=TMP))
+        kit = folder / "kit"
+        run("git", "clone", "-q", KIT, kit, cwd=folder)
         git("commit", "-q", "--allow-empty", "-m", "feat(blocks)!: retire the prose block", cwd=kit)
         notes = "BREAKING CHANGE:\nreplace the prose block's markers with the conventions block's"
         git("tag", "-a", "v0.2.0", "-m", notes, cwd=kit)
+        env = served(*serve(kit, folder), folder / "cache")
         path = self.consumer(SHAPES / "titled")
-        self.epc(path, "install", "--from", kit, "v0.1.0")
+        self.epc(path, "install", "v0.1.0", env=env)
         with open(path / "AGENTS.md", "a") as f:
             f.write("\n<!-- epicycle:prose -->\n<!-- epicycle:prose -->\n")
-        git("add", "-A", cwd=path)
-        git("commit", "-qm", "chore: take epicycle", cwd=path)
+        commit(path, "chore: take epicycle")
 
-        result = self.epc(path, "update", "--from", kit, ok=False)
+        result = self.epc(path, "update", ok=False, env=env)
         self.assertIn("AGENTS.md: kit v0.2.0 has no block prose (retired; the conventions block replaces it)", result.stderr)
         self.assertEqual(result.stdout, "epc: release notes since v0.1.0; make the edits they name:\nv0.2.0:\n"
                                         "  BREAKING CHANGE:\n  replace the prose block's markers with the conventions block's\n")
         self.assertEqual(json.loads((path / "epicycle.json").read_text())["version"], "v0.1.0")
+
+    def test_epc_install_in_a_workspace_checkout_writes_the_pin_the_conventions_block_and_the_shims(self):
+        path = self.consumer(SHAPES / "titled")
+        result = self.epc(path, "install", "v0.1.0")
+        self.assertIn("installed v0.1.0", result.stdout)
+        config = json.loads((path / "epicycle.json").read_text())
+        self.assertEqual((config["version"], config["commit"]), ("v0.1.0", git("rev-parse", "v0.1.0^{commit}", cwd=KIT)))
+        self.assertEqual(block((path / "AGENTS.md").read_text(), "conventions"), CONVENTIONS)
+        for name in hooks.NAMES:
+            shim = path / ".git" / "hooks" / name
+            self.assertEqual(shim.read_text(), hooks.shim(name))
+            self.assertTrue(os.access(shim, os.X_OK))
+        self.assertEqual(hooks.shim_problems(path), [])
 
 
 class LocalNotesTest(unittest.TestCase):

@@ -1,8 +1,6 @@
 """The implementer and reviewer agents against their roles, the deliver skill's briefs and the
 conventions block."""
 
-import importlib.machinery
-import importlib.util
 import re
 import sys
 import unittest
@@ -14,7 +12,9 @@ except ImportError:
     tomllib = None
 
 ROOT = Path(__file__).resolve().parent.parent
-EPC = ROOT / "bin" / "epc"
+sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import harness  # noqa: E402
+
 IMPLEMENTER = ROOT / "agents" / "implementer.md"
 REVIEWER = ROOT / "agents" / "reviewer.md"
 DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
@@ -68,18 +68,6 @@ BRIEF_CONTENTS = {
     "Reviewer": ("Goal", "the branch and its worktree", "acceptance tests", "binding decisions",
                  SPEC + ", with where their references were at `<review-base>`", "commit range", "round"),
 }
-
-
-def load_epc():
-    """bin/epc as a module."""
-    loader = importlib.machinery.SourceFileLoader("epc", str(EPC))
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("epc", loader))
-    written, sys.dont_write_bytecode = sys.dont_write_bytecode, True
-    try:
-        loader.exec_module(module)
-    finally:
-        sys.dont_write_bytecode = written
-    return module
 
 
 def flat(text):
@@ -158,13 +146,11 @@ class AgentsTest(unittest.TestCase):
                 self.assertEqual(runs(body(path)) & rules, set())
 
     def test_the_codex_converter_turns_each_kit_agent_into_a_codex_agent(self):
-        epc = load_epc()
         agents = sorted((ROOT / "agents").glob("*.md"))
         self.assertTrue(agents)
         for path in agents:
             with self.subTest(agent=path.name):
-                entry = epc.Entry(None, False, path.read_bytes())
-                text = epc.codex_agent(f"agents/{path.name}", entry)
+                text = harness.codex_agent(f"agents/{path.name}", path.read_text(), f"agents/{path.name}")
                 if tomllib is None:
                     self.assertIn("developer_instructions = ", text)
                     continue

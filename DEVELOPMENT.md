@@ -4,14 +4,15 @@ Workflow and conventions: `AGENTS.md`. The consumer interface: `README.md`.
 
 ## Setup
 
-Once per clone, from the checkout root:
+Once per machine, build the kit's workspace (`README.md`, Install):
 
 ```sh
-git config core.hooksPath .epicycle/hooks
-bin/epc doctor
+pipx install epicycle
+epc clone https://github.com/astralarium/epicycle.git   # or, in a clone: epc convert
 ```
 
-The kit consumes its own working tree through the `.epicycle` link (`bin/epc` header).
+The workspace pins `main`: every command runs the primary checkout's working tree, and each
+checkout of the kit runs its own working tree's hooks (`lib/epicycle/launcher.py` header).
 After editing a block in `blocks/`, copy its text between its markers in `AGENTS.md` or the
 `verify` skill.
 
@@ -25,8 +26,9 @@ After editing a block in `blocks/`, copy its text between its markers in `AGENTS
 
 `git push --no-verify`, the user's own override, skips `pre-push` and its Git LFS upload.
 
-The agent guard runs from `.claude/settings.json` (Claude Code) and `.codex/hooks.json`
-(Codex: approve the hook with `/hooks`, again after a change to `.codex/hooks.json`).
+The agent guard, `epc guard`, runs from the workspace's `.claude/settings.json` (Claude Code)
+and `.codex/hooks.json` (Codex: approve the hook with `/hooks`, again after a change to
+`.codex/hooks.json`).
 
 ## Tests
 

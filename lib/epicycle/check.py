@@ -1,8 +1,9 @@
-"""The check pre-commit runs: the verification of the checkout's marked blocks, then
-`epicycle.json` check.commit from the checkout root.
+"""The check pre-commit runs: the verification of the checkout's marked blocks, and in a
+workspace the repo's hook shims, then `epicycle.json` check.commit from the checkout root.
 
 The verification compares the marked blocks in `AGENTS.md` and the verify skill, if any, with
-the `blocks/` of the kit holding this module, and reads nothing else.
+the `blocks/` of the kit holding this module, and reads nothing else. The shims are checked
+against this kit's text (lib/epicycle/hooks.py).
 
 Usage: python3 -m epicycle.check [<checkout>]   the verification alone, of <checkout> (default:
 the current directory's checkout)
@@ -13,12 +14,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import config
+from . import config, hooks, layout
 
 # The kit holding this module: lib/epicycle/check.py.
 KIT = Path(__file__).resolve().parent.parent.parent
 CONVENTIONS = "conventions"
 AGENTS_MD = "AGENTS.md"
+# Claude Code's instructions file, which imports AGENTS.md.
+CLAUDE_MD = "CLAUDE.md"
+AGENTS_IMPORT = re.compile(r"(?:^|\s)@(?:\./)?AGENTS\.md(?=\s|$)")
 VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
 # Retired block -> the block holding its text.
 RETIRED = {"subagents": CONVENTIONS, "prose": CONVENTIONS, "comments": CONVENTIONS, "reviews": CONVENTIONS}
@@ -125,6 +129,26 @@ def find_blocks(rel, lines):
     return found
 
 
+# The first section of a project file: a level-2 heading or an HTML comment line.
+SECTION = re.compile(r" {0,3}(##(\s|$)|<!--)")
+
+
+def with_block(lines, name, text):
+    """The lines with the block name holding text added before the first section, else before a
+    fence left open to the end, else at the end, set off by blank lines."""
+    outside, opened = split_code(lines)
+    at = next((i for i, line in outside if SECTION.match(line)), len(lines) if opened is None else opened)
+    newline = "\r\n" if lines and lines[0].endswith("\r\n") else "\n"
+    before, after = list(lines[:at]), lines[at:]
+    if before and not before[-1].endswith("\n"):
+        before[-1] += newline
+    marker = f"<!-- epicycle:{name} -->{newline}"
+    block = [marker] + [line + newline for line in text.rstrip("\n").split("\n")] + [marker]
+    gap_before = [newline] if before and before[-1].strip() else []
+    gap_after = [newline] if after and after[0].strip() else []
+    return before + gap_before + block + gap_after + after
+
+
 def read_lines(root, rel, why=""):
     """A project file's lines with their newlines; [] for a missing file. why prefixes the reason
     of the failure for a file that is not UTF-8."""
@@ -195,7 +219,9 @@ def run(hook="pre-commit"):
         root = config.checkout_root()
         cfg = config.load(root)
         problems = verification(root)
-    except config.ConfigError as error:
+        if layout.find_workspace(root) is not None:
+            problems += hooks.shim_problems(root)
+    except (config.ConfigError, layout.LayoutError) as error:
         print(f"{hook}: {error}", file=sys.stderr)
         return 1
     for problem in problems:
