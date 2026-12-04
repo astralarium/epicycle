@@ -181,17 +181,27 @@ def is_shim(path, name):
     return read_text(path) == shim(name) and os.access(path, os.X_OK)
 
 
-def write_shims(root):
-    """Writes the shims into the hooks dir of the repo holding the checkout at root: unsets the
-    repo's core.hooksPath, printing the value it held, and replaces Git LFS's own hook files. A
-    hook file of any other content stops it before it changes anything, naming the file. A shim
-    in place is left as it is."""
+def own_hook(root):
+    """The first hook file of the repo holding the checkout at root that is neither a shim nor Git
+    LFS's own; None where it holds none."""
     folder = hooks_dir(root)
     for name in NAMES:
         path = folder / name
         text = read_text(path) if path.is_file() else None
         if (path.exists() or path.is_symlink()) and text != shim(name) and not is_lfs_hook(name, text or ""):
-            raise config.ConfigError(f"{path} is a hook of the repo's own; move it aside, then write the shims again")
+            return path
+    return None
+
+
+def write_shims(root):
+    """Writes the shims into the hooks dir of the repo holding the checkout at root: unsets the
+    repo's core.hooksPath, printing the value it held, and replaces Git LFS's own hook files. A
+    hook file of any other content stops it before it changes anything, naming the file. A shim
+    in place is left as it is."""
+    own = own_hook(root)
+    if own:
+        raise config.ConfigError(f"{own} is a hook of the repo's own; move it aside, then write the shims again")
+    folder = hooks_dir(root)
     held = git_output(root, "config", "--local", "--get", "core.hooksPath")
     if held is not None:
         if git_output(root, "config", "--local", "--unset-all", "core.hooksPath") is None:

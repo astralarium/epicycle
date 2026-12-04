@@ -8,6 +8,7 @@ Usage:
   epc watch --pr <n> [--pr <n> …] [--since <time>]
   epc hook <name> [<git's arguments>]
   epc clone <url> [<path>]
+  epc convert [<path>]
 
   install   copies the kit at <version> into `.epicycle/`, links every skill and agent of it
             from `.claude/` and `.agents/`, writes a Codex agent `.codex/agents/<name>.toml` for
@@ -37,6 +38,15 @@ Usage:
             version's folder, writes the shims in a repo holding its own `epicycle.json` and
             runs the repo's setup; a rerun keeps the checkout and the workspace's
             `epicycle.json` (lib/epicycle/workspace.py)
+  convert   turns the checkout holding <path> (default: the current directory) into a workspace
+            in place: the checkout's folder becomes the workspace and the checkout moves to its
+            `main`, carrying all it holds; a checkout already at `<folder>/main` stays, and
+            `<folder>` becomes the workspace, losing a `.epicycle` link; a folder of checkouts
+            becomes a workspace of several repos, each at `main/<repo>`; repairs and lists the
+            linked worktrees, which stay where they are, then writes the config, the pin, the
+            version folder, the shims and runs setup as clone does; refuses a checkout mid-rebase
+            or mid-merge or with a locked worktree before anything moves; a rerun keeps the
+            checkouts and the workspace's `epicycle.json` (lib/epicycle/workspace.py)
   --from    a local kit checkout in place of the kit's remote; <version> is any revision there
 
 A release is an annotated tag vMAJOR.MINOR.PATCH on the kit's remote; its message holds the
@@ -1223,6 +1233,8 @@ def main():
     sub = commands.add_parser("clone")
     sub.add_argument("url")
     sub.add_argument("path", nargs="?")
+    sub = commands.add_parser("convert")
+    sub.add_argument("path", nargs="?")
     sub = commands.add_parser("watch")
     sub.add_argument("--pr", dest="prs", type=int, action="append", required=True, metavar="N",
                      help="a PR of the feature; repeat for each")
@@ -1232,6 +1244,8 @@ def main():
     try:
         if args.command == "clone":
             return workspace.clone(args.url, args.path)
+        if args.command == "convert":
+            return workspace.convert(args.path)
         if args.command == "watch":
             return watch.main(checkout_root(), args.prs, args.since)
         if args.command == "doctor":

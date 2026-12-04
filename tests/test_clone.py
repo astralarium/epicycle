@@ -23,27 +23,33 @@ STUB = FIXTURES / "bootstrap" / "epc"
 SETUP = 'echo "setup $(pwd -P)" >>"$KIT_TEST_LOG"'
 
 
-def setUpModule():
-    global TMP, KIT_REMOTE, ARCHIVES, COMMITS
-    TMP = Path(tempfile.mkdtemp(prefix="epicycle-clone-test.")).resolve()
-    kit = TMP / "kit"
-    run("git", "init", "-q", "-b", "main", kit, cwd=TMP)
+def release_kit(tmp):
+    """(bare remote, archives folder, {version: commit}) of the fixture kit, built in tmp."""
+    kit = tmp / "kit"
+    run("git", "init", "-q", "-b", "main", kit, cwd=tmp)
     (kit / "bin").mkdir()
     (kit / "lib").mkdir()
     shutil.copy2(STUB, kit / "bin" / "epc")
-    ARCHIVES = TMP / "archives"
-    ARCHIVES.mkdir()
-    COMMITS = {}
+    archives = tmp / "archives"
+    archives.mkdir()
+    commits = {}
     for version in ("v0.9.0", "v0.10.0"):
         (kit / "lib" / "release").write_text(f"{version}\n")
         git("add", "-A", cwd=kit)
         git("commit", "-qm", f"feat: kit {version}", cwd=kit)
         git("tag", "-a", version, "-m", f"Release {version}", cwd=kit)
-        commit = COMMITS[version] = git("rev-parse", "HEAD", cwd=kit)
+        commit = commits[version] = git("rev-parse", "HEAD", cwd=kit)
         git("archive", "--format=tar.gz", f"--prefix=epicycle-{commit}/", "-o",
-            ARCHIVES / f"{commit}.tar.gz", commit, cwd=kit)
-    KIT_REMOTE = TMP / "kit.git"
-    run("git", "clone", "-q", "--bare", kit, KIT_REMOTE, cwd=TMP)
+            archives / f"{commit}.tar.gz", commit, cwd=kit)
+    remote = tmp / "kit.git"
+    run("git", "clone", "-q", "--bare", kit, remote, cwd=tmp)
+    return remote, archives, commits
+
+
+def setUpModule():
+    global TMP, KIT_REMOTE, ARCHIVES, COMMITS
+    TMP = Path(tempfile.mkdtemp(prefix="epicycle-clone-test.")).resolve()
+    KIT_REMOTE, ARCHIVES, COMMITS = release_kit(TMP)
 
 
 def tearDownModule():
