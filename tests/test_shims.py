@@ -100,16 +100,16 @@ class ShimTest(unittest.TestCase):
         return run("git", *args, cwd=cwd, env=env or self.env, check=check)
 
     def workspace(self, version="v2.0.0", pin="v1.0.0", entry=None):
-        """A one-repo workspace pinned at version, its primary at main holding one commit, made
+        """A one-repo workspace pinned at version, its primary at main/app holding one commit, made
         before any shim; pin, the checkout's own pin, else no epicycle.json and the workspace's
         entry for the repo holding entry."""
         ws = self.dir / "ws"
-        (ws / "main").mkdir(parents=True)
-        repo = {"origin": "https://example.invalid/app.git", **(entry or {})}
+        (ws / "main" / "app").mkdir(parents=True)
+        repo = {"remotes": {"origin": "https://example.invalid/app.git"}, **(entry or {})}
         (ws / "epicycle.json").write_text(json.dumps({"repos": {"app": repo}, "version": version}))
         for name in ("v1.0.0", "v2.0.0"):
             self.version_folder(ws, name)
-        main = ws / "main"
+        main = ws / "main" / "app"
         self.git("init", "-q", "-b", "main", main, cwd=ws)
         if pin:
             self.pin(main, pin)
@@ -152,7 +152,7 @@ class ShimTest(unittest.TestCase):
 
     def test_a_commit_in_a_workspace_checkout_runs_the_pre_commit_of_the_version_that_checkout_pins(self):
         ws = self.workspace(version="v2.0.0", pin="v1.0.0")
-        main = ws / "main"
+        main = ws / "main" / "app"
         self.write_shims(main)
         self.commit(main)
         self.assertEqual(self.logged(), [f"v1.0.0 pre-commit {main}", f"check {main}",
@@ -160,7 +160,7 @@ class ShimTest(unittest.TestCase):
 
     def test_two_worktrees_of_one_repo_pinned_at_different_versions_each_run_their_own_versions_hooks_through_the_same_shims(self):
         ws = self.workspace(pin="v1.0.0")
-        main, feature = ws / "main", ws / "feat-data"
+        main, feature = ws / "main" / "app", ws / "feat-data" / "app"
         self.write_shims(main)
         self.git("worktree", "add", "-q", "-b", "feat/data", feature, cwd=main)
         self.pin(feature, "v2.0.0")
@@ -176,7 +176,7 @@ class ShimTest(unittest.TestCase):
 
     def test_a_worktree_made_with_git_worktree_add_runs_the_hooks_with_no_further_step(self):
         ws = self.workspace(pin="v1.0.0")
-        main, feature = ws / "main", ws / "feat-data"
+        main, feature = ws / "main" / "app", ws / "feat-data" / "app"
         self.write_shims(main)
         self.git("worktree", "add", "-q", "-b", "feat/data", feature, cwd=main)
         self.assertEqual(self.logged(), [f"v1.0.0 post-checkout {feature}"])
@@ -186,7 +186,7 @@ class ShimTest(unittest.TestCase):
 
     def test_a_shim_without_epc_on_path_refuses_naming_the_install(self):
         ws = self.workspace()
-        main = ws / "main"
+        main = ws / "main" / "app"
         self.write_shims(main)
         tools = self.dir / "git-alone"
         tools.mkdir()
@@ -197,15 +197,15 @@ class ShimTest(unittest.TestCase):
 
     def test_the_shims_hold_the_frozen_bytes_every_kit_version_writes(self):
         ws = self.workspace()
-        self.write_shims(ws / "main")
+        self.write_shims(ws / "main" / "app")
         for name in NAMES:
             with self.subTest(name):
-                self.assertEqual((self.hooks_dir(ws / "main") / name).read_bytes(),
+                self.assertEqual((self.hooks_dir(ws / "main" / "app") / name).read_bytes(),
                                  FROZEN_SHIM.replace(b"{name}", name.encode()))
 
     def test_a_commit_in_a_linked_worktree_inside_the_primary_checkout_runs_the_version_that_worktree_pins(self):
         ws = self.workspace(pin="v1.0.0")
-        main, inner = ws / "main", ws / "main" / ".wt" / "in"
+        main, inner = ws / "main" / "app", ws / "main" / "app" / ".wt" / "in"
         self.write_shims(main)
         self.git("worktree", "add", "-q", "-b", "feat/in", inner, cwd=main)
         self.pin(inner, "v2.0.0")
@@ -216,17 +216,17 @@ class ShimTest(unittest.TestCase):
 
     def test_epc_hook_in_a_linked_worktree_outside_its_primarys_workspace_refuses_naming_the_move(self):
         ws = self.workspace(pin="v1.0.0")
-        self.write_shims(ws / "main")
+        self.write_shims(ws / "main" / "app")
         beside = self.dir / "beside"
         refusal = ("epc: runs inside a workspace; move this worktree into its workspace: "
-                   f"git worktree move {beside} {ws / 'fix-b'}\n")
-        added = self.git("worktree", "add", "-q", "-b", "fix/b", beside, cwd=ws / "main", check=False)
+                   f"git worktree move {beside} {ws / 'fix-b' / 'app'}\n")
+        added = self.git("worktree", "add", "-q", "-b", "fix/b", beside, cwd=ws / "main" / "app", check=False)
         self.assertEqual(added.stderr, refusal)
         self.assertEqual(self.commit(beside, ok=False).stderr, refusal)
         result = run(sys.executable, "-B", ROOT / "bin" / "epc", "hook", "pre-commit", cwd=beside, env=self.env,
                      check=False)
         self.assertEqual(result.stderr, "epc hook: runs inside a workspace; move this worktree into its workspace: "
-                                        f"git worktree move {beside} {ws / 'fix-b'}\n")
+                                        f"git worktree move {beside} {ws / 'fix-b' / 'app'}\n")
         self.assertEqual(self.logged(), [])
 
     def test_epc_hook_outside_a_workspace_refuses_naming_epc_convert(self):
@@ -241,7 +241,7 @@ class ShimTest(unittest.TestCase):
 
     def test_epc_hook_in_a_checkout_holding_no_epicycle_json_runs_the_git_lfs_pass_through_and_no_check(self):
         ws = self.workspace(version="v1.0.0", pin=None, entry={"check": CHECK})
-        main = ws / "main"
+        main = ws / "main" / "app"
         (main / ".gitattributes").write_text("*.bin filter=lfs diff=lfs merge=lfs -text\n")
         self.git("add", ".gitattributes", cwd=main)
         self.git("commit", "-q", "-m", "chore: track data with Git LFS", cwd=main)
@@ -251,14 +251,14 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(self.lfs_log.read_text(), "git-lfs post-commit\n")
 
     def test_writing_the_shims_unsets_core_hookspath_and_prints_the_value_it_held(self):
-        main = self.workspace() / "main"
+        main = self.workspace() / "main" / "app"
         self.git("config", "core.hooksPath", ".epicycle/hooks", cwd=main)
         result = self.write_shims(main)
         self.assertEqual(result.stdout, "unset core.hooksPath, which held .epicycle/hooks\n")
         self.assertEqual(self.git("config", "--get", "core.hooksPath", cwd=main, check=False).stdout, "")
 
     def test_writing_the_shims_replaces_git_lfss_hook_files_and_stops_at_another_hook_file_naming_it(self):
-        main = self.workspace() / "main"
+        main = self.workspace() / "main" / "app"
         hooks = self.hooks_dir(main)
         hooks.mkdir(exist_ok=True)
         for name in ("pre-push", "post-merge"):
@@ -276,7 +276,7 @@ class ShimTest(unittest.TestCase):
             self.assertIn(f"exec epc hook {name} ", (hooks / name).read_text())
 
     def test_writing_the_shims_a_second_time_changes_no_file(self):
-        main = self.workspace() / "main"
+        main = self.workspace() / "main" / "app"
         self.write_shims(main)
         git_dir = main / ".git"
 
@@ -290,7 +290,7 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(files(), before)
 
     def test_pre_commit_refuses_a_commit_in_a_repo_with_a_missing_or_edited_shim(self):
-        main = self.workspace(pin="v1.0.0") / "main"
+        main = self.workspace(pin="v1.0.0") / "main" / "app"
         hooks = self.hooks_dir(main)
         fix = "write the shims: epc install"
         cases = (

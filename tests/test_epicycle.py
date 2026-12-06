@@ -108,11 +108,11 @@ def served(remote, archives, cache):
 def workspace(folder, name, pin=None):
     """The primary checkout, a fresh repo, of a one-repo workspace of name at folder; pin, the
     workspace's (version, commit)."""
-    config = {"repos": {name: {"origin": f"https://example.invalid/{name}.git"}}}
+    config = {"repos": {name: {"remotes": {"origin": f"https://example.invalid/{name}.git"}}}}
     config.update(zip(("version", "commit"), filter(None, pin or ())))
     folder.mkdir(parents=True)
     (folder / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
-    main = folder / "main"
+    main = folder / "main" / name
     run("git", "init", "-q", "-b", "main", main, cwd=folder)
     return main
 
@@ -197,7 +197,7 @@ class KitTest(unittest.TestCase):
 
     def harness(self, path):
         """Writes the harness of the one-repo workspace holding the primary checkout path."""
-        self.epc(path.parent, "install")
+        self.epc(path.parent.parent, "install")
 
     def edit_config(self, path, **fields):
         config = json.loads((path / "epicycle.json").read_text())
@@ -210,7 +210,7 @@ class KitTest(unittest.TestCase):
 
     def versions(self, path):
         """The version folders of the workspace holding the checkout path."""
-        folder = path.parent / ".epicycle"
+        folder = path.parent.parent / ".epicycle"
         return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
 
 
@@ -254,7 +254,7 @@ class EpicycleTest(KitTest):
             with self.subTest(shape):
                 data = json.loads((ws / "epicycle.json").read_text())
                 (ws / "epicycle.json").write_text(json.dumps(dict(data, version="v0.9.0", commit=KIT_FIRST)))
-                primary = ws / "main" / ("app" if (ws / "main" / "app").is_dir() else "")
+                primary = ws / "main" / "app"
                 before = (ws / "epicycle.json").read_bytes(), (primary / "epicycle.json").read_bytes()
                 result = self.epc(worktree / "src", "install", "v0.10.0")
                 self.assertIn(f"installed v0.10.0 ({KIT_SECOND[:12]})", result.stdout)
@@ -264,7 +264,7 @@ class EpicycleTest(KitTest):
 
     def test_epc_install_in_a_clone_inside_a_workspace_refuses_and_leaves_the_workspace_as_it_is(self):
         path = self.consumer()
-        ws = path.parent
+        ws = path.parent.parent
         for folder in (ws / "tmp", ws / ".scratch"):
             with self.subTest(folder=folder.name):
                 clone = folder / "foo"
@@ -306,7 +306,7 @@ class EpicycleTest(KitTest):
 
     def test_epc_update_fetches_the_new_versions_folder_and_leaves_the_old_one_in_place(self):
         path = self.consumer()
-        folders = path.parent / ".epicycle"
+        folders = path.parent.parent / ".epicycle"
         old = tree(folders / "v0.9.0")
         self.epc(path, "update", "v0.10.0")
         self.assertEqual(self.versions(path), ["v0.10.0", "v0.9.0"])
@@ -353,7 +353,7 @@ class EpicycleTest(KitTest):
     def test_epc_install_places_the_version_folder_from_the_tagged_commits_archive_and_caches_it(self):
         path = self.consumer(install=False)
         self.epc(path, "install", "v0.9.0")
-        folder = path.parent / ".epicycle" / "v0.9.0"
+        folder = path.parent.parent / ".epicycle" / "v0.9.0"
         for rel in ("blocks/block-one.md", "skills/skill-two/notes.md", "hooks/pre-commit"):
             self.assertEqual((folder / rel).read_bytes(), (FIXTURES / "kit" / rel).read_bytes())
         self.assertTrue((self.dir / "cache" / f"{KIT_FIRST}.tar.gz").is_file())
@@ -368,11 +368,11 @@ class EpicycleTest(KitTest):
         self.env["EPICYCLE_ARCHIVE"] = f"file://{self.dir}/absent/{{commit}}.tar.gz"
         shutil.rmtree(remote)
         self.epc(path, "doctor")
-        shutil.rmtree(path.parent / ".epicycle")
-        folder = (path.parent / ".epicycle" / "v0.9.0").resolve()
+        shutil.rmtree(path.parent.parent / ".epicycle")
+        folder = (path.parent.parent / ".epicycle" / "v0.9.0").resolve()
         result = self.epc(path, "doctor", ok=False)
         for named in (f"the version folder {folder} is missing; epc install at the workspace root fetches it",
-                      f"main: the version folder {folder} is missing; epc install in the checkout fetches it"):
+                      f"main/consumer: the version folder {folder} is missing; epc install in the checkout fetches it"):
             self.assertIn(f"epc doctor: {named}", result.stderr)
 
     def test_install_and_doctor_pass_with_a_cache_that_cannot_be_written(self):
@@ -599,14 +599,14 @@ class EpicycleTest(KitTest):
         line = len(agents[:agents.index("<!-- epicycle:block-one -->")].splitlines()) + 1
         result = self.epc(path, "doctor", ok=False)
         self.assertEqual(result.stderr.splitlines(), [
-            f"epc doctor: main: AGENTS.md:{line}: the ## Workflow section is removed; move each value to its home, "
+            f"epc doctor: main/consumer: AGENTS.md:{line}: the ## Workflow section is removed; move each value to its home, "
             "then delete the section",
-            f"epc doctor: main: AGENTS.md:{line + 4}: Workflow key Spec: a section of the project's own in AGENTS.md "
+            f"epc doctor: main/consumer: AGENTS.md:{line + 4}: Workflow key Spec: a section of the project's own in AGENTS.md "
             "states it",
-            f"epc doctor: main: AGENTS.md:{line + 5}: Workflow key Gates: the verify skill holds the check per change "
+            f"epc doctor: main/consumer: AGENTS.md:{line + 5}: Workflow key Gates: the verify skill holds the check per change "
             "kind, else check.commit of epicycle.json; check.merge of epicycle.json runs at each milestone and "
             "before a PR is marked ready",
-            f"epc doctor: main: AGENTS.md:{line + 6}: Workflow key Models: deliver and the conventions block state the "
+            f"epc doctor: main/consumer: AGENTS.md:{line + 6}: Workflow key Models: deliver and the conventions block state the "
             "model tier per role; delete it",
             "epc doctor: 4 failed"])
 
@@ -666,7 +666,7 @@ class EpicycleTest(KitTest):
 
     def test_epc_install_in_a_feature_worktree_pins_that_checkout_alone(self):
         path = self.consumer()
-        feature = path.parent / "feat-kit"
+        feature = path.parent.parent / "feat-kit" / path.name
         git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", "feat/kit", feature, cwd=path)
         self.epc(feature, "update", "v0.10.0")
         self.assertEqual(self.pin(feature), ("v0.10.0", KIT_SECOND))

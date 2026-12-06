@@ -1,7 +1,7 @@
 """Where a workspace's checkouts sit: a checkout's path, and a directory's place in the layout.
 
-One repo:      <ws>/main, <ws>/<branch folder>, <ws>/.tasks/<branch folder>/<task>
-Several repos: each of those with /<repo> appended.
+Each checkout sits under its repo's name, one repo or several: <ws>/main/<repo>,
+<ws>/<branch folder>/<repo>, <ws>/.tasks/<branch folder>/<task>/<repo>.
 
 Reads the filesystem alone and runs no git. Reads of the workspace's epicycle.json the fields
 it needs alone, leniently: lib/epicycle/config.py holds its schema.
@@ -67,12 +67,12 @@ def read_config(folder):
 
 def workspace_repos(folder):
     """The repos of folder's epicycle.json; None where it holds none. A config there that fails
-    to parse, or whose repos is no non-empty object, is refused."""
+    to parse, or whose repos is no object, is refused."""
     data = read_config(folder)
     if data is None or "repos" not in data:
         return None
-    if not isinstance(data["repos"], dict) or not data["repos"]:
-        raise LayoutError(f"{Path(folder) / CONFIG}: repos must be a non-empty object, repo name to its entry")
+    if not isinstance(data["repos"], dict):
+        raise LayoutError(f"{Path(folder) / CONFIG}: repos must be an object, repo name to its entry")
     return data["repos"]
 
 
@@ -83,10 +83,6 @@ def read_workspace(root):
         raise LayoutError(f"{Path(root) / CONFIG} holds no repos")
     data = read_config(root)
     return Workspace(root, dict(repos), data.get("version"), data.get("commit"))
-
-
-def several(workspace):
-    return len(workspace.repos) > 1
 
 
 def path(workspace, repo, branch=None, task=None):
@@ -104,7 +100,7 @@ def path(workspace, repo, branch=None, task=None):
         if task in ("", ".", "..") or "/" in task:
             raise LayoutError(f"task {task!r} names no folder")
         folder = workspace.root / TASKS / branch_folder(branch) / task
-    return folder / repo if several(workspace) else folder
+    return folder / repo
 
 
 class Place:
@@ -124,15 +120,14 @@ class Place:
 
 
 def is_workspace(folder):
-    """Whether folder is a workspace: no checkout itself, it holds an epicycle.json with repos
-    and the primary checkout of a listed repo."""
+    """Whether folder is a workspace: no checkout itself, it holds an epicycle.json with repos.
+    Inside a checkout, as a fixture sits, it also holds the primary checkout of a listed repo."""
     if (folder / ".git").exists():
         return False
     repos = workspace_repos(folder)
     if repos is None:
         return False
-    primaries = [folder / PRIMARY] if len(repos) == 1 else [folder / PRIMARY / repo for repo in repos]
-    return any((primary / ".git").exists() for primary in primaries)
+    return checkout_root(folder) is None or any((folder / PRIMARY / repo / ".git").exists() for repo in repos)
 
 
 def find_workspace(directory):
@@ -234,9 +229,7 @@ def laid_out(workspace, parts):
         folder, task, rest = parts[0], None, parts[1:]
     else:
         return nowhere
-    if several(workspace):
-        return (rest[0], folder, task) if len(rest) == 1 and rest[0] in workspace.repos else nowhere
-    return nowhere if rest else (next(iter(workspace.repos)), folder, task)
+    return (rest[0], folder, task) if len(rest) == 1 and rest[0] in workspace.repos else nowhere
 
 
 def repo_of(workspace, gitdir):
@@ -302,8 +295,8 @@ def worktree_move(checkout):
     except LayoutError:
         target = None
     if target is None:
-        target = found / "<branch folder>" / (repo if several(workspace) else "")
-    return f"git worktree move {checkout} {str(target).rstrip(os.sep)}"
+        target = found / "<branch folder>" / repo
+    return f"git worktree move {checkout} {target}"
 
 
 def subfolders(folder, dot=True):
@@ -318,7 +311,7 @@ def checkouts(workspace):
     bases = subfolders(root, dot=False)
     bases += [task for folder in subfolders(root / TASKS) for task in subfolders(folder)]
     for base in bases:
-        for candidate in ([base / repo for repo in workspace.repos] if several(workspace) else [base]):
+        for candidate in (base / repo for repo in workspace.repos):
             found = place(workspace, candidate)
             if found.kind and found.root == candidate:
                 yield found

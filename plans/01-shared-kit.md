@@ -317,7 +317,8 @@ pin, which the harness and every command but `epc hook` run. A checkout takes it
 
 - A workspace is a folder, itself no checkout, whose `epicycle.json` holds `repos`. `repos`
   may be empty (`epc init`), and a listed repo's primary checkout may be absent (`epc sync`
-  clones it).
+  clones it). A folder inside another git checkout is a workspace only while it holds a listed
+  repo's primary checkout: a fixture committed in a repo is no workspace.
 - The config is the record of the workspace's repos; the commands are the interface:
   `repo add` writes an entry, and `sync` brings the disk to a hand-edited or shared config. It
   adds missing checkouts and remotes and changes nothing else: a remote whose URL differs, and
@@ -951,12 +952,8 @@ consumer edit, except 1.8 and 1.9:
     are, writes the workspace config, pins the workspace and places its version's folder as
     `clone` does, writes the shims in a repo holding its own `epicycle.json` and runs
     `setup`.
-  - A checkout already at `<folder>/main` converts where it sits: `<folder>` becomes the
-    workspace, and the worktrees already at the layout's places stay. A `.epicycle` link at
-    `<folder>` is removed.
   - The kit's own checkout converts into a workspace pinned to `main` (task 4.2).
-  - A folder of checkouts converts into a several-repo workspace, each at
-    `<path>/main/<repo>`.
+  - A folder of checkouts converts into a workspace, each at `<path>/main/<repo>`.
   - A repo without `epicycle.json` converts the same way, its git hooks left alone.
   - A fresh clone converts with `epc convert .`: a cloud environment's setup script runs it,
     and sessions opened at that path find the workspace.
@@ -974,8 +971,6 @@ consumer edit, except 1.8 and 1.9:
   - epc convert repairs and lists the linked worktrees, leaving them in place.
   - epc convert turns a folder of checkouts into a several-repo workspace.
   - epc convert refuses a checkout in the middle of a rebase.
-  - epc convert on a checkout already at main under its folder moves nothing, writes the
-    workspace config and removes a .epicycle link beside it.
   - epc convert of the kit's own checkout pins the workspace to main and fetches nothing.
   - epc convert of a repo holding epicycle.json writes the shims and unsets its
     core.hooksPath.
@@ -1146,10 +1141,9 @@ consumer edit, except 1.8 and 1.9:
     `convert`, `repo add`, the harness (`AGENTS.md` importing `main/<repo>/AGENTS.md`, the
     links, the editor settings), `doctor` and the guard follow it. `repo add` moves no
     checkout: the one-repo migration goes, with its refusals.
-  - A checkout at `<folder>/main` converts to `<folder>/main/<repo>`, `<folder>` becoming the
-    workspace; its linked worktrees stay where they are and are listed.
   - A workspace is a folder, itself no checkout, whose `epicycle.json` holds `repos`; `repos`
-    may be empty, and a listed primary checkout may be absent.
+    may be empty, and a listed primary checkout may be absent. Inside another git checkout it
+    holds a listed primary checkout, so a committed fixture is no workspace.
   - A repos entry holds `remotes`, remote name to URL, `origin` required, in place of
     `origin`. `clone` and `repo add` write `origin`; `convert` writes each remote of the
     checkout.
@@ -1169,7 +1163,6 @@ consumer edit, except 1.8 and 1.9:
   - Two repos with one origin are refused.
   - epc clone puts the primary checkout at main under the repo's name and records its origin
     under remotes.
-  - epc convert moves a checkout at a folder's main to main under the repo's name.
   - epc convert records each remote of the checkout.
   - epc repo add to a one-repo workspace moves no checkout.
   - The workspace AGENTS.md imports each repo's AGENTS.md under main.

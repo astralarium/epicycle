@@ -68,6 +68,8 @@ CODEX_MARK = CODEX_HEADER.split("{")[0]
 IGNORES = (".ignore", ".gitignore")
 IGNORED = ".tasks/"
 VSCODE_SETTINGS = ".vscode/settings.json"
+# The depth of a checkout below the workspace root: <folder>/<repo>.
+SCAN_DEPTH = 2
 # A checkout-level kit link: ../../.epicycle/<folder>/<name>.
 CHECKOUT_LINK = f"../../{layout.VERSIONS}/"
 
@@ -511,10 +513,9 @@ class Harness:
         except Failure as error:
             self.notes.append(f"{error}; set git.repositoryScanIgnoredFolders to skip .tasks there by hand")
             return
-        depth = 2 if layout.several(self.workspace) else 1
         data.setdefault("git.autoRepositoryDetection", "subFolders")
-        if not isinstance(data.get("git.repositoryScanMaxDepth"), int) or data["git.repositoryScanMaxDepth"] < depth:
-            data["git.repositoryScanMaxDepth"] = depth
+        if not isinstance(data.get("git.repositoryScanMaxDepth"), int) or data["git.repositoryScanMaxDepth"] < SCAN_DEPTH:
+            data["git.repositoryScanMaxDepth"] = SCAN_DEPTH
         ignored = data.setdefault("git.repositoryScanIgnoredFolders", ["node_modules"])
         if isinstance(ignored, list) and ".tasks" not in ignored:
             ignored.append(".tasks")

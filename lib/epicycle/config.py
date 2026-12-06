@@ -112,14 +112,23 @@ class Config:
         self.checkout = dict(data.get("checkout") or {})
 
 
+class Pairs(dict):
+    """A parsed JSON object, keeping each key its text repeats."""
+
+    def __init__(self, pairs):
+        super().__init__(pairs)
+        keys = [key for key, _ in pairs]
+        self.repeated = sorted({key for key in keys if keys.count(key) > 1})
+
+
 def read(root):
-    """The config's text and its parsed JSON."""
+    """The config's text and its parsed JSON, each object a Pairs."""
     path = Path(root) / CONFIG
     if not path.is_file():
         raise ConfigError(f"{CONFIG} is missing at {root}")
     try:
         text = path.read_text(encoding="utf-8")
-        return text, json.loads(text)
+        return text, json.loads(text, object_pairs_hook=Pairs)
     except ValueError as error:
         raise ConfigError(f"{CONFIG} is not valid JSON: {error}")
 
@@ -137,26 +146,56 @@ def load(root):
 
 # The workspace config's fields: repos, name -> entry, and the workspace's pin.
 WORKSPACE_FIELDS = ("repos", *PIN)
-# A repos entry: origin, the URL, required; check and checkout for a repo without its own config.
-REPO_FIELDS = ("origin", *GROUPS)
-REPOS_SHAPE = "repos must be a non-empty object, repo name to its entry"
+# A repos entry: remotes, remote name -> URL, origin required; check and checkout for a repo
+# without its own config.
+REPO_FIELDS = ("remotes", *GROUPS)
+REPOS_SHAPE = "repos must be an object, repo name to its entry"
+# A repo name, its folder: letters, digits, ., _ and -, opening with neither . nor -.
+REPO_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
+REPO_NAME_RULE = "letters, digits, ., _ and -, opening with neither . nor -"
 
 
 def names_repo_folder(name):
-    """name serves as a repo's folder: non-empty, opening with no dot, holding no path separator."""
-    return name != "" and not name.startswith(".") and "/" not in name and "\\" not in name
+    return bool(REPO_NAME.fullmatch(name))
+
+
+def origin(entry):
+    """The origin URL of a repos entry."""
+    return entry["remotes"]["origin"]
 
 
 def repo_problems(name, entry):
-    """Each way a repos entry breaks its schema: its name, its fields, its origin and groups."""
+    """Each way a repos entry breaks its schema: its name, its fields, its remotes and groups."""
     if not names_repo_folder(name):
-        return [f"repos holds {name!r}, which names no repo folder"]
+        return [f"repos holds {name!r}, which names no repo folder: {REPO_NAME_RULE}"]
     if not isinstance(entry, dict):
-        return [f"repos.{name} must be an object holding origin, [check] and [checkout]"]
+        return [f"repos.{name} must be an object holding remotes, [check] and [checkout]"]
     out = [f"unknown field 'repos.{name}.{key}'; a repos entry holds {', '.join(REPO_FIELDS)}"
            for key in entry if key not in REPO_FIELDS]
-    out += field_problems(f"repos.{name}.origin", entry.get("origin"), True)
+    remotes = entry.get("remotes")
+    if not isinstance(remotes, dict):
+        out.append(f"repos.{name}.remotes.origin is required: remotes maps each remote's name to its URL")
+    else:
+        out += field_problems(f"repos.{name}.remotes.origin", remotes.get("origin"), True)
+        out += [problem for remote, url in remotes.items() if remote != "origin"
+                for problem in field_problems(f"repos.{name}.remotes.{remote}", url, True)]
     return out + group_problems(entry, f"repos.{name}.", check_required=False)
+
+
+def shared_problems(repos):
+    """Each pair of repos two entries cannot both hold: names equal ignoring case, one origin."""
+    out, names, origins = [], {}, {}
+    for name, entry in repos.items():
+        twin = names.setdefault(name.lower(), name)
+        if twin != name:
+            out.append(f"repos holds {twin} and {name}, one name ignoring case")
+        remotes = entry.get("remotes") if isinstance(entry, dict) else None
+        url = remotes.get("origin") if isinstance(remotes, dict) else None
+        if non_empty(url):
+            held = origins.setdefault(url, name)
+            if held != name:
+                out.append(f"repos {held} and {name} share the origin {url}")
+    return out
 
 
 def workspace_problems(data):
@@ -171,11 +210,12 @@ def workspace_problems(data):
         elif data.get("version") == layout.MAIN:
             out.append(f"version {layout.MAIN} runs the kit's primary checkout and takes no commit")
     repos = data.get("repos")
-    if not isinstance(repos, dict) or not repos:
+    if not isinstance(repos, dict):
         return out + [REPOS_SHAPE]
+    out += [f"repos holds {name} more than once" for name in getattr(repos, "repeated", ())]
     for name, entry in repos.items():
         out += repo_problems(name, entry)
-    return out
+    return out + shared_problems(repos)
 
 
 def load_workspace(root):

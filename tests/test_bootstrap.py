@@ -116,16 +116,17 @@ def checkout(path, *, pin=None, kit=None, files=()):
 
 
 def workspace(root, version, commit=None, **primary):
-    """A one-repo workspace at root pinned at version: its primary app at main, holding
-    primary's checkout() options, with a feature worktree feat-data and a task worktree 1.1."""
+    """A one-repo workspace at root pinned at version: its primary app at main/app, holding
+    primary's checkout() options, with a feature worktree feat-data/app and a task worktree
+    .tasks/feat-data/1.1/app."""
     pin = {"version": version, **({"commit": commit} if commit else {})}
     root.mkdir(parents=True)
-    (root / "epicycle.json").write_text(json.dumps({"repos": {"app": {"origin": "https://example.invalid/app.git"}},
-                                                    **pin}))
-    checkout(root / "main", **primary)
-    git("worktree", "add", "-q", "-b", "feat/data", root / "feat-data", cwd=root / "main")
-    git("worktree", "add", "-q", "-b", "task/feat/data/1.1", root / ".tasks" / "feat-data" / "1.1", "feat/data",
-        cwd=root / "main")
+    (root / "epicycle.json").write_text(json.dumps(
+        {"repos": {"app": {"remotes": {"origin": "https://example.invalid/app.git"}}}, **pin}))
+    checkout(root / "main" / "app", **primary)
+    git("worktree", "add", "-q", "-b", "feat/data", root / "feat-data" / "app", cwd=root / "main" / "app")
+    git("worktree", "add", "-q", "-b", "task/feat/data/1.1", root / ".tasks" / "feat-data" / "1.1" / "app",
+        "feat/data", cwd=root / "main" / "app")
     return root
 
 
@@ -163,23 +164,23 @@ class BootstrapTest(unittest.TestCase):
 
     def test_the_epc_command_in_a_subfolder_of_a_task_worktree_runs_the_version_the_workspace_pins(self):
         ws = workspace(self.dir / "ws", "v0.9.0", COMMITS["v0.9.0"])
-        self.assertEqual(self.epc("doctor", "-v", cwd=ws / ".tasks" / "feat-data" / "1.1" / "src"), "v0.9.0 doctor -v\n")
-        for where in (ws, ws / "main" / "src", ws / "feat-data", ws / ".tasks"):
+        self.assertEqual(self.epc("doctor", "-v", cwd=ws / ".tasks" / "feat-data" / "1.1" / "app" / "src"), "v0.9.0 doctor -v\n")
+        for where in (ws, ws / "main" / "app" / "src", ws / "feat-data" / "app", ws / ".tasks"):
             with self.subTest(where=str(where.relative_to(ws))):
                 self.assertEqual(self.epc("worktree", "list", cwd=where), "v0.9.0 worktree list\n")
 
     def test_the_epc_command_fetches_a_pinned_version_missing_from_the_workspace_into_its_version_folder_and_runs_it_again_without_the_network(self):
         ws = workspace(self.dir / "ws", "v0.9.0")
         self.assertEqual(self.versions(ws), [])
-        self.assertEqual(self.epc("doctor", cwd=ws / "main"), "v0.9.0 doctor\n")
+        self.assertEqual(self.epc("doctor", cwd=ws / "main" / "app"), "v0.9.0 doctor\n")
         self.assertEqual(self.versions(ws), ["v0.9.0"])
         self.assertEqual((ws / ".epicycle" / "v0.9.0" / "lib" / "release").read_text(), "v0.9.0\n")
         self.offline()
-        self.assertEqual(self.epc("doctor", cwd=ws / "main"), "v0.9.0 doctor\n")
+        self.assertEqual(self.epc("doctor", cwd=ws / "main" / "app"), "v0.9.0 doctor\n")
 
     def test_the_epc_command_refuses_a_release_whose_commit_differs_from_the_pins_commit(self):
         ws = workspace(self.dir / "ws", "v0.9.0", COMMITS["v0.10.0"])
-        stderr = self.refused("doctor", cwd=ws / "main")
+        stderr = self.refused("doctor", cwd=ws / "main" / "app")
         self.assertEqual(stderr, f"epc: v0.9.0 points at {COMMITS['v0.9.0'][:12]}, "
                                  f"but the pin's commit is {COMMITS['v0.10.0'][:12]}; {REPIN}\n")
         self.assertEqual(self.versions(ws), [])
@@ -192,18 +193,18 @@ class BootstrapTest(unittest.TestCase):
         whole = (ARCHIVES / f"{commit}.tar.gz").read_bytes()
         (served / f"{commit}.tar.gz").write_bytes(whole[:-30])
         self.env["EPICYCLE_ARCHIVE"] = f"file://{served}/{{commit}}.tar.gz"
-        self.assertRegex(self.refused("doctor", cwd=ws / "main"), rf"^epc: archive of {commit[:12]} is unreadable")
+        self.assertRegex(self.refused("doctor", cwd=ws / "main" / "app"), rf"^epc: archive of {commit[:12]} is unreadable")
         self.assertEqual(self.versions(ws), [])
         self.assertFalse((self.dir / "cache" / f"{commit}.tar.gz").exists())
         (served / f"{commit}.tar.gz").write_bytes(whole)
-        self.assertEqual(self.epc("doctor", cwd=ws / "main"), "v0.9.0 doctor\n")
+        self.assertEqual(self.epc("doctor", cwd=ws / "main" / "app"), "v0.9.0 doctor\n")
 
     def test_epc_hook_in_a_checkout_pinned_at_another_version_than_the_workspace_runs_the_checkouts_version(self):
         ws = workspace(self.dir / "ws", "v0.10.0", pin=("v0.9.0", COMMITS["v0.9.0"]))
-        for where in (ws / "main", ws / "feat-data" / "src", ws / ".tasks" / "feat-data" / "1.1"):
+        for where in (ws / "main" / "app", ws / "feat-data" / "app" / "src", ws / ".tasks" / "feat-data" / "1.1" / "app"):
             with self.subTest(where=str(where.relative_to(ws))):
                 self.assertEqual(self.epc("hook", "pre-commit", cwd=where), "v0.9.0 hook pre-commit\n")
-        self.assertEqual(self.epc("doctor", cwd=ws / "main"), "v0.10.0 doctor\n")
+        self.assertEqual(self.epc("doctor", cwd=ws / "main" / "app"), "v0.10.0 doctor\n")
         self.assertEqual(self.versions(ws), ["v0.10.0", "v0.9.0"])
 
     def test_epc_hook_in_a_linked_worktree_off_the_layouts_places_runs_the_version_that_worktree_pins(self):
@@ -225,11 +226,11 @@ class BootstrapTest(unittest.TestCase):
     def test_epc_hook_in_a_linked_worktree_outside_its_primarys_workspace_refuses_without_the_network_naming_the_move(self):
         ws = workspace(self.dir / "ws", "v0.9.0", pin=("v0.9.0", COMMITS["v0.9.0"]))
         beside = self.dir / "beside"
-        git("worktree", "add", "-q", "-b", "fix/b", beside, cwd=ws / "main")
+        git("worktree", "add", "-q", "-b", "fix/b", beside, cwd=ws / "main" / "app")
         self.offline()
         self.assertEqual(self.refused("hook", "pre-commit", cwd=beside),
                          "epc: runs inside a workspace; move this worktree into its workspace: "
-                         f"git worktree move {beside} {ws / 'fix-b'}\n")
+                         f"git worktree move {beside} {ws / 'fix-b' / 'app'}\n")
 
     def test_a_workspace_field_unknown_to_the_launcher_still_runs_the_pinned_version(self):
         ws = workspace(self.dir / "ws", "v0.9.0")
@@ -239,7 +240,7 @@ class BootstrapTest(unittest.TestCase):
         (ws / "epicycle.json").write_text(json.dumps(data))
         for command in (("hook", "pre-commit"), ("doctor",)):
             with self.subTest(command=command[0]):
-                self.assertEqual(self.epc(*command, cwd=ws / "feat-data" / "src"), f"v0.9.0 {' '.join(command)}\n")
+                self.assertEqual(self.epc(*command, cwd=ws / "feat-data" / "app" / "src"), f"v0.9.0 {' '.join(command)}\n")
 
     def test_the_epc_command_refuses_a_workspace_pin_of_a_commit_without_a_version(self):
         ws = workspace(self.dir / "ws", "v0.9.0")
@@ -251,24 +252,24 @@ class BootstrapTest(unittest.TestCase):
 
     def test_epc_hook_in_a_checkout_holding_no_epicycle_json_runs_the_workspaces_version(self):
         ws = workspace(self.dir / "ws", "v0.9.0")
-        self.assertEqual(self.epc("hook", "pre-commit", cwd=ws / "feat-data" / "src"), "v0.9.0 hook pre-commit\n")
+        self.assertEqual(self.epc("hook", "pre-commit", cwd=ws / "feat-data" / "app" / "src"), "v0.9.0 hook pre-commit\n")
 
     def test_the_epc_command_in_a_workspace_pinned_to_main_runs_the_primary_checkouts_working_tree_for_every_command_convert_included(self):
         ws = workspace(self.dir / "ws", "main", kit="working tree")
-        task = ws / ".tasks" / "feat-data" / "1.1"
+        task = ws / ".tasks" / "feat-data" / "1.1" / "app"
         (task / "epicycle.json").unlink()
         (task / "lib" / "release").write_text("task tree\n")
         self.offline()
         self.assertEqual(self.epc("hook", "pre-commit", cwd=task / "src"), "working tree hook pre-commit\n")
         for command in (("doctor",), ("convert", "."), ("clone", "url"), ("hook", "pre-commit"), ("install",)):
-            for where in (ws, ws / "main" / "src", ws / ".tasks" / "feat-data" / "1.1" / "src"):
+            for where in (ws, ws / "main" / "app" / "src", ws / ".tasks" / "feat-data" / "1.1" / "app" / "src"):
                 with self.subTest(command=command[0], where=str(where.relative_to(ws))):
                     self.assertEqual(self.epc(*command, cwd=where), f"working tree {' '.join(command)}\n")
         self.assertEqual(self.versions(ws), [])
 
     def test_epc_hook_in_a_checkout_of_the_kit_runs_that_checkouts_working_tree(self):
         ws = workspace(self.dir / "ws", "v0.9.0", kit="kit main")
-        feature = ws / "feat-data"
+        feature = ws / "feat-data" / "app"
         (feature / "lib" / "release").write_text("kit feature\n")
         self.assertEqual(self.epc("hook", "pre-commit", cwd=feature / "src"), "kit feature hook pre-commit\n")
         self.assertEqual(self.epc("doctor", cwd=feature / "src"), "v0.9.0 doctor\n")
@@ -290,19 +291,19 @@ class BootstrapTest(unittest.TestCase):
 
     def test_a_path_argument_given_in_a_subfolder_resolves_against_that_subfolder(self):
         ws = workspace(self.dir / "ws", "v0.9.0")
-        for where in (ws / ".tasks" / "feat-data" / "1.1" / "src", self.outside):
+        for where in (ws / ".tasks" / "feat-data" / "1.1" / "app" / "src", self.outside):
             with self.subTest(where=where.name):
                 self.assertEqual(self.epc("where", "..", cwd=where), f"{where.parent}\n")
 
     def test_the_epc_command_runs_clone_and_convert_from_the_newest_release_inside_a_workspace_too(self):
         ws = workspace(self.dir / "ws", "v0.9.0")
-        self.assertEqual(self.epc("clone", "url", cwd=ws / "main"), "v0.10.0 clone url\n")
+        self.assertEqual(self.epc("clone", "url", cwd=ws / "main" / "app"), "v0.10.0 clone url\n")
         self.assertEqual(self.epc("convert", cwd=ws), "v0.10.0 convert\n")
         self.assertEqual(self.versions(ws), [])
 
     def test_the_epc_command_with_kit_runs_that_releases_command_inside_a_workspace_too(self):
         ws = workspace(self.dir / "ws", "v0.10.0")
-        self.assertEqual(self.epc("--kit", "0.9.0", "doctor", cwd=ws / "main"), "v0.9.0 doctor\n")
+        self.assertEqual(self.epc("--kit", "0.9.0", "doctor", cwd=ws / "main" / "app"), "v0.9.0 doctor\n")
         self.assertEqual(self.epc("--kit=v0.10.0", "doctor", cwd=self.outside), "v0.10.0 doctor\n")
 
     def test_the_epc_command_caches_a_download_only_once_it_reads_as_the_commits_archive(self):
@@ -337,9 +338,9 @@ class BootstrapTest(unittest.TestCase):
 
     def test_the_epc_command_names_a_kit_it_cannot_run_without_a_traceback(self):
         ws = workspace(self.dir / "ws", "main", kit="working tree")
-        (ws / "main" / "bin" / "epc").chmod(0o644)
+        (ws / "main" / "app" / "bin" / "epc").chmod(0o644)
         self.assertEqual(self.refused("doctor", cwd=ws),
-                         f"epc: cannot run {ws / 'main' / 'bin' / 'epc'}: Permission denied\n")
+                         f"epc: cannot run {ws / 'main' / 'app' / 'bin' / 'epc'}: Permission denied\n")
 
 
 class PackageSourceTest(unittest.TestCase):
@@ -420,7 +421,7 @@ class PackageTest(unittest.TestCase):
         venv = self.venv("epicycle")
         self.assertEqual(self.installed(venv, "epicycle"), self.VERSION)
         ws = workspace(self.dir / "package", "main", kit="working tree")
-        result = run(venv / "bin" / "epc", "doctor", cwd=ws / "main" / "src", env=ENV)
+        result = run(venv / "bin" / "epc", "doctor", cwd=ws / "main" / "app" / "src", env=ENV)
         self.assertEqual(result.stdout, "working tree doctor\n")
 
     def test_the_package_installs_epc_and_no_epicycle_command(self):
@@ -431,7 +432,7 @@ class PackageTest(unittest.TestCase):
         outside = self.dir / "epc-outside"
         outside.mkdir()
         ws = workspace(self.dir / "epc", "v0.9.0")
-        for cwd, expected in ((ws / "feat-data", "v0.9.0 doctor -v\n"), (outside, "v0.10.0 doctor -v\n")):
+        for cwd, expected in ((ws / "feat-data" / "app", "v0.9.0 doctor -v\n"), (outside, "v0.10.0 doctor -v\n")):
             with self.subTest(cwd=cwd.name):
                 self.assertEqual(run(venv / "bin" / "epc", "doctor", "-v", cwd=cwd, env=env).stdout, expected)
 

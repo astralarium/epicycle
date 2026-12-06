@@ -1,8 +1,9 @@
 """`epc guard`: its verdicts on agent commands against the checkout each targets, the three ways
 an agent hook calls it, and its failures, which block.
 
-Case checkouts: a workspace ws/ whose primary checkout main/ is on main and whose feature
-worktree feature/ is on epic/01-data; outside it, plain/ on main. `epc` on PATH runs bin/epc.
+Case checkouts: a workspace ws/ of the repo app, whose primary checkout main/app/ is on main
+and whose feature worktree feature/app/ is on epic/01-data; outside it, plain/ on main. `epc` on
+PATH runs bin/epc.
 """
 
 import json
@@ -352,10 +353,10 @@ def setUpModule():
     global TMP, WS, MAIN, FEATURE, PLAIN, PLACES
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-guard.")).resolve()
     WS = TMP / "ws"
-    MAIN, FEATURE, PLAIN = WS / "main", WS / "feature", TMP / "plain"
+    MAIN, FEATURE, PLAIN = WS / "main" / "app", WS / "feature" / "app", TMP / "plain"
     PLACES = {"main": MAIN, "feature": FEATURE, "plain": PLAIN}
     WS.mkdir()
-    (WS / "epicycle.json").write_text(json.dumps({"repos": {"app": {"origin": "https://example.invalid/app.git"}}}))
+    (WS / "epicycle.json").write_text(json.dumps({"repos": {"app": {"remotes": {"origin": "https://example.invalid/app.git"}}}}))
     git("init", "-q", "-b", "main", MAIN, cwd=TMP)
     git("commit", "-q", "--allow-empty", "-m", "chore: start", cwd=MAIN)
     git("worktree", "add", "-q", "-b", "epic/01-data", FEATURE, cwd=MAIN)
@@ -436,22 +437,22 @@ class RuleTest(unittest.TestCase):
     def test_cd_into_a_linked_worktree_then_git_reset_hard_passes_git_c_the_main_checkout_reset_hard_is_blocked_a_relative_cd_resolves_against_the_payloads_cwd(self):
         (MAIN / "docs").mkdir(exist_ok=True)
         self.assert_verdicts([
-            (0, "cd ../feature && git reset --hard", MAIN),
+            (0, "cd ../../feature/app && git reset --hard", MAIN),
             (0, f"cd {FEATURE} && git reset --hard", MAIN),
-            (0, "(cd ../feature && git status); cd ../feature; git reset --hard", MAIN),
-            (2, "(cd ../feature && git status); git reset --hard", MAIN),
-            (2, "git -C ../main reset --hard", FEATURE),
+            (0, "(cd ../../feature/app && git status); cd ../../feature/app; git reset --hard", MAIN),
+            (2, "(cd ../../feature/app && git status); git reset --hard", MAIN),
+            (2, "git -C ../../main/app reset --hard", FEATURE),
             (2, f"git -C {MAIN} reset --hard", PLAIN),
-            (0, "git -C ../feature reset --hard", MAIN),
+            (0, "git -C ../../feature/app reset --hard", MAIN),
             (2, f"cd {MAIN} && git reset --hard", PLAIN),
             (0, f"cd {PLAIN} && git reset --hard", MAIN),
             # A cd in a pipeline or a background job runs in a subshell.
-            (2, "cd ../feature | git reset --hard", MAIN),
-            (2, "git status | cd ../feature; git reset --hard", MAIN),
-            (2, "cd ../feature & git reset --hard", MAIN),
-            (2, "cd ../feature |& cat; git reset --hard", MAIN),
+            (2, "cd ../../feature/app | git reset --hard", MAIN),
+            (2, "git status | cd ../../feature/app; git reset --hard", MAIN),
+            (2, "cd ../../feature/app & git reset --hard", MAIN),
+            (2, "cd ../../feature/app |& cat; git reset --hard", MAIN),
         ])
-        # The hook runs in feature/; the payload's cwd is main/docs.
+        # The hook runs in feature/app/; the payload's cwd is main/app/docs.
         self.assertEqual(claude(FEATURE, "cd .. && git reset --hard", MAIN / "docs").returncode, 2)
         self.assertEqual(cwd_form("cd .. && git reset --hard", MAIN / "docs").returncode, 2)
 
@@ -459,7 +460,7 @@ class RuleTest(unittest.TestCase):
         self.assert_verdicts([(0, "git worktree add -b epic/02-x ../fresh && cd ../fresh && git reset --hard", MAIN)])
 
     def test_cd_wt_then_git_reset_hard_passes_in_a_session_rooted_in_the_main_checkout(self):
-        self.assert_verdicts([(0, 'wt=../feature; cd "$wt" && git reset --hard', MAIN),
+        self.assert_verdicts([(0, 'wt=../../feature/app; cd "$wt" && git reset --hard', MAIN),
                               (0, 'git -C "$wt" reset --hard', MAIN)])
 
     def test_a_heredoc_body_naming_git_reset_hard_passes(self):
@@ -495,7 +496,7 @@ class RuleTest(unittest.TestCase):
     def test_a_linked_worktree_off_the_layouts_places_takes_a_feature_worktrees_rules_and_its_primary_the_main_checkouts(self):
         folder = Path(tempfile.mkdtemp(dir=TMP))
         for shape, (ws, worktree) in off_layout_worktrees(folder).items():
-            primary = ws / "main" / ("app" if (ws / "main" / "app").is_dir() else "")
+            primary = ws / "main" / "app"
             with self.subTest(shape):
                 self.assertEqual(cwd_form("git reset --hard", worktree / "src").returncode, 0)
                 self.assertEqual(cwd_form("git commit -n", worktree).returncode, 2)

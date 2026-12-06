@@ -82,7 +82,7 @@ git init -q -b main "$work" && printf '# consumer\n' >"$work/README.md" && mkdir
   git -C "$work" add -A && git -C "$work" commit -qm "chore: start" || die "consumer start"
 git clone -q --bare "$work" "$T/consumer.git" || die "consumer origin"
 (cd "$T" && epc clone "$T/consumer.git" build >/dev/null) || die "build workspace"
-build=$T/build/main
+build=$T/build/main/consumer
 cp -R "$fixtures/consumers/consumer/." "$build/"
 (cd "$build" && epc install v0.1.0 >/dev/null) || die "install v0.1.0"
 git -C "$build" add -A && git -C "$build" commit -qm "chore: take epicycle" && git -C "$build" push -q origin main || die "take epicycle"
@@ -90,7 +90,7 @@ git -C "$build" add -A && git -C "$build" commit -qm "chore: take epicycle" && g
 # --- 1. a fresh workspace and its primary checkout ----------------------------------------------
 (cd "$T" && epc clone "$T/consumer.git" ws >/dev/null) || die "clone"
 ws=$T/ws
-main=$ws/main
+main=$ws/main/consumer
 t "1 clone: the workspace pins the repo's v0.1.0 and holds its version folder" \
   '[ "$(python3 -c "import json, sys; print(json.load(open(sys.argv[1]))[\"version\"])" "$ws/epicycle.json")" = v0.1.0 ] &&
    [ "$(ls "$ws/.epicycle")" = v0.1.0 ]'
@@ -126,18 +126,18 @@ t "1 primary: a commit from a subdirectory fires the pinned version's pre-commit
   'grep -qxF "pre-commit rev=1 path=$ws/.epicycle/v0.1.0/hooks/pre-commit" "$(hook_log "$main")"'
 
 # --- 2. feature worktrees, two at once ---------------------------------------------------------
-git -C "$main" worktree add -q -b feat/one "$ws/feat-one" || die "worktree add"
+git -C "$main" worktree add -q -b feat/one "$ws/feat-one/consumer" || die "worktree add"
 t "2 worktree: git worktree add ran the post-checkout of the pinned version in the new worktree" \
-  '[ "$(cat "$(hook_log "$ws/feat-one")")" = "post-checkout rev=1 path=$ws/.epicycle/v0.1.0/hooks/post-checkout" ]'
+  '[ "$(cat "$(hook_log "$ws/feat-one/consumer")")" = "post-checkout rev=1 path=$ws/.epicycle/v0.1.0/hooks/post-checkout" ]'
 t "2 worktree: no per-worktree setup: no core.hooksPath, no config.worktree" \
-  '[ -z "$(git -C "$ws/feat-one" config core.hooksPath)" ] &&
-   [ ! -e "$(git -C "$ws/feat-one" rev-parse --absolute-git-dir)/config.worktree" ]'
-check_commit 2 "$ws/feat-one" "feature worktree" v0.1.0 1
+  '[ -z "$(git -C "$ws/feat-one/consumer" config core.hooksPath)" ] &&
+   [ ! -e "$(git -C "$ws/feat-one/consumer" rev-parse --absolute-git-dir)/config.worktree" ]'
+check_commit 2 "$ws/feat-one/consumer" "feature worktree" v0.1.0 1
 
-git -C "$main" worktree add -q -b feat/a "$ws/feat-a" || die "worktree add feat-a"
-git -C "$main" worktree add -q -b feat/b "$ws/feat-b" || die "worktree add feat-b"
-: >"$(hook_log "$ws/feat-a")"
-: >"$(hook_log "$ws/feat-b")"
+git -C "$main" worktree add -q -b feat/a "$ws/feat-a/consumer" || die "worktree add feat-a"
+git -C "$main" worktree add -q -b feat/b "$ws/feat-b/consumer" || die "worktree add feat-b"
+: >"$(hook_log "$ws/feat-a/consumer")"
+: >"$(hook_log "$ws/feat-b/consumer")"
 # busy <worktree>: three commits, each held open 1 s by pre-commit, marking $T/busy meanwhile.
 mkdir "$T/busy"
 busy() {
@@ -149,8 +149,8 @@ busy() {
       return 1
   done
 }
-busy "$ws/feat-a" & pa=$!
-busy "$ws/feat-b" & pb=$!
+busy "$ws/feat-a/consumer" & pa=$!
+busy "$ws/feat-b/consumer" & pb=$!
 wait $pa; ca=$?
 wait $pb; cb=$?
 t "2 concurrent: both worktrees' commits succeeded" '[ $ca = 0 ] && [ $cb = 0 ]'
@@ -158,29 +158,29 @@ t "2 concurrent: a commit's pre-commit ran while the other worktree's was open" 
 for w in feat-a feat-b; do
   t "2 concurrent: $w has 3 new commits, each firing pre-commit, commit-msg and post-commit" \
     '[ "$(git -C "$main" rev-list --count main..${w/-//})" = 3 ] &&
-     [ "$(grep -cxF "pre-commit rev=1 path=$ws/.epicycle/v0.1.0/hooks/pre-commit" "$(hook_log "$ws/$w")")" = 3 ] &&
-     [ "$(grep -cxF "commit-msg rev=1 path=$ws/.epicycle/v0.1.0/hooks/commit-msg" "$(hook_log "$ws/$w")")" = 3 ] &&
-     [ "$(wc -l <"$(hook_log "$ws/$w")" | tr -d " ")" = 9 ]'
+     [ "$(grep -cxF "pre-commit rev=1 path=$ws/.epicycle/v0.1.0/hooks/pre-commit" "$(hook_log "$ws/$w/consumer")")" = 3 ] &&
+     [ "$(grep -cxF "commit-msg rev=1 path=$ws/.epicycle/v0.1.0/hooks/commit-msg" "$(hook_log "$ws/$w/consumer")")" = 3 ] &&
+     [ "$(wc -l <"$(hook_log "$ws/$w/consumer")" | tr -d " ")" = 9 ]'
 done
 
 # --- 3. a commit that predates the kit -----------------------------------------------------------
-prekit=$(git -C "$ws/feat-one" rev-parse origin/main~1)
-: >"$(hook_log "$ws/feat-one")"
-out=$(git -C "$ws/feat-one" -c advice.detachedHead=false switch -q --detach "$prekit" 2>&1)
+prekit=$(git -C "$ws/feat-one/consumer" rev-parse origin/main~1)
+: >"$(hook_log "$ws/feat-one/consumer")"
+out=$(git -C "$ws/feat-one/consumer" -c advice.detachedHead=false switch -q --detach "$prekit" 2>&1)
 code=$?
 t "3 pre-kit checkout: git switch exits 0 and prints nothing" '[ $code = 0 ] && [ -z "$out" ]'
-t "3 pre-kit checkout: no kit hook fired for the switch" '[ ! -s "$(hook_log "$ws/feat-one")" ]'
-out=$(git -C "$ws/feat-one" commit -q --allow-empty -m "test: commit without the kit" 2>&1)
+t "3 pre-kit checkout: no kit hook fired for the switch" '[ ! -s "$(hook_log "$ws/feat-one/consumer")" ]'
+out=$(git -C "$ws/feat-one/consumer" commit -q --allow-empty -m "test: commit without the kit" 2>&1)
 code=$?
 t "3 pre-kit checkout: a commit succeeds silently with no kit hook" \
-  '[ $code = 0 ] && [ -z "$out" ] && [ ! -s "$(hook_log "$ws/feat-one")" ]'
-git -C "$ws/feat-one" switch -q feat/one
+  '[ $code = 0 ] && [ -z "$out" ] && [ ! -s "$(hook_log "$ws/feat-one/consumer")" ]'
+git -C "$ws/feat-one/consumer" switch -q feat/one
 t "3 back on a kit commit: post-checkout fires again from the pinned version" \
-  'grep -qxF "post-checkout rev=1 path=$ws/.epicycle/v0.1.0/hooks/post-checkout" "$(hook_log "$ws/feat-one")"'
+  'grep -qxF "post-checkout rev=1 path=$ws/.epicycle/v0.1.0/hooks/post-checkout" "$(hook_log "$ws/feat-one/consumer")"'
 
 # --- 4. an update in a feature worktree --------------------------------------------------------
-git -C "$main" worktree add -q -b chore/update "$ws/chore-update" || die "worktree add chore-update"
-up=$ws/chore-update
+git -C "$main" worktree add -q -b chore/update "$ws/chore-update/consumer" || die "worktree add chore-update"
+up=$ws/chore-update/consumer
 (cd "$up" && epc update v0.2.0 >/dev/null) || fail "4 update: epc update v0.2.0 exits 0"
 git -C "$up" add -A
 t "4 update: the staged diff names the blocks and the pin alone" \
@@ -194,17 +194,17 @@ t "4 update: the workspace holds the new version folder and keeps the old one" \
   '[ "$(ls "$ws/.epicycle" | tr "\n" " ")" = "v0.1.0 v0.2.0 " ]'
 git -C "$up" commit -qm "chore: update epicycle to v0.2.0" || fail "4 update: the update commit succeeds"
 check_commit 4 "$up" "updated worktree" v0.2.0 2
-check_commit 4 "$ws/feat-one" "worktree still on v0.1.0" v0.1.0 1
+check_commit 4 "$ws/feat-one/consumer" "worktree still on v0.1.0" v0.1.0 1
 
 # --- 5. the workspace's guard hook ------------------------------------------------------------
 cmd=$(pretool_command "$ws/.claude/settings.json")
 t "5 guard: the workspace's Claude Code hook calls epc guard" '[[ "$cmd" == *"; exec epc guard" ]]'
-run_guard "$ws" "$cmd" "$(payload 'git -C main reset --hard' "$ws")"
+run_guard "$ws" "$cmd" "$(payload 'git -C main/consumer reset --hard' "$ws")"
 t "5 guard: a session at the workspace is blocked discarding work in the primary checkout (exit 2)" \
   '[ "$guard_code" = 2 ] && [[ "$guard_err" == "Blocked by epc guard: "* ]]'
-run_guard "$ws/feat-one" "$(pretool_command "$ws/.codex/hooks.json")" "$(payload 'git commit -n -m x' "$ws/feat-one")"
+run_guard "$ws/feat-one/consumer" "$(pretool_command "$ws/.codex/hooks.json")" "$(payload 'git commit -n -m x' "$ws/feat-one/consumer")"
 t "5 guard: the Codex hook blocks skipping the hooks in a feature worktree (exit 2)" '[ "$guard_code" = 2 ]'
-run_guard "$ws/feat-one" "$cmd" "$(payload 'git status' "$ws/feat-one")"
+run_guard "$ws/feat-one/consumer" "$cmd" "$(payload 'git status' "$ws/feat-one/consumer")"
 t "5 guard: an ordinary command passes (exit 0)" '[ "$guard_code" = 0 ]'
 run_guard "$main/docs" "$cmd" "$(payload 'git reset --hard' "$main/docs")"
 t "5 guard: a command from a subdirectory of the primary checkout takes its rules (exit 2)" '[ "$guard_code" = 2 ]'

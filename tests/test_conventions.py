@@ -58,7 +58,7 @@ class ConventionBlocksTest(unittest.TestCase):
         verify.write_text("# Verify\n\n<!-- epicycle:verify -->\n<!-- epicycle:verify -->\n")
         (path / "epicycle.json").write_text(json.dumps(CONFIG, indent=2) + "\n")
         commit(path, "chore: start")
-        self.epc(path.parent, "install")
+        self.epc(path.parent.parent, "install")
         return path
 
     def epc(self, cwd, *args, ok=True, env=None):
@@ -127,7 +127,7 @@ class ConventionBlocksTest(unittest.TestCase):
         agents = (path / "AGENTS.md").read_text()
         (path / "AGENTS.md").write_text(without_blocks(agents).replace(PAIR, ""))
         result = self.epc(path, "doctor", ok=False)
-        self.assertIn("epc doctor: main: AGENTS.md holds no conventions block; epc install adds it", result.stderr)
+        self.assertIn(f"epc doctor: main/{path.name}: AGENTS.md holds no conventions block; epc install adds it", result.stderr)
         self.assertIn("epc doctor: 1 failed", result.stderr)
         (path / "AGENTS.md").unlink()
         result = self.epc(path, "doctor", ok=False)
@@ -157,7 +157,7 @@ class ConventionBlocksTest(unittest.TestCase):
                 (path / "CLAUDE.md").write_text(text)
                 result = self.epc(path, "doctor", ok=ok)
                 if not ok:
-                    self.assertIn("epc doctor: main: CLAUDE.md imports no AGENTS.md; add the line @AGENTS.md", result.stderr)
+                    self.assertIn(f"epc doctor: main/{path.name}: CLAUDE.md imports no AGENTS.md; add the line @AGENTS.md", result.stderr)
         (path / "CLAUDE.md").unlink()
         (path / "CLAUDE.md").symlink_to("AGENTS.md")
         self.epc(path, "doctor")

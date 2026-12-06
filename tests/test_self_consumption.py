@@ -83,7 +83,7 @@ class SelfConsumptionTest(unittest.TestCase):
         copy_kit(self.kit)
         hooks.write_shims(self.kit)
         self.env = dict(ENV, PATH=f"{BIN}{os.pathsep}{ENV['PATH']}")
-        self.assert_ok(self.epc("install", cwd=self.kit.parent))
+        self.assert_ok(self.epc("install", cwd=self.kit.parent.parent))
 
     def epc(self, *args, cwd=None):
         return run(self.kit / "bin" / "epc", *args, cwd=cwd or self.kit, env=self.env, check=False)
@@ -100,9 +100,9 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertIn("the kit's working tree ok", result.stdout)
 
     def test_epc_doctor_passes_in_a_workspace_pinned_to_main(self):
-        git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", "feat/x", self.kit.parent / "feat-x",
+        git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", "feat/x", self.kit.parent.parent / "feat-x" / "kit",
             cwd=self.kit)
-        for cwd in (self.kit.parent, self.kit.parent / "feat-x"):
+        for cwd in (self.kit.parent.parent, self.kit.parent.parent / "feat-x" / "kit"):
             with self.subTest(cwd=cwd.name):
                 result = self.epc("doctor", cwd=cwd)
                 self.assert_ok(result)
@@ -205,7 +205,7 @@ class SelfConsumptionTest(unittest.TestCase):
         (consumer / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         commit(consumer, "chore: start")
         self.assert_ok(self.epc("install", "v0.1.0", cwd=consumer))
-        self.assert_ok(self.epc("install", cwd=consumer.parent))
+        self.assert_ok(self.epc("install", cwd=consumer.parent.parent))
         return consumer
 
     def serve(self, version):
@@ -236,20 +236,20 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assert_ok(result)
         self.assertIn("epc: updated by the v0.2.0 installer v0.1.0", result.stdout)
         self.assertEqual(json.loads((consumer / "epicycle.json").read_text())["version"], "v0.2.0")
-        self.assertTrue((consumer.parent / ".epicycle" / "v0.2.0" / "bin" / "epc").is_file())
+        self.assertTrue((consumer.parent.parent / ".epicycle" / "v0.2.0" / "bin" / "epc").is_file())
 
     def test_update_at_the_workspace_root_hands_the_harness_to_the_new_versions_installer(self):
         consumer = self.consumer()
         self.release("v0.2.0", "return workspace.write_harness(place.workspace.root)",
                      'return print("epc: the harness by the v0.2.0 installer") or '
                      "workspace.write_harness(place.workspace.root)")
-        result = self.installed_epc(consumer.parent, "update", "v0.2.0")
+        result = self.installed_epc(consumer.parent.parent, "update", "v0.2.0")
         self.assert_ok(result)
         self.assertIn("epc: the harness by the v0.2.0 installer\n", result.stdout)
         self.assertLess(result.stdout.index("epc: the workspace moved from v0.1.0 to v0.2.0"),
                         result.stdout.index("epc: the harness by the v0.2.0 installer"))
-        self.assertEqual(json.loads((consumer.parent / "epicycle.json").read_text())["version"], "v0.2.0")
-        self.assertEqual(os.readlink(consumer.parent / ".claude" / "agents" / "reviewer.md"),
+        self.assertEqual(json.loads((consumer.parent.parent / "epicycle.json").read_text())["version"], "v0.2.0")
+        self.assertEqual(os.readlink(consumer.parent.parent / ".claude" / "agents" / "reviewer.md"),
                          "../../.epicycle/v0.2.0/agents/reviewer.md")
 
     def test_update_to_a_release_adding_a_required_field_succeeds_once_the_consumer_adds_it(self):
@@ -274,21 +274,21 @@ class SelfConsumptionTest(unittest.TestCase):
         config = json.loads((consumer / "epicycle.json").read_text())
         (consumer / "epicycle.json").write_text(json.dumps(dict(config, extra=True), indent=2) + "\n")
         self.assert_ok(self.installed_epc(consumer, "update", "v0.2.0"))
-        self.assertEqual(json.loads((consumer.parent / "epicycle.json").read_text())["version"], "v0.1.0")
+        self.assertEqual(json.loads((consumer.parent.parent / "epicycle.json").read_text())["version"], "v0.1.0")
         doctor = self.installed_epc(consumer, "doctor")
         self.assert_ok(doctor)
-        self.assertIn("epc doctor: main pins v0.2.0, and the workspace v0.1.0", doctor.stdout)
+        self.assertIn("epc doctor: main/consumer pins v0.2.0, and the workspace v0.1.0", doctor.stdout)
         config = json.loads((consumer / "epicycle.json").read_text())
         del config["extra"]
         (consumer / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         doctor = self.installed_epc(consumer, "doctor")
         self.assertEqual(doctor.returncode, 1, doctor.stdout + doctor.stderr)
-        self.assertEqual(doctor.stderr, "epc doctor: main: epicycle.json: extra is required\nepc doctor: 1 failed\n")
+        self.assertEqual(doctor.stderr, "epc doctor: main/consumer: epicycle.json: extra is required\nepc doctor: 1 failed\n")
 
     def test_a_repo_in_a_workspace_pinned_to_main_takes_the_kit_primarys_blocks_commits_and_passes_doctor(self):
         ws = self.dir / "both"
         (ws / "main").mkdir(parents=True)
-        repos = {name: {"origin": f"https://example.invalid/{name}.git"} for name in ("kit", "app")}
+        repos = {name: {"remotes": {"origin": f"https://example.invalid/{name}.git"}} for name in ("kit", "app")}
         (ws / "epicycle.json").write_text(json.dumps({"repos": repos, "version": "main"}, indent=2) + "\n")
         kit, app = ws / "main" / "kit", ws / "main" / "app"
         for repo in (kit, app):
@@ -363,7 +363,7 @@ class SelfConsumptionTest(unittest.TestCase):
         skill.parent.mkdir(parents=True)
         verify = (self.kit / "blocks" / "verify.md").read_text()
         skill.write_text(f"# Verify\n\n<!-- epicycle:verify -->\n{verify}<!-- epicycle:verify -->\n")
-        self.assert_ok(self.epc("install", cwd=consumer.parent))
+        self.assert_ok(self.epc("install", cwd=consumer.parent.parent))
         self.assert_ok(self.epc("doctor", cwd=consumer))
 
         skill.write_text(f"# Verify\n\n<!-- epicycle:verify -->\n{verify}A stale line.\n<!-- epicycle:verify -->\n")

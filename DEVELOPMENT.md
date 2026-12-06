@@ -11,8 +11,9 @@ pipx install epicycle
 epc clone https://github.com/astralarium/epicycle.git   # or, in a clone: epc convert
 ```
 
-The workspace pins `main`: every command runs the primary checkout's working tree, and each
-checkout of the kit runs its own working tree's hooks (`lib/epicycle/launcher.py` header).
+The workspace pins `main`: every command runs the working tree of the primary checkout,
+`main/epicycle`, and each checkout of the kit runs its own working tree's hooks
+(`lib/epicycle/launcher.py` header).
 After editing a block in `blocks/`, copy its text between its markers in `AGENTS.md` or the
 `verify` skill.
 

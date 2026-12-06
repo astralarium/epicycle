@@ -50,29 +50,27 @@ Usage:
             reason on stderr to block; a target outside a workspace runs unguarded
             (lib/epicycle/guard.py)
   clone     outside a workspace, builds one at <path> (default: the repo's name, as git clone
-            names it): clones <url> into <path>/main, writes the workspace's `epicycle.json`
-            with the repo and the pin (the repo's pin, else the newest release), places that
-            version's folder, writes the shims in a repo holding its own `epicycle.json`, runs
-            the repo's setup and writes the harness; a rerun keeps the checkout and the workspace's
-            `epicycle.json` (lib/epicycle/workspace.py)
+            names it): clones <url> into <path>/main/<repo>, writes the workspace's
+            `epicycle.json` with the repo, its origin and the pin (the repo's pin, else the
+            newest release), places that version's folder, writes the shims in a repo holding
+            its own `epicycle.json`, runs the repo's setup and writes the harness; a rerun keeps
+            the checkout and the workspace's `epicycle.json` (lib/epicycle/workspace.py)
   convert   turns the checkout holding <path> (default: the current directory) into a workspace
             in place: the checkout's folder becomes the workspace and the checkout moves to its
-            `main`, carrying all it holds; a checkout already at `<folder>/main` stays, and
-            `<folder>` becomes the workspace, losing a `.epicycle` link; a folder of checkouts
-            becomes a workspace of several repos, each at `main/<repo>`; repairs and lists the
+            `main/<repo>`, carrying all it holds; a folder of checkouts becomes a workspace
+            holding each at `main/<repo>`, the repo named for its folder; repairs and lists the
             linked worktrees, which stay where they are, naming the `git worktree move` into the
-            workspace of each outside it, then writes the config, the pin, the shims, setup and
-            the harness as clone does; refuses a checkout mid-rebase or mid-merge, with a locked
-            worktree or with a worktree holding checked-out submodules the move strands, and a pin
-            whose version folder cannot be placed, before anything moves; a rerun keeps the
-            checkouts and the workspace's `epicycle.json` (lib/epicycle/workspace.py)
+            workspace of each outside it, then writes the config with each remote of each
+            checkout, the pin, the shims, setup and the harness as clone does; refuses a checkout
+            mid-rebase or mid-merge, with a locked worktree or with a worktree holding checked-out
+            submodules the move strands, and a pin whose version folder cannot be placed, before
+            anything moves; a rerun keeps the checkouts and the workspace's `epicycle.json`
+            (lib/epicycle/workspace.py)
   repo add  from anywhere in a workspace, adds the repo <url> as <name> (default: the repo's
             name, as git clone names it): clones it into `main/<name>`, lists it under the
             workspace's repos, writes its shims where it holds its own `epicycle.json`, runs setup
-            and refreshes the harness; adding a second repo first moves the primary checkout to
-            `main/<repo>` and each feature and task worktree one level down, repairing and listing
-            the linked worktrees; refuses before anything moves a checkout mid-rebase or
-            mid-merge, a locked worktree, a moving worktree with checked-out submodules and a repo
+            and refreshes the harness; moves no checkout; refuses a name another repo holds,
+            ignoring case, suggesting `<owner>-<name>`, an origin another repo holds and a repo
             whose own `epicycle.json` or hooks the kit refuses; a rerun keeps the checkout
             (lib/epicycle/workspace.py)
 
@@ -92,12 +90,17 @@ its root (fields in brackets are optional):
   [checkout]        commands run from a checkout's root: [setup] after its creation,
                     [teardown] before its removal, [prune] sweeping leftovers of checkouts gone
 
-Any other field is refused. A workspace is the folder holding an `epicycle.json` with repos
-(lib/epicycle/config.py, lib/epicycle/layout.py):
+Any other field is refused. A workspace is a folder, itself no checkout, holding an
+`epicycle.json` with repos; each checkout sits under its repo's name: `main/<repo>`,
+`<branch folder>/<repo>`, `.tasks/<branch folder>/<task>/<repo>` (lib/epicycle/config.py,
+lib/epicycle/layout.py):
 
-  repos             repo name -> origin (its URL) and, for a repo holding no `epicycle.json`,
-                    its [check] and [checkout] as above; a repo with no check in either
-                    serves as a peer alone
+  repos             repo name -> remotes (remote name -> URL, origin required) and, for a repo
+                    holding no `epicycle.json`, its [check] and [checkout] as above; a repo
+                    with no check in either serves as a peer alone; may be empty, and a listed
+                    repo's primary checkout may be absent. A name is its folder: letters,
+                    digits, ., _ and -, opening with neither . nor -; names equal ignoring
+                    case and two repos with one origin are refused
   [version, commit] the workspace's kit pin; version main, with no commit, runs the kit's
                     primary checkout in place (lib/epicycle/launcher.py)
 

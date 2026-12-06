@@ -122,20 +122,20 @@ class HarnessTest(unittest.TestCase):
 
     def test_the_workspaces_guard_hook_judges_a_command_targeting_a_feature_worktree_from_a_session_in_the_workspace(self):
         ws = self.workspace()
-        git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", "feat/x", ws / "feat-x", cwd=ws / "main")
+        git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", "feat/x", ws / "feat-x" / "app", cwd=ws / "main" / "app")
         for rel in (harness.CLAUDE_SETTINGS, harness.CODEX_HOOKS):
             with self.subTest(rel):
-                blocked = self.hook(ws, rel, "cd feat-x && git stash", ws)
+                blocked = self.hook(ws, rel, "cd feat-x/app && git stash", ws)
                 self.assertEqual(blocked.returncode, 2, blocked.stderr)
                 self.assertIn("Blocked by epc guard: git stash uses the one stash list", blocked.stderr)
-                self.assertEqual(self.hook(ws, rel, "cd feat-x && git reset --hard", ws).returncode, 0)
-                self.assertEqual(self.hook(ws, rel, "git -C main reset --hard", ws).returncode, 2)
+                self.assertEqual(self.hook(ws, rel, "cd feat-x/app && git reset --hard", ws).returncode, 0)
+                self.assertEqual(self.hook(ws, rel, "git -C main/app reset --hard", ws).returncode, 2)
 
     def test_epc_guard_given_cwd_and_a_command_judges_it_as_it_judges_the_same_hook_payload(self):
         ws = self.workspace()
-        git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", "feat/x", ws / "feat-x", cwd=ws / "main")
-        for cwd, command in ((ws, "cd feat-x && git commit -n -m x"), (ws / "feat-x", "git reset --hard"),
-                             (ws / "main", "git reset --hard"), (ws / "main", "git status"),
+        git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", "feat/x", ws / "feat-x" / "app", cwd=ws / "main" / "app")
+        for cwd, command in ((ws, "cd feat-x/app && git commit -n -m x"), (ws / "feat-x" / "app", "git reset --hard"),
+                             (ws / "main" / "app", "git reset --hard"), (ws / "main" / "app", "git status"),
                              (ws, "gh pr merge 1")):
             with self.subTest(cwd=cwd, command=command):
                 payload = json.dumps({"cwd": str(cwd), "tool_input": {"command": command}})
@@ -153,7 +153,7 @@ class HarnessTest(unittest.TestCase):
             with self.subTest(command):
                 self.assertEqual(self.guard(ws, "--cwd", plain, "--", command).returncode, 0)
                 self.assertEqual(self.guard(ws, "--cwd", ws, "--", f"cd {plain} && {command}").returncode, 0)
-                self.assertEqual(self.guard(ws, "--cwd", ws / "main", "--", command).returncode, 2)
+                self.assertEqual(self.guard(ws, "--cwd", ws / "main" / "app", "--", command).returncode, 2)
 
     def test_epc_guard_blocks_a_command_when_its_kit_fails_to_run(self):
         ws = self.workspace()
@@ -180,7 +180,7 @@ class HarnessTest(unittest.TestCase):
                 self.assertEqual(sorted(p.name for p in (ws / rel).iterdir()),
                                  own + ["skill-one", "skill-three", "skill-two"])
                 self.assertEqual(self.link(ws / rel / "skill-one"), "../../.epicycle/v0.9.0/skills/skill-one")
-        self.assertEqual(self.link(ws / ".claude/skills/own-skill"), "../../main/.claude/skills/own-skill")
+        self.assertEqual(self.link(ws / ".claude/skills/own-skill"), "../../main/app/.claude/skills/own-skill")
         self.assertEqual(self.link(ws / ".claude/agents/agent-one.md"), "../../.epicycle/v0.9.0/agents/agent-one.md")
         self.assertEqual((ws / ".claude/skills/own-skill/SKILL.md").read_text(), "# Own skill\n")
 
@@ -198,7 +198,7 @@ class HarnessTest(unittest.TestCase):
 
     def test_epc_update_at_the_workspace_root_moves_the_workspaces_pin_repoints_the_links_and_leaves_each_repos_pin(self):
         ws = self.workspace(files=OWN_SKILL)
-        repo_config = (ws / "main" / "epicycle.json").read_bytes()
+        repo_config = (ws / "main" / "app" / "epicycle.json").read_bytes()
         out = self.epc("update", cwd=ws).stdout
         self.assertIn("epc: the workspace moved from v0.9.0 to v0.10.0", out)
         config = json.loads((ws / "epicycle.json").read_text())
@@ -207,7 +207,7 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(self.link(ws / ".claude/skills/skill-one"), "../../.epicycle/v0.10.0/skills/skill-one")
         self.assertEqual(self.link(ws / ".claude/agents/agent-two.md"), "../../.epicycle/v0.10.0/agents/agent-two.md")
         self.assertEqual(sorted(p.name for p in (ws / ".claude/skills").iterdir()), ["own-skill", "skill-one", "skill-two"])
-        self.assertEqual((ws / "main" / "epicycle.json").read_bytes(), repo_config)
+        self.assertEqual((ws / "main" / "app" / "epicycle.json").read_bytes(), repo_config)
 
     def test_the_links_of_a_workspace_pinned_to_main_point_into_its_primary_checkout(self):
         files = {"bin/epc": STUB.read_text(), "skills/kit-skill/SKILL.md": "# Kit skill\n",
@@ -219,27 +219,33 @@ class HarnessTest(unittest.TestCase):
                    EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz")
         self.epc("clone", remote, "ws", cwd=self.outside, env=env)
         ws = self.outside / "ws"
-        self.assertEqual(self.link(ws / ".claude/skills/kit-skill"), "../../main/skills/kit-skill")
-        self.assertEqual(self.link(ws / ".claude/skills/verify"), "../../main/.claude/skills/verify")
-        self.assertEqual(self.link(ws / ".claude/agents/kit-agent.md"), "../../main/agents/kit-agent.md")
+        self.assertEqual(self.link(ws / ".claude/skills/kit-skill"), "../../main/kit/skills/kit-skill")
+        self.assertEqual(self.link(ws / ".claude/skills/verify"), "../../main/kit/.claude/skills/verify")
+        self.assertEqual(self.link(ws / ".claude/agents/kit-agent.md"), "../../main/kit/agents/kit-agent.md")
         self.assertTrue((ws / ".codex/agents/kit-agent.toml").is_file())
         self.assertFalse((ws / ".epicycle").exists())
 
     def test_the_workspace_agents_md_imports_each_repos_agents_md_whether_its_primary_holds_one_or_not(self):
         ws = self.workspace()
-        main = ws / "main"
+        main = ws / "main" / "app"
         git("rm", "-q", "AGENTS.md", cwd=main)
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: drop AGENTS.md", cwd=main)
         self.epc("install", cwd=ws)
-        self.assertIn("\n@main/AGENTS.md\n", (ws / "AGENTS.md").read_text())
+        self.assertIn("\n@main/app/AGENTS.md\n", (ws / "AGENTS.md").read_text())
         git("-c", "core.hooksPath=/dev/null", "revert", "--no-edit", "HEAD", cwd=main)
         workspace = config.load_workspace(ws)
         self.assertEqual(harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write().stale, [])
 
+    def test_the_workspace_agents_md_imports_each_repo_s_agents_md_under_main(self):
+        ws = self.workspace()
+        self.assertIn("\n@main/app/AGENTS.md\n", (ws / "AGENTS.md").read_text())
+        self.epc("repo", "add", self.remote("lib"), cwd=ws)
+        self.assertIn("\n@main/app/AGENTS.md\n@main/lib/AGENTS.md\n", (ws / "AGENTS.md").read_text())
+
     def test_a_second_install_keeps_the_users_text_in_the_workspace_agents_md_and_the_users_entries_in_its_settings(self):
         ws = self.workspace()
         agents = (ws / "AGENTS.md").read_text()
-        self.assertIn("\n@main/AGENTS.md\n<!-- epicycle:workspace -->\n", agents)
+        self.assertIn("\n@main/app/AGENTS.md\n<!-- epicycle:workspace -->\n", agents)
         before, after = "# My workspace\n\nMy  own *text*.\n\n", "\n## Mine\n\n- a note \n"
         (ws / "AGENTS.md").write_text(before + agents + after)
         settings = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())
@@ -268,7 +274,7 @@ class HarnessTest(unittest.TestCase):
                 self.assertEqual((folder / f"{name}.toml").read_text(),
                                  harness.codex_agent(f"agents/{name}.md", kit.read_text(),
                                                      f".epicycle/v0.9.0/agents/{name}.md"))
-        self.assertEqual(self.link(folder / "own.toml"), "../../main/.codex/agents/own.toml")
+        self.assertEqual(self.link(folder / "own.toml"), "../../main/app/.codex/agents/own.toml")
 
     def test_the_workspaces_ignore_files_hide_tasks(self):
         ws = self.workspace()
@@ -277,7 +283,7 @@ class HarnessTest(unittest.TestCase):
                 self.assertIn(".tasks/", (ws / rel).read_text().splitlines())
         vscode = json.loads((ws / ".vscode/settings.json").read_text())
         self.assertIn(".tasks", vscode["git.repositoryScanIgnoredFolders"])
-        self.assertEqual(vscode["git.repositoryScanMaxDepth"], 1)
+        self.assertEqual(vscode["git.repositoryScanMaxDepth"], 2)
 
     def test_epc_guard_outside_a_workspace_runs_the_newest_cached_release_else_passes_without_the_network(self):
         env = dict(self.env, EPICYCLE_REMOTE=str(self.dir / "absent.git"),
@@ -305,17 +311,17 @@ class HarnessTest(unittest.TestCase):
     def test_the_harness_keeps_a_users_link_and_writes_through_no_link(self):
         ws = self.workspace(files=dict(OWN_SKILL, **{".claude/settings.json": '{"model": "repo"}\n',
                                                       "tools/tool/SKILL.md": "# Tool\n", ".gitignore": "*.log\n"}))
-        main = ws / "main"
+        main = ws / "main" / "app"
         tool = ws / ".claude/skills/tool"
-        tool.symlink_to("../../main/tools/tool")
+        tool.symlink_to("../../main/app/tools/tool")
         (ws / "AGENTS.md").unlink()
-        (ws / "AGENTS.md").symlink_to("main/AGENTS.md")
+        (ws / "AGENTS.md").symlink_to("main/app/AGENTS.md")
         (ws / ".gitignore").unlink()
-        (ws / ".gitignore").symlink_to("main/.gitignore")
+        (ws / ".gitignore").symlink_to("main/app/.gitignore")
         self.epc("install", cwd=ws)
-        self.assertEqual(os.readlink(tool), "../../main/tools/tool")
+        self.assertEqual(os.readlink(tool), "../../main/app/tools/tool")
         shutil.rmtree(ws / ".claude")
-        (ws / ".claude").symlink_to("main/.claude")
+        (ws / ".claude").symlink_to("main/app/.claude")
         before = snapshot(main)
         out = self.epc("install", cwd=ws).stdout
         self.assertEqual(snapshot(main), before)
@@ -328,11 +334,11 @@ class HarnessTest(unittest.TestCase):
     def test_the_workspace_block_leaves_out_an_import_the_users_text_holds(self):
         ws = self.workspace()
         agents = (ws / "AGENTS.md").read_text()
-        (ws / "AGENTS.md").write_text("# Mine\n\n@main/AGENTS.md\n\n" + agents)
+        (ws / "AGENTS.md").write_text("# Mine\n\n@main/app/AGENTS.md\n\n" + agents)
         self.epc("install", cwd=ws)
         text = (ws / "AGENTS.md").read_text()
-        self.assertEqual(text.count("@main/AGENTS.md"), 1)
-        self.assertTrue(text.startswith("# Mine\n\n@main/AGENTS.md\n\n<!-- epicycle:workspace -->"))
+        self.assertEqual(text.count("@main/app/AGENTS.md"), 1)
+        self.assertTrue(text.startswith("# Mine\n\n@main/app/AGENTS.md\n\n<!-- epicycle:workspace -->"))
 
     def test_the_workspace_settings_ask_before_edits_to_each_repos_config(self):
         ws = self.workspace()

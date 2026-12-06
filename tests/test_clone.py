@@ -1,4 +1,4 @@
-"""epc clone (bin/epc, lib/epicycle/workspace.py): a one-repo workspace built from a remote.
+"""epc clone (bin/epc, lib/epicycle/workspace.py): a workspace built from a remote.
 
 The fixture kit is a git repository whose bin/epc is a stub (tests/fixtures/bootstrap/epc),
 tagged v0.9.0 and v0.10.0 and served by a local bare remote and by file:// archives. Each
@@ -117,17 +117,18 @@ class CloneTest(unittest.TestCase):
     def hooks_dir(self, checkout):
         return checkout / git("rev-parse", "--git-common-dir", cwd=checkout) / "hooks"
 
-    def test_epc_clone_builds_a_workspace_from_a_bare_remote_with_the_primary_checkout_at_main_and_the_repo_in_the_workspace_config(self):
+    def test_epc_clone_puts_the_primary_checkout_at_main_under_the_repo_s_name_and_records_its_origin_under_remotes(self):
         remote = self.pinned()
         self.clone(remote)
         ws = self.outside / "app"
-        main = ws / "main"
+        main = ws / "main" / "app"
+        self.assertEqual([p.name for p in (ws / "main").iterdir()], ["app"])
         self.assertTrue((main / ".git").is_dir())
         self.assertEqual(git("branch", "--show-current", cwd=main), "main")
         self.assertEqual((main / "README.md").read_text(), "# app\n")
         origin = git("remote", "get-url", "origin", cwd=main)
         self.assertEqual(Path(origin).resolve(), remote.resolve())
-        self.assertEqual(self.config(ws)["repos"], {"app": {"origin": origin}})
+        self.assertEqual(self.config(ws)["repos"], {"app": {"remotes": {"origin": origin}}})
 
     def test_epc_clone_pins_the_workspace_at_the_repos_version_and_leaves_that_versions_folder_in_place(self):
         self.clone(self.pinned("v0.9.0"), "ws")
@@ -146,7 +147,7 @@ class CloneTest(unittest.TestCase):
 
     def test_epc_clone_runs_the_repos_setup_in_the_primary_checkout_and_writes_the_shims(self):
         self.clone(self.pinned(), "ws")
-        main = self.outside / "ws" / "main"
+        main = self.outside / "ws" / "main" / "app"
         self.assertEqual(self.log.read_text(), f"setup {main}\n")
         hooks_dir = self.hooks_dir(main)
         for name in hooks.NAMES:
@@ -161,7 +162,7 @@ class CloneTest(unittest.TestCase):
         own = "#!/bin/sh\necho own\n"
         (template / "hooks" / "pre-commit").write_text(own)
         self.clone(self.remote(), "ws", env=dict(self.env, GIT_TEMPLATE_DIR=str(template)))
-        main = self.outside / "ws" / "main"
+        main = self.outside / "ws" / "main" / "app"
         self.assertEqual(git("config", "--local", "core.hooksPath", cwd=main), ".githooks")
         hooks_dir = main / ".git" / "hooks"
         self.assertEqual(sorted(p.name for p in hooks_dir.iterdir()), ["pre-commit"])
@@ -172,7 +173,7 @@ class CloneTest(unittest.TestCase):
         self.clone(remote, "ws")
         ws = self.outside / "ws"
         other = self.remote(name="lib")
-        for cwd, args in ((ws / "main", (other,)), (ws, (other,)), (self.outside, (other, "ws/lib"))):
+        for cwd, args in ((ws / "main" / "app", (other,)), (ws, (other,)), (self.outside, (other, "ws/lib"))):
             with self.subTest(cwd=str(cwd.relative_to(self.outside)), args=args[1:]):
                 before = snapshot(ws)
                 self.assertRegex(self.refused(*args, cwd=cwd),
@@ -191,7 +192,7 @@ class CloneTest(unittest.TestCase):
         remote = self.pinned()
         self.clone(remote)
         ws = self.outside / "app"
-        origin = self.config(ws)["repos"]["app"]["origin"]
+        origin = self.config(ws)["repos"]["app"]["remotes"]["origin"]
         other = self.dir / "elsewhere" / "app.git"
         shutil.copytree(remote, other)
         before = snapshot(ws)
@@ -201,7 +202,8 @@ class CloneTest(unittest.TestCase):
     def test_epc_clone_refuses_a_repo_name_opening_with_a_dot_and_creates_nothing(self):
         remote = self.remote(name=".dotfiles")
         self.assertEqual(self.refused(remote), f"epc clone: {remote} takes the repo name '.dotfiles', which names no "
-                                               "repo folder\n")
+                                               "repo folder: letters, digits, ., _ and -, opening with neither . "
+                                               "nor -\n")
         self.assertEqual(list(self.outside.iterdir()), [])
 
     def test_epc_clone_refuses_a_path_holding_a_file(self):

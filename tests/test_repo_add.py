@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 from test_clone import SETUP, release_kit, snapshot
-from test_convert import unrefreshed, without
+from test_convert import unrefreshed
 from test_epicycle import ENV, EPC, ROOT, git, run
 
 sys.path.insert(0, str(ROOT / "lib"))
@@ -83,60 +83,34 @@ class RepoAddTest(unittest.TestCase):
     def config(self):
         return json.loads((self.ws / "epicycle.json").read_text())
 
-    def with_worktrees(self, ws):
-        """The feature worktree feat-x and the task worktree .tasks/feat-x/1 of the one-repo
-        workspace ws, each holding uncommitted work."""
-        main = ws / "main"
-        feature, task = ws / "feat-x", ws / ".tasks" / "feat-x" / "1"
-        git(*HOOKLESS, "worktree", "add", "-q", "-b", "feat/x", feature, cwd=main)
-        git(*HOOKLESS, "worktree", "add", "-q", "-b", "task/feat/x/1", task, "feat/x", cwd=main)
-        for checkout in (main, feature, task):
-            (checkout / "README.md").write_text(f"# {checkout.name} staged\n")
-            git("add", "README.md", cwd=checkout)
-            (checkout / "untracked.txt").write_text(f"{checkout.name}\n")
-            (checkout / "debug.log").write_text("ignored\n")
-        (main / "README.md").write_text("# unstaged\n")
-        git("stash", "push", "-q", "-m", "kept", "--", "README.md", cwd=main)
-        return main, feature, task
-
-    def test_epc_repo_add_to_a_one_repo_workspace_moves_the_primary_checkout_and_its_feature_and_task_worktrees_one_level_down_each_keeping_its_uncommitted_work(self):
+    def test_epc_repo_add_to_a_one_repo_workspace_moves_no_checkout(self):
         ws = self.workspace("app")
-        checkouts = self.with_worktrees(ws)
-        before = {checkout: (git("status", "--porcelain", "--ignored", cwd=checkout), snapshot(checkout))
-                  for checkout in checkouts}
-        out = self.epc("repo", "add", self.remote("lib"), cwd=ws / "feat-x").stdout
-        for checkout in checkouts:
-            with self.subTest(checkout=checkout.name):
-                moved = checkout / "app"
-                self.assertIn(f"epc: moved {checkout} to {moved}\n", out)
-                status, tree = before[checkout]
-                self.assertEqual(git("status", "--porcelain", "--ignored", cwd=moved), status)
-                if checkout == checkouts[0]:
-                    # repair rewrites the linked worktrees' admin files; git status, the index
-                    self.assertEqual(unrefreshed(without(snapshot(moved), ".git/worktrees"), ".git"),
-                                     unrefreshed(without(tree, ".git/worktrees"), ".git"))
-                else:
-                    self.assertEqual(without(snapshot(moved), ".git"), without(tree, ".git"))
-                self.assertEqual(sorted(p.name for p in checkout.iterdir()),
-                                 ["app", "lib"] if checkout == checkouts[0] else ["app"])
-        self.assertEqual(git("stash", "list", "--format=%s", cwd=ws / "main" / "app"), "On main: kept")
-        self.assertEqual(git("branch", "--show-current", cwd=ws / "feat-x" / "app"), "feat/x")
-        self.assertEqual(git("branch", "--show-current", cwd=ws / ".tasks" / "feat-x" / "1" / "app"), "task/feat/x/1")
+        feature = ws / "feat-x" / "app"
+        git(*HOOKLESS, "worktree", "add", "-q", "-b", "feat/x", feature, cwd=ws / "main" / "app")
+        (feature / "untracked.txt").write_text("feature\n")
+        before = {path: snapshot(ws / path) for path in ("main/app", "feat-x")}
+        out = self.epc("repo", "add", self.remote("lib"), cwd=feature).stdout
+        self.assertNotIn("epc: moved", out)
+        for path, tree in before.items():
+            with self.subTest(path=path):
+                self.assertEqual(snapshot(ws / path), tree)
+        self.assertEqual(sorted(p.name for p in (ws / "main").iterdir()), ["app", "lib"])
+        self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
 
     def test_epc_repo_add_clones_the_new_repo_beside_the_first_and_lists_it_in_the_workspace_config(self):
         ws = self.workspace("app")
-        app_remote = self.config()["repos"]["app"]["origin"]
+        app_remote = self.config()["repos"]["app"]["remotes"]["origin"]
         lib_remote = self.remote("lib")
         self.epc("repo", "add", lib_remote, cwd=ws)
         lib = ws / "main" / "lib"
         self.assertTrue((lib / ".git").is_dir())
         self.assertEqual((lib / "README.md").read_text(), "# lib\n")
         self.assertEqual(sorted(p.name for p in (ws / "main").iterdir()), ["app", "lib"])
-        self.assertEqual(self.config(), {"repos": {"app": {"origin": app_remote}, "lib": {"origin": str(lib_remote)}},
+        self.assertEqual(self.config(), {"repos": {"app": {"remotes": {"origin": app_remote}},
+                                                   "lib": {"remotes": {"origin": str(lib_remote)}}},
                                          "version": "v0.9.0", "commit": COMMITS["v0.9.0"]})
         self.assertEqual(self.log.read_text().splitlines()[-2:],
                          [f"setup {ws / 'main' / 'app'}", f"setup {lib}"])
-        self.assertNotIn(".epicycle-", " ".join(p.name for p in ws.iterdir()))
         self.assertEqual(self.epc("doctor", cwd=lib).returncode, 0)
 
     def test_epc_repo_add_writes_the_shims_in_a_new_repo_holding_epicycle_json(self):
@@ -153,109 +127,73 @@ class RepoAddTest(unittest.TestCase):
                     else:
                         self.assertFalse((hooks_dir / hook).exists())
 
-    def test_epc_repo_add_to_a_several_repo_workspace_moves_no_checkout(self):
-        ws = self.workspace("app", "lib")
-        feature = ws / "feat-x" / "app"
-        git(*HOOKLESS, "worktree", "add", "-q", "-b", "feat/x", feature, cwd=ws / "main" / "app")
-        before = {path: snapshot(ws / path) for path in ("main/app", "main/lib", "feat-x")}
-        out = self.epc("repo", "add", self.remote("docs"), cwd=ws / "main" / "lib").stdout
-        self.assertNotIn("epc: moved", out)
-        for path, tree in before.items():
-            with self.subTest(path=path):
-                self.assertEqual(snapshot(ws / path), tree)
-        self.assertEqual(sorted(p.name for p in (ws / "main").iterdir()), ["app", "docs", "lib"])
-        self.assertEqual(list(self.config()["repos"]), ["app", "lib", "docs"])
-
-    def test_epc_repo_add_refuses_a_workspace_with_a_rebase_in_progress(self):
+    def test_epc_repo_add_of_a_url_git_cannot_clone_leaves_the_workspace_as_it_was(self):
         ws = self.workspace("app")
-        main, feature, _ = self.with_worktrees(ws)
-        git(*HOOKLESS, "commit", "-qm", "feat: feature", cwd=feature)
-        git(*HOOKLESS, "reset", "-q", "--hard", cwd=main)
-        (main / "README.md").write_text("# main\n")
-        git(*HOOKLESS, "commit", "-qam", "feat: main", cwd=main)
-        self.assertEqual(run("git", *HOOKLESS, "rebase", "-q", "main", cwd=feature, check=False).returncode, 1)
-        git_dir = git("rev-parse", "--absolute-git-dir", cwd=feature)
-        rel = Path(git_dir).relative_to(self.outside).as_posix()
-        before = unrefreshed(unrefreshed(snapshot(self.outside), "ws/main/.git"), rel)
-        remote = self.remote("lib")
-        self.assertEqual(self.refused(remote, cwd=ws),
-                         f"epc repo add: {feature} is in the middle of a rebase; finish or abort it, then add the repo\n")
-        self.assertEqual(unrefreshed(unrefreshed(snapshot(self.outside), "ws/main/.git"), rel), before)
-
-    def test_epc_repo_add_refuses_a_locked_worktree_before_anything_moves(self):
-        ws = self.workspace("app")
-        feature = ws / "feat-x"
-        git(*HOOKLESS, "worktree", "add", "-q", "--lock", "--reason", "on a drive", "-b", "feat/x", feature, cwd=ws / "main")
-        before = snapshot(self.outside)
-        remote = self.remote("lib")
-        self.assertEqual(self.refused(remote, cwd=ws), f"epc repo add: the worktree {feature} is locked (on a drive); "
-                                                       f"unlock it: git worktree unlock {feature}\n")
-        self.assertEqual(snapshot(self.outside), before)
-
-    def test_epc_repo_add_of_a_url_git_cannot_clone_moves_no_checkout(self):
-        ws = self.workspace("app")
-        self.with_worktrees(ws)
         before = snapshot(self.outside)
         self.assertIn("git clone", self.refused(self.dir / "absent.git", cwd=ws))
         self.assertEqual(snapshot(self.outside), before)
 
-    def test_git_worktree_list_resolves_every_moved_worktree_after_the_migration(self):
+    def test_epc_repo_add_refuses_a_repo_whose_epicycle_json_the_kit_refuses_naming_it(self):
         ws = self.workspace("app")
-        main, feature, task = self.with_worktrees(ws)
-        inside = main / "trees" / "inner"
-        git(*HOOKLESS, "worktree", "add", "-q", "-b", "feat/inner", inside, cwd=main)
-        beside = self.outside / "elsewhere"
-        git(*HOOKLESS, "worktree", "add", "-q", "-b", "feat/elsewhere", beside, cwd=main)
-        out = self.epc("repo", "add", self.remote("lib"), cwd=ws).stdout
-        primary = main / "app"
-        moved = [feature / "app", task / "app", primary / "trees" / "inner"]
-        self.assertIn(f"epc: the linked worktree {beside} stays where it is\n", out)
-        self.assertIn(f"epc: the linked worktree {inside} moved with the checkout to {moved[2]}\n", out)
-        listed = git(*HOOKLESS, "worktree", "list", "--porcelain", cwd=primary)
-        self.assertEqual(sorted(line for line in listed.splitlines() if line.startswith("worktree ")),
-                         sorted(f"worktree {path}" for path in (primary, beside, *moved)))
-        self.assertNotIn("prunable", listed)
-        for worktree in (beside, *moved):
-            with self.subTest(worktree=str(worktree.relative_to(self.outside))):
-                common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=worktree))
-                self.assertEqual(common, primary / ".git")
+        remote = self.remote("lib", config={"check": "true", "extra": 1})
+        # the clone, made and removed, touches the folder's mtime
+        before = unrefreshed(snapshot(self.outside), "ws/main")
+        stderr = self.refused(remote, cwd=ws)
+        self.assertTrue(stderr.startswith(f"epc repo add: the repo lib from {remote} cannot join the workspace: "),
+                        stderr)
+        self.assertIn("'extra'", stderr)
+        self.assertEqual(unrefreshed(snapshot(self.outside), "ws/main"), before)
+        self.assertNotIn("lib", self.config()["repos"])
 
-    def test_epc_repo_add_refuses_a_moving_worktree_holding_submodules_before_anything_moves(self):
+    def test_epc_repo_add_refuses_a_name_another_repo_holds_ignoring_case(self):
         ws = self.workspace("app")
-        main, feature = ws / "main", ws / "feat-x"
-        submodules = ("-c", "protocol.file.allow=always", *HOOKLESS)
-        git(*submodules, "submodule", "add", "-q", self.remote("sub", pinned=False), "sub", cwd=main)
-        git(*HOOKLESS, "commit", "-qm", "feat: sub", cwd=main)
-        git(*HOOKLESS, "worktree", "add", "-q", "-b", "feat/x", feature, cwd=main)
-        git(*submodules, "submodule", "update", "-q", "--init", cwd=feature)
-        before = snapshot(self.outside)
         remote = self.remote("lib")
-        self.assertEqual(self.refused(remote, cwd=ws),
-                         f"epc repo add: the worktree {feature} holds submodules, which lose their git dirs in the "
-                         f"move; deinit them: git -C {feature} submodule deinit --all, then add the repo\n")
+        before = snapshot(self.outside)
+        self.assertEqual(self.refused(remote, "APP", cwd=ws),
+                         f"epc repo add: the workspace holds app, one name with APP ignoring case; name the new repo: "
+                         f"epc repo add {remote} {self.dir.name}-APP\n")
         self.assertEqual(snapshot(self.outside), before)
 
-    def test_epc_repo_add_refuses_a_repo_whose_epicycle_json_the_kit_refuses_naming_it_before_anything_moves(self):
+    def test_epc_repo_add_refuses_an_origin_another_repo_holds(self):
         ws = self.workspace("app")
-        self.with_worktrees(ws)
-        remote = self.remote("lib", config={"check": "true", "extra": 1})
-        for several in (False, True):
-            with self.subTest(several=several):
-                if several:
-                    self.epc("repo", "add", self.remote("docs"), cwd=ws)
-                # the clone, made and removed, touches the folders' mtimes
-                before = unrefreshed(unrefreshed(snapshot(self.outside), "ws"), "ws/main")
-                stderr = self.refused(remote, cwd=ws)
-                self.assertTrue(stderr.startswith(f"epc repo add: the repo lib from {remote} cannot join the "
-                                                  "workspace: "), stderr)
-                self.assertIn("'extra'", stderr)
-                self.assertEqual(unrefreshed(unrefreshed(snapshot(self.outside), "ws"), "ws/main"), before)
-                self.assertNotIn("lib", self.config()["repos"])
+        origin = self.config()["repos"]["app"]["remotes"]["origin"]
+        before = snapshot(self.outside)
+        self.assertEqual(self.refused(origin, "other", cwd=ws), f"epc repo add: the workspace holds {origin} as app\n")
+        self.assertEqual(snapshot(self.outside), before)
+
+    def test_epc_repo_add_refuses_a_name_holding_a_character_outside_letters_digits_dot_underscore_and_hyphen(self):
+        ws = self.workspace("app")
+        before = snapshot(self.outside)
+        self.assertEqual(self.refused(self.remote("lib"), "my lib", cwd=ws),
+                         "epc repo add: 'my lib' names no repo folder: letters, digits, ., _ and -, opening with "
+                         "neither . nor -\n")
+        self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_repo_add_outside_a_workspace_refuses_naming_epc_clone(self):
         remote = self.remote("lib")
         self.assertEqual(self.refused(remote, cwd=self.outside),
                          f"epc repo add: runs inside a workspace; build one from the repo: epc clone {remote}\n")
+
+    def test_epc_repo_add_to_an_empty_workspace_clones_the_repo_into_main(self):
+        ws = self.outside / "empty"
+        ws.mkdir()
+        (ws / "epicycle.json").write_text(json.dumps({"repos": {}, "version": "v0.9.0", "commit": COMMITS["v0.9.0"]}))
+        remote = self.remote("lib")
+        self.epc("repo", "add", remote, cwd=ws)
+        self.assertTrue((ws / "main" / "lib" / ".git").is_dir())
+        self.assertEqual(json.loads((ws / "epicycle.json").read_text())["repos"],
+                         {"lib": {"remotes": {"origin": str(remote)}}})
+
+    def test_epc_repo_add_beside_a_listed_repo_whose_primary_checkout_is_absent_adds_the_repo(self):
+        ws = self.workspace("app")
+        data = self.config()
+        data["repos"]["docs"] = {"remotes": {"origin": "https://example.invalid/docs.git"},
+                                 "check": "true", "checkout": {"setup": "true"}}
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        self.epc("repo", "add", self.remote("lib"), cwd=ws)
+        self.assertTrue((ws / "main" / "lib" / ".git").is_dir())
+        self.assertFalse((ws / "main" / "docs").exists())
+        self.assertEqual(list(self.config()["repos"]), ["app", "docs", "lib"])
 
     def test_a_second_repo_add_changes_no_file(self):
         ws = self.workspace("app")
@@ -265,18 +203,18 @@ class RepoAddTest(unittest.TestCase):
         self.epc("repo", "add", remote, cwd=ws / "main" / "lib")
         self.assertEqual(snapshot(self.outside), before)
 
-    def test_epc_repo_add_of_a_name_the_workspace_holds_from_another_origin_refuses_naming_the_name_argument(self):
+    def test_epc_repo_add_of_a_name_the_workspace_holds_from_another_origin_refuses_suggesting_the_owner_and_name(self):
         ws = self.workspace("app")
-        origin = self.config()["repos"]["app"]["origin"]
+        origin = self.config()["repos"]["app"]["remotes"]["origin"]
         other = self.dir / "other"
         shutil.copytree(self.remote("lib"), other / "app.git")
         before = snapshot(self.outside)
         self.assertEqual(self.refused(other / "app.git", cwd=ws),
                          f"epc repo add: the workspace holds app from {origin}, and {other / 'app.git'} is another "
-                         f"origin; name the new repo: epc repo add {other / 'app.git'} <name>\n")
+                         f"origin; name the new repo: epc repo add {other / 'app.git'} other-app\n")
         self.assertEqual(snapshot(self.outside), before)
-        self.epc("repo", "add", other / "app.git", "app2", cwd=ws)
-        self.assertTrue((ws / "main" / "app2" / ".git").is_dir())
+        self.epc("repo", "add", other / "app.git", "other-app", cwd=ws)
+        self.assertTrue((ws / "main" / "other-app" / ".git").is_dir())
 
 
 if __name__ == "__main__":

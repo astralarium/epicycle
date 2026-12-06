@@ -1,8 +1,8 @@
 {
   "repos": {
-    "app": {"origin": "https://example.invalid/app.git"},
-    "lib": {"origin": "https://example.invalid/lib.git", "check": "make lib-check"},
-    "docs": {"origin": "https://example.invalid/docs.git"}
+    "app": {"remotes": {"origin": "https://example.invalid/app.git"}},
+    "lib": {"remotes": {"origin": "https://example.invalid/lib.git"}, "check": "make lib-check"},
+    "docs": {"remotes": {"origin": "https://example.invalid/docs.git", "upstream": "https://example.invalid/docs-upstream.git"}}
   },
   "version": "v0.2.0"
 }

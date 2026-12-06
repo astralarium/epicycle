@@ -63,7 +63,7 @@ class UiDriverBlocksTest(unittest.TestCase):
         shutil.copytree(shape, path, dirs_exist_ok=True)
         (path / "epicycle.json").write_text(json.dumps(CONFIG, indent=2) + "\n")
         commit(path, "chore: start")
-        self.epc(path.parent, "install")
+        self.epc(path.parent.parent, "install")
         return path
 
     def epc(self, cwd, *args):

@@ -109,12 +109,12 @@ class ConvertTest(unittest.TestCase):
         remote = self.pinned()
         app = self.checkout(remote, self.outside / "app")
         self.convert(cwd=app / "src")
-        main = app / "main"
+        main = app / "main" / "app"
         self.assertTrue((main / ".git").is_dir())
         self.assertEqual((main / "src" / "code.txt").read_text(), "code\n")
         self.assertEqual(sorted(p.name for p in app.iterdir()), sorted([".epicycle", "epicycle.json", "main", *HARNESS]))
-        self.assertEqual(self.config(app), {"repos": {"app": {"origin": str(remote)}}, "version": "v0.9.0",
-                                            "commit": COMMITS["v0.9.0"]})
+        self.assertEqual(self.config(app), {"repos": {"app": {"remotes": {"origin": str(remote)}}},
+                                            "version": "v0.9.0", "commit": COMMITS["v0.9.0"]})
         self.assertEqual(sorted(p.name for p in (app / ".epicycle").iterdir()), ["v0.9.0"])
         self.assertEqual(self.log.read_text(), f"setup {main}\n")
 
@@ -135,7 +135,7 @@ class ConvertTest(unittest.TestCase):
         status = git("status", "--porcelain", "--ignored", cwd=app)
         before = snapshot(app)
         self.convert(cwd=app)
-        main = app / "main"
+        main = app / "main" / "app"
         self.assertEqual(without(snapshot(main), ".git/index"), without(before, ".git/index"))
         self.assertEqual(git("status", "--porcelain", "--ignored", cwd=main), status)
         self.assertEqual(git("stash", "list", "--format=%s", cwd=main), "On main: kept")
@@ -149,7 +149,7 @@ class ConvertTest(unittest.TestCase):
         inside = app / "trees" / "inner"
         git("worktree", "add", "-q", "-b", "feat/inner", inside, cwd=app)
         out = self.convert(cwd=app).stdout
-        main = app / "main"
+        main = app / "main" / "app"
         moved = main / "trees" / "inner"
         self.assertIn(f"epc: the linked worktree {beside} stays where it is\n", out)
         self.assertIn(f"epc: the linked worktree {inside} moved with the checkout to {moved}\n", out)
@@ -167,7 +167,7 @@ class ConvertTest(unittest.TestCase):
         app = self.checkout(self.remote(), self.outside / "app")
         beside = self.outside / "app-feature"
         git("worktree", "add", "-q", "-b", "feat/beside", beside, cwd=app)
-        move = f"git worktree move {beside} {app / 'feat-beside'}"
+        move = f"git worktree move {beside} {app / 'feat-beside' / 'app'}"
         out = self.convert(cwd=app).stdout
         self.assertIn(f"epc: the linked worktree {beside} sits outside the workspace, where its hooks refuse to run; "
                       f"move it in: {move}\n", out)
@@ -223,9 +223,29 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in folder.iterdir()),
                          sorted([".epicycle", "epicycle.json", "main", "notes.txt", *HARNESS]))
         self.assertEqual(self.config(folder)["repos"],
-                         {"app": {"origin": str(app_remote)}, "lib": {"origin": str(lib_remote)}})
+                         {"app": {"remotes": {"origin": str(app_remote)}},
+                          "lib": {"remotes": {"origin": str(lib_remote)}}})
         self.assertEqual(sorted(self.log.read_text().splitlines()),
                          [f"setup {folder / 'main' / 'app'}", f"setup {folder / 'main' / 'lib'}"])
+
+    def test_epc_convert_of_a_folder_holding_a_checkout_named_main_whose_tree_holds_a_sibling_s_name_places_both(self):
+        folder = self.outside / "project"
+        main = self.checkout(self.remote(files={"lib/notes.txt": STUB}), folder / "main")
+        self.checkout(self.remote(name="lib"), folder / "lib")
+        self.convert("project", cwd=self.outside)
+        self.assertEqual(sorted(p.name for p in main.iterdir()), ["lib", "main"])
+        self.assertTrue((main / "main" / "lib" / "notes.txt").is_file())
+        self.assertEqual((main / "lib" / "README.md").read_text(), "# lib\n")
+
+    def test_epc_convert_of_a_folder_holding_a_repo_both_beside_and_inside_main_refuses_naming_both(self):
+        folder = self.outside / "project"
+        self.checkout(self.remote(), folder / "app")
+        self.checkout(self.remote(name="other"), folder / "main" / "app")
+        before = snapshot(self.outside)
+        self.assertEqual(self.refused("project", cwd=self.outside),
+                         f"epc convert: {folder / 'app'} and {folder / 'main' / 'app'} each go to "
+                         f"{folder / 'main' / 'app'}; rename one, then convert\n")
+        self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_convert_of_a_folder_of_checkouts_inside_another_checkout_refuses_naming_both_readings(self):
         home = self.outside / "home"
@@ -287,7 +307,7 @@ class ConvertTest(unittest.TestCase):
 
         with mock.patch.object(workspace.os, "rename", interrupted):
             with self.assertRaises(KeyboardInterrupt):
-                workspace.move_checkouts([workspace.Move("app", app, app / "main")])
+                workspace.move_checkouts([workspace.Move("app", app, app / "main" / "app")])
         self.assertEqual(snapshot(self.outside), before)
 
     def test_a_move_that_cannot_move_back_names_the_checkout_left_moved(self):
@@ -304,7 +324,7 @@ class ConvertTest(unittest.TestCase):
         parked = self.outside / ".app.epicycle-move"
         with mock.patch.object(workspace.os, "rename", failing):
             with self.assertRaises(workspace.Failure) as raised:
-                workspace.move_checkouts([workspace.Move("app", app, app / "main")])
+                workspace.move_checkouts([workspace.Move("app", app, app / "main" / "app")])
         self.assertEqual(str(raised.exception), "cannot move the checkouts ([Errno 28] No space left on device), "
                                                 f"and these stay moved: {app} sits at {parked}")
         self.assertTrue((parked / ".git").is_dir())
@@ -348,25 +368,26 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(snapshot(self.outside), before)
         git("submodule", "deinit", "-q", "--all", cwd=beside)
         self.convert(cwd=app)
-        self.assertEqual(git("status", "--porcelain", cwd=app / "main" / "trees" / "inner"), "")
+        self.assertEqual(git("status", "--porcelain", cwd=app / "main" / "app" / "trees" / "inner"), "")
 
-    def test_epc_convert_on_a_checkout_already_at_main_under_its_folder_moves_nothing_writes_the_workspace_config_and_removes_a_epicycle_link_beside_it(self):
+    def test_epc_convert_records_each_remote_of_the_checkout(self):
+        remote, upstream = self.remote(), self.remote(name="upstream")
+        app = self.checkout(remote, self.outside / "app")
+        git("remote", "add", "upstream", upstream, cwd=app)
+        git("remote", "add", "mirror", "https://example.invalid/app.git", cwd=app)
+        self.convert(cwd=app)
+        self.assertEqual(self.config(app)["repos"], {"app": {"remotes": {
+            "origin": str(remote), "mirror": "https://example.invalid/app.git", "upstream": str(upstream)}}})
+
+    def test_epc_convert_refuses_two_checkouts_with_one_origin_before_anything_moves(self):
+        folder = self.outside / "project"
         remote = self.remote()
-        folder = self.outside / "ws"
-        folder.mkdir()
-        main = self.checkout(remote, folder / "main")
-        feature = folder / "feat-x"
-        git("worktree", "add", "-q", "-b", "feat/x", feature, cwd=main)
-        (folder / ".epicycle").symlink_to("main")
-        before = snapshot(main), snapshot(feature)
-        out = self.convert(cwd=main).stdout
-        self.assertEqual((snapshot(main), snapshot(feature)), before)
-        self.assertNotIn("epc: moved", out)
-        self.assertIn(f"epc: removed the link {folder / '.epicycle'}\n", out)
-        self.assertEqual(sorted(p.name for p in folder.iterdir()),
-                         sorted([".epicycle", "epicycle.json", "feat-x", "main", *HARNESS]))
-        self.assertFalse((folder / ".epicycle").is_symlink())
-        self.assertEqual(self.config(folder)["repos"], {"app": {"origin": str(remote)}})
+        self.checkout(remote, folder / "app")
+        self.checkout(remote, folder / "copy")
+        before = snapshot(self.outside)
+        self.assertEqual(self.refused("project", cwd=self.outside),
+                         f"epc convert: repos app and copy share the origin {remote}\n")
+        self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_convert_of_the_kits_own_checkout_pins_the_workspace_to_main_and_fetches_nothing(self):
         remote = self.remote({"check": "true"}, name="kit", files={"bin/epc": STUB})
@@ -375,7 +396,7 @@ class ConvertTest(unittest.TestCase):
                         EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz")
         self.convert(cwd=kit)
         self.assertEqual({k: v for k, v in self.config(kit).items() if k != "repos"}, {"version": "main"})
-        self.assertTrue((kit / "main" / "bin" / "epc").is_file())
+        self.assertTrue((kit / "main" / "kit" / "bin" / "epc").is_file())
         self.assertFalse((kit / ".epicycle").exists())
         self.assertFalse((self.dir / "cache").exists())
 
@@ -383,7 +404,7 @@ class ConvertTest(unittest.TestCase):
         app = self.checkout(self.pinned(), self.outside / "app")
         git("config", "--local", "core.hooksPath", ".githooks", cwd=app)
         out = self.convert(cwd=app).stdout
-        main = app / "main"
+        main = app / "main" / "app"
         self.assertIn("unset core.hooksPath, which held .githooks\n", out)
         self.assertEqual(run("git", "config", "--local", "core.hooksPath", cwd=main, check=False).stdout, "")
         hooks_dir = self.hooks_dir(main)
@@ -401,7 +422,7 @@ class ConvertTest(unittest.TestCase):
         own = "#!/bin/sh\necho own\n"
         (hooks_dir / "pre-commit").write_text(own)
         self.convert(cwd=app)
-        main = app / "main"
+        main = app / "main" / "app"
         self.assertEqual(git("config", "--local", "core.hooksPath", cwd=main), ".githooks")
         self.assertEqual(sorted(p.name for p in (main / ".git" / "hooks").iterdir()), ["pre-commit"])
         self.assertEqual((main / ".git" / "hooks" / "pre-commit").read_text(), own)
@@ -422,7 +443,7 @@ class ConvertTest(unittest.TestCase):
         git("worktree", "add", "-q", "-b", "feat/beside", self.outside / "app-feature", cwd=app)
         self.convert(cwd=app)
         before = snapshot(self.outside)
-        for cwd in (app, app / "main" / "src"):
+        for cwd in (app, app / "main" / "app" / "src"):
             with self.subTest(cwd=str(cwd.relative_to(app))):
                 self.convert(cwd=cwd)
                 self.assertEqual(snapshot(self.outside), before)
