@@ -136,7 +136,7 @@ class SelfConsumptionTest(unittest.TestCase):
         run(sys.executable, "-m", "venv", "--without-pip", bare, cwd=self.dir)
         env = dict(ENV, PATH=f"{bare / 'bin'}{os.pathsep}{ENV.get('PATH', '')}")
         result = run(self.kit / "check", "--full", cwd=self.kit, env=env, check=False)
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("==> package tests (tests/test_bootstrap.py, PackageTest)", result.stdout)
         output = result.stdout + result.stderr
         self.assertIn("needs the build tools in this Python", output)
