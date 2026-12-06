@@ -363,10 +363,22 @@ def guard_tree(directory, releases=None):
         raise Failure(f"{error}; run it in a terminal")
 
 
+def checked_out_branch(checkout):
+    """The branch checked out at checkout, as git reads it, reftable included; None where its HEAD
+    is detached or git fails."""
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")}
+    try:
+        run = subprocess.run(["git", "symbolic-ref", "-q", "--short", "HEAD"], cwd=checkout, capture_output=True,
+                             text=True, env=env)
+    except OSError:
+        return None
+    return (run.stdout.strip() or None) if run.returncode == 0 else None
+
+
 def outside_refusal(checkout):
     """The refusal of epc hook in the checkout at checkout, which no workspace holds: the move into
     its workspace for a linked worktree whose primary sits in one, else epc convert."""
-    move = layout.worktree_move(checkout) if checkout else None
+    move = layout.worktree_move(checkout, checked_out_branch(checkout)) if checkout else None
     return f"runs inside a workspace; move this worktree into its workspace: {move}" if move else CONVERT
 
 

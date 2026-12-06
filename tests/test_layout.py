@@ -238,6 +238,18 @@ class LayoutTest(unittest.TestCase):
         for inside in (self.ws / "feat-data" / "app", self.ws / "main" / "app"):
             self.assertIsNone(layout.worktree_move(inside), inside)
 
+    def test_the_layout_reads_no_branch_from_the_head_file_of_a_reftable_worktree(self):
+        build(self.ws, ["app"])
+        outside = self.tmp / "beside"
+        git("worktree", "add", "-q", "-b", "fix/b", str(outside), cwd=self.ws / "main" / "app")
+        admin = self.ws / "main" / "app" / ".git" / "worktrees" / "beside"
+        (admin / "HEAD").write_text("ref: refs/heads/.invalid\n")
+        self.assertIsNone(layout.branch_of(admin))
+        self.assertEqual(layout.worktree_move(outside),
+                         f"git worktree move {outside} {self.ws / '<branch folder>' / 'app'}")
+        self.assertEqual(layout.worktree_move(outside, "fix/b"),
+                         f"git worktree move {outside} {self.ws / 'fix-b' / 'app'}")
+
     def test_the_layout_lists_every_checkout_of_a_workspace_with_its_place(self):
         build(self.ws, ["app", "lib"])
         (self.ws / ".plans" / "notes").mkdir(parents=True)

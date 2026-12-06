@@ -264,13 +264,48 @@ def remotes_of(checkout):
     return remotes
 
 
+BARE = "is a bare repo, which holds no working tree to convert; clone it into a checkout, then convert that"
+
+
+def is_bare(gitdir):
+    """Whether core.bare is true in the repo of gitdir, read through git, so a config.worktree under
+    extensions.worktreeConfig counts; False where gitdir holds no repo."""
+    run = subprocess.run(["git", f"--git-dir={gitdir}", "config", "--type=bool", "--get", "core.bare"],
+                         capture_output=True, text=True, env=config.project_env())
+    return run.returncode == 0 and run.stdout.strip() == "true"
+
+
+def bare_refusal(checkout):
+    """The refusal of the checkout at checkout whose repo is bare; None for any other checkout."""
+    gitdir = layout.gitdir_of(checkout)
+    common = layout.common_dir(gitdir) if gitdir else None
+    if common is None or not is_bare(common):
+        return None
+    if common == checkout / ".git":
+        return f"{common} {BARE}"
+    return f"the repo of {checkout}, {common}, {BARE}"
+
+
+def bare_refusals(folder):
+    """The refusal of each bare repo folder and its main hold: a bare clone, or a checkout whose
+    .git is or names one."""
+    main = folder / layout.PRIMARY
+    held = layout.subfolders(folder, dot=False)
+    held += [] if is_primary(main) else layout.subfolders(main, dot=False)
+    out = []
+    for sub in held:
+        reason = f"{sub} {BARE}" if is_bare(sub) else bare_refusal(sub) if (sub / ".git").exists() else None
+        out += [reason] if reason else []
+    return out
+
+
 def no_primary(top):
     """The refusal of the checkout at top whose .git is a file: a linked worktree names its primary,
     or the move into the workspace its primary sits in."""
     gitdir = layout.gitdir_of(top)
     common = layout.common_dir(gitdir) if gitdir else None
     if common and common.name == ".git" and gitdir.parent == common / "worktrees" and is_primary(common.parent):
-        move = layout.worktree_move(top)
+        move = layout.worktree_move(top, launcher.checked_out_branch(top))
         if move:
             return f"{top} is a linked worktree of a workspace's primary checkout; move it into the workspace: {move}"
         return f"{top} is a linked worktree; convert its primary checkout: epc convert {common.parent}"
@@ -289,6 +324,9 @@ def plan(target):
     the folder of checkouts target."""
     top = layout.checkout_root(target)
     if top:
+        bare = bare_refusal(top)
+        if bare:
+            raise Failure(bare)
         if not is_primary(top):
             raise Failure(no_primary(top))
         held = held_checkouts(target) if target != top else []
@@ -298,7 +336,12 @@ def plan(target):
                           f"the folder of checkouts: GIT_CEILING_DIRECTORIES={target.parent} epc convert {target}")
         name = repo_name(origin_of(top))
         return top, [Move(name, top, top / layout.PRIMARY / name)]
+    if is_bare(target):
+        raise Failure(f"{target} {BARE}")
     main = target / layout.PRIMARY
+    bare = bare_refusals(target)
+    if bare:
+        raise Failure("; ".join(bare))
     held = held_checkouts(target)
     if not held:
         raise Failure(f"{target} is no git checkout and holds none")
@@ -504,7 +547,7 @@ REPO_ONLY = (".claude/settings.json, .claude/settings.local.json, .claude/comman
 def outside_worktrees(root, worktrees):
     """Names the move into the workspace at root of each linked worktree outside it."""
     for path in worktrees:
-        move = layout.worktree_move(path) if path.exists() else None
+        move = layout.worktree_move(path, launcher.checked_out_branch(path)) if path.exists() else None
         if move:
             print(f"epc: the linked worktree {path} sits outside the workspace, where its hooks refuse to run; "
                   f"move it in: {move}")

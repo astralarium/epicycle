@@ -168,13 +168,20 @@ def locked_as_peer(gitdir):
         return False
 
 
+# The HEAD file of every worktree under the reftable ref format, which keeps HEAD in its tables.
+REFTABLE_HEAD = "ref: refs/heads/.invalid"
+
+
 def branch_of(gitdir):
-    """The branch checked out in the worktree of gitdir; None where its HEAD is detached."""
+    """The branch checked out in the worktree of gitdir; None where its HEAD is detached or held in
+    reftable."""
     try:
         head = (gitdir / "HEAD").read_text(encoding="utf-8").strip()
     except (OSError, ValueError):
         return None
-    return head[len("ref: refs/heads/"):] if head.startswith("ref: refs/heads/") else None
+    if head == REFTABLE_HEAD or not head.startswith("ref: refs/heads/"):
+        return None
+    return head[len("ref: refs/heads/"):]
 
 
 def checkout_root(directory, top=None):
@@ -275,9 +282,10 @@ def place(workspace, directory):
     return Place(workspace, checkout, repo, folder, task, found)
 
 
-def worktree_move(checkout):
+def worktree_move(checkout, branch=None):
     """`git worktree move <checkout> <its place>` for the linked worktree at checkout whose primary
-    checkout sits in a workspace that does not hold it; None for any other checkout."""
+    checkout sits in a workspace that does not hold it; None for any other checkout. branch, the
+    checked-out branch as git reads it, places it where branch_of reads none."""
     gitdir = gitdir_of(Path(checkout))
     if gitdir is None or not is_linked(gitdir):
         return None
@@ -287,7 +295,7 @@ def worktree_move(checkout):
     if found is None or found == checkout or found in checkout.parents:
         return None
     workspace = read_workspace(found)
-    repo, branch = repo_of(workspace, gitdir), branch_of(gitdir)
+    repo, branch = repo_of(workspace, gitdir), branch or branch_of(gitdir)
     if repo is None:
         return None
     try:

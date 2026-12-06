@@ -215,6 +215,18 @@ class ShimTest(unittest.TestCase):
                                          f"v2.0.0 commit-msg {inner}", f"v2.0.0 post-commit {inner}"])
 
     def test_epc_hook_in_a_linked_worktree_outside_its_primarys_workspace_refuses_naming_the_move(self):
+        self.refuses_naming_the_move()
+
+    def test_epc_hook_in_a_linked_worktree_outside_its_primarys_workspace_refuses_naming_the_move_under_the_reftable_ref_format(self):
+        made = self.git("init", "-q", "--ref-format=reftable", self.dir / "reftable", cwd=self.dir, check=False)
+        if made.returncode != 0:
+            self.skipTest(f"this git lacks the reftable ref format: {made.stderr.strip()}")
+        self.env = dict(self.env, GIT_DEFAULT_REF_FORMAT="reftable")
+        self.refuses_naming_the_move()
+        admin = self.dir / "ws" / "main" / "app" / ".git" / "worktrees" / "beside"
+        self.assertEqual((admin / "HEAD").read_text().strip(), "ref: refs/heads/.invalid")
+
+    def refuses_naming_the_move(self):
         ws = self.workspace(pin="v1.0.0")
         self.write_shims(ws / "main" / "app")
         beside = self.dir / "beside"
