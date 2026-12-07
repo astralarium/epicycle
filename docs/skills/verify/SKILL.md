@@ -43,8 +43,9 @@ Run from the checkout root; `epicycle.json` names them.
   run `PATH="<build venv>/bin:$PATH" ./check --full` (the build venv: `DEVELOPMENT.md`, Tests);
   about three minutes.
 
-`bin/epc doctor` checks the rest of the kit consuming itself: links, `epicycle.json`,
-`core.hooksPath`, the agent settings.
+`epc doctor` checks the workspace and each repo's primary checkout: `epicycle.json`, the blocks,
+the verify skill, the `CLAUDE.md` import, the hook shims and the harness; a branch's change is
+verified by its pre-commit.
 
 ## Base check
 
@@ -55,7 +56,7 @@ Run from the checkout root; `epicycle.json` names them.
 | Change | Check |
 |---|---|
 | any change | `./check` |
-| `pyproject.toml`, `MANIFEST.in`, `packaging/`, `.github/workflows/` | `./check --full` |
+| `pyproject.toml`, `MANIFEST.in`, `packaging/`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py`, `.github/workflows/` | `./check --full` |
 
 ## User checks
 

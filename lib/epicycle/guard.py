@@ -1,10 +1,10 @@
 """The agent guard's rules: a table of the git mistakes of an agent that the git hooks cannot see
-(bin/guard-git-command).
+(`epc guard`).
 
 Each simple command is judged against the checkout it targets: a literal `cd` or `git -C` before
-it in the text, else the payload's cwd. Rules apply in checkouts holding .epicycle/, some in every
-one, some in the main checkout alone. A target the guard cannot resolve (a variable, a directory
-not yet created) takes the every-checkout rules. Text the shell refuses to run (an unclosed quote)
+it in the text, else the payload's cwd. Rules apply to a target inside a workspace, some in every
+checkout there, some in the primary checkout alone. A target the guard cannot resolve (a variable, a directory not
+yet created) takes the every-checkout rules. Text the shell refuses to run (an unclosed quote)
 passes. Scope: an agent's mistakes. A command written to get around the guard is out of scope; the
 remote's ruleset and PR review are the backstop.
 """
@@ -12,18 +12,16 @@ remote's ruleset and PR review are the backstop.
 import json
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 from typing import NamedTuple
 
-from . import config
+from . import layout
 
-KIT = ".epicycle"
 # Where a rule applies.
 EVERY = "every checkout"
 MAIN = "the main checkout"
-# The kinds of checkout holding .epicycle/ a command targets.
+# The kinds of checkout in a workspace a command targets.
 MAIN_CHECKOUT = "main"
 # A linked worktree, or a target the guard cannot resolve.
 OTHER_CHECKOUT = "other"
@@ -422,32 +420,29 @@ def invocation(name, args, here):
 
 
 class Checkouts:
-    """The kind of checkout per directory: MAIN_CHECKOUT, OTHER_CHECKOUT, or None for no rules."""
+    """The kind of checkout per directory, by the workspace layout: MAIN_CHECKOUT for a primary
+    checkout, OTHER_CHECKOUT for any other directory in a workspace, None outside one. A directory
+    not yet created takes the place of its nearest existing ancestor."""
 
     def __init__(self):
         self.cache = {}
 
     def __call__(self, directory):
-        if directory is None or not os.path.isdir(directory):
+        if directory is None:
             return OTHER_CHECKOUT
-        if directory not in self.cache:
-            self.cache[directory] = self.read(directory)
-        return self.cache[directory]
+        found = Path(os.path.abspath(directory))
+        while not found.is_dir() and found != found.parent:
+            found = found.parent
+        if str(found) not in self.cache:
+            self.cache[str(found)] = self.read(found)
+        return self.cache[str(found)]
 
     @staticmethod
     def read(directory):
-        result = subprocess.run(
-            ["git", "-C", directory, "rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir"],
-            capture_output=True, text=True, env=dict(config.project_env(), LC_ALL="C"))
-        if result.returncode != 0:
-            if "not a git repository" in result.stderr or "must be run in a work tree" in result.stderr:
-                return None
-            raise RuntimeError(f"git cannot find the checkout holding {directory}: {result.stderr.strip()}")
-        top, git_dir, common_dir = result.stdout.splitlines()[:3]
-        if not (Path(top) / KIT).exists():
+        place = layout.locate(directory)
+        if place is None:
             return None
-        main = Path(git_dir).resolve() == (Path(directory) / common_dir).resolve()
-        return MAIN_CHECKOUT if main else OTHER_CHECKOUT
+        return MAIN_CHECKOUT if place.kind == "primary" else OTHER_CHECKOUT
 
 
 def judge(words, here, checkouts):
@@ -515,7 +510,8 @@ def check(command, cwd, checkouts=None):
 
 # --- the hook ---------------------------------------------------------------------------------
 
-USAGE = "usage: guard-git-command < <PreToolUse payload> | guard-git-command --cwd <dir> -- <command>"
+NAME = "epc guard"
+USAGE = "usage: {name} < <PreToolUse payload> | {name} --cwd <dir> -- <command>"
 
 
 class Refusal(Exception):
@@ -526,7 +522,7 @@ def read_payload(args, stdin):
     """(cwd, command) from a PreToolUse payload on stdin or `--cwd <dir> -- <command>`."""
     if args:
         if len(args) != 4 or args[0] != "--cwd" or args[2] != "--":
-            raise Refusal(USAGE)
+            raise Refusal(USAGE.format(name=NAME))
         return args[1], args[3]
     try:
         payload = json.loads(stdin.read())
@@ -546,17 +542,16 @@ def read_payload(args, stdin):
     return cwd, command
 
 
-def main(here, args, stdin):
+def main(args, stdin):
     """The hook's exit status: 0 allows the command, 2 blocks it with the reason on stderr."""
-    here = Path(here).resolve()
     try:
         cwd, command = read_payload(args, stdin)
-        reason = check(command, os.path.abspath(cwd))
+        reason = check(command, os.path.abspath(cwd), Checkouts())
     except Refusal as error:
         reason = f"the guard cannot read its input and fails closed ({error})"
     except Exception as error:
         reason = f"the guard failed and fails closed ({type(error).__name__}: {error})"
     if reason:
-        print(f"Blocked by {here}: {reason} (AGENTS.md, Git).", file=sys.stderr)
+        print(f"Blocked by {NAME}: {reason} (AGENTS.md, Git).", file=sys.stderr)
         return 2
     return 0

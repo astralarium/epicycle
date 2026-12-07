@@ -506,7 +506,7 @@ class HookTest(unittest.TestCase):
         git("commit", "-q", "--no-verify", "--allow-empty", "-m", "feat: y", cwd=work)
         return work
 
-    def test_hooks_and_the_guard_leave_no_bytecode_in_the_kit_copy(self):
+    def test_the_hooks_leave_no_bytecode_in_the_kit_copy(self):
         # Bytecode on and written in place, as a consumer's interpreter may have it.
         self.env = {k: v for k, v in self.env.items() if k != "PYTHONPYCACHEPREFIX"}
         work = self.lfs_consumer(lfs=True)
@@ -514,9 +514,6 @@ class HookTest(unittest.TestCase):
         git("add", "code.txt", cwd=work)
         self.commit(work, "feat: add code")
         git("push", "-q", "origin", "feature", cwd=work, env=self.env)
-        guard = run(work / ".epicycle" / "bin" / "guard-git-command", "--cwd", work, "--", "git reset --hard",
-                    cwd=work, env=self.env, check=False)
-        self.assertEqual(guard.returncode, 2, guard.stderr)
         self.assertIn("git-lfs pre-push", lfs_log(self.dir))
         self.assertEqual([str(p.relative_to(work)) for p in (work / ".epicycle").rglob("__pycache__")], [])
 
@@ -556,42 +553,6 @@ class HookTest(unittest.TestCase):
         result = git("push", "-q", "origin", "feature", cwd=work, env=env, check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("pre-push: git-lfs is missing", result.stderr)
-
-    def test_worktree_add_runs_the_new_worktrees_own_post_checkout_and_none_before_the_kit(self):
-        main = self.dir / "main"
-        git("init", "-q", "-b", "main", main, cwd=self.dir)
-        (main / "README.md").write_text("# project\n")
-        git("add", "README.md", cwd=main)
-        git("commit", "-q", "-m", "chore: start", cwd=main)
-        before_kit = git("rev-parse", "HEAD", cwd=main).stdout.strip()
-        take_kit(main, config())
-        (main / ".gitattributes").write_text(LFS_ATTRIBUTES)
-        git("add", "-A", cwd=main)
-        self.commit(main, "chore: take epicycle", env=self.env)
-        # Another kit commit's post-checkout: the kit's, logging the path of the copy that runs.
-        git("switch", "-q", "-c", "other", cwd=main)
-        hook = main / ".epicycle" / "hooks" / "post-checkout"
-        shebang, rest = hook.read_text().split("\n", 1)
-        hook.write_text(f"{shebang}\nimport os; open(os.environ['KIT_TEST_HOOK_LOG'], 'a')"
-                        f".write(os.path.realpath(__file__) + '\\n')\n{rest}")
-        git("commit", "-q", "-am", "chore: take another kit commit", cwd=main)
-        git("switch", "-q", "main", cwd=main, env=self.env)
-        self.assertIn("git-lfs post-checkout", lfs_log(self.dir))
-
-        hook_log = self.dir / "hooks.log"
-        env = dict(self.env, KIT_TEST_HOOK_LOG=str(hook_log))
-        (self.dir / "lfs.log").unlink()
-        git("worktree", "add", "-q", "../other", "other", cwd=main, env=env)
-        own = (self.dir / "other" / ".epicycle" / "hooks" / "post-checkout").resolve()
-        self.assertEqual(hook_log.read_text().split(), [str(own)])
-        self.assertEqual(lfs_log(self.dir).count("git-lfs post-checkout"), 1)
-
-        hook_log.unlink()
-        (self.dir / "lfs.log").unlink()
-        git("worktree", "add", "-q", "--detach", "../old", before_kit, cwd=main, env=env)
-        self.assertTrue((self.dir / "old" / "README.md").is_file())
-        self.assertFalse(hook_log.exists())
-        self.assertEqual(lfs_log(self.dir), "")
 
     def test_post_checkout_passes_git_lfs_through_in_a_checkout_whose_config_holds_a_removed_field(self):
         work = self.dir / "work"

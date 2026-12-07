@@ -21,7 +21,7 @@ Aim:
   user reads the PR list, does the items marked for them and merges.
 
 The kit is `astralarium/epicycle`: public; merge commits only; `main` protected, admins
-included; head branches deleted on merge. Its primary checkout is `<ws>/main` in the kit's
+included; head branches deleted on merge. Its primary checkout is `<ws>/main/epicycle` in the kit's
 workspace, `user.email` the user's GitHub noreply address.
 
 Delivers:
@@ -72,7 +72,7 @@ The kit on `main` of `astralarium/epicycle`, released as `v0.1.0`: PRs epicycle#
 | Package | PyPI `epicycle`: a standard-library bootstrap (`packaging/epicycle_bootstrap.py`) running the pinned copy's `bin/epicycle` inside a checkout holding `.epicycle/`, else the newest release's; it routes `clone` and `convert` to the newest release everywhere, where no kit implements them yet; `--kit <version>`. 0.1.0 on PyPI installs `epicycle` and `ecy`; `main` installs `epicycle` and `epc` |
 | Config | `epicycle.json`: `version`, `commit`, `skills`, `agents`, `gate` (`command`, `directory`, `skip`), `scopes` (`list`, `command`), `lfs`, `protected` (`lib/epicycle/config.py`) |
 | Hooks | `pre-commit` runs the gate unless the commit touches only skip paths; `commit-msg` holds conventional commits with the listed scopes; `pre-push` refuses a remote ref deletion, a non-fast-forward update and an update of a `protected` branch; the Git LFS pass-through hooks; `post-checkout` hands off to a new worktree's own copy |
-| Guard | `bin/guard-git-command`, a rule table in `lib/epicycle/guard.py`, serving Claude Code and Codex `PreToolUse` hooks and `--cwd <dir> -- <command>`. Every checkout: `commit -n`/`--no-verify`, `push --no-verify`, every `git stash` but `list` and `show`, `gh pr merge`. The main checkout: `reset --hard`, `checkout -f`, `switch -f`/`--discard-changes`, `clean -f` without `-n`. A literal `cd` or `git -C` sets the target, else the payload's `cwd`; an unresolved target takes the every-checkout rules; unparseable text passes; a guard crash blocks |
+| Guard | `epc guard`, a rule table in `lib/epicycle/guard.py`, serving Claude Code and Codex `PreToolUse` hooks and `--cwd <dir> -- <command>`. Every checkout: `commit -n`/`--no-verify`, `push --no-verify`, every `git stash` but `list` and `show`, `gh pr merge`. The main checkout: `reset --hard`, `checkout -f`, `switch -f`/`--discard-changes`, `clean -f` without `-n`. A literal `cd` or `git -C` sets the target, else the payload's `cwd`; an unresolved target takes the every-checkout rules; unparseable text passes; a guard crash blocks |
 | Blocks | `conventions` (Writing, Git, Delegation), `verify`, `ui-workflow`, `ui-driver`, kept between `<!-- epicycle:<name> -->` markers and compared word for word |
 | Skills and agents | `skills/deliver/` (232 lines: changes and epics, an epic branch receiving task branches by `--no-ff` merge, sixteen Workflow keys); `agents/implementer.md`, `agents/reviewer.md`, both `model: opus`; the kit's own verify skill in `docs/skills/verify/` |
 | Tests | `./check`: `bin/epicycle check` on the kit, `tests/test_*.py`, `tests/test-distribution` against fixture consumers; the package tests need a build venv (`DEVELOPMENT.md`) |
@@ -94,14 +94,14 @@ layout's places.
 - Sessions open in the kit's workspace folder, `<ws>`. Until `epc convert` writes its
   files (feature 4), they are made by hand: `.epicycle` links to `main`; `.claude/`,
   `.agents/` and `.codex/` link the kit's skills, agents and guard through it; `AGENTS.md`
-  imports `main/AGENTS.md`. Codex trusts that path first, a user check on the milestone.
+  imports `main/AGENTS.md`. Codex checks wait on #28.
 - `main/` is the primary checkout. It stays on `main` and only fast-forwards.
 - A feature, from `main/`, after `git fetch`:
   `git worktree add --no-track -b <branch> ../<branch folder> <base>`, the base
   `origin/main`, or the previous feature's branch while it is unmerged.
 - A task: `git worktree add --no-track -b task/<branch>/<task> ../.tasks/<branch folder>/<task>
   <branch>`. The implementer and the reviewer work there.
-- Landing a reviewed task, in its task worktree, until `epc land` (task 5.5) exists:
+- Landing a reviewed task, in its task worktree, until `epc worktree squash` (task 5.5) exists:
   `git switch --detach <branch>`, `git merge --squash task/<branch>/<task>`, a commit with
   the trailer `Task: <n>`, the check; then, in the feature worktree,
   `git merge --ff-only <commit>` and `git push -u origin <branch>`; then `git worktree remove`
@@ -188,13 +188,14 @@ PRs are the status board:
 A workspace is a folder holding a collection of repos; a single-repo project is a collection
 of one. The user opens the editor and agent sessions there. The folder holds plain files; it
 is no git repository. The branch folder is the branch name with `/` as `-`; the primary
-folder is `main`, whatever each repo's default branch.
+folder is `main`, whatever each repo's default branch. One repo or several, the layout is the
+same, so adding a repo moves no checkout.
 
-| Checkout | One repo | Several repos |
-|---|---|---|
-| primary | `<ws>/main` | `<ws>/main/<repo>` |
-| feature worktree | `<ws>/<branch folder>` | `<ws>/<branch folder>/<repo>` |
-| task worktree | `<ws>/.tasks/<branch folder>/<task>` | `<ws>/.tasks/<branch folder>/<task>/<repo>` |
+| Checkout | Path |
+|---|---|
+| primary | `<ws>/main/<repo>` |
+| feature worktree | `<ws>/<branch folder>/<repo>` |
+| task worktree | `<ws>/.tasks/<branch folder>/<task>/<repo>` |
 
 - Every feature and task folder holds every repo of the workspace by default, so `../<repo>`
   resolves in every folder. `epc worktree add --peers` limits the peers to a subset.
@@ -202,10 +203,13 @@ folder is `main`, whatever each repo's default branch.
   branch, read-only by the guard's rule. In a feature folder it is each repo the feature leaves unchanged, at
   `origin/<default branch>`, moved forward by `sync`. In a task folder it is every repo but
   the task's, at the feature folder's `HEAD` for that repo, fixed for the task's life.
-- A checkout's kind comes from the layout and git's own worktree lock. A checkout whose `.git`
-  is a directory is the primary. A linked worktree whose admin dir holds a `locked` file with
-  the reason `epicycle peer` is a peer. Any other path under `<ws>/.tasks/` is a task, and any
-  other linked worktree a feature.
+- A directory's checkout is the nearest folder up holding `.git`; its kind comes from that `.git`
+  and git's own worktree lock. A `.git` directory at a listed repo's primary path is the
+  primary. A linked worktree of a listed repo whose admin dir holds a `locked` file with the
+  reason `epicycle peer` is a peer; any other one is a task under `<ws>/.tasks/` and a feature
+  elsewhere, wherever it sits. Any other `.git` directory or file (a clone, a submodule, a
+  separate git dir) gives no kind, and the guard's every-checkout rules alone. The repo, branch
+  folder and task come from the checkout's place in the layout where it sits at one.
 - The kind is read as files, running no git: the worktree's `.git` file names its gitdir (a
   relative path is relative to the worktree), and the gitdir holds `locked`. It holds under
   git's reftable ref format, mid-rebase and mid-bisect, and a feature worktree an agent
@@ -257,16 +261,17 @@ The workspace root holds the kit and the agent harness; a repo holds neither (Co
 
 | Command | Scope |
 |---|---|
-| `epc clone <url> [<path>]` | runs outside a workspace; builds one |
-| `epc convert [<path>]` | converts the checkout holding `<path>` (default: the current directory) in place |
-| `epc repo add <url> [<name>]` | the workspace; migrates the one-repo layout when a second repo joins |
-| `epc worktree add <branch>`, `--task <task> <branch>` | the workspace; `--repo`, else the repo holding the current directory; `--repo` is required at a several-repo root; `--peers <name>,…` or `--peers none` limits the peers |
-| `epc worktree remove <branch>`, `--task <task> <branch>` | the workspace; a branch name, never a path |
+| `epc init [<dir>]` | runs outside a workspace; builds an empty one at `<dir>` (default: the current directory) |
+| `epc clone [<name>=]<url>... [-t <dir>]` | runs outside a workspace; `init`, then `repo add`; `<dir>` defaults to the repo's name with one URL and is required with several |
+| `epc convert [[<name>=]<path>...] [-t <dir>]` | the checkouts holding the paths (default: the current directory): one converts in place, several join one workspace at `<dir>`, an existing workspace included |
+| `epc repo add [<name>=]<url>...` | the workspace; all or none |
+| `epc worktree add <branch>`, `--task <task> <branch>` | the workspace; `--repo <name>[,…]`, repeatable, else the repo holding the current directory; `--repo` is required at the root of a workspace of several repos; `--peers <name>,…` or `--peers none` limits the peers |
+| `epc worktree remove <branch>...`, `--task <task> <branch>` | the workspace; branch names, never paths |
 | `epc worktree list`, `epc sync`, `epc doctor` | the workspace |
 | `epc install`, `epc update` | the checkout holding the current directory: its pin and marked blocks; outside any checkout, the workspace: its pin and harness |
 | `epc hook <name>` | the checkout holding the current directory; the git hook shims call it |
 | `epc guard` | the command an agent is about to run; the harness's pre-command hooks call it |
-| `epc watch --pr <n> [--since <time>]` | the checkout holding the current directory: its origin's PRs and labelled issues |
+| `epc watch --pr [<repo>#]<n>... [--since <time>]` | the checkout holding the current directory: its origin's PRs and labelled issues; `<repo>#` names another repo's PR |
 
 ## Config
 
@@ -295,11 +300,33 @@ other field.
 - The commands are shell strings and get no kit environment variables: they read `$PWD` and
   git.
 
-The workspace's `<ws>/epicycle.json`: `repos`, name to an object holding `origin` (the URL)
-and, for a repo holding no `epicycle.json` of its own, its `check` and `checkout` in the repo
-config's shape; `version` and `commit`, the workspace's pin, which the harness and every
-command but `epc hook` run. A checkout takes its own `epicycle.json`, else its repo's entry in
-the workspace's.
+The workspace's `<ws>/epicycle.json`: `repos`, name to an object holding `remotes` (remote
+name to URL, `origin` required) and, for a repo holding no `epicycle.json` of its own, its
+`check` and `checkout` in the repo config's shape; `version` and `commit`, the workspace's
+pin, which the harness and every command but `epc hook` run. A checkout takes its own
+`epicycle.json`, else its repo's entry in the workspace's.
+
+```json
+{
+  "repos": {
+    "api": {"remotes": {"origin": "git@github.com:acme/api", "upstream": "git@github.com:other/api"}}
+  },
+  "version": "0.2.0", "commit": "<sha>"
+}
+```
+
+- A workspace is a folder, itself no checkout, whose `epicycle.json` holds `repos`. `repos`
+  may be empty (`epc init`), and a listed repo's primary checkout may be absent (`epc sync`
+  clones it). A folder inside another git checkout is a workspace only while it holds a listed
+  repo's primary checkout: a fixture committed in a repo is no workspace.
+- The config is the record of the workspace's repos; the commands are the interface:
+  `repo add` writes an entry, and `sync` brings the disk to a hand-edited or shared config. It
+  adds missing checkouts and remotes and changes nothing else: a remote whose URL differs, and
+  a remote or checkout the config omits, are reported.
+- A repo name is the key and the repo's folder: letters, digits, `.`, `_` and `-`, opening
+  with neither `.` nor `-`. Two names equal ignoring case, a name repeated in `repos` and two
+  entries with one `origin` are refused. A name defaults to the URL's last segment;
+  `<name>=<url>` sets it, and a name already held is refused, suggesting `<owner>-<name>`.
 
 | Fact | Home |
 |---|---|
@@ -386,8 +413,8 @@ the workspace, so they land with it: tasks 4.2, 4.3, 4.6 and 4.7.
 | 1 | `refactor/config` | 1.1 `epc`, the one command, and `epc doctor`; 1.2 `check` and `checkout`; 1.3 the whole kit, free scopes; 1.4 detected Git LFS, the default branch kept; 1.5 no Workflow section; 1.6 model tiers; 1.7 optional verify skill | `epicycle.json` as the pin, `check` and `checkout`; nothing else to configure |
 | 2 | `feat/pr-status-board` | 2.1 PRs as the status board; 2.2 notifications research; 2.3 work tracking research; 2.4 tracking on the provider; 2.5 the plan in its repos; 2.6 watch while waiting on the user; 2.7 local notes; 2.8 milestone fixes | draft, ready and the `action-needed` label in deliver; a watcher while the user is awaited; tracking on the provider, the plan a design doc in the kit |
 | 3 | `feat/role-agents` | 3.1 role agents; 3.2 Codex agents; 3.3 milestone fixes | agents carrying their whole role, on Claude Code and Codex |
-| 4 | `feat/workspaces` | 4.1 layout and workspace config; 4.2 version folders, `epc` from anywhere; 4.3 hook shims; 4.4 clone; 4.5 convert; 4.6 the workspace as the agent harness; 4.7 no kit copy in a repo; 4.8 doctor in a workspace; 4.9 repo add | the layout function, the workspace config, `epc clone`, `convert`, `repo add`, `epc` the same from anywhere; distribution by version folders, hook shims and the harness at the workspace root |
-| 5 | `feat/worktree-commands` | 5.1 worktree add; 5.2 worktree remove; 5.3 every repo in every folder; 5.4 sync; 5.5 land | `epc worktree add`, `worktree remove`, peers, `sync` (unused version folders too), `land` |
+| 4 | `feat/workspaces` | 4.1 layout and workspace config; 4.2 version folders, `epc` from anywhere; 4.3 hook shims; 4.4 clone; 4.5 convert; 4.6 the workspace as the agent harness; 4.7 no kit copy in a repo; 4.8 doctor in a workspace; 4.9 repo add; 4.10 milestone fixes; 4.11 one layout, remotes; 4.12 convert fixes; 4.13 milestone fixes | the layout function, the workspace config, `epc clone`, `convert`, `repo add`, `epc` the same from anywhere; distribution by version folders, hook shims and the harness at the workspace root |
+| 5 | `feat/worktree-commands` | 5.1 worktree add; 5.2 worktree remove; 5.3 every repo in every folder; 5.4 sync; 5.5 worktree squash; 5.6 several repos per command | `epc worktree add`, `worktree remove`, peers, `sync` (unused version folders too), `worktree squash`; `init`, and several repos, paths, branches or PRs per command |
 | 6 | `feat/worktree-list` | 6.1 worktree list | `epc worktree list` |
 | 7 | `feat/guard-worktrees` | 7.1 guard for the layout | the guard's branch, primary-checkout and feature-worktree rules |
 | 8 | `feat/deliver-essentials` | 8.1 deliver, the essentials; 8.2 agents and conventions on the delivery model | deliver rewritten on the delivery model, generic, at most 90 lines |
@@ -727,7 +754,7 @@ consumer edit, except 1.8 and 1.9:
   - epc doctor names a missing or edited Codex agent.
   - epc update rewrites the Codex agents and keeps a project's own.
 - **Check**: `./check`.
-- **Verified by**: agent. The user's Codex run falls at the first consumer, a user check there.
+- **Verified by**: agent. A Codex run waits on #28.
 
 ### 3.3 Milestone fixes
 
@@ -925,12 +952,8 @@ consumer edit, except 1.8 and 1.9:
     are, writes the workspace config, pins the workspace and places its version's folder as
     `clone` does, writes the shims in a repo holding its own `epicycle.json` and runs
     `setup`.
-  - A checkout already at `<folder>/main` converts where it sits: `<folder>` becomes the
-    workspace, and the worktrees already at the layout's places stay. A `.epicycle` link at
-    `<folder>` is removed.
   - The kit's own checkout converts into a workspace pinned to `main` (task 4.2).
-  - A folder of checkouts converts into a several-repo workspace, each at
-    `<path>/main/<repo>`.
+  - A folder of checkouts converts into a workspace, each at `<path>/main/<repo>`.
   - A repo without `epicycle.json` converts the same way, its git hooks left alone.
   - A fresh clone converts with `epc convert .`: a cloud environment's setup script runs it,
     and sessions opened at that path find the workspace.
@@ -948,8 +971,6 @@ consumer edit, except 1.8 and 1.9:
   - epc convert repairs and lists the linked worktrees, leaving them in place.
   - epc convert turns a folder of checkouts into a several-repo workspace.
   - epc convert refuses a checkout in the middle of a rebase.
-  - epc convert on a checkout already at main under its folder moves nothing, writes the
-    workspace config and removes a .epicycle link beside it.
   - epc convert of the kit's own checkout pins the workspace to main and fetches nothing.
   - epc convert of a repo holding epicycle.json writes the shims and unsets its
     core.hooksPath.
@@ -1090,10 +1111,12 @@ consumer edit, except 1.8 and 1.9:
 - **Goal**: `epc repo add <url> [<name>]` adds a repo to a workspace: it clones into the
   primary folder, adds the repo to `repos`, writes the shims where the repo holds its own
   `epicycle.json`, runs `setup` and refreshes the workspace files. Adding a second repo
-  migrates the one-repo layout first: the primary checkout moves to `<ws>/main/<repo>`
-  (`git worktree repair`) and each feature and task worktree one level down
-  (`git worktree move`). It refuses while a checkout holds a rebase or merge in progress or a
-  locked worktree.
+  migrates the one-repo layout first: the primary checkout moves to `<ws>/main/<repo>` and
+  each feature and task worktree one level down, by renames that roll back on any failure,
+  then `git worktree repair`. The new repo is cloned and its config and hooks checked before
+  anything moves. When checkouts move, it refuses beforehand a checkout holding a rebase or
+  merge in progress, a locked worktree or a moving worktree with checked-out submodules; a
+  repo joining a several-repo workspace moves none.
 - **Repo**: kit. Files: `bin/epc`, `lib/epicycle/`, `tests/`.
 - **Acceptance tests**:
   - epc repo add to a one-repo workspace moves the primary checkout and its feature and
@@ -1107,6 +1130,93 @@ consumer edit, except 1.8 and 1.9:
 - **Check**: `./check`.
 - **Verified by**: agent.
 
+### 4.11 One layout, remotes
+
+- **Feature**: 4, `feat/workspaces`.
+- **Goal**: every workspace takes one layout, and a repo's entry holds its remotes (Workspaces,
+  Config).
+  - The layout puts each checkout under the repo's name, one repo or several:
+    `<ws>/main/<repo>`, `<ws>/<branch folder>/<repo>`,
+    `<ws>/.tasks/<branch folder>/<task>/<repo>`. The path function, its reverse, `clone`,
+    `convert`, `repo add`, the harness (`AGENTS.md` importing `main/<repo>/AGENTS.md`, the
+    links, the editor settings), `doctor` and the guard follow it. `repo add` moves no
+    checkout: the one-repo migration goes, with its refusals.
+  - A workspace is a folder, itself no checkout, whose `epicycle.json` holds `repos`; `repos`
+    may be empty, and a listed primary checkout may be absent. Inside another git checkout it
+    holds a listed primary checkout, so a committed fixture is no workspace.
+  - A repos entry holds `remotes`, remote name to URL, `origin` required, in place of
+    `origin`. `clone` and `repo add` write `origin`; `convert` writes each remote of the
+    checkout.
+  - Repo names follow Config: the character set, and the refusals of names equal ignoring
+    case, a repeated name and a shared `origin`.
+  - The launcher ships the layout module (task 4.2), so all of this lands before `v0.2.0`.
+- **Repo**: kit. Files: `bin/epc`, `lib/epicycle/`, `packaging/`, `blocks/workspace.md`,
+  `README.md`, `DEVELOPMENT.md`, `AGENTS.md`, `tests/`.
+- **Acceptance tests**:
+  - The layout puts a one-repo workspace's checkouts under the repo's name.
+  - The layout finds a workspace whose repos are empty or whose primary checkouts are absent.
+  - A repos entry without remotes.origin is refused, naming the repo.
+  - A repo name holding a character outside letters, digits, dot, underscore and hyphen is
+    refused.
+  - Two repo names equal ignoring case are refused.
+  - A workspace config repeating a repo name is refused.
+  - Two repos with one origin are refused.
+  - epc clone puts the primary checkout at main under the repo's name and records its origin
+    under remotes.
+  - epc convert records each remote of the checkout.
+  - epc repo add to a one-repo workspace moves no checkout.
+  - The workspace AGENTS.md imports each repo's AGENTS.md under main.
+- **Check**: `./check`.
+- **Verified by**: agent.
+
+### 4.12 Convert fixes
+
+- **Feature**: 4, `feat/workspaces`.
+- **Goal**: `convert` refuses a bare repo and names a linked worktree's branch folder under
+  the reftable ref format.
+  - A repo whose `core.bare` is true is refused before anything moves, named a bare repo:
+    a bare repo at `<proj>/.git` holding linked worktrees, a bare clone, and a `.git` file
+    naming a bare repo, converted alone or held in a folder of checkouts. Git reads
+    `core.bare`, so a `config.worktree` under `extensions.worktreeConfig` counts.
+  - Under reftable each worktree's `HEAD` file is the stub `ref: refs/heads/.invalid`. The
+    layout reads files alone and takes the stub for no branch; `convert` and the refusal of
+    `epc hook` outside a workspace read the branch with git, so the `git worktree move` they
+    name reaches the branch folder.
+- **Repo**: kit. Files: `lib/epicycle/`, `tests/`.
+- **Acceptance tests**:
+  - epc convert refuses a repo whose core.bare is true in its config or its config.worktree,
+    naming it a bare repo before anything moves.
+  - epc convert refuses a bare clone and a checkout whose .git file names a bare repo, alone
+    or in a folder of checkouts, naming each a bare repo.
+  - epc convert names the branch folder of a linked worktree outside the workspace under the
+    reftable ref format.
+  - The layout reads no branch from the HEAD file of a reftable worktree.
+  - epc hook in a linked worktree outside its primary's workspace refuses naming the move
+    under the reftable ref format.
+- **Check**: `./check`.
+- **Verified by**: agent.
+
+### 4.13 Milestone fixes
+
+- **Feature**: 4, `feat/workspaces`.
+- **Goal**: the fixes of feature 4's milestone review.
+  - The `git worktree move` that `convert` and the refusal of `epc hook` name runs as
+    printed: it makes the branch folder first and runs through the primary checkout,
+    `mkdir -p <ws>/<branch folder> && git -C <primary> worktree move <checkout> <ws>/<branch folder>/<repo>`.
+  - Deliver's worktree commands, run in the primary checkout, follow the layout: features at
+    `../../<branch folder>/<repo>`, tasks at `../../.tasks/<branch folder>/<task>/<repo>`.
+  - `doctor` names the `epc repo add <origin> <repo>` that restores a listed repo's missing
+    primary checkout.
+  - `convert` names, among the hand-updates, each remote whose URL is a relative path, with
+    the path it named before the move.
+- **Repo**: kit. Files: `bin/epc`, `lib/epicycle/`, `skills/deliver/SKILL.md`, `tests/`.
+- **Acceptance tests**:
+  - The printed move of a linked worktree outside its workspace places it as a feature.
+  - epc doctor names the epc repo add that restores a missing primary checkout.
+  - epc convert names each relative remote URL with the path it named before the move.
+- **Check**: `./check`.
+- **Verified by**: agent.
+
 ### 5.1 Worktree add
 
 - **Feature**: 5, `feat/worktree-commands`.
@@ -1114,7 +1224,7 @@ consumer edit, except 1.8 and 1.9:
   4.1) and runs each checkout's `setup`.
   - `epc worktree add <branch> [--base <ref>] [--repo <name>]… [--plan <doc>]`: a
     feature worktree in each named repo; without `--repo`, the repo holding the current
-    directory, and at a several-repo workspace's root `--repo` is required. After a fetch, a
+    directory, and at the root of a workspace of several repos `--repo` is required. After a fetch, a
     new branch is created explicitly from its base,
     `git worktree add --no-track -b <branch> <path> <base>`, the base `origin/<default
     branch>` unless given; a name already on that repo's remote is refused. An existing local
@@ -1130,7 +1240,7 @@ consumer edit, except 1.8 and 1.9:
   - Outside a workspace it refuses, naming `epc convert`.
 - **Repo**: kit. Files: `bin/epc`, `lib/epicycle/`, `tests/`.
 - **Acceptance tests**:
-  - epc worktree add puts a feature worktree at the branch folder, on a branch created
+  - epc worktree add puts a feature worktree under the branch folder, on a branch created
     from origin's default branch.
   - epc worktree add in a several-repo workspace puts each named repo's worktree under
     the branch folder.
@@ -1144,7 +1254,7 @@ consumer edit, except 1.8 and 1.9:
   - epc worktree add names git's worktree after the branch folder.
   - A failing setup leaves the worktree in place and exits non-zero.
   - epc worktree add without --repo takes the repo holding the current directory, and
-    refuses at a several-repo workspace's root.
+    refuses at the root of a workspace of several repos.
   - epc worktree add outside a workspace refuses, naming epc convert.
 - **Check**: `./check`.
 - **Verified by**: agent.
@@ -1254,10 +1364,10 @@ consumer edit, except 1.8 and 1.9:
 - **Check**: `./check`.
 - **Verified by**: agent.
 
-### 5.5 Land
+### 5.5 Worktree squash
 
 - **Feature**: 5, `feat/worktree-commands`.
-- **Goal**: `epc land <task>` lands a reviewed task on its feature branch as one commit, the
+- **Goal**: `epc worktree squash <task>` lands a reviewed task on its feature branch as one commit, the
   sequence deliver spelled out in plain git. In the task worktree it detaches at the feature
   branch's head, squashes the task branch with `git merge --squash`, and commits with the
   task's summary and the trailer `Task: <n>` (pre-commit runs `check.commit`). It then
@@ -1271,14 +1381,64 @@ consumer edit, except 1.8 and 1.9:
   branch, fix it there, land again.
 - **Repo**: kit. Files: `bin/epc`, `lib/epicycle/`, `README.md`, `tests/`.
 - **Acceptance tests**:
-  - epc land squashes a task into one commit on its feature branch with its Task trailer.
-  - epc land pushes the feature branch and removes the task worktree and its branch.
-  - epc land removes the task folder's locked peers.
-  - epc land prints each git command it runs.
-  - epc land reapplies a task onto a feature branch rebased under it.
-  - epc land refuses a reapplied task whose diff differs from the task's.
-  - epc land leaves the feature branch unchanged when the squash conflicts.
-  - epc land leaves the feature branch unchanged when the check fails.
+  - epc worktree squash makes a task one commit on its feature branch with its Task trailer.
+  - epc worktree squash pushes the feature branch and removes the task worktree and its branch.
+  - epc worktree squash removes the task folder's locked peers.
+  - epc worktree squash prints each git command it runs.
+  - epc worktree squash reapplies a task onto a feature branch rebased under it.
+  - epc worktree squash refuses a reapplied task whose diff differs from the task's.
+  - epc worktree squash leaves the feature branch unchanged when the squash conflicts.
+  - epc worktree squash leaves the feature branch unchanged when the check fails.
+- **Check**: `./check`.
+- **Verified by**: agent.
+
+### 5.6 Several repos per command
+
+- **Feature**: 5, `feat/worktree-commands`.
+- **Goal**: commands take several repos, paths, branches or PRs at once, and `sync` brings
+  the disk to the workspace config (Workspaces, Config).
+  - `epc init [<dir>]` writes an empty workspace at `<dir>` (default: the current
+    directory): `epicycle.json` with empty `repos` and the newest release's pin, its version
+    folder and the harness. It refuses inside a workspace or a checkout.
+  - `epc repo add [<name>=]<url>...` clones every repo and checks its config and hooks before
+    listing any; one failure removes the clones and lists none. Each takes its name (Config),
+    `remotes.origin`, its shims, its `setup` and its peers (task 5.3); the harness is
+    refreshed once.
+  - `epc clone [<name>=]<url>... [-t <dir>]` runs `init` at `<dir>`, then `repo add`. `<dir>`
+    defaults to the repo's name with one URL and is required with several. Inside a workspace
+    it refuses, naming `epc repo add`. A rerun keeps the checkouts and the config.
+  - `epc convert [[<name>=]<path>...] [-t <dir>]`: one path converts as task 4.5 states.
+    Several join one workspace at `<dir>`, defaulting to their common parent when each
+    checkout sits directly in it; the parent's other checkouts stay. A `<dir>` holding a
+    workspace adds the checkouts to it. Every refusal, a move across filesystems among them,
+    comes before anything moves, and a failed move puts every checkout back.
+  - `epc sync` clones each repo the config lists and the disk lacks, with its `setup`,
+    shims and peers, and adds each remote the config lists and a primary lacks. It reports a
+    remote whose URL differs and a remote or checkout the config omits, and changes neither.
+  - `epc worktree remove <branch>...` checks every branch against task 5.2's refusals before
+    removing any.
+  - `--repo <name>,…` beside the repeated `--repo` on `worktree add`.
+  - `epc watch --pr [<repo>#]<n>...` watches PRs of several repos; a bare number names the
+    checkout's repo.
+- **Repo**: kit. Files: `bin/epc`, `lib/epicycle/`, `packaging/`, `README.md`, `tests/`.
+- **Acceptance tests**:
+  - epc init builds an empty workspace with its pin and harness.
+  - epc init inside a workspace refuses.
+  - epc repo add clones several repos and lists each in the workspace config.
+  - epc repo add takes the name before an equals sign.
+  - epc repo add refuses a name the workspace holds, suggesting the owner-prefixed name.
+  - epc repo add with one failing repo lists none and leaves no clone.
+  - epc clone of several URLs builds one workspace holding each.
+  - epc clone of several URLs without -t refuses.
+  - epc convert of several checkouts in one folder makes it a workspace holding them and
+    leaves its other checkouts in place.
+  - epc convert -t at an existing workspace adds the checkouts to it.
+  - epc sync clones a repo the config lists and the disk lacks.
+  - epc sync adds a remote the config lists and reports one whose URL differs.
+  - epc sync reports a checkout the config omits and leaves it in place.
+  - epc worktree remove of several branches removes none when one is refused.
+  - epc worktree add takes a comma-separated --repo.
+  - epc watch wakes on a PR of another repo of the workspace.
 - **Check**: `./check`.
 - **Verified by**: agent.
 
@@ -1385,9 +1545,9 @@ consumer edit, except 1.8 and 1.9:
       every task is reviewed.
     - Settle: the implementer answers each blocking finding *fixed* or *disputed* with
       evidence; the reviewer confirms; advisory findings get one pass.
-    - Land: `epc land <task>` (task 5.5). A squash that conflicts or fails its check leaves
+    - Land: `epc worktree squash <task>` (task 5.5). A squash that conflicts or fails its check leaves
       the feature branch unchanged: the implementer merges the feature branch into the task
-      branch and fixes it there, the reviewer confirms once, and `epc land` reruns.
+      branch and fixes it there, the reviewer confirms once, and `epc worktree squash` reruns.
     - A repo without its own `epicycle.json` runs no pre-commit check: deliver runs its
       `check.commit`, from the workspace config, before each commit lands.
   - **Stop rules**: late fix, dispute (a senior-tier ruling), stuck check (a senior-tier
@@ -1513,8 +1673,8 @@ A senior-tier review runs at the end of each feature, before its PR is marked re
 | 1 `refactor/config` | the one command; the config's closed schema; each removed field and Workflow key with its new home; no model names; deliver and the agents without a verify skill; a release that still copies the kit into a checkout |
 | 2 `feat/pr-status-board` | tasks 2.1–2.8: draft, ready and `action-needed` in deliver; the label from install; tracking on the provider; the watcher and its re-arm; local notes |
 | 3 `feat/role-agents` | the agents on both CLIs |
-| 4 `feat/workspaces` | the layout function, the workspace config, `clone`, `convert`, `repo add`, `epc` from anywhere; the version folders, the shims and the harness; no kit copy, link, guard entry or `core.hooksPath` left in a repo, the kit's own included |
-| 5 `feat/worktree-commands` | `add`, `remove`, every repo in every folder and `sync`, over one repo and several; `sync` keeping every pinned version folder |
+| 4 `feat/workspaces` | the one layout, the workspace config and its remotes, `clone`, `convert`, `repo add`, `epc` from anywhere; the version folders, the shims and the harness; no kit copy, link, guard entry or `core.hooksPath` left in a repo, the kit's own included |
+| 5 `feat/worktree-commands` | `add`, `remove`, every repo in every folder and `sync`, over one repo and several; `sync` keeping every pinned version folder and filling the disk from the config; several repos per command |
 | 6 `feat/worktree-list` | the list |
 | 7 `feat/guard-worktrees` | the guard's rules against the layout |
 | 8 `feat/deliver-essentials` | deliver, the agents and the conventions block on the delivery model |
@@ -1605,7 +1765,7 @@ Delivery model:
   agents never rewrite pushed history themselves.
 - The workflow uses plain git where git does the job; `epc` commands exist for what git
   lacks: the layout, `setup` and `teardown`, `sync`, landing a task, install and doctor.
-  `epc land` prints each git command it runs.
+  `epc worktree squash` prints each git command it runs.
 - Deliver holds the essentials alone and is generic: sizing, plan, task loop, stop rules,
   milestone reviews, the user's items, close, resuming.
 - Stop rules: late fix, dispute, stuck check, re-plan; each once per task, then Blocked.
@@ -1639,15 +1799,20 @@ Workspaces:
 - A workspace is a collection of repos; a single-repo project is a collection of one. The
   user opens the editor and agent sessions in the workspace folder.
 - The workspace folder holds plain files; it is no git repository.
-- Layout, one repo: `<ws>/main` the primary checkout, `<ws>/<branch folder>` a feature
-  worktree, `<ws>/.tasks/<branch folder>/<task>` a task worktree. Several repos: one more
-  level, `<ws>/<branch folder>/<repo>`. The branch folder is the branch with `/` as `-`.
+- Layout, one repo or several: `<ws>/main/<repo>` the primary checkout,
+  `<ws>/<branch folder>/<repo>` a feature worktree, `<ws>/.tasks/<branch folder>/<task>/<repo>`
+  a task worktree. The branch folder is the branch with `/` as `-`. Adding a repo moves no
+  checkout.
 - The primary folder is `main` in every workspace, whatever each repo's default branch.
 - One function computes every checkout path; the guard and the worktree commands use it. The
   kit fixes the paths: no config field holds them.
-- `<ws>/epicycle.json` holds `repos` (name to an object with `origin`, the URL, and `check`
-  and `checkout` for a repo without its own `epicycle.json`; the ad hoc epic adds an optional
-  `upstream`) and the workspace's kit pin.
+- `<ws>/epicycle.json` holds `repos` (name to an object with `remotes`, remote name to URL,
+  `origin` required, and `check` and `checkout` for a repo without its own `epicycle.json`;
+  the ad hoc epic gives `upstream` its role) and the workspace's kit pin. It is the record of
+  the workspace's repos; `repo add` writes it and `sync` brings the disk to it, adding only.
+- A repo name is the repo's folder: letters, digits, `.`, `_`, `-`, opening with neither `.`
+  nor `-`; names equal ignoring case, a repeated name and a shared `origin` are refused.
+  `<name>=<url>` names a repo on the command line.
 - The workspace root is the agent harness: sessions open there; its `.claude/`, `.agents/`
   and `.codex/` link the skills and agents of the workspace's pinned version folder and each
   repo's own; its guard entries call `epc guard`; its `AGENTS.md` states the layout and
@@ -1667,22 +1832,25 @@ Workspaces:
   block alone. A cloud environment's setup script runs `pipx install epicycle && epc
   convert .`.
 - Workspace-scoped, the same anywhere: `repo add`, `worktree add` (`--repo`, else the repo
-  holding the current directory; required at a several-repo root), `worktree remove <branch>`,
-  `worktree list`, `sync`, `doctor`. `clone` runs outside a workspace; `convert` converts the
-  checkout holding its path. `install` and `update` act on the checkout holding the current
+  holding the current directory; required at the root of a workspace of several repos),
+  `worktree remove <branch>...`, `worktree list`, `sync`, `doctor`. `init` and `clone` run
+  outside a workspace; `convert` converts the checkouts holding its paths. `install` and `update` act on the checkout holding the current
   directory, and outside any checkout on the workspace: its pin and its harness. `install`,
   `update` and `doctor` refuse outside a workspace, naming `epc convert`. `watch --pr <n>
   [--since <time>]` acts on the checkout holding the current directory.
-- `epc clone <url>` builds a workspace; `epc convert` turns an existing checkout or a folder
-  of checkouts into one in place; `epc repo add` adds a repo and migrates the one-repo layout
-  to the several-repo one with `git worktree move` and `repair`.
+- `epc init` builds an empty workspace; `epc clone <url>...` is `init`, then `repo add`;
+  `epc convert` turns existing checkouts or a folder of checkouts into one in place, or adds
+  them to a workspace; `epc repo add <url>...` adds repos, all or none. Commands taking repos,
+  paths, branches or PRs take several; a target folder is an option, `-t <dir>`, since git
+  takes a local path as a URL.
 - Every feature and task folder holds every repo in the workspace by default. `epc worktree
   add --peers` limits the peers to a subset, used at the agent's judgement. No config declares
   peers.
 - A peer is always detached, with no branch, and read-only; Workspaces states where it sits.
-- A checkout's kind comes from the layout and the peer lock: a `.git` directory is the
-  primary; a worktree locked with the reason `epicycle peer` a peer; any other path under
-  `.tasks/` a task; any other linked worktree a feature. It is read as files, running no git.
+- A checkout's kind comes from its `.git` and the peer lock: a `.git` directory at a listed
+  repo's primary path is the primary; a linked worktree of a listed repo locked with the reason
+  `epicycle peer` a peer, any other one a task under `.tasks/` and a feature elsewhere, wherever
+  it sits; any other `.git` directory or file no kind. It is read as files, running no git.
 - A feature's base, plan doc and `--peers` choice live in git's branch config:
   `branch.<name>.epicycleBase`, `epicyclePlan` and `epicyclePeers`.
 - The kit writes no per-worktree config: `extensions.worktreeConfig` changes the repo format.
@@ -1711,8 +1879,8 @@ Workspaces:
   are a later epic; this epic builds what they rest on: the workspace config, its per-repo
   `check` and `checkout`, the harness at the workspace root and repos keeping their own
   hooks.
-- The kit's checkout is `<ws>/main`; once `v0.2.0` is out, `epc convert`
-  there writes the workspace files.
+- The kit's checkout is `<ws>/main/epicycle`; `epc convert` writes the kit's workspace files
+  once feature 4 merges.
 
 Guard and hooks:
 

@@ -31,7 +31,7 @@ Test names are spec sentences: declarative present tense.
 
 Event names `area.event`; messages for humans.
 
-## l10n
+## Localization
 
 Keys name usage, not text.
 

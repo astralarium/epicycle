@@ -1,0 +1,218 @@
+"""epc doctor (bin/epc): one scope, the workspace, from anywhere in it.
+
+Runs against test_epicycle's fixture kit, tagged v0.9.0 and v0.10.0; each consumer is the
+primary checkout of a one-repo workspace pinning v0.9.0, installed and its harness written.
+"""
+
+import json
+import os
+import shutil
+import sys
+import unittest
+
+import test_epicycle
+from test_clone import snapshot
+from test_epicycle import ROOT, KitTest, block, git, run, with_block
+
+sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import harness  # noqa: E402
+
+
+def setUpModule():
+    test_epicycle.setUpModule()
+
+
+def tearDownModule():
+    test_epicycle.tearDownModule()
+
+
+class DoctorTest(KitTest):
+    def task(self, path, branch="feat/x", task="1.1"):
+        """A task worktree of the primary checkout path, on a new branch."""
+        folder = path.parent.parent / ".tasks" / branch.replace("/", "-") / task / path.name
+        git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", f"task/{branch}/{task}", folder,
+            cwd=path)
+        return folder
+
+    def test_epc_doctor_passes_in_a_workspace_epc_clone_just_built(self):
+        path = self.consumer()
+        remote = self.dir / "consumer.git"
+        run("git", "clone", "-q", "--bare", path, remote, cwd=self.dir)
+        outside = self.dir / "outside"
+        outside.mkdir()
+        self.epc(outside, "clone", remote, "cloned")
+        result = self.epc(outside / "cloned", "doctor")
+        self.assertEqual(result.stderr, "")
+        self.assertIn(f"epc doctor: v0.9.0 ({test_epicycle.KIT_FIRST[:12]}) ok", result.stdout)
+
+    def test_epc_doctor_names_the_epc_repo_add_that_restores_a_missing_primary_checkout(self):
+        path = self.consumer()
+        remote = self.dir / "consumer.git"
+        run("git", "clone", "-q", "--bare", path, remote, cwd=self.dir)
+        outside = self.dir / "outside"
+        outside.mkdir()
+        self.epc(outside, "clone", remote, "cloned")
+        ws = outside / "cloned"
+        shutil.rmtree(ws / "main" / "consumer")
+        result = self.epc(ws, "doctor", ok=False)
+        self.assertIn(f"epc doctor: main/consumer: the primary checkout of the repo consumer is missing; "
+                      f"epc repo add {remote} consumer clones it", result.stderr)
+        self.epc(ws, "repo", "add", remote, "consumer")
+        self.assertEqual(self.epc(ws, "doctor").stderr, "")
+
+    def test_epc_doctor_reports_a_missing_primary_checkout_whose_entry_breaks_the_schema(self):
+        path = self.consumer()
+        ws = path.parent.parent
+        config = json.loads((ws / "epicycle.json").read_text())
+        config["repos"]["app"] = {"check": "true"}
+        config["repos"]["lib"] = "x"
+        (ws / "epicycle.json").write_text(json.dumps(config))
+        result = self.epc(ws, "doctor", ok=False)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("epc doctor: main/app: the primary checkout of the repo app is missing\n", result.stderr)
+        self.assertIn("epc doctor: main/lib: the primary checkout of the repo lib is missing\n", result.stderr)
+
+    def test_epc_doctor_in_a_workspace_names_a_missing_link_and_an_edited_settings_entry(self):
+        path = self.consumer()
+        ws = path.parent.parent
+        (ws / ".claude" / "skills" / "skill-one").unlink()
+        settings = ws / harness.CLAUDE_SETTINGS
+        settings.write_text(settings.read_text().replace(json.dumps(harness.GUARD), '"epc guard --verbose"'))
+        result = self.epc(ws, "doctor", ok=False)
+        self.assertIn("epc doctor: the harness's .claude/skills/skill-one is missing", result.stderr)
+        self.assertIn("epc doctor: the harness's .claude/settings.json lacks the guard hook `epc guard`", result.stderr)
+        self.assertIn("epc doctor: 2 failed", result.stderr)
+
+    def test_epc_doctor_names_a_repo_the_workspace_config_repeats(self):
+        path = self.consumer()
+        config = path.parent.parent / "epicycle.json"
+        text = config.read_text()
+        config.write_text(text.replace('"repos": {', '"repos": {"consumer": {"remotes": {"origin": "u"}}, ', 1))
+        result = self.epc(path.parent.parent, "doctor", ok=False)
+        self.assertIn("epc doctor: the workspace's epicycle.json: repos holds consumer more than once", result.stderr)
+
+    def test_epc_doctor_names_a_repo_pinned_at_another_version_than_the_workspace(self):
+        path = self.consumer()
+        self.epc(path, "update", "v0.10.0")
+        result = self.epc(path.parent.parent, "doctor")
+        self.assertIn("epc doctor: main/consumer pins v0.10.0, and the workspace v0.9.0", result.stdout)
+
+    def test_epc_doctor_names_no_version_folder_that_a_linked_worktree_off_the_layouts_places_alone_pins(self):
+        path = self.consumer()
+        for rel in ("odd/place", ".wts/dot"):
+            worktree = path.parent.parent / rel
+            git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", f"feat/{worktree.name}", worktree,
+                cwd=path)
+        self.epc(path.parent.parent / "odd" / "place", "update", "v0.10.0")
+        self.assertEqual(self.versions(path), ["v0.10.0", "v0.9.0"])
+        self.assertNotIn(".epicycle/", self.epc(path.parent.parent, "doctor").stdout)
+
+    def test_epc_doctor_names_a_version_folder_no_checkout_and_not_the_workspace_pins_and_none_that_a_task_worktree_alone_pins(self):
+        path = self.consumer()
+        task = self.task(path)
+        self.epc(task, "update", "v0.10.0")
+        self.assertEqual(self.versions(path), ["v0.10.0", "v0.9.0"])
+        self.assertNotIn(".epicycle/", self.epc(path.parent.parent, "doctor").stdout)
+        git("worktree", "remove", "--force", task, cwd=path)
+        result = self.epc(path.parent.parent, "doctor")
+        self.assertIn("epc doctor: .epicycle/v0.10.0 is a version folder no checkout and not the workspace pins",
+                      result.stdout)
+        self.assertNotIn(".epicycle/v0.9.0", result.stdout)
+
+    def test_epc_doctor_names_a_missing_shim_in_a_repo_holding_epicycle_json(self):
+        path = self.consumer()
+        (path / ".git" / "hooks" / "pre-commit").unlink()
+        result = self.epc(path.parent.parent, "doctor", ok=False)
+        self.assertIn(f"epc doctor: main/consumer: the shim {(path / '.git' / 'hooks' / 'pre-commit').resolve()} is missing; "
+                      "write the shims: epc install", result.stderr)
+
+    def test_epc_doctor_names_a_leftover_epicycle_folder_kit_link_guard_entry_and_core_hookspath_in_a_primary_checkout_each_with_its_new_home(self):
+        path = self.consumer()
+        (path / ".epicycle" / "skills" / "skill-one").mkdir(parents=True)
+        (path / ".claude" / "skills").mkdir(parents=True)
+        os.symlink("../../.epicycle/skills/skill-one", path / ".claude" / "skills" / "skill-one")
+        hook = {"matcher": "Bash", "hooks": [{"type": "command", "command": harness.CHECKOUT_GUARDS[0]}]}
+        (path / harness.CLAUDE_SETTINGS).write_text(json.dumps({"hooks": {"PreToolUse": [hook]}}))
+        git("config", "core.hooksPath", ".epicycle/hooks", cwd=path)
+        result = self.epc(path.parent.parent, "doctor", ok=False)
+        for named in (
+                "main/consumer/.epicycle is a leftover of the kit copy; the workspace's version folders, "
+                "<workspace>/.epicycle/<version>/, hold the kit now: delete it",
+                "main/consumer/.claude/skills/skill-one is a leftover of the kit copy; the workspace root's "
+                ".claude/skills holds the kit's now: delete it",
+                f"main/consumer/.claude/settings.json holds the guard entry `{harness.CHECKOUT_GUARDS[0]}`; the workspace "
+                "root's .claude/settings.json runs `epc guard` now: delete it",
+                "main/consumer: core.hooksPath is .epicycle/hooks, which turns the shims aside; write the shims: epc install"):
+            self.assertIn(f"epc doctor: {named}\n", result.stderr)
+        self.assertIn("epc doctor: 4 failed", result.stderr)
+
+    def test_epc_doctor_passes_in_a_several_repo_workspace_holding_a_repo_without_epicycle_json_whose_own_core_hookspath_is_set(self):
+        ws = self.dir / "ws"
+        repos = {name: {"remotes": {"origin": f"https://example.invalid/{name}.git"}} for name in ("app", "lib")}
+        ws.mkdir()
+        (ws / "epicycle.json").write_text(json.dumps(
+            {"repos": repos, "version": "v0.9.0", "commit": test_epicycle.KIT_FIRST}, indent=2) + "\n")
+        app, lib = ws / "main" / "app", ws / "main" / "lib"
+        for repo in (app, lib):
+            run("git", "init", "-q", "-b", "main", repo, cwd=self.dir)
+        shutil.copytree(test_epicycle.FIXTURES / "consumers" / "consumer", app, dirs_exist_ok=True)
+        test_epicycle.commit(app, "chore: start")
+        self.epc(app, "install", "v0.9.0")
+        (lib / "README.md").write_text("# lib\n")
+        test_epicycle.commit(lib, "chore: start")
+        git("config", "core.hooksPath", ".husky", cwd=lib)
+        self.epc(ws, "install")
+        result = self.epc(ws, "doctor")
+        self.assertEqual(result.stderr, "")
+
+    def test_epc_doctor_writes_nothing_and_names_each_missing_version_folder_with_its_epc_install(self):
+        path = self.consumer()
+        ws = path.parent.parent
+        shutil.rmtree(ws / ".epicycle")
+        before = snapshot(ws)
+        result = self.epc(path, "doctor", ok=False)
+        folder = (ws / ".epicycle" / "v0.9.0").resolve()
+        self.assertIn(f"epc doctor: the version folder {folder} is missing; epc install at the workspace root "
+                      "fetches it\n", result.stderr)
+        self.assertIn(f"epc doctor: main/consumer: the version folder {folder} is missing; epc install in the checkout "
+                      "fetches it\n", result.stderr)
+        self.assertEqual(snapshot(ws), before)
+
+    def test_epc_doctor_called_in_a_task_worktree_reports_what_it_reports_at_the_workspace_root(self):
+        path = self.consumer()
+        task = self.task(path)
+        agents = (path / "AGENTS.md").read_text()
+        (path / "AGENTS.md").write_text(agents.replace("second bullet", "third bullet"))
+        (path.parent.parent / ".claude" / "skills" / "skill-two").unlink()
+        at_root = self.epc(path.parent.parent, "doctor", ok=False)
+        self.assertIn("epc doctor: main/consumer: AGENTS.md", at_root.stderr)
+        for cwd in (task, path, path.parent.parent / ".tasks"):
+            with self.subTest(cwd=cwd):
+                result = self.epc(cwd, "doctor", ok=False)
+                self.assertEqual((result.stdout, result.stderr), (at_root.stdout, at_root.stderr))
+
+    def test_epc_doctor_passes_while_a_task_worktrees_marked_block_differs_from_its_pinned_versions(self):
+        path = self.consumer()
+        task = self.task(path)
+        agents = (task / "AGENTS.md").read_text()
+        (task / "AGENTS.md").write_text(with_block(agents, "block-one", "Text of the task's own.\n"))
+        self.assertEqual(block((task / "AGENTS.md").read_text(), "block-one"), "Text of the task's own.\n")
+        self.epc(task, "doctor")
+
+    def test_epc_doctor_outside_a_workspace_refuses_naming_epc_convert(self):
+        plain = self.dir / "plain"
+        plain.mkdir()
+        kit = self.dir / "kit"
+        shutil.copytree(ROOT / "bin", kit / "bin")
+        shutil.copytree(ROOT / "lib", kit / "lib", ignore=shutil.ignore_patterns("__pycache__"))
+        (kit / "epicycle.json").write_text(json.dumps({"check": "true"}))
+        run("git", "init", "-q", "-b", "main", kit, cwd=self.dir)
+        for cwd in (plain, kit):
+            with self.subTest(cwd=cwd.name):
+                result = self.epc(cwd, "doctor", ok=False)
+                self.assertEqual((result.stdout, result.stderr),
+                                 ("", "epc doctor: runs inside a workspace; make one of this checkout: epc convert\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()

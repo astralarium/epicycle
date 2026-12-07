@@ -1,26 +1,28 @@
-"""bin/guard-git-command: its verdicts on agent commands against the checkout each targets, the
-three ways an agent hook calls it, and its failures, which block.
+"""`epc guard`: its verdicts on agent commands against the checkout each targets, the three ways
+an agent hook calls it, and its failures, which block.
 
-Case checkouts: main/ on main, the main checkout of a repository whose commit holds a copy of the
-kit's hooks/, bin/ and lib/ in .epicycle/; feature/ on epic/01-data, a linked worktree of it; and
-beside them plain/ on main, a repository without .epicycle/.
+Case checkouts: a workspace ws/ of the repo app, whose primary checkout main/app/ is on main
+and whose feature worktree feature/app/ is on epic/01-data; outside it, plain/ on main. `epc` on
+PATH runs bin/epc.
 """
 
-import ast
 import json
 import os
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from test_layout import off_layout_worktrees
+
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures"
-KIT_PATHS = ("hooks", "bin", "lib")
-GUARD = Path(".epicycle", "bin", "guard-git-command")
+sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import harness  # noqa: E402
 
 ENV = {k: v for k, v in os.environ.items()
        if not k.startswith(("GIT_", "EPICYCLE_", "KIT_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
@@ -29,17 +31,8 @@ ENV.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", XDG_CONFIG_HOM
            GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid")
 
 
-def required(name):
-    """A constant of bin/epc, read without running it: the hook commands doctor requires."""
-    tree = ast.parse((ROOT / "bin" / "epc").read_text(encoding="utf-8"))
-    for node in tree.body:
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == name for t in node.targets):
-            return ast.literal_eval(node.value)
-    raise AssertionError(f"bin/epc defines no {name}")
-
-
-CLAUDE_HOOK = required("CLAUDE_GUARD")
-CODEX_HOOK = required("CODEX_GUARD")
+# The guard command the workspace's agent settings call.
+HOOK = harness.GUARD
 # A recorded Claude Code PreToolUse payload.
 CLAUDE_PAYLOAD = json.loads((FIXTURES / "guard" / "claude-pretooluse.json").read_text())
 # A Codex PreToolUse payload that matches a recorded Codex payload.
@@ -255,8 +248,8 @@ ALLOWED = [
     "git diff main -- .epicycle/hooks",
     "echo x > notes.md 2>&1",
     "echo git reset --hard",
-    "cat .epicycle/bin/guard-git-command .claude/settings.json .codex/hooks.json",
-    "cd build/scratch && git rm -q .epicycle/bin/guard-git-command",
+    "cat .epicycle/v0.1.0/bin/epc .claude/settings.json .codex/hooks.json",
+    "cd build/scratch && git rm -q .epicycle/v0.1.0/bin/epc",
     # main: the remote's ruleset decides
     "git switch main",
     "git checkout main",
@@ -320,11 +313,6 @@ def git(*args, cwd):
     return run("git", *args, cwd=cwd).stdout.strip()
 
 
-def take_kit(checkout):
-    for path in KIT_PATHS:
-        shutil.copytree(ROOT / path, checkout / ".epicycle" / path, ignore=shutil.ignore_patterns("__pycache__"))
-
-
 def payload(shape, command, cwd):
     data = json.loads(json.dumps(shape))
     data["cwd"] = str(cwd)
@@ -335,24 +323,24 @@ def payload(shape, command, cwd):
 def claude(session, command, cwd, env=None):
     """The settings' hook command, run as Claude Code runs it: in the session checkout, with
     CLAUDE_PROJECT_DIR at it, on a payload whose cwd is where the agent works."""
-    return run("sh", "-c", CLAUDE_HOOK, cwd=session, input=payload(CLAUDE_PAYLOAD, command, cwd),
+    return run("sh", "-c", HOOK, cwd=session, input=payload(CLAUDE_PAYLOAD, command, cwd),
                env=dict(env or ENV, CLAUDE_PROJECT_DIR=str(session)), check=False)
 
 
 def codex(command, cwd, env=None):
     """The Codex hook command, run as Codex runs it: in the session's cwd."""
-    return run("sh", "-c", CODEX_HOOK, cwd=cwd, input=payload(CODEX_PAYLOAD, command, cwd), env=env, check=False)
+    return run("sh", "-c", HOOK, cwd=cwd, input=payload(CODEX_PAYLOAD, command, cwd), env=env, check=False)
 
 
-def cwd_form(guard, command, cwd, env=None):
+def cwd_form(command, cwd, env=None):
     """The form for another agent's pre-command hook."""
-    return run(guard, "--cwd", cwd, "--", command, cwd=ROOT, env=env, check=False)
+    return run("epc", "guard", "--cwd", cwd, "--", command, cwd=ROOT, env=env, check=False)
 
 
 def wrong_verdicts(cases, verdict):
     """A line per case whose exit differs from the expected 2 (blocked) or 0 (allowed)."""
     with ThreadPoolExecutor(max_workers=16) as pool:
-        results = list(pool.map(lambda case: verdict(case[2], CASES / case[1]), cases))
+        results = list(pool.map(lambda case: verdict(case[2], PLACES[case[1]]), cases))
     out = []
     for (want, where, command), result in zip(cases, results):
         if result.returncode != want:
@@ -362,16 +350,22 @@ def wrong_verdicts(cases, verdict):
 
 
 def setUpModule():
-    global TMP, CASES, MAIN, FEATURE, PLAIN
+    global TMP, WS, MAIN, FEATURE, PLAIN, PLACES
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-guard.")).resolve()
-    CASES = TMP / "cases"
-    MAIN, FEATURE, PLAIN = CASES / "main", CASES / "feature", CASES / "plain"
+    WS = TMP / "ws"
+    MAIN, FEATURE, PLAIN = WS / "main" / "app", WS / "feature" / "app", TMP / "plain"
+    PLACES = {"main": MAIN, "feature": FEATURE, "plain": PLAIN}
+    WS.mkdir()
+    (WS / "epicycle.json").write_text(json.dumps({"repos": {"app": {"remotes": {"origin": "https://example.invalid/app.git"}}}}))
     git("init", "-q", "-b", "main", MAIN, cwd=TMP)
-    take_kit(MAIN)
-    git("add", "-A", cwd=MAIN)
-    git("commit", "-q", "-m", "chore: take epicycle", cwd=MAIN)
+    git("commit", "-q", "--allow-empty", "-m", "chore: start", cwd=MAIN)
     git("worktree", "add", "-q", "-b", "epic/01-data", FEATURE, cwd=MAIN)
     git("init", "-q", "-b", "main", PLAIN, cwd=TMP)
+    tools = TMP / "bin"
+    tools.mkdir()
+    (tools / "epc").write_text(f'#!/bin/sh\nexec {shlex.quote(str(ROOT / "bin" / "epc"))} "$@"\n')
+    (tools / "epc").chmod(0o755)
+    ENV["PATH"] = f"{tools}{os.pathsep}{ENV['PATH']}"
 
 
 def tearDownModule():
@@ -380,10 +374,10 @@ def tearDownModule():
 
 class VerdictTest(unittest.TestCase):
     def test_every_case_keeps_its_verdict_for_a_claude_code_payload(self):
-        failures = wrong_verdicts(EXPECTED, lambda command, cwd: claude(MAIN, command, cwd))
+        failures = wrong_verdicts(EXPECTED, lambda command, cwd: claude(WS, command, cwd))
         self.assertEqual(failures, [], "\n".join(failures))
 
-    def test_every_case_keeps_its_verdict_whichever_checkouts_guard_runs(self):
+    def test_every_case_keeps_its_verdict_whichever_checkout_the_session_runs_in(self):
         failures = wrong_verdicts(EXPECTED, lambda command, cwd: claude(FEATURE, command, cwd))
         self.assertEqual(failures, [], "\n".join(failures))
 
@@ -396,17 +390,17 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(failures, [], "\n".join(failures))
 
     def test_every_case_keeps_its_verdict_in_the_cwd_form(self):
-        failures = wrong_verdicts(EXPECTED, lambda command, cwd: cwd_form(MAIN / GUARD, command, cwd))
+        failures = wrong_verdicts(EXPECTED, lambda command, cwd: cwd_form(command, cwd))
         self.assertEqual(failures, [], "\n".join(failures))
 
     def test_a_substitution_making_a_git_commit_message_is_allowed(self):
         result = claude(MAIN, "git commit -m \"$(printf 'fix: drop notes')\"", FEATURE)
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_a_block_names_the_reason_and_the_deciding_guard_on_stderr(self):
+    def test_a_block_names_the_reason_and_the_guard_on_stderr(self):
         result = codex("git reset --hard", MAIN)
         self.assertEqual(result.returncode, 2)
-        self.assertEqual(result.stderr.strip(), f"Blocked by {MAIN / GUARD}: git reset --hard discards uncommitted "
+        self.assertEqual(result.stderr.strip(), "Blocked by epc guard: git reset --hard discards uncommitted "
                                                 "work in the main checkout; work in a linked worktree (AGENTS.md, Git).")
 
 
@@ -443,30 +437,30 @@ class RuleTest(unittest.TestCase):
     def test_cd_into_a_linked_worktree_then_git_reset_hard_passes_git_c_the_main_checkout_reset_hard_is_blocked_a_relative_cd_resolves_against_the_payloads_cwd(self):
         (MAIN / "docs").mkdir(exist_ok=True)
         self.assert_verdicts([
-            (0, "cd ../feature && git reset --hard", MAIN),
+            (0, "cd ../../feature/app && git reset --hard", MAIN),
             (0, f"cd {FEATURE} && git reset --hard", MAIN),
-            (0, "(cd ../feature && git status); cd ../feature; git reset --hard", MAIN),
-            (2, "(cd ../feature && git status); git reset --hard", MAIN),
-            (2, "git -C ../main reset --hard", FEATURE),
+            (0, "(cd ../../feature/app && git status); cd ../../feature/app; git reset --hard", MAIN),
+            (2, "(cd ../../feature/app && git status); git reset --hard", MAIN),
+            (2, "git -C ../../main/app reset --hard", FEATURE),
             (2, f"git -C {MAIN} reset --hard", PLAIN),
-            (0, "git -C ../feature reset --hard", MAIN),
-            (2, "cd ../main && git reset --hard", PLAIN),
-            (0, "cd ../plain && git reset --hard", MAIN),
+            (0, "git -C ../../feature/app reset --hard", MAIN),
+            (2, f"cd {MAIN} && git reset --hard", PLAIN),
+            (0, f"cd {PLAIN} && git reset --hard", MAIN),
             # A cd in a pipeline or a background job runs in a subshell.
-            (2, "cd ../feature | git reset --hard", MAIN),
-            (2, "git status | cd ../feature; git reset --hard", MAIN),
-            (2, "cd ../feature & git reset --hard", MAIN),
-            (2, "cd ../feature |& cat; git reset --hard", MAIN),
+            (2, "cd ../../feature/app | git reset --hard", MAIN),
+            (2, "git status | cd ../../feature/app; git reset --hard", MAIN),
+            (2, "cd ../../feature/app & git reset --hard", MAIN),
+            (2, "cd ../../feature/app |& cat; git reset --hard", MAIN),
         ])
-        # The hook runs in feature/; the payload's cwd is main/docs.
+        # The hook runs in feature/app/; the payload's cwd is main/app/docs.
         self.assertEqual(claude(FEATURE, "cd .. && git reset --hard", MAIN / "docs").returncode, 2)
-        self.assertEqual(cwd_form(FEATURE / GUARD, "cd .. && git reset --hard", MAIN / "docs").returncode, 2)
+        self.assertEqual(cwd_form("cd .. && git reset --hard", MAIN / "docs").returncode, 2)
 
     def test_cd_into_a_directory_that_does_not_exist_yet_then_git_reset_hard_passes(self):
         self.assert_verdicts([(0, "git worktree add -b epic/02-x ../fresh && cd ../fresh && git reset --hard", MAIN)])
 
     def test_cd_wt_then_git_reset_hard_passes_in_a_session_rooted_in_the_main_checkout(self):
-        self.assert_verdicts([(0, 'wt=../feature; cd "$wt" && git reset --hard', MAIN),
+        self.assert_verdicts([(0, 'wt=../../feature/app; cd "$wt" && git reset --hard', MAIN),
                               (0, 'git -C "$wt" reset --hard', MAIN)])
 
     def test_a_heredoc_body_naming_git_reset_hard_passes(self):
@@ -481,31 +475,52 @@ class RuleTest(unittest.TestCase):
         self.assert_verdicts([(0, 'git reset --hard "unclosed', MAIN), (0, "git commit -n -m 'oops", FEATURE),
                               (0, 'echo "it\'s', MAIN), (0, "echo $(git stash drop", MAIN)])
 
-    def test_a_command_in_a_checkout_without_epicycle_passes(self):
+    def test_a_command_in_a_checkout_outside_a_workspace_passes(self):
         cases = [(0, "plain", command) for command in BLOCKED_EVERYWHERE + BLOCKED_IN_MAIN]
-        failures = wrong_verdicts(cases, lambda command, cwd: claude(MAIN, command, cwd))
-        failures += wrong_verdicts(cases, lambda command, cwd: cwd_form(MAIN / GUARD, command, cwd))
+        failures = wrong_verdicts(cases, lambda command, cwd: claude(WS, command, cwd))
+        failures += wrong_verdicts(cases, lambda command, cwd: codex(command, cwd))
+        failures += wrong_verdicts(cases, lambda command, cwd: cwd_form(command, cwd))
         self.assertEqual(failures, [], "\n".join(failures))
 
-    def test_a_cwd_outside_a_work_tree_runs_unguarded(self):
+    def test_a_cwd_outside_a_workspace_runs_unguarded(self):
         outside = TMP / "outside"
         outside.mkdir(exist_ok=True)
         bare = TMP / "bare.git"
         if not bare.exists():
             git("init", "-q", "--bare", bare, cwd=TMP)
-        git_dir = Path(git("rev-parse", "--absolute-git-dir", cwd=MAIN))
-        for cwd in (outside, git_dir, git_dir / "objects", bare, bare / "objects"):
+        for cwd in (outside, bare, bare / "objects"):
             with self.subTest(cwd=str(cwd.relative_to(TMP))):
-                self.assertEqual(claude(MAIN, "git commit -n", cwd).returncode, 0)
-                self.assertEqual(cwd_form(MAIN / GUARD, "git commit -n", cwd).returncode, 0)
+                self.assertEqual(claude(WS, "git commit -n", cwd).returncode, 0)
+                self.assertEqual(cwd_form("git commit -n", cwd).returncode, 0)
 
-    def test_a_cwd_that_does_not_exist_takes_the_rules_of_every_checkout(self):
-        missing = TMP / "missing"
-        self.assertEqual(claude(MAIN, "git commit -n", missing).returncode, 2)
-        self.assertEqual(claude(MAIN, "git reset --hard", missing).returncode, 0)
+    def test_a_linked_worktree_off_the_layouts_places_takes_a_feature_worktrees_rules_and_its_primary_the_main_checkouts(self):
+        folder = Path(tempfile.mkdtemp(dir=TMP))
+        for shape, (ws, worktree) in off_layout_worktrees(folder).items():
+            primary = ws / "main" / "app"
+            with self.subTest(shape):
+                self.assertEqual(cwd_form("git reset --hard", worktree / "src").returncode, 0)
+                self.assertEqual(cwd_form("git commit -n", worktree).returncode, 2)
+                self.assertEqual(cwd_form("git reset --hard", primary).returncode, 2)
 
-    def test_the_codex_hook_command_finds_no_guard_in_a_checkout_without_one(self):
-        self.assertEqual(codex("git commit -n", PLAIN).returncode, 127)
+    def test_a_clone_inside_a_workspace_takes_the_every_checkout_rules_alone(self):
+        clone = WS / "tmp" / "foo"
+        if not clone.exists():
+            git("clone", "-q", MAIN, clone, cwd=TMP)
+        self.assertEqual(cwd_form("git reset --hard", clone).returncode, 0)
+        self.assertEqual(cwd_form("git commit -n", clone).returncode, 2)
+
+    def test_the_guard_hook_blocks_with_exit_2_naming_the_install_where_epc_is_missing_from_path(self):
+        empty = Path(tempfile.mkdtemp(dir=TMP))
+        (empty / "sh").symlink_to(shutil.which("sh"))
+        for result in (claude(MAIN, "git status", MAIN, env=dict(ENV, PATH=str(empty))),
+                       codex("git status", MAIN, env=dict(ENV, PATH=str(empty)))):
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("epc guard: epc is missing from PATH; install it: pipx install epicycle", result.stderr)
+
+    def test_a_cwd_in_a_workspace_that_does_not_exist_takes_the_rules_of_every_checkout(self):
+        missing = WS / "missing"
+        self.assertEqual(claude(WS, "git commit -n", missing).returncode, 2)
+        self.assertEqual(claude(WS, "git reset --hard", missing).returncode, 0)
 
 
 class FailureTest(unittest.TestCase):
@@ -515,28 +530,24 @@ class FailureTest(unittest.TestCase):
     def test_the_guard_blocks_input_it_cannot_read(self):
         for sentence, text in FAILS_CLOSED:
             with self.subTest(sentence):
-                result = run(MAIN / GUARD, cwd=MAIN, input=text, check=False)
+                result = run("epc", "guard", cwd=MAIN, input=text, check=False)
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("fails closed", result.stderr)
         for args in (["--cwd", str(MAIN)], ["--cwd", str(MAIN), "--", "git status", "extra"], ["--cmd", "x"]):
             with self.subTest(args=args):
-                result = run(MAIN / GUARD, *args, cwd=MAIN, check=False)
+                result = run("epc", "guard", *args, cwd=MAIN, check=False)
                 self.assertEqual(result.returncode, 2)
-                self.assertIn("usage: guard-git-command", result.stderr)
+                self.assertIn("usage: epc guard", result.stderr)
 
     def test_the_guard_blocks_a_command_when_its_own_run_fails(self):
-        broken = self.dir / "broken"
-        git("init", "-q", "-b", "main", broken, cwd=self.dir)
-        take_kit(broken)
-        rules = broken / ".epicycle" / "lib" / "epicycle" / "guard.py"
+        broken = self.dir / "kit"
+        for path in ("bin", "lib"):
+            shutil.copytree(ROOT / path, broken / path, ignore=shutil.ignore_patterns("__pycache__"))
+        rules = broken / "lib" / "epicycle" / "guard.py"
         rules.write_text(rules.read_text() + "\n\ndef check(*args):\n    raise RuntimeError('rules broke')\n")
-        result = codex("git status", broken)
+        result = run(broken / "bin" / "epc", "guard", "--cwd", MAIN, "--", "git status", cwd=MAIN, check=False)
         self.assertEqual(result.returncode, 2)
         self.assertIn("the guard failed and fails closed (RuntimeError: rules broke)", result.stderr)
-        rules.write_text("raise ImportError('lib broke')\n")
-        result = codex("git status", broken)
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("the guard failed and fails closed (ImportError: lib broke)", result.stderr)
 
 
 if __name__ == "__main__":

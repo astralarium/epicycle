@@ -1,11 +1,13 @@
 # epicycle
 
 Shared agent workflow: skills, subagents, convention blocks, git hooks, the commit-message
-checker and the agent git guard. Projects take a plain copy of it in `.epicycle/`.
+checker and the agent git guard. Projects pin a release of it; their workspace holds it in
+`.epicycle/<version>/`.
 
 - Layout, the consumer interface, consuming and updating: `README.md`.
 - Setup, the hooks and releases: `DEVELOPMENT.md`.
-- The kit consumes its own working tree: `.epicycle` links to `.`.
+- The kit's workspace pins `main`: every command and each checkout's hooks run a working tree
+  of the kit.
 - Skills: the kit's in `skills/`; its own `verify` skill in `docs/skills/verify/`.
 - Check: `./check` on every commit; `./check --full` before a merge.
 
@@ -70,7 +72,7 @@ and reaches `main` through a PR the user merges with a merge commit. Commit each
 check passes, then push it; an epic's task branches stay local. Undo with `git revert`. Never
 merge to `main`, force-push, rewrite pushed history, or skip hooks.
 
-What holds these rules, once `core.hooksPath` is `.epicycle/hooks`:
+What holds these rules, through the hook shims `epc install` writes:
 
 - `pre-commit` verifies the marked blocks against the kit's, then runs `check.commit` of
   `epicycle.json`; `commit-msg` checks the format above.

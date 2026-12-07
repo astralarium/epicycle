@@ -30,7 +30,7 @@ Conventional commits: `type(scope): summary`.
 
 Log through the project's logger.
 
-## l10n
+## Localization
 
 Keys name usage, not text.
 

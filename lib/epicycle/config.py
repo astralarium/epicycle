@@ -1,15 +1,17 @@
-"""The checkout and its `epicycle.json`, as the hooks read them.
+"""A checkout's and a workspace's `epicycle.json`, and the commands each checkout runs.
 
-Holds the schema of the config's fields (described in the `bin/epc` header); the hooks
-refuse a config that breaks it.
+Holds the schema of both configs' fields (described in the `bin/epc` header); the kit refuses
+a config that breaks it.
 """
 
 import json
 import os
-import subprocess
+import re
 from pathlib import Path
 
-CONFIG = "epicycle.json"
+from . import layout
+
+CONFIG = layout.CONFIG
 
 # The repository a hook runs for, as git exports it to hooks; a project command run from a
 # hook finds its repository from its working directory instead.
@@ -27,10 +29,11 @@ def project_env():
 
 
 def checkout_root(cwd=None):
-    run = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True)
-    if run.returncode != 0 or not run.stdout.strip():
+    """The root of the git checkout holding cwd (default: the current directory)."""
+    root = layout.checkout_root(Path(cwd or os.getcwd()))
+    if root is None:
         raise ConfigError("not inside a git checkout")
-    return Path(run.stdout.strip())
+    return root
 
 
 def non_empty(value):
@@ -66,25 +69,25 @@ def field_problems(label, value, required):
     return [] if non_empty(value) else [f"{label} must be a non-empty string"]
 
 
-def group_problems(data):
-    """Each way the check and checkout groups break their schema."""
+def group_problems(data, prefix="", check_required=True):
+    """Each way the check and checkout groups break their schema; labels open with prefix."""
     out = []
     check = data.get("check")
     if check is None:
-        out.append("check.commit is required")
+        out += [f"{prefix}check.commit is required"] if check_required else []
     elif not non_empty(check) and not isinstance(check, dict):
-        out.append("check must be a command or an object holding commit and [merge]")
+        out.append(f"{prefix}check must be a command or an object holding commit and [merge]")
     checkout = data.get("checkout")
     if checkout is not None and not isinstance(checkout, dict):
-        out.append("checkout must be an object holding [setup], [teardown] and [prune]")
+        out.append(f"{prefix}checkout must be an object holding [setup], [teardown] and [prune]")
     for group, keys in GROUPS.items():
         value = data.get(group)
         if not isinstance(value, dict):
             continue
         known = ", ".join(keys)
-        out += [f"unknown field '{group}.{k}'; {group} holds {known}" for k in value if k not in keys]
+        out += [f"unknown field '{prefix}{group}.{k}'; {group} holds {known}" for k in value if k not in keys]
         for key, required in keys.items():
-            out += field_problems(f"{group}.{key}", value.get(key), required)
+            out += field_problems(f"{prefix}{group}.{key}", value.get(key), required)
     return out
 
 
@@ -109,20 +112,170 @@ class Config:
         self.checkout = dict(data.get("checkout") or {})
 
 
+class Pairs(dict):
+    """A parsed JSON object, keeping each key its text repeats."""
+
+    def __init__(self, pairs):
+        super().__init__(pairs)
+        keys = [key for key, _ in pairs]
+        self.repeated = sorted({key for key in keys if keys.count(key) > 1})
+
+
 def read(root):
-    """The config's text and its parsed JSON."""
+    """The config's text and its parsed JSON, each object a Pairs."""
     path = Path(root) / CONFIG
     if not path.is_file():
         raise ConfigError(f"{CONFIG} is missing at {root}")
     try:
         text = path.read_text(encoding="utf-8")
-        return text, json.loads(text)
+        return text, json.loads(text, object_pairs_hook=Pairs)
     except ValueError as error:
         raise ConfigError(f"{CONFIG} is not valid JSON: {error}")
 
 
-def load(root):
+def read_object(root):
     data = read(root)[1]
     if not isinstance(data, dict):
         raise ConfigError(f"{CONFIG} must be a JSON object")
-    return Config(data)
+    return data
+
+
+def load(root):
+    return Config(read_object(root))
+
+
+# The workspace config's fields: repos, name -> entry, and the workspace's pin.
+WORKSPACE_FIELDS = ("repos", *PIN)
+# A repos entry: remotes, remote name -> URL, origin required; check and checkout for a repo
+# without its own config.
+REPO_FIELDS = ("remotes", *GROUPS)
+REPOS_SHAPE = "repos must be an object, repo name to its entry"
+# A repo name, its folder: letters, digits, ., _ and -, opening with neither . nor -.
+REPO_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
+REPO_NAME_RULE = "letters, digits, ., _ and -, opening with neither . nor -"
+
+
+def names_repo_folder(name):
+    return bool(REPO_NAME.fullmatch(name))
+
+
+def origin(entry):
+    """The origin URL of a repos entry."""
+    return entry["remotes"]["origin"]
+
+
+def repo_problems(name, entry):
+    """Each way a repos entry breaks its schema: its name, its fields, its remotes and groups."""
+    if not names_repo_folder(name):
+        return [f"repos holds {name!r}, which names no repo folder: {REPO_NAME_RULE}"]
+    if not isinstance(entry, dict):
+        return [f"repos.{name} must be an object holding remotes, [check] and [checkout]"]
+    out = [f"unknown field 'repos.{name}.{key}'; a repos entry holds {', '.join(REPO_FIELDS)}"
+           for key in entry if key not in REPO_FIELDS]
+    remotes = entry.get("remotes")
+    if not isinstance(remotes, dict):
+        out.append(f"repos.{name}.remotes.origin is required: remotes maps each remote's name to its URL")
+    else:
+        out += field_problems(f"repos.{name}.remotes.origin", remotes.get("origin"), True)
+        out += [problem for remote, url in remotes.items() if remote != "origin"
+                for problem in field_problems(f"repos.{name}.remotes.{remote}", url, True)]
+    return out + group_problems(entry, f"repos.{name}.", check_required=False)
+
+
+def shared_problems(repos):
+    """Each pair of repos two entries cannot both hold: names equal ignoring case, one origin."""
+    out, names, origins = [], {}, {}
+    for name, entry in repos.items():
+        twin = names.setdefault(name.lower(), name)
+        if twin != name:
+            out.append(f"repos holds {twin} and {name}, one name ignoring case")
+        remotes = entry.get("remotes") if isinstance(entry, dict) else None
+        url = remotes.get("origin") if isinstance(remotes, dict) else None
+        if non_empty(url):
+            held = origins.setdefault(url, name)
+            if held != name:
+                out.append(f"repos {held} and {name} share the origin {url}")
+    return out
+
+
+def workspace_problems(data):
+    """Each way the parsed workspace config breaks its schema."""
+    out = [f"unknown field {key!r}; the workspace's {CONFIG} holds {', '.join(WORKSPACE_FIELDS)}"
+           for key in data if key not in WORKSPACE_FIELDS]
+    for key in PIN:
+        out += field_problems(key, data.get(key), False)
+    if data.get("commit") is not None:
+        if data.get("version") is None:
+            out.append("commit takes the version it belongs to")
+        elif data.get("version") == layout.MAIN:
+            out.append(f"version {layout.MAIN} runs the kit's primary checkout and takes no commit")
+    repos = data.get("repos")
+    if not isinstance(repos, dict):
+        return out + [REPOS_SHAPE]
+    out += [f"repos holds {name} more than once" for name in getattr(repos, "repeated", ())]
+    for name, entry in repos.items():
+        out += repo_problems(name, entry)
+    return out + shared_problems(repos)
+
+
+def load_workspace(root):
+    """The layout.Workspace at root, its config checked against the schema."""
+    data = read_object(root)
+    found = workspace_problems(data)
+    if found:
+        raise ConfigError(f"{Path(root) / CONFIG}: " + "; ".join(found))
+    return layout.Workspace(root, {name: dict(entry) for name, entry in data["repos"].items()},
+                            data.get("version"), data.get("commit"))
+
+
+def checkout_commands(workspace, repo, root):
+    """The Config a checkout of repo at root runs: its own epicycle.json, else the workspace's
+    entry for repo; None where neither holds a check, as the repo serves as a peer alone."""
+    if (Path(root) / CONFIG).is_file():
+        return load(root)
+    if repo not in workspace.repos:
+        raise ConfigError(f"the workspace's {CONFIG} holds no repo {repo!r}")
+    entry = workspace.repos[repo]
+    if "check" not in entry:
+        return None
+    return Config({group: entry[group] for group in GROUPS if group in entry})
+
+
+def nesting(text, at):
+    """How many JSON objects and arrays enclose position at of text, strings aside."""
+    depth, quoted, escaped = 0, False, False
+    for char in text[:at]:
+        if quoted:
+            escaped, quoted = (False, True) if escaped else (char == "\\", char != '"')
+        elif char == '"':
+            quoted = True
+        elif char in "{[":
+            depth += 1
+        elif char in "}]":
+            depth -= 1
+    return depth
+
+
+def pinned_text(text, config, version, commit):
+    """The config text with the pin set, keeping the project's layout where it can."""
+    want = dict(config, version=version, commit=commit)
+    edited, missing = text, []
+    for key, value in (("version", version), ("commit", commit)):
+        pattern = re.compile(rf'("{key}"\s*:\s*)"[^"\\]*"')
+        top = next((m for m in pattern.finditer(edited) if nesting(edited, m.start()) == 1), None)
+        if top:
+            edited = edited[:top.start()] + top.group(1) + json.dumps(value) + edited[top.end():]
+        else:
+            missing.append(f'"{key}": {json.dumps(value)},')
+    # Missing keys open the object, each followed by the space before its first key.
+    opening = re.match(r"\s*\{(\s*)", edited)
+    if missing and opening:
+        space = opening.group(1) or " "
+        edited = edited[:opening.end()] + "".join(pin + space for pin in missing) + edited[opening.end():]
+    try:
+        if json.loads(edited) == want:
+            return edited
+    except ValueError:
+        pass
+    ordered = {"version": version, "commit": commit, **want}
+    return json.dumps(ordered, indent=2) + "\n"
