@@ -9,6 +9,7 @@ it needs alone, leniently: lib/epicycle/config.py holds its schema.
 
 import json
 import os
+import shlex
 from pathlib import Path
 
 CONFIG = "epicycle.json"
@@ -283,9 +284,10 @@ def place(workspace, directory):
 
 
 def worktree_move(checkout, branch=None):
-    """`git worktree move <checkout> <its place>` for the linked worktree at checkout whose primary
-    checkout sits in a workspace that does not hold it; None for any other checkout. branch, the
-    checked-out branch as git reads it, places it where branch_of reads none."""
+    """`mkdir -p <its folder> && git -C <primary> worktree move <checkout> <its place>` for the
+    linked worktree at checkout whose primary checkout sits in a workspace that does not hold it;
+    None for any other checkout. branch, the checked-out branch as git reads it, places it where
+    branch_of reads none."""
     gitdir = gitdir_of(Path(checkout))
     if gitdir is None or not is_linked(gitdir):
         return None
@@ -302,9 +304,11 @@ def worktree_move(checkout, branch=None):
         target = path(workspace, repo, branch) if branch else None
     except LayoutError:
         target = None
+    move = f"git -C {shlex.quote(str(common.parent))} worktree move {shlex.quote(str(checkout))}"
     if target is None:
-        target = found / "<branch folder>" / repo
-    return f"git worktree move {checkout} {target}"
+        folder = f"{shlex.quote(str(found))}/<branch folder>"
+        return f"mkdir -p {folder} && {move} {folder}/{repo}"
+    return f"mkdir -p {shlex.quote(str(target.parent))} && {move} {shlex.quote(str(target))}"
 
 
 def subfolders(folder, dot=True):

@@ -8,6 +8,7 @@ import contextlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -262,6 +263,18 @@ def remotes_of(checkout):
     for remote in git("remote", cwd=checkout).splitlines():
         remotes.setdefault(remote, git("remote", "get-url", remote, cwd=checkout))
     return remotes
+
+
+def is_relative_path(url):
+    """Whether git reads the remote URL url as a path relative to the top of the working tree."""
+    colon, slash = url.find(":"), url.find("/")
+    return "://" not in url and not (colon != -1 and (slash == -1 or colon < slash)) and not os.path.isabs(url)
+
+
+def relative_remotes(checkout, remotes):
+    """(name, URL, the path it names) of each remote of the checkout at checkout whose URL is a
+    relative path."""
+    return [(name, url, (checkout / url).resolve()) for name, url in remotes.items() if is_relative_path(url)]
 
 
 BARE = "is a bare repo, which holds no working tree to convert; clone it into a checkout, then convert that"
@@ -606,6 +619,7 @@ def convert(path=None, cwd=None, releases=None):
     found += config.workspace_problems({"repos": {name: {"remotes": held} for name, held in remotes.items()}})
     if found:
         raise Failure("; ".join(found))
+    relative = {move.name: relative_remotes(move.source, remotes[move.name]) for move in moves if move.moves}
     version, commit = pin([move.source for move in moves], releases)
     stage = stage_version(root, version, commit, releases)
     try:
@@ -620,6 +634,11 @@ def convert(path=None, cwd=None, releases=None):
         if moving:
             print("epc: update by hand the absolute paths naming the old checkout paths in scripts and aliases, "
                   "and editor settings naming the old repo root")
+            for move in moving:
+                for name, url, named in relative[move.name]:
+                    print(f"epc: the remote {name} of {move.name} names {url}, relative to {move.source}; "
+                          f"point it at {named}: git -C {shlex.quote(str(move.target))} remote set-url {name} "
+                          f"{shlex.quote(str(named))}")
             print(f"epc: a session at {root} loads the workspace's harness; each repo's own {REPO_ONLY} stay in "
                   "its checkout under main and load in a session opened there alone: move what the workspace "
                   "needs to its root")

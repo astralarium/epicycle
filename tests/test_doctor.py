@@ -45,6 +45,33 @@ class DoctorTest(KitTest):
         self.assertEqual(result.stderr, "")
         self.assertIn(f"epc doctor: v0.9.0 ({test_epicycle.KIT_FIRST[:12]}) ok", result.stdout)
 
+    def test_epc_doctor_names_the_epc_repo_add_that_restores_a_missing_primary_checkout(self):
+        path = self.consumer()
+        remote = self.dir / "consumer.git"
+        run("git", "clone", "-q", "--bare", path, remote, cwd=self.dir)
+        outside = self.dir / "outside"
+        outside.mkdir()
+        self.epc(outside, "clone", remote, "cloned")
+        ws = outside / "cloned"
+        shutil.rmtree(ws / "main" / "consumer")
+        result = self.epc(ws, "doctor", ok=False)
+        self.assertIn(f"epc doctor: main/consumer: the primary checkout of the repo consumer is missing; "
+                      f"epc repo add {remote} consumer clones it", result.stderr)
+        self.epc(ws, "repo", "add", remote, "consumer")
+        self.assertEqual(self.epc(ws, "doctor").stderr, "")
+
+    def test_epc_doctor_reports_a_missing_primary_checkout_whose_entry_breaks_the_schema(self):
+        path = self.consumer()
+        ws = path.parent.parent
+        config = json.loads((ws / "epicycle.json").read_text())
+        config["repos"]["app"] = {"check": "true"}
+        config["repos"]["lib"] = "x"
+        (ws / "epicycle.json").write_text(json.dumps(config))
+        result = self.epc(ws, "doctor", ok=False)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertIn("epc doctor: main/app: the primary checkout of the repo app is missing\n", result.stderr)
+        self.assertIn("epc doctor: main/lib: the primary checkout of the repo lib is missing\n", result.stderr)
+
     def test_epc_doctor_in_a_workspace_names_a_missing_link_and_an_edited_settings_entry(self):
         path = self.consumer()
         ws = path.parent.parent

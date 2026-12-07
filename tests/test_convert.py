@@ -167,7 +167,8 @@ class ConvertTest(unittest.TestCase):
         app = self.checkout(self.remote(), self.outside / "app")
         beside = self.outside / "app-feature"
         git("worktree", "add", "-q", "-b", "feat/beside", beside, cwd=app)
-        move = f"git worktree move {beside} {app / 'feat-beside' / 'app'}"
+        move = (f"mkdir -p {app / 'feat-beside'} && "
+                f"git -C {app / 'main' / 'app'} worktree move {beside} {app / 'feat-beside' / 'app'}")
         out = self.convert(cwd=app).stdout
         self.assertIn(f"epc: the linked worktree {beside} sits outside the workspace, where its hooks refuse to run; "
                       f"move it in: {move}\n", out)
@@ -348,7 +349,8 @@ class ConvertTest(unittest.TestCase):
         git("worktree", "add", "-q", "-b", "feat/beside", beside, cwd=app)
         self.assertEqual((app / ".git" / "worktrees" / "app-feature" / "HEAD").read_text().strip(),
                          "ref: refs/heads/.invalid")
-        move = f"git worktree move {beside} {app / 'feat-beside' / 'app'}"
+        move = (f"mkdir -p {app / 'feat-beside'} && "
+                f"git -C {app / 'main' / 'app'} worktree move {beside} {app / 'feat-beside' / 'app'}")
         self.assertIn(f"move it in: {move}\n", self.convert(cwd=app).stdout)
         self.assertEqual(self.refused(cwd=beside),
                          f"epc convert: {beside} is a linked worktree of a workspace's primary checkout; move it into "
@@ -430,6 +432,22 @@ class ConvertTest(unittest.TestCase):
         git("submodule", "deinit", "-q", "--all", cwd=beside)
         self.convert(cwd=app)
         self.assertEqual(git("status", "--porcelain", cwd=app / "main" / "app" / "trees" / "inner"), "")
+
+    def test_epc_convert_names_each_relative_remote_url_with_the_path_it_named_before_the_move(self):
+        remote, upstream = self.remote(), self.remote(name="upstream")
+        app = self.checkout(remote, self.outside / "app")
+        relative = os.path.relpath(upstream, app)
+        git("remote", "add", "upstream", relative, cwd=app)
+        git("remote", "add", "mirror", "host.invalid:app.git", cwd=app)
+        out = self.convert(cwd=app).stdout
+        fix = f"git -C {app / 'main' / 'app'} remote set-url upstream {upstream}"
+        self.assertIn(f"epc: the remote upstream of app names {relative}, relative to {app}; point it at {upstream}: "
+                      f"{fix}\n", out)
+        self.assertNotIn("the remote origin", out)
+        self.assertNotIn("the remote mirror", out)
+        self.assertEqual(self.config(app)["repos"]["app"]["remotes"]["upstream"], relative)
+        run("sh", "-c", fix, cwd=self.dir)
+        git("fetch", "-q", "upstream", cwd=app / "main" / "app")
 
     def test_epc_convert_records_each_remote_of_the_checkout(self):
         remote, upstream = self.remote(), self.remote(name="upstream")

@@ -231,14 +231,14 @@ class ShimTest(unittest.TestCase):
         self.write_shims(ws / "main" / "app")
         beside = self.dir / "beside"
         refusal = ("epc: runs inside a workspace; move this worktree into its workspace: "
-                   f"git worktree move {beside} {ws / 'fix-b' / 'app'}\n")
+                   f"mkdir -p {ws / 'fix-b'} && "
+                   f"git -C {ws / 'main' / 'app'} worktree move {beside} {ws / 'fix-b' / 'app'}\n")
         added = self.git("worktree", "add", "-q", "-b", "fix/b", beside, cwd=ws / "main" / "app", check=False)
         self.assertEqual(added.stderr, refusal)
         self.assertEqual(self.commit(beside, ok=False).stderr, refusal)
         result = run(sys.executable, "-B", ROOT / "bin" / "epc", "hook", "pre-commit", cwd=beside, env=self.env,
                      check=False)
-        self.assertEqual(result.stderr, "epc hook: runs inside a workspace; move this worktree into its workspace: "
-                                        f"git worktree move {beside} {ws / 'fix-b' / 'app'}\n")
+        self.assertEqual(result.stderr, f"epc hook: {refusal.removeprefix('epc: ')}")
         self.assertEqual(self.logged(), [])
 
     def test_epc_hook_outside_a_workspace_refuses_naming_epc_convert(self):

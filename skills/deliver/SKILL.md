@@ -71,9 +71,9 @@ another host takes its own CLI (`glab`, `tea`) and marks a draft with a `Draft:`
   unmerged work (stacked).
 - Worktree: every change and every epic works in a new worktree on its branch, made here
   from the base, run in the main checkout (the first entry of `git worktree list`):
-  `git worktree add --no-track -b <branch> ../<folder> <base>`, where `<folder>` is the
-  branch name with `-` for `/`; every worktree, a stacked child's included, sits beside the
-  main checkout.
+  `git worktree add --no-track -b <branch> ../../<folder>/<repo> <base>`, where `<folder>` is
+  the branch name with `-` for `/` and `<repo>` the main checkout's folder name; every
+  worktree, a stacked child's included, sits in the workspace beside `main/`.
   Every agent runs in its branch's worktree: the epic's own agents in the epic's, a task's
   in its task worktree (§3). The branch's worktree is removed after the merge (§7); a
   task's, in §3 step 6.
@@ -139,7 +139,7 @@ the provider (step 3).
 A change runs in its branch's worktree (§1). In an epic, each task, fix tasks included,
 runs on its own task branch, named as a change (§1) and cut from the epic branch's head when
 it starts, in its own worktree, run in the main checkout:
-`git worktree add --no-track -b <branch> ../.tasks/<epic folder>/<task> <epic branch>`,
+`git worktree add --no-track -b <branch> ../../.tasks/<epic folder>/<task>/<repo> <epic branch>`,
 `<epic folder>` the epic branch's folder (§1). The task's implementer, check runs and
 reviewers work there, with its own build directory and running app for the UI driver, if the
 project has one (the skill holding the `ui-workflow` block and the agent holding the
@@ -184,7 +184,7 @@ yourself, become open-question issues (§2), or open items in the PR of a change
      conflicts or the failure there and checks. The same reviewer (`SendMessage`) confirms
      that fix range once; then the merge into the epic reruns.
    - Remove the task's worktree, run in the main checkout
-     (`git worktree remove ../.tasks/<epic folder>/<task>`), and its branch
+     (`git worktree remove ../../.tasks/<epic folder>/<task>/<repo>`), and its branch
      (`git branch -d <branch>`).
 
 ## 4. Stop rules
@@ -265,7 +265,7 @@ Codex, GitLab and Forgejo keep the reads of Resuming.
    on the current epic's branch once the PR is merged.
 4. The user merges. Then retarget its child PRs (§1), close a feature issue the merge left
    open (`gh issue close <n>`), and remove the branch's worktree, run in the main checkout:
-   `git worktree remove ../<folder>`.
+   `git worktree remove ../../<folder>/<repo>`.
 
 ## Resuming
 

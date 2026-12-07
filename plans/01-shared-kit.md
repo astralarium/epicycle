@@ -413,7 +413,7 @@ the workspace, so they land with it: tasks 4.2, 4.3, 4.6 and 4.7.
 | 1 | `refactor/config` | 1.1 `epc`, the one command, and `epc doctor`; 1.2 `check` and `checkout`; 1.3 the whole kit, free scopes; 1.4 detected Git LFS, the default branch kept; 1.5 no Workflow section; 1.6 model tiers; 1.7 optional verify skill | `epicycle.json` as the pin, `check` and `checkout`; nothing else to configure |
 | 2 | `feat/pr-status-board` | 2.1 PRs as the status board; 2.2 notifications research; 2.3 work tracking research; 2.4 tracking on the provider; 2.5 the plan in its repos; 2.6 watch while waiting on the user; 2.7 local notes; 2.8 milestone fixes | draft, ready and the `action-needed` label in deliver; a watcher while the user is awaited; tracking on the provider, the plan a design doc in the kit |
 | 3 | `feat/role-agents` | 3.1 role agents; 3.2 Codex agents; 3.3 milestone fixes | agents carrying their whole role, on Claude Code and Codex |
-| 4 | `feat/workspaces` | 4.1 layout and workspace config; 4.2 version folders, `epc` from anywhere; 4.3 hook shims; 4.4 clone; 4.5 convert; 4.6 the workspace as the agent harness; 4.7 no kit copy in a repo; 4.8 doctor in a workspace; 4.9 repo add; 4.10 milestone fixes; 4.11 one layout, remotes; 4.12 convert fixes | the layout function, the workspace config, `epc clone`, `convert`, `repo add`, `epc` the same from anywhere; distribution by version folders, hook shims and the harness at the workspace root |
+| 4 | `feat/workspaces` | 4.1 layout and workspace config; 4.2 version folders, `epc` from anywhere; 4.3 hook shims; 4.4 clone; 4.5 convert; 4.6 the workspace as the agent harness; 4.7 no kit copy in a repo; 4.8 doctor in a workspace; 4.9 repo add; 4.10 milestone fixes; 4.11 one layout, remotes; 4.12 convert fixes; 4.13 milestone fixes | the layout function, the workspace config, `epc clone`, `convert`, `repo add`, `epc` the same from anywhere; distribution by version folders, hook shims and the harness at the workspace root |
 | 5 | `feat/worktree-commands` | 5.1 worktree add; 5.2 worktree remove; 5.3 every repo in every folder; 5.4 sync; 5.5 worktree squash; 5.6 several repos per command | `epc worktree add`, `worktree remove`, peers, `sync` (unused version folders too), `worktree squash`; `init`, and several repos, paths, branches or PRs per command |
 | 6 | `feat/worktree-list` | 6.1 worktree list | `epc worktree list` |
 | 7 | `feat/guard-worktrees` | 7.1 guard for the layout | the guard's branch, primary-checkout and feature-worktree rules |
@@ -1193,6 +1193,27 @@ consumer edit, except 1.8 and 1.9:
   - The layout reads no branch from the HEAD file of a reftable worktree.
   - epc hook in a linked worktree outside its primary's workspace refuses naming the move
     under the reftable ref format.
+- **Check**: `./check`.
+- **Verified by**: agent.
+
+### 4.13 Milestone fixes
+
+- **Feature**: 4, `feat/workspaces`.
+- **Goal**: the fixes of feature 4's milestone review.
+  - The `git worktree move` that `convert` and the refusal of `epc hook` name runs as
+    printed: it makes the branch folder first and runs through the primary checkout,
+    `mkdir -p <ws>/<branch folder> && git -C <primary> worktree move <checkout> <ws>/<branch folder>/<repo>`.
+  - Deliver's worktree commands, run in the primary checkout, follow the layout: features at
+    `../../<branch folder>/<repo>`, tasks at `../../.tasks/<branch folder>/<task>/<repo>`.
+  - `doctor` names the `epc repo add <origin> <repo>` that restores a listed repo's missing
+    primary checkout.
+  - `convert` names, among the hand-updates, each remote whose URL is a relative path, with
+    the path it named before the move.
+- **Repo**: kit. Files: `bin/epc`, `lib/epicycle/`, `skills/deliver/SKILL.md`, `tests/`.
+- **Acceptance tests**:
+  - The printed move of a linked worktree outside its workspace places it as a feature.
+  - epc doctor names the epc repo add that restores a missing primary checkout.
+  - epc convert names each relative remote URL with the path it named before the move.
 - **Check**: `./check`.
 - **Verified by**: agent.
 

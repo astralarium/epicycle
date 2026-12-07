@@ -230,7 +230,8 @@ class BootstrapTest(unittest.TestCase):
         self.offline()
         self.assertEqual(self.refused("hook", "pre-commit", cwd=beside),
                          "epc: runs inside a workspace; move this worktree into its workspace: "
-                         f"git worktree move {beside} {ws / 'fix-b' / 'app'}\n")
+                         f"mkdir -p {ws / 'fix-b'} && "
+                         f"git -C {ws / 'main' / 'app'} worktree move {beside} {ws / 'fix-b' / 'app'}\n")
 
     def test_a_workspace_field_unknown_to_the_launcher_still_runs_the_pinned_version(self):
         ws = workspace(self.dir / "ws", "v0.9.0")
