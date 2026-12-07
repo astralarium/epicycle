@@ -162,8 +162,11 @@ class Plan:
 
 
 def chosen_repos(ws, repos, cwd):
-    """The repos named, each listed in ws with its primary checkout present; without any, the repo
-    holding cwd, else the one repo of ws."""
+    """The repos named, each value a comma-separated list, each listed in ws with its primary
+    checkout present; without any, the repo holding cwd, else the one repo of ws."""
+    repos = [name.strip() for value in repos for name in value.split(",")]
+    if "" in repos:
+        raise Failure(f"--repo takes repo names separated by commas; it holds an empty one: {','.join(repos)}")
     if not repos:
         held = layout.place(ws, cwd).repo
         if held:
@@ -701,12 +704,14 @@ def remove_empty(folder, root):
             return
 
 
-def remove(branch, task=None, cwd=None):
-    """Removes the feature worktree of branch in each repo, or with task the task worktree of the
-    feature branch: runs each one's teardown, then removes it, its branch and the folders left
-    empty. Every refusal comes before any worktree is removed; a failing teardown keeps its
-    worktree and exits 1."""
-    return remove_folder(load(cwd), branch, task)
+def remove(branches, task=None, cwd=None):
+    """Removes the feature worktrees of each of branches in each repo, or with task the task
+    worktree of the one feature branch: runs each one's teardown, then removes it, its branch and
+    the folders left empty. Every refusal, of every branch, comes before any worktree is removed; a
+    failing teardown keeps its worktree and exits 1."""
+    if task is not None and len(branches) > 1:
+        raise Failure(f"a task sits in one feature folder; name one feature branch with --task {task}")
+    return remove_folders(load(cwd), branches, task)
 
 
 def load(cwd):
@@ -717,12 +722,12 @@ def load(cwd):
     return config.load_workspace(root)
 
 
-def remove_folder(ws, branch, task=None, echo=False, landed=False):
-    """remove in ws; echo prints each git command; landed: as for removal."""
-    root = ws.root
+def folder_removals(ws, branch, task, listed, landed=False):
+    """(the folder, the Removal of each of its worktrees) of the feature folder of branch, or with
+    task of its task folder; refuses with every reason a worktree stays. listed: repo -> the Listed
+    of each of its worktrees; landed: as for removal."""
     name = branch if task is None else task_branch(branch, task)
-    folder = layout.path(ws, next(iter(ws.repos)), branch, task).parent if ws.repos else root
-    listed = {repo: worktrees(layout.path(ws, repo)) for repo in ws.repos if (layout.path(ws, repo) / ".git").is_dir()}
+    folder = layout.path(ws, next(iter(ws.repos)), branch, task).parent if ws.repos else ws.root
     refusals, removals = [], []
     if task is None:
         tasks = open_tasks(ws, branch, listed)
@@ -741,8 +746,24 @@ def remove_folder(ws, branch, task=None, echo=False, landed=False):
         raise Failure("; ".join(refusals))
     if not removals:
         raise Failure(f"{folder} holds no worktree of {name}")
-    failed = remove_all(ws, removals, "epc worktree remove", echo)
-    remove_empty(folder, ws.root)
+    return folder, removals
+
+
+def remove_folders(ws, branches, task=None, echo=False, landed=False):
+    """remove in ws; echo prints each git command; landed: as for removal."""
+    listed = {repo: worktrees(layout.path(ws, repo)) for repo in ws.repos if (layout.path(ws, repo) / ".git").is_dir()}
+    refusals, folders = [], []
+    for branch in dict.fromkeys(branches):
+        try:
+            folders.append(folder_removals(ws, branch, task, listed, landed))
+        except Failure as error:
+            refusals.append(str(error))
+    if refusals:
+        raise Failure("; ".join(refusals))
+    failed = []
+    for folder, removals in folders:
+        failed += remove_all(ws, removals, "epc worktree remove", echo)
+        remove_empty(folder, ws.root)
     if failed:
         raise Failure("; ".join(failed))
     return 0
@@ -890,7 +911,7 @@ def squash(task, message, feature=None, cwd=None):
         except Failure as error:
             failed.append(f"{error}; push it: git -C {landing_at} push -u origin {feature}")
     try:
-        remove_folder(ws, feature, task, echo=True, landed=True)
+        remove_folders(ws, [feature], task, echo=True, landed=True)
     except Failure as error:
         failed.append(str(error))
     if failed:

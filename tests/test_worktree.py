@@ -16,7 +16,10 @@ import unittest
 from pathlib import Path
 
 from test_clone import SETUP, release_kit
-from test_epicycle import ENV, EPC, git, run
+from test_epicycle import ENV, EPC, ROOT, git, run
+
+sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import hooks  # noqa: E402
 
 TEARDOWN = 'echo "teardown $(pwd -P)" >>"$KIT_TEST_LOG"'
 
@@ -73,7 +76,7 @@ class WorktreeTestCase(unittest.TestCase):
 
     def workspace(self, *names):
         """A workspace cloned from the remote of names[0], with each other name added."""
-        self.epc("clone", self.remote(names[0]), "ws", cwd=self.outside)
+        self.epc("clone", self.remote(names[0]), "--dir", "ws", cwd=self.outside)
         for name in names[1:]:
             self.epc("repo", "add", self.remote(name), cwd=self.ws)
         return self.ws
@@ -147,6 +150,14 @@ class WorktreeAddTest(WorktreeTestCase):
         for repo in ("app", "lib"):
             with self.subTest(repo=repo):
                 self.assertEqual(git("branch", "--show-current", cwd=ws / "feat-x" / repo), "feat/x")
+
+    def test_epc_worktree_add_takes_a_comma_separated_repo(self):
+        ws = self.workspace("app", "lib", "docs")
+        self.epc("worktree", "add", "feat/x", "--repo", "app,lib", cwd=ws)
+        for repo in ("app", "lib"):
+            with self.subTest(repo=repo):
+                self.assertEqual(git("branch", "--show-current", cwd=ws / "feat-x" / repo), "feat/x")
+        self.assertEqual(git("branch", "--show-current", cwd=ws / "feat-x" / "docs"), "")
 
     def test_epc_worktree_add_refuses_a_new_branch_whose_name_the_remote_already_holds(self):
         ws = self.workspace("app")
@@ -235,7 +246,7 @@ class WorktreeAddTest(WorktreeTestCase):
         self.assertEqual(sorted(p.name for p in (primary / ".git" / "worktrees").iterdir()), ["feat-x"])
 
     def test_a_failing_setup_leaves_the_worktree_in_place_and_exits_non_zero(self):
-        self.epc("clone", self.remote("app", setup='test "$(basename "$(dirname "$PWD")")" = main'), "ws",
+        self.epc("clone", self.remote("app", setup='test "$(basename "$(dirname "$PWD")")" = main'), "--dir", "ws",
                  cwd=self.outside)
         stderr = self.refused("feat/x", cwd=self.ws)
         feature = self.ws / "feat-x" / "app"
@@ -501,7 +512,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.assertTrue(feature.is_dir())
 
     def test_epc_worktree_remove_keeps_a_worktree_whose_teardown_fails(self):
-        self.epc("clone", self.remote("app", teardown="exit 3"), "ws", cwd=self.outside)
+        self.epc("clone", self.remote("app", teardown="exit 3"), "--dir", "ws", cwd=self.outside)
         ws, feature = self.feature()
         stderr = self.refused("feat/x", cwd=ws, action="remove")
         self.assertIn(f"checkout.teardown exited 3 in {feature}: exit 3; the worktree stays", stderr)
@@ -589,6 +600,23 @@ class WorktreeRemoveTest(WorktreeTestCase):
         for repo in ("app", "lib"):
             with self.subTest(repo=repo):
                 self.assertIn(f"{ws / 'feat-x' / repo} holds uncommitted changes", stderr)
+
+    def test_epc_worktree_remove_of_several_branches_removes_none_when_one_is_refused(self):
+        ws, feature = self.feature()
+        self.commit(feature)
+        git("-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "HEAD:main", cwd=feature)
+        self.epc("worktree", "add", "feat/y", cwd=ws)
+        other = ws / "feat-y" / "app"
+        (other / "scratch.txt").write_text("uncommitted\n")
+        self.log.unlink()
+        self.assertEqual(self.refused("feat/x", "feat/y", cwd=ws, action="remove"),
+                         f"epc worktree remove: {other} holds uncommitted changes; commit or discard them\n")
+        self.assertFalse(self.log.exists())
+        self.assertTrue((feature / ".git").exists())
+        (other / "scratch.txt").unlink()
+        self.epc("worktree", "remove", "feat/x", "feat/y", cwd=ws)
+        self.assertEqual(self.branches(ws), ["main"])
+        self.assertEqual(sorted(p.name for p in ws.iterdir() if p.name.startswith("feat-")), [])
 
     def test_epc_worktree_remove_outside_a_workspace_refuses_naming_epc_convert(self):
         self.assertEqual(self.refused("feat/x", cwd=self.outside, action="remove"),
@@ -782,6 +810,49 @@ class SyncTest(WorktreeTestCase):
         return [line[len("worktree "):] for line in git("worktree", "list", "--porcelain", cwd=primary).splitlines()
                 if line.startswith("worktree ")]
 
+    def test_epc_sync_clones_a_repo_the_config_lists_and_the_disk_lacks(self):
+        ws = self.workspace("app")
+        self.epc("worktree", "add", "feat/x", cwd=ws)
+        remote = self.remote("lib")
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["repos"]["lib"] = {"remotes": {"origin": str(remote)}}
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        self.log.unlink()
+        out = self.sync().stdout
+        primary = ws / "main" / "lib"
+        self.assertIn(f"epc: cloned {remote} into {primary}", out)
+        self.assertEqual(git("branch", "--show-current", cwd=primary), "main")
+        self.assertIn(f"setup {primary}", self.log.read_text().splitlines())
+        self.assertEqual((primary / ".git" / "hooks" / "pre-commit").read_text(), hooks.shim("pre-commit"))
+        peer = ws / "feat-x" / "lib"
+        self.assertEqual(self.head("HEAD", peer), self.head("origin/main", primary))
+        self.assertTrue((ws / ".claude").is_dir())
+
+    def test_epc_sync_adds_a_remote_the_config_lists_and_reports_one_whose_url_differs(self):
+        ws = self.workspace("app")
+        primary = ws / "main" / "app"
+        upstream = self.remote("upstream", own_config=False)
+        git("remote", "add", "mirror", "https://example.invalid/mirror.git", cwd=primary)
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["repos"]["app"]["remotes"].update(upstream=str(upstream), mirror="https://example.invalid/other.git")
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        out = self.sync().stdout
+        self.assertEqual(git("remote", "get-url", "upstream", cwd=primary), str(upstream))
+        self.assertIn(f"epc: added the remote upstream {upstream} to {primary}", out)
+        self.assertEqual(git("remote", "get-url", "mirror", cwd=primary), "https://example.invalid/mirror.git")
+        self.assertIn(f"epc: the remote mirror of {primary} names https://example.invalid/mirror.git, and the "
+                      "workspace's epicycle.json https://example.invalid/other.git; kept both", out)
+
+    def test_epc_sync_reports_a_checkout_the_config_omits_and_leaves_it_in_place(self):
+        ws = self.workspace("app")
+        stray = ws / "main" / "stray"
+        run("git", "clone", "-q", self.remote("stray"), stray, cwd=self.dir)
+        before = git("rev-parse", "HEAD", cwd=stray)
+        out = self.sync().stdout
+        self.assertIn(f"epc: {stray} is a checkout the workspace's epicycle.json omits; kept it", out)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=stray), before)
+        self.assertNotIn("stray", json.loads((ws / "epicycle.json").read_text())["repos"])
+
     def test_epc_sync_fast_forwards_the_primary_checkout_and_removes_the_folders_of_merged_features(self):
         ws = self.workspace("app")
         feature = self.merged_feature()
@@ -938,6 +1009,8 @@ class SyncTest(WorktreeTestCase):
         result = self.sync(ok=False)
         self.assertIn("the removals run against the local refs", result.stderr)
         self.assertFalse((ws / "feat-x").exists())
+        self.assertIn(f"epc: added the remote origin {self.dir / 'app.git'} to {primary}", result.stdout)
+        self.assertEqual(self.head("origin/main", primary), git("rev-parse", "main", cwd=self.dir / "app.git"))
 
     def test_epc_sync_deletes_a_version_folder_no_checkout_and_not_the_workspace_pins(self):
         ws = self.workspace("app")
@@ -961,7 +1034,7 @@ class SyncTest(WorktreeTestCase):
 
     def test_epc_sync_runs_each_repos_prune_in_its_primary_checkout_after_the_removals(self):
         prune = 'echo "prune $(pwd -P) $(ls ..)" >>"$KIT_TEST_LOG"'
-        self.epc("clone", self.remote("app", prune=prune), "ws", cwd=self.outside)
+        self.epc("clone", self.remote("app", prune=prune), "--dir", "ws", cwd=self.outside)
         feature = self.merged_feature()
         self.log.unlink()
         self.sync()

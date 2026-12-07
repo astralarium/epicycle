@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 from test_clone import SETUP, release_kit, snapshot
-from test_convert import unrefreshed
+from test_convert import unrefreshed, unstamped
 from test_epicycle import ENV, EPC, ROOT, git, run
 
 sys.path.insert(0, str(ROOT / "lib"))
@@ -69,7 +69,7 @@ class RepoAddTest(unittest.TestCase):
 
     def workspace(self, *names):
         """A workspace cloned from the remote of names[0], with each other name added."""
-        self.epc("clone", self.remote(names[0]), "ws", cwd=self.outside)
+        self.epc("clone", self.remote(names[0]), "--dir", "ws", cwd=self.outside)
         for name in names[1:]:
             self.epc("repo", "add", self.remote(name), cwd=self.ws)
         return self.ws
@@ -149,25 +149,57 @@ class RepoAddTest(unittest.TestCase):
         ws = self.workspace("app")
         remote = self.remote("lib")
         before = snapshot(self.outside)
-        self.assertEqual(self.refused(remote, "APP", cwd=ws),
+        self.assertEqual(self.refused(f"APP={remote}", cwd=ws),
                          f"epc repo add: the workspace holds app, one name with APP ignoring case; name the new repo: "
-                         f"epc repo add {remote} {self.dir.name}-APP\n")
+                         f"epc repo add {self.dir.name}-APP={remote}\n")
         self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_repo_add_refuses_an_origin_another_repo_holds(self):
         ws = self.workspace("app")
         origin = self.config()["repos"]["app"]["remotes"]["origin"]
         before = snapshot(self.outside)
-        self.assertEqual(self.refused(origin, "other", cwd=ws), f"epc repo add: the workspace holds {origin} as app\n")
+        self.assertEqual(self.refused(f"other={origin}", cwd=ws), f"epc repo add: the workspace holds {origin} as app\n")
         self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_repo_add_refuses_a_name_holding_a_character_outside_letters_digits_dot_underscore_and_hyphen(self):
         ws = self.workspace("app")
         before = snapshot(self.outside)
-        self.assertEqual(self.refused(self.remote("lib"), "my lib", cwd=ws),
+        self.assertEqual(self.refused(f"my lib={self.remote('lib')}", cwd=ws),
                          "epc repo add: 'my lib' names no repo folder: letters, digits, ., _ and -, opening with "
                          "neither . nor -\n")
         self.assertEqual(snapshot(self.outside), before)
+
+    def test_epc_repo_add_clones_several_repos_and_lists_each_in_the_workspace_config(self):
+        ws = self.workspace("app")
+        lib, docs = self.remote("lib"), self.remote("docs", pinned=False)
+        self.log.unlink()
+        out = self.epc("repo", "add", lib, docs, cwd=ws).stdout
+        for name, remote in (("lib", lib), ("docs", docs)):
+            with self.subTest(repo=name):
+                self.assertIn(f"epc: cloned {remote} into {ws / 'main' / name}", out)
+                self.assertEqual(self.config()["repos"][name], {"remotes": {"origin": str(remote)}})
+        self.assertIn(f"epc: added lib, docs to {ws / 'epicycle.json'}", out)
+        self.assertIn(f"setup {ws / 'main' / 'lib'}", self.log.read_text().splitlines())
+        self.assertEqual(list(self.config()["repos"]), ["app", "lib", "docs"])
+
+    def test_epc_repo_add_takes_the_name_before_an_equals_sign(self):
+        ws = self.workspace("app")
+        lib = self.remote("lib")
+        self.epc("repo", "add", f"tools={lib}", cwd=ws)
+        self.assertEqual((ws / "main" / "tools" / "README.md").read_text(), "# lib\n")
+        self.assertEqual(self.config()["repos"]["tools"], {"remotes": {"origin": str(lib)}})
+        self.assertNotIn("lib", self.config()["repos"])
+
+    def test_epc_repo_add_with_one_failing_repo_lists_none_and_leaves_no_clone(self):
+        ws = self.workspace("app")
+        lib = self.remote("lib")
+        bad = self.remote("bad", config={"check": "true", "unknown": 1})
+        before = snapshot(self.outside)
+        stderr = self.refused(lib, bad, cwd=ws)
+        self.assertTrue(stderr.startswith(f"epc repo add: the repo bad from {bad} cannot join the workspace: "), stderr)
+        # ws/main alone changes its mtime: the clones came and went.
+        self.assertEqual(unstamped(snapshot(self.outside), "ws/main"), unstamped(before, "ws/main"))
+        self.assertEqual(list(self.config()["repos"]), ["app"])
 
     def test_epc_repo_add_outside_a_workspace_refuses_naming_epc_clone(self):
         remote = self.remote("lib")
@@ -203,7 +235,7 @@ class RepoAddTest(unittest.TestCase):
         self.epc("repo", "add", remote, cwd=ws / "main" / "lib")
         self.assertEqual(snapshot(self.outside), before)
 
-    def test_epc_repo_add_of_a_name_the_workspace_holds_from_another_origin_refuses_suggesting_the_owner_and_name(self):
+    def test_epc_repo_add_refuses_a_name_the_workspace_holds_suggesting_the_owner_prefixed_name(self):
         ws = self.workspace("app")
         origin = self.config()["repos"]["app"]["remotes"]["origin"]
         other = self.dir / "other"
@@ -211,9 +243,9 @@ class RepoAddTest(unittest.TestCase):
         before = snapshot(self.outside)
         self.assertEqual(self.refused(other / "app.git", cwd=ws),
                          f"epc repo add: the workspace holds app from {origin}, and {other / 'app.git'} is another "
-                         f"origin; name the new repo: epc repo add {other / 'app.git'} other-app\n")
+                         f"origin; name the new repo: epc repo add other-app={other / 'app.git'}\n")
         self.assertEqual(snapshot(self.outside), before)
-        self.epc("repo", "add", other / "app.git", "other-app", cwd=ws)
+        self.epc("repo", "add", f"other-app={other / 'app.git'}", cwd=ws)
         self.assertTrue((ws / "main" / "other-app" / ".git").is_dir())
 
 

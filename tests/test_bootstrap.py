@@ -296,8 +296,9 @@ class BootstrapTest(unittest.TestCase):
             with self.subTest(where=where.name):
                 self.assertEqual(self.epc("where", "..", cwd=where), f"{where.parent}\n")
 
-    def test_the_epc_command_runs_clone_and_convert_from_the_newest_release_inside_a_workspace_too(self):
+    def test_the_epc_command_runs_init_clone_and_convert_from_the_newest_release_inside_a_workspace_too(self):
         ws = workspace(self.dir / "ws", "v0.9.0")
+        self.assertEqual(self.epc("init", cwd=ws), "v0.10.0 init\n")
         self.assertEqual(self.epc("clone", "url", cwd=ws / "main" / "app"), "v0.10.0 clone url\n")
         self.assertEqual(self.epc("convert", cwd=ws), "v0.10.0 convert\n")
         self.assertEqual(self.versions(ws), [])

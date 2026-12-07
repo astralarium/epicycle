@@ -101,7 +101,7 @@ class HarnessTest(unittest.TestCase):
                               capture_output=True, text=True)
 
     def workspace(self, files=None, env=None):
-        self.epc("clone", self.remote(files=files), "ws", cwd=self.outside, env=env)
+        self.epc("clone", self.remote(files=files), "--dir", "ws", cwd=self.outside, env=env)
         return self.outside / "ws"
 
     def guard(self, cwd, *args, input=""):
@@ -217,7 +217,7 @@ class HarnessTest(unittest.TestCase):
         remote = self.remote("kit", files, config={"check": "true"})
         env = dict(self.env, EPICYCLE_REMOTE=str(self.dir / "absent.git"),
                    EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz")
-        self.epc("clone", remote, "ws", cwd=self.outside, env=env)
+        self.epc("clone", remote, "--dir", "ws", cwd=self.outside, env=env)
         ws = self.outside / "ws"
         self.assertEqual(self.link(ws / ".claude/skills/kit-skill"), "../../main/kit/skills/kit-skill")
         self.assertEqual(self.link(ws / ".claude/skills/verify"), "../../main/kit/.claude/skills/verify")

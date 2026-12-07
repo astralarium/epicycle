@@ -48,6 +48,12 @@ def unrefreshed(tree, git_dir):
     return dict(tree, **{git_dir: (content, mode, None)})
 
 
+def unstamped(tree, folder):
+    """tree, a snapshot, without the mtime of folder."""
+    content, mode, _ = tree[folder]
+    return dict(tree, **{folder: (content, mode, None)})
+
+
 class ConvertTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
@@ -355,6 +361,161 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(self.refused(cwd=beside),
                          f"epc convert: {beside} is a linked worktree of a workspace's primary checkout; move it into "
                          f"the workspace: {move}\n")
+
+    def test_epc_convert_of_several_checkouts_in_one_folder_makes_it_a_workspace_holding_them_and_leaves_its_other_checkouts_in_place(self):
+        folder = self.outside / "project"
+        app_remote, lib_remote = self.pinned(), self.pinned(name="lib")
+        self.checkout(app_remote, folder / "app")
+        self.checkout(lib_remote, folder / "lib")
+        other = self.checkout(self.remote(name="other"), folder / "other")
+        before = snapshot(other)
+        out = self.convert("app", "tools=lib", cwd=folder).stdout
+        self.assertIn(f"epc: move {folder / 'app'} to {folder / 'main' / 'app'}\n", out)
+        self.assertIn(f"epc: move {folder / 'lib'} to {folder / 'main' / 'tools'}\n", out)
+        self.assertEqual(sorted(p.name for p in (folder / "main").iterdir()), ["app", "tools"])
+        self.assertEqual(self.config(folder)["repos"], {"app": {"remotes": {"origin": str(app_remote)}},
+                                                        "tools": {"remotes": {"origin": str(lib_remote)}}})
+        self.assertEqual(snapshot(other), before)
+        self.assertEqual(sorted(self.log.read_text().splitlines()),
+                         [f"setup {folder / 'main' / 'app'}", f"setup {folder / 'main' / 'tools'}"])
+
+    def test_epc_convert_dir_at_an_existing_workspace_adds_the_checkouts_to_it(self):
+        ws = self.checkout(self.pinned(), self.outside / "ws")
+        self.convert(cwd=ws)
+        lib_remote = self.pinned(name="lib")
+        lib = self.checkout(lib_remote, self.outside / "elsewhere" / "lib")
+        (lib / "work.txt").write_text("uncommitted\n")
+        out = self.convert(str(lib), "--dir", "ws", cwd=self.outside).stdout
+        self.assertIn(f"epc: the checkouts join the workspace {ws}\n", out)
+        self.assertFalse(lib.exists())
+        self.assertEqual((ws / "main" / "lib" / "work.txt").read_text(), "uncommitted\n")
+        self.assertEqual(self.config(ws), {"repos": {"app": {"remotes": {"origin": str(self.dir / 'app.git')}},
+                                                     "lib": {"remotes": {"origin": str(lib_remote)}}},
+                                           "version": "v0.9.0", "commit": COMMITS["v0.9.0"]})
+        self.assertIn(f"setup {ws / 'main' / 'lib'}", self.log.read_text().splitlines())
+        before = snapshot(self.outside)
+        self.convert("ws/main/lib", "--dir", "ws", cwd=self.outside)
+        self.assertEqual(snapshot(self.outside), before)
+
+    def test_epc_convert_dry_run_prints_each_move_each_refusal_with_its_fix_and_the_by_hand_updates_and_changes_no_file(self):
+        folder = self.outside / "project"
+        app = self.checkout(self.pinned(), folder / "app")
+        lib = self.checkout(self.remote(name="lib"), folder / "lib")
+        beside = self.outside / "lib-feature"
+        git("worktree", "add", "-q", "--lock", "--reason", "on a drive", "-b", "feat/beside", beside, cwd=lib)
+        before = snapshot(self.outside)
+        result = self.run_convert("app", "lib", "--dry-run", cwd=folder)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        out = result.stdout
+        self.assertIn(f"epc: {folder} becomes the workspace\n", out)
+        self.assertIn(f"epc: move {app} to {folder / 'main' / 'app'}\n", out)
+        self.assertIn(f"epc: move {lib} to {folder / 'main' / 'lib'}\n", out)
+        self.assertIn("epc: pin the workspace at v0.9.0\n", out)
+        self.assertIn(f"epc: refused: the worktree {beside} is locked (on a drive); unlock it: "
+                      f"git worktree unlock {beside}\n", out)
+        self.assertIn("epc: update by hand the absolute paths naming the old checkout paths", out)
+        self.assertIn(f"epc: open sessions at {folder}, the workspace\n", out)
+        self.assertEqual(result.stderr, "epc convert: the dry run changed nothing; 1 refused, each named above with "
+                                        "its fix\n")
+        self.assertEqual(snapshot(self.outside), before)
+        git("worktree", "unlock", beside, cwd=lib)
+        before = snapshot(self.outside)
+        out = self.convert("--dry-run", cwd=app, env=dict(self.env, EPICYCLE_REMOTE=str(self.dir / "absent.git"))).stdout
+        self.assertIn(f"epc: move {app} to {app / 'main' / 'app'}\n", out)
+        self.assertIn(f"epc: open sessions at {app}; they keep their path, and with it their memory\n", out)
+        self.assertTrue(out.endswith("epc: a dry run: changed nothing\n"), out)
+        self.assertEqual(snapshot(self.outside), before)
+        self.assertFalse((self.dir / "cache").exists())
+
+    def test_epc_convert_of_several_checkouts_one_of_them_main_moves_main_into_place_first(self):
+        folder = self.outside / "project"
+        app = self.checkout(self.remote(), folder / "app")
+        main = self.checkout(self.remote(name="core"), folder / "main")
+        self.convert("app", "main", cwd=folder)
+        self.assertEqual(sorted(p.name for p in (folder / "main").iterdir()), ["app", "core"])
+        self.assertEqual((folder / "main" / "core" / "README.md").read_text(), "# core\n")
+        self.assertEqual((folder / "main" / "app" / "README.md").read_text(), "# app\n")
+        self.assertFalse(app.exists())
+        self.assertEqual(sorted(self.config(folder)["repos"]), ["app", "core"])
+        self.assertFalse((main / "core" / "app").exists())
+
+    def test_epc_convert_of_several_checkouts_refuses_a_main_it_leaves_in_place_before_anything_moves(self):
+        folder = self.outside / "project"
+        self.checkout(self.remote(), folder / "app")
+        self.checkout(self.remote(name="lib"), folder / "lib")
+        main = self.checkout(self.remote(name="core"), folder / "main")
+        before = snapshot(self.outside)
+        refusal = (f"{main} exists, where the workspace holds its primary checkouts; move it aside, or convert it "
+                   f"too: epc convert <path>... {main}")
+        result = self.run_convert("app", "lib", "--dry-run", cwd=folder)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"epc: refused: {refusal}\n", result.stdout)
+        self.assertEqual(self.refused("app", "lib", cwd=folder), f"epc convert: {refusal}\n")
+        self.assertEqual(snapshot(self.outside), before)
+
+    def test_epc_convert_dry_run_names_every_refusal_of_checkouts_it_cannot_place(self):
+        bare = self.outside / "one" / "bare.git"
+        run("git", "clone", "-q", "--bare", self.remote(), bare, cwd=self.dir)
+        lib = self.checkout(self.remote(name="lib"), self.outside / "two" / "lib")
+        app = self.checkout(self.remote(name="web"), self.outside / "three" / "web")
+        missing = self.outside / "absent"
+        before = snapshot(self.outside)
+        result = self.run_convert(str(bare), str(lib), str(app), str(missing), "--dry-run", cwd=self.outside)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("epc: the workspace's folder is unknown\n", result.stdout)
+        self.assertIn(f"epc: refused: {bare} {workspace.BARE}\n", result.stdout)
+        self.assertIn(f"epc: refused: {missing} is no git checkout; name a checkout's folder\n", result.stdout)
+        self.assertIn(f"epc: refused: the checkouts sit in {self.outside / 'three'}, {self.outside / 'two'}; name the "
+                      "workspace's folder: --dir <dir>\n", result.stdout)
+        self.assertEqual(result.stderr, "epc convert: the dry run changed nothing; 3 refused, each named above with "
+                                        "its fix\n")
+        self.assertEqual(snapshot(self.outside), before)
+
+    def test_epc_convert_dry_run_of_a_checkout_without_an_origin_names_that_refusal_alone(self):
+        app = self.checkout(self.pinned(), self.outside / "app")
+        git("remote", "remove", "origin", cwd=app)
+        result = self.run_convert("--dry-run", cwd=app)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"epc: refused: {app} has no origin; add it: git -C {app} remote add origin <url>\n",
+                      result.stdout)
+        self.assertNotIn("holds no repos", result.stdout)
+        self.assertEqual(result.stderr, "epc convert: the dry run changed nothing; 1 refused, each named above with "
+                                        "its fix\n")
+
+    def test_epc_convert_of_several_checkouts_takes_a_plain_main_folder_and_refuses_a_main_file(self):
+        folder = self.outside / "project"
+        self.checkout(self.remote(), folder / "app")
+        self.checkout(self.remote(name="lib"), folder / "lib")
+        (folder / "main").write_text("a file\n")
+        self.assertEqual(self.refused("app", "lib", cwd=folder),
+                         f"epc convert: {folder / 'main'} exists, where the workspace holds its primary checkouts; "
+                         "move it aside, then convert\n")
+        (folder / "main").unlink()
+        (folder / "main").mkdir()
+        self.convert("app", "lib", cwd=folder)
+        self.assertEqual(sorted(p.name for p in (folder / "main").iterdir()), ["app", "lib"])
+
+    def test_a_failed_move_of_several_checkouts_puts_every_checkout_back(self):
+        folder = self.outside / "project"
+        app = self.checkout(self.remote(), folder / "app")
+        lib = self.checkout(self.remote(name="lib"), folder / "lib")
+        before = snapshot(self.outside)
+        rename = os.rename
+        calls = []
+
+        def failing(source, target):
+            calls.append(target)
+            if len(calls) == 2:
+                raise OSError(28, "No space left on device")
+            rename(source, target)
+
+        moves = [workspace.Move("app", app, folder / "main" / "app"), workspace.Move("lib", lib, folder / "main" / "lib")]
+        with mock.patch.object(workspace.os, "rename", failing):
+            with self.assertRaises(workspace.Failure) as raised:
+                workspace.move_checkouts(moves)
+        self.assertEqual(str(raised.exception), "cannot move the checkouts, and moved none: [Errno 28] No space left on "
+                                                "device")
+        self.assertEqual(unstamped(snapshot(self.outside), "project"), unstamped(before, "project"))
 
     def test_a_move_interrupted_between_its_two_renames_puts_the_checkout_back(self):
         app = self.checkout(self.remote(), self.outside / "app")

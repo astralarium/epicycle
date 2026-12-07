@@ -8,7 +8,7 @@ The kit a command runs (kit_tree), from the current directory:
     that checkout's working tree;
   - in a workspace pinned to `main`: the working tree of the primary checkout holding the kit,
     for every command;
-  - `clone` and `convert`: the newest release;
+  - `init`, `clone` and `convert`: the newest release;
   - `epc hook` in a workspace: the release the checkout holding the current directory pins, else
     the workspace's;
   - every other command in a workspace: the release the workspace pins;
@@ -58,7 +58,7 @@ HOOK = "hook"
 # The agent guard: any failure to run it blocks the command, exit 2.
 GUARD = "guard"
 # Commands the newest release runs.
-NEWEST = ("clone", "convert")
+NEWEST = ("init", "clone", "convert")
 RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 

@@ -45,7 +45,8 @@ def entry(number, *, pr=False, state="open", labels=(), comments=0, updated=OLD,
 
 
 class Stub(BaseHTTPRequestHandler):
-    """GitHub's issues endpoints over server.entries, filtering on since, labels and state, with an
+    """GitHub's issues endpoints of owner's repos over server.entries, each of the repo its "repo" key
+    names (default: repo), filtering on since, labels and state, with an
     ETag of each answer. Each request first takes the next of server.faults: False passes, None
     drops the connection, (status, headers) answers with them."""
 
@@ -63,13 +64,14 @@ class Stub(BaseHTTPRequestHandler):
                 return self.fail(*fault)
         path, _, query = self.path.partition("?")
         params = {key: values[0] for key, values in urllib.parse.parse_qs(query).items()}
-        match = re.fullmatch(r"/repos/owner/repo/issues(?:/(\d+))?", path)
+        match = re.fullmatch(r"/repos/owner/([^/]+)/issues(?:/(\d+))?", path)
         if not match:
             return self.answer(404, None)
-        if match.group(1):
-            found = [e for e in server.entries if e["number"] == int(match.group(1))]
+        held = [e for e in server.entries if e.get("repo", "repo") == match.group(1)]
+        if match.group(2):
+            found = [e for e in held if e["number"] == int(match.group(2))]
             return self.answer(200, found[0]) if found else self.answer(404, None)
-        entries = [e for e in server.entries
+        entries = [e for e in held
                    if e["updated_at"] >= params.get("since", "")
                    and params.get("state", "all") in ("all", e["state"])
                    and ("labels" not in params or params["labels"] in [label["name"] for label in e["labels"]])]
@@ -166,7 +168,7 @@ class WatchTest(unittest.TestCase):
             env = scratch_repo(scratch, "git@github.com:owner/repo.git", EPICYCLE_GITHUB_API=self.api,
                                GH_TOKEN="token")
             with mock.patch.dict(os.environ, env, clear=True):
-                status = watch.main(scratch, [3], out=out, err=self.err, schedule=lambda idle: 0,
+                status = watch.main(["3"], scratch, out=out, err=self.err, schedule=lambda idle: 0,
                                     sleep=lambda seconds: self.set(
                                         entry(3, pr=True, state="closed", merged=True, updated=stamp(1)))())
         self.assertEqual(status, 0, self.err.getvalue())
@@ -183,7 +185,7 @@ class WatchTest(unittest.TestCase):
             env = scratch_repo(scratch, "git@github.com:owner/repo.git", EPICYCLE_GITHUB_API=self.api,
                                GH_TOKEN="token")
             with mock.patch.dict(os.environ, env, clear=True):
-                status = watch.main(scratch, [3], out=out, err=self.err, schedule=lambda idle: 0,
+                status = watch.main(["3"], scratch, out=out, err=self.err, schedule=lambda idle: 0,
                                     sleep=lambda seconds: self.set(entry(3, pr=True, comments=1, updated=stamp(-30)))())
         self.assertEqual(status, 0, self.err.getvalue())
         self.assertEqual(out.getvalue(), "pr #3 draft comments=1 labels=: item 3\n")
@@ -196,7 +198,7 @@ class WatchTest(unittest.TestCase):
             env = scratch_repo(scratch, "git@github.com:owner/repo.git", EPICYCLE_GITHUB_API=self.api,
                                GH_TOKEN="token")
             with mock.patch.dict(os.environ, env, clear=True):
-                status = watch.main(scratch, [3, 4], watch.stamp(stamp(-600)), out=out, err=self.err,
+                status = watch.main(["3", "4"], scratch, since=watch.stamp(stamp(-600)), out=out, err=self.err,
                                     schedule=lambda idle: 0, sleep=self.sleeper([], []))
         self.assertEqual(status, 0, self.err.getvalue())
         self.assertEqual(out.getvalue(), "pr #4 merged comments=0 labels=: item 4\n")
@@ -319,6 +321,23 @@ class WatchTest(unittest.TestCase):
         self.server.faults = [(403, {})]
         with self.assertRaisesRegex(watch.Refused, "^403 "):
             self.run_watch([3], [])
+
+    def test_epc_watch_wakes_on_a_pr_of_another_repo_of_the_workspace(self):
+        self.server.entries = [entry(3, pr=True), dict(entry(5, pr=True, updated=LATER), repo="lib")]
+        with tempfile.TemporaryDirectory(prefix="epicycle-") as scratch:
+            ws = Path(scratch)
+            (ws / "epicycle.json").write_text(json.dumps({"repos": {
+                "repo": {"remotes": {"origin": "https://github.com/owner/repo.git"}},
+                "lib": {"remotes": {"origin": "https://github.com/owner/lib.git"}}}}))
+            checkout = ws / "main" / "repo"
+            env = scratch_repo(checkout, "https://github.com/owner/repo.git", GH_TOKEN="token",
+                               EPICYCLE_GITHUB_API=self.api)
+            run = subprocess.run([sys.executable, ROOT / "bin" / "epc", "watch", "--pr", "3", "lib#5", "--since", SINCE],
+                                 cwd=checkout, env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.splitlines(), ["owner/lib pr #5 draft comments=0 labels=: item 5"])
+        self.assertTrue(any(path.startswith("/repos/owner/repo/issues?") and "since=" in path
+                            for path, _ in self.server.requests))
 
     def test_a_refused_token_ends_epc_watch_with_status_1(self):
         self.server.faults = [(401, {})]

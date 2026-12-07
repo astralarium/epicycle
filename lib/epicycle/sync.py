@@ -1,12 +1,16 @@
 """`epc sync`: brings a workspace's checkouts up to date and clears what has landed.
 
-In each repo with its primary checkout: repairs the linked worktrees at the layout's places, as
-after a move of the workspace; fetches origin and fast-forwards the primary checkout to its
-upstream. Then removes each feature folder whose branches all merged into origin's default branch
-or their base as origin holds it (a repo without an origin: its local branches), with its peers
-and landed task folders, as `epc worktree remove` does; a folder holding a branch at its start
-commit, or one without a start commit, stays. Moves each clean peer of a feature folder left to origin's default branch,
-deletes each version folder no pin names and runs each repo's prune from its primary checkout.
+Brings the disk to the workspace's config: first clones each listed repo whose primary checkout
+is missing, with its shims, setup and peers, and reports a checkout the config omits. In each repo
+with its primary checkout: repairs the linked worktrees at the layout's places, as after a move of
+the workspace; fetches origin and fast-forwards the primary checkout to its upstream. Then removes
+each feature folder whose branches all merged into origin's default branch or their base as origin
+holds it (a repo without an origin: its local branches), with its peers and landed task folders, as
+`epc worktree remove` does; a folder holding a branch at its start commit, or one without a start
+commit, stays. Moves each clean peer of a feature folder left to origin's default branch and
+deletes each version folder no pin names. Then adds and fetches each listed remote a primary lacks,
+reporting a remote whose URL differs and one the config omits, changing neither, and runs each
+repo's prune from its primary checkout.
 A failure is reported and the rest runs; a refused folder stays.
 """
 
@@ -15,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import config, launcher, layout, workspace, worktree
+from . import config, harness, hooks, launcher, layout, workspace, worktree
 from .workspace import Failure, git
 
 
@@ -198,14 +202,81 @@ def move_peers(ws, folder):
     return failed
 
 
+def clone_missing(ws):
+    """Clones each repo ws lists whose primary checkout is missing, with its shims, setup and peers,
+    then refreshes the harness; returns the failures."""
+    failed, cloned = [], []
+    for repo, entry in ws.repos.items():
+        primary = layout.path(ws, repo)
+        if (primary / ".git").exists():
+            continue
+        if primary.exists() or primary.is_symlink():
+            failed.append(f"{primary} exists and holds no checkout of {repo}; move it aside, then rerun epc sync")
+            continue
+        primary.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            workspace.checked_clone(config.origin(entry), primary, repo, ws.root, {})
+        except Failure as error:
+            failed.append(str(error))
+            continue
+        print(f"epc: cloned {config.origin(entry)} into {primary}")
+        try:
+            if (primary / layout.CONFIG).is_file():
+                hooks.write_shims(primary)
+            workspace.setup(ws, repo, primary)
+        except (Failure, config.ConfigError) as error:
+            failed.append(str(error))
+        cloned.append(repo)
+    if cloned:
+        harness.write(ws)
+        for repo in cloned:
+            try:
+                worktree.add_peers(ws.root, repo)
+            except Failure as error:
+                failed.append(str(error))
+    return failed
+
+
+def match_remotes(ws, repo, primary):
+    """Adds each remote ws lists for repo and its primary checkout lacks, fetching it; reports one
+    whose URL differs and one the config omits, changing neither; returns the failures."""
+    listed, failed = ws.repos[repo]["remotes"], []
+    held = {name: git("remote", "get-url", name, cwd=primary)
+            for name in git("remote", cwd=primary).splitlines()}
+    for name, url in listed.items():
+        if name not in held:
+            git("remote", "add", name, url, cwd=primary)
+            print(f"epc: added the remote {name} {url} to {primary}")
+            try:
+                git("fetch", "-q", name, cwd=primary)
+            except Failure as error:
+                failed.append(str(error))
+        elif held[name] != url:
+            print(f"epc: the remote {name} of {primary} names {held[name]}, and the workspace's {layout.CONFIG} "
+                  f"{url}; kept both: set the one you mean")
+    for name in held:
+        if name not in listed:
+            print(f"epc: the remote {name} of {primary} is missing from the workspace's {layout.CONFIG}; kept it")
+    return failed
+
+
+def unlisted_checkouts(ws):
+    """Reports each checkout in the primary folder the workspace's config omits, keeping it."""
+    for folder in layout.subfolders(ws.root / layout.PRIMARY):
+        if folder.name not in ws.repos and (folder / ".git").exists():
+            print(f"epc: {folder} is a checkout the workspace's {layout.CONFIG} omits; kept it: list it under "
+                  "repos, or move it out")
+
+
 def sync(cwd=None):
     """Syncs the workspace holding cwd; a failure exits 1 once the rest has run."""
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:
         raise Failure(launcher.CONVERT)
     ws = config.load_workspace(root)
+    failed = clone_missing(ws)
     primaries = {repo: layout.path(ws, repo) for repo in ws.repos if (layout.path(ws, repo) / ".git").is_dir()}
-    failed = []
+    unlisted_checkouts(ws)
     for repo, primary in primaries.items():
         failed += repair(primary, layout.linked_places(ws, repo))
     for primary in primaries.values():
@@ -236,6 +307,12 @@ def sync(cwd=None):
             continue
         print(f"epc: deleted {folder}, a version folder no checkout and not the workspace pins")
     sys.stdout.flush()
+    # After the removals: a primary lacking its origin lands on its local branch this run.
+    for repo, primary in primaries.items():
+        try:
+            failed += match_remotes(ws, repo, primary)
+        except Failure as error:
+            failed.append(str(error))
     for repo, primary in primaries.items():
         try:
             workspace.run_checkout(ws, repo, primary, "prune")

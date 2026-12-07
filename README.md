@@ -28,8 +28,11 @@ pipx install epicycle
 
 `uvx --from epicycle epc <command>` runs a one-off command.
 
-Make a workspace: `epc clone <url>` builds one from a remote; `epc convert` turns an existing
-checkout into one in place; `epc repo add <url>` adds a repo. Each checkout sits under its repo's
+Make a workspace: `epc init` builds an empty one; `epc clone <url>...` builds one from remotes;
+`epc convert` turns an existing checkout into one in place, and `epc convert <path>... --dir <dir>`
+gathers several checkouts into one (`--dry-run` prints the plan first); `epc repo add <url>...`
+adds repos, `<name>=<url>` naming one; `epc sync` brings the disk to the workspace's
+`epicycle.json`. Each checkout sits under its repo's
 name, one repo or several: `main/<repo>` the primary, `<branch folder>/<repo>` a feature worktree,
 `.tasks/<branch folder>/<task>/<repo>` a task worktree. `epc worktree squash <task> -m <message>`
 lands a reviewed task on its feature branch as one commit. The workspace's `epicycle.json` lists
