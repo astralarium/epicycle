@@ -1718,15 +1718,23 @@ consumer edit, except 1.8 and 1.9:
   checkout and feature worktrees only fast-forward; task branches stay local; the epic branch
   goes. The block's Git part names the guard's rules of task 7.1 and the status board's
   states of task 2.1 in a line each. The kit's `AGENTS.md` takes the block.
-- **Interface**: `!`. Consumer edit: none; the conventions block changes with the update.
+  - The conventions block's Local notes section goes; Prose gains the line "Do not include
+    local paths or private notes in committed docs, issues, or PRs." The rule holds in every
+    repo, a workspace or none.
+  - The workspace block's `.plans/` line says what local notes hold: "`.plans/` holds private
+    and local notes (names kept out of a repo, checklists, briefs, scratch), untracked."
+- **Interface**: `!`. Consumer edit: none; the conventions and workspace blocks change with
+  the update.
 - **Repo**: kit. Files: `agents/implementer.md`, `agents/reviewer.md`,
-  `blocks/conventions.md`, `AGENTS.md`, `tests/`.
+  `blocks/conventions.md`, `blocks/workspace.md`, `AGENTS.md`, `tests/`.
 - **Acceptance tests**:
   - The conventions block names no epic branch and states that agents edit in task
     worktrees.
   - The implementer agent commits on the task branch and leaves the landing to the
     orchestrator.
   - The kit's AGENTS.md matches the conventions block.
+  - The conventions block keeps local paths and private notes out of committed docs, issues
+    and PRs, and the workspace block names what .plans holds.
 - **Acceptance checks**: the skill, the agents and the conventions block agree on the flow.
 - **Check**: `./check`.
 - **Verified by**: agent.
