@@ -796,7 +796,8 @@ def final_path(path, moves, worktrees):
 def worktree_refusals(worktrees, moves, then):
     """Each Refusal of the linked worktrees: one outside the layout that cannot take a place, one
     that moves locked or mid-operation, two taking one place, a place taken, a move across
-    filesystems, submodules a move strands; moves, the primary checkouts'."""
+    filesystems, submodules a move strands, a branch folder that is a checkout or a bare repo the
+    moves leave in place; moves, the primary checkouts'."""
     out = []
     for tree in worktrees:
         if tree.outside and tree.missing:
@@ -826,10 +827,22 @@ def worktree_refusals(worktrees, moves, then):
                                f"{' and '.join(str(tree.path) for tree in group)} share the folder "
                                f"{group[0].target.parent}",
                                f"rename one: git -C <worktree> branch -m <type>/<slug>; then {then}"))
+    carried = [move.source for move in moves if move.moves] + [tree.source for tree in worktrees]
+    carried += [bare_home(move.common) for move in moves if isinstance(move, Bare)]
     for tree in moving:
         out += [Refusal(f"the worktree {other.path} sits in the worktree {tree.path}, which moves, while it stays",
                         f"move it out by hand, then {then}")
                 for other in worktrees if other is not tree and not other.moves and tree.path in other.path.parents]
+        folder = tree.target.parent
+        # The root holding folder is the conversion's own, or refused by joined.
+        repo = (None if not folder.exists() or within(folder, carried)
+                else "a checkout" if layout.checkout_root(folder, top=folder.parent)
+                else "a bare repo" if bare_common(None, folder) else None)
+        if repo:
+            out.append(Refusal(f"the branch folder {folder} of the worktree {tree.path} is {repo} the conversion "
+                               "leaves in place",
+                               f"move it aside, or rename the branch: git -C {tree.path} branch -m <type>/<slug>; "
+                               f"then {then}"))
         holder = next((other for other in worktrees if other is not tree and not other.missing
                        and (other.source == tree.target or other.source in tree.target.parents)), None)
         if holder is not None:
@@ -841,6 +854,12 @@ def worktree_refusals(worktrees, moves, then):
     present = [tree.path for tree in worktrees if not tree.missing and tree.path.exists()]
     out += stranded_submodules(present, lambda path: final_path(path, moves, worktrees), then)
     return out
+
+
+def within(path, folders):
+    """Whether path is one of folders or sits in one, compared ignoring case."""
+    held = str(path).lower()
+    return any(held == str(folder).lower() or held.startswith(f"{str(folder).lower()}{os.sep}") for folder in folders)
 
 
 def read_git(*args, cwd):
@@ -1020,16 +1039,16 @@ def place(moves, strays, linked):
         move.finish()
 
 
-# Signals interrupting caught, raised as KeyboardInterrupt at the next journal step; how many
-# interrupting hold.
+# Signals interrupting caught, raised as KeyboardInterrupt at the next journal step or as the
+# outermost interrupting ends; how many interrupting hold.
 CAUGHT, HOLDING = [], [0]
 
 
 @contextlib.contextmanager
 def interrupting():
     """Records SIGINT, SIGTERM and SIGHUP while it holds, so a running git finishes its write; the
-    next journal step raises KeyboardInterrupt for them, and the journal rolls back. Outside the main
-    thread it changes nothing."""
+    next journal step raises KeyboardInterrupt for them, and the journal rolls back; one held as the
+    outermost ends, past every step, it raises there. Outside the main thread it changes nothing."""
     names = [name for name in ("SIGINT", "SIGTERM", "SIGHUP") if hasattr(signal, name)]
     try:
         held = {name: signal.signal(getattr(signal, name), lambda signum, frame: CAUGHT.append(signum))
@@ -1037,14 +1056,20 @@ def interrupting():
     except ValueError:
         held = {}
     HOLDING[0] += 1
+    failed = False
     try:
         yield
+    except BaseException:
+        failed = True
+        raise
     finally:
         HOLDING[0] -= 1
         for name, handler in held.items():
             signal.signal(getattr(signal, name), handler)
-        if not HOLDING[0]:
+        if not HOLDING[0] and failed:
             CAUGHT.clear()
+    if not HOLDING[0]:
+        raise_caught()
 
 
 def raise_caught():
@@ -1276,6 +1301,8 @@ class Bare(Move):
         out += [f"remove {self.pointer}, which names the bare repo"] if self.pointer else []
         out += [f"set origin's fetch refspec {REFSPEC} in {self.target}, fetch origin and set origin/HEAD"] \
             if self.fetch else []
+        out += [f"set the upstream of {self.branch} in {self.target} to origin/{self.branch}, where origin holds it"] \
+            if self.untracked() else []
         return out
 
     def park_repo(self, journal):
@@ -1366,6 +1393,32 @@ class Bare(Move):
                 shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink()
             except OSError as error:
                 print(f"epc: warning: cannot remove {path}: {error}", file=sys.stderr)
+
+    def untracked(self):
+        """The default branch has no upstream."""
+        return bool(self.branch) and bare_git(self.common, "config", "--get", f"branch.{self.branch}.merge") is None
+
+    def hand_steps(self):
+        """The commands doing by hand what the run does after the moves: the fetch refspec, the
+        fetch and origin/HEAD, the default branch's upstream."""
+        target = shlex.quote(str(self.target))
+        out = [f"git -C {target} config remote.origin.fetch '{REFSPEC}'", f"git -C {target} fetch origin",
+               f"git -C {target} remote set-head origin -a"] if self.fetch else []
+        out += [f"git -C {target} branch --set-upstream-to origin/{self.branch} {self.branch}"] \
+            if self.untracked() else []
+        return out
+
+    def track(self):
+        """Sets the default branch's upstream to origin's branch of its name, where it has none and
+        origin holds one; else warns."""
+        if read_git("config", "--get", f"branch.{self.branch}.merge", cwd=self.target) is not None:
+            return
+        upstream = f"origin/{self.branch}"
+        if read_git("rev-parse", "-q", "--verify", f"refs/remotes/{upstream}", cwd=self.target) is None:
+            print(f"epc: warning: origin holds no {self.branch}; epc sync fast-forwards {self.target} once its "
+                  f"branch tracks one: git -C {self.target} branch --set-upstream-to <remote branch>", file=sys.stderr)
+            return
+        git("branch", "-q", "--set-upstream-to", upstream, self.branch, cwd=self.target)
 
     def fetch_origin(self):
         """Gives origin its fetch refspec, fetches it and sets origin/HEAD; offline, warns."""
@@ -1703,7 +1756,8 @@ class Plan:
 
     def move(self, root, version, commit, releases):
         """Places the version folder of the pin (version, commit) of a new workspace at root, and
-        moves the checkouts and the worktrees, as place does; a signal while it holds rolls back."""
+        moves the checkouts and the worktrees, as place does; a signal while place holds rolls back,
+        and one after raises KeyboardInterrupt as the moves end."""
         with interrupting():
             stage = stage_version(root, version, commit, releases) if self.workspace is None else None
             try:
@@ -1714,6 +1768,7 @@ class Plan:
                         print(f"epc: warning: process {pid} ({command}) works in {source}; it follows the checkout "
                               f"to {target}", file=sys.stderr)
                 place(self.moves, self.strays, self.linked)
+                self.placed = True
                 if stage is not None:
                     placed = root / layout.VERSIONS / version
                     if not placed.exists():
@@ -1726,18 +1781,26 @@ class Plan:
     def run(self, releases):
         """Executes the plan: places the version folder, moves the checkouts and the worktrees, makes
         each bare repo a primary checkout, repairs the linked worktrees, fetches origin into a bare
-        repo lacking its refspec, writes the config, lays the workspace out, runs each moved
-        worktree's setup and gives each feature folder the moves filled its peers."""
+        repo lacking its refspec, sets the upstream of a bare repo's default branch, writes the
+        config, lays the workspace out, runs each moved worktree's setup and gives each feature
+        folder the moves filled its peers."""
         root = self.root
         version, commit = resolved_pin(self.pinned, releases) if self.workspace is None else (None, None)
+        bares = [move for move in self.moves if isinstance(move, Bare)]
+        steps = [step for move in bares for step in move.hand_steps()]
+        self.placed = False
         try:
             self.move(root, version, commit, releases)
         except KeyboardInterrupt:
-            raise Failure("interrupted; moved none") from None
-        bares = [move for move in self.moves if isinstance(move, Bare)]
+            if not self.placed:
+                raise Failure("interrupted; moved none") from None
+            raise Failure("interrupted after the moves; the config, the setups and the peers stay undone"
+                          + (f"; set up each primary made from a bare repo: {'; '.join(steps)}" if steps else "")) \
+                from None
         for move in bares:
             if move.fetch:
                 move.fetch_origin()
+            move.track()
         remove_emptied(root, [*self.strays, *bares], [move.target for move in self.moves])
         if self.workspace is None:
             if write_config(root, self.remotes, version, commit):
