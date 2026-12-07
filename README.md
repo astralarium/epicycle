@@ -28,10 +28,15 @@ pipx install epicycle
 
 `uvx --from epicycle epc <command>` runs a one-off command.
 
-Make a workspace: `epc clone <url>` builds one from a remote; `epc convert` turns an existing
-checkout into one in place; `epc repo add <url>` adds a repo. Each checkout sits under its repo's
+Make a workspace: `epc init` builds an empty one; `epc clone <url>...` builds one from remotes;
+`epc convert` turns an existing checkout into one in place, and `epc convert <path>... --dir <dir>`
+gathers several checkouts into one (`--dry-run` prints the plan first, `--worktrees` moves the
+linked worktrees too); `epc repo add <url>...`
+adds repos, `<name>=<url>` naming one; `epc sync` brings the disk to the workspace's
+`epicycle.json`. Each checkout sits under its repo's
 name, one repo or several: `main/<repo>` the primary, `<branch folder>/<repo>` a feature worktree,
-`.tasks/<branch folder>/<task>/<repo>` a task worktree. The workspace's `epicycle.json` lists
+`.tasks/<branch folder>/<task>/<repo>` a task worktree. `epc worktree squash <task> -m <message>`
+lands a reviewed task on its feature branch as one commit. The workspace's `epicycle.json` lists
 each repo with its remotes. Open editor and agent sessions in the workspace folder: its harness
 links the kit's skills and agents and runs the guard. Inside a workspace, `epc` runs the version
 it pins (`epc hook`: the checkout's); elsewhere, the newest release. `epc --kit <version>` runs a
@@ -50,6 +55,29 @@ epc doctor    # name anything missing or stale in the workspace
 `epc install` reinstalls the pinned release; `install <version>` pins another. The repo holds
 `epicycle.json`, its blocks and a `CLAUDE.md` importing `AGENTS.md`; the kit itself lives in the
 workspace's `.epicycle/<version>/`. Commands and options: the `bin/epc` header.
+
+## Converting an existing setup
+
+`epc convert` asks nothing; its flags are the consent. `epc convert --dry-run` prints the plan:
+each move, each refusal with its fix, the by-hand updates. Linked worktrees move into the layout
+under `--worktrees` alone, each as a feature at `<branch folder>/<repo>`. `--worktrees` also makes a
+bare repo the primary checkout `main/<repo>`: the linked worktree on the default branch folds into
+it, keeping its uncommitted work, else git checks the branch out afresh; a plain bare clone
+`repo.git` converts in place, and gains origin's fetch refspec. Convert writes no
+feature base: it prints a suggested `epicycleBase` and `epicycleStart` per feature, with the
+`git config` commands setting them; an unset base reads as the default branch.
+
+An agent converts a setup with this prompt:
+
+```text
+Convert this setup into an epicycle workspace.
+1. Run `epc convert --worktrees --dry-run` and show me the plan: each move, each refusal, the
+   suggested bases and the by-hand updates.
+2. Change nothing until I agree to the plan. Each refusal names its fix; I choose which to apply.
+3. Run `epc convert --worktrees`.
+4. Set the bases I confirm with the `git config` commands the plan printed.
+5. End with `epc doctor` and report what it names.
+```
 
 ## What a project provides
 

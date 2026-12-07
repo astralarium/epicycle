@@ -8,13 +8,13 @@ The kit a command runs (kit_tree), from the current directory:
     that checkout's working tree;
   - in a workspace pinned to `main`: the working tree of the primary checkout holding the kit,
     for every command;
-  - `clone` and `convert`: the newest release;
+  - `init`, `clone` and `convert`: the newest release;
   - `epc hook` in a workspace: the release the checkout holding the current directory pins, else
     the workspace's;
   - every other command in a workspace: the release the workspace pins;
   - outside a workspace: a checkout of the kit runs its own working tree, `epc hook` elsewhere is
     refused, naming `epc convert` or, for a linked worktree of a workspace's primary checkout,
-    the move into the workspace; anything else runs the newest release, as in a workspace that
+    `epc convert --worktrees <ws>`; anything else runs the newest release, as in a workspace that
     pins nothing.
 
 A workspace pin that names no release that runs is refused, naming `epc --kit <version> install
@@ -58,7 +58,7 @@ HOOK = "hook"
 # The agent guard: any failure to run it blocks the command, exit 2.
 GUARD = "guard"
 # Commands the newest release runs.
-NEWEST = ("clone", "convert")
+NEWEST = ("init", "clone", "convert")
 RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 
@@ -376,10 +376,11 @@ def checked_out_branch(checkout):
 
 
 def outside_refusal(checkout):
-    """The refusal of epc hook in the checkout at checkout, which no workspace holds: the move into
-    its workspace for a linked worktree whose primary sits in one, else epc convert."""
-    move = layout.worktree_move(checkout, checked_out_branch(checkout)) if checkout else None
-    return f"runs inside a workspace; move this worktree into its workspace: {move}" if move else CONVERT
+    """The refusal of epc hook in the checkout at checkout, which no workspace holds: the convert
+    moving it into its workspace for a linked worktree whose primary sits in one, else epc convert."""
+    held = layout.stray_workspace(checkout) if checkout else None
+    return f"runs inside a workspace; move this worktree into its workspace: epc convert --worktrees {held}" \
+        if held else CONVERT
 
 
 def kit_tree(directory, command, releases=None):

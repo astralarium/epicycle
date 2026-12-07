@@ -9,7 +9,6 @@ it needs alone, leniently: lib/epicycle/config.py holds its schema.
 
 import json
 import os
-import shlex
 from pathlib import Path
 
 CONFIG = "epicycle.json"
@@ -169,22 +168,6 @@ def locked_as_peer(gitdir):
         return False
 
 
-# The HEAD file of every worktree under the reftable ref format, which keeps HEAD in its tables.
-REFTABLE_HEAD = "ref: refs/heads/.invalid"
-
-
-def branch_of(gitdir):
-    """The branch checked out in the worktree of gitdir; None where its HEAD is detached or held in
-    reftable."""
-    try:
-        head = (gitdir / "HEAD").read_text(encoding="utf-8").strip()
-    except (OSError, ValueError):
-        return None
-    if head == REFTABLE_HEAD or not head.startswith("ref: refs/heads/"):
-        return None
-    return head[len("ref: refs/heads/"):]
-
-
 def checkout_root(directory, top=None):
     """The root of the git checkout holding directory: the nearest folder up holding .git, as git
     finds it, read as files. The walk stops at top, where given, and at each folder of
@@ -283,11 +266,9 @@ def place(workspace, directory):
     return Place(workspace, checkout, repo, folder, task, found)
 
 
-def worktree_move(checkout, branch=None):
-    """`mkdir -p <its folder> && git -C <primary> worktree move <checkout> <its place>` for the
-    linked worktree at checkout whose primary checkout sits in a workspace that does not hold it;
-    None for any other checkout. branch, the checked-out branch as git reads it, places it where
-    branch_of reads none."""
+def stray_workspace(checkout):
+    """The root of the workspace holding the primary checkout of the linked worktree at checkout,
+    where that workspace holds no checkout; None for any other checkout."""
     gitdir = gitdir_of(Path(checkout))
     if gitdir is None or not is_linked(gitdir):
         return None
@@ -296,19 +277,7 @@ def worktree_move(checkout, branch=None):
     checkout = Path(checkout).resolve()
     if found is None or found == checkout or found in checkout.parents:
         return None
-    workspace = read_workspace(found)
-    repo, branch = repo_of(workspace, gitdir), branch or branch_of(gitdir)
-    if repo is None:
-        return None
-    try:
-        target = path(workspace, repo, branch) if branch else None
-    except LayoutError:
-        target = None
-    move = f"git -C {shlex.quote(str(common.parent))} worktree move {shlex.quote(str(checkout))}"
-    if target is None:
-        folder = f"{shlex.quote(str(found))}/<branch folder>"
-        return f"mkdir -p {folder} && {move} {folder}/{repo}"
-    return f"mkdir -p {shlex.quote(str(target.parent))} && {move} {shlex.quote(str(target))}"
+    return found if repo_of(read_workspace(found), gitdir) else None
 
 
 def subfolders(folder, dot=True):
@@ -317,12 +286,44 @@ def subfolders(folder, dot=True):
     return sorted(f for f in folder.iterdir() if f.is_dir() and (dot or not f.name.startswith(".")))
 
 
+def bases(workspace):
+    """Each folder of the layout holding checkouts: main, each branch folder, each task folder."""
+    root = workspace.root.resolve()
+    return subfolders(root, dot=False) + [task for folder in subfolders(root / TASKS) for task in subfolders(folder)]
+
+
+def linked_places(workspace, repo):
+    """Each place of the layout holding a linked worktree's .git file under repo's name, read as files."""
+    return [base / repo for base in bases(workspace) if (base / repo / ".git").is_file()]
+
+
+def moved_worktrees(workspace, repo):
+    """(its place, the path git records) of each linked worktree of repo's primary checkout that git
+    records outside the workspace while a place of the layout holds it: its .git file names the
+    admin dir of that name, as after a move of the workspace."""
+    root = workspace.root.resolve()
+    admins = Path(path(workspace, repo)) / ".git" / "worktrees"
+    out = []
+    for place in linked_places(workspace, repo):
+        try:
+            text = (place / ".git").read_text(encoding="utf-8").strip()
+        except (OSError, ValueError):
+            continue
+        named = Path(text[len("gitdir:"):].strip()) if text.startswith("gitdir:") else None
+        if named is None or named.parent.name != "worktrees":
+            continue
+        try:
+            recorded = Path((admins / named.name / "gitdir").read_text(encoding="utf-8").strip()).parent
+        except (OSError, ValueError):
+            continue
+        if recorded.is_absolute() and recorded != root and root not in recorded.parents:
+            out.append((place, recorded))
+    return out
+
+
 def checkouts(workspace):
     """The Place of each checkout in the layout's folders: primaries, features, tasks, peers."""
-    root = workspace.root.resolve()
-    bases = subfolders(root, dot=False)
-    bases += [task for folder in subfolders(root / TASKS) for task in subfolders(folder)]
-    for base in bases:
+    for base in bases(workspace):
         for candidate in (base / repo for repo in workspace.repos):
             found = place(workspace, candidate)
             if found.kind and found.root == candidate:

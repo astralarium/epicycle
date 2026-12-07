@@ -81,14 +81,14 @@ work=$T/build-consumer
 git init -q -b main "$work" && printf '# consumer\n' >"$work/README.md" && mkdir "$work/docs" && : >"$work/docs/.keep" &&
   git -C "$work" add -A && git -C "$work" commit -qm "chore: start" || die "consumer start"
 git clone -q --bare "$work" "$T/consumer.git" || die "consumer origin"
-(cd "$T" && epc clone "$T/consumer.git" build >/dev/null) || die "build workspace"
+(cd "$T" && epc clone "$T/consumer.git" --dir build >/dev/null) || die "build workspace"
 build=$T/build/main/consumer
 cp -R "$fixtures/consumers/consumer/." "$build/"
 (cd "$build" && epc install v0.1.0 >/dev/null) || die "install v0.1.0"
 git -C "$build" add -A && git -C "$build" commit -qm "chore: take epicycle" && git -C "$build" push -q origin main || die "take epicycle"
 
 # --- 1. a fresh workspace and its primary checkout ----------------------------------------------
-(cd "$T" && epc clone "$T/consumer.git" ws >/dev/null) || die "clone"
+(cd "$T" && epc clone "$T/consumer.git" --dir ws >/dev/null) || die "clone"
 ws=$T/ws
 main=$ws/main/consumer
 t "1 clone: the workspace pins the repo's v0.1.0 and holds its version folder" \

@@ -221,7 +221,8 @@ same, so adding a repo moves no checkout.
 - A feature's base, plan doc and peers live in git's branch config, in each repo the feature
   changes, written with `git config` and read with `git config get`:
   `branch.<name>.epicycleBase`, the branch it was cut from and merges into (`main`, or the
-  parent feature's branch when stacked); `branch.<name>.epicyclePlan`, the path of its plan
+  parent feature's branch when stacked); `branch.<name>.epicycleStart`, the commit it was
+  created from; `branch.<name>.epicyclePlan`, the path of its plan
   doc; `branch.<name>.epicyclePeers`, the `--peers` choice its folder was made with. Key names
   are case-insensitive, and the branch name is the case-sensitive subsection. `git branch -m`
   and `-c` carry them; `git branch -d` and `-D` delete them.
@@ -262,8 +263,8 @@ The workspace root holds the kit and the agent harness; a repo holds neither (Co
 | Command | Scope |
 |---|---|
 | `epc init [<dir>]` | runs outside a workspace; builds an empty one at `<dir>` (default: the current directory) |
-| `epc clone [<name>=]<url>... [-t <dir>]` | runs outside a workspace; `init`, then `repo add`; `<dir>` defaults to the repo's name with one URL and is required with several |
-| `epc convert [[<name>=]<path>...] [-t <dir>]` | the checkouts holding the paths (default: the current directory): one converts in place, several join one workspace at `<dir>`, an existing workspace included |
+| `epc clone [<name>=]<url>... [--dir <dir>]` | runs outside a workspace; `init`, then `repo add`; `<dir>` defaults to the repo's name with one URL and is required with several |
+| `epc convert [[<name>=]<path>...] [--dir <dir>] [--worktrees] [--dry-run]` | the checkouts holding the paths (default: the current directory): one converts in place, several join one workspace at `<dir>`, an existing workspace included; `--worktrees` moves their linked worktrees into the layout, bare repos included; `--dry-run` prints the plan and changes nothing |
 | `epc repo add [<name>=]<url>...` | the workspace; all or none |
 | `epc worktree add <branch>`, `--task <task> <branch>` | the workspace; `--repo <name>[,…]`, repeatable, else the repo holding the current directory; `--repo` is required at the root of a workspace of several repos; `--peers <name>,…` or `--peers none` limits the peers |
 | `epc worktree remove <branch>...`, `--task <task> <branch>` | the workspace; branch names, never paths |
@@ -414,7 +415,7 @@ the workspace, so they land with it: tasks 4.2, 4.3, 4.6 and 4.7.
 | 2 | `feat/pr-status-board` | 2.1 PRs as the status board; 2.2 notifications research; 2.3 work tracking research; 2.4 tracking on the provider; 2.5 the plan in its repos; 2.6 watch while waiting on the user; 2.7 local notes; 2.8 milestone fixes | draft, ready and the `action-needed` label in deliver; a watcher while the user is awaited; tracking on the provider, the plan a design doc in the kit |
 | 3 | `feat/role-agents` | 3.1 role agents; 3.2 Codex agents; 3.3 milestone fixes | agents carrying their whole role, on Claude Code and Codex |
 | 4 | `feat/workspaces` | 4.1 layout and workspace config; 4.2 version folders, `epc` from anywhere; 4.3 hook shims; 4.4 clone; 4.5 convert; 4.6 the workspace as the agent harness; 4.7 no kit copy in a repo; 4.8 doctor in a workspace; 4.9 repo add; 4.10 milestone fixes; 4.11 one layout, remotes; 4.12 convert fixes; 4.13 milestone fixes | the layout function, the workspace config, `epc clone`, `convert`, `repo add`, `epc` the same from anywhere; distribution by version folders, hook shims and the harness at the workspace root |
-| 5 | `feat/worktree-commands` | 5.1 worktree add; 5.2 worktree remove; 5.3 every repo in every folder; 5.4 sync; 5.5 worktree squash; 5.6 several repos per command | `epc worktree add`, `worktree remove`, peers, `sync` (unused version folders too), `worktree squash`; `init`, and several repos, paths, branches or PRs per command |
+| 5 | `feat/worktree-commands` | 5.1 worktree add; 5.2 worktree remove; 5.3 every repo in every folder; 5.4 sync; 5.5 worktree squash; 5.6 several repos per command; 5.7 convert places worktrees; 5.8 convert a bare repo; 5.9 milestone fixes; 5.10 worktree and sync fixes; 5.11 convert fixes; 5.12 final fixes | `epc worktree add`, `worktree remove`, peers, `sync` (unused version folders and moved workspaces too), `worktree squash`; `init`, and several repos, paths, branches or PRs per command; `convert --dry-run`, `--worktrees` and bare repos |
 | 6 | `feat/worktree-list` | 6.1 worktree list | `epc worktree list` |
 | 7 | `feat/guard-worktrees` | 7.1 guard for the layout | the guard's branch, primary-checkout and feature-worktree rules |
 | 8 | `feat/deliver-essentials` | 8.1 deliver, the essentials; 8.2 agents and conventions on the delivery model | deliver rewritten on the delivery model, generic, at most 90 lines |
@@ -1232,7 +1233,8 @@ consumer edit, except 1.8 and 1.9:
   - `epc worktree add --task <task> <feature branch> [--repo <name>]`: a task worktree on
     the new branch `task/<feature branch>/<task>`, created from the feature branch's head.
   - A feature's `worktree add` writes, with `git config`, `branch.<branch>.epicycleBase`,
-    the base's branch name (the default branch, or the parent feature's branch), and
+    the base's branch name (the default branch, or the parent feature's branch),
+    `branch.<branch>.epicycleStart`, the commit the new branch was created from, and
     `branch.<branch>.epicyclePlan`, the `--plan` path (Workspaces). The kit writes no
     per-worktree config.
   - Each runs `setup` and prints the path. Git's own worktree name is the branch folder; a
@@ -1247,7 +1249,7 @@ consumer edit, except 1.8 and 1.9:
   - epc worktree add refuses a new branch whose name the remote already holds.
   - epc worktree add takes an existing local branch as it is.
   - epc worktree add --task creates the task branch from the feature head under .tasks.
-  - epc worktree add writes the feature's base and plan doc to its branch config.
+  - epc worktree add writes the feature's base, start commit and plan doc to its branch config.
   - A feature's base and plan survive git branch -m and go with git branch -D.
   - epc worktree add runs setup in the new worktree, from the repo's own config or the
     workspace's entry.
@@ -1334,20 +1336,27 @@ consumer edit, except 1.8 and 1.9:
   an open feature to `origin/<default branch>`. It removes each feature folder whose branches
   all merged, into `origin/<default branch>` or into the base `branch.<name>.epicycleBase`
   names as the remote holds it, with its peers and its landed task folders (`remove`'s
-  refusals, `teardown` and the peer unlock apply). A fresh feature, its branch holding no
-  commits of its own, stays (an open question on the milestone). It then deletes each version folder no pin names,
+  refusals, `teardown` and the peer unlock apply). A fresh feature, its branch still at
+  `branch.<name>.epicycleStart`, stays, and so does a feature branch without `epicycleStart`.
+  It then deletes each version folder no pin names,
   counting the pin of every checkout left in the workspace (primaries, feature and task
   worktrees and peers, of every repo) and the workspace's own. It ends by running each repo's
   `prune` once, from its primary checkout's root. Folders the layout leaves unnamed and worktrees with
   uncommitted changes stay. A fetch or fast-forward that fails (no remote, no upstream, a
   conflict with uncommitted changes) is reported, and the removals still run against the local
   refs.
+  - `sync` opens with `git worktree repair` in each primary checkout, naming every linked
+    worktree at its layout path, so a workspace moved with `mv` works again after `epc sync`.
+  - `doctor` names a moved workspace: a primary's linked worktree whose admin dir names a path
+    outside the workspace while the layout's folder for it holds its checkout, with the fix
+    `epc sync`.
 - **Repo**: kit. Files: `bin/epc`, `lib/epicycle/`, `tests/`.
 - **Acceptance tests**:
   - epc sync fast-forwards the primary checkout and removes the folders of merged
     features.
   - epc sync keeps the folder of an unmerged feature stacked on a merged one.
   - epc sync keeps a fresh feature whose branch has no commits.
+  - epc sync keeps a merged feature whose branch has no start commit.
   - epc sync keeps a several-repo feature while one of its branches is unmerged.
   - epc sync removes a merged feature's locked peers.
   - epc sync removes a stacked feature merged into its base's branch.
@@ -1361,6 +1370,8 @@ consumer edit, except 1.8 and 1.9:
   - epc sync keeps a version folder a task worktree or a peer alone pins, and the one the
     workspace pins.
   - epc sync runs each repo's prune in its primary checkout after the removals.
+  - epc sync repairs every worktree of a workspace moved to another folder.
+  - epc doctor in a moved workspace names epc sync.
 - **Check**: `./check`.
 - **Verified by**: agent.
 
@@ -1373,10 +1384,11 @@ consumer edit, except 1.8 and 1.9:
   task's summary and the trailer `Task: <n>` (pre-commit runs `check.commit`). It then
   fast-forwards the feature worktree to that commit, pushes the feature branch, and removes
   the task folder, its peers unlocked, and the task branch (`epc worktree remove`). The
-  detached task worktree stays a task by its path. It prints each git command it
-  runs. When the feature branch moved under the task (a rebased GitHub stack), it reapplies
-  the task's own commits onto the new head with `git cherry-pick --no-commit` and refuses
-  unless the result's diff matches the task's. A conflict or a failed check leaves the
+  detached task worktree stays a task by its path. It prints each git command that changes a
+  ref, the index or a worktree. When the feature branch moved under the task (a rebased
+  GitHub stack), it reapplies the task's net diff onto the new head with
+  `git apply --3way --index`. On either path it refuses unless the landed diff matches the
+  task's. A conflict or a failed check leaves the
   feature branch unchanged and names the next step: merge the feature branch into the task
   branch, fix it there, land again.
 - **Repo**: kit. Files: `bin/epc`, `lib/epicycle/`, `README.md`, `tests/`.
@@ -1384,7 +1396,7 @@ consumer edit, except 1.8 and 1.9:
   - epc worktree squash makes a task one commit on its feature branch with its Task trailer.
   - epc worktree squash pushes the feature branch and removes the task worktree and its branch.
   - epc worktree squash removes the task folder's locked peers.
-  - epc worktree squash prints each git command it runs.
+  - epc worktree squash prints each git command that changes a ref, the index or a worktree.
   - epc worktree squash reapplies a task onto a feature branch rebased under it.
   - epc worktree squash refuses a reapplied task whose diff differs from the task's.
   - epc worktree squash leaves the feature branch unchanged when the squash conflicts.
@@ -1404,14 +1416,18 @@ consumer edit, except 1.8 and 1.9:
     listing any; one failure removes the clones and lists none. Each takes its name (Config),
     `remotes.origin`, its shims, its `setup` and its peers (task 5.3); the harness is
     refreshed once.
-  - `epc clone [<name>=]<url>... [-t <dir>]` runs `init` at `<dir>`, then `repo add`. `<dir>`
+  - `epc clone [<name>=]<url>... [--dir <dir>]` runs `init` at `<dir>`, then `repo add`. `<dir>`
     defaults to the repo's name with one URL and is required with several. Inside a workspace
     it refuses, naming `epc repo add`. A rerun keeps the checkouts and the config.
-  - `epc convert [[<name>=]<path>...] [-t <dir>]`: one path converts as task 4.5 states.
-    Several join one workspace at `<dir>`, defaulting to their common parent when each
-    checkout sits directly in it; the parent's other checkouts stay. A `<dir>` holding a
+  - `epc convert [[<name>=]<path>...] [--dir <dir>] [--dry-run]`: one path converts as task
+    4.5 states. Several join one workspace at `<dir>`, defaulting to their common parent when
+    each checkout sits directly in it; the parent's other checkouts stay. A `<dir>` holding a
     workspace adds the checkouts to it. Every refusal, a move across filesystems among them,
     comes before anything moves, and a failed move puts every checkout back.
+  - The convert is a plan built first: every rename with its final path, every refusal with
+    its fix, the by-hand updates. `--dry-run` prints the whole plan, changes nothing, fetches
+    nothing, and exits 1 where a refusal stands; a real run prints it, then executes it.
+  - `-t` becomes `--dir` on `clone` and `convert`.
   - `epc sync` clones each repo the config lists and the disk lacks, with its `setup`,
     shims and peers, and adds each remote the config lists and a primary lacks. It reports a
     remote whose URL differs and a remote or checkout the config omits, and changes neither.
@@ -1429,16 +1445,238 @@ consumer edit, except 1.8 and 1.9:
   - epc repo add refuses a name the workspace holds, suggesting the owner-prefixed name.
   - epc repo add with one failing repo lists none and leaves no clone.
   - epc clone of several URLs builds one workspace holding each.
-  - epc clone of several URLs without -t refuses.
+  - epc clone of several URLs without --dir refuses.
   - epc convert of several checkouts in one folder makes it a workspace holding them and
     leaves its other checkouts in place.
-  - epc convert -t at an existing workspace adds the checkouts to it.
+  - epc convert --dir at an existing workspace adds the checkouts to it.
+  - epc convert --dry-run prints each move, each refusal with its fix and the by-hand updates,
+    and changes no file.
   - epc sync clones a repo the config lists and the disk lacks.
   - epc sync adds a remote the config lists and reports one whose URL differs.
   - epc sync reports a checkout the config omits and leaves it in place.
   - epc worktree remove of several branches removes none when one is refused.
   - epc worktree add takes a comma-separated --repo.
   - epc watch wakes on a PR of another repo of the workspace.
+- **Check**: `./check`.
+- **Verified by**: agent.
+
+### 5.7 Convert places worktrees
+
+- **Feature**: 5, `feat/worktree-commands`.
+- **Goal**: `epc convert --worktrees` moves every linked worktree into the layout, so any setup
+  with one working primary converts whole. It builds on 5.6's plan and rollback.
+  - Every linked worktree outside its layout place is a feature, at
+    `<ws>/<branch folder>/<repo>`; convert detects no tasks. A worktree at its layout place
+    stays, a peer included. A worktree inside the primary's tree travels with the primary, then
+    moves out to its place.
+  - Without `--worktrees`, a setup holding a linked worktree outside its layout place, or a bare
+    repo, is refused: the refusal warns that the worktrees move and prints the plan
+    `epc convert --worktrees` would run.
+  - A worktree that cannot move refuses the whole convert before anything moves, each reason
+    named with its fix: detached (`git -C <path> switch -c <branch>`), locked, mid-rebase,
+    merge, bisect, cherry-pick or revert, holding checked-out submodules, missing on disk
+    (prunable), on another filesystem, its place taken (an existing path, a kept folder such as
+    `main`, two branches sharing one folder, compared ignoring case). Convert prunes, unlocks
+    and switches nothing itself.
+  - The moves are renames, journaled with the primaries' and rolled back together; then one
+    `git worktree repair <every linked worktree's path>` in each primary, and a check that
+    `git worktree list --porcelain` names each moved worktree at its place, none prunable.
+    Folders the moves emptied are removed. `checkout.setup` runs in each moved worktree.
+  - Convert writes no base. It prints, per feature, a suggested `epicycleBase` with its
+    `git config branch.<branch>.epicycleBase <base>` command: the default branch, or the
+    other feature whose head is the nearest ancestor of the feature's; and the matching
+    `epicycleStart`, the merge base of the branch and that base. An unset base reads as the
+    default branch; without `epicycleStart` `sync` keeps the feature.
+  - Inside a workspace, convert makes no new checkouts and prints that the folder is already
+    the workspace; with `--worktrees` it adopts the strays, its repos' linked worktrees outside
+    the layout. A folder inside a workspace that is no checkout of it, or a folder holding one,
+    is refused, named. `--dir <ws>` adds checkouts from outside, their worktrees with
+    `--worktrees`.
+  - The README gains "Converting an existing setup" with an agent prompt: start from
+    `epc convert --dry-run`, change nothing until the user agrees to the plan, set the bases
+    the user confirms, end with `epc doctor`.
+- **Repo**: kit. Files: `bin/epc`, `lib/epicycle/`, `README.md`, `tests/`.
+- **Acceptance tests**:
+  - epc convert without --worktrees refuses a checkout with a linked worktree outside the
+    layout, printing the plan and naming --worktrees.
+  - epc convert --worktrees moves a sibling worktree to its branch folder, keeping
+    uncommitted and ignored files.
+  - epc convert --worktrees moves a worktree inside the primary's tree to its branch folder.
+  - epc convert --worktrees places a worktree on a task branch as a feature.
+  - epc convert --worktrees refuses a detached worktree, naming git switch -c.
+  - epc convert --worktrees refuses a locked, a mid-rebase and a missing worktree, each with
+    its fix, before anything moves.
+  - epc convert --worktrees refuses two worktrees whose branches share a folder.
+  - epc convert --worktrees keeps each worktree working where the repo links worktrees by
+    relative paths.
+  - epc convert --worktrees runs setup in each moved worktree.
+  - epc convert --worktrees prints a suggested base for each feature with its git config
+    command and writes none.
+  - A failed worktree move puts every checkout and worktree back.
+  - epc convert removes a folder its moves emptied.
+  - epc convert in a workspace prints that it is already the workspace and changes nothing.
+  - epc convert --worktrees in a workspace moves a worktree outside it to its place and leaves
+    peers where they are.
+  - epc convert of a folder inside a workspace that is no checkout of it refuses, naming it.
+  - epc convert --dir at a workspace with --worktrees brings a checkout's worktrees with it.
+  - epc convert --dry-run --worktrees prints each worktree move and suggested base and changes
+    no file.
+- **Check**: `./check`.
+- **Verified by**: agent.
+
+### 5.8 Convert a bare repo
+
+- **Feature**: 5, `feat/worktree-commands`.
+- **Goal**: `epc convert --worktrees` turns a bare repo into a primary at `<ws>/main/<repo>`,
+  replacing task 4.12's refusal. A milestone of its own: a senior-tier review of this task
+  alone at its landing.
+  - A bare repo holding linked worktrees (a bare `<proj>/.git`, or `.bare` with a `.git`
+    pointer file): the worktree on the default branch (`origin/HEAD`, else the bare `HEAD`'s
+    branch) folds into the primary, keeping staged, unstaged and untracked work: its folder
+    moves to `main/<repo>`, its admin dir's index becomes the repo's, the common dir moves to
+    `main/<repo>/.git`, `core.bare` goes false (in `config.worktree` where
+    `extensions.worktreeConfig` puts it there), `HEAD` takes the worktree's branch, the other
+    worktrees are repaired, and the folded worktree's admin dir goes last. Every step before
+    the last reverses.
+  - Where no worktree holds the default branch, a fresh primary: the common dir moves to an
+    empty `main/<repo>`, `core.bare` goes false and `git reset --hard` fills the tree. Where a
+    worktree holds that branch but cannot fold, the fresh primary is refused, since the branch
+    would be checked out twice. An unknown or unborn default branch is refused.
+  - A fold is refused where the worktree's admin dir holds `config.worktree`,
+    `info/sparse-checkout`, `modules/`, an operation in progress, or refs under
+    `refs/worktree`, `refs/bisect` or `refs/rewritten`.
+  - A plain bare clone (`repo.git`) converts in place, `repo.git/main/repo`; `--dir` puts
+    the workspace elsewhere.
+  - A bare clone lacks `remote.origin.fetch`: convert sets
+    `+refs/heads/*:refs/remotes/origin/*`, fetches and runs `git remote set-head origin -a`;
+    offline it warns and leaves them to `epc sync`.
+  - A mirror clone and a repo with `core.worktree` set are refused.
+  - The other worktrees then move as task 5.7 states.
+- **Repo**: kit. Files: `lib/epicycle/`, `README.md`, `tests/`.
+- **Acceptance tests**:
+  - epc convert refuses a bare repo without --worktrees, naming the flag.
+  - epc convert --worktrees folds the worktree on the default branch into the primary,
+    keeping staged, unstaged and untracked work.
+  - epc convert --worktrees builds a fresh primary where no worktree holds the default branch.
+  - epc convert --worktrees refuses a fresh primary where a worktree that cannot fold holds
+    the default branch.
+  - epc convert --worktrees folds a bare repo under the reftable format and under
+    extensions.worktreeConfig.
+  - epc convert --worktrees refuses a fold of a worktree holding sparse-checkout or
+    per-worktree config.
+  - epc convert --worktrees converts a plain bare clone in place and sets its origin fetch
+    refspec.
+  - epc convert refuses a mirror clone.
+  - A failed fold leaves the bare repo and its worktrees as they were.
+- **Check**: `./check`.
+- **Verified by**: agent.
+
+### 5.9 Milestone fixes
+
+- **Feature**: 5, `feat/worktree-commands`.
+- **Goal**: the fixes of task 5.8's milestone review.
+  - Convert parks every bare repo's common dir before any worktree moves, so no move lands
+    inside a repo that moves after it: a plain bare clone with a linked worktree converts in
+    place, and a fold's target inside a moving worktree converts. The journal's steps each
+    carry their undo and a label, and rollback is one loop. The check that git lists each
+    moved worktree at its place runs inside the journal, so a failure there rolls back.
+  - A fold takes a worktree's admin dir only where it holds known-inert entries (`HEAD`,
+    `ORIG_HEAD`, `FETCH_HEAD`, `AUTO_MERGE`, `COMMIT_EDITMSG`, `index`, `logs`, `commondir`,
+    `gitdir`, empty refs); anything else, `sequencer/` and a split index's `sharedindex.*` among
+    them, refuses the fold before anything moves, naming its fix.
+  - An origin fetch refspec whose destination can match `refs/heads/*` (`refs/*`,
+    `refs/heads/<x>`) is refused like a mirror clone.
+  - Every git call on a bare repo runs through `--git-dir=<common>`, so
+    `safe.bareRepository=explicit` converts.
+  - SIGTERM and SIGHUP roll the journal back as an interrupt does.
+  - Under reftable the plan states that the folded worktree's HEAD reflog goes.
+- **Repo**: kit. Files: `lib/epicycle/`, `tests/`.
+- **Acceptance tests**:
+  - epc convert --worktrees converts a plain bare clone in place with a linked worktree.
+  - epc convert --worktrees folds a worktree into a primary place inside a moving worktree.
+  - epc convert --worktrees refuses a fold of a worktree mid cherry-pick sequence.
+  - epc convert --worktrees refuses a fold of a worktree with a split index, naming its fix.
+  - epc convert refuses an origin fetch refspec of refs/* into refs/*.
+  - epc convert --worktrees converts a bare repo under safe.bareRepository=explicit.
+  - A SIGTERM during a fold leaves the bare repo and its worktrees as they were.
+- **Check**: `./check`.
+- **Verified by**: agent.
+
+### 5.10 Worktree and sync fixes
+
+- **Feature**: 5, `feat/worktree-commands`.
+- **Goal**: the worktree and sync fixes of feature 5's final review.
+  - Squash feeds `git apply` and `git patch-id` the patch text as git wrote it, so a diff
+    ending on a blank context line reapplies.
+  - Squash checks the commit message only in a repo holding its own `epicycle.json`.
+  - A checkout whose `epicycle.json` the kit refuses fails its setup or teardown as a step
+    naming the checkout: `add`, `remove` and `sync` report it, exit 1 and run the rest.
+  - `epc sync` gives every open feature and task folder made with the default peers the
+    peers it lacks, so a `repo add` or a convert whose setup failed, and a peer removed by
+    hand, are filled at the next sync.
+  - Sync keeps a feature branch that tracks no upstream: a fresh feature fast-forwarded to
+    its base stays.
+  - `worktree remove` skips the fetch without an origin and reports a failed one, testing
+    against the local refs; a folder deleted by hand goes by `git worktree remove`, leaving
+    the repo's other missing worktrees registered.
+  - A clash of git's worktree names between a task and a feature names the other branch;
+    `add` compares branch folders ignoring case, as convert does.
+  - Squash into a detached feature worktree names `git -C <path> switch <branch>`.
+  - The docs state the git floor: 2.38.
+- **Repo**: kit. Files: `lib/epicycle/worktree.py`, `lib/epicycle/sync.py`,
+  `lib/epicycle/workspace.py` (checkout setup and teardown, `repo add`), `DEVELOPMENT.md`,
+  `tests/`.
+- **Acceptance tests**:
+  - epc worktree squash reapplies a task whose diff ends on a blank context line.
+  - epc worktree squash lands any message in a repo without its own epicycle.json.
+  - epc sync reports a checkout whose epicycle.json the kit refuses and runs the rest.
+  - epc sync adds the default peers a feature folder lacks.
+  - epc sync keeps a fresh feature fast-forwarded to its base.
+  - epc worktree remove of a feature deleted by hand keeps the other missing worktrees.
+  - epc worktree squash prints each git command that changes a ref, the index or a worktree.
+- **Check**: `./check`.
+- **Verified by**: agent.
+
+### 5.11 Convert fixes
+
+- **Feature**: 5, `feat/worktree-commands`.
+- **Goal**: the convert fixes of feature 5's final review.
+  - Convert refuses a worktree whose branch folder is, or sits inside, a checkout outside the
+    plan, naming it, before anything moves.
+  - A primary made from a bare repo tracks origin's default branch; the plan lists the step.
+  - A signal held when convert's journal ends is raised, so the run stops there.
+- **Repo**: kit. Files: `lib/epicycle/workspace.py` (convert), `tests/test_convert.py`.
+- **Acceptance tests**:
+  - epc convert --worktrees refuses a branch folder that is another checkout.
+  - epc sync fast-forwards a primary that convert made from a bare clone.
+  - A signal held to the end of convert's moves stops the run.
+- **Check**: `./check`.
+- **Verified by**: agent.
+
+### 5.12 Final fixes
+
+- **Feature**: 5, `feat/worktree-commands`.
+- **Goal**: the fixes of feature 5's second final review.
+  - The layout of new repos writes every hook shim and the harness first, then runs every
+    setup, reporting the failures together: a failing setup leaves no repo without its shims.
+  - `epc sync` refills a peer whose folder was deleted by hand: a peer-locked worktree
+    registered at the missing target is unlocked and removed first.
+  - Convert refuses a worktree whose branch folder is a checkout inside a bare repo's home
+    folder converted in place; a branch folder that is the home itself converts.
+  - A bare repo's default branch tracks origin's offline too, written as
+    `branch.<b>.remote` and `branch.<b>.merge`.
+  - The failure after convert's moves names the rerun, `epc convert`, and the setups to run
+    by hand.
+  - Branch folders compare ignoring case only where the disk folds case.
+  - Sync reports a kept folder once.
+  - A worktree-name clash reads the other branch from `git worktree list`.
+- **Repo**: kit. Files: `lib/epicycle/workspace.py`, `lib/epicycle/worktree.py`,
+  `lib/epicycle/sync.py`, `tests/`.
+- **Acceptance tests**:
+  - epc repo add writes the shims of every new repo when a setup fails.
+  - epc sync refills a peer whose folder was deleted by hand.
+  - epc convert --worktrees refuses a branch folder that is a checkout inside a bare repo's home.
+  - epc sync fast-forwards a primary that convert made from a bare clone offline.
 - **Check**: `./check`.
 - **Verified by**: agent.
 
@@ -1590,15 +1828,23 @@ consumer edit, except 1.8 and 1.9:
   checkout and feature worktrees only fast-forward; task branches stay local; the epic branch
   goes. The block's Git part names the guard's rules of task 7.1 and the status board's
   states of task 2.1 in a line each. The kit's `AGENTS.md` takes the block.
-- **Interface**: `!`. Consumer edit: none; the conventions block changes with the update.
+  - The conventions block's Local notes section goes; Prose gains the line "Do not include
+    local paths or private notes in committed docs, issues, or PRs." The rule holds in every
+    repo, a workspace or none.
+  - The workspace block's `.plans/` line says what local notes hold: "`.plans/` holds private
+    and local notes (names kept out of a repo, checklists, briefs, scratch), untracked."
+- **Interface**: `!`. Consumer edit: none; the conventions and workspace blocks change with
+  the update.
 - **Repo**: kit. Files: `agents/implementer.md`, `agents/reviewer.md`,
-  `blocks/conventions.md`, `AGENTS.md`, `tests/`.
+  `blocks/conventions.md`, `blocks/workspace.md`, `AGENTS.md`, `tests/`.
 - **Acceptance tests**:
   - The conventions block names no epic branch and states that agents edit in task
     worktrees.
   - The implementer agent commits on the task branch and leaves the landing to the
     orchestrator.
   - The kit's AGENTS.md matches the conventions block.
+  - The conventions block keeps local paths and private notes out of committed docs, issues
+    and PRs, and the workspace block names what .plans holds.
 - **Acceptance checks**: the skill, the agents and the conventions block agree on the flow.
 - **Check**: `./check`.
 - **Verified by**: agent.
@@ -1674,7 +1920,7 @@ A senior-tier review runs at the end of each feature, before its PR is marked re
 | 2 `feat/pr-status-board` | tasks 2.1–2.8: draft, ready and `action-needed` in deliver; the label from install; tracking on the provider; the watcher and its re-arm; local notes |
 | 3 `feat/role-agents` | the agents on both CLIs |
 | 4 `feat/workspaces` | the one layout, the workspace config and its remotes, `clone`, `convert`, `repo add`, `epc` from anywhere; the version folders, the shims and the harness; no kit copy, link, guard entry or `core.hooksPath` left in a repo, the kit's own included |
-| 5 `feat/worktree-commands` | `add`, `remove`, every repo in every folder and `sync`, over one repo and several; `sync` keeping every pinned version folder and filling the disk from the config; several repos per command |
+| 5 `feat/worktree-commands` | `add`, `remove`, every repo in every folder and `sync`, over one repo and several; `sync` keeping every pinned version folder, filling the disk from the config and repairing a moved workspace; several repos per command; convert's plan, `--dry-run` and `--worktrees`; task 5.8's bare-repo fold, reviewed alone at its landing |
 | 6 `feat/worktree-list` | the list |
 | 7 `feat/guard-worktrees` | the guard's rules against the layout |
 | 8 `feat/deliver-essentials` | deliver, the agents and the conventions block on the delivery model |
@@ -1765,7 +2011,7 @@ Delivery model:
   agents never rewrite pushed history themselves.
 - The workflow uses plain git where git does the job; `epc` commands exist for what git
   lacks: the layout, `setup` and `teardown`, `sync`, landing a task, install and doctor.
-  `epc worktree squash` prints each git command it runs.
+  `epc worktree squash` prints each git command that changes a ref, the index or a worktree.
 - Deliver holds the essentials alone and is generic: sizing, plan, task loop, stop rules,
   milestone reviews, the user's items, close, resuming.
 - Stop rules: late fix, dispute, stuck check, re-plan; each once per task, then Blocked.
@@ -1841,8 +2087,17 @@ Workspaces:
 - `epc init` builds an empty workspace; `epc clone <url>...` is `init`, then `repo add`;
   `epc convert` turns existing checkouts or a folder of checkouts into one in place, or adds
   them to a workspace; `epc repo add <url>...` adds repos, all or none. Commands taking repos,
-  paths, branches or PRs take several; a target folder is an option, `-t <dir>`, since git
+  paths, branches or PRs take several; a target folder is an option, `--dir <dir>`, since git
   takes a local path as a URL.
+- `epc convert` asks nothing: its flags are the consent. `--dry-run` prints the plan and
+  changes nothing; linked worktrees and bare repos move only under `--worktrees`, and every
+  existing worktree becomes a feature. A worktree that cannot move refuses the whole convert,
+  naming its fix.
+- An unset `branch.<name>.epicycleBase` reads as the default branch; convert writes no base and
+  prints a suggested one per feature.
+- `sync` tells a fresh feature by `branch.<name>.epicycleStart`, the commit `worktree add`
+  created the branch from: a branch still there is fresh and stays; a branch without the key
+  stays.
 - Every feature and task folder holds every repo in the workspace by default. `epc worktree
   add --peers` limits the peers to a subset, used at the agent's judgement. No config declares
   peers.
@@ -1851,8 +2106,8 @@ Workspaces:
   repo's primary path is the primary; a linked worktree of a listed repo locked with the reason
   `epicycle peer` a peer, any other one a task under `.tasks/` and a feature elsewhere, wherever
   it sits; any other `.git` directory or file no kind. It is read as files, running no git.
-- A feature's base, plan doc and `--peers` choice live in git's branch config:
-  `branch.<name>.epicycleBase`, `epicyclePlan` and `epicyclePeers`.
+- A feature's base, start commit, plan doc and `--peers` choice live in git's branch config:
+  `branch.<name>.epicycleBase`, `epicycleStart`, `epicyclePlan` and `epicyclePeers`.
 - The kit writes no per-worktree config: `extensions.worktreeConfig` changes the repo format.
 - The kit's own checkout and workspace run the kit's working tree for every command: the
   workspace pins `"version": "main"` with no `commit`, and a checkout of the kit runs its own

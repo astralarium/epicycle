@@ -40,7 +40,7 @@ class DoctorTest(KitTest):
         run("git", "clone", "-q", "--bare", path, remote, cwd=self.dir)
         outside = self.dir / "outside"
         outside.mkdir()
-        self.epc(outside, "clone", remote, "cloned")
+        self.epc(outside, "clone", remote, "--dir", "cloned")
         result = self.epc(outside / "cloned", "doctor")
         self.assertEqual(result.stderr, "")
         self.assertIn(f"epc doctor: v0.9.0 ({test_epicycle.KIT_FIRST[:12]}) ok", result.stdout)
@@ -51,13 +51,13 @@ class DoctorTest(KitTest):
         run("git", "clone", "-q", "--bare", path, remote, cwd=self.dir)
         outside = self.dir / "outside"
         outside.mkdir()
-        self.epc(outside, "clone", remote, "cloned")
+        self.epc(outside, "clone", remote, "--dir", "cloned")
         ws = outside / "cloned"
         shutil.rmtree(ws / "main" / "consumer")
         result = self.epc(ws, "doctor", ok=False)
         self.assertIn(f"epc doctor: main/consumer: the primary checkout of the repo consumer is missing; "
-                      f"epc repo add {remote} consumer clones it", result.stderr)
-        self.epc(ws, "repo", "add", remote, "consumer")
+                      f"epc repo add consumer={remote} clones it", result.stderr)
+        self.epc(ws, "repo", "add", f"consumer={remote}")
         self.assertEqual(self.epc(ws, "doctor").stderr, "")
 
     def test_epc_doctor_reports_a_missing_primary_checkout_whose_entry_breaks_the_schema(self):

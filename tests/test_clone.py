@@ -131,7 +131,7 @@ class CloneTest(unittest.TestCase):
         self.assertEqual(self.config(ws)["repos"], {"app": {"remotes": {"origin": origin}}})
 
     def test_epc_clone_pins_the_workspace_at_the_repos_version_and_leaves_that_versions_folder_in_place(self):
-        self.clone(self.pinned("v0.9.0"), "ws")
+        self.clone(self.pinned("v0.9.0"), "--dir", "ws")
         ws = self.outside / "ws"
         self.assertEqual({k: v for k, v in self.config(ws).items() if k != "repos"},
                          {"version": "v0.9.0", "commit": COMMITS["v0.9.0"]})
@@ -139,14 +139,14 @@ class CloneTest(unittest.TestCase):
         self.assertEqual((ws / ".epicycle" / "v0.9.0" / "lib" / "release").read_text(), "v0.9.0\n")
 
     def test_epc_clone_of_a_repo_holding_no_epicycle_json_pins_the_workspace_at_the_newest_release(self):
-        self.clone(self.remote(), "ws")
+        self.clone(self.remote(), "--dir", "ws")
         ws = self.outside / "ws"
         self.assertEqual({k: v for k, v in self.config(ws).items() if k != "repos"},
                          {"version": "v0.10.0", "commit": COMMITS["v0.10.0"]})
         self.assertEqual((ws / ".epicycle" / "v0.10.0" / "lib" / "release").read_text(), "v0.10.0\n")
 
     def test_epc_clone_runs_the_repos_setup_in_the_primary_checkout_and_writes_the_shims(self):
-        self.clone(self.pinned(), "ws")
+        self.clone(self.pinned(), "--dir", "ws")
         main = self.outside / "ws" / "main" / "app"
         self.assertEqual(self.log.read_text(), f"setup {main}\n")
         hooks_dir = self.hooks_dir(main)
@@ -161,7 +161,7 @@ class CloneTest(unittest.TestCase):
         (template / "config").write_text("[core]\n\thooksPath = .githooks\n")
         own = "#!/bin/sh\necho own\n"
         (template / "hooks" / "pre-commit").write_text(own)
-        self.clone(self.remote(), "ws", env=dict(self.env, GIT_TEMPLATE_DIR=str(template)))
+        self.clone(self.remote(), "--dir", "ws", env=dict(self.env, GIT_TEMPLATE_DIR=str(template)))
         main = self.outside / "ws" / "main" / "app"
         self.assertEqual(git("config", "--local", "core.hooksPath", cwd=main), ".githooks")
         hooks_dir = main / ".git" / "hooks"
@@ -170,15 +170,61 @@ class CloneTest(unittest.TestCase):
 
     def test_epc_clone_inside_a_workspace_refuses_naming_epc_repo_add(self):
         remote = self.pinned()
-        self.clone(remote, "ws")
+        self.clone(remote, "--dir", "ws")
         ws = self.outside / "ws"
         other = self.remote(name="lib")
-        for cwd, args in ((ws / "main" / "app", (other,)), (ws, (other,)), (self.outside, (other, "ws/lib"))):
+        for cwd, args in ((ws / "main" / "app", (other,)), (ws, (other,)), (self.outside, (other, "--dir", "ws/lib"))):
             with self.subTest(cwd=str(cwd.relative_to(self.outside)), args=args[1:]):
                 before = snapshot(ws)
                 self.assertRegex(self.refused(*args, cwd=cwd),
                                  rf"^epc clone: .*; add the repo to (this one|it): epc repo add {re.escape(str(other))}\n$")
                 self.assertEqual(snapshot(ws), before)
+
+    def test_epc_init_builds_an_empty_workspace_with_its_pin_and_harness(self):
+        result = run(sys.executable, "-B", EPC, "init", "ws", cwd=self.outside, env=self.env, check=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        ws = self.outside / "ws"
+        self.assertEqual(self.config(ws), {"repos": {}, "version": "v0.10.0", "commit": COMMITS["v0.10.0"]})
+        self.assertEqual((ws / ".epicycle" / "v0.10.0" / "lib" / "release").read_text(), "v0.10.0\n")
+        for harness in ("AGENTS.md", "CLAUDE.md", ".claude", ".codex"):
+            with self.subTest(harness=harness):
+                self.assertTrue((ws / harness).exists())
+
+    def test_epc_init_inside_a_workspace_refuses(self):
+        self.clone(self.pinned(), "--dir", "ws")
+        ws = self.outside / "ws"
+        before = snapshot(ws)
+        for cwd, args in ((ws, ()), (ws / "main" / "app", ()), (self.outside, ("ws/inner",))):
+            with self.subTest(cwd=str(cwd.relative_to(self.outside)), args=args):
+                result = run(sys.executable, "-B", EPC, "init", *args, cwd=cwd, env=self.env, check=False)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertRegex(result.stderr, r"^epc init: .* sits in the (workspace|checkout) ")
+                self.assertEqual(snapshot(ws), before)
+
+    def test_epc_clone_of_several_urls_builds_one_workspace_holding_each(self):
+        app, lib = self.pinned(), self.remote(name="lib")
+        self.clone(app, f"tools={lib}", "--dir", "ws")
+        ws = self.outside / "ws"
+        self.assertEqual(sorted(p.name for p in (ws / "main").iterdir()), ["app", "tools"])
+        self.assertEqual((ws / "main" / "tools" / "README.md").read_text(), "# lib\n")
+        self.assertEqual(self.config(ws), {"repos": {"app": {"remotes": {"origin": str(app)}},
+                                                     "tools": {"remotes": {"origin": str(lib)}}},
+                                           "version": "v0.9.0", "commit": COMMITS["v0.9.0"]})
+        before = snapshot(ws)
+        self.clone(app, f"tools={lib}", "--dir", "ws")
+        self.assertEqual(snapshot(ws), before)
+
+    def test_epc_clone_of_several_urls_without_dir_refuses(self):
+        app, lib = self.pinned(), self.remote(name="lib")
+        self.assertEqual(self.refused(app, lib), f"epc clone: takes --dir <dir> with several repos: the workspace's "
+                                                 f"folder; epc clone {app} {lib} --dir <dir>\n")
+        self.assertEqual(list(self.outside.iterdir()), [])
+
+    def test_epc_clone_whose_pin_cannot_be_resolved_leaves_nothing_behind(self):
+        remote = self.remote({"version": "v0.8.0", "check": "true"})
+        stderr = self.refused(remote, "--dir", "ws")
+        self.assertIn("has no tag v0.8.0", stderr)
+        self.assertEqual(list(self.outside.iterdir()), [])
 
     def test_a_second_clone_changes_no_file(self):
         remote = self.pinned()
@@ -208,7 +254,7 @@ class CloneTest(unittest.TestCase):
 
     def test_epc_clone_refuses_a_path_holding_a_file(self):
         (self.outside / "ws").write_text("a file\n")
-        self.assertEqual(self.refused(self.pinned(), "ws"),
+        self.assertEqual(self.refused(self.pinned(), "--dir", "ws"),
                          f"epc clone: {self.outside.resolve() / 'ws'} exists and is no empty folder\n")
         self.assertEqual((self.outside / "ws").read_text(), "a file\n")
 
@@ -216,7 +262,7 @@ class CloneTest(unittest.TestCase):
         remote = self.remote({"check": "true"}, name="kit", files={"bin/epc": STUB})
         env = dict(self.env, EPICYCLE_REMOTE=str(self.dir / "absent.git"),
                    EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz")
-        self.clone(remote, "ws", env=env)
+        self.clone(remote, "--dir", "ws", env=env)
         ws = self.outside / "ws"
         self.assertEqual({k: v for k, v in self.config(ws).items() if k != "repos"}, {"version": "main"})
         self.assertFalse((ws / ".epicycle").exists())
