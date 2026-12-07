@@ -12,7 +12,7 @@ Usage:
   epc clone <url> [<path>]
   epc convert [<path>]
   epc repo add <url> [<name>]
-  epc worktree add <branch> [--base <ref>] [--repo <name>]… [--plan <doc>]
+  epc worktree add <branch> [--base <ref>] [--repo <name>]… [--plan <doc>] [--peers <name>,…|none]
   epc worktree add --task <task> <feature branch> [--repo <name>]
   epc worktree remove <branch>
   epc worktree remove --task <task> <feature branch>
@@ -72,11 +72,12 @@ Usage:
             (lib/epicycle/workspace.py)
   repo add  from anywhere in a workspace, adds the repo <url> as <name> (default: the repo's
             name, as git clone names it): clones it into `main/<name>`, lists it under the
-            workspace's repos, writes its shims where it holds its own `epicycle.json`, runs setup
-            and refreshes the harness; moves no checkout; refuses a name another repo holds,
-            ignoring case, suggesting `<owner>-<name>`, an origin another repo holds and a repo
-            whose own `epicycle.json` or hooks the kit refuses; a rerun keeps the checkout
-            (lib/epicycle/workspace.py)
+            workspace's repos, writes its shims where it holds its own `epicycle.json`, runs
+            setup and refreshes the harness; moves no checkout; gives each feature and task
+            folder made without --peers a peer of the new repo, as worktree add does; refuses a
+            name another repo holds, ignoring case, suggesting `<owner>-<name>`, an origin
+            another repo holds and a repo whose own `epicycle.json` or hooks the kit refuses; a
+            rerun keeps the checkout (lib/epicycle/workspace.py)
   worktree add
             from anywhere in a workspace, adds the feature worktree of <branch> at
             `<branch folder>/<repo>` in each --repo (default: the repo holding the current
@@ -86,18 +87,26 @@ Usage:
             `branch.<branch>.epicycleBase` and `branch.<branch>.epicyclePlan`; with --task, the
             task worktree at `.tasks/<branch folder>/<task>/<repo>` on `task/<branch>/<task>`,
             from the feature branch's head; git names the worktree after the branch folder, a
-            task's adding -<task>; runs each worktree's setup, a failing one keeping its worktree
-            (lib/epicycle/worktree.py)
+            task's adding -<task>; fills the folder with every other repo as a peer: detached,
+            locked with the reason `epicycle peer`, at origin's default branch in a feature
+            folder (--peers: the named repos alone, or none; written to
+            `branch.<branch>.epicyclePeers`, which a later add and the task folders follow), at
+            the feature folder's HEAD for it in a task folder; git names a peer
+            -<branch folder>, a task folder's --<branch folder>-<task>; a --repo whose folder
+            holds a clean peer puts that peer on the branch and unlocks it; refuses a --repo with
+            no check in its own config or the workspace's, a repo serving as a peer alone; runs
+            each worktree's setup, a failing one keeping its worktree (lib/epicycle/worktree.py)
   worktree remove
             from anywhere in a workspace, removes the feature worktree of <branch> in each repo,
-            or with --task the task worktree of the feature branch: runs each one's teardown, a
-            failing one keeping its worktree, then removes it with its ignored files, its branch
-            with its config and the folders left empty; refuses, naming every refusal before
-            removing any, a worktree with uncommitted changes, a lock or checked-out submodules, a
-            feature holding task worktrees, a feature branch holding commits outside origin's
-            default branch and its base (`branch.<branch>.epicycleBase`, default: the default
-            branch) and a task whose HEAD sits outside its feature branch or whose branch holds
-            changes outside it, by `git merge-tree --write-tree` (lib/epicycle/worktree.py)
+            or with --task the task worktree of the feature branch, with the folder's peers:
+            runs each one's teardown, a failing one keeping its worktree, then removes it with
+            its ignored files, a peer unlocked first, its branch with its config and the folders
+            left empty; refuses, naming every refusal before removing any, a worktree with
+            uncommitted changes, a lock other than a peer's or checked-out submodules, a feature
+            holding task worktrees, a feature branch holding commits outside origin's default
+            branch and its base (`branch.<branch>.epicycleBase`, default: the default branch)
+            and a task whose HEAD sits outside its feature branch or whose branch holds changes
+            outside it, by `git merge-tree --write-tree` (lib/epicycle/worktree.py)
 
 install, update, doctor and worktree refuse outside a workspace, naming epc convert. A release
 is an annotated tag vMAJOR.MINOR.PATCH on the kit's remote; its message holds the release notes.
@@ -938,6 +947,8 @@ def main():
     sub.add_argument("--repo", dest="repos", action="append", default=[], metavar="NAME",
                      help="a repo of the workspace; repeat for each")
     sub.add_argument("--plan", help="the feature's plan doc")
+    sub.add_argument("--peers", metavar="NAME,…|none", help="the repos the feature folder holds as peers "
+                     "(default: every other repo)")
     sub = commands.add_parser("watch")
     sub.add_argument("--pr", dest="prs", type=int, action="append", required=True, metavar="N",
                      help="a PR of the feature; repeat for each")
@@ -954,7 +965,7 @@ def main():
         if args.command == "worktree" and args.action == "remove":
             return worktree.remove(args.branch, args.task)
         if args.command == "worktree":
-            return worktree.add(args.branch, args.repos, args.base, args.plan, args.task)
+            return worktree.add(args.branch, args.repos, args.base, args.plan, args.task, args.peers)
         if args.command == "watch":
             return watch.main(checkout_root(), args.prs, args.since)
         if args.command == "doctor":

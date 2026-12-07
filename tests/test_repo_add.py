@@ -88,7 +88,7 @@ class RepoAddTest(unittest.TestCase):
         feature = ws / "feat-x" / "app"
         git(*HOOKLESS, "worktree", "add", "-q", "-b", "feat/x", feature, cwd=ws / "main" / "app")
         (feature / "untracked.txt").write_text("feature\n")
-        before = {path: snapshot(ws / path) for path in ("main/app", "feat-x")}
+        before = {path: snapshot(ws / path) for path in ("main/app", "feat-x/app")}
         out = self.epc("repo", "add", self.remote("lib"), cwd=feature).stdout
         self.assertNotIn("epc: moved", out)
         for path, tree in before.items():

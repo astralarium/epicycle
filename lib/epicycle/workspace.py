@@ -713,8 +713,9 @@ def checked_clone(url, path, name, cwd, workspace):
 
 def repo_add(url, name=None, cwd=None, releases=None):
     """Adds the repo at url to the workspace holding cwd as name (default: the repo's name, as git
-    clone names it): clones it into main/<name>, lists it in the config and lays the workspace out.
-    A repo the workspace already lists keeps its checkout."""
+    clone names it): clones it into main/<name>, lists it in the config, lays the workspace out and
+    gives each feature and task folder made with the default peers a peer of it. A repo the
+    workspace already lists keeps its checkout."""
     cwd = Path(cwd or Path.cwd())
     root = layout.find_workspace(cwd)
     if root is None:
@@ -741,4 +742,6 @@ def repo_add(url, name=None, cwd=None, releases=None):
     add_to_config(root, name, checked_clone(url, target, name, cwd, workspace))
     print(f"epc: cloned {url} into {target}")
     print(f"epc: added {name} to {root / CONFIG}")
-    return finish(root, releases)
+    finish(root, releases)
+    from . import worktree  # worktree imports this module
+    return worktree.add_peers(root, name)

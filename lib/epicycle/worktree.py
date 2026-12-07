@@ -1,12 +1,16 @@
-"""`epc worktree add` and `epc worktree remove`: feature and task worktrees at the layout's paths,
-each with its setup run after its creation and its teardown before its removal.
+"""`epc worktree add` and `epc worktree remove`: feature and task folders at the layout's paths,
+each checkout with its setup run after its creation and its teardown before its removal.
 
 A feature worktree sits at <ws>/<branch folder>/<repo> on its branch, created from its base after
-a fetch; its base and plan doc go to the branch's config. A task worktree sits at
+a fetch; its base, plan doc and peer choice go to the branch's config. A task worktree sits at
 <ws>/.tasks/<branch folder>/<task>/<repo> on task/<feature branch>/<task>, created from the
-feature branch's head. Git names each worktree after its branch folder, a task's adding the task.
-A feature goes once origin's default branch and its base hold its commits, a task once its
-feature branch holds them; each goes with its branch and the folders it leaves empty.
+feature branch's head. Every other repo of a folder sits in it as a peer: detached, locked with
+the reason `epicycle peer`, at origin's default branch in a feature folder, at the feature
+folder's HEAD for that repo in a task folder. Git names each worktree after its branch folder, a
+task's adding the task; a peer's name opens with -, a task folder's with --, which no branch
+folder does. A feature goes once origin's default branch and its base hold its commits, a task
+once its feature branch holds them; each goes with its branch, its folder's peers and the
+folders it leaves empty.
 """
 
 import contextlib
@@ -21,6 +25,9 @@ from .workspace import Failure, git
 # Branch config keys of a feature: the branch it was cut from and merges into, its plan doc.
 BASE_KEY = "epicycleBase"
 PLAN_KEY = "epicyclePlan"
+# Branch config key of a feature: the --peers choice its folder was made with; unset for every repo.
+PEERS_KEY = "epicyclePeers"
+NO_PEERS = "none"
 # The folder beside a new worktree's place where git creates it under its worktree name.
 STAGE = ".epicycle-add"
 
@@ -33,6 +40,18 @@ def worktree_name(branch, task=None):
     """Git's name of the worktree: the branch folder, a task's followed by -<task>."""
     folder = layout.branch_folder(branch)
     return folder if task is None else f"{folder}-{task}"
+
+
+def peer_name(branch, task=None):
+    """Git's name of a peer in the folder of branch, or of its task: -<branch folder> and
+    --<branch folder>-<task>. A branch folder opens with no -."""
+    return "-" + worktree_name(branch) if task is None else "--" + worktree_name(branch, task)
+
+
+def is_peer(target):
+    """Whether the checkout at target is a linked worktree locked with the peer's reason."""
+    gitdir = layout.gitdir_of(target)
+    return gitdir is not None and layout.is_linked(gitdir) and layout.locked_as_peer(gitdir)
 
 
 def has_ref(primary, ref):
@@ -123,15 +142,18 @@ class Plan:
     repo     the repo's name
     primary  its primary checkout
     target   the worktree's path
-    branch   the branch it checks out
+    branch   the branch it checks out; None for a peer
     name     git's name of the worktree
-    start    the revision a new branch is created from; None to take the existing branch
+    start    the revision a new branch, or a peer, starts at; None to take the existing branch
     config   branch config key -> value to write
+    held     the target is a clean peer the worktree takes over
+    source   a peer's start, as printed
     """
 
-    def __init__(self, repo, primary, target, branch, name, start=None, config=None):
+    def __init__(self, repo, primary, target, branch, name, start=None, config=None, source=None):
         self.repo, self.primary, self.target, self.branch = repo, primary, target, branch
         self.name, self.start, self.config = name, start, config or {}
+        self.held, self.source = False, source
 
 
 def chosen_repos(ws, repos, cwd):
@@ -150,9 +172,62 @@ def chosen_repos(ws, repos, cwd):
     for repo in dict.fromkeys(repos):
         if repo not in ws.repos:
             raise Failure(f"the workspace holds no repo {repo}; it holds {', '.join(ws.repos) or 'none'}")
-        if not (layout.path(ws, repo) / ".git").is_dir():
-            raise Failure(f"the primary checkout of {repo} is missing at {layout.path(ws, repo)}")
+        primary = layout.path(ws, repo)
+        if not (primary / ".git").is_dir():
+            raise Failure(f"the primary checkout of {repo} is missing at {primary}")
+        if config.checkout_commands(ws, repo, primary) is None:
+            raise Failure(f"{repo} holds no check in its own {layout.CONFIG} or the workspace's; it serves as a "
+                          "peer alone")
         out.append(repo)
+    return out
+
+
+def peer_choice(ws, text):
+    """The repos the --peers value text names: none for none; refuses a repo ws lacks."""
+    if text == NO_PEERS:
+        return []
+    names = [name for name in text.split(",") if name]
+    if not names:
+        raise Failure(f"--peers takes <name>,… or {NO_PEERS}")
+    unknown = [name for name in names if name not in ws.repos]
+    if unknown:
+        raise Failure(f"the workspace holds no repo {', '.join(unknown)}; it holds {', '.join(ws.repos)}")
+    return names
+
+
+def peer_repos(ws, choice):
+    """The repos a folder made with the --peers value choice holds as peers; every repo for None.
+    A held choice naming a repo ws no longer lists skips it."""
+    if choice is None:
+        return list(ws.repos)
+    return [] if choice == NO_PEERS else [name for name in choice.split(",") if name in ws.repos]
+
+
+def feature_peers(ws, branch, repos):
+    """The Plan of each peer the folder of branch lacks among repos, each at origin's default
+    branch after a fetch; a repo without its primary checkout is skipped."""
+    out = []
+    for repo in repos:
+        primary, target = layout.path(ws, repo), layout.path(ws, repo, branch)
+        if not (primary / ".git").is_dir() or target.exists() or target.is_symlink():
+            continue
+        git("fetch", "-q", "--prune", "origin", cwd=primary)
+        default, ref = default_base(primary, repo)
+        out.append(Plan(repo, primary, target, None, peer_name(branch), start=ref, source=f"origin/{default}"))
+    return out
+
+
+def task_peers(ws, feature, task, repos):
+    """The Plan of each peer the task folder of feature lacks among repos: each held in the feature
+    folder, at its HEAD there."""
+    out = []
+    for repo in repos:
+        source, target = layout.path(ws, repo, feature), layout.path(ws, repo, feature, task)
+        if not (source / ".git").exists() or target.exists() or target.is_symlink():
+            continue
+        head = git("rev-parse", "HEAD", cwd=source)
+        out.append(Plan(repo, layout.path(ws, repo), target, None, peer_name(feature, task), start=head,
+                        source=f"the HEAD of {source}"))
     return out
 
 
@@ -222,14 +297,37 @@ def task_plan(ws, repo, feature, task):
     return Plan(repo, primary, target, branch, name, start=f"refs/heads/{feature}")
 
 
+def take_over(plan):
+    """Puts the clean peer at plan's target on plan's branch, unlocks it and renames its admin dir
+    to plan's worktree name; the .git file follows, and git worktree repair checks the pair."""
+    if plan.start is None:
+        git("switch", "-q", plan.branch, cwd=plan.target)
+    else:
+        git("switch", "-q", "--no-track", "-c", plan.branch, plan.start, cwd=plan.target)
+    git("worktree", "unlock", str(plan.target), cwd=plan.primary)
+    admin = layout.gitdir_of(plan.target)
+    renamed = admin.parent / plan.name
+    admin.rename(renamed)
+    (plan.target / ".git").write_text(f"gitdir: {renamed}\n", encoding="utf-8")
+    git("worktree", "repair", str(plan.target), cwd=plan.primary)
+
+
 def create(plan):
     """Adds the worktree of plan: git creates it under its worktree name in a stage folder beside
-    its place, then moves it there, keeping the name."""
+    its place, then moves it there, keeping the name; a locked peer moves by -f -f."""
+    if plan.held:
+        take_over(plan)
+        return
     stage = plan.target.parent / STAGE
     made = [folder for folder in (*reversed(stage.parents), stage) if not folder.exists()]
     stage.mkdir(parents=True, exist_ok=True)
     staged = stage / plan.name
     try:
+        if plan.branch is None:
+            git("worktree", "add", "-q", "--detach", "--lock", "--reason", layout.PEER_LOCK, str(staged), plan.start,
+                cwd=plan.primary)
+            git("worktree", "move", "-f", "-f", str(staged), str(plan.target), cwd=plan.primary)
+            return
         if plan.start is None:
             git("worktree", "add", "-q", str(staged), plan.branch, cwd=plan.primary)
         else:
@@ -243,29 +341,38 @@ def create(plan):
             stage.rmdir()
 
 
-def add(branch, repos=(), base=None, plan_doc=None, task=None, cwd=None):
-    """Adds the feature worktree of branch in each repo of repos, or with task the task worktree of
-    the feature branch, then runs each one's setup. Every refusal comes before any worktree is
-    added; a failing setup keeps its worktree and exits 1."""
-    cwd = Path(cwd or Path.cwd())
-    root = layout.find_workspace(cwd)
-    if root is None:
-        raise Failure(launcher.CONVERT)
-    ws = config.load_workspace(root)
-    chosen = chosen_repos(ws, list(repos), cwd)
-    if task is not None:
-        if len(chosen) > 1:
-            raise Failure(f"a task changes one repo; name one of {', '.join(chosen)}")
-        if base is not None or plan_doc is not None:
-            raise Failure("a task starts from its feature branch's head; --base and --plan name a feature's")
-        plans = [task_plan(ws, chosen[0], branch, task)]
-    else:
-        plans = [feature_plan(ws, repo, branch, base, plan_doc) for repo in chosen]
-    taken = [str(plan.target) for plan in plans if plan.target.exists() or plan.target.is_symlink()]
-    if taken:
-        raise Failure(f"{', '.join(taken)} exists")
-    for plan in plans:
-        check_name(plan.primary, plan.name)
+def check_peer(target):
+    """Refuses the peer at target holding uncommitted changes or commits no branch holds."""
+    if git("status", "--porcelain", cwd=target):
+        raise Failure(f"the peer {target} holds uncommitted changes; discard them")
+    if git("rev-list", "-1", "HEAD", "--not", "--branches", "--remotes", cwd=target):
+        raise Failure(f"the peer {target} holds commits no branch holds; keep them on a branch: "
+                      f"git -C {target} switch -c <branch>")
+
+
+def take_peer(plan):
+    """Marks plan as taking over the peer at its target; refuses one check_peer refuses."""
+    check_peer(plan.target)
+    plan.held = True
+
+
+def check_choice(ws, branch, chosen, choice):
+    """Refuses the --peers value choice where a feature worktree of branch in a repo outside
+    chosen holds another; an unset choice reads as the default."""
+    for repo in ws.repos:
+        target = layout.path(ws, repo, branch)
+        if repo in chosen or not (target / ".git").exists() or is_peer(target):
+            continue
+        held = branch_config(layout.path(ws, repo), branch, PEERS_KEY)
+        if held != choice:
+            raise Failure(f"{branch} of {repo} holds the peers {held or 'of the default, every repo'}; "
+                          f"--peers keeps it")
+
+
+def add_all(ws, plans, base=None):
+    """Creates each worktree of plans, writes its branch config and runs its setup; base names the
+    start of a new branch whose config holds none. A failed creation stops; a failing setup keeps
+    its worktree. Returns the failures."""
     failed = []
     for plan in plans:
         try:
@@ -275,14 +382,94 @@ def add(branch, repos=(), base=None, plan_doc=None, task=None, cwd=None):
             break
         for key, value in plan.config.items():
             git("config", f"branch.{plan.branch}.{key}", value, cwd=plan.primary)
-        base = plan.config.get(BASE_KEY) if task is None else branch
-        how = f"the new branch {plan.branch} from {base}" if plan.start else plan.branch
-        print(f"epc: added {plan.target} on {how}")
+        if plan.branch is None:
+            print(f"epc: added the peer {plan.target} at {plan.source}")
+        else:
+            how = f"the new branch {plan.branch} from {plan.config.get(BASE_KEY, base)}" if plan.start else plan.branch
+            print(f"epc: {'put the peer' if plan.held else 'added'} {plan.target} on {how}")
         sys.stdout.flush()
         try:
             workspace.setup(ws, plan.repo, plan.target)
         except Failure as error:
             failed.append(f"{error}; the worktree stays: fix it, then rerun the setup there")
+    return failed
+
+
+def add(branch, repos=(), base=None, plan_doc=None, task=None, peers=None, cwd=None):
+    """Adds the feature worktree of branch in each repo of repos, or with task the task worktree of
+    the feature branch, fills its folder with the peers of the other repos, then runs each one's
+    setup. peers: the --peers value, limiting the feature folder's peers. Every refusal comes
+    before any worktree is added; a failing setup keeps its worktree and exits 1."""
+    cwd = Path(cwd or Path.cwd())
+    root = layout.find_workspace(cwd)
+    if root is None:
+        raise Failure(launcher.CONVERT)
+    ws = config.load_workspace(root)
+    chosen = chosen_repos(ws, list(repos), cwd)
+    if task is not None:
+        if len(chosen) > 1:
+            raise Failure(f"a task changes one repo; name one of {', '.join(chosen)}")
+        if base is not None or plan_doc is not None or peers is not None:
+            raise Failure("a task starts from its feature branch's head and its folder's repos; --base, --plan and "
+                          "--peers name a feature's")
+        plans = [task_plan(ws, chosen[0], branch, task)]
+        peer_plans = task_peers(ws, branch, task, [repo for repo in ws.repos if repo != chosen[0]])
+    else:
+        if peers is not None:
+            peers = ",".join(peer_choice(ws, peers)) or NO_PEERS
+            check_choice(ws, branch, chosen, peers)
+        plans = [feature_plan(ws, repo, branch, base, plan_doc) for repo in chosen]
+        choice = peers if peers is not None else held_config(ws, branch, PEERS_KEY)
+        for plan in plans:
+            if choice is not None:
+                plan.config[PEERS_KEY] = choice
+            if is_peer(plan.target):
+                take_peer(plan)
+        peer_plans = feature_peers(ws, branch, [repo for repo in peer_repos(ws, choice) if repo not in chosen])
+    taken = [str(plan.target) for plan in plans
+             if not plan.held and (plan.target.exists() or plan.target.is_symlink())]
+    if taken:
+        raise Failure(f"{', '.join(taken)} exists")
+    for plan in plans + peer_plans:
+        check_name(plan.primary, plan.name)
+    failed = add_all(ws, plans + peer_plans, branch if task is not None else None)
+    if failed:
+        raise Failure("; ".join(failed))
+    return 0
+
+
+def folder_branch(primary, folder):
+    """The feature branch of the branch folder folder: the one local branch of the repo of primary
+    whose branch folder it is; None for none or several."""
+    found = []
+    for branch in git("for-each-ref", "--format=%(refname:short)", "refs/heads", cwd=primary).splitlines():
+        with contextlib.suppress(layout.LayoutError):
+            if layout.branch_folder(branch) == folder:
+                found.append(branch)
+    return found[0] if len(found) == 1 else None
+
+
+def add_peers(root, repo):
+    """Gives each feature folder of the workspace at root made with the default peers a peer of
+    repo, then each of its task folders one at the feature folder's HEAD for it; runs each one's
+    setup. A failing setup keeps its peer and exits 1."""
+    ws = config.load_workspace(root)
+    folders = {}
+    for found in layout.checkouts(ws):
+        if found.kind in ("feature", "task") and found.repo != repo and (found.folder, found.task) not in folders:
+            feature = folder_branch(layout.path(ws, found.repo), found.folder)
+            if feature is None:
+                print(f"epc: kept {ws.root / found.folder} as it is: no one local branch of {found.repo} "
+                      f"takes the folder {found.folder}")
+            elif held_config(ws, feature, PEERS_KEY) is None:
+                folders[(found.folder, found.task)] = feature
+    failed = []
+    for tasks in (False, True):
+        plans = [plan for (_, task), feature in folders.items() if (task is not None) == tasks
+                 for plan in (task_peers(ws, feature, task, [repo]) if tasks else feature_peers(ws, feature, [repo]))]
+        for plan in plans:
+            check_name(plan.primary, plan.name)
+        failed += add_all(ws, plans)
     if failed:
         raise Failure("; ".join(failed))
     return 0
@@ -295,12 +482,14 @@ class Listed:
     branch  its branch; None where detached
     head    its HEAD commit
     locked  whether git holds it locked
+    peer    whether its lock holds the peer's reason
     """
 
     def __init__(self, entry):
         self.path = os.path.realpath(entry["worktree"])
         self.branch = entry["branch"].removeprefix("refs/heads/") if "branch" in entry else None
         self.head, self.locked = entry.get("HEAD"), "locked" in entry
+        self.peer = entry.get("locked") == layout.PEER_LOCK
 
 
 def worktrees(primary):
@@ -323,12 +512,14 @@ class Removal:
     repo     the repo's name
     primary  its primary checkout
     target   the worktree's path
-    branch   the branch it goes with
+    branch   the branch it goes with; None for a peer
     present  whether its folder exists; git lists a folder deleted by hand until a prune
+    peer     it is a peer, unlocked before its removal
     """
 
-    def __init__(self, repo, primary, target, branch, present):
+    def __init__(self, repo, primary, target, branch, present, peer=False):
         self.repo, self.primary, self.target, self.branch, self.present = repo, primary, target, branch, present
+        self.peer = peer
 
 
 def landed_refs(primary, repo, feature, task):
@@ -358,11 +549,12 @@ def checked_out_submodules(target):
 
 
 def removal(ws, repo, feature, task, listed):
-    """The Removal of repo's worktree of feature, or with task of the feature's task; None where
-    the folder holds none. listed: the Listed of each worktree of repo. Refuses a worktree holding
-    another branch, uncommitted changes, a lock or checked-out submodules; a feature whose HEAD or
-    branch holds commits outside origin's default branch and its base; a task whose HEAD sits
-    outside its feature branch, a squash leaving its branch unmerged."""
+    """The Removal of repo's worktree of feature, or with task of the feature's task, a peer
+    included; None where the folder holds none. listed: the Listed of each worktree of repo.
+    Refuses a worktree holding another branch, uncommitted changes, a lock other than a peer's or
+    checked-out submodules; a peer holding commits no branch holds; a feature whose HEAD or branch
+    holds commits outside origin's default branch and its base; a task whose HEAD sits outside its
+    feature branch, a squash leaving its branch unmerged."""
     primary = layout.path(ws, repo)
     target = layout.path(ws, repo, feature, task)
     branch = feature if task is None else task_branch(feature, task)
@@ -374,7 +566,7 @@ def removal(ws, repo, feature, task, listed):
     if found.branch is not None and found.branch != branch:
         raise Failure(f"{target} has {found.branch} checked out in place of {branch}")
     present = target.is_dir()
-    if found.locked:
+    if found.locked and not found.peer:
         raise Failure(f"git holds {target} locked; unlock it: git -C {primary} worktree unlock {target}")
     if present and git("status", "--porcelain", cwd=target):
         raise Failure(f"{target} holds uncommitted changes; commit or discard them")
@@ -382,6 +574,10 @@ def removal(ws, repo, feature, task, listed):
     if held:
         raise Failure(f"{target} holds the checked-out submodules {', '.join(held)}; deinit them: "
                       f"git -C {target} submodule deinit --all")
+    if found.peer:
+        if present:
+            check_peer(target)
+        return Removal(repo, primary, target, None, present, peer=True)
     if task is None:
         git("fetch", "-q", "--prune", "origin", cwd=primary)
     refs, holders = landed_refs(primary, repo, feature, task)
@@ -421,13 +617,15 @@ def open_tasks(ws, feature, listed):
 
 
 def drop(removal):
-    """Removes the worktree of removal and its branch: a landed task's squash leaves it unmerged,
-    so -D; git deletes its branch config with it."""
+    """Removes the worktree of removal and its branch, a peer unlocked first: a landed task's
+    squash leaves its branch unmerged, so -D; git deletes its branch config with it."""
+    if removal.peer:
+        git("worktree", "unlock", str(removal.target), cwd=removal.primary)
     if removal.present:
         git("worktree", "remove", str(removal.target), cwd=removal.primary)
     else:
         git("worktree", "prune", cwd=removal.primary)
-    if has_ref(removal.primary, f"refs/heads/{removal.branch}"):
+    if removal.branch is not None and has_ref(removal.primary, f"refs/heads/{removal.branch}"):
         git("branch", "-q", "-D", removal.branch, cwd=removal.primary)
 
 
@@ -485,7 +683,8 @@ def remove(branch, task=None, cwd=None):
         except Failure as error:
             failed.append(str(error))
             continue
-        print(f"epc: removed {plan.target} and its branch {plan.branch}")
+        print(f"epc: removed the peer {plan.target}" if plan.peer else
+              f"epc: removed {plan.target} and its branch {plan.branch}")
         sys.stdout.flush()
     remove_empty(folder, ws.root)
     if failed:
