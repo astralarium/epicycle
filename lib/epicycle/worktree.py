@@ -136,20 +136,36 @@ def check_name(primary, name, branch=None):
     admin = layout.common_dir(layout.gitdir_of(primary)) / "worktrees" / name
     if not admin.exists():
         return
-    try:
-        held = Path((admin / "gitdir").read_text(encoding="utf-8").strip()).parent
-    except (OSError, ValueError):
-        held = admin
-    try:
-        head = (admin / "HEAD").read_text(encoding="utf-8").strip()
-    except (OSError, ValueError):
-        head = ""
-    other = head[len("ref: refs/heads/"):] if head.startswith("ref: refs/heads/") else None
+    held = registered(admin) or admin
+    other = next((listed.branch for listed in worktrees(primary) if listed.path == os.path.realpath(held)), None)
     if branch is not None and other is not None and other != branch:
         raise Failure(f"git's worktree name {name} is taken in {primary} by {held}, the worktree of {other}; "
                       f"{other} and {branch} both take it: remove that worktree, or name one of them another branch")
     raise Failure(f"git's worktree name {name} is taken in {primary} by {held}; remove that worktree, or "
                   f"prune a stale one: git -C {primary} worktree prune")
+
+
+def registered(admin):
+    """The worktree path the admin dir admin registers, a relative one read from admin; None where
+    unreadable."""
+    try:
+        dotgit = Path((admin / "gitdir").read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return None
+    return Path(os.path.normpath(admin / dotgit)).parent
+
+
+def clear_stale_peer(plan):
+    """Removes the peer-locked worktree holding plan's worktree name where git registers it at
+    plan's missing target: a peer folder deleted by hand."""
+    admin = layout.common_dir(layout.gitdir_of(plan.primary)) / "worktrees" / plan.name
+    held = registered(admin)
+    if held is None or os.path.realpath(held) != os.path.realpath(plan.target):
+        return
+    if plan.target.exists() or not layout.locked_as_peer(admin):
+        return
+    git("worktree", "unlock", str(plan.target), cwd=plan.primary)
+    git("worktree", "remove", str(plan.target), cwd=plan.primary)
 
 
 class Plan:
@@ -506,6 +522,7 @@ def fill_peers(ws, repos, skip=()):
         try:
             plans = task_peers(ws, feature, task, repos) if task is not None else feature_peers(ws, feature, repos)
             for plan in plans:
+                clear_stale_peer(plan)
                 check_name(plan.primary, plan.name)
         except Failure as error:
             failed.append(str(error))

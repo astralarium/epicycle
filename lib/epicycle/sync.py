@@ -282,17 +282,18 @@ def sync(cwd=None):
         failed += update_primary(primary)
     sys.stdout.flush()
     listed = {repo: worktree.worktrees(primary) for repo, primary in primaries.items()}
-    # Folders whose removal ran: fill_peers leaves them, a failed removal's included.
-    tried = set()
+    # Folders fill_peers leaves: those kept as they are, and those whose removal ran, a failed one included.
+    left = set()
     for folder, (branch, why) in feature_folders(ws, listed).items():
         removed = False
         if branch is None:
             print(f"epc: kept {ws.root / folder}: {why}")
+            left.add(folder)
         else:
             found, removed = remove_folder(ws, branch, listed)
             failed += found
             if found or removed:
-                tried.add(folder)
+                left.add(folder)
             if removed:
                 listed = {repo: worktree.worktrees(primary) for repo, primary in primaries.items()}
         if not removed:
@@ -316,7 +317,7 @@ def sync(cwd=None):
             failed += match_remotes(ws, repo, primary)
         except Failure as error:
             failed.append(str(error))
-    failed += worktree.fill_peers(ws, list(primaries), tried)
+    failed += worktree.fill_peers(ws, list(primaries), left)
     sys.stdout.flush()
     for repo, primary in primaries.items():
         try:

@@ -339,6 +339,18 @@ class WorktreeAddTest(WorktreeTestCase):
                       "the worktree of feat/x-1; feat/x-1 and task/feat/x/1 both take it", stderr)
         self.assertFalse((ws / ".tasks").exists())
 
+    def test_epc_worktree_add_names_the_branch_holding_a_worktree_name_in_a_reftable_repo(self):
+        made = run("git", "init", "-q", "--ref-format=reftable", self.dir / "probe", cwd=self.dir, check=False)
+        if made.returncode != 0:
+            self.skipTest(f"this git lacks the reftable ref format: {made.stderr.strip()}")
+        self.env.update(GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_1="init.defaultRefFormat", GIT_CONFIG_VALUE_1="reftable")
+        ws = self.workspace("app")
+        self.assertEqual(git("rev-parse", "--show-ref-format", cwd=ws / "main" / "app"), "reftable")
+        self.epc("worktree", "add", "feat/x-1", cwd=ws)
+        self.epc("worktree", "add", "feat/x", cwd=ws)
+        stderr = self.refused("--task", "1", "feat/x", cwd=ws / "feat-x" / "app")
+        self.assertIn("the worktree of feat/x-1; feat/x-1 and task/feat/x/1 both take it", stderr)
+
     def test_epc_worktree_add_refuses_a_feature_whose_branch_folder_matches_another_ignoring_case(self):
         ws = self.workspace("app")
         self.epc("worktree", "add", "feat/Login", cwd=ws)
@@ -487,6 +499,17 @@ class PeerTest(WorktreeTestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn(f"checkout.setup exited 3 in {ws / 'main' / 'lib'}", result.stderr)
         self.assertEqual(self.peer_lock(ws / "feat-x" / "lib"), "epicycle peer")
+
+    def test_epc_repo_add_writes_the_shims_of_every_new_repo_when_a_setup_fails(self):
+        ws = self.workspace("app")
+        result = self.epc("repo", "add", self.remote("lib", setup="exit 3"), self.remote("zed", setup="exit 4"),
+                          cwd=ws, check=False)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        for repo, code in (("lib", 3), ("zed", 4)):
+            with self.subTest(repo=repo):
+                self.assertIn(f"checkout.setup exited {code} in {ws / 'main' / repo}", result.stderr)
+                self.assertTrue((ws / "main" / repo / ".git" / "hooks" / "pre-commit").is_file())
+                self.assertIn(f"@main/{repo}/AGENTS.md", (ws / "AGENTS.md").read_text())
 
     def test_epc_worktree_remove_unlocks_and_removes_a_feature_folders_peers_after_their_teardown(self):
         ws = self.workspace("app", "lib")
@@ -1045,6 +1068,35 @@ class SyncTest(WorktreeTestCase):
         self.assertTrue((primary / ".git" / "worktrees" / "-feat-x" / "locked").is_file())
         self.assertEqual(self.log.read_text().splitlines(), [f"setup {peer}", f"setup {task_peer}"])
 
+    def refill(self):
+        """Deletes a feature folder's peer and a task folder's peer by hand, then syncs; asserts each
+        comes back locked as a peer."""
+        ws = self.workspace("app", "lib")
+        self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
+        self.epc("worktree", "add", "--task", "1", "feat/x", "--repo", "app", cwd=ws)
+        primary = ws / "main" / "lib"
+        peer, task_peer = ws / "feat-x" / "lib", ws / ".tasks" / "feat-x" / "1" / "lib"
+        for target in (task_peer, peer):
+            shutil.rmtree(target)
+        out = self.sync().stdout
+        self.assertIn(f"epc: added the peer {peer} at origin/main", out)
+        self.assertIn(f"epc: added the peer {task_peer} at the HEAD of {peer}", out)
+        for target, name in ((peer, "-feat-x"), (task_peer, "--feat-x-1")):
+            with self.subTest(peer=target):
+                admin = primary / ".git" / "worktrees" / name
+                self.assertEqual((admin / "locked").read_text().strip(), "epicycle peer")
+                self.assertEqual(git("rev-parse", "--absolute-git-dir", cwd=target), str(admin.resolve()))
+        return admin
+
+    def test_epc_sync_refills_a_peer_whose_folder_was_deleted_by_hand(self):
+        self.refill()
+
+    def test_epc_sync_refills_a_peer_whose_folder_was_deleted_by_hand_where_git_links_worktrees_by_relative_paths(self):
+        self.env.update(GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_1="worktree.useRelativePaths", GIT_CONFIG_VALUE_1="true")
+        admin = self.refill()
+        if Path((admin / "gitdir").read_text().strip()).is_absolute():
+            self.skipTest("this git lacks relative worktree links")
+
     def test_epc_sync_reports_a_checkout_whose_epicycle_json_the_kit_refuses_and_runs_the_rest(self):
         ws = self.workspace("app", "lib")
         feature = self.merged_feature()
@@ -1086,6 +1138,14 @@ class SyncTest(WorktreeTestCase):
         git("switch", "-q", "-c", "feat/z", cwd=feature)
         out = self.sync().stdout
         self.assertIn(f"epc: kept {ws / 'feat-x'}: {feature} holds feat/z, of another folder", out)
+        self.assertTrue(feature.is_dir())
+
+    def test_epc_sync_reports_once_a_folder_no_one_branch_takes(self):
+        ws, feature = self.feature()
+        git("switch", "-q", "--detach", cwd=feature)
+        git("branch", "-q", "-D", "feat/x", cwd=feature)
+        out = self.sync().stdout
+        self.assertEqual(out.count(f"epc: kept {ws / 'feat-x'}"), 1, out)
         self.assertTrue(feature.is_dir())
 
     def test_epc_sync_keeps_every_version_folder_while_a_checkouts_config_fails_to_read(self):

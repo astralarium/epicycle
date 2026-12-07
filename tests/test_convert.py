@@ -448,10 +448,30 @@ class ConvertTest(unittest.TestCase):
         clone = self.outside / "app.git"
         run("git", "clone", "-q", "--bare", remote, clone, cwd=self.dir)
         primary = clone / "main" / "app"
-        upstream = f"epc: set the upstream of main in {primary} to origin/main, where origin holds it\n"
+        upstream = f"epc: set the upstream of main in {primary} to origin/main, unless origin lacks main\n"
         self.assertIn(upstream, self.convert("--worktrees", "--dry-run", cwd=clone).stdout)
         self.assertIn(upstream, self.convert("--worktrees", cwd=clone).stdout)
         self.assertEqual(git("rev-parse", "--abbrev-ref", "main@{upstream}", cwd=primary), "origin/main")
+        source = self.dir / "app-source"
+        (source / "later.txt").write_text("later\n")
+        git("add", "later.txt", cwd=source)
+        git("commit", "-qm", "feat: later", cwd=source)
+        git("push", "-q", str(remote), "main", cwd=source)
+        result = run(sys.executable, "-B", EPC, "sync", cwd=clone, env=self.env, check=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(git("rev-parse", "HEAD", cwd=primary), git("rev-parse", "main", cwd=source))
+
+    def test_epc_sync_fast_forwards_a_primary_that_convert_made_from_a_bare_clone_offline(self):
+        remote = self.remote()
+        clone = self.outside / "app.git"
+        run("git", "clone", "-q", "--bare", remote, clone, cwd=self.dir)
+        away = self.dir / "app-away.git"
+        remote.rename(away)
+        result = self.convert("--worktrees", cwd=clone)
+        self.assertIn("epc sync fetches origin", result.stderr)
+        away.rename(remote)
+        primary = clone / "main" / "app"
+        self.assertEqual(git("config", "branch.main.merge", cwd=primary), "refs/heads/main")
         source = self.dir / "app-source"
         (source / "later.txt").write_text("later\n")
         git("add", "later.txt", cwd=source)
@@ -572,10 +592,11 @@ class ConvertTest(unittest.TestCase):
                 plan.run(None)
         self.assertEqual(str(raised.exception), "interrupted; moved none")
 
-    def test_a_signal_held_to_the_end_of_converts_moves_stops_the_run(self):
+    def test_a_signal_held_to_the_end_of_converts_moves_stops_the_run_naming_the_rerun_and_the_setups_to_run(self):
         app = self.checkout(self.remote(), self.outside / "app")
+        self.worktree(app, "feat/x", self.outside / "app-x")
         root, moves, refusals = workspace.in_place(app)
-        plan = workspace.Plan(root, None, moves, refusals, in_place=True)
+        plan = workspace.Plan(root, None, moves, refusals, in_place=True, worktrees=True)
         place, handler = workspace.place, signal.getsignal(signal.SIGTERM)
 
         def signalled(*args):
@@ -588,7 +609,10 @@ class ConvertTest(unittest.TestCase):
             with self.assertRaises(workspace.Failure) as raised:
                 plan.run(None)
         self.assertEqual(str(raised.exception),
-                         "interrupted after the moves; the config, the setups and the peers stay undone")
+                         "interrupted after the moves; the config, the setups and the peers stay undone: rerun "
+                         f"epc convert {app}, then epc sync, which fills the peers; run the setup of each worktree "
+                         f"it moved by hand: {app / 'feat-x' / 'app'}")
+        self.assertEqual(git("branch", "--show-current", cwd=app / "feat-x" / "app"), "feat/x")
         self.assertTrue((app / "main" / "app" / ".git").is_dir())
         self.assertFalse((app / "epicycle.json").exists())
         self.assertEqual(signal.getsignal(signal.SIGTERM), handler)
@@ -611,10 +635,12 @@ class ConvertTest(unittest.TestCase):
                 plan.run(None)
         primary = clone / "main" / "app"
         self.assertEqual(str(raised.exception),
-                         "interrupted after the moves; the config, the setups and the peers stay undone; set up each "
+                         "interrupted after the moves; the config, the setups and the peers stay undone: rerun "
+                         f"epc convert {clone}, then epc sync, which fills the peers; set up each "
                          f"primary made from a bare repo: git -C {primary} config remote.origin.fetch "
                          f"'{workspace.REFSPEC}'; git -C {primary} fetch origin; git -C {primary} remote set-head "
-                         f"origin -a; git -C {primary} branch --set-upstream-to origin/main main")
+                         f"origin -a; git -C {primary} config branch.main.remote origin; git -C {primary} config "
+                         "branch.main.merge refs/heads/main")
         self.assertEqual(run("git", "config", "remote.origin.fetch", cwd=primary, check=False).returncode, 1)
 
     def test_epc_convert_worktrees_refuses_a_fold_of_a_worktree_mid_cherry_pick_sequence(self):
@@ -1261,6 +1287,18 @@ class ConvertTest(unittest.TestCase):
         self.convert("app", "feat-y", "--worktrees", cwd=self.outside)
         self.assertEqual(git("branch", "--show-current", cwd=home / "app"), "feat/y")
         self.assertEqual(git("branch", "--show-current", cwd=self.outside / "main" / "lib"), "main")
+
+    def test_epc_convert_worktrees_refuses_a_branch_folder_that_is_a_checkout_inside_a_bare_repos_home(self):
+        home = self.outside / "proj"
+        run("git", "clone", "-q", "--bare", self.remote(), home / ".bare", cwd=self.dir)
+        (home / ".git").write_text("gitdir: ./.bare\n")
+        git("worktree", "add", "-q", home / "main", "main", cwd=home / ".bare")
+        tree = self.worktree(home / ".bare", "feat/x", home / "feature")
+        foreign = self.checkout(self.remote(name="other"), home / "feat-x")
+        before = snapshot(self.outside)
+        self.assertIn(f"the branch folder {foreign} of the worktree {tree} is a checkout the conversion leaves in "
+                      "place", self.refused("--worktrees", cwd=home))
+        self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_convert_worktrees_takes_a_branch_folder_the_plan_moves_named_in_another_case(self):
         probe = self.outside / "Probe"
