@@ -1,16 +1,17 @@
 """`epc sync`: brings a workspace's checkouts up to date and clears what has landed.
 
 Brings the disk to the workspace's config: first clones each listed repo whose primary checkout
-is missing, with its shims, setup and peers, and reports a checkout the config omits. In each repo
+is missing, with its shims and setup, and reports a checkout the config omits. In each repo
 with its primary checkout: repairs the linked worktrees at the layout's places, as after a move of
 the workspace; fetches origin and fast-forwards the primary checkout to its upstream. Then removes
 each feature folder whose branches all merged into origin's default branch or their base as origin
 holds it (a repo without an origin: its local branches), with its peers and landed task folders, as
-`epc worktree remove` does; a folder holding a branch at its start commit, or one without a start
-commit, stays. Moves each clean peer of a feature folder left to origin's default branch and
-deletes each version folder no pin names. Then adds and fetches each listed remote a primary lacks,
-reporting a remote whose URL differs and one the config omits, changing neither, and runs each
-repo's prune from its primary checkout.
+`epc worktree remove` does; a folder holding a branch at its start commit, one without a start
+commit, or one tracking no upstream in a repo with an origin, stays. Moves each clean peer of a
+feature folder left to origin's default branch and deletes each version folder no pin names. Then
+adds and fetches each listed remote a primary lacks, reporting a remote whose URL differs and one
+the config omits, changing neither; gives each feature and task folder made with the default peers
+the peers it lacks; and runs each repo's prune from its primary checkout.
 A failure is reported and the rest runs; a refused folder stays.
 """
 
@@ -76,14 +77,17 @@ def update_primary(primary):
 
 
 def unstarted(primary, repo, branch):
-    """Why sync keeps repo's feature branch as fresh: its tip at its start commit, or no start
-    commit held; None for neither."""
+    """Why sync keeps repo's feature branch as fresh: its tip at its start commit, no start commit
+    held, or no upstream tracked in a repo with an origin; None for none."""
     start = worktree.branch_config(primary, branch, worktree.START_KEY)
     if start is None:
         return f"{branch} of {repo} holds no start commit (branch.{branch}.{worktree.START_KEY})"
     if worktree.has_ref(primary, f"refs/heads/{branch}") and git("rev-parse", f"refs/heads/{branch}",
                                                                    cwd=primary) == start:
         return f"{branch} of {repo} sits at its start commit: a fresh feature stays"
+    if worktree.has_origin(primary) and worktree.branch_config(primary, branch, "remote") is None:
+        return f"{branch} of {repo} tracks no upstream: a fresh feature stays; push it with -u, or remove it: " \
+               f"epc worktree remove {branch}"
     return None
 
 
@@ -203,8 +207,8 @@ def move_peers(ws, folder):
 
 
 def clone_missing(ws):
-    """Clones each repo ws lists whose primary checkout is missing, with its shims, setup and peers,
-    then refreshes the harness; returns the failures."""
+    """Clones each repo ws lists whose primary checkout is missing, with its shims and setup, then
+    refreshes the harness; returns the failures."""
     failed, cloned = [], []
     for repo, entry in ws.repos.items():
         primary = layout.path(ws, repo)
@@ -229,11 +233,6 @@ def clone_missing(ws):
         cloned.append(repo)
     if cloned:
         harness.write(ws)
-        for repo in cloned:
-            try:
-                worktree.add_peers(ws.root, repo)
-            except Failure as error:
-                failed.append(str(error))
     return failed
 
 
@@ -283,6 +282,8 @@ def sync(cwd=None):
         failed += update_primary(primary)
     sys.stdout.flush()
     listed = {repo: worktree.worktrees(primary) for repo, primary in primaries.items()}
+    # Folders whose removal ran: fill_peers leaves them, a failed removal's included.
+    tried = set()
     for folder, (branch, why) in feature_folders(ws, listed).items():
         removed = False
         if branch is None:
@@ -290,6 +291,8 @@ def sync(cwd=None):
         else:
             found, removed = remove_folder(ws, branch, listed)
             failed += found
+            if found or removed:
+                tried.add(folder)
             if removed:
                 listed = {repo: worktree.worktrees(primary) for repo, primary in primaries.items()}
         if not removed:
@@ -313,6 +316,8 @@ def sync(cwd=None):
             failed += match_remotes(ws, repo, primary)
         except Failure as error:
             failed.append(str(error))
+    failed += worktree.fill_peers(ws, list(primaries), tried)
+    sys.stdout.flush()
     for repo, primary in primaries.items():
         try:
             workspace.run_checkout(ws, repo, primary, "prune")

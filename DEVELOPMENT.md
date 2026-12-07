@@ -4,6 +4,8 @@ Workflow and conventions: `AGENTS.md`. The consumer interface: `README.md`.
 
 ## Setup
 
+The kit runs on git 2.38 or later (`git merge-tree --write-tree`) and Python 3.9 or later.
+
 Once per machine, build the kit's workspace (`README.md`, Install):
 
 ```sh

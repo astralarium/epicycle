@@ -106,8 +106,12 @@ def write_config(root, repos, version, commit):
 
 
 def run_checkout(workspace, repo, root, key):
-    """Runs checkout.<key> of the checkout of repo at root, from root; a non-zero exit raises Failure."""
-    commands = config.checkout_commands(workspace, repo, root)
+    """Runs checkout.<key> of the checkout of repo at root, from root; a non-zero exit, or a config
+    the kit refuses, raises Failure naming the checkout."""
+    try:
+        commands = config.checkout_commands(workspace, repo, root)
+    except config.ConfigError as error:
+        raise Failure(f"cannot run checkout.{key} in {root}: {error}") from None
     command = commands.checkout.get(key) if commands else None
     if not command:
         return
@@ -1893,8 +1897,8 @@ def repo_add(urls, cwd=None, releases=None):
     """Adds the repos of the [<name>=]<url> arguments urls to the workspace holding cwd, each named
     for the URL where no name is given: clones every one into main/<name> and checks it before
     listing any, lists them in the config, lays the workspace out once and gives each feature and
-    task folder made with the default peers a peer of each. A repo the workspace already lists
-    keeps its checkout."""
+    task folder made with the default peers a peer of each, a failed layout included; epc sync
+    adds a peer left out. A repo the workspace already lists keeps its checkout."""
     cwd = Path(cwd or Path.cwd())
     given = " ".join(urls)
     root = layout.find_workspace(cwd)
@@ -1929,9 +1933,12 @@ def repo_add(urls, cwd=None, releases=None):
     if origins:
         add_to_config(root, {name: {"origin": origin} for name, origin in origins.items()})
         print(f"epc: added {', '.join(origins)} to {root / CONFIG}")
-    finish(root, releases)
-    from . import worktree  # worktree imports this module
     failed = []
+    try:
+        finish(root, releases)
+    except (Failure, config.ConfigError) as error:
+        failed.append(str(error))
+    from . import worktree  # worktree imports this module
     for name in origins:
         try:
             worktree.add_peers(root, name)
