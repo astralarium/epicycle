@@ -4,10 +4,11 @@ Prints the primary checkouts, then each feature folder, grouped by the plan doc 
 names: its branch, and per repo the path, the last landed task (the newest `Task:` trailer of the
 commits ahead of the base), the commits ahead of its base and its open PR through the provider
 seam; then its peers and its open task folders, under the branch taking the folder where the
-feature has no folder of its own; then each branch's folder whose worktrees hold no one branch,
-with the reason and its task folders, and each task worktree holding a branch in place of its task
-branch, under "checkouts in trouble". Paths are relative to the workspace root; a worktree outside
-the layout stays out.
+feature has no folder of its own; then, under "checkouts in trouble", each layout folder no one
+branch takes, with the reason and its task folders, and each task worktree holding a branch in
+place of its task branch. A layout folder is one a local branch takes or a local task branch's
+feature branch names. Paths are relative to the workspace root; a worktree outside the layout
+stays out.
 """
 
 import contextlib
@@ -77,8 +78,8 @@ def task_fields(primary, entry, feature):
 
 
 def task_order(task):
-    """Sort key of a task name: its dot-separated parts, numbers by value."""
-    return tuple((0, int(part), "") if part.isdigit() else (1, 0, part) for part in task.split("."))
+    """Sort key of a task name: its dot-separated parts, decimal numbers by value, the rest as text."""
+    return tuple((0, int(part), "") if part.isdecimal() else (1, 0, part) for part in task.split("."))
 
 
 class Row:
@@ -94,13 +95,16 @@ class Row:
 
 
 def branch_folders(ws, primaries):
-    """The folder of each local branch of the repos of primaries."""
+    """The folder of each local branch of the repos of primaries, and of the feature branch each
+    local task branch names."""
     out = set()
     for repo in primaries:
         for branch in git("for-each-ref", "--format=%(refname:short)", "refs/heads",
                           cwd=layout.path(ws, repo)).splitlines():
-            with contextlib.suppress(layout.LayoutError):
-                out.add(layout.branch_folder(branch))
+            kind, _, rest = branch.partition("/")
+            for name in (branch, rest.rpartition("/")[0]) if kind == "task" else (branch,):
+                with contextlib.suppress(layout.LayoutError):
+                    out.add(layout.branch_folder(name))
     return out
 
 
@@ -203,6 +207,8 @@ def list_worktrees(cwd=None):
             continue
         rows, aside = folder_rows(ws, branch, held[folder], listed)
         apart += [("  ", row) for row in aside]
+        if not rows:
+            continue
         plan = worktree.held_config(ws, branch, worktree.PLAN_KEY) or NO_PLAN
         features.setdefault(plan, []).append((branch, rows))
     lines = [layout.PRIMARY] + [("  ", Row(os.path.relpath(os.path.realpath(layout.path(ws, repo)), rel),

@@ -1137,6 +1137,55 @@ class WorktreeListTest(WorktreeTestCase):
         self.assertEqual({len(re.match(r"\s*\S+\s+", line).group()) for line in rows},
                          {len("    .tasks/feat-x/5.10/app  ")})
 
+    def test_epc_worktree_list_lists_a_task_named_by_a_superscript_digit(self):
+        ws, feature = self.feature()
+        for task in ("\u00b2", "2"):
+            self.epc("worktree", "add", "--task", task, "feat/x", cwd=ws)
+        out = self.list()
+        paths = [line.split()[0] for line in out.splitlines() if line.startswith("    ")]
+        self.assertEqual(paths, ["feat-x/app", ".tasks/feat-x/2/app", ".tasks/feat-x/\u00b2/app"])
+        self.assertEqual(self.row(out, ".tasks/feat-x/\u00b2/app"), "task/feat/x/\u00b2, 0 ahead of feat/x")
+
+    def test_epc_worktree_list_lists_a_task_folder_whose_feature_branch_is_gone_under_checkouts_in_trouble(self):
+        ws, feature, checkout = self.task()
+        primary = ws / "main" / "app"
+
+        def trouble():
+            lines = self.list().splitlines()
+            return lines[lines.index("checkouts in trouble") + 1:]
+
+        git("branch", "-m", "feat/x", "feat/renamed", cwd=feature)
+        rows = trouble()
+        self.assertEqual(rows[0].split(None, 1), ["feat-x", "feat-x/app holds feat/renamed, of another folder"])
+        self.assertEqual(rows[1].split(), [".tasks/feat-x/1/app", "task/feat/x/1"])
+
+        git("switch", "-q", "--detach", cwd=feature)
+        git("branch", "-D", "feat/renamed", cwd=primary)
+        rows = trouble()
+        self.assertEqual(rows[0].split(None, 1), ["feat-x", "no one branch of its worktrees takes the folder feat-x"])
+        self.assertEqual(rows[1].split(), [".tasks/feat-x/1/app", "task/feat/x/1"])
+
+        git("worktree", "remove", feature, cwd=primary)
+        rows = trouble()
+        self.assertEqual(rows[0].split(None, 1), ["feat-x", "no one branch of its worktrees takes the folder feat-x"])
+        self.assertEqual(rows[1].split(), [".tasks/feat-x/1/app", "task/feat/x/1"])
+
+        git("switch", "-q", "--detach", cwd=checkout)
+        rows = trouble()
+        self.assertEqual(rows[0].split(None, 1), ["feat-x", "no one branch of its worktrees takes the folder feat-x"])
+        self.assertEqual(rows[1].split(), [".tasks/feat-x/1/app", "detached"])
+
+    def test_epc_worktree_list_leaves_out_a_feature_heading_with_no_rows(self):
+        ws = self.workspace("app")
+        primary = ws / "main" / "app"
+        git("branch", "feat/x", cwd=primary)
+        self.epc("worktree", "add", "--task", "1", "feat/x", cwd=ws)
+        git("switch", "-q", "feat/x", cwd=ws / ".tasks" / "feat-x" / "1" / "app")
+        out = self.list()
+        self.assertNotIn("  feat/x\n", out)
+        self.assertNotIn("no plan", out.splitlines())
+        self.assertEqual(self.row(out, ".tasks/feat-x/1/app"), "holds feat/x in place of task/feat/x/1")
+
 
 class SyncTest(WorktreeTestCase):
     def sync(self, cwd=None, ok=True):
