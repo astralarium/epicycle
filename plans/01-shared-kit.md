@@ -415,7 +415,7 @@ the workspace, so they land with it: tasks 4.2, 4.3, 4.6 and 4.7.
 | 2 | `feat/pr-status-board` | 2.1 PRs as the status board; 2.2 notifications research; 2.3 work tracking research; 2.4 tracking on the provider; 2.5 the plan in its repos; 2.6 watch while waiting on the user; 2.7 local notes; 2.8 milestone fixes | draft, ready and the `action-needed` label in deliver; a watcher while the user is awaited; tracking on the provider, the plan a design doc in the kit |
 | 3 | `feat/role-agents` | 3.1 role agents; 3.2 Codex agents; 3.3 milestone fixes | agents carrying their whole role, on Claude Code and Codex |
 | 4 | `feat/workspaces` | 4.1 layout and workspace config; 4.2 version folders, `epc` from anywhere; 4.3 hook shims; 4.4 clone; 4.5 convert; 4.6 the workspace as the agent harness; 4.7 no kit copy in a repo; 4.8 doctor in a workspace; 4.9 repo add; 4.10 milestone fixes; 4.11 one layout, remotes; 4.12 convert fixes; 4.13 milestone fixes | the layout function, the workspace config, `epc clone`, `convert`, `repo add`, `epc` the same from anywhere; distribution by version folders, hook shims and the harness at the workspace root |
-| 5 | `feat/worktree-commands` | 5.1 worktree add; 5.2 worktree remove; 5.3 every repo in every folder; 5.4 sync; 5.5 worktree squash; 5.6 several repos per command; 5.7 convert places worktrees; 5.8 convert a bare repo; 5.9 milestone fixes; 5.10 worktree and sync fixes; 5.11 convert fixes | `epc worktree add`, `worktree remove`, peers, `sync` (unused version folders and moved workspaces too), `worktree squash`; `init`, and several repos, paths, branches or PRs per command; `convert --dry-run`, `--worktrees` and bare repos |
+| 5 | `feat/worktree-commands` | 5.1 worktree add; 5.2 worktree remove; 5.3 every repo in every folder; 5.4 sync; 5.5 worktree squash; 5.6 several repos per command; 5.7 convert places worktrees; 5.8 convert a bare repo; 5.9 milestone fixes; 5.10 worktree and sync fixes; 5.11 convert fixes; 5.12 final fixes | `epc worktree add`, `worktree remove`, peers, `sync` (unused version folders and moved workspaces too), `worktree squash`; `init`, and several repos, paths, branches or PRs per command; `convert --dry-run`, `--worktrees` and bare repos |
 | 6 | `feat/worktree-list` | 6.1 worktree list | `epc worktree list` |
 | 7 | `feat/guard-worktrees` | 7.1 guard for the layout | the guard's branch, primary-checkout and feature-worktree rules |
 | 8 | `feat/deliver-essentials` | 8.1 deliver, the essentials; 8.2 agents and conventions on the delivery model | deliver rewritten on the delivery model, generic, at most 90 lines |
@@ -1650,6 +1650,33 @@ consumer edit, except 1.8 and 1.9:
   - epc convert --worktrees refuses a branch folder that is another checkout.
   - epc sync fast-forwards a primary that convert made from a bare clone.
   - A signal held to the end of convert's moves stops the run.
+- **Check**: `./check`.
+- **Verified by**: agent.
+
+### 5.12 Final fixes
+
+- **Feature**: 5, `feat/worktree-commands`.
+- **Goal**: the fixes of feature 5's second final review.
+  - The layout of new repos writes every hook shim and the harness first, then runs every
+    setup, reporting the failures together: a failing setup leaves no repo without its shims.
+  - `epc sync` refills a peer whose folder was deleted by hand: a peer-locked worktree
+    registered at the missing target is unlocked and removed first.
+  - Convert refuses a worktree whose branch folder is a checkout inside a bare repo's home
+    folder converted in place; a branch folder that is the home itself converts.
+  - A bare repo's default branch tracks origin's offline too, written as
+    `branch.<b>.remote` and `branch.<b>.merge`.
+  - The failure after convert's moves names the rerun, `epc convert`, and the setups to run
+    by hand.
+  - Branch folders compare ignoring case only where the disk folds case.
+  - Sync reports a kept folder once.
+  - A worktree-name clash reads the other branch from `git worktree list`.
+- **Repo**: kit. Files: `lib/epicycle/workspace.py`, `lib/epicycle/worktree.py`,
+  `lib/epicycle/sync.py`, `tests/`.
+- **Acceptance tests**:
+  - epc repo add writes the shims of every new repo when a setup fails.
+  - epc sync refills a peer whose folder was deleted by hand.
+  - epc convert --worktrees refuses a branch folder that is a checkout inside a bare repo's home.
+  - epc sync fast-forwards a primary that convert made from a bare clone offline.
 - **Check**: `./check`.
 - **Verified by**: agent.
 
