@@ -416,7 +416,7 @@ the workspace, so they land with it: tasks 4.2, 4.3, 4.6 and 4.7.
 | 3 | `feat/role-agents` | 3.1 role agents; 3.2 Codex agents; 3.3 milestone fixes | agents carrying their whole role, on Claude Code and Codex |
 | 4 | `feat/workspaces` | 4.1 layout and workspace config; 4.2 version folders, `epc` from anywhere; 4.3 hook shims; 4.4 clone; 4.5 convert; 4.6 the workspace as the agent harness; 4.7 no kit copy in a repo; 4.8 doctor in a workspace; 4.9 repo add; 4.10 milestone fixes; 4.11 one layout, remotes; 4.12 convert fixes; 4.13 milestone fixes | the layout function, the workspace config, `epc clone`, `convert`, `repo add`, `epc` the same from anywhere; distribution by version folders, hook shims and the harness at the workspace root |
 | 5 | `feat/worktree-commands` | 5.1 worktree add; 5.2 worktree remove; 5.3 every repo in every folder; 5.4 sync; 5.5 worktree squash; 5.6 several repos per command; 5.7 convert places worktrees; 5.8 convert a bare repo; 5.9 milestone fixes; 5.10 worktree and sync fixes; 5.11 convert fixes; 5.12 final fixes | `epc worktree add`, `worktree remove`, peers, `sync` (unused version folders and moved workspaces too), `worktree squash`; `init`, and several repos, paths, branches or PRs per command; `convert --dry-run`, `--worktrees` and bare repos |
-| 6 | `feat/worktree-list` | 6.1 worktree list | `epc worktree list` |
+| 6 | `feat/worktree-list` | 6.1 worktree list; 6.2 final fixes; 6.3 last fixes | `epc worktree list` |
 | 7 | `feat/guard-worktrees` | 7.1 guard for the layout | the guard's branch, primary-checkout and feature-worktree rules |
 | 8 | `feat/deliver-essentials` | 8.1 deliver, the essentials; 8.2 agents and conventions on the delivery model | deliver rewritten on the delivery model, generic, at most 90 lines |
 | 9 | `feat/install-scaffold` | 9.1 install scaffolding; 9.2 the README as essentials | a repo's first install; the README |
@@ -1701,6 +1701,52 @@ consumer edit, except 1.8 and 1.9:
   - epc worktree list shows each repo of a several-repo feature and marks its peers.
   - epc worktree list lists a feature's open task folders and leaves out worktrees
     outside the layout.
+- **Check**: `./check`.
+- **Verified by**: agent.
+
+### 6.2 Final fixes
+
+- **Feature**: 6, `feat/worktree-list`.
+- **Goal**: the fixes of feature 6's final review.
+  - The last landed task reads git's log without signature lines (`--no-show-signature`).
+  - A worktree whose place names no layout folder (one repo's worktree under another repo's
+    name) is left out: `sync.feature_folders` skips it, so the list and `epc sync` run.
+  - Where `epicycleBase` names no branch (a stacked feature whose parent merged and went),
+    the row counts against the landing branch, as `worktree remove` does.
+  - An open task folder at its layout place is listed under its feature branch even where
+    the feature has no folder of its own, and under the folder listed apart where its folder
+    is in trouble.
+  - A task worktree holding a branch other than its task branch is listed apart with its
+    reason; a detached feature worktree is marked detached.
+  - `layout.checkouts` skips a top-level entry that resolves outside the workspace.
+  - Tasks sort by their numeric parts; the field column aligns across sections; the main
+    heading reads `layout.PRIMARY`; the provider header describes the seam.
+- **Repo**: kit. Files: `lib/epicycle/listing.py`, `lib/epicycle/provider.py`,
+  `lib/epicycle/sync.py`, `lib/epicycle/layout.py`, `tests/`.
+- **Acceptance tests**:
+  - epc worktree list shows no task for a signed commit under log.showSignature.
+  - epc worktree list and epc sync leave out a worktree under another repo's name.
+  - epc worktree list counts a feature against the landing branch once its base is gone.
+  - epc worktree list lists an open task folder whose feature has no folder.
+  - epc worktree list and epc sync skip a top-level link to a folder outside the workspace.
+- **Check**: `./check --full` (layout.py changes).
+- **Verified by**: agent.
+
+### 6.3 Last fixes
+
+- **Feature**: 6, `feat/worktree-list`.
+- **Goal**: the fixes of feature 6's second final review.
+  - Tasks sort by their decimal parts; any other task name sorts as text, so no name stops
+    the list.
+  - A folder that a task worktree's task branch names is in the layout: once no local
+    branch takes it (a renamed or deleted feature branch), it and its open task folders are
+    listed under "checkouts in trouble" with sync's reason.
+  - A feature heading with no rows is left out.
+  - The usage text of `worktree list` names "checkouts in trouble" and what it holds.
+- **Repo**: kit. Files: `lib/epicycle/listing.py`, `bin/epc`, `tests/`.
+- **Acceptance tests**:
+  - epc worktree list lists a task named by a superscript digit.
+  - epc worktree list lists a task folder whose feature branch is gone under checkouts in trouble.
 - **Check**: `./check`.
 - **Verified by**: agent.
 

@@ -1,12 +1,13 @@
-"""The code host behind the status board, reached through its CLI.
+"""The code host, reached through its CLI.
 
-The board rests on what GitHub, GitLab and Codeberg/Forgejo share: a PR or MR, its draft
-state, labels, issues and a CLI. GitHub through `gh` is the one provider.
+The seam rests on what GitHub, GitLab and Codeberg/Forgejo share: a PR or MR, its draft state,
+labels, issues and a CLI. GitHub through `gh` is the one provider.
 
 Environment: EPICYCLE_GITHUB_API (the GitHub API's base URL; default https://api.github.com),
 GH_TOKEN (the GitHub token; default: `gh auth token`).
 """
 
+import json
 import os
 import re
 import shlex
@@ -37,6 +38,18 @@ class Item:
                 f"labels={','.join(self.labels)}: {self.title}")
 
 
+@dataclass(frozen=True)
+class PullRequest:
+    """A branch's open PR."""
+
+    number: int
+    draft: bool
+    base: str
+
+    def __str__(self):
+        return f"PR #{self.number} {'draft' if self.draft else 'ready'} into {self.base}"
+
+
 class GitHub:
     name = "GitHub"
     # An origin URL on github.com, https, ssh or scp-like, any user; the group is owner/repo.
@@ -52,6 +65,18 @@ class GitHub:
     def label_command(self, repo):
         return ["gh", "label", "create", LABEL, "--force", "--repo", repo,
                 "--color", LABEL_COLOR, "--description", LABEL_DESCRIPTION]
+
+    def pr_command(self, repo, branch):
+        """Lists the open PR of branch as JSON."""
+        return ["gh", "pr", "list", "--repo", repo, "--head", branch, "--state", "open", "--limit", "1",
+                "--json", "number,isDraft,baseRefName"]
+
+    def pull_request(self, output):
+        """The PullRequest of pr_command's output; None where it lists none."""
+        data = json.loads(output)
+        if not data:
+            return None
+        return PullRequest(int(data[0]["number"]), bool(data[0].get("isDraft")), data[0].get("baseRefName", ""))
 
     def issues_url(self, repo, since):
         """The repo's PRs and issues updated at or after since (ISO 8601 UTC), newest first."""
@@ -148,3 +173,22 @@ def create_label(root):
         output = (run.stderr or run.stdout).strip().splitlines()
         reason = output[-1] if output else f"{command[0]} exited {run.returncode}"
     return f"create the label {LABEL} on {host.name}: {reason}; run {shlex.join(command)}"
+
+
+def pull_request(root, branch):
+    """The open PR of branch on the code host of the checkout's origin; None without one, a
+    provider for its host or a working CLI."""
+    host, repo = provider(origin_url(root))
+    if host is None:
+        return None
+    try:
+        run = subprocess.run(host.pr_command(repo, branch), cwd=root, capture_output=True, text=True,
+                             stdin=subprocess.DEVNULL, timeout=TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if run.returncode != 0:
+        return None
+    try:
+        return host.pull_request(run.stdout)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None

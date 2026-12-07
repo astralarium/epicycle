@@ -36,11 +36,12 @@ adds repos, `<name>=<url>` naming one; `epc sync` brings the disk to the workspa
 `epicycle.json`. Each checkout sits under its repo's
 name, one repo or several: `main/<repo>` the primary, `<branch folder>/<repo>` a feature worktree,
 `.tasks/<branch folder>/<task>/<repo>` a task worktree. `epc worktree squash <task> -m <message>`
-lands a reviewed task on its feature branch as one commit. The workspace's `epicycle.json` lists
-each repo with its remotes. Open editor and agent sessions in the workspace folder: its harness
-links the kit's skills and agents and runs the guard. Inside a workspace, `epc` runs the version
-it pins (`epc hook`: the checkout's); elsewhere, the newest release. `epc --kit <version>` runs a
-given release.
+lands a reviewed task on its feature branch as one commit; `epc worktree list` shows each feature
+with its last landed task, its commits ahead of its base and its PR, grouped by plan doc. The
+workspace's `epicycle.json` lists each repo with its remotes. Open editor and agent sessions in
+the workspace folder: its harness links the kit's skills and agents and runs the guard. Inside a
+workspace, `epc` runs the version it pins (`epc hook`: the checkout's); elsewhere, the newest
+release. `epc --kit <version>` runs a given release.
 
 Write `epicycle.json` at the repo root (fields: the `bin/epc` header). Its `check` holds the
 project's check, shell commands run from the checkout root: `"check": "<command>"`, or
