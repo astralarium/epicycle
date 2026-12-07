@@ -415,7 +415,7 @@ the workspace, so they land with it: tasks 4.2, 4.3, 4.6 and 4.7.
 | 2 | `feat/pr-status-board` | 2.1 PRs as the status board; 2.2 notifications research; 2.3 work tracking research; 2.4 tracking on the provider; 2.5 the plan in its repos; 2.6 watch while waiting on the user; 2.7 local notes; 2.8 milestone fixes | draft, ready and the `action-needed` label in deliver; a watcher while the user is awaited; tracking on the provider, the plan a design doc in the kit |
 | 3 | `feat/role-agents` | 3.1 role agents; 3.2 Codex agents; 3.3 milestone fixes | agents carrying their whole role, on Claude Code and Codex |
 | 4 | `feat/workspaces` | 4.1 layout and workspace config; 4.2 version folders, `epc` from anywhere; 4.3 hook shims; 4.4 clone; 4.5 convert; 4.6 the workspace as the agent harness; 4.7 no kit copy in a repo; 4.8 doctor in a workspace; 4.9 repo add; 4.10 milestone fixes; 4.11 one layout, remotes; 4.12 convert fixes; 4.13 milestone fixes | the layout function, the workspace config, `epc clone`, `convert`, `repo add`, `epc` the same from anywhere; distribution by version folders, hook shims and the harness at the workspace root |
-| 5 | `feat/worktree-commands` | 5.1 worktree add; 5.2 worktree remove; 5.3 every repo in every folder; 5.4 sync; 5.5 worktree squash; 5.6 several repos per command; 5.7 convert places worktrees; 5.8 convert a bare repo | `epc worktree add`, `worktree remove`, peers, `sync` (unused version folders and moved workspaces too), `worktree squash`; `init`, and several repos, paths, branches or PRs per command; `convert --dry-run`, `--worktrees` and bare repos |
+| 5 | `feat/worktree-commands` | 5.1 worktree add; 5.2 worktree remove; 5.3 every repo in every folder; 5.4 sync; 5.5 worktree squash; 5.6 several repos per command; 5.7 convert places worktrees; 5.8 convert a bare repo; 5.9 milestone fixes | `epc worktree add`, `worktree remove`, peers, `sync` (unused version folders and moved workspaces too), `worktree squash`; `init`, and several repos, paths, branches or PRs per command; `convert --dry-run`, `--worktrees` and bare repos |
 | 6 | `feat/worktree-list` | 6.1 worktree list | `epc worktree list` |
 | 7 | `feat/guard-worktrees` | 7.1 guard for the layout | the guard's branch, primary-checkout and feature-worktree rules |
 | 8 | `feat/deliver-essentials` | 8.1 deliver, the essentials; 8.2 agents and conventions on the delivery model | deliver rewritten on the delivery model, generic, at most 90 lines |
@@ -1568,6 +1568,37 @@ consumer edit, except 1.8 and 1.9:
     refspec.
   - epc convert refuses a mirror clone.
   - A failed fold leaves the bare repo and its worktrees as they were.
+- **Check**: `./check`.
+- **Verified by**: agent.
+
+### 5.9 Milestone fixes
+
+- **Feature**: 5, `feat/worktree-commands`.
+- **Goal**: the fixes of task 5.8's milestone review.
+  - Convert parks every bare repo's common dir before any worktree moves, so no move lands
+    inside a repo that moves after it: a plain bare clone with a linked worktree converts in
+    place, and a fold's target inside a moving worktree converts. The journal's steps each
+    carry their undo and a label, and rollback is one loop. The check that git lists each
+    moved worktree at its place runs inside the journal, so a failure there rolls back.
+  - A fold takes a worktree's admin dir only where it holds known-inert entries (`HEAD`,
+    `ORIG_HEAD`, `FETCH_HEAD`, `COMMIT_EDITMSG`, `index`, `logs`, `commondir`, `gitdir`,
+    empty refs); anything else, `sequencer/` and a split index's `sharedindex.*` among them,
+    refuses the fold before anything moves, naming its fix.
+  - An origin fetch refspec whose destination can match `refs/heads/*` (`refs/*`,
+    `refs/heads/<x>`) is refused like a mirror clone.
+  - Every git call on a bare repo runs through `--git-dir=<common>`, so
+    `safe.bareRepository=explicit` converts.
+  - SIGTERM and SIGHUP roll the journal back as an interrupt does.
+  - Under reftable the plan states that the folded worktree's HEAD reflog goes.
+- **Repo**: kit. Files: `lib/epicycle/`, `tests/`.
+- **Acceptance tests**:
+  - epc convert --worktrees converts a plain bare clone in place with a linked worktree.
+  - epc convert --worktrees folds a worktree whose folder sits inside a moving worktree.
+  - epc convert --worktrees refuses a fold of a worktree mid cherry-pick sequence.
+  - epc convert --worktrees refuses a fold of a worktree with a split index, naming its fix.
+  - epc convert refuses an origin fetch refspec of refs/* into refs/*.
+  - epc convert --worktrees converts a bare repo under safe.bareRepository=explicit.
+  - A SIGTERM during a fold leaves the bare repo and its worktrees as they were.
 - **Check**: `./check`.
 - **Verified by**: agent.
 
