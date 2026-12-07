@@ -86,15 +86,26 @@ def write_config(root, repos, version, commit):
     return True
 
 
-def setup(workspace, repo, root):
-    """Runs the checkout.setup of the checkout of repo at root, from root."""
+def run_checkout(workspace, repo, root, key):
+    """Runs checkout.<key> of the checkout of repo at root, from root; a non-zero exit raises Failure."""
     commands = config.checkout_commands(workspace, repo, root)
-    command = commands.checkout.get("setup") if commands else None
+    command = commands.checkout.get(key) if commands else None
     if not command:
         return
     run = subprocess.run(command, shell=True, cwd=root, env=config.project_env())
     if run.returncode != 0:
-        raise Failure(f"checkout.setup exited {run.returncode} in {root}: {command}")
+        raise Failure(f"checkout.{key} exited {run.returncode} in {root}: {command}")
+
+
+def setup(workspace, repo, root):
+    """Runs the checkout.setup of the checkout of repo at root, from root."""
+    run_checkout(workspace, repo, root, "setup")
+
+
+def teardown(workspace, repo, root):
+    """Runs the checkout.teardown of the checkout of repo at root, from root; a folder gone skips it."""
+    if Path(root).is_dir():
+        run_checkout(workspace, repo, root, "teardown")
 
 
 def lay_out(root, releases=None):

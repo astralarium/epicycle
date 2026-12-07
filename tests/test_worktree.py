@@ -1,8 +1,9 @@
-"""epc worktree add (bin/epc, lib/epicycle/worktree.py): feature and task worktrees at the layout's paths.
+"""epc worktree add and remove (bin/epc, lib/epicycle/worktree.py): feature and task worktrees at
+the layout's paths.
 
 The fixture kit is the one tests/test_clone.py builds. Each test builds a workspace with epc clone
-from a project's bare remote, adding others with epc repo add; each project's setup logs its
-directory. The shims the clone writes call epc, a wrapper on PATH running this kit's bin/epc.
+from a project's bare remote, adding others with epc repo add; each project's setup and teardown
+log their directory. The shims the clone writes call epc, a wrapper on PATH running this kit's bin/epc.
 """
 
 import json
@@ -15,6 +16,8 @@ from pathlib import Path
 
 from test_clone import SETUP, release_kit
 from test_epicycle import ENV, EPC, git, run
+
+TEARDOWN = 'echo "teardown $(pwd -P)" >>"$KIT_TEST_LOG"'
 
 
 def setUpModule():
@@ -31,7 +34,9 @@ def tearDownModule():
     shutil.rmtree(TMP)
 
 
-class WorktreeAddTest(unittest.TestCase):
+class WorktreeTestCase(unittest.TestCase):
+    """Builds workspaces from bare remotes and runs epc in them."""
+
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.log = self.dir / "setup.log"
@@ -42,14 +47,15 @@ class WorktreeAddTest(unittest.TestCase):
         self.outside.mkdir()
         self.ws = self.outside / "ws"
 
-    def remote(self, name, own_config=True, setup=SETUP):
+    def remote(self, name, own_config=True, setup=SETUP, teardown=TEARDOWN):
         """A bare remote of a project name on main; own_config, holding an epicycle.json pinning
-        v0.9.0 whose setup is setup."""
+        v0.9.0 whose setup and teardown are setup and teardown."""
         source = self.dir / f"{name}-source"
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
         if own_config:
             (source / "epicycle.json").write_text(json.dumps(
-                {"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true", "checkout": {"setup": setup}}))
+                {"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true",
+                 "checkout": {"setup": setup, "teardown": teardown}}))
         (source / "README.md").write_text(f"# {name}\n")
         (source / ".gitignore").write_text("*.log\n")
         git("add", "-A", cwd=source)
@@ -71,8 +77,8 @@ class WorktreeAddTest(unittest.TestCase):
             self.epc("repo", "add", self.remote(name), cwd=self.ws)
         return self.ws
 
-    def refused(self, *args, cwd):
-        result = self.epc("worktree", "add", *args, cwd=cwd, check=False)
+    def refused(self, *args, cwd, action="add"):
+        result = self.epc("worktree", action, *args, cwd=cwd, check=False)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertNotIn("Traceback", result.stderr)
         return result.stderr
@@ -94,6 +100,14 @@ class WorktreeAddTest(unittest.TestCase):
         git("push", "-q", "origin", f"HEAD:refs/heads/{branch}", cwd=scratch)
         return self.head("HEAD", scratch)
 
+    def commit(self, checkout, name="work.txt"):
+        """Commits a new file name in checkout, its hooks aside."""
+        (checkout / name).write_text(f"{name}\n")
+        git("add", "-A", cwd=checkout)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", f"feat: add {name}", cwd=checkout)
+
+
+class WorktreeAddTest(WorktreeTestCase):
     def test_epc_worktree_add_puts_a_feature_worktree_under_the_branch_folder_on_a_branch_created_from_origins_default_branch(self):
         ws = self.workspace("app")
         tip = self.push_commit("app")
@@ -290,6 +304,145 @@ class WorktreeAddTest(unittest.TestCase):
     def test_epc_worktree_add_outside_a_workspace_refuses_naming_epc_convert(self):
         self.assertEqual(self.refused("feat/x", cwd=self.outside),
                          "epc worktree add: runs inside a workspace; make one of this checkout: epc convert\n")
+
+
+class WorktreeRemoveTest(WorktreeTestCase):
+    def feature(self, branch="feat/x", *args):
+        """A workspace of app holding the feature worktree of branch; the setup log emptied."""
+        ws = self.ws if self.ws.exists() else self.workspace("app")
+        self.epc("worktree", "add", branch, *args, cwd=ws)
+        self.log.unlink()
+        return ws, ws / branch.replace("/", "-") / "app"
+
+    def task(self, task="1"):
+        """A workspace of app holding feat/x and its task worktree task with a commit; the setup log
+        emptied."""
+        ws, feature = self.feature()
+        self.epc("worktree", "add", "--task", task, "feat/x", cwd=ws)
+        self.log.unlink()
+        checkout = ws / ".tasks" / "feat-x" / task / "app"
+        self.commit(checkout)
+        return ws, feature, checkout
+
+    def branches(self, ws):
+        return git("branch", "--format=%(refname:short)", cwd=ws / "main" / "app").splitlines()
+
+    def test_epc_worktree_remove_runs_teardown_then_removes_a_feature_worktree_and_its_merged_branch(self):
+        ws, feature = self.feature()
+        self.commit(feature)
+        git("-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "HEAD:main", cwd=feature)
+        out = self.epc("worktree", "remove", "feat/x", cwd=ws).stdout
+        self.assertIn(f"epc: removed {feature} and its branch feat/x", out)
+        self.assertEqual(self.log.read_text().splitlines(), [f"teardown {feature}"])
+        self.assertFalse((ws / "feat-x").exists())
+        self.assertEqual(self.branches(ws), ["main"])
+        self.assertEqual(git("worktree", "list", "--porcelain", cwd=ws / "main" / "app").count("worktree "), 1)
+
+    def test_epc_worktree_remove_removes_a_landed_task_worktree_its_task_branch_and_its_empty_parent_folders(self):
+        ws, feature, task = self.task()
+        git("switch", "-q", "--detach", "feat/x", cwd=task)
+        git("merge", "-q", "--squash", "task/feat/x/1", cwd=task)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: land task 1", cwd=task)
+        git("merge", "-q", "--ff-only", self.head("HEAD", task), cwd=feature)
+        self.epc("worktree", "remove", "--task", "1", "feat/x", cwd=feature)
+        self.assertEqual(self.log.read_text().splitlines(), [f"teardown {task}"])
+        self.assertFalse((ws / ".tasks").exists())
+        self.assertEqual(self.branches(ws), ["feat/x", "main"])
+        self.assertTrue(feature.is_dir())
+
+    def test_epc_worktree_remove_keeps_a_worktree_whose_teardown_fails(self):
+        self.epc("clone", self.remote("app", teardown="exit 3"), "ws", cwd=self.outside)
+        ws, feature = self.feature()
+        stderr = self.refused("feat/x", cwd=ws, action="remove")
+        self.assertIn(f"checkout.teardown exited 3 in {feature}: exit 3; the worktree stays", stderr)
+        self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
+
+    def test_epc_worktree_remove_refuses_a_worktree_with_uncommitted_changes(self):
+        ws, feature = self.feature()
+        (feature / "draft.txt").write_text("draft\n")
+        self.assertEqual(self.refused("feat/x", cwd=ws, action="remove"),
+                         f"epc worktree remove: {feature} holds uncommitted changes; commit or discard them\n")
+        self.assertTrue((feature / "draft.txt").exists())
+        self.assertFalse(self.log.exists())
+
+    def test_epc_worktree_remove_refuses_a_feature_branch_holding_unmerged_commits(self):
+        ws, feature = self.feature()
+        self.commit(feature)
+        self.assertEqual(self.refused("feat/x", cwd=ws, action="remove"),
+                         "epc worktree remove: feat/x of app holds commits outside origin/main; merge them first\n")
+        self.assertEqual(self.branches(ws), ["feat/x", "main"])
+        self.assertFalse(self.log.exists())
+
+    def test_epc_worktree_remove_removes_a_feature_whose_commits_its_stacked_base_holds(self):
+        ws, parent = self.feature()
+        ws, child = self.feature("feat/y", "--base", "feat/x")
+        self.commit(child)
+        self.assertIn("origin/main and its base feat/x",
+                      self.refused("feat/y", cwd=ws, action="remove"))
+        git("merge", "-q", "--ff-only", "feat/y", cwd=parent)
+        self.epc("worktree", "remove", "feat/y", cwd=ws)
+        self.assertFalse((ws / "feat-y").exists())
+        self.assertEqual(self.branches(ws), ["feat/x", "main"])
+
+    def test_epc_worktree_remove_leaves_no_epicycle_key_of_the_features_branch_in_git_config(self):
+        ws, _ = self.feature("feat/x", "--plan", "plans/01-x.md")
+        self.epc("worktree", "remove", "feat/x", cwd=ws)
+        listed = run("git", "config", "--get-regexp", r"^branch\.", cwd=ws / "main" / "app", env=self.env,
+                     check=False).stdout
+        self.assertNotIn("epicycle", listed)
+
+    def test_epc_worktree_remove_refuses_a_task_that_has_yet_to_land(self):
+        ws, feature, task = self.task()
+        self.assertEqual(self.refused("--task", "1", "feat/x", cwd=ws, action="remove"),
+                         "epc worktree remove: task 1 of app has yet to land: its HEAD sits outside feat/x\n")
+        self.assertTrue(task.is_dir())
+        self.assertIn("task/feat/x/1", self.branches(ws))
+
+    def test_epc_worktree_remove_refuses_a_feature_holding_task_worktrees_naming_each(self):
+        ws, feature, task = self.task()
+        stderr = self.refused("feat/x", cwd=ws, action="remove")
+        self.assertEqual(stderr, f"epc worktree remove: feat/x holds the task worktrees {task}; remove each first: "
+                                 "epc worktree remove --task <task> feat/x\n")
+        self.assertTrue(feature.is_dir())
+        self.assertFalse(self.log.exists())
+
+    def test_epc_worktree_remove_refuses_a_task_detached_at_its_feature_whose_branch_has_yet_to_land(self):
+        ws, _, task = self.task()
+        git("switch", "-q", "--detach", "feat/x", cwd=task)
+        self.assertEqual(self.refused("--task", "1", "feat/x", cwd=ws, action="remove"),
+                         "epc worktree remove: task 1 of app has yet to land: task/feat/x/1 holds changes outside "
+                         "feat/x\n")
+        self.assertTrue(task.is_dir())
+        self.assertIn("task/feat/x/1", self.branches(ws))
+
+    def test_epc_worktree_remove_refuses_a_feature_whose_task_folder_was_deleted_by_hand(self):
+        ws, feature, task = self.task()
+        shutil.rmtree(task.parent)
+        self.assertEqual(self.refused("feat/x", cwd=ws, action="remove"),
+                         f"epc worktree remove: feat/x holds the task worktrees {task}; remove each first: "
+                         "epc worktree remove --task <task> feat/x\n")
+        self.assertTrue(feature.is_dir())
+        self.assertIn("task/feat/x/1", self.branches(ws))
+
+    def test_epc_worktree_remove_refuses_a_locked_worktree_before_any_teardown(self):
+        ws, feature = self.feature()
+        git("worktree", "lock", feature, cwd=ws / "main" / "app")
+        self.assertIn(f"git holds {feature} locked", self.refused("feat/x", cwd=ws, action="remove"))
+        self.assertFalse(self.log.exists())
+
+    def test_epc_worktree_remove_names_the_refusal_of_every_repo(self):
+        self.workspace("app", "lib")
+        ws, _ = self.feature("feat/x", "--repo", "app", "--repo", "lib")
+        for repo in ("app", "lib"):
+            (ws / "feat-x" / repo / "draft.txt").write_text("draft\n")
+        stderr = self.refused("feat/x", cwd=ws, action="remove")
+        for repo in ("app", "lib"):
+            with self.subTest(repo=repo):
+                self.assertIn(f"{ws / 'feat-x' / repo} holds uncommitted changes", stderr)
+
+    def test_epc_worktree_remove_outside_a_workspace_refuses_naming_epc_convert(self):
+        self.assertEqual(self.refused("feat/x", cwd=self.outside, action="remove"),
+                         "epc worktree remove: runs inside a workspace; make one of this checkout: epc convert\n")
 
 
 if __name__ == "__main__":

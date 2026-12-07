@@ -14,6 +14,8 @@ Usage:
   epc repo add <url> [<name>]
   epc worktree add <branch> [--base <ref>] [--repo <name>]… [--plan <doc>]
   epc worktree add --task <task> <feature branch> [--repo <name>]
+  epc worktree remove <branch>
+  epc worktree remove --task <task> <feature branch>
 
   install   in the checkout holding the current directory: pins <version> (default: the pinned
             one, else the workspace's), places its version folder, fills the marked blocks from
@@ -86,9 +88,19 @@ Usage:
             from the feature branch's head; git names the worktree after the branch folder, a
             task's adding -<task>; runs each worktree's setup, a failing one keeping its worktree
             (lib/epicycle/worktree.py)
+  worktree remove
+            from anywhere in a workspace, removes the feature worktree of <branch> in each repo,
+            or with --task the task worktree of the feature branch: runs each one's teardown, a
+            failing one keeping its worktree, then removes it with its ignored files, its branch
+            with its config and the folders left empty; refuses, naming every refusal before
+            removing any, a worktree with uncommitted changes, a lock or checked-out submodules, a
+            feature holding task worktrees, a feature branch holding commits outside origin's
+            default branch and its base (`branch.<branch>.epicycleBase`, default: the default
+            branch) and a task whose HEAD sits outside its feature branch or whose branch holds
+            changes outside it, by `git merge-tree --write-tree` (lib/epicycle/worktree.py)
 
-install, update and doctor refuse outside a workspace, naming epc convert. A release is an
-annotated tag vMAJOR.MINOR.PATCH on the kit's remote; its message holds the release notes.
+install, update, doctor and worktree refuse outside a workspace, naming epc convert. A release
+is an annotated tag vMAJOR.MINOR.PATCH on the kit's remote; its message holds the release notes.
 Releases order by semantic version; a <version> of 1.2.3 names v1.2.3. A version folder is
 `<workspace>/.epicycle/<version>/`, the release's tree, fetched at its first use
 (lib/epicycle/launcher.py).
@@ -915,7 +927,11 @@ def main():
     sub = commands.add_parser("repo").add_subparsers(dest="action", required=True).add_parser("add")
     sub.add_argument("url")
     sub.add_argument("name", nargs="?")
-    sub = commands.add_parser("worktree").add_subparsers(dest="action", required=True).add_parser("add")
+    actions = commands.add_parser("worktree").add_subparsers(dest="action", required=True)
+    sub = actions.add_parser("remove")
+    sub.add_argument("branch", help="the feature branch; with --task, the task's feature branch")
+    sub.add_argument("--task", help="remove the task worktree of the feature branch")
+    sub = actions.add_parser("add")
     sub.add_argument("branch", help="the feature branch; with --task, the task's feature branch")
     sub.add_argument("--task", help="add the task worktree of the feature branch")
     sub.add_argument("--base", help="the branch a new feature branch starts from (default: origin's default branch)")
@@ -935,6 +951,8 @@ def main():
             return workspace.convert(args.path)
         if args.command == "repo":
             return workspace.repo_add(args.url, args.name)
+        if args.command == "worktree" and args.action == "remove":
+            return worktree.remove(args.branch, args.task)
         if args.command == "worktree":
             return worktree.add(args.branch, args.repos, args.base, args.plan, args.task)
         if args.command == "watch":
