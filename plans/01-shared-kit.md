@@ -221,7 +221,8 @@ same, so adding a repo moves no checkout.
 - A feature's base, plan doc and peers live in git's branch config, in each repo the feature
   changes, written with `git config` and read with `git config get`:
   `branch.<name>.epicycleBase`, the branch it was cut from and merges into (`main`, or the
-  parent feature's branch when stacked); `branch.<name>.epicyclePlan`, the path of its plan
+  parent feature's branch when stacked); `branch.<name>.epicycleStart`, the commit it was
+  created from; `branch.<name>.epicyclePlan`, the path of its plan
   doc; `branch.<name>.epicyclePeers`, the `--peers` choice its folder was made with. Key names
   are case-insensitive, and the branch name is the case-sensitive subsection. `git branch -m`
   and `-c` carry them; `git branch -d` and `-D` delete them.
@@ -1232,7 +1233,8 @@ consumer edit, except 1.8 and 1.9:
   - `epc worktree add --task <task> <feature branch> [--repo <name>]`: a task worktree on
     the new branch `task/<feature branch>/<task>`, created from the feature branch's head.
   - A feature's `worktree add` writes, with `git config`, `branch.<branch>.epicycleBase`,
-    the base's branch name (the default branch, or the parent feature's branch), and
+    the base's branch name (the default branch, or the parent feature's branch),
+    `branch.<branch>.epicycleStart`, the commit the new branch was created from, and
     `branch.<branch>.epicyclePlan`, the `--plan` path (Workspaces). The kit writes no
     per-worktree config.
   - Each runs `setup` and prints the path. Git's own worktree name is the branch folder; a
@@ -1247,7 +1249,7 @@ consumer edit, except 1.8 and 1.9:
   - epc worktree add refuses a new branch whose name the remote already holds.
   - epc worktree add takes an existing local branch as it is.
   - epc worktree add --task creates the task branch from the feature head under .tasks.
-  - epc worktree add writes the feature's base and plan doc to its branch config.
+  - epc worktree add writes the feature's base, start commit and plan doc to its branch config.
   - A feature's base and plan survive git branch -m and go with git branch -D.
   - epc worktree add runs setup in the new worktree, from the repo's own config or the
     workspace's entry.
@@ -1334,8 +1336,9 @@ consumer edit, except 1.8 and 1.9:
   an open feature to `origin/<default branch>`. It removes each feature folder whose branches
   all merged, into `origin/<default branch>` or into the base `branch.<name>.epicycleBase`
   names as the remote holds it, with its peers and its landed task folders (`remove`'s
-  refusals, `teardown` and the peer unlock apply). A fresh feature, its branch holding no
-  commits of its own, stays (an open question on the milestone). It then deletes each version folder no pin names,
+  refusals, `teardown` and the peer unlock apply). A fresh feature, its branch still at
+  `branch.<name>.epicycleStart`, stays, and so does a feature branch without `epicycleStart`.
+  It then deletes each version folder no pin names,
   counting the pin of every checkout left in the workspace (primaries, feature and task
   worktrees and peers, of every repo) and the workspace's own. It ends by running each repo's
   `prune` once, from its primary checkout's root. Folders the layout leaves unnamed and worktrees with
@@ -1353,6 +1356,7 @@ consumer edit, except 1.8 and 1.9:
     features.
   - epc sync keeps the folder of an unmerged feature stacked on a merged one.
   - epc sync keeps a fresh feature whose branch has no commits.
+  - epc sync keeps a merged feature whose branch has no start commit.
   - epc sync keeps a several-repo feature while one of its branches is unmerged.
   - epc sync removes a merged feature's locked peers.
   - epc sync removes a stacked feature merged into its base's branch.
@@ -1479,8 +1483,9 @@ consumer edit, except 1.8 and 1.9:
     Folders the moves emptied are removed. `checkout.setup` runs in each moved worktree.
   - Convert writes no base. It prints, per feature, a suggested `epicycleBase` with its
     `git config branch.<branch>.epicycleBase <base>` command: the default branch, or the
-    other feature whose head is the nearest ancestor of the feature's. An unset base reads as
-    the default branch.
+    other feature whose head is the nearest ancestor of the feature's; and the matching
+    `epicycleStart`, the merge base of the branch and that base. An unset base reads as the
+    default branch; without `epicycleStart` `sync` keeps the feature.
   - Inside a workspace, convert makes no new checkouts and prints that the folder is already
     the workspace; with `--worktrees` it adopts the strays, its repos' linked worktrees outside
     the layout. A folder inside a workspace that is no checkout of it, or a folder holding one,
@@ -1972,6 +1977,9 @@ Workspaces:
   naming its fix.
 - An unset `branch.<name>.epicycleBase` reads as the default branch; convert writes no base and
   prints a suggested one per feature.
+- `sync` tells a fresh feature by `branch.<name>.epicycleStart`, the commit `worktree add`
+  created the branch from: a branch still there is fresh and stays; a branch without the key
+  stays.
 - Every feature and task folder holds every repo in the workspace by default. `epc worktree
   add --peers` limits the peers to a subset, used at the agent's judgement. No config declares
   peers.
@@ -1980,8 +1988,8 @@ Workspaces:
   repo's primary path is the primary; a linked worktree of a listed repo locked with the reason
   `epicycle peer` a peer, any other one a task under `.tasks/` and a feature elsewhere, wherever
   it sits; any other `.git` directory or file no kind. It is read as files, running no git.
-- A feature's base, plan doc and `--peers` choice live in git's branch config:
-  `branch.<name>.epicycleBase`, `epicyclePlan` and `epicyclePeers`.
+- A feature's base, start commit, plan doc and `--peers` choice live in git's branch config:
+  `branch.<name>.epicycleBase`, `epicycleStart`, `epicyclePlan` and `epicyclePeers`.
 - The kit writes no per-worktree config: `extensions.worktreeConfig` changes the repo format.
 - The kit's own checkout and workspace run the kit's working tree for every command: the
   workspace pins `"version": "main"` with no `commit`, and a checkout of the kit runs its own
