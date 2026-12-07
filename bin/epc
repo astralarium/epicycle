@@ -19,6 +19,7 @@ Usage:
   epc worktree remove <branch>...
   epc worktree remove --task <task> <feature branch>
   epc worktree squash <task> [<feature branch>] -m <message>
+  epc worktree list
 
   install   in the checkout holding the current directory: pins <version> (default: the pinned
             one, else the workspace's), places its version folder, fills the marked blocks from
@@ -164,6 +165,17 @@ Usage:
             worktree back on its branch, the feature branch unchanged, and names the next step;
             prints each git command that changes a ref, the index or a worktree
             (lib/epicycle/worktree.py)
+  worktree list
+            from anywhere in a workspace, prints the primary checkouts, then each feature
+            folder, grouped by `branch.<branch>.epicyclePlan`: its branch, and per repo the path,
+            the last landed task (the newest `Task:` trailer of the commits ahead of the base and
+            that commit's summary), the commits ahead of its base (`branch.<branch>.epicycleBase`,
+            default: the branch it lands on) and its open PR (number, draft or ready, base)
+            through the origin's provider CLI (`gh` for GitHub), empty without the CLI or a
+            remote on its host; then its peers and each open task folder's checkouts; then each
+            branch's folder whose worktrees hold no one branch, with the reason; paths relative
+            to the workspace root, worktrees outside the layout left out
+            (lib/epicycle/listing.py)
 
 install, update, doctor, sync, repo add and worktree refuse outside a workspace, naming epc convert. A release
 is an annotated tag vMAJOR.MINOR.PATCH on the kit's remote; its message holds the release notes.
@@ -227,7 +239,7 @@ from epicycle import hooks as kit_hooks  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import watch  # noqa: E402
-from epicycle import guard, harness, launcher, sync, workspace, worktree  # noqa: E402
+from epicycle import guard, harness, launcher, listing, sync, workspace, worktree  # noqa: E402
 from epicycle.launcher import release_key, short  # noqa: E402
 from epicycle.check import (  # noqa: E402
     AGENTS_IMPORT, AGENTS_MD, CLAUDE_MD, CONVENTIONS, block_problems, find_blocks, first_difference, outside_code, read_lines,
@@ -1009,6 +1021,7 @@ def main():
     sub.add_argument("branch", nargs="?", help="its feature branch (default: the feature of the folder holding the "
                      "current directory)")
     sub.add_argument("-m", "--message", required=True, help="the commit message; the Task trailer follows it")
+    actions.add_parser("list")
     sub = actions.add_parser("add")
     sub.add_argument("branch", help="the feature branch; with --task, the task's feature branch")
     sub.add_argument("--task", help="add the task worktree of the feature branch")
@@ -1035,6 +1048,8 @@ def main():
             return workspace.repo_add(args.urls)
         if args.command == "worktree" and args.action == "squash":
             return worktree.squash(args.task, args.message, args.branch)
+        if args.command == "worktree" and args.action == "list":
+            return listing.list_worktrees()
         if args.command == "worktree" and args.action == "remove":
             return worktree.remove(args.branches, args.task)
         if args.command == "worktree":
