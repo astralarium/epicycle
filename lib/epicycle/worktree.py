@@ -25,6 +25,8 @@ from .workspace import Failure, git
 # Branch config keys of a feature: the branch it was cut from and merges into, its plan doc.
 BASE_KEY = "epicycleBase"
 PLAN_KEY = "epicyclePlan"
+# Branch config key of a feature: the commit a new branch was created at; unset for a branch taken as it is.
+START_KEY = "epicycleStart"
 # Branch config key of a feature: the --peers choice its folder was made with; unset for every repo.
 PEERS_KEY = "epicyclePeers"
 NO_PEERS = "none"
@@ -251,7 +253,7 @@ def feature_plan(ws, repo, branch, base, plan_doc):
     branch is taken as it is; its config takes plan_doc, and base where it holds none, refusing a
     different held base. A new branch starts from base, else the base another repo of ws holds for
     the branch where this repo holds it too, else origin's default branch; it takes plan_doc, else
-    the plan another repo holds. Refuses a new branch origin holds."""
+    the plan another repo holds, and its start commit. Refuses a new branch origin holds."""
     primary = layout.path(ws, repo)
     check_branch(branch, primary)
     target = layout.path(ws, repo, branch)
@@ -277,8 +279,9 @@ def feature_plan(ws, repo, branch, base, plan_doc):
     else:
         found = default_base(primary, repo)
     plan_doc = plan_doc if plan_doc is not None else held_config(ws, branch, PLAN_KEY)
-    settings = {BASE_KEY: found[0], **({PLAN_KEY: plan_doc} if plan_doc is not None else {})}
-    return Plan(repo, primary, target, branch, name, start=found[1], config=settings)
+    start = git("rev-parse", found[1], cwd=primary)
+    settings = {BASE_KEY: found[0], START_KEY: start, **({PLAN_KEY: plan_doc} if plan_doc is not None else {})}
+    return Plan(repo, primary, target, branch, name, start=start, config=settings)
 
 
 def task_plan(ws, repo, feature, task):
@@ -522,18 +525,36 @@ class Removal:
         self.peer = peer
 
 
-def landed_refs(primary, repo, feature, task):
+def has_origin(primary):
+    return subprocess.run(["git", "config", "--get", "remote.origin.url"], cwd=primary, capture_output=True,
+                          env=config.project_env()).returncode == 0
+
+
+def landing(primary, repo):
+    """(the branch a feature lands on, its ref, its label): origin's default branch; in a repo
+    without an origin, the branch the primary checkout holds."""
+    if has_origin(primary):
+        default, ref = default_base(primary, repo)
+        return default, ref, f"origin/{default}"
+    branch = git("branch", "--show-current", cwd=primary)
+    if not branch:
+        raise Failure(f"the primary checkout {primary} of {repo} holds no branch, and {repo} no origin")
+    return branch, f"refs/heads/{branch}", branch
+
+
+def landed_refs(primary, repo, feature, task, remote_base=False):
     """(the refs holding the commits of a landed worktree, how to name them): a task's feature
-    branch; a feature's origin default branch and its base, an unset base reading as the default
-    branch."""
+    branch; a feature's landing branch and its base, an unset base reading as the default branch.
+    remote_base: the base as origin holds it alone, in a repo with an origin."""
     if task is not None:
         if not has_ref(primary, f"refs/heads/{feature}"):
             raise Failure(f"{repo} holds no branch {feature}, the feature of task {task}")
         return [f"refs/heads/{feature}"], feature
-    default, ref = default_base(primary, repo)
+    default, ref, label = landing(primary, repo)
     base = branch_config(primary, feature, BASE_KEY) or default
-    refs = [ref] + [found for found in (f"refs/heads/{base}", f"refs/remotes/origin/{base}") if has_ref(primary, found)]
-    return refs, f"origin/{default}" if base == default else f"origin/{default} and its base {base}"
+    kinds = ("remotes/origin",) if remote_base and ref.startswith("refs/remotes/") else ("heads", "remotes/origin")
+    refs = [ref] + [found for found in (f"refs/{kind}/{base}" for kind in kinds) if has_ref(primary, found)]
+    return refs, label if base == default else f"{label} and its base {base}"
 
 
 def checked_out_submodules(target):
@@ -548,9 +569,10 @@ def checked_out_submodules(target):
     return out
 
 
-def removal(ws, repo, feature, task, listed):
+def removal(ws, repo, feature, task, listed, fetch=True, remote_base=False):
     """The Removal of repo's worktree of feature, or with task of the feature's task, a peer
-    included; None where the folder holds none. listed: the Listed of each worktree of repo.
+    included; None where the folder holds none. listed: the Listed of each worktree of repo;
+    fetch: fetch origin before a feature's test; remote_base: as for landed_refs.
     Refuses a worktree holding another branch, uncommitted changes, a lock other than a peer's or
     checked-out submodules; a peer holding commits no branch holds; a feature whose HEAD or branch
     holds commits outside origin's default branch and its base; a task whose HEAD sits outside its
@@ -578,9 +600,9 @@ def removal(ws, repo, feature, task, listed):
         if present:
             check_peer(target)
         return Removal(repo, primary, target, None, present, peer=True)
-    if task is None:
+    if task is None and fetch:
         git("fetch", "-q", "--prune", "origin", cwd=primary)
-    refs, holders = landed_refs(primary, repo, feature, task)
+    refs, holders = landed_refs(primary, repo, feature, task, remote_base)
     revs = [found.head] if task is not None else [found.head, f"refs/heads/{branch}"]
     revs = [rev for rev in revs if rev and has_ref(primary, rev)]
     if revs and git("rev-list", "--max-count=1", *revs, "--not", *refs, cwd=primary):
@@ -629,6 +651,27 @@ def drop(removal):
         git("branch", "-q", "-D", removal.branch, cwd=removal.primary)
 
 
+def remove_all(ws, removals, rerun):
+    """Runs each removal's teardown, then drops it; a failing teardown keeps its worktree, to be
+    removed by rerun. Returns the failures."""
+    failed = []
+    for plan in removals:
+        try:
+            workspace.teardown(ws, plan.repo, plan.target)
+        except Failure as error:
+            failed.append(f"{error}; the worktree stays: fix it, then rerun {rerun}")
+            continue
+        try:
+            drop(plan)
+        except Failure as error:
+            failed.append(str(error))
+            continue
+        print(f"epc: removed the peer {plan.target}" if plan.peer else
+              f"epc: removed {plan.target} and its branch {plan.branch}")
+        sys.stdout.flush()
+    return failed
+
+
 def remove_empty(folder, root):
     """Removes folder and each folder above it below root, while each is empty."""
     for found in (folder, *folder.parents):
@@ -671,21 +714,7 @@ def remove(branch, task=None, cwd=None):
         raise Failure("; ".join(refusals))
     if not removals:
         raise Failure(f"{folder} holds no worktree of {name}")
-    failed = []
-    for plan in removals:
-        try:
-            workspace.teardown(ws, plan.repo, plan.target)
-        except Failure as error:
-            failed.append(f"{error}; the worktree stays: fix it, then rerun epc worktree remove")
-            continue
-        try:
-            drop(plan)
-        except Failure as error:
-            failed.append(str(error))
-            continue
-        print(f"epc: removed the peer {plan.target}" if plan.peer else
-              f"epc: removed {plan.target} and its branch {plan.branch}")
-        sys.stdout.flush()
+    failed = remove_all(ws, removals, "epc worktree remove")
     remove_empty(folder, ws.root)
     if failed:
         raise Failure("; ".join(failed))

@@ -317,12 +317,44 @@ def subfolders(folder, dot=True):
     return sorted(f for f in folder.iterdir() if f.is_dir() and (dot or not f.name.startswith(".")))
 
 
+def bases(workspace):
+    """Each folder of the layout holding checkouts: main, each branch folder, each task folder."""
+    root = workspace.root.resolve()
+    return subfolders(root, dot=False) + [task for folder in subfolders(root / TASKS) for task in subfolders(folder)]
+
+
+def linked_places(workspace, repo):
+    """Each place of the layout holding a linked worktree's .git file under repo's name, read as files."""
+    return [base / repo for base in bases(workspace) if (base / repo / ".git").is_file()]
+
+
+def moved_worktrees(workspace, repo):
+    """(its place, the path git records) of each linked worktree of repo's primary checkout that git
+    records outside the workspace while a place of the layout holds it: its .git file names the
+    admin dir of that name, as after a move of the workspace."""
+    root = workspace.root.resolve()
+    admins = Path(path(workspace, repo)) / ".git" / "worktrees"
+    out = []
+    for place in linked_places(workspace, repo):
+        try:
+            text = (place / ".git").read_text(encoding="utf-8").strip()
+        except (OSError, ValueError):
+            continue
+        named = Path(text[len("gitdir:"):].strip()) if text.startswith("gitdir:") else None
+        if named is None or named.parent.name != "worktrees":
+            continue
+        try:
+            recorded = Path((admins / named.name / "gitdir").read_text(encoding="utf-8").strip()).parent
+        except (OSError, ValueError):
+            continue
+        if recorded.is_absolute() and recorded != root and root not in recorded.parents:
+            out.append((place, recorded))
+    return out
+
+
 def checkouts(workspace):
     """The Place of each checkout in the layout's folders: primaries, features, tasks, peers."""
-    root = workspace.root.resolve()
-    bases = subfolders(root, dot=False)
-    bases += [task for folder in subfolders(root / TASKS) for task in subfolders(folder)]
-    for base in bases:
+    for base in bases(workspace):
         for candidate in (base / repo for repo in workspace.repos):
             found = place(workspace, candidate)
             if found.kind and found.root == candidate:
