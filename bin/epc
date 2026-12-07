@@ -12,6 +12,8 @@ Usage:
   epc clone <url> [<path>]
   epc convert [<path>]
   epc repo add <url> [<name>]
+  epc worktree add <branch> [--base <ref>] [--repo <name>]… [--plan <doc>]
+  epc worktree add --task <task> <feature branch> [--repo <name>]
 
   install   in the checkout holding the current directory: pins <version> (default: the pinned
             one, else the workspace's), places its version folder, fills the marked blocks from
@@ -73,6 +75,17 @@ Usage:
             ignoring case, suggesting `<owner>-<name>`, an origin another repo holds and a repo
             whose own `epicycle.json` or hooks the kit refuses; a rerun keeps the checkout
             (lib/epicycle/workspace.py)
+  worktree add
+            from anywhere in a workspace, adds the feature worktree of <branch> at
+            `<branch folder>/<repo>` in each --repo (default: the repo holding the current
+            directory, else the workspace's one repo): after a fetch of origin, an existing local
+            branch as it is, else a new branch from <base> (default: origin's default branch),
+            refusing a name origin holds; writes the base's branch name and <doc> to
+            `branch.<branch>.epicycleBase` and `branch.<branch>.epicyclePlan`; with --task, the
+            task worktree at `.tasks/<branch folder>/<task>/<repo>` on `task/<branch>/<task>`,
+            from the feature branch's head; git names the worktree after the branch folder, a
+            task's adding -<task>; runs each worktree's setup, a failing one keeping its worktree
+            (lib/epicycle/worktree.py)
 
 install, update and doctor refuse outside a workspace, naming epc convert. A release is an
 annotated tag vMAJOR.MINOR.PATCH on the kit's remote; its message holds the release notes.
@@ -136,7 +149,7 @@ from epicycle import hooks as kit_hooks  # noqa: E402
 from epicycle import layout  # noqa: E402
 from epicycle import provider  # noqa: E402
 from epicycle import watch  # noqa: E402
-from epicycle import guard, harness, launcher, workspace  # noqa: E402
+from epicycle import guard, harness, launcher, workspace, worktree  # noqa: E402
 from epicycle.launcher import release_key, short  # noqa: E402
 from epicycle.check import (  # noqa: E402
     AGENTS_IMPORT, AGENTS_MD, CLAUDE_MD, CONVENTIONS, block_problems, find_blocks, first_difference, outside_code, read_lines,
@@ -902,6 +915,13 @@ def main():
     sub = commands.add_parser("repo").add_subparsers(dest="action", required=True).add_parser("add")
     sub.add_argument("url")
     sub.add_argument("name", nargs="?")
+    sub = commands.add_parser("worktree").add_subparsers(dest="action", required=True).add_parser("add")
+    sub.add_argument("branch", help="the feature branch; with --task, the task's feature branch")
+    sub.add_argument("--task", help="add the task worktree of the feature branch")
+    sub.add_argument("--base", help="the branch a new feature branch starts from (default: origin's default branch)")
+    sub.add_argument("--repo", dest="repos", action="append", default=[], metavar="NAME",
+                     help="a repo of the workspace; repeat for each")
+    sub.add_argument("--plan", help="the feature's plan doc")
     sub = commands.add_parser("watch")
     sub.add_argument("--pr", dest="prs", type=int, action="append", required=True, metavar="N",
                      help="a PR of the feature; repeat for each")
@@ -915,6 +935,8 @@ def main():
             return workspace.convert(args.path)
         if args.command == "repo":
             return workspace.repo_add(args.url, args.name)
+        if args.command == "worktree":
+            return worktree.add(args.branch, args.repos, args.base, args.plan, args.task)
         if args.command == "watch":
             return watch.main(checkout_root(), args.prs, args.since)
         if args.command == "doctor":

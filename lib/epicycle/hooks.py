@@ -56,16 +56,18 @@ def symref_target(output):
     return None
 
 
-def default_branch(remote, url):
-    """The remote's default branch: refs/remotes/<remote>/HEAD, else the remote's own HEAD; None
-    when neither names one."""
+def default_branch(remote, url=None, cwd=None):
+    """The remote's default branch, in the checkout holding cwd (default: the current directory):
+    refs/remotes/<remote>/HEAD, else the remote's own HEAD; None when neither names one. A cwd
+    runs git there, the hooks' git variables aside."""
+    env = config.project_env() if cwd is not None else None
     local = subprocess.run(["git", "symbolic-ref", "--quiet", f"refs/remotes/{remote}/HEAD"],
-                           capture_output=True, text=True)
+                           cwd=cwd, env=env, capture_output=True, text=True)
     prefix = f"refs/remotes/{remote}/"
     if local.returncode == 0 and local.stdout.strip().startswith(prefix):
         return local.stdout.strip()[len(prefix):]
     asked = subprocess.run(["git", "ls-remote", "--symref", url or remote, "HEAD"],
-                           stdin=subprocess.DEVNULL, capture_output=True, text=True)
+                           cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
     return symref_target(asked.stdout) if asked.returncode == 0 else None
 
 
