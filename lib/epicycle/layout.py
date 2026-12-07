@@ -322,9 +322,14 @@ def moved_worktrees(workspace, repo):
 
 
 def checkouts(workspace):
-    """The Place of each checkout in the layout's folders: primaries, features, tasks, peers."""
+    """The Place of each checkout in the layout's folders: primaries, features, tasks, peers. A
+    folder resolving outside the workspace, through a link, holds none."""
+    root = workspace.root.resolve()
     for base in bases(workspace):
         for candidate in (base / repo for repo in workspace.repos):
+            resolved = candidate.resolve()
+            if resolved != root and root not in resolved.parents:
+                continue
             found = place(workspace, candidate)
             if found.kind and found.root == candidate:
                 yield found

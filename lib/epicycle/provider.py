@@ -1,8 +1,7 @@
-"""The code host behind the status board, reached through its CLI.
+"""The code host, reached through its CLI.
 
-The board, and `epc worktree list`'s PR column, rest on what GitHub, GitLab and Codeberg/Forgejo
-share: a PR or MR, its draft state, labels, issues and a CLI. GitHub through `gh` is the one
-provider.
+The seam rests on what GitHub, GitLab and Codeberg/Forgejo share: a PR or MR, its draft state,
+labels, issues and a CLI. GitHub through `gh` is the one provider.
 
 Environment: EPICYCLE_GITHUB_API (the GitHub API's base URL; default https://api.github.com),
 GH_TOKEN (the GitHub token; default: `gh auth token`).

@@ -91,12 +91,18 @@ def unstarted(primary, repo, branch):
     return None
 
 
+def no_one_branch(folder):
+    """Why the branch folder folder resolves to no feature branch."""
+    return f"no one branch of its worktrees takes the folder {folder}"
+
+
 def feature_folders(ws, listed):
     """{branch folder: (its feature branch, None) or (None, why it stays)} of each branch folder
-    holding a feature worktree. listed: repo -> the Listed of each of its worktrees."""
+    holding a feature worktree; a worktree at no branch folder, under another repo's name, stays
+    out. listed: repo -> the Listed of each of its worktrees."""
     branches, others = {}, {}
     for place in layout.checkouts(ws):
-        if place.kind != "feature" or place.task is not None or place.repo not in listed:
+        if place.kind != "feature" or place.folder is None or place.task is not None or place.repo not in listed:
             continue
         entry = next((item for item in listed[place.repo] if item.path == str(place.root.resolve())), None)
         if entry and entry.branch:
@@ -117,7 +123,7 @@ def feature_folders(ws, listed):
         if folder in others:
             out[folder] = (None, "; ".join(others[folder]))
         elif len(found) != 1 or None in found:
-            out[folder] = (None, f"no one branch of its worktrees takes the folder {folder}")
+            out[folder] = (None, no_one_branch(folder))
         else:
             out[folder] = (next(iter(found)), None)
     return out

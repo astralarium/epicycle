@@ -508,7 +508,7 @@ def fill_peers(ws, repos, skip=()):
     folders included. Returns the failures."""
     folders = {}
     for found in layout.checkouts(ws):
-        if found.folder in skip:
+        if found.folder is None or found.folder in skip:
             continue
         if found.kind in ("feature", "task") and folders.get((found.folder, found.task)) is None:
             folders[(found.folder, found.task)] = folder_branch(layout.path(ws, found.repo), found.folder)

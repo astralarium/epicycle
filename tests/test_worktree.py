@@ -10,6 +10,7 @@ log their directory. The shims the clone writes call epc, a wrapper on PATH runn
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -1026,8 +1027,115 @@ class WorktreeListTest(WorktreeTestCase):
         self.assertIn("  feat/x\n", out)
         for name in ("elsewhere", "stray", "odd"):
             self.assertNotIn(name, out)
-        self.assertEqual(out.splitlines()[-2], "folders of no one feature")
+        self.assertEqual(out.splitlines()[-2], "checkouts in trouble")
         self.assertEqual(self.row(out, "feat-y"), "feat-y/app holds feat/other, of another folder")
+
+    @unittest.skipUnless(shutil.which("ssh-keygen"), "ssh-keygen signs the commit")
+    def test_epc_worktree_list_shows_no_task_for_a_signed_commit_under_log_show_signature(self):
+        ws, feature = self.feature()
+        key = self.dir / "key"
+        run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "git", "-f", key, cwd=self.dir)
+        signers = self.dir / "signers"
+        signers.write_text(f"git {(self.dir / 'key.pub').read_text()}")
+        primary = ws / "main" / "app"
+        for key_name, value in (("gpg.format", "ssh"), ("user.signingkey", str(key)),
+                                ("gpg.ssh.allowedSignersFile", str(signers)), ("log.showSignature", "true")):
+            git("config", key_name, value, cwd=primary)
+        (feature / "signed.txt").write_text("signed\n")
+        git("add", "-A", cwd=feature)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qS", "-m", "feat: add signed.txt", cwd=feature)
+        self.assertIn("Good", git("log", "-1", "--format=%s", cwd=feature))
+        self.assertEqual(self.row(self.list(), "feat-x/app"), "no task landed, 1 ahead of main")
+
+    def test_epc_worktree_list_and_epc_sync_leave_out_a_worktree_under_another_repos_name(self):
+        ws = self.workspace("app", "lib")
+        self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
+        git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", "feat/q", ws / "feat-q" / "lib",
+            cwd=ws / "main" / "app")
+        out = self.list()
+        self.assertEqual(self.row(out, "feat-x/app"), "no task landed, 0 ahead of main")
+        self.assertNotIn("feat-q", out)
+        result = self.epc("sync", cwd=ws, check=False)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        result = self.epc("repo", "add", self.remote("docs"), cwd=ws, check=False)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((ws / "feat-x" / "docs" / ".git").is_file())
+
+    def test_epc_worktree_list_counts_a_feature_against_the_landing_branch_once_its_base_is_gone(self):
+        ws, feature = self.feature()
+        self.epc("worktree", "add", "feat/y", "--base", "feat/x", cwd=ws)
+        self.landed(ws / "feat-y" / "app", "3", "three.txt")
+        primary = ws / "main" / "app"
+        git("worktree", "remove", feature, cwd=primary)
+        git("branch", "-D", "feat/x", cwd=primary)
+        self.assertEqual(self.row(self.list(), "feat-y/app"), "task 3: feat: add three.txt, 1 ahead of main")
+
+    def test_epc_worktree_list_lists_an_open_task_folder_whose_feature_has_no_folder(self):
+        ws = self.workspace("app")
+        primary = ws / "main" / "app"
+        git("branch", "feat/x", cwd=primary)
+        self.epc("worktree", "add", "--task", "1", "feat/x", cwd=ws)
+        out = self.list()
+        self.assertIn("  feat/x\n    .tasks/feat-x/1/app", out)
+        self.assertEqual(self.row(out, ".tasks/feat-x/1/app"), "task/feat/x/1, 0 ahead of feat/x")
+
+        self.epc("worktree", "add", "feat/y", cwd=ws)
+        self.epc("worktree", "add", "--task", "2", "feat/y", cwd=ws)
+        shutil.rmtree(ws / "feat-y")
+        out = self.list()
+        self.assertIn("  feat/y\n    .tasks/feat-y/2/app", out)
+
+        git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", "feat/other", ws / "feat-z" / "app",
+            cwd=primary)
+        git("branch", "feat/z", cwd=primary)
+        git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", "task/feat/z/1",
+            ws / ".tasks" / "feat-z" / "1" / "app", "feat/z", cwd=primary)
+        out = self.list()
+        self.assertIn("  feat-z  ", out)
+        self.assertEqual(self.row(out, ".tasks/feat-z/1/app"), "task/feat/z/1")
+        lines = out.splitlines()
+        self.assertEqual(lines[lines.index("checkouts in trouble") + 2].split()[0], ".tasks/feat-z/1/app")
+        git("switch", "-q", "-c", "feat/zzz", cwd=ws / ".tasks" / "feat-z" / "1" / "app")
+        self.assertEqual(self.row(self.list(), ".tasks/feat-z/1/app"), "holds feat/zzz, of another task folder")
+
+    def test_epc_worktree_list_and_epc_sync_skip_a_top_level_link_to_a_folder_outside_the_workspace(self):
+        ws, feature = self.feature()
+        (self.dir / "linked" / "app").mkdir(parents=True)
+        os.symlink(self.dir / "linked", ws / "linked")
+        out = self.list()
+        self.assertEqual(self.row(out, "feat-x/app"), "no task landed, 0 ahead of main")
+        self.assertNotIn("linked", out)
+        result = self.epc("sync", cwd=ws, check=False)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_epc_worktree_list_lists_apart_a_task_worktree_holding_another_branch_and_marks_a_detached_feature(self):
+        ws, feature, checkout = self.task()
+        git("switch", "-q", "-c", "feat/zzz", cwd=checkout)
+        git("switch", "-q", "--detach", cwd=feature)
+        out = self.list()
+        self.assertEqual(self.row(out, "feat-x/app"), "detached, no task landed, 0 ahead of main")
+        self.assertEqual(self.row(out, ".tasks/feat-x/1/app"), "holds feat/zzz in place of task/feat/x/1")
+        lines = out.splitlines()
+        self.assertLess(lines.index("checkouts in trouble"),
+                        next(i for i, line in enumerate(lines) if ".tasks/feat-x/1/app" in line))
+
+        git("switch", "-q", "--detach", cwd=checkout)
+        self.assertEqual(self.row(self.list(), ".tasks/feat-x/1/app"), "detached, 1 ahead of feat/x")
+
+    def test_epc_worktree_list_sorts_tasks_by_their_numeric_parts_and_aligns_the_fields_across_sections(self):
+        ws, feature = self.feature()
+        for task in ("10", "9", "5.10", "5.9"):
+            self.epc("worktree", "add", "--task", task, "feat/x", cwd=ws)
+        out = self.list()
+        paths = [line.split()[0] for line in out.splitlines() if line.startswith("    ")]
+        self.assertEqual(paths, ["feat-x/app"] + [f".tasks/feat-x/{task}/app" for task in ("5.9", "5.10", "9", "10")])
+        self.assertEqual(out.splitlines()[0], "main")
+        rows = [line for line in out.splitlines() if line.startswith("  ") and len(line.split()) > 1]
+        self.assertEqual({len(re.match(r"\s*\S+\s+", line).group()) for line in rows},
+                         {len("    .tasks/feat-x/5.10/app  ")})
 
 
 class SyncTest(WorktreeTestCase):
