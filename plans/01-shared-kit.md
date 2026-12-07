@@ -1384,10 +1384,11 @@ consumer edit, except 1.8 and 1.9:
   task's summary and the trailer `Task: <n>` (pre-commit runs `check.commit`). It then
   fast-forwards the feature worktree to that commit, pushes the feature branch, and removes
   the task folder, its peers unlocked, and the task branch (`epc worktree remove`). The
-  detached task worktree stays a task by its path. It prints each git command it
-  runs. When the feature branch moved under the task (a rebased GitHub stack), it reapplies
-  the task's own commits onto the new head with `git cherry-pick --no-commit` and refuses
-  unless the result's diff matches the task's. A conflict or a failed check leaves the
+  detached task worktree stays a task by its path. It prints each git command that changes a
+  ref, the index or a worktree. When the feature branch moved under the task (a rebased
+  GitHub stack), it reapplies the task's net diff onto the new head with
+  `git apply --3way --index`. On either path it refuses unless the landed diff matches the
+  task's. A conflict or a failed check leaves the
   feature branch unchanged and names the next step: merge the feature branch into the task
   branch, fix it there, land again.
 - **Repo**: kit. Files: `bin/epc`, `lib/epicycle/`, `README.md`, `tests/`.
@@ -1395,7 +1396,7 @@ consumer edit, except 1.8 and 1.9:
   - epc worktree squash makes a task one commit on its feature branch with its Task trailer.
   - epc worktree squash pushes the feature branch and removes the task worktree and its branch.
   - epc worktree squash removes the task folder's locked peers.
-  - epc worktree squash prints each git command it runs.
+  - epc worktree squash prints each git command that changes a ref, the index or a worktree.
   - epc worktree squash reapplies a task onto a feature branch rebased under it.
   - epc worktree squash refuses a reapplied task whose diff differs from the task's.
   - epc worktree squash leaves the feature branch unchanged when the squash conflicts.
@@ -1901,7 +1902,7 @@ Delivery model:
   agents never rewrite pushed history themselves.
 - The workflow uses plain git where git does the job; `epc` commands exist for what git
   lacks: the layout, `setup` and `teardown`, `sync`, landing a task, install and doctor.
-  `epc worktree squash` prints each git command it runs.
+  `epc worktree squash` prints each git command that changes a ref, the index or a worktree.
 - Deliver holds the essentials alone and is generic: sizing, plan, task loop, stop rules,
   milestone reviews, the user's items, close, resuming.
 - Stop rules: late fix, dispute, stuck check, re-plan; each once per task, then Blocked.
