@@ -1757,8 +1757,8 @@ consumer edit, except 1.8 and 1.9:
   - `git worktree add -b <type>/<slug>` passes from every checkout, the primary included:
     it changes no checkout's branch.
   - Everywhere: creating a branch whose name has no `/`, through `branch <x>`,
-    `switch -c`/`-C`, `checkout -b`/`-B`, `worktree add -b`/`-B` or `branch -m`; pushing a
-    `task/*` branch.
+    `switch -c`/`-C`, `checkout -b`/`-B`, `worktree add -b`/`-B`, `branch -m` or
+    `git branch -c`/`-C`; pushing a `task/*` branch.
   - The primary checkout and feature worktrees: `commit`, `revert`, `cherry-pick`, `rebase`,
     `am`, `switch`, and `merge` or `pull` without `--ff-only`, beside today's discard rules;
     `--abort`, `--continue` and `--quit` pass.
@@ -1769,12 +1769,13 @@ consumer edit, except 1.8 and 1.9:
     workspace and a target the guard cannot resolve take the everywhere rules alone.
   - The guard runs for a target inside a workspace (task 4.6).
   - Accepted misses: `reset` without `--hard`, `checkout <branch>`; a target set by `pushd`,
-    `cd -` or `$PWD` stays unresolved; a `task/*` push spelled as a refspec's right side.
+    `cd -` or `$PWD` stays unresolved; a `task/*` push spelled as a refspec's right side; a push
+    naming no task branch (`git push`, `HEAD`); a branch made by a force form (`-f`, `-C`, `-B`).
   - The conventions block's Git part names these rules.
 - **Interface**: `!`. Consumer edit: none in files; agents commit in task worktrees alone, so
   each checkout becomes a workspace first (`epc convert`).
 - **Repo**: kit. Files: `lib/epicycle/guard.py`, `blocks/`, `AGENTS.md`, `README.md`,
-  `tests/test_guard.py`.
+  `tests/test_guard.py`, `tests/test_harness.py`.
 - **Acceptance tests**:
   - git switch -c, git checkout -b, git branch and git worktree add -b with a name lacking a
     slash are blocked in every checkout.
@@ -2206,8 +2207,8 @@ Guard and hooks:
   `tool_input.command`, `tool_use_id`.
 - The guard judges each command against the checkout it targets.
 - The guard blocks an agent creating a branch whose name has no `/`, through `branch <x>`,
-  `switch -c`/`-C`, `checkout -b`/`-B`, `worktree add -b`/`-B` or `branch -m`, and pushing a
-  `task/*` branch.
+  `switch -c`/`-C`, `checkout -b`/`-B`, `worktree add -b`/`-B`, `branch -m` or `branch -c`/`-C`,
+  and pushing a `task/*` branch.
 - In the primary checkout and in feature worktrees, peers included, the guard blocks
   `commit`, `revert`, `cherry-pick`, `rebase`, `am`, `switch`, and `merge` or `pull` without
   `--ff-only`; `--abort`, `--continue` and `--quit` pass. It tells a checkout's kind by the

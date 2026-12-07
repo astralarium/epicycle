@@ -141,8 +141,11 @@ against pushes made with the user's credentials, an agent's included. `pre-push`
 where the remote offers no ruleset.
 
 The guard stops agent commands the hooks cannot see: in every checkout, skipping the hooks,
-using the shared stash and merging a pull request; in the main checkout, discarding uncommitted
-work. Codex runs it once you approve its hook with `/hooks`.
+using the shared stash, merging a pull request, naming a new branch without `/` and pushing a
+task branch; in the primary checkout, feature worktrees and peers, which move only by
+fast-forward, discarding uncommitted work and every commit, rebase, branch switch and merge but
+`--ff-only`. Agents commit in task worktrees. Codex runs it once you approve its hook with
+`/hooks`.
 
 To see the guard at work, ask an agent to run `git stash drop 'stash@{9999}'`: the guard blocks
 it; unguarded, git reports that no such stash exists.

@@ -2,11 +2,14 @@
 (`epc guard`).
 
 Each simple command is judged against the checkout it targets: a literal `cd` or `git -C` before
-it in the text, else the payload's cwd. Rules apply to a target inside a workspace, some in every
-checkout there, some in the primary checkout alone. A target the guard cannot resolve (a variable, a directory not
-yet created) takes the every-checkout rules. Text the shell refuses to run (an unclosed quote)
-passes. Scope: an agent's mistakes. A command written to get around the guard is out of scope; the
-remote's ruleset and PR review are the backstop.
+it in the text, else the payload's cwd. Rules apply to a target inside a workspace, and to a linked
+worktree of a workspace's repo sitting outside it: some in every checkout, some in the checkouts
+that move only by fast-forward (the primary checkout, feature worktrees and peers). The layout
+names a checkout's kind from its place and its peer lock, read as files. A task worktree, a
+worktree outside the workspace and a target the guard cannot resolve (a variable, a directory not
+yet created) take the every-checkout rules alone. Text the shell refuses to run (an unclosed
+quote) passes. Scope: an agent's mistakes. A command written to get around the guard is out of
+scope; the remote's ruleset and PR review are the backstop.
 """
 
 import json
@@ -14,41 +17,97 @@ import os
 import re
 import sys
 from pathlib import Path
-from typing import NamedTuple
+from typing import Callable, NamedTuple, Optional
 
 from . import layout
 
 # Where a rule applies.
 EVERY = "every checkout"
-MAIN = "the main checkout"
-# The kinds of checkout in a workspace a command targets.
-MAIN_CHECKOUT = "main"
-# A linked worktree, or a target the guard cannot resolve.
+FAST_FORWARD = "the primary checkout, feature worktrees and peers"
+# The kinds of checkout a command targets: one that moves only by fast-forward; any other in a
+# workspace, or a target the guard cannot resolve.
+FAST_FORWARD_CHECKOUT = "fast-forward"
 OTHER_CHECKOUT = "other"
+# The layout's kinds of checkout that move only by fast-forward.
+FAST_FORWARD_KINDS = {"primary", "feature", "peer"}
+
+
+def option_values(found, arguments, words):
+    """The values of the options among `words`."""
+    return [value for option, value in found if option in words]
+
+
+def first_argument(found, arguments, words):
+    return arguments[:1]
+
+
+def last_argument(found, arguments, words):
+    return arguments[-1:]
+
+
+def pushed(found, arguments, words):
+    """The source side of each refspec of `git push <repository> <refspec>...`."""
+    return [refspec.lstrip("+").partition(":")[0] for refspec in arguments[1:]]
 
 
 class Rule(NamedTuple):
-    """Blocks `command` in `where` carrying one of `words` (an option, else its first argument);
-    with `allow`, every form of it but those words right after the subcommand."""
+    """Blocks `command` in `where` carrying one of `words` (an option, else its first argument), or
+    every form of it where `words` is empty; with `names`, only where a name it gives matches `bad`."""
     command: str
     words: tuple
     where: str
     reason: str
     # Options that make the command harmless.
     unless: tuple = ()
+    # Words right after the subcommand that make it harmless.
     allow: tuple = ()
+    # The names a command gives: a function of its options as (name, value), its arguments and `words`.
+    names: Optional[Callable[[list, list, tuple], list]] = None
+    # The pattern a blocked name matches in full.
+    bad: Optional[re.Pattern] = None
 
+
+HELP = ("-h", "--help")
+# Options acting on an operation under way.
+RESUME = ("--abort", "--continue", "--quit", "--skip", "--edit-todo", "--show-current-patch")
+# A branch name lacking the `/` of `<type>/<slug>`.
+UNSLASHED = re.compile(r"[^/]+")
+TASK_BRANCH = re.compile(r"(refs/heads/)?task/.+")
+UNSLASHED_REASON = "names a branch without /; name it <type>/<slug>"
+# Options of `git branch` other than creating one from its first argument: list, delete, move, copy,
+# upstream, describe; and force, which mostly resets an existing branch.
+BRANCH_MODES = ("-f", "--force", "-d", "-D", "--delete", "-m", "-M", "--move", "-c", "-C", "--copy", "-l", "--list", "-a", "--all",
+                "-r", "--remotes", "-v", "--verbose", "-i", "--ignore-case", "--contains", "--no-contains",
+                "--merged", "--no-merged", "--points-at", "--format", "--sort", "--column", "-u",
+                "--set-upstream-to", "--unset-upstream", "--edit-description", "--show-current") + HELP
 
 RULES = (
     Rule("git commit", ("-n", "--no-verify"), EVERY, "skips the hooks"),
     Rule("git push", ("--no-verify",), EVERY, "skips the hooks"),
+    Rule("git push", (), EVERY, "sends a task branch; task branches stay local", names=pushed, bad=TASK_BRANCH),
     Rule("git stash", (), EVERY, "uses the one stash list every worktree shares; commit work in progress on "
-         "your branch", unless=("-h", "--help"), allow=("list", "show")),
+         "your branch", unless=HELP, allow=("list", "show")),
     Rule("gh pr", ("merge",), EVERY, "is the user's call"),
-    Rule("git reset", ("--hard",), MAIN, "discards uncommitted work"),
-    Rule("git checkout", ("-f", "--force"), MAIN, "discards uncommitted work"),
-    Rule("git switch", ("-f", "--force", "--discard-changes"), MAIN, "discards uncommitted work"),
-    Rule("git clean", ("-f", "--force"), MAIN, "deletes untracked files", unless=("-n", "--dry-run")),
+    Rule("git branch", (), EVERY, UNSLASHED_REASON, unless=BRANCH_MODES, names=first_argument, bad=UNSLASHED),
+    Rule("git branch", ("-m", "-M", "--move", "-c", "-C", "--copy"), EVERY, UNSLASHED_REASON, names=last_argument,
+         bad=UNSLASHED),
+    # The force forms (switch -C, checkout -B, worktree add -B) mostly reset an existing branch: they pass.
+    Rule("git switch", ("-c", "--create"), EVERY, UNSLASHED_REASON, names=option_values, bad=UNSLASHED),
+    Rule("git checkout", ("-b",), EVERY, UNSLASHED_REASON, names=option_values, bad=UNSLASHED),
+    Rule("git worktree add", ("-b",), EVERY, UNSLASHED_REASON, names=option_values, bad=UNSLASHED),
+    Rule("git reset", ("--hard",), FAST_FORWARD, "discards uncommitted work"),
+    Rule("git checkout", ("-f", "--force"), FAST_FORWARD, "discards uncommitted work"),
+    Rule("git switch", ("-f", "--force", "--discard-changes"), FAST_FORWARD, "discards uncommitted work"),
+    Rule("git clean", ("-f", "--force"), FAST_FORWARD, "deletes untracked files", unless=("-n", "--dry-run")),
+    Rule("git commit", (), FAST_FORWARD, "adds a commit", unless=HELP),
+    Rule("git revert", (), FAST_FORWARD, "adds a commit", unless=RESUME + HELP),
+    Rule("git cherry-pick", (), FAST_FORWARD, "adds a commit", unless=RESUME + HELP),
+    Rule("git am", (), FAST_FORWARD, "adds a commit", unless=RESUME + HELP),
+    Rule("git rebase", (), FAST_FORWARD, "rewrites the branch", unless=RESUME + HELP),
+    Rule("git switch", (), FAST_FORWARD, "changes the checkout's branch", unless=HELP),
+    Rule("git merge", (), FAST_FORWARD, "without --ff-only can make a merge commit",
+         unless=("--ff-only",) + RESUME + HELP),
+    Rule("git pull", (), FAST_FORWARD, "without --ff-only can make a merge commit", unless=("--ff-only",) + HELP),
 )
 
 
@@ -71,6 +130,14 @@ SUBCOMMAND_OPTIONS = {
         "--fixup", "--squash", "--trailer", "--cleanup", "--pathspec-from-file"})),
     "git push": Options(short="o", long=frozenset({"--repo", "--receive-pack", "--exec", "--push-option"})),
     "git switch": Options(short="cC", long=frozenset({"--create", "--force-create", "--orphan"})),
+    "git branch": Options(short="u", long=frozenset({"--set-upstream-to", "--format", "--sort", "--points-at"})),
+    "git worktree add": Options(short="bB", long=frozenset({"--reason"})),
+    "git merge": Options(short="mFsX", long=frozenset({
+        "--message", "--file", "--strategy", "--strategy-option", "--into-name"})),
+    "git pull": Options(short="sX", long=frozenset({"--strategy", "--strategy-option"})),
+    "git rebase": Options(short="sXx", long=frozenset({"--onto", "--strategy", "--strategy-option", "--exec"})),
+    "git revert": Options(short="mX", long=frozenset({"--mainline", "--strategy", "--strategy-option"})),
+    "git cherry-pick": Options(short="mX", long=frozenset({"--mainline", "--strategy", "--strategy-option"})),
     "git checkout": Options(short="bB", long=frozenset({"--orphan"})),
     "git clean": Options(short="e", long=frozenset({"--exclude"})),
     "git stash": Options(short="m", long=frozenset({"--message", "--pathspec-from-file"})),
@@ -396,11 +463,13 @@ def shell_script(args):
 
 
 def invocation(name, args, here):
-    """(command, options, first argument, next word, target) of a git or gh command run in `here`,
-    or None.
+    """(command, options, arguments, next word, target) of a git or gh command run in `here`, or
+    None.
 
-    The command is `<name> <subcommand>`; the next word is the one right after the subcommand; the
-    target is the directory it acts on, None when unknown.
+    The command is `<name> <subcommand>`, or `<name> <subcommand> <action>` where
+    SUBCOMMAND_OPTIONS names one (`git worktree add`); the options are (name, value) pairs; the next
+    word is the one right after the command; the target is the directory it acts on, None when
+    unknown.
     """
     if name not in ("git", "gh"):
         return None
@@ -413,16 +482,18 @@ def invocation(name, args, here):
             target = None
     if not arguments:
         return None
-    command = f"{name} {arguments[0]}"
-    following = arguments[1] if len(arguments) > 1 else None
-    found, arguments = read_options(arguments[1:], SUBCOMMAND_OPTIONS.get(command, Options()))
-    return command, {option for option, _ in found}, arguments[0] if arguments else None, following, target
+    command, rest = f"{name} {arguments[0]}", arguments[1:]
+    if rest and f"{command} {rest[0]}" in SUBCOMMAND_OPTIONS:
+        command, rest = f"{command} {rest[0]}", rest[1:]
+    found, arguments = read_options(rest, SUBCOMMAND_OPTIONS.get(command, Options()))
+    return command, found, arguments, rest[0] if rest else None, target
 
 
 class Checkouts:
-    """The kind of checkout per directory, by the workspace layout: MAIN_CHECKOUT for a primary
-    checkout, OTHER_CHECKOUT for any other directory in a workspace, None outside one. A directory
-    not yet created takes the place of its nearest existing ancestor."""
+    """The kind of checkout per directory: FAST_FORWARD_CHECKOUT for a primary checkout, a feature
+    worktree or a peer, by the layout; OTHER_CHECKOUT for any other directory in a workspace and a
+    linked worktree of a workspace's repo outside it; None elsewhere. A directory not yet created
+    takes the place of its nearest existing ancestor."""
 
     def __init__(self):
         self.cache = {}
@@ -441,8 +512,9 @@ class Checkouts:
     def read(directory):
         place = layout.locate(directory)
         if place is None:
-            return None
-        return MAIN_CHECKOUT if place.kind == "primary" else OTHER_CHECKOUT
+            checkout = layout.checkout_root(directory)
+            return OTHER_CHECKOUT if checkout and layout.stray_workspace(checkout) else None
+        return FAST_FORWARD_CHECKOUT if place.kind in FAST_FORWARD_KINDS else OTHER_CHECKOUT
 
 
 def judge(words, here, checkouts):
@@ -460,23 +532,25 @@ def judge(words, here, checkouts):
     parsed = invocation(name, words[1:], here)
     if parsed is None:
         return None, here
-    command, options, argument, following, target = parsed
+    command, found, arguments, following, target = parsed
+    options = {option for option, _ in found}
     for rule in RULES:
-        if rule.command != command or options.intersection(rule.unless):
+        if rule.command != command or options.intersection(rule.unless) or following in rule.allow:
             continue
-        if rule.allow:
-            if following in rule.allow:
-                continue
-            named = f"{command} {following}" if following and not following.startswith("-") else command
-        else:
+        if rule.words:
             word = next((word for word in rule.words
-                         if (word in options if word.startswith("-") else word == argument)), None)
+                         if (word in options if word.startswith("-") else arguments[:1] == [word])), None)
             if word is None:
                 continue
             named = f"{command} {word}"
+        else:
+            named = f"{command} {following}" if rule.allow and following and not following.startswith("-") else command
+        if rule.names and not any(rule.bad.fullmatch(name) for name in rule.names(found, arguments, rule.words)):
+            continue
         kind = checkouts(target)
-        if kind and (rule.where == EVERY or kind == MAIN_CHECKOUT):
-            place = " in the main checkout; work in a linked worktree" if rule.where == MAIN else ""
+        if kind and (rule.where == EVERY or kind == FAST_FORWARD_CHECKOUT):
+            place = (" in the primary checkout, a feature worktree or a peer; work in a task worktree"
+                     if rule.where == FAST_FORWARD else "")
             return f"{named} {rule.reason}{place}", here
     return None, here
 

@@ -120,15 +120,18 @@ class HarnessTest(unittest.TestCase):
         self.assertTrue(path.exists(), path)
         return os.readlink(path)
 
-    def test_the_workspaces_guard_hook_judges_a_command_targeting_a_feature_worktree_from_a_session_in_the_workspace(self):
+    def test_the_workspaces_guard_hook_judges_a_command_targeting_a_feature_or_task_worktree_from_a_session_in_the_workspace(self):
         ws = self.workspace()
         git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", "feat/x", ws / "feat-x" / "app", cwd=ws / "main" / "app")
+        git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", "task/feat/x/1", ws / ".tasks" / "feat-x" / "1" / "app",
+            "feat/x", cwd=ws / "main" / "app")
         for rel in (harness.CLAUDE_SETTINGS, harness.CODEX_HOOKS):
             with self.subTest(rel):
                 blocked = self.hook(ws, rel, "cd feat-x/app && git stash", ws)
                 self.assertEqual(blocked.returncode, 2, blocked.stderr)
                 self.assertIn("Blocked by epc guard: git stash uses the one stash list", blocked.stderr)
-                self.assertEqual(self.hook(ws, rel, "cd feat-x/app && git reset --hard", ws).returncode, 0)
+                self.assertEqual(self.hook(ws, rel, "cd .tasks/feat-x/1/app && git reset --hard", ws).returncode, 0)
+                self.assertEqual(self.hook(ws, rel, "cd feat-x/app && git reset --hard", ws).returncode, 2)
                 self.assertEqual(self.hook(ws, rel, "git -C main/app reset --hard", ws).returncode, 2)
 
     def test_epc_guard_given_cwd_and_a_command_judges_it_as_it_judges_the_same_hook_payload(self):
