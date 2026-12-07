@@ -1581,9 +1581,9 @@ consumer edit, except 1.8 and 1.9:
     carry their undo and a label, and rollback is one loop. The check that git lists each
     moved worktree at its place runs inside the journal, so a failure there rolls back.
   - A fold takes a worktree's admin dir only where it holds known-inert entries (`HEAD`,
-    `ORIG_HEAD`, `FETCH_HEAD`, `COMMIT_EDITMSG`, `index`, `logs`, `commondir`, `gitdir`,
-    empty refs); anything else, `sequencer/` and a split index's `sharedindex.*` among them,
-    refuses the fold before anything moves, naming its fix.
+    `ORIG_HEAD`, `FETCH_HEAD`, `AUTO_MERGE`, `COMMIT_EDITMSG`, `index`, `logs`, `commondir`,
+    `gitdir`, empty refs); anything else, `sequencer/` and a split index's `sharedindex.*` among
+    them, refuses the fold before anything moves, naming its fix.
   - An origin fetch refspec whose destination can match `refs/heads/*` (`refs/*`,
     `refs/heads/<x>`) is refused like a mirror clone.
   - Every git call on a bare repo runs through `--git-dir=<common>`, so
@@ -1593,7 +1593,7 @@ consumer edit, except 1.8 and 1.9:
 - **Repo**: kit. Files: `lib/epicycle/`, `tests/`.
 - **Acceptance tests**:
   - epc convert --worktrees converts a plain bare clone in place with a linked worktree.
-  - epc convert --worktrees folds a worktree whose folder sits inside a moving worktree.
+  - epc convert --worktrees folds a worktree into a primary place inside a moving worktree.
   - epc convert --worktrees refuses a fold of a worktree mid cherry-pick sequence.
   - epc convert --worktrees refuses a fold of a worktree with a split index, naming its fix.
   - epc convert refuses an origin fetch refspec of refs/* into refs/*.

@@ -9,6 +9,7 @@ import contextlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -54,6 +55,11 @@ def unstamped(tree, folder):
     """tree, a snapshot, without the mtime of folder."""
     content, mode, _ = tree[folder]
     return dict(tree, **{folder: (content, mode, None)})
+
+
+def unstamped_files(tree):
+    """tree, a snapshot, without the mtime of each file and folder."""
+    return {path: (content, mode, None) for path, (content, mode, _) in tree.items()}
 
 
 def unstamped_folders(tree):
@@ -386,6 +392,9 @@ class ConvertTest(unittest.TestCase):
                 proj = self.outside / variant
                 self.bare_project(proj, *options, worktree_config=worktree_config)
                 (proj / "main" / "work.txt").write_text("uncommitted\n")
+                dropped = f"epc: drop the HEAD reflog of {proj / 'main'}, which the reftable format keeps"
+                (self.assertIn if variant == "reftable" else self.assertNotIn)(
+                    dropped, self.convert("--worktrees", "--dry-run", cwd=proj).stdout)
                 self.convert("--worktrees", cwd=proj)
                 primary = proj / "main" / "app"
                 self.assertEqual((primary / "work.txt").read_text(), "uncommitted\n")
@@ -452,8 +461,149 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(self.refused("--worktrees", cwd=clone),
                          f"epc convert: {clone} fetches origin into its local branches (+refs/heads/*:refs/heads/*), "
                          f"so a fetch overwrites them; fetch into origin's remote branches: git --git-dir={clone} "
-                         f"config remote.origin.fetch '{workspace.REFSPEC}'; then convert\n")
+                         f"config --replace-all remote.origin.fetch '{workspace.REFSPEC}'; then convert\n")
         self.assertEqual(snapshot(self.outside), before)
+
+    def test_epc_convert_refuses_an_origin_fetch_refspec_of_refs_into_refs(self):
+        clone = self.outside / "app.git"
+        run("git", "clone", "-q", "--bare", self.remote(), clone, cwd=self.dir)
+        git("config", "remote.origin.fetch", "+refs/*:refs/*", cwd=clone)
+        before = snapshot(self.outside)
+        for flags in ((), ("--worktrees",)):
+            with self.subTest(flags=flags):
+                self.assertIn(f"{clone} fetches origin into its local branches (+refs/*:refs/*), so a fetch overwrites "
+                              "them", self.refused(*flags, cwd=clone))
+                self.assertEqual(snapshot(self.outside), before)
+
+    def test_epc_convert_worktrees_converts_a_plain_bare_clone_in_place_with_a_linked_worktree(self):
+        clone = self.outside / "app.git"
+        run("git", "clone", "-q", "--bare", self.remote(), clone, cwd=self.dir)
+        tree = self.outside / "wt"
+        git("worktree", "add", "-q", "-b", "feat/y", tree, cwd=clone)
+        (tree / "local.txt").write_text("local\n")
+        git("add", "local.txt", cwd=tree)
+        git("commit", "-qm", "feat: local", cwd=tree)
+        (tree / "wip.txt").write_text("wip\n")
+        self.convert("--worktrees", str(clone), cwd=self.outside)
+        primary, moved = clone / "main" / "app", clone / "feat-y" / "app"
+        self.assertFalse(tree.exists())
+        self.assertEqual((moved / "local.txt").read_text(), "local\n")
+        self.assertEqual(git("status", "--porcelain", cwd=moved), "?? wip.txt")
+        self.assertEqual(git("branch", "--show-current", cwd=moved), "feat/y")
+        self.assertEqual(git("status", "--porcelain", cwd=primary), "")
+        self.assertEqual(self.listed(primary), [(primary, False), (moved, False)])
+        self.assertEqual(sorted(p.name for p in clone.iterdir()),
+                         sorted([".epicycle", "epicycle.json", "feat-y", "main", *HARNESS]))
+
+    def test_epc_convert_worktrees_folds_a_worktree_into_a_primary_place_inside_a_moving_worktree(self):
+        proj = self.outside / "proj"
+        run("git", "clone", "-q", "--bare", self.remote(), proj / ".bare", cwd=self.dir)
+        git("branch", "-m", "main", "trunk", cwd=proj / ".bare")
+        (proj / ".git").write_text("gitdir: ./.bare\n")
+        trunk, held = proj / "trunk", proj / "main"
+        git("worktree", "add", "-q", trunk, "trunk", cwd=proj)
+        git("worktree", "add", "-q", "-b", "foo", held, cwd=proj)
+        (trunk / "t.txt").write_text("trunk\n")
+        (held / "w.txt").write_text("foo\n")
+        out = self.convert("--worktrees", cwd=proj).stdout
+        primary, moved = proj / "main" / "app", proj / "foo" / "app"
+        self.assertIn(f"epc: fold the linked worktree {trunk} into the primary checkout {primary}", out)
+        self.assertEqual(git("status", "--porcelain", cwd=primary), "?? t.txt")
+        self.assertEqual(git("branch", "--show-current", cwd=primary), "trunk")
+        self.assertEqual(git("status", "--porcelain", cwd=moved), "?? w.txt")
+        self.assertEqual(sorted(p.name for p in (proj / "main").iterdir()), ["app"])
+        self.assertEqual(self.listed(primary), [(primary, False), (moved, False)])
+
+    def test_epc_convert_worktrees_refuses_a_fold_of_a_worktree_inside_another_repos_moving_checkout(self):
+        app = self.checkout(self.remote(name="lib"), self.outside / "a")
+        proj = self.outside / "bproj"
+        run("git", "clone", "-q", "--bare", self.remote(), proj / ".bare", cwd=self.dir)
+        (proj / ".git").write_text("gitdir: ./.bare\n")
+        fold = app / "bmain"
+        git("worktree", "add", "-q", fold, "main", cwd=proj)
+        before = snapshot(self.outside)
+        self.assertIn(f"the worktree {fold}, which folds into {self.outside / 'main' / 'app'}, sits in the checkout "
+                      f"{app}, which moves; move one by hand, then epc convert a bproj --worktrees",
+                      self.refused("a", "bproj", "--worktrees", cwd=self.outside))
+        self.assertEqual(snapshot(self.outside), before)
+
+    def test_epc_convert_worktrees_folds_a_worktree_holding_auto_merge_and_refuses_one_holding_a_commit_message(self):
+        proj = self.outside / "proj"
+        self.bare_project(proj)
+        main, admin = proj / "main", proj / ".bare" / "worktrees" / "main"
+        (admin / "SQUASH_MSG").write_text("squashed\n")
+        before = snapshot(self.outside)
+        self.assertIn(f"it holds {admin / 'SQUASH_MSG'}, which the fold cannot carry; commit the staged changes: git -C "
+                      f"{main} commit, or delete it", self.refused("--worktrees", cwd=proj))
+        self.assertEqual(snapshot(self.outside), before)
+        (admin / "SQUASH_MSG").unlink()
+        git("update-ref", "AUTO_MERGE", "HEAD^{tree}", cwd=main)
+        self.assertTrue((admin / "AUTO_MERGE").is_file())
+        self.convert("--worktrees", cwd=proj)
+        self.assertEqual(git("status", "--porcelain", cwd=main / "app"), "")
+
+    def test_an_interrupted_convert_names_that_it_moved_none(self):
+        proj = self.outside / "proj"
+        self.bare_project(proj)
+        root, moves, refusals = workspace.in_place(proj)
+        plan = workspace.Plan(root, None, moves, refusals, in_place=True, worktrees=True)
+        with mock.patch.object(workspace, "resolved_pin", return_value=("v0.9.0", COMMITS["v0.9.0"])), \
+                mock.patch.object(workspace, "stage_version", return_value=None), \
+                mock.patch.object(workspace, "place", side_effect=KeyboardInterrupt):
+            with self.assertRaises(workspace.Failure) as raised:
+                plan.run(None)
+        self.assertEqual(str(raised.exception), "interrupted; moved none")
+
+    def test_epc_convert_worktrees_refuses_a_fold_of_a_worktree_mid_cherry_pick_sequence(self):
+        proj = self.outside / "proj"
+        self.bare_project(proj)
+        main, feature = proj / "main", proj / "feature"
+        for n in "123":
+            (feature / "src" / "code.txt").write_text(f"pick {n}\n")
+            git("commit", "-qam", f"feat: pick {n}", cwd=feature)
+        (main / "src" / "code.txt").write_text("main\n")
+        git("commit", "-qam", "feat: main", cwd=main)
+        self.assertNotEqual(run("git", "cherry-pick", "feat/x~2", "feat/x~1", "feat/x", cwd=main, check=False).returncode, 0)
+        (main / "src" / "code.txt").write_text("resolved\n")
+        git("add", "src/code.txt", cwd=main)
+        git("-c", "core.editor=true", "commit", "-q", "--no-edit", cwd=main)
+        sequencer = proj / ".bare" / "worktrees" / "main" / "sequencer"
+        self.assertTrue(sequencer.is_dir())
+        before = snapshot(self.outside)
+        self.assertIn(f"the worktree {main} holds the default branch main and cannot fold into the primary checkout: it "
+                      f"holds {sequencer}, which the fold cannot carry; finish the sequence: git -C {main} cherry-pick "
+                      f"--continue, or end it: git -C {main} cherry-pick --quit", self.refused("--worktrees", cwd=proj))
+        self.assertEqual(snapshot(self.outside), before)
+
+    def test_epc_convert_worktrees_refuses_a_fold_of_a_worktree_with_a_split_index_naming_its_fix(self):
+        proj = self.outside / "proj"
+        self.bare_project(proj)
+        main = proj / "main"
+        git("update-index", "--split-index", cwd=main)
+        before = unstamped_files(snapshot(self.outside))  # git freshens a shared index it reads
+        self.assertIn(f"the worktree {main} holds the default branch main and cannot fold into the primary checkout: it "
+                      f"holds a split index; write it whole: git -C {main} update-index --no-split-index",
+                      self.refused("--worktrees", cwd=proj))
+        self.assertEqual(unstamped_files(snapshot(self.outside)), before)
+        git("update-index", "--no-split-index", cwd=main)
+        self.convert("--worktrees", cwd=proj)
+        self.assertEqual(git("status", "--porcelain", cwd=main / "app"), "")
+
+    def test_epc_convert_worktrees_converts_a_bare_repo_under_safe_barerepository_explicit(self):
+        count = int(ENV.get("GIT_CONFIG_COUNT", "0"))
+        explicit = dict(self.env, GIT_CONFIG_COUNT=str(count + 1), **{f"GIT_CONFIG_KEY_{count}": "safe.bareRepository",
+                                                                       f"GIT_CONFIG_VALUE_{count}": "explicit"})
+        proj = self.outside / "proj"
+        self.bare_project(proj)
+        clone = self.outside / "app.git"
+        run("git", "clone", "-q", "--bare", self.dir / "app.git", clone, cwd=self.dir)
+        self.convert("--worktrees", cwd=proj / "feature", env=explicit)
+        self.convert("--worktrees", cwd=clone, env=explicit)
+        for primary in (proj / "main" / "app", clone / "main" / "app"):
+            with self.subTest(primary=primary):
+                self.assertEqual(git("status", "--porcelain", cwd=primary), "")
+                self.assertEqual(git("branch", "--show-current", cwd=primary), "main")
+        self.assertEqual(self.config(proj)["repos"], {"app": {"remotes": {"origin": str(self.dir / "app.git")}}})
 
     def test_epc_convert_worktrees_pins_a_fresh_primary_at_the_release_its_default_branch_pins(self):
         proj = self.outside / "proj"
@@ -500,7 +650,10 @@ class ConvertTest(unittest.TestCase):
         self.assertIn(f"{parked} exists; move it aside, then convert", self.refused("--worktrees", cwd=proj))
         self.assertEqual(snapshot(self.outside), before)
 
-    def test_a_failed_fold_leaves_the_bare_repo_and_its_worktrees_as_they_were(self):
+    def rolls_back(self, stops):
+        """Runs workspace.place on a fold and on a fresh primary, stopping it at each of its calls in
+        turn as each of stops, (stop, the exception place raises), does, and asserts each stop leaves
+        the bare repo and its worktrees as they were."""
         def fold(proj):
             self.bare_project(proj)
             (proj / "main" / "README.md").write_text("# staged\n")
@@ -522,31 +675,8 @@ class ConvertTest(unittest.TestCase):
                     if not path.endswith("/index")}
             return tree, [git("status", "--porcelain", cwd=t) for t in trees], self.listed(trees[0])
 
-        rename, call_git, call_run = os.rename, workspace.git, subprocess.run
-
-        def failing(calls, at):
-            """A stand-in for os.rename and workspace.git that fails the call at before making it."""
-            def call(*args, **kwargs):
-                calls.append(args)
-                if len(calls) == at:
-                    raise OSError(28, "No space left on device")
-                return (rename if len(args) == 2 and not kwargs else call_git)(*args, **kwargs)
-            return {"rename": call, "git": call}
-
-        def interrupted(calls, at):
-            """Stand-ins for os.rename and subprocess.run interrupted once the call at is made."""
-            def wrap(real):
-                def call(*args, **kwargs):
-                    calls.append(args)
-                    out = real(*args, **kwargs)
-                    if len(calls) == at:
-                        raise KeyboardInterrupt
-                    return out
-                return call
-            return {"rename": wrap(rename), "run": wrap(call_run)}
-
         for build in (fold, fresh):
-            for stop, raised in ((failing, workspace.Failure), (interrupted, KeyboardInterrupt)):
+            for stop, raised in stops:
                 at = 0
                 while True:
                     at += 1
@@ -574,6 +704,47 @@ class ConvertTest(unittest.TestCase):
                     with self.subTest(build=build.__name__, stop=stop.__name__, at=at):
                         self.assertEqual(state(proj, trees), before)
                 self.assertGreater(at, 5)
+
+    def stopping(self, act):
+        """A stop for rolls_back: stand-ins for os.rename and subprocess.run calling act once the call
+        at is made."""
+        rename, call_run = os.rename, subprocess.run
+
+        def stop(calls, at):
+            def wrap(real):
+                def call(*args, **kwargs):
+                    calls.append(args)
+                    out = real(*args, **kwargs)
+                    if len(calls) == at:
+                        act()
+                    return out
+                return call
+            return {"rename": wrap(rename), "run": wrap(call_run)}
+        stop.__name__ = act.__name__
+        return stop
+
+    def test_a_failed_fold_leaves_the_bare_repo_and_its_worktrees_as_they_were(self):
+        rename, call_git = os.rename, workspace.git
+
+        def failing(calls, at):
+            """A stand-in for os.rename and workspace.git that fails the call at before making it."""
+            def call(*args, **kwargs):
+                calls.append(args)
+                if len(calls) == at:
+                    raise OSError(28, "No space left on device")
+                return (rename if len(args) == 2 and not kwargs else call_git)(*args, **kwargs)
+            return {"rename": call, "git": call}
+
+        def interrupted():
+            raise KeyboardInterrupt
+
+        self.rolls_back([(failing, workspace.Failure), (self.stopping(interrupted), KeyboardInterrupt)])
+
+    def test_a_sigterm_during_a_fold_leaves_the_bare_repo_and_its_worktrees_as_they_were(self):
+        def terminated():
+            os.kill(os.getpid(), signal.SIGTERM)
+
+        self.rolls_back([(self.stopping(terminated), KeyboardInterrupt)])
 
     def test_epc_convert_of_several_checkouts_in_one_folder_makes_it_a_workspace_holding_them_and_leaves_its_other_checkouts_in_place(self):
         folder = self.outside / "project"

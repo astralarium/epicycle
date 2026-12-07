@@ -23,6 +23,15 @@ class ConfigError(Exception):
     """The checkout or its config cannot serve the request; the message says why."""
 
 
+def bare_args(cwd):
+    """["--git-dir=<cwd>"] where cwd is a git dir itself, a bare repo, which git reads under
+    safe.bareRepository=explicit through --git-dir alone; [] for any other folder."""
+    folder = Path(cwd)
+    if (folder / "HEAD").is_file() and (folder / "objects").is_dir() and not (folder / ".git").exists():
+        return [f"--git-dir={folder}"]
+    return []
+
+
 def project_env():
     """The environment for a project command run from a hook."""
     return {k: v for k, v in os.environ.items() if k not in HOOK_GIT_VARIABLES}

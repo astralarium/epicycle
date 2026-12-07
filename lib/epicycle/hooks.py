@@ -163,7 +163,8 @@ def is_lfs_hook(name, text):
 
 def git_output(root, *args):
     """git's stdout in the checkout at root, None where git fails; the hooks' git variables aside."""
-    run = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, env=config.project_env())
+    run = subprocess.run(["git", *config.bare_args(root), *args], cwd=root, capture_output=True, text=True,
+                         env=config.project_env())
     return run.stdout.strip() if run.returncode == 0 else None
 
 
