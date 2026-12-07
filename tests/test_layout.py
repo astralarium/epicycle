@@ -226,38 +226,15 @@ class LayoutTest(unittest.TestCase):
         git("worktree", "add", "-q", "-b", "feat/loose", str(worktree), cwd=self.ws / "main" / "app")
         self.assertEqual(place(worktree / "src"), (self.ws, "app", "task", None, None, worktree))
 
-    def move(self, checkout, folder):
-        return (f"mkdir -p {self.ws / folder} && "
-                f"git -C {self.ws / 'main' / 'app'} worktree move {checkout} {self.ws / folder / 'app'}")
-
-    def test_the_layout_names_the_move_into_the_workspace_of_a_linked_worktree_outside_it(self):
+    def test_the_layout_names_the_workspace_of_a_linked_worktree_outside_it(self):
         build(self.ws, ["app", "lib"])
         outside = self.tmp / "beside"
         git("worktree", "add", "-q", "-b", "fix/b", str(outside), cwd=self.ws / "main" / "app")
-        self.assertEqual(layout.worktree_move(outside), self.move(outside, "fix-b"))
+        self.assertEqual(layout.stray_workspace(outside), self.ws)
         git("checkout", "-q", "--detach", cwd=outside)
-        self.assertEqual(layout.worktree_move(outside), self.move(outside, "<branch folder>"))
+        self.assertEqual(layout.stray_workspace(outside), self.ws)
         for inside in (self.ws / "feat-data" / "app", self.ws / "main" / "app"):
-            self.assertIsNone(layout.worktree_move(inside), inside)
-
-    def test_the_layout_reads_no_branch_from_the_head_file_of_a_reftable_worktree(self):
-        build(self.ws, ["app"])
-        outside = self.tmp / "beside"
-        git("worktree", "add", "-q", "-b", "fix/b", str(outside), cwd=self.ws / "main" / "app")
-        admin = self.ws / "main" / "app" / ".git" / "worktrees" / "beside"
-        (admin / "HEAD").write_text("ref: refs/heads/.invalid\n")
-        self.assertIsNone(layout.branch_of(admin))
-        self.assertEqual(layout.worktree_move(outside), self.move(outside, "<branch folder>"))
-        self.assertEqual(layout.worktree_move(outside, "fix/b"), self.move(outside, "fix-b"))
-
-    def test_the_printed_move_of_a_linked_worktree_outside_its_workspace_places_it_as_a_feature(self):
-        build(self.ws, ["app"])
-        outside = self.tmp / "beside"
-        git("worktree", "add", "-q", "-b", "fix/b", str(outside), cwd=self.ws / "main" / "app")
-        subprocess.run(layout.worktree_move(outside), shell=True, check=True, capture_output=True,
-                       cwd=self.tmp, env=ENV)
-        self.assertEqual(place(self.ws / "fix-b" / "app" / "src"),
-                         (self.ws, "app", "feature", "fix-b", None, self.ws / "fix-b" / "app"))
+            self.assertIsNone(layout.stray_workspace(inside), inside)
 
     def test_the_layout_lists_every_checkout_of_a_workspace_with_its_place(self):
         build(self.ws, ["app", "lib"])

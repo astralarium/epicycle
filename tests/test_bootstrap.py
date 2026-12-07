@@ -223,15 +223,13 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(self.refused("hook", "pre-commit", cwd=project / "src"),
                          "epc: runs inside a workspace; make one of this checkout: epc convert\n")
 
-    def test_epc_hook_in_a_linked_worktree_outside_its_primarys_workspace_refuses_without_the_network_naming_the_move(self):
+    def test_epc_hook_in_a_linked_worktree_outside_its_primarys_workspace_refuses_without_the_network_naming_epc_convert_worktrees(self):
         ws = workspace(self.dir / "ws", "v0.9.0", pin=("v0.9.0", COMMITS["v0.9.0"]))
         beside = self.dir / "beside"
         git("worktree", "add", "-q", "-b", "fix/b", beside, cwd=ws / "main" / "app")
         self.offline()
         self.assertEqual(self.refused("hook", "pre-commit", cwd=beside),
-                         "epc: runs inside a workspace; move this worktree into its workspace: "
-                         f"mkdir -p {ws / 'fix-b'} && "
-                         f"git -C {ws / 'main' / 'app'} worktree move {beside} {ws / 'fix-b' / 'app'}\n")
+                         f"epc: runs inside a workspace; move this worktree into its workspace: epc convert --worktrees {ws}\n")
 
     def test_a_workspace_field_unknown_to_the_launcher_still_runs_the_pinned_version(self):
         ws = workspace(self.dir / "ws", "v0.9.0")
