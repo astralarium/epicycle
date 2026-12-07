@@ -17,6 +17,7 @@ Usage:
   epc worktree add --task <task> <feature branch> [--repo <name>]
   epc worktree remove <branch>
   epc worktree remove --task <task> <feature branch>
+  epc worktree squash <task> [<feature branch>] -m <message>
 
   install   in the checkout holding the current directory: pins <version> (default: the pinned
             one, else the workspace's), places its version folder, fills the marked blocks from
@@ -122,6 +123,20 @@ Usage:
             branch and its base (`branch.<branch>.epicycleBase`, default: the default branch)
             and a task whose HEAD sits outside its feature branch or whose branch holds changes
             outside it, by `git merge-tree --write-tree` (lib/epicycle/worktree.py)
+  worktree squash
+            from anywhere in a workspace, lands <task> of <feature branch> (default: the feature
+            of the folder holding the current directory) as one commit of <message> and the
+            trailer `Task: <task>`: in the task worktree, detaches at the feature branch's head,
+            squashes the task branch with `git merge --squash`, or, onto a feature branch
+            rewritten under the task, applies the task's net change with `git apply --3way`;
+            refuses a result whose change differs from the task's, by `git patch-id`, and a
+            message the commit-msg rules refuse; commits, the hooks running; then fast-forwards
+            the feature worktree to the commit, building once more onto a feature branch moved
+            meanwhile, pushes the feature branch to origin and removes the task folder as
+            worktree remove does; a conflict, a failed commit or an interruption puts the task
+            worktree back on its branch, the feature branch unchanged, and names the next step;
+            prints each git command that changes a ref, the index or a worktree
+            (lib/epicycle/worktree.py)
 
 install, update, doctor, sync and worktree refuse outside a workspace, naming epc convert. A release
 is an annotated tag vMAJOR.MINOR.PATCH on the kit's remote; its message holds the release notes.
@@ -956,6 +971,11 @@ def main():
     sub = actions.add_parser("remove")
     sub.add_argument("branch", help="the feature branch; with --task, the task's feature branch")
     sub.add_argument("--task", help="remove the task worktree of the feature branch")
+    sub = actions.add_parser("squash")
+    sub.add_argument("task", help="the task to land")
+    sub.add_argument("branch", nargs="?", help="its feature branch (default: the feature of the folder holding the "
+                     "current directory)")
+    sub.add_argument("-m", "--message", required=True, help="the commit message; the Task trailer follows it")
     sub = actions.add_parser("add")
     sub.add_argument("branch", help="the feature branch; with --task, the task's feature branch")
     sub.add_argument("--task", help="add the task worktree of the feature branch")
@@ -978,6 +998,8 @@ def main():
             return workspace.convert(args.path)
         if args.command == "repo":
             return workspace.repo_add(args.url, args.name)
+        if args.command == "worktree" and args.action == "squash":
+            return worktree.squash(args.task, args.message, args.branch)
         if args.command == "worktree" and args.action == "remove":
             return worktree.remove(args.branch, args.task)
         if args.command == "worktree":

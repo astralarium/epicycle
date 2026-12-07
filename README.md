@@ -31,7 +31,8 @@ pipx install epicycle
 Make a workspace: `epc clone <url>` builds one from a remote; `epc convert` turns an existing
 checkout into one in place; `epc repo add <url>` adds a repo. Each checkout sits under its repo's
 name, one repo or several: `main/<repo>` the primary, `<branch folder>/<repo>` a feature worktree,
-`.tasks/<branch folder>/<task>/<repo>` a task worktree. The workspace's `epicycle.json` lists
+`.tasks/<branch folder>/<task>/<repo>` a task worktree. `epc worktree squash <task> -m <message>`
+lands a reviewed task on its feature branch as one commit. The workspace's `epicycle.json` lists
 each repo with its remotes. Open editor and agent sessions in the workspace folder: its harness
 links the kit's skills and agents and runs the guard. Inside a workspace, `epc` runs the version
 it pins (`epc hook`: the checkout's); elsewhere, the newest release. `epc --kit <version>` runs a
