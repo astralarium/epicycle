@@ -1,8 +1,8 @@
 """Builds a workspace around its primary checkouts: its config and pin, its version folder, each
 repo's shims and setup, and the agent harness (lib/epicycle/harness.py). `epc init` builds an
 empty one; `epc clone` builds one from remotes; `epc convert` builds a Plan of renames, refusals
-and by-hand updates, then moves checkouts and their linked worktrees into a workspace under one
-rollback Journal;
+and by-hand updates, then moves checkouts and their linked worktrees into a workspace, making a bare
+repo a primary checkout, under one rollback Journal;
 `epc repo add` adds repos; `epc install` and `epc update` at the workspace move its pin and
 refresh its harness.
 """
@@ -62,12 +62,13 @@ def same_origin(url, origin, cwd):
     return local.exists() and local.resolve() == Path(origin).resolve()
 
 
-def local_pin(primaries):
-    """(version, commit or None) the primaries name, read from disk: main for a primary that is the
-    kit's own checkout, else the newest release a primary pins; None for none."""
-    if any(launcher.is_own_kit(Path(primary)) for primary in primaries):
+def local_pin(primaries, pins=(), own_kit=False):
+    """(version, commit or None) the primaries name, read from disk, with pins, (version, commit) read
+    elsewhere: main for a primary that is the kit's own checkout, or for own_kit, else the newest
+    release a primary or pins names; None for none."""
+    if own_kit or any(launcher.is_own_kit(Path(primary)) for primary in primaries):
         return layout.MAIN, None
-    pins = [launcher.read_pin(primary) for primary in primaries]
+    pins = [*pins, *(launcher.read_pin(primary) for primary in primaries)]
     pins = [(version, commit) for version, commit in pins if launcher.RELEASE.fullmatch(version or "")]
     return max(pins, key=lambda found: launcher.release_key(found[0])) if pins else None
 
@@ -351,18 +352,19 @@ class Refusal:
 
 
 class Journal:
-    """The renames and folders a run made, undone in reverse order."""
+    """The renames, folders and other changes a run made, undone in reverse order."""
 
     def __init__(self):
-        self.steps = []  # (source, target) of a rename; (None, folder) of a folder made
+        # (source, target) of a rename; (None, folder) of a folder made; (undo, what) of another change
+        self.steps = []
 
     def rename(self, source, target):
-        os.rename(source, target)
         self.steps.append((source, target))
+        os.rename(source, target)
 
     def mkdir(self, folder):
-        folder.mkdir()
         self.steps.append((None, folder))
+        folder.mkdir()
 
     def makedirs(self, folder):
         """Makes folder and each missing folder above it."""
@@ -371,15 +373,22 @@ class Journal:
         for found in reversed(missing):
             self.mkdir(found)
 
+    def undo(self, step, what):
+        """Records a change about to be made, undone by calling step, which holds where the change was
+        never made; what names the change, which stays where step fails."""
+        self.steps.append((step, what))
+
     def origin(self, path, before):
         """Where the path the rename steps[before] moved first sat."""
         for source, target in reversed(self.steps[:before]):
-            if source is not None and target == path:
+            if isinstance(source, Path) and target == path:
                 path = source
         return path
 
     def rollback(self):
-        """Undoes every step; returns "<path> sits at <where>" of each rename that cannot be undone."""
+        """Undoes every step, each recorded before it was made: a rename whose target is absent was
+        never made; one whose source and target both exist cannot be undone. Returns "<path> sits at <where>" of each rename that cannot be undone and what
+        each other change that stays names."""
         stuck, held = [], set()  # held: paths a stuck rename leaves empty
         for at in reversed(range(len(self.steps))):
             source, target = self.steps[at]
@@ -387,10 +396,20 @@ class Journal:
                 with contextlib.suppress(OSError):
                     target.rmdir()
                 continue
+            if callable(source):
+                try:
+                    source()
+                except Exception as error:
+                    stuck.append(f"{target} ({error})")
+                continue
             if target in held:
                 held.add(source)
                 continue
+            if not os.path.lexists(target):
+                continue
             try:
+                if os.path.lexists(source):
+                    raise FileExistsError(source)
                 os.rename(target, source)
             except OSError:
                 held.add(source)
@@ -430,9 +449,6 @@ def relative_remotes(checkout, remotes):
     return [(name, url, (checkout / url).resolve()) for name, url in remotes.items() if is_relative_path(url)]
 
 
-BARE = "is a bare repo, which holds no working tree to convert; clone it into a checkout, then convert that"
-
-
 def is_bare(gitdir):
     """Whether core.bare is true in the repo of gitdir, read through git, so a config.worktree under
     extensions.worktreeConfig counts; False where gitdir holds no repo."""
@@ -441,27 +457,38 @@ def is_bare(gitdir):
     return run.returncode == 0 and run.stdout.strip() == "true"
 
 
-def bare_refusal(checkout):
-    """The refusal of the checkout at checkout whose repo is bare; None for any other checkout."""
-    gitdir = layout.gitdir_of(checkout)
+def bare_common(top, target):
+    """The bare repo of the checkout at top, its .git a bare repo or naming one, or where top is None,
+    of target, a bare repo itself; None for any other."""
+    if top is None:
+        return target if is_bare(target) else None
+    gitdir = layout.gitdir_of(top)
     common = layout.common_dir(gitdir) if gitdir else None
-    if common is None or not is_bare(common):
-        return None
-    if common == checkout / ".git":
-        return f"{common} {BARE}"
-    return f"the repo of {checkout}, {common}, {BARE}"
+    return common if common is not None and is_bare(common) else None
 
 
-def bare_refusals(folder):
-    """The refusal of each bare repo folder and its main hold: a bare clone, or a checkout whose
-    .git is or names one."""
+def bare_home(common):
+    """The folder a bare repo stands for: the folder holding it as .git or naming it in a .git file;
+    else the bare repo itself."""
+    parent = common.parent
+    if common.name == ".git" or ((parent / ".git").is_file() and layout.gitdir_of(parent) == common):
+        return parent
+    return common
+
+
+def bare_in_folder(folder):
+    """The refusal of each bare repo folder and its main hold, by itself or through a checkout whose
+    .git is or names one: a folder of checkouts converts no bare repo."""
     main = folder / layout.PRIMARY
     held = layout.subfolders(folder, dot=False)
     held += [] if is_primary(main) else layout.subfolders(main, dot=False)
     out = []
     for sub in held:
-        reason = f"{sub} {BARE}" if is_bare(sub) else bare_refusal(sub) if (sub / ".git").exists() else None
-        out += [reason] if reason else []
+        common = bare_common(sub if (sub / ".git").exists() else None, sub)
+        if common is None:
+            continue
+        named = f"{sub} is a bare repo" if common == sub else f"the repo of {sub}, {common}, is a bare repo"
+        out.append(Refusal(named, f"convert it alone: epc convert --worktrees {bare_home(common)}"))
     return out
 
 
@@ -489,10 +516,16 @@ def in_place(target, name=None):
     """(the workspace root, a Move per primary checkout, the Refusals found) converting the checkout
     holding target in place, named name where given, or the folder of checkouts target."""
     top = layout.checkout_root(target)
+    common = bare_common(top, target)
+    if common is not None:
+        home = bare_home(common)
+        try:
+            name = name or repo_name(origin_of(common))
+        except Failure as error:
+            return home, [], [Refusal(str(error))]
+        move, refusals = bare_move(name, common, home / layout.PRIMARY / name, "convert")
+        return home, [move], refusals
     if top:
-        bare = bare_refusal(top)
-        if bare:
-            return top, [], [Refusal(bare)]
         if not is_primary(top):
             return top, [], [Refusal(no_primary(top))]
         held = held_checkouts(target) if target != top else []
@@ -506,12 +539,10 @@ def in_place(target, name=None):
         except Failure as error:
             return top, [], [Refusal(str(error))]
         return top, [Move(name, top, top / layout.PRIMARY / name)], []
-    if is_bare(target):
-        return target, [], [Refusal(f"{target} {BARE}")]
     main = target / layout.PRIMARY
-    bare = bare_refusals(target)
+    bare = bare_in_folder(target)
     if bare:
-        return target, [], [Refusal(reason) for reason in bare]
+        return target, [], bare
     held = held_checkouts(target)
     if not held:
         return target, [], [Refusal(f"{target} is no git checkout and holds none", "name a checkout or a folder of "
@@ -545,7 +576,8 @@ class Listed:
 
 
 def worktree_list(checkout):
-    """A Listed per linked worktree of the repo of the primary checkout at checkout."""
+    """A Listed per linked worktree of the repo of checkout, a primary checkout, a bare repo or a
+    linked worktree of one, but checkout itself."""
     run = subprocess.run(["git", "worktree", "list", "--porcelain", "-z"], cwd=checkout, capture_output=True,
                          text=True, env=config.project_env())
     if run.returncode != 0:
@@ -562,6 +594,8 @@ def worktree_list(checkout):
             entry.lock = field[len("locked "):]
         elif field == "prunable" or field.startswith("prunable "):
             entry.prunable = True
+        elif field == "bare":
+            entry = None
         elif not field:
             out.append(entry)
             entry = None
@@ -648,10 +682,12 @@ def placement_refusals(move, moves):
     out = []
     if move.moves and taken(move.target, moves):
         out.append(Refusal(f"{move.target} exists"))
-    if (move.source / CONFIG).is_file():
+    fresh = isinstance(move, Bare) and move.fresh
+    text = move.tree_file(CONFIG) if fresh else None
+    if text is not None or (not fresh and (move.source / CONFIG).is_file()):
         try:
-            config.load(move.source)
-            own = hooks.own_hook(move.source)
+            config.loads(text) if fresh else config.load(move.source)
+            own = hooks.own_hook(move.common if fresh else move.source)
         except config.ConfigError as error:
             return out + [Refusal(str(error))]
         if own:
@@ -888,33 +924,86 @@ def aside(source):
     return source.parent / f".{source.name}.epicycle-move"
 
 
+def move_one(move, journal):
+    """Moves the checkout of move to its target, journaled: into a folder of its own through a
+    temporary sibling name, else by one rename."""
+    if not move.moves:
+        return
+    if move.source in move.target.parents:
+        mode = move.source.stat().st_mode & 0o7777
+        parked = aside(move.source)
+        journal.rename(move.source, parked)
+        journal.makedirs(move.target.parent)
+        move.source.chmod(mode)
+        journal.rename(parked, move.target)
+    else:
+        journal.makedirs(move.target.parent)
+        journal.rename(move.source, move.target)
+
+
+def undone(journal, error):
+    """Undoes journal after error; the Failure naming what stays changed, or where error is an OSError
+    or a Failure, that nothing moved; None for an interrupt undone whole."""
+    stuck = journal.rollback()
+    if stuck:
+        return Failure(f"cannot move the checkouts ({str(error) or type(error).__name__}), and these stay moved: "
+                       + "; ".join(stuck))
+    if isinstance(error, (OSError, Failure)):
+        return Failure(f"cannot move the checkouts, and moved none: {error}")
+    return None
+
+
 def move_checkouts(moves, journal=None):
-    """Moves each checkout to its target, journaled in journal: one into a folder of its own through
-    a temporary sibling name, the rest by a rename each. Any failure or interrupt undoes the
+    """Moves each checkout to its target, journaled in journal. Any failure or interrupt undoes the
     journal; a Failure names each checkout that stays moved."""
     journal = journal or Journal()
     try:
         for move in moves:
-            if not move.moves:
-                continue
-            if move.source in move.target.parents:
-                mode = move.source.stat().st_mode & 0o7777
-                parked = aside(move.source)
-                journal.rename(move.source, parked)
-                journal.makedirs(move.target.parent)
-                move.source.chmod(mode)
-                journal.rename(parked, move.target)
-            else:
-                journal.makedirs(move.target.parent)
-                journal.rename(move.source, move.target)
+            move_one(move, journal)
     except BaseException as error:
-        stuck = journal.rollback()
-        if stuck:
-            raise Failure(f"cannot move the checkouts ({str(error) or type(error).__name__}), and these stay moved: "
-                          + "; ".join(stuck)) from error
-        if isinstance(error, OSError):
-            raise Failure(f"cannot move the checkouts, and moved none: {error}") from error
-        raise
+        failure = undone(journal, error)
+        if failure is None:
+            raise
+        raise failure from error
+
+
+def place(moves, strays, linked):
+    """Moves the primary checkouts of moves, folding each Bare's, then the strays, then makes each
+    fresh Bare's, its place free once the strays left it; repairs each
+    primary's linked worktrees, linked: repo name -> its Worktrees, and checks each Bare's. One
+    Journal holds it all: any failure or interrupt undoes every step, the repairs included. Last,
+    deletes what each Bare parked."""
+    journal = Journal()
+    fresh = [move for move in moves if isinstance(move, Bare) and move.fresh]
+    try:
+        for move in moves:
+            present = [tree.path for tree in linked.get(move.name, []) if not tree.missing and tree.path.exists()]
+            if present:
+                home = move.common if isinstance(move, Bare) else move.source
+                journal.undo(lambda home=home, present=present: repair(home, present),
+                             f"the linked worktrees of {home} need: git -C {home} worktree repair")
+        for move in moves:
+            if isinstance(move, Bare) and move not in fresh:
+                move.place(journal)
+            elif move not in fresh:
+                move_one(move, journal)
+        for tree in strays:
+            move_one(tree, journal)
+        for move in fresh:
+            move.place(journal)
+        for move in moves:
+            repair(move.target, [tree.target for tree in linked.get(move.name, []) if tree.target.exists()])
+        for move in moves:
+            if isinstance(move, Bare):
+                move.check()
+    except BaseException as error:
+        failure = undone(journal, error)
+        if failure is None:
+            raise
+        raise failure from error
+    for move in moves:
+        if isinstance(move, Bare):
+            move.finish()
 
 
 def repair(primary, paths):
@@ -992,22 +1081,21 @@ def joined(specs, directory, cwd):
     """(the workspace root or None where none is known, the workspace it holds or None, a Move per
     checkout, the Refusals found) of the checkouts of specs joining one workspace at directory,
     default: the folder each sits in."""
-    refusals, found = [], []  # found: (Spec, its checkout's root)
+    refusals, found = [], []  # found: (Spec, its checkout's root or its bare repo's home, the bare repo or None)
     for item in specs:
         target = (cwd / item.value).resolve()
         top = layout.checkout_root(target) if target.exists() else None
-        if top is None and target.exists() and is_bare(target):
-            refusals.append(Refusal(f"{target} {BARE}"))
+        common = bare_common(top, target) if target.exists() else None
+        if common is not None:
+            found.append((item, bare_home(common), common))
         elif top is None:
             refusals.append(Refusal(f"{target} is no git checkout", "name a checkout's folder"))
-        elif bare_refusal(top):
-            refusals.append(Refusal(bare_refusal(top)))
         elif not is_primary(top):
             refusals.append(Refusal(no_primary(top)))
         else:
-            found.append((item, top))
+            found.append((item, top, None))
     if directory is None:
-        parents = sorted({top.parent for _, top in found})
+        parents = sorted({top.parent for _, top, _ in found})
         if len(parents) > 1:
             refusals.append(Refusal(f"the checkouts sit in {', '.join(map(str, parents))}",
                                     "name the workspace's folder: --dir <dir>"))
@@ -1026,9 +1114,9 @@ def joined(specs, directory, cwd):
     elif root.exists() and not root.is_dir():
         refusals.append(Refusal(f"{root} exists and is no folder"))
     moves, targets = [], {}
-    for item, top in found:
+    for item, top, common in found:
         try:
-            name = item.name or repo_name(origin_of(top))
+            name = item.name or repo_name(origin_of(common or top))
         except Failure as error:
             refusals.append(Refusal(str(error)))
             continue
@@ -1048,7 +1136,12 @@ def joined(specs, directory, cwd):
                                     "name one: <name>=<path>"))
             continue
         targets[target] = top
-        moves.append(Move(name, top, target))
+        if common is None:
+            moves.append(Move(name, top, target))
+            continue
+        move, reasons = bare_move(name, common, target, "convert")
+        moves.append(move)
+        refusals += reasons
     main = root / layout.PRIMARY
     plain = main.is_dir() and not main.is_symlink() and not (main / ".git").exists()
     if workspace is None and (main.exists() or main.is_symlink()) and not plain \
@@ -1057,6 +1150,293 @@ def joined(specs, directory, cwd):
                else "move it aside, then convert")
         refusals.append(Refusal(f"{main} exists, where the workspace holds its primary checkouts", fix))
     return root, workspace, first_into_main(moves, main), refusals
+
+
+# --- bare repos --------------------------------------------------------------------------------
+
+
+# The fetch refspec of origin a bare clone lacks.
+REFSPEC = "+refs/heads/*:refs/remotes/origin/*"
+
+
+def bare_git(common, *args):
+    """git's stdout run on the bare repo common; None where git fails."""
+    return read_git(f"--git-dir={common}", *args, cwd=common)
+
+
+class Bare(Move):
+    """The primary checkout a bare repo becomes at target: the linked worktree on its default branch
+    folds into it, else git fills a fresh one.
+
+    common   the bare repo
+    pointer  the .git file of the folder the repo stands for, naming it; None for none
+    branch   the default branch, the primary checkout's
+    fold     the Listed of the linked worktree that folds; None for a fresh primary
+    admin    the fold's admin dir in common
+    fetch    origin lacks a fetch refspec
+    source   the fold's worktree; else common
+    """
+
+    def __init__(self, name, common, target):
+        super().__init__(name, common, target)
+        self.common, self.branch, self.fold, self.admin = common, None, None, None
+        home = bare_home(common)
+        self.pointer = home / ".git" if home != common and (home / ".git").is_file() else None
+        self.refspecs = (bare_git(common, "config", "--get-all", "remote.origin.fetch") or "").splitlines()
+        self.fetch = not self.refspecs
+        self.parked = []  # what place parks, deleted by finish
+
+    @property
+    def fresh(self):
+        return self.fold is None
+
+    def tree_file(self, path):
+        """The text of path in the default branch's tree; None where it holds none."""
+        return bare_git(self.common, "show", f"refs/heads/{self.branch}:{path}") if self.branch else None
+
+    def tree_pin(self):
+        """(version, commit) the default branch's epicycle.json pins, each None where it names none."""
+        try:
+            data = json.loads(self.tree_file(CONFIG) or "{}")
+        except ValueError:
+            data = {}
+        data = data if isinstance(data, dict) else {}
+        return tuple(value if isinstance(value, str) and value else None for value in (data.get("version"),
+                                                                                         data.get("commit")))
+
+    def own_kit(self):
+        """The default branch's tree is the kit's own: it holds bin/epc, and its epicycle.json no pin."""
+        return (bool(self.branch) and self.tree_file(CONFIG) is not None and self.tree_pin()[0] is None
+                and bare_git(self.common, "cat-file", "-e", f"refs/heads/{self.branch}:{launcher.COMMAND}") is not None)
+
+    def parks(self):
+        """Each sibling name place parks a path at, as it sits before the moves."""
+        out = [aside(self.pointer)] if self.pointer else []
+        out.append(aside(self.common / "index"))
+        if self.fold and self.admin is not None:
+            out += [aside(self.source / ".git"), folded(self.common, self.admin.name)]
+        return out
+
+    def lines(self):
+        out = [f"fold the linked worktree {self.source} into the primary checkout {self.target}, its .git the bare "
+               f"repo {self.common}" if self.fold else
+               f"move the bare repo {self.common} to {self.target / '.git'} and check out {self.branch} in "
+               f"{self.target}, the primary checkout"]
+        out += [f"remove {self.pointer}, which names the bare repo"] if self.pointer else []
+        out += [f"set origin's fetch refspec {REFSPEC} in {self.target}, fetch origin and set origin/HEAD"] \
+            if self.fetch else []
+        return out
+
+    def place(self, journal):
+        """Makes the primary checkout, each step journaled: the bare repo moves to its .git, the fold's
+        index and HEAD reflog become the repo's, core.bare goes false and HEAD names the default
+        branch; a fresh primary takes its files from git reset --hard. What place parks, finish
+        deletes."""
+        primary, gitdir = self.target, self.target / ".git"
+        common = self.common
+        if common in gitdir.parents:
+            mode = common.stat().st_mode & 0o7777
+            journal.rename(common, aside(common))
+            common = aside(common)
+        if self.pointer is not None:
+            self.park(journal, self.pointer)
+        if self.fold:
+            move_one(Move(self.name, self.source, primary), journal)
+            self.park(journal, primary / ".git")
+        else:
+            journal.makedirs(primary)
+        if common != self.common:
+            self.common.chmod(mode)
+        journal.rename(common, gitdir)
+        index = gitdir / "index"
+        if index.exists():
+            self.park(journal, index)
+        admin = gitdir / self.admin.relative_to(self.common) if self.fold else None
+        if admin is not None and (admin / "index").is_file():
+            journal.rename(admin / "index", index)
+        for file in (gitdir / "config", gitdir / "config.worktree"):
+            value = read_git("config", "--file", str(file), "--get", "core.bare", cwd=primary) if file.is_file() \
+                else None
+            if value is not None:
+                journal.undo(lambda file=file, value=value: git("config", "--file", str(file), "core.bare", value,
+                                                                cwd=primary), f"{file} sets core.bare false")
+                git("config", "--file", str(file), "core.bare", "false", cwd=primary)
+        self.point_head(journal, gitdir)
+        if admin is not None:
+            self.take_reflog(journal, admin / "logs" / "HEAD", gitdir / "logs" / "HEAD")
+            journal.rename(admin, folded(gitdir, admin.name))
+            self.parked.append(folded(gitdir, admin.name))
+            return
+        orig = read_git("rev-parse", "-q", "--verify", "ORIG_HEAD", cwd=primary)
+        journal.undo(lambda: clear_tree(primary, orig), f"{primary} holds the files git reset --hard wrote")
+        git("-c", "core.logAllRefUpdates=false", "reset", "-q", "--hard", cwd=primary)
+
+    def park(self, journal, path):
+        self.parked.append(aside(path))
+        journal.rename(path, aside(path))
+
+    def take_reflog(self, journal, logs, held):
+        """Appends the fold's HEAD reflog, logs, to the repo's, held, journaled; the reftable format
+        keeps its reflogs in its tables, and there the fold's goes."""
+        if not logs.is_file():
+            return
+        journal.makedirs(held.parent)
+        size = held.stat().st_size if held.is_file() else None
+        journal.undo(lambda: cut(held, size), f"{held} holds the HEAD reflog of {self.source}")
+        with open(held, "ab") as out:
+            out.write(logs.read_bytes())
+
+    def point_head(self, journal, gitdir):
+        """Points HEAD of the repo at gitdir at the default branch, journaled."""
+        head = f"refs/heads/{self.branch}"
+        held = read_git(f"--git-dir={gitdir}", "symbolic-ref", "-q", "HEAD", cwd=self.target)
+        if held == head:
+            return
+        if held is not None:
+            back = ("symbolic-ref", "HEAD", held)
+        else:
+            back = ("update-ref", "--no-deref", "HEAD",
+                    git(f"--git-dir={gitdir}", "rev-parse", "HEAD", cwd=self.target))
+        journal.undo(lambda: git(f"--git-dir={gitdir}", *back, cwd=self.target), f"HEAD of {gitdir} names {head}")
+        git(f"--git-dir={gitdir}", "symbolic-ref", "HEAD", head, cwd=self.target)
+
+    def check(self):
+        """Raises a Failure where git reads the primary checkout as bare or its status fails."""
+        bare = read_git("rev-parse", "--is-bare-repository", cwd=self.target)
+        if bare != "false":
+            raise Failure(f"git reads {self.target} as {'a bare repo' if bare else 'no repo'}")
+        git("status", "--porcelain", cwd=self.target)
+
+    def finish(self):
+        """Deletes what place parked: the fold's admin dir and .git file, the pointer, a bare index."""
+        for path in self.parked:
+            try:
+                shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink()
+            except OSError as error:
+                print(f"epc: warning: cannot remove {path}: {error}", file=sys.stderr)
+
+    def fetch_origin(self):
+        """Gives origin its fetch refspec, fetches it and sets origin/HEAD; offline, warns."""
+        git("config", "remote.origin.fetch", REFSPEC, cwd=self.target)
+        try:
+            git("fetch", "-q", "origin", cwd=self.target)
+            git("remote", "set-head", "origin", "-a", cwd=self.target)
+        except Failure as error:
+            print(f"epc: warning: {error}; epc sync fetches origin", file=sys.stderr)
+
+
+def folded(gitdir, name):
+    """The sibling name the admin dir name of a fold takes in the repo gitdir until finish deletes it."""
+    return gitdir / f".{name}.epicycle-fold"
+
+
+def cut(path, size):
+    """Truncates the file at path to size; deletes it for None."""
+    if size is None:
+        with contextlib.suppress(FileNotFoundError):
+            path.unlink()
+    else:
+        os.truncate(path, size)
+
+
+def clear_tree(primary, orig):
+    """Undoes git reset --hard in the fresh primary checkout at primary: deletes all it holds but its
+    .git, the index, and ORIG_HEAD, or points it back at orig."""
+    for path in primary.iterdir():
+        if path.name == ".git":
+            continue
+        shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink()
+    with contextlib.suppress(FileNotFoundError):
+        (primary / ".git" / "index").unlink()
+    if orig is None:
+        read_git("update-ref", "-d", "ORIG_HEAD", cwd=primary)
+    else:
+        git("update-ref", "--no-deref", "ORIG_HEAD", orig, cwd=primary)
+
+
+def listed_branch(found):
+    """The branch of the Listed found, or the branch a rebase or bisect detached there."""
+    gitdir = layout.gitdir_of(found.path) if found.branch is None and found.path.exists() else None
+    return found.branch or (operation_branch(gitdir) if gitdir else None)
+
+
+def bare_move(name, common, target, then):
+    """(the Bare making a primary checkout of the repo name at target from the bare repo common, its
+    Refusals); then names the command to run again."""
+    move = Bare(name, common, target)
+    if bare_git(common, "config", "--type=bool", "--get", "remote.origin.mirror") == "true":
+        return move, [Refusal(f"{common} is a mirror clone, whose fetch overwrites its local branches",
+                              f"clone a checkout of its origin, then {then} that")]
+    out = [Refusal(f"{common} fetches origin into its local branches ({refspec}), so a fetch overwrites them",
+                   f"fetch into origin's remote branches: git --git-dir={common} config remote.origin.fetch "
+                   f"'{REFSPEC}'; then {then}")
+           for refspec in move.refspecs if refspec.partition(":")[2].startswith("refs/heads/")]
+    if bare_git(common, "config", "--get", "core.worktree") is not None:
+        out.append(Refusal(f"{common} sets core.worktree", f"unset it: git --git-dir={common} config --unset "
+                                                           f"core.worktree; then {then}"))
+    try:
+        listed = worktree_list(common)
+    except Failure as error:
+        return move, out + [Refusal(str(error))]
+    out += [Refusal(f"the worktree {found.path} sits in the bare repo {common}",
+                    f"move it out: git --git-dir={common} worktree move {found.path} <path>; then {then}")
+            for found in listed if common in found.path.parents]
+    origin_head = bare_git(common, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")
+    branch = (origin_head[len("origin/"):] if origin_head and origin_head.startswith("origin/")
+              else bare_git(common, "symbolic-ref", "-q", "--short", "HEAD"))
+    if branch is None:
+        return move, out + [Refusal(f"the default branch of {common} is unknown: its HEAD is detached",
+                                    f"point it at the default branch: git --git-dir={common} symbolic-ref HEAD "
+                                    f"refs/heads/<branch>; then {then}")]
+    move.branch = branch
+    if bare_git(common, "rev-parse", "-q", "--verify", f"refs/heads/{branch}^{{commit}}") is None:
+        return move, out + [Refusal(f"the default branch {branch} of {common} has no commits",
+                                    f"create it: git --git-dir={common} branch {branch} <commit>; then {then}")]
+    fold = next((found for found in listed if listed_branch(found) == branch), None)
+    if fold is not None:
+        move.fold, move.source, move.admin = fold, fold.path, layout.gitdir_of(fold.path)
+        out += fold_refusals(move, then)
+    out += [Refusal(f"{parked} exists", f"move it aside, then {then}") for parked in move.parks()
+            if os.path.lexists(parked)]
+    if fold is None:
+        return move, out
+    landing = Move(name, common, target / ".git")
+    out += [refusal for refusal in (parked_refusal(landing, then), filesystem_refusal(common, landing, then))
+            if refusal]
+    return move, out
+
+
+def fold_refusals(move, then):
+    """Each Refusal of the fold of move: a worktree missing, locked, or holding per-worktree config,
+    sparse-checkout, submodules or per-worktree refs; the primary checkout's own refusals name an
+    operation in progress."""
+    tree, admin, common = move.source, move.admin, move.common
+    reasons = []  # (what, its fix)
+    if move.fold.prunable or not tree.exists() or admin is None:
+        reasons.append(("is missing", f"bring it back, or prune it: git --git-dir={common} worktree prune"))
+    else:
+        if move.fold.lock is not None:
+            lock = f" ({move.fold.lock})" if move.fold.lock else ""
+            reasons.append((f"is locked{lock}", f"unlock it: git --git-dir={common} worktree unlock {tree}"))
+        settings = admin / "config.worktree"
+        if settings.is_file() and read_git("config", "--file", str(settings), "--list", cwd=tree):
+            reasons.append((f"holds per-worktree config in {settings}",
+                            f"move its settings to {common / 'config'} and empty {settings}"))
+        sparse = admin / "info" / "sparse-checkout"
+        if sparse.exists():
+            reasons.append((f"holds sparse-checkout patterns in {sparse}",
+                            f"disable it: git -C {tree} sparse-checkout disable, then delete {sparse}"))
+        if (admin / "modules").exists():
+            reasons.append((f"holds submodules in {admin / 'modules'}",
+                            f"deinit them: git -C {tree} submodule deinit --all, then delete {admin / 'modules'}"))
+        refs = read_git("for-each-ref", "--format=%(refname)", "refs/worktree/", "refs/bisect/", "refs/rewritten/",
+                        cwd=tree)
+        if refs:
+            reasons.append((f"holds the per-worktree refs {', '.join(refs.splitlines())}",
+                            f"end the operation holding them, or delete them: git -C {tree} update-ref -d <ref>"))
+    return [Refusal(f"the worktree {tree} holds the default branch {move.branch} and cannot fold into the primary "
+                    f"checkout: it {what}", f"{fix}; or put it on another branch: git -C {tree} switch -c <branch>; "
+                    f"then {then}") for what, fix in reasons]
 
 
 class Plan:
@@ -1104,14 +1484,26 @@ class Plan:
         self.strays = inner_first(tree for tree in trees if tree.moves)
         self.refusals += worktree_refusals(trees, self.moves, "convert")
         outside = [tree for tree in trees if tree.outside]
-        self.unplaced = bool(outside) and not worktrees
-        if self.unplaced:
+        bares = [move for move in moves if isinstance(move, Bare)]
+        self.refusals += [Refusal(f"the worktree {tree.path} holds {move.target}, the primary checkout of {move.name}, "
+                                  "and stays", f"move it out by hand, then {rerun}")
+                          for move in bares if move.fresh for tree in self.linked.get(move.name, [])
+                          if not tree.moves and (tree.source == move.target or tree.source in move.target.parents)]
+        self.unplaced = bool(outside or bares) and not worktrees
+        if self.unplaced and outside:
             self.refusals.append(Refusal(f"the linked worktrees {', '.join(str(tree.path) for tree in outside)} sit "
                                          "outside the layout; --worktrees moves them as the plan shows",
                                          f"review the plan, then run: {rerun}"))
+        if self.unplaced:
+            self.refusals += [Refusal(f"{move.common} is a bare repo; --worktrees makes it the primary checkout "
+                                      f"{move.target} as the plan shows", f"review the plan, then run: {rerun}")
+                              for move in bares]
         self.bases = base_lines(self.strays, trees)
         self.peers = self.folder_peers()
-        self.pinned = None if workspace else local_pin([move.source for move in moves])
+        fresh = [move for move in moves if isinstance(move, Bare) and move.fresh]
+        self.pinned = None if workspace else local_pin([move.source for move in moves if move not in fresh],
+                                                       [move.tree_pin() for move in fresh],
+                                                       any(move.own_kit() for move in fresh))
         self.updates = self.hand_updates()
 
     def place_worktrees(self):
@@ -1178,7 +1570,9 @@ class Plan:
                else f"the checkouts join the workspace {self.root}" if self.workspace
                else f"{self.root} becomes the workspace" if self.root else "the workspace's folder is unknown"]
         for move in self.moves:
-            if not self.relay:
+            if isinstance(move, Bare):
+                out += move.lines()
+            elif not self.relay:
                 out.append(f"move {move.source} to {move.target}" if move.moves
                            else f"keep {move.source} where it is")
             out += [f"move the linked worktree {tree.path} to {tree.target}"
@@ -1195,8 +1589,9 @@ class Plan:
         return out + ([f"refused: {refusal}" for refusal in self.refusals] if refusals else [])
 
     def run(self, releases):
-        """Executes the plan: places the version folder, moves the checkouts and the worktrees,
-        repairs the linked worktrees, writes the config, lays the workspace out, runs each moved
+        """Executes the plan: places the version folder, moves the checkouts and the worktrees, makes
+        each bare repo a primary checkout, repairs the linked worktrees, fetches origin into a bare
+        repo lacking its refspec, writes the config, lays the workspace out, runs each moved
         worktree's setup and gives each feature folder the moves filled its peers."""
         root = self.root
         version, commit = resolved_pin(self.pinned, releases) if self.workspace is None else (None, None)
@@ -1208,9 +1603,7 @@ class Plan:
                 for pid, command in holders(source):
                     print(f"epc: warning: process {pid} ({command}) works in {source}; it follows the checkout "
                           f"to {target}", file=sys.stderr)
-            move_checkouts([*self.moves, *self.strays])
-            for move in self.moves:
-                repair(move.target, [tree.target for tree in self.linked.get(move.name, []) if tree.target.exists()])
+            place(self.moves, self.strays, self.linked)
             if stage is not None:
                 placed = root / layout.VERSIONS / version
                 if not placed.exists():
@@ -1219,7 +1612,11 @@ class Plan:
         finally:
             if stage is not None:
                 shutil.rmtree(stage, ignore_errors=True)
-        remove_emptied(root, self.strays, [move.target for move in self.moves])
+        bares = [move for move in self.moves if isinstance(move, Bare)]
+        for move in bares:
+            if move.fetch:
+                move.fetch_origin()
+        remove_emptied(root, [*self.strays, *bares], [move.target for move in self.moves])
         if self.workspace is None:
             if write_config(root, self.remotes, version, commit):
                 print(f"epc: wrote {root / CONFIG}")
@@ -1277,8 +1674,9 @@ def convert(paths=(), directory=None, dry_run=False, worktrees=False, cwd=None, 
     names, becomes a workspace in place; a workspace already there is laid out again. Several, or a
     directory: each joins one workspace at directory (default: the folder each sits in), an existing
     one included. worktrees moves each linked worktree outside the layout to its branch folder; else
-    one refuses. Builds the Plan first; dry_run prints it and changes nothing, exiting 1 where a
-    refusal stands; a run refuses on any refusal, else prints the plan and executes it."""
+    one refuses, as does a bare repo, which worktrees makes a primary checkout. Builds the Plan
+    first; dry_run prints it and changes nothing, exiting 1 where a refusal stands; a run refuses on
+    any refusal, else prints the plan and executes it."""
     cwd = Path(cwd or Path.cwd())
     specs = [spec(path, url=False) for path in paths] or [Spec(".", None, ".")]
     rerun = shlex.join(["epc", "convert", *paths, *(["--dir", directory] if directory else []), "--worktrees"])

@@ -60,7 +60,10 @@ workspace's `.epicycle/<version>/`. Commands and options: the `bin/epc` header.
 
 `epc convert` asks nothing; its flags are the consent. `epc convert --dry-run` prints the plan:
 each move, each refusal with its fix, the by-hand updates. Linked worktrees move into the layout
-under `--worktrees` alone, each as a feature at `<branch folder>/<repo>`. Convert writes no
+under `--worktrees` alone, each as a feature at `<branch folder>/<repo>`. `--worktrees` also makes a
+bare repo the primary checkout `main/<repo>`: the linked worktree on the default branch folds into
+it, keeping its uncommitted work, else git checks the branch out afresh; a plain bare clone
+`repo.git` converts in place, and gains origin's fetch refspec. Convert writes no
 feature base: it prints a suggested `epicycleBase` and `epicycleStart` per feature, with the
 `git config` commands setting them; an unset base reads as the default branch.
 

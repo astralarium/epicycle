@@ -128,20 +128,36 @@ def read(root):
         raise ConfigError(f"{CONFIG} is missing at {root}")
     try:
         text = path.read_text(encoding="utf-8")
-        return text, json.loads(text, object_pairs_hook=Pairs)
+    except ValueError as error:
+        raise ConfigError(f"{CONFIG} is not valid JSON: {error}")
+    return text, parse(text)
+
+
+def parse(text):
+    """The parsed JSON of a config's text, each object a Pairs."""
+    try:
+        return json.loads(text, object_pairs_hook=Pairs)
     except ValueError as error:
         raise ConfigError(f"{CONFIG} is not valid JSON: {error}")
 
 
-def read_object(root):
-    data = read(root)[1]
+def as_object(data):
     if not isinstance(data, dict):
         raise ConfigError(f"{CONFIG} must be a JSON object")
     return data
 
 
+def read_object(root):
+    return as_object(read(root)[1])
+
+
 def load(root):
     return Config(read_object(root))
+
+
+def loads(text):
+    """The Config of a config's text."""
+    return Config(as_object(parse(text)))
 
 
 # The workspace config's fields: repos, name -> entry, and the workspace's pin.

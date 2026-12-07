@@ -87,25 +87,29 @@ Usage:
             checkout holding it becomes a workspace in place, its folder the workspace and the
             checkout moving to its `main/<repo>`, carrying all it holds; a folder of checkouts
             becomes a workspace holding each at `main/<repo>`, the repo named for its folder.
-            Several, or --dir: each checkout joins one workspace at <dir> (default: the folder
-            each sits in, its other checkouts staying), an existing workspace included, which
-            lists them and gives its folders their peers; a checkout is named <name>, else for its
-            origin. Inside a workspace, the workspace is laid out again, and a folder holding a
-            checkout of no repo of it is refused. Each linked worktree outside the layout becomes a
-            feature: --worktrees moves it to `<branch folder>/<repo>`, a worktree inside the
-            primary's tree travelling with it first, and runs its setup; without --worktrees it
-            refuses, printing the plan. A worktree at its place in the layout stays, peers
-            included. Prints a suggested `epicycleBase` and `epicycleStart` of each feature with
-            the `git config` commands setting them, and writes none. Repairs the linked worktrees,
-            checks git lists each moved one at its place, removes the folders the moves emptied,
-            then writes the config with each remote of each checkout, the pin, the shims, setup and
-            the harness as clone does. Refuses, before anything moves: a checkout or moving
-            worktree mid-rebase, merge, bisect, cherry-pick or revert; a moving worktree locked,
-            detached, missing, holding checked-out submodules, or whose place is taken, kept or
-            shared with another branch; a move across filesystems; a bare repo; a pin whose version
-            folder cannot be placed. Prunes, unlocks and switches nothing. A failed move puts every
-            checkout and worktree back; a rerun keeps the checkouts and the workspace's
-            `epicycle.json` (lib/epicycle/workspace.py)
+            Several, or --dir: each checkout joins one workspace at <dir> (default: the folder each
+            sits in, its other checkouts staying), an existing workspace included, which lists them
+            and gives its folders their peers; a checkout is named <name>, else for its origin.
+            Inside a workspace, the workspace is laid out again, and a folder holding a checkout of
+            no repo of it is refused. Each linked worktree outside the layout becomes a feature:
+            --worktrees moves it to `<branch folder>/<repo>`, a worktree inside the primary's tree
+            travelling with it first, and runs its setup; without --worktrees it refuses, printing
+            the plan. A worktree at its place in the layout stays, peers included. A bare repo
+            becomes the primary checkout under --worktrees alone: the worktree on the default
+            branch folds into it, else git checks that branch out afresh; a plain bare clone
+            converts in place and gains origin's fetch refspec. Prints a suggested `epicycleBase`
+            and `epicycleStart` of each feature with the `git config` commands setting them, and
+            writes none. Repairs the linked worktrees, checks git lists each moved one at its
+            place, removes the folders the moves emptied, then writes the config with each remote
+            of each checkout, the pin, the shims, setup and the harness as clone does. Refuses,
+            before anything moves: a checkout or moving worktree mid-rebase, merge, bisect,
+            cherry-pick or revert; a moving worktree locked, detached, missing, holding checked-out
+            submodules, or whose place is taken, kept or shared with another branch; a move across
+            filesystems; a mirror clone; a fold of a worktree holding per-worktree config,
+            sparse-checkout, submodules or per-worktree refs; a pin whose version folder cannot be
+            placed. Prunes, unlocks and switches nothing. A failed move puts every checkout and
+            worktree back; a rerun keeps the checkouts and the workspace's `epicycle.json`
+            (lib/epicycle/workspace.py)
   repo add  from anywhere in a workspace, adds each repo <url> as <name> (default: the repo's
             name, as git clone names it): clones each into `main/<name>` and checks its config
             and hooks before listing any, one failure removing every clone; lists them under the
@@ -991,7 +995,7 @@ def main():
     sub.add_argument("paths", nargs="*", metavar="[NAME=]PATH")
     sub.add_argument("--dir", help="the folder of the workspace the checkouts join")
     sub.add_argument("--worktrees", action="store_true", help="move each linked worktree outside the layout to "
-                     "its branch folder")
+                     "its branch folder, and make a bare repo a primary checkout")
     sub.add_argument("--dry-run", action="store_true", help="print the plan and change nothing")
     sub = commands.add_parser("repo").add_subparsers(dest="action", required=True).add_parser("add")
     sub.add_argument("urls", nargs="+", metavar="[NAME=]URL")
