@@ -8,6 +8,8 @@ Usage:
   epc doctor
   epc sync
   epc watch --pr [<repo>#]<n>... [--since <time>]
+  epc pr view <item> [-R <owner>/<repo>] [--untrusted]
+  epc issue view <item> [-R <owner>/<repo>] [--untrusted]
   epc hook <name> [<git's arguments>]
   epc guard < <PreToolUse payload> | epc guard --cwd <dir> -- <command>
   epc init [<dir>]
@@ -66,6 +68,10 @@ Usage:
             line per changed item, naming its repo where several are watched, and exits 0; an
             item updated at or after <time> (ISO 8601, UTC unless it names an offset) counts as
             changed; GitHub alone (lib/epicycle/watch.py)
+  pr view, issue view
+            prints the PR or issue <item> with its comments and reviews; text by authors
+            without write access is left out and counted, --untrusted prints it fenced; GitHub
+            alone (lib/epicycle/items.py)
   hook      runs this kit's hooks/<name> in the checkout holding the current directory, with
             git's arguments and standard input; the repo's shims call it (lib/epicycle/hooks.py);
             in a checkout holding no `epicycle.json`, the Git LFS pass-through alone; refuses
@@ -218,8 +224,8 @@ A checkout of the kit itself (it holds `bin/epc` and `lib/epicycle/`) runs its w
 doctor reads its `blocks/`, and install and update refuse.
 
 Environment: EPICYCLE_REMOTE (git URL of the kit), EPICYCLE_ARCHIVE (archive URL with
-{commit}), EPICYCLE_CACHE (archive cache directory); watch: EPICYCLE_GITHUB_API (API base
-URL), GH_TOKEN (default: `gh auth token`).
+{commit}), EPICYCLE_CACHE (archive cache directory); watch, pr and issue: EPICYCLE_GITHUB_API
+(API base URL), GH_TOKEN (default: `gh auth token`).
 """
 
 import os
@@ -1003,7 +1009,7 @@ def since_time(text):
 
 
 # The commands that change nothing; each other one refuses a git below kit_config.GIT_FLOOR.
-READ_ONLY = ("doctor", "watch", "worktree list")
+READ_ONLY = ("doctor", "watch", "worktree list", "pr view", "issue view")
 
 
 def main():
@@ -1053,6 +1059,12 @@ def main():
                      help="PRs of the feature: N of the checkout's repo, REPO#N of the workspace's repo REPO")
     sub.add_argument("--since", type=since_time, metavar="TIME",
                      help="count each item updated at or after TIME (ISO 8601) as changed")
+    for kind in ("pr", "issue"):
+        sub = commands.add_parser(kind).add_subparsers(dest="action", required=True).add_parser("view")
+        sub.add_argument("item", help="<n>, #<n>, <owner>/<repo>#<n> or its URL")
+        sub.add_argument("-R", "--repo", metavar="OWNER/REPO", help="the repo of a bare number")
+        sub.add_argument("--untrusted", action="store_true",
+                         help="print the text of authors without write access, fenced")
     args = parser.parse_args()
     label = " ".join(filter(None, (args.command, getattr(args, "action", None))))
     try:
@@ -1079,6 +1091,12 @@ def main():
             held = layout.find_workspace(Path.cwd())
             return watch.main(args.prs, layout.checkout_root(Path.cwd()),
                               kit_config.load_workspace(held) if held else None, args.since)
+        if args.command in ("pr", "issue"):
+            from epicycle import items
+            try:
+                return items.view(args.command, args.item, args.repo, args.untrusted)
+            except items.Failure as error:
+                raise Failure(str(error)) from None
         if args.command == "doctor":
             return doctor()
         if args.command == "sync":
