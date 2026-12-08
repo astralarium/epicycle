@@ -32,9 +32,8 @@ A result a subagent reports counts once you rerun it.
 - A senior-tier subagent writes the epic issue and its feature issues, as sub-issues, from
   `templates/epic.md` and `templates/feature.md`, following the spec, increments and accepted
   designs `AGENTS.md` names. You write a change's feature issue.
-- The epic issue sits in the lead repo. Each repo the epic changes holds its milestone, the
-  description holding `Epic: <owner>/<repo>#<n>`; a public repo's milestone names no private
-  epic.
+- The epic issue sits in the lead repo. Each repo the epic changes holds its milestone, whose
+  description holds `Epic: <owner>/<repo>#<n>`; a public repo's milestone names no private epic.
 - A feature gives its branch, base and repos; each task one repo, goal, interface, files,
   acceptance tests named as sentences, check and Verified by, and the spec sections and
   acceptance entries, where `AGENTS.md` names them.
@@ -56,12 +55,14 @@ the user.
 Run `epc sync` at the start of each session. A feature's worktree:
 `epc worktree add <branch> [--base <ref>] [--repo <name>]`. A task's:
 `epc worktree add --task <n> <branch>`; a fix task's:
-`epc worktree add --task <n> <branch> --title <title>`. Before a feature's first task, the
-base check passes in its worktree and the epic preconditions `AGENTS.md` names hold. Each
-screen the feature needs is accepted, where `AGENTS.md` names accepted designs; else the design
-skill proposes it and its acceptance goes to the user as an item. An `epc` warning that a repo
-holds no check becomes an `epc pr needs` item proposing a `check.commit` once the first squash
-opens the draft PR. Independent tasks with disjoint files run at once; the rest in plan order.
+`epc worktree add --task <n> <branch> --title <title>`. Before a feature's first task, the base
+check passes in its worktree and the epic preconditions `AGENTS.md` names hold. Each screen the
+feature needs is accepted, where `AGENTS.md` names accepted designs; else the design skill
+proposes it and its acceptance goes to the user as an item. `epc` warns at each checkout it adds
+where a repo holds no check; raise one `epc pr needs` item per repo proposing a `check.commit`
+once the first squash opens the draft PR. Where its verify skill gives none either, skip the
+base check; each task's check and `check.merge` are the tests the tasks add. Independent tasks
+with disjoint files run at once; the rest in plan order.
 
 1. **Implement.** A worker-tier `implementer` commits each checked step on the task branch.
 2. **Check.** Rerun the task's check on the branch head. Red: the same implementer gets the
@@ -84,10 +85,9 @@ Each route runs once per task:
 
 - **Late fix**: round 3 ends with blocking findings, or their count stops falling, and the
   implementer accepts them. It fixes them; the reviewer confirms once.
-- **Dispute**: at the Late fix trigger the implementer disputes a finding; or a finding
-  reopens; or a fix undoes an earlier one. A fresh senior-tier `reviewer` rules on the goal,
-  the spec text and both positions; the implementer fixes what it upholds; that reviewer
-  confirms once.
+- **Dispute**: at the Late fix trigger the implementer disputes a finding; or a finding reopens;
+  or a fix undoes an earlier one. A fresh senior-tier `reviewer` rules on the goal, the spec
+  text and both positions; the implementer fixes what it upholds; that reviewer confirms once.
 - **Stuck check**: the same check failure twice, or a third red check. One senior-tier
   `implementer` pass.
 - **Re-plan**: the implementer needs files outside the task. Re-scope or split the task in

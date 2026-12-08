@@ -1,5 +1,5 @@
-"""The implementer and reviewer agents against their roles, the deliver skill's briefs and the
-conventions block."""
+"""The implementer and reviewer agents against their roles, the deliver skill's briefs, the
+conventions block and the verify block's check."""
 
 import re
 import sys
@@ -19,6 +19,7 @@ IMPLEMENTER = ROOT / "agents" / "implementer.md"
 REVIEWER = ROOT / "agents" / "reviewer.md"
 DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
 CONVENTIONS = ROOT / "blocks" / "conventions.md"
+VERIFY = ROOT / "blocks" / "verify.md"
 SHARED_RUN = 5
 
 IMPLEMENTER_DUTIES = {
@@ -95,6 +96,16 @@ class AgentsTest(unittest.TestCase):
             with self.subTest(duty=duty):
                 self.assertRegex(text, pattern)
         self.assertIn(flat(" ".join(REVIEWS_LINES)), text)
+
+    def test_the_implementer_the_reviewer_and_the_verify_block_name_the_workspace_entrys_check(self):
+        for path in (IMPLEMENTER, REVIEWER, VERIFY):
+            with self.subTest(path=path.name):
+                text = flat(body(path))
+                self.assertIn("the check is `check.commit` of the repo's `epicycle.json`, or, in a repo without one, "
+                              "of the workspace's entry for the repo", text)
+                self.assertRegex(text, r"verify skill gives no check and that `epc` warns holds no check has none"
+                                 if path != VERIFY else r"With Check per change kind left out too, a repo `epc` warns "
+                                 r"holds no check has none")
 
     def test_the_implementer_agent_commits_on_the_task_branch_and_leaves_the_landing_to_the_orchestrator(self):
         text = flat(body(IMPLEMENTER))

@@ -206,7 +206,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertEqual(keys(section(self.text, "on"), 2), ["workflow_dispatch"])
         self.assertRegex(self.jobs["check"], r"(?m)^    uses: \./\.github/workflows/check\.yml$")
         self.assertEqual(self.needs("check"), {"main"})
-        self.assertEqual([name for name, job in self.jobs.items() if "epicycle.release" in job], ["tag"])
+        self.assertEqual([name for name, job in self.jobs.items() if re.search(r"-m epicycle\.release\b", job)], ["tag"])
         self.assertIn("check", self.needs("tag"))
         steps = section(self.jobs["tag"], "steps", 4)
         checkout = re.match(r"      - uses: actions/checkout@.*\n((?:        .*\n)*)", steps)
@@ -214,7 +214,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertIn("tag", self.needs("publish"))
 
     def test_the_release_workflow_fails_a_run_off_main(self):
-        guard = re.search(r"^      - env:\n          REF: \$\{\{ github\.ref \}\}\n        run: \|\n((?:          .*\n)+)",
+        guard = re.search(r"^      - env:\n          REF: \$\{\{ github\.ref \}\}\n        run: \|\n((?:          .*\n|[ \t]*\n)+)",
                           self.jobs["main"], re.M)
         script = "".join(line[10:] + "\n" for line in guard.group(1).splitlines())
         for ref, status, said in (("refs/heads/main", 0, ""), ("refs/heads/feat/x", 1, "release: run on main")):

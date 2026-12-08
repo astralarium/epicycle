@@ -24,10 +24,11 @@ The project part below provides, under these names:
 - **Golden file at a revision**: how to view a golden file as of a commit;
 - **Review scratch folder**: where reviewers write scratch files.
 
-A part left out falls back: the check is `check.commit`, a golden file comes from
-`git show <revision>:<path>`, scratch files go in a `mktemp -d` folder. With the check part
-left out too, a repo holding no `check.commit` has no check: `epc` warns, and the user gets an
-item proposing one.
+A part left out falls back: the check is `check.commit` of the repo's `epicycle.json`, or, in a
+repo without one, of the workspace's entry for the repo, a golden file comes from
+`git show <revision>:<path>`, scratch files go in a `mktemp -d` folder. With Check per change
+kind left out too, a repo `epc` warns holds no check has none, and the user gets an item
+proposing one.
 <!-- epicycle:verify -->
 
 ## Checks

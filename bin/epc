@@ -226,9 +226,11 @@ WORKFLOW_HOMES = {
     "Commit format": "the conventions block states it; delete it",
     "Branches": "the conventions block states them: <type>/<slug>; delete it",
     "Worktree": "deliver names its epc worktree commands; delete it",
-    "Base check": "the verify skill holds it, else check.commit of epicycle.json",
-    "Gates": "the verify skill holds the check per change kind, else check.commit of epicycle.json; "
-             "check.merge of epicycle.json runs at each feature's end, before its PR is marked ready",
+    "Base check": "the verify skill holds it, else check.commit of the repo's epicycle.json, or, in a repo without "
+                  "one, of the workspace's entry for the repo",
+    "Gates": "the verify skill holds the check per change kind, else check.commit of the repo's epicycle.json, or, "
+             "in a repo without one, of the workspace's entry for the repo; "
+             "check.merge runs at each feature's end, before its PR is marked ready",
     "Always reviewed": "deliver reviews every task and each feature at its end; delete it",
     "Architecture": OWN_PROSE,
     "Acceptance": OWN_PROSE,
@@ -762,6 +764,8 @@ def checkout_problems(workspace, root):
         problems.append(f"link {CLAUDE_MD} is broken; it points at {os.readlink(claude)}: delete it, then epc install")
     elif not claude.exists():
         problems.append(f"{CLAUDE_MD} is missing; epc install creates it importing {AGENTS_MD}")
+    elif not claude.is_file():
+        problems.append(f"{CLAUDE_MD} is no file; delete it, then epc install")
     problems += check_claude_import(root)
     problems += check_workflow(root)
     return problems

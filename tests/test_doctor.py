@@ -189,6 +189,13 @@ class DoctorTest(KitTest):
         self.assertIn("epc doctor: main/consumer: CLAUDE.md is missing; epc install creates it importing AGENTS.md\n",
                       result.stderr)
 
+    def test_epc_doctor_names_a_claude_md_that_is_a_directory(self):
+        path = self.consumer()
+        (path / "CLAUDE.md").unlink()
+        (path / "CLAUDE.md").mkdir()
+        result = self.epc(path.parent.parent, "doctor", ok=False)
+        self.assertIn("epc doctor: main/consumer: CLAUDE.md is no file; delete it, then epc install\n", result.stderr)
+
     def test_epc_doctor_names_a_claude_md_link_pointing_at_nothing(self):
         path = self.consumer()
         (path / "CLAUDE.md").unlink()
