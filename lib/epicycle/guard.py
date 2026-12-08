@@ -5,11 +5,11 @@ Each simple command is judged against the checkout it targets: a literal `cd` or
 it in the text, else the payload's cwd. Rules apply to a target inside a workspace, and to a linked
 worktree of a workspace's repo sitting outside it: some in every checkout, some in the checkouts
 that move only by fast-forward (the primary checkout, feature worktrees and peers). The layout
-names a checkout's kind from its place and its peer lock, read as files. A task worktree, a
-worktree outside the workspace and a target the guard cannot resolve (a variable, a directory not
-yet created) take the every-checkout rules alone. Text the shell refuses to run (an unclosed
-quote) passes. Scope: an agent's mistakes. A command written to get around the guard is out of
-scope; the remote's ruleset and PR review are the backstop.
+names a checkout's kind from its place and its peer lock, read as files. A task worktree and a
+worktree outside the workspace take the every-checkout rules alone; a target the guard cannot
+resolve (a variable, `cd -`, `pushd +1`) takes them but for the branch-name rules. Text the shell
+refuses to run (an unclosed quote) passes. Scope: an agent's mistakes. A command written to get
+around the guard is out of scope; the remote's ruleset and PR review are the backstop.
 """
 
 import json
@@ -23,6 +23,8 @@ from . import layout
 
 # Where a rule applies.
 EVERY = "every checkout"
+# Every checkout, where the guard resolves the target: a scratch repo of its own passes.
+RESOLVED = "every resolved checkout"
 FAST_FORWARD = "the primary checkout, feature worktrees and peers"
 # The kinds of checkout a command targets: one that moves only by fast-forward; any other in a
 # workspace, or a target the guard cannot resolve.
@@ -43,6 +45,11 @@ def first_argument(found, arguments, words):
 
 def last_argument(found, arguments, words):
     return arguments[-1:]
+
+
+def path_folder(found, arguments, words):
+    """The last folder of the path `git worktree add <path>` names its new branch after."""
+    return [os.path.basename(arguments[0].rstrip("/"))] if len(arguments) == 1 else []
 
 
 def pushed(found, arguments, words):
@@ -70,44 +77,54 @@ class Rule(NamedTuple):
 HELP = ("-h", "--help")
 # Options acting on an operation under way.
 RESUME = ("--abort", "--continue", "--quit", "--skip", "--edit-todo", "--show-current-patch")
-# A branch name lacking the `/` of `<type>/<slug>`.
-UNSLASHED = re.compile(r"[^/]+")
+# Options of `git am` resuming after a conflict, beside RESUME.
+AM_RESUME = ("--resolved", "-r", "--allow-empty", "--retry")
+DRY_RUN = ("--dry-run",)
+# A branch name lacking the `/` of `<type>/<slug>`; a name holding a variable or a substitution is
+# unknown.
+UNSLASHED = re.compile(r"[^/$`]+")
 TASK_BRANCH = re.compile(r"(refs/heads/)?task/.+")
 UNSLASHED_REASON = "names a branch without /; name it <type>/<slug>"
 # Options of `git branch` other than creating one from its first argument: list, delete, move, copy,
 # upstream, describe; and force, which mostly resets an existing branch.
-BRANCH_MODES = ("-f", "--force", "-d", "-D", "--delete", "-m", "-M", "--move", "-c", "-C", "--copy", "-l", "--list", "-a", "--all",
-                "-r", "--remotes", "-v", "--verbose", "-i", "--ignore-case", "--contains", "--no-contains",
-                "--merged", "--no-merged", "--points-at", "--format", "--sort", "--column", "-u",
-                "--set-upstream-to", "--unset-upstream", "--edit-description", "--show-current") + HELP
+BRANCH_MODES = ("-f", "--force", "-d", "-D", "--delete", "-m", "-M", "--move", "-c", "-C", "--copy",
+                "-l", "--list", "-a", "--all", "-r", "--remotes", "-v", "--verbose", "-i", "--ignore-case",
+                "--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--format", "--sort",
+                "--column", "-u", "--set-upstream-to", "--unset-upstream", "--edit-description",
+                "--show-current") + HELP
 
 RULES = (
     Rule("git commit", ("-n", "--no-verify"), EVERY, "skips the hooks"),
     Rule("git push", ("--no-verify",), EVERY, "skips the hooks"),
-    Rule("git push", (), EVERY, "sends a task branch; task branches stay local", names=pushed, bad=TASK_BRANCH),
+    Rule("git push", (), EVERY, "sends a task branch; task branches stay local", unless=DRY_RUN + ("-n",),
+         names=pushed, bad=TASK_BRANCH),
     Rule("git stash", (), EVERY, "uses the one stash list every worktree shares; commit work in progress on "
          "your branch", unless=HELP, allow=("list", "show")),
     Rule("gh pr", ("merge",), EVERY, "is the user's call"),
-    Rule("git branch", (), EVERY, UNSLASHED_REASON, unless=BRANCH_MODES, names=first_argument, bad=UNSLASHED),
-    Rule("git branch", ("-m", "-M", "--move", "-c", "-C", "--copy"), EVERY, UNSLASHED_REASON, names=last_argument,
-         bad=UNSLASHED),
-    # The force forms (switch -C, checkout -B, worktree add -B) mostly reset an existing branch: they pass.
-    Rule("git switch", ("-c", "--create"), EVERY, UNSLASHED_REASON, names=option_values, bad=UNSLASHED),
-    Rule("git checkout", ("-b",), EVERY, UNSLASHED_REASON, names=option_values, bad=UNSLASHED),
-    Rule("git worktree add", ("-b",), EVERY, UNSLASHED_REASON, names=option_values, bad=UNSLASHED),
+    Rule("git branch", (), RESOLVED, UNSLASHED_REASON, unless=BRANCH_MODES, names=first_argument, bad=UNSLASHED),
+    Rule("git branch", ("-m", "-M", "--move", "-c", "-C", "--copy"), RESOLVED, UNSLASHED_REASON,
+         names=last_argument, bad=UNSLASHED),
+    # The force forms (branch -f, switch -C, checkout -B, worktree add -B) mostly reset an existing
+    # branch: they pass.
+    Rule("git switch", ("-c", "--create", "--orphan"), RESOLVED, UNSLASHED_REASON, names=option_values, bad=UNSLASHED),
+    Rule("git checkout", ("-b", "--orphan"), RESOLVED, UNSLASHED_REASON, names=option_values, bad=UNSLASHED),
+    Rule("git worktree add", ("-b",), RESOLVED, UNSLASHED_REASON, names=option_values, bad=UNSLASHED),
+    Rule("git worktree add", (), RESOLVED, "names a new branch after the path's last folder; add -b <type>/<slug>",
+         unless=("-b", "-B", "-d", "--detach") + HELP, names=path_folder, bad=UNSLASHED),
     Rule("git reset", ("--hard",), FAST_FORWARD, "discards uncommitted work"),
     Rule("git checkout", ("-f", "--force"), FAST_FORWARD, "discards uncommitted work"),
     Rule("git switch", ("-f", "--force", "--discard-changes"), FAST_FORWARD, "discards uncommitted work"),
     Rule("git clean", ("-f", "--force"), FAST_FORWARD, "deletes untracked files", unless=("-n", "--dry-run")),
-    Rule("git commit", (), FAST_FORWARD, "adds a commit", unless=HELP),
+    Rule("git commit", (), FAST_FORWARD, "adds a commit", unless=DRY_RUN + HELP),
     Rule("git revert", (), FAST_FORWARD, "adds a commit", unless=RESUME + HELP),
     Rule("git cherry-pick", (), FAST_FORWARD, "adds a commit", unless=RESUME + HELP),
-    Rule("git am", (), FAST_FORWARD, "adds a commit", unless=RESUME + HELP),
+    Rule("git am", (), FAST_FORWARD, "adds a commit", unless=RESUME + AM_RESUME + HELP),
     Rule("git rebase", (), FAST_FORWARD, "rewrites the branch", unless=RESUME + HELP),
     Rule("git switch", (), FAST_FORWARD, "changes the checkout's branch", unless=HELP),
     Rule("git merge", (), FAST_FORWARD, "without --ff-only can make a merge commit",
          unless=("--ff-only",) + RESUME + HELP),
-    Rule("git pull", (), FAST_FORWARD, "without --ff-only can make a merge commit", unless=("--ff-only",) + HELP),
+    Rule("git pull", (), FAST_FORWARD, "without --ff-only can make a merge commit",
+         unless=("--ff-only",) + DRY_RUN + HELP),
 )
 
 
@@ -517,21 +534,32 @@ class Checkouts:
         return FAST_FORWARD_CHECKOUT if place.kind in FAST_FORWARD_KINDS else OTHER_CHECKOUT
 
 
-def judge(words, here, checkouts):
-    """(the reason to block the simple command `words` run in `here`, or None; the directory the
-    commands after it run in)."""
+def judge(words, here, stack, checkouts):
+    """(the reason to block the simple command `words` run in `here` with the pushd stack `stack`,
+    or None; the directory the commands after it run in; the stack after it)."""
     words = command_words(words)
     if not words:
-        return None, here
+        return None, here, stack
     name = os.path.basename(words[0])
     if name == "cd":
-        return None, cd_target(words[1:], here)
+        return None, cd_target(words[1:], here), stack
+    # `pushd <dir>` and `popd` keep a stack of directories; a popd on an empty stack fails and stays;
+    # their other forms rotate the stack, unknown.
+    args = [word for word in words[1:] if word != "--"]
+    if name == "pushd":
+        if len(args) == 1 and not args[0].startswith(("-", "+")):
+            return None, resolve(args[0], here), stack + (here,)
+        return None, None, ()
+    if name == "popd":
+        if args:
+            return None, None, ()
+        return (None, stack[-1], stack[:-1]) if stack else (None, here, stack)
     if name in SHELLS:
         script = shell_script(words[1:])
-        return (None if script is None else check(script, here, checkouts)), here
+        return (None if script is None else check(script, here, checkouts)), here, stack
     parsed = invocation(name, words[1:], here)
     if parsed is None:
-        return None, here
+        return None, here, stack
     command, found, arguments, following, target = parsed
     options = {option for option, _ in found}
     for rule in RULES:
@@ -548,11 +576,12 @@ def judge(words, here, checkouts):
         if rule.names and not any(rule.bad.fullmatch(name) for name in rule.names(found, arguments, rule.words)):
             continue
         kind = checkouts(target)
-        if kind and (rule.where == EVERY or kind == FAST_FORWARD_CHECKOUT):
+        if kind and (rule.where == EVERY or rule.where == RESOLVED and target is not None
+                     or kind == FAST_FORWARD_CHECKOUT):
             place = (" in the primary checkout, a feature worktree or a peer; work in a task worktree"
                      if rule.where == FAST_FORWARD else "")
-            return f"{named} {rule.reason}{place}", here
-    return None, here
+            return f"{named} {rule.reason}{place}", here, stack
+    return None, here, stack
 
 
 def check(command, cwd, checkouts=None):
@@ -563,22 +592,22 @@ def check(command, cwd, checkouts=None):
         tokens = scan(command, commands=commands)[0]
     except Unparseable:
         return None
-    here, scopes, before = cwd, [], ""
+    here, stack, scopes, before = cwd, (), [], ""
     for words, bodies, operator in simple_commands(tokens, commands):
         for body in bodies:
             reason = check(body, here, checkouts)
             if reason:
                 return reason
-        reason, after = judge(words, here, checkouts)
+        reason, after, stack_after = judge(words, here, stack, checkouts)
         if reason:
             return reason
         if before not in SUBSHELL_BEFORE and operator not in SUBSHELL_AFTER:
-            here = after
+            here, stack = after, stack_after
         before = operator
         if operator == "(":
-            scopes.append(here)
+            scopes.append((here, stack))
         elif operator == ")" and scopes:
-            here = scopes.pop()
+            here, stack = scopes.pop()
     return None
 
 

@@ -143,7 +143,7 @@ where the remote offers no ruleset.
 The guard stops agent commands the hooks cannot see: in every checkout, skipping the hooks,
 using the shared stash, merging a pull request, naming a new branch without `/` and pushing a
 task branch; in the primary checkout, feature worktrees and peers, which move only by
-fast-forward, discarding uncommitted work and every commit, rebase, branch switch and merge but
+fast-forward, discarding uncommitted work and every commit, rebase, `git switch` and merge but
 `--ff-only`. Agents commit in task worktrees. Codex runs it once you approve its hook with
 `/hooks`.
 

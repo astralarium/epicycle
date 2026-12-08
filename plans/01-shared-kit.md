@@ -417,7 +417,7 @@ the workspace, so they land with it: tasks 4.2, 4.3, 4.6 and 4.7.
 | 4 | `feat/workspaces` | 4.1 layout and workspace config; 4.2 version folders, `epc` from anywhere; 4.3 hook shims; 4.4 clone; 4.5 convert; 4.6 the workspace as the agent harness; 4.7 no kit copy in a repo; 4.8 doctor in a workspace; 4.9 repo add; 4.10 milestone fixes; 4.11 one layout, remotes; 4.12 convert fixes; 4.13 milestone fixes | the layout function, the workspace config, `epc clone`, `convert`, `repo add`, `epc` the same from anywhere; distribution by version folders, hook shims and the harness at the workspace root |
 | 5 | `feat/worktree-commands` | 5.1 worktree add; 5.2 worktree remove; 5.3 every repo in every folder; 5.4 sync; 5.5 worktree squash; 5.6 several repos per command; 5.7 convert places worktrees; 5.8 convert a bare repo; 5.9 milestone fixes; 5.10 worktree and sync fixes; 5.11 convert fixes; 5.12 final fixes | `epc worktree add`, `worktree remove`, peers, `sync` (unused version folders and moved workspaces too), `worktree squash`; `init`, and several repos, paths, branches or PRs per command; `convert --dry-run`, `--worktrees` and bare repos |
 | 6 | `feat/worktree-list` | 6.1 worktree list; 6.2 final fixes; 6.3 last fixes | `epc worktree list` |
-| 7 | `feat/guard-worktrees` | 7.1 guard for the layout | the guard's branch, primary-checkout and feature-worktree rules |
+| 7 | `feat/guard-worktrees` | 7.1 guard for the layout; 7.2 final fixes | the guard's branch, primary-checkout and feature-worktree rules |
 | 8 | `feat/deliver-essentials` | 8.1 deliver, the essentials; 8.2 agents and conventions on the delivery model | deliver rewritten on the delivery model, generic, at most 90 lines |
 | 9 | `feat/install-scaffold` | 9.1 install scaffolding; 9.2 the README as essentials | a repo's first install; the README |
 | 10 | `docs/close` | 10.1 close | the kit matching what the consumers use |
@@ -1757,20 +1757,25 @@ consumer edit, except 1.8 and 1.9:
   - `git worktree add -b <type>/<slug>` passes from every checkout, the primary included:
     it changes no checkout's branch.
   - Everywhere: creating a branch whose name has no `/`, through `branch <x>`,
-    `switch -c`/`-C`, `checkout -b`/`-B`, `worktree add -b`/`-B`, `branch -m` or
-    `git branch -c`/`-C`; pushing a `task/*` branch.
+    `switch -c`/`--orphan`, `checkout -b`/`--orphan`, `worktree add -b`, `worktree add <path>`
+    alone, `branch -m` or `git branch -c`/`-C`; pushing a `task/*` branch. A name holding `$`
+    or a backtick is unknown and passes.
   - The primary checkout and feature worktrees: `commit`, `revert`, `cherry-pick`, `rebase`,
     `am`, `switch`, and `merge` or `pull` without `--ff-only`, beside today's discard rules;
-    `--abort`, `--continue` and `--quit` pass.
+    resuming an operation (`--abort`, `--continue`, …, `am --resolved`) and a dry run pass.
   - The layout's reverse function (task 4.1) names a checkout's kind from its place and, for
     a peer, from its lock: the `.git` file and the gitdir's `locked` file read as files, no
     git command. A peer, in a feature or a task folder, is judged as a feature worktree; its
-    lock blocks no commit, so the guard's rule does. A task worktree, a worktree outside a
-    workspace and a target the guard cannot resolve take the everywhere rules alone.
+    lock blocks no commit, so the guard's rule does. A task worktree and a worktree outside a
+    workspace take the everywhere rules alone; a target the guard cannot resolve takes them
+    but for the branch-name rules.
   - The guard runs for a target inside a workspace (task 4.6).
-  - Accepted misses: `reset` without `--hard`, `checkout <branch>`; a target set by `pushd`,
-    `cd -` or `$PWD` stays unresolved; a `task/*` push spelled as a refspec's right side; a push
-    naming no task branch (`git push`, `HEAD`); a branch made by a force form (`-f`, `-C`, `-B`).
+  - Accepted misses: `reset` without `--hard`, `checkout <branch>`; a target set by `cd -`,
+    `$PWD`, a variable or a `pushd` rotating the stack (`pushd +1`) stays unresolved; a
+    `task/*` push spelled as a refspec's right side; a push naming no task branch (`git push`,
+    `HEAD`, `--all`, `--mirror`, `--branches`); a branch made by a force form (`branch -f`,
+    `switch -C`, `checkout -B`, `worktree add -B`); a slashless branch where the target is
+    unresolved (a scratch repo, `cd "$(mktemp -d)"`).
   - The conventions block's Git part names these rules.
 - **Interface**: `!`. Consumer edit: none in files; agents commit in task worktrees alone, so
   each checkout becomes a workspace first (`epc convert`).
@@ -1803,6 +1808,37 @@ consumer edit, except 1.8 and 1.9:
   - The rules hold in a several-repo workspace's checkouts.
 - **Acceptance checks**: each rule is one table row; the guard's rules run no git command,
   the `.git` file and the `locked` file being read as files.
+- **Check**: `./check`.
+- **Verified by**: agent.
+
+### 7.2 Final fixes
+
+- **Feature**: 7, `feat/guard-worktrees`.
+- **Goal**: the fixes of feature 7's final review.
+  - A branch name holding `$` or a backtick (`"$branch"`, `${BRANCH}`, a substitution) is
+    unknown and passes the branch-name rules, as `resolve()` treats a target.
+  - `pushd <dir>` moves the target as `cd` does and `popd` restores it from a stack, scoped
+    like a subshell's; an unresolvable `pushd` argument leaves the target unresolved, and so
+    does any other form of `pushd` or `popd`. A `popd` on an empty stack stays.
+  - `git worktree add <path>` with one path and none of `-b`, `-B`, `--detach` names its new
+    branch after the path's last folder, `--orphan` included: blocked everywhere, naming
+    `-b <type>/<slug>`. `checkout --orphan` and `switch --orphan` take the branch-name rule.
+  - The branch-name rows apply where the target resolves; an unresolved target passes them
+    and takes the other everywhere rules.
+  - `git am --resolved`, `-r`, `--allow-empty` and `--retry` resume; `git push --dry-run`,
+    `git commit --dry-run` and `git pull --dry-run` pass.
+  - `git push --all`, `--mirror` and `--branches` pass, an accepted miss.
+  - The conventions block, the README and task 7.1 name the passing force forms and the
+    resuming options as they are.
+- **Repo**: kit. Files: `lib/epicycle/guard.py`, `tests/test_guard.py`, `blocks/conventions.md`,
+  `AGENTS.md`, `README.md`, `plans/01-shared-kit.md`.
+- **Acceptance tests**:
+  - A branch name given through a variable or a substitution passes.
+  - Pushd into a task worktree from the primary checkout passes a commit.
+  - Git worktree add of a bare path is blocked in each checkout kind.
+  - A slashless branch in an unresolved scratch repo passes.
+  - Git am --resolved passes in a feature worktree.
+  - Git push --dry-run of a task branch passes.
 - **Check**: `./check`.
 - **Verified by**: agent.
 
@@ -2207,12 +2243,14 @@ Guard and hooks:
   `tool_input.command`, `tool_use_id`.
 - The guard judges each command against the checkout it targets.
 - The guard blocks an agent creating a branch whose name has no `/`, through `branch <x>`,
-  `switch -c`/`-C`, `checkout -b`/`-B`, `worktree add -b`/`-B`, `branch -m` or `branch -c`/`-C`,
-  and pushing a `task/*` branch.
+  `switch -c`/`--orphan`, `checkout -b`/`--orphan`, `worktree add -b`, `worktree add <path>`
+  alone, `branch -m` or `branch -c`/`-C`, where the target resolves, and pushing a `task/*`
+  branch. The force forms `branch -f`, `switch -C`, `checkout -B` and `worktree add -B` pass;
+  a name holding `$` or a backtick is unknown and passes.
 - In the primary checkout and in feature worktrees, peers included, the guard blocks
   `commit`, `revert`, `cherry-pick`, `rebase`, `am`, `switch`, and `merge` or `pull` without
-  `--ff-only`; `--abort`, `--continue` and `--quit` pass. It tells a checkout's kind by the
-  layout and the peer lock.
+  `--ff-only`; resuming an operation (`--abort`, `--continue`, …) and a dry run pass. It tells
+  a checkout's kind by the layout and the peer lock.
 - The guard blocks every `git stash` but `list` and `show` in every checkout: the worktrees
   share one stash list; agents commit work in progress on their branch.
 - GitHub deletes a PR's head branch on merge, on the kit and every consumer repo.
