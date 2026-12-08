@@ -31,9 +31,10 @@ Usage:
             one, else the workspace's), places its version folder, fills the marked blocks from
             that folder's `blocks/`, adds the conventions block to `AGENTS.md` (creating it) when
             the kit has one and writes the repo's hook shims (lib/epicycle/hooks.py), leaving the
-            code host untouched; in a workspace outside any checkout, pins the workspace at
-            <version>, places its version folder and has that version's bin/epc write the harness
-            (lib/epicycle/harness.py), each repo keeping its own pin
+            code host untouched, warning of a config holding no check; in a workspace outside
+            any checkout, pins the workspace at <version>, places its version folder and has that
+            version's bin/epc write the harness (lib/epicycle/harness.py), each repo keeping its
+            own pin
   update    without <version>, moves to the newest release and prints the release notes since
             the pin, also when it refuses, or says it is already there; with one, installs it;
             in a workspace outside any checkout, moves the workspace's pin and repoints the
@@ -47,10 +48,10 @@ Usage:
             skill, where the project holds one, its shims and `core.hooksPath` where it holds
             `epicycle.json`, and each leftover of the kit copy with its new home; a checkout
             pinning another version than this kit is examined by that version's bin/epc; notes
-            each repo pinned at another version than the workspace and each version folder no
-            pin names; names each linked worktree git records outside the workspace while a
-            place of the layout holds it, as after a move, with the fix epc sync; writes
-            nothing, naming a missing version folder; feature and task worktrees are
+            each repo holding no check, each repo pinned at another version than the workspace
+            and each version folder no pin names; names each linked worktree git records outside
+            the workspace while a place of the layout holds it, as after a move, with the fix epc
+            sync; writes nothing, naming a missing version folder; feature and task worktrees are
             pre-commit's to verify
   sync      from anywhere in a workspace: clones each repo the config lists and the disk lacks,
             with its shims, setup and peers, naming a checkout under main the config omits; in
@@ -183,9 +184,9 @@ Usage:
             `branch.<branch>.epicyclePeers`, which a later add and the task folders follow), at the
             feature folder's HEAD for it in a task folder; git names a peer -<branch folder>, a task
             folder's --<branch folder>-<task>; a --repo whose folder holds a clean peer puts that
-            peer on the branch and unlocks it; refuses a --repo with no check in its own config or
-            the workspace's, a repo serving as a peer alone; runs each worktree's setup, a failing
-            one keeping its worktree (lib/epicycle/worktree.py)
+            peer on the branch and unlocks it; warns of a --repo with no check in its own config
+            or the workspace's; runs each worktree's setup, a failing one keeping its worktree
+            (lib/epicycle/worktree.py)
   worktree remove
             from anywhere in a workspace, removes the feature worktree of each <branch> in each
             repo, or with --task the task worktree of the feature branch, with the folder's
@@ -205,14 +206,15 @@ Usage:
             squashes the task branch with `git merge --squash`, or, onto a feature branch
             rewritten under the task, applies the task's net change with `git apply --3way`;
             refuses a result whose change differs from the task's, by `git patch-id`, and a
-            message the commit-msg rules refuse; commits, the hooks running; then fast-forwards
-            the feature worktree to the commit, building once more onto a feature branch moved
-            meanwhile, pushes the feature branch to origin, checks the task's line on the
-            feature issue with the commit, opens the feature's draft PR where none of the repo
-            belongs to it, a host failure warning, and removes the task folder as
-            worktree remove does; a conflict, a failed commit or an interruption puts the task
-            worktree back on its branch, the feature branch unchanged, and names the next step;
-            prints each git command that changes a ref, the index or a worktree
+            message the commit-msg rules refuse; runs the check in the task worktree where the
+            pre-commit hook leaves it out (no shim or no `epicycle.json`); commits, the hooks
+            running; then fast-forwards the feature worktree to the commit, building once more
+            onto a feature branch moved meanwhile, pushes the feature branch to origin, checks
+            the task's line on the feature issue with the commit, opens the feature's draft PR
+            where none of the repo belongs to it, a host failure warning, and removes the task
+            folder as worktree remove does; a conflict, a failed commit or an interruption puts
+            the task worktree back on its branch, the feature branch unchanged, and names the
+            next step; prints each git command that changes a ref, the index or a worktree
             (lib/epicycle/worktree.py)
   worktree list
             from anywhere in a workspace, prints the primary checkouts, then each feature folder:
@@ -239,9 +241,10 @@ Runs in the git checkout holding the current directory, configured by `epicycle.
 its root (fields in brackets are optional):
 
   version, commit   the pinned kit version and commit; install writes them
-  check             the project's check, run from the checkout root: a command, or commit
+  [check]           the project's check, run from the checkout root: a command, or commit
                     (pre-commit runs it on every commit) and [merge] (what passes before a
-                    merge; default: commit); a command string names both
+                    merge; default: commit); a command string names both; without one,
+                    commits pass with a warning
   [checkout]        commands run from a checkout's root: [setup] after its creation,
                     [teardown] before its removal, [prune] sweeping leftovers of checkouts gone
 
@@ -251,11 +254,11 @@ Any other field is refused. A workspace is a folder, itself no checkout, holding
 lib/epicycle/layout.py):
 
   repos             repo name -> remotes (remote name -> URL, origin required) and, for a repo
-                    holding no `epicycle.json`, its [check] and [checkout] as above; a repo
-                    with no check in either serves as a peer alone; may be empty, and a listed
-                    repo's primary checkout may be absent. A name is its folder: letters,
-                    digits, ., _ and -, opening with neither . nor -; names equal ignoring
-                    case and two repos with one origin are refused
+                    holding no `epicycle.json`, its [check] and [checkout] as above;
+                    worktree add, squash and doctor warn of a repo with no check in either;
+                    may be empty, and a listed repo's primary checkout may be absent. A name
+                    is its folder: letters, digits, ., _ and -, opening with neither . nor -;
+                    names equal ignoring case and two repos with one origin are refused
   [version, commit] the workspace's kit pin; version main, with no commit, runs the kit's
                     primary checkout in place (lib/epicycle/launcher.py)
 
@@ -329,6 +332,7 @@ if __name__ == "__main__" and sys.argv[1:2] == ["hook"]:  # git's arguments pass
         sys.exit(1)
 
 import argparse  # noqa: E402
+import contextlib  # noqa: E402
 import re  # noqa: E402
 import shlex  # noqa: E402
 import shutil  # noqa: E402
@@ -659,6 +663,8 @@ def lay_out(root, update, text, config, version, commit, texts):
             print(f"epc: installed {version} ({short(commit)})")
     if conventions:
         print(f"epc: {conventions}")
+    if config.get("check") is None:
+        print(f"epc: warning: {kit_config.no_check(root.name, root)}", file=sys.stderr)
     return 0
 
 
@@ -992,6 +998,9 @@ def workspace_doctor(workspace):
                 missing += f"; epc repo add {repo}={shlex.quote(kit_config.origin(entry))} clones it"
             problems.append(missing)
             continue
+        with contextlib.suppress(Failure):
+            if kit_config.checkout_commands(workspace, repo, primary).check_commit is None:
+                notices.append(f"{rel}: {kit_config.no_check(repo, primary)}")
         if (primary / CONFIG).is_file():
             try:
                 problems += [f"{rel}: {p}" for p in repo_checkout_problems(workspace, primary)]

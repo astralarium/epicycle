@@ -172,6 +172,16 @@ class DoctorTest(KitTest):
         result = self.epc(ws, "doctor")
         self.assertEqual(result.stderr, "")
 
+    def test_epc_doctor_names_a_repo_without_a_check(self):
+        path = self.consumer()
+        config = json.loads((path / "epicycle.json").read_text())
+        del config["check"]
+        (path / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
+        result = self.epc(path.parent.parent, "doctor")
+        self.assertIn("epc doctor: main/consumer: consumer holds no check; declare check.commit in its "
+                      "epicycle.json\n",
+                      result.stdout)
+
     def test_epc_doctor_writes_nothing_and_names_each_missing_version_folder_with_its_epc_install(self):
         path = self.consumer()
         ws = path.parent.parent

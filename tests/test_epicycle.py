@@ -277,6 +277,17 @@ class EpicycleTest(KitTest):
             self.assertFalse(os.path.lexists(path / held), held)
         self.assertEqual(run("git", "config", "core.hooksPath", cwd=path, check=False).stdout, "")
 
+    def test_epc_install_in_a_repo_without_a_check_warns_and_installs(self):
+        path = self.consumer(install=False)
+        config = json.loads((path / "epicycle.json").read_text())
+        del config["check"]
+        (path / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
+        result = self.epc(path, "install", "v0.9.0")
+        self.assertIn(f"installed v0.9.0 ({KIT_FIRST[:12]})", result.stdout)
+        self.assertEqual(result.stderr, f"epc: warning: {path.name} holds no check; declare check.commit in its "
+                                        "epicycle.json\n")
+        self.assertEqual(self.pin(path), ("v0.9.0", KIT_FIRST))
+
     def test_epc_install_without_a_version_pins_the_workspaces_version_in_a_checkout_holding_no_pin(self):
         path = self.consumer(install=False, workspace_pin=("v0.10.0", None))
         result = self.epc(path, "install")
@@ -500,7 +511,8 @@ class EpicycleTest(KitTest):
         path = self.consumer()
         cases = {
             "{": "epicycle.json is not valid JSON",
-            '{"version": "v0.9.0"}': "epicycle.json: check.commit is required",
+            '{"version": "v0.9.0", "check": []}':
+                "epicycle.json: check must be a command or an object holding commit and [merge]",
             json.dumps({"check": "true", "skils": []}):
                 "epicycle.json: unknown field 'skils'; epicycle.json holds version, commit, check, checkout",
         }

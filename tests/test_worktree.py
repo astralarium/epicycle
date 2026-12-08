@@ -530,15 +530,14 @@ class PeerTest(WorktreeTestCase):
         self.assertFalse((ws / "feat-x").exists())
         self.assertEqual(git("worktree", "list", "--porcelain", cwd=ws / "main" / "lib").count("worktree "), 1)
 
-    def test_epc_worktree_add_repo_refuses_a_repo_without_a_check(self):
+    def test_epc_worktree_add_in_a_repo_without_a_check_warns_and_adds_the_worktree(self):
         ws = self.workspace("app")
         self.epc("repo", "add", self.remote("plain", own_config=False), cwd=ws)
-        self.assertEqual(self.refused("feat/x", "--repo", "plain", cwd=ws),
-                         "epc worktree add: plain holds no check in its own epicycle.json or the workspace's; "
-                         "it serves as a peer alone\n")
-        self.assertFalse((ws / "feat-x").exists())
-        self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
-        self.assertEqual(self.peer_lock(ws / "feat-x" / "plain"), "epicycle peer")
+        result = self.epc("worktree", "add", "feat/x", "--repo", "plain", cwd=ws)
+        self.assertEqual(result.stderr, "epc: warning: plain holds no check; declare check.commit in the "
+                                        "workspace's entry for plain\n")
+        self.assertEqual(git("branch", "--show-current", cwd=ws / "feat-x" / "plain"), "feat/x")
+        self.assertEqual(self.peer_lock(ws / "feat-x" / "app"), "epicycle peer")
 
 
 class WorktreeRemoveTest(WorktreeTestCase):
@@ -856,6 +855,50 @@ class SquashTest(WorktreeTestCase):
         self.commit(self.ws / ".tasks" / "feat-x" / "1" / "plain")
         self.squash("1", "feat/x", "-m", "Land the work.")
         self.assertEqual(self.message("HEAD", self.ws / "feat-x" / "plain"), "Land the work.\n\nTask: 1")
+
+    def plain_task(self, **entry):
+        """A workspace of plain, a repo without its own epicycle.json whose workspace entry holds
+        entry, holding feat/x and its task worktree 1 with a commit."""
+        self.epc("clone", self.remote("plain", own_config=False), "--dir", "ws", cwd=self.outside)
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["plain"].update(entry)
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        self.epc("worktree", "add", "feat/x", cwd=self.ws)
+        self.epc("worktree", "add", "--task", "1", "feat/x", cwd=self.ws)
+        checkout = self.ws / ".tasks" / "feat-x" / "1" / "plain"
+        self.commit(checkout)
+        return self.ws, self.ws / "feat-x" / "plain", checkout
+
+    def test_epc_worktree_squash_runs_the_workspace_entrys_check_in_a_repo_without_epicycle_json_and_leaves_the_feature_branch_unchanged_when_it_fails(self):
+        ws, feature, checkout = self.plain_task(check="pwd -P >>\"$KIT_TEST_LOG\"; exit 3")
+        head = self.head("HEAD", feature)
+        stderr = self.squash("1", "feat/x", "-m", "feat: land the work", ok=False).stderr
+        self.assertIn("the check `pwd -P >>\"$KIT_TEST_LOG\"; exit 3` failed (exit 3); feat/x stays at", stderr)
+        self.assertEqual(self.log.read_text().splitlines()[-1], str(checkout))
+        self.assertEqual(self.head("HEAD", feature), head)
+        self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/1")
+        self.assertEqual(git("status", "--porcelain", cwd=checkout), "")
+
+    def test_epc_worktree_squash_in_a_repo_without_a_check_warns_and_lands_the_task(self):
+        ws, feature, checkout = self.plain_task()
+        head = self.head("HEAD", feature)
+        stderr = self.squash("1", "feat/x", "-m", "feat: land the work").stderr
+        self.assertIn("epc: warning: plain holds no check; declare check.commit in the workspace's entry for "
+                      "plain\n", stderr)
+        self.assertEqual(self.head("HEAD~", feature), head)
+        self.assertEqual(self.message("HEAD", feature), "feat: land the work\n\nTask: 1")
+
+    def test_epc_worktree_squash_in_a_repo_whose_own_epicycle_json_holds_no_check_warns_and_lands_the_task(self):
+        ws, feature, checkout = self.task()
+        data = json.loads((checkout / "epicycle.json").read_text())
+        del data["check"]
+        (checkout / "epicycle.json").write_text(json.dumps(data))
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: drop the check", cwd=checkout)
+        head = self.head("HEAD", feature)
+        stderr = self.squash("1", "feat/x", "-m", "feat: land the work").stderr
+        self.assertIn("epc: warning: app holds no check; declare check.commit in its "
+                      "epicycle.json\n", stderr)
+        self.assertEqual(self.head("HEAD~", feature), head)
 
     def test_epc_worktree_squash_into_a_detached_feature_worktree_names_git_switch(self):
         ws, feature, checkout = self.task()

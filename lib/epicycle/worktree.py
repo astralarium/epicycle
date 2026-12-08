@@ -191,14 +191,19 @@ def chosen_repos(ws, repos, cwd):
         if not (primary / ".git").is_dir():
             raise Failure(f"the primary checkout of {repo} is missing at {primary}")
         try:
-            commands = config.checkout_commands(ws, repo, primary)
+            config.checkout_commands(ws, repo, primary)
         except config.ConfigError as error:
             raise Failure(f"cannot read the {layout.CONFIG} of {primary}: {error}") from None
-        if commands is None:
-            raise Failure(f"{repo} holds no check in its own {layout.CONFIG} or the workspace's; it serves as a "
-                          "peer alone")
         out.append(repo)
     return out
+
+
+def warn_unchecked(ws, repos):
+    """Warns of each of repos whose primary checkout holds no check, nor its workspace entry."""
+    for repo in repos:
+        primary = layout.path(ws, repo)
+        if config.checkout_commands(ws, repo, primary).check_commit is None:
+            print(f"epc: warning: {config.no_check(repo, primary)}", file=sys.stderr)
 
 
 def peer_choice(ws, text):
@@ -478,6 +483,7 @@ def add(branch, repos=(), base=None, task=None, peers=None, cwd=None, title=None
     line = None
     if task is not None:
         line = tracking.Start(ws, chosen[0], branch, task, title)
+    warn_unchecked(ws, chosen)
     failed = add_all(ws, plans + peer_plans, branch if task is not None else None)
     if line is not None and (plans[0].target / ".git").exists():
         line.write()
@@ -897,11 +903,37 @@ def reapply(primary, checkout, start, branch):
         raise Failure(f"git apply --3way --index: {output.decode(errors='replace')}")
 
 
-def build(primary, checkout, feature, branch, paragraphs):
+def hook_checks(checkout):
+    """Whether a commit in checkout runs the check through the pre-commit shim, core.hooksPath
+    followed: the shim runs it in a checkout holding its own epicycle.json."""
+    path = git("rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-commit", cwd=checkout)
+    return (checkout / layout.CONFIG).is_file() and hooks.is_shim(Path(path), "pre-commit")
+
+
+def run_check(ws, repo, checkout):
+    """Runs the check.commit of the checkout of repo at checkout where the commit's pre-commit
+    hook leaves it out; warns where it holds no check. A failing check raises Failure."""
+    try:
+        command = config.checkout_commands(ws, repo, checkout).check_commit
+    except config.ConfigError as error:
+        raise Failure(f"cannot read the {layout.CONFIG} of {checkout}: {error}") from None
+    if command is None:
+        print(f"epc: warning: {config.no_check(repo, checkout)}", file=sys.stderr)
+        return
+    if hook_checks(checkout):
+        return
+    print(f"epc: running the check `{command}` in {checkout}")
+    sys.stdout.flush()
+    status = subprocess.run(command, shell=True, cwd=checkout, env=config.project_env()).returncode
+    if status != 0:
+        raise Failure(f"the check `{command}` failed (exit {status})")
+
+
+def build(ws, repo, primary, checkout, feature, branch, paragraphs):
     """Commits the task branch's change in the task worktree at checkout, detached at the
     feature's head: by git merge --squash where the feature holds the task's start, else by a
     three-way apply of the task's net change. Refuses a result whose change differs from the
-    task's. paragraphs: the commit message's. Returns the commit."""
+    task's, then one its check fails. paragraphs: the commit message's. Returns the commit."""
     start = task_start(primary, feature, branch)
     shown("switch", "-q", "--detach", feature, cwd=checkout, echo=True)
     if is_ancestor(primary, start, f"refs/heads/{feature}"):
@@ -912,6 +944,7 @@ def build(primary, checkout, feature, branch, paragraphs):
     if patch_id(checkout, raw("diff-index", "-p", "-U0", "--binary", "--cached", "HEAD", cwd=checkout)) != wanted:
         raise Failure(f"the change {branch} makes on {feature} differs from the task's own, "
                       f"{start[:12]}..{branch}")
+    run_check(ws, repo, checkout)
     shown("commit", "-q", *(arg for text in paragraphs for arg in ("-m", text)), cwd=checkout, echo=True)
     return git("rev-parse", "HEAD", cwd=checkout)
 
@@ -959,7 +992,7 @@ def squash(task, message, feature=None, cwd=None):
     for rebuild in (False, True):
         head = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
         try:
-            commit = build(primary, checkout, feature, branch, paragraphs)
+            commit = build(ws, repo, primary, checkout, feature, branch, paragraphs)
         except BaseException as error:
             restore(checkout, branch)
             if not isinstance(error, Failure):
