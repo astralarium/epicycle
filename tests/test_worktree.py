@@ -27,13 +27,9 @@ TEARDOWN = 'echo "teardown $(pwd -P)" >>"$KIT_TEST_LOG"'
 
 
 def setUpModule():
-    global TMP, KIT_REMOTE, ARCHIVES, COMMITS, BIN
+    global TMP, KIT_REMOTE, ARCHIVES, COMMITS
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-worktree-test.")).resolve()
     KIT_REMOTE, ARCHIVES, COMMITS = release_kit(TMP)
-    BIN = TMP / "bin"
-    BIN.mkdir()
-    (BIN / "epc").write_text(f'#!/bin/sh\nexec {sys.executable} -B {EPC} "$@"\n')
-    (BIN / "epc").chmod(0o755)
 
 
 def tearDownModule():
@@ -47,8 +43,7 @@ class WorktreeTestCase(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.log = self.dir / "setup.log"
         self.env = dict(ENV, EPICYCLE_CACHE=str(self.dir / "cache"), EPICYCLE_REMOTE=str(KIT_REMOTE),
-                        EPICYCLE_ARCHIVE=f"file://{ARCHIVES}/{{commit}}.tar.gz", KIT_TEST_LOG=str(self.log),
-                        PATH=f"{BIN}{os.pathsep}{ENV['PATH']}")
+                        EPICYCLE_ARCHIVE=f"file://{ARCHIVES}/{{commit}}.tar.gz", KIT_TEST_LOG=str(self.log))
         self.outside = self.dir / "outside"
         self.outside.mkdir()
         self.ws = self.outside / "ws"

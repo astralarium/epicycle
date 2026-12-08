@@ -19,6 +19,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from test_hooks import restricted_path
 from test_layout import off_layout_worktrees
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -27,14 +28,25 @@ FIXTURES = ROOT / "tests" / "fixtures"
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
 
-ENV = {k: v for k, v in os.environ.items()
-       if not k.startswith(("GIT_", "EPICYCLE_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
-ENV.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
-           GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.invalid",
-           GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid",
-           # Off: the detached auto-maintenance a commit starts, which packs objects and rewrites
-           # .git/objects while a test clones or snapshots the repo.
-           GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="false")
+# The epc the fixture repos' hook shims reach: this checkout's.
+KIT_BIN = ROOT / "tests" / "bin"
+
+
+def isolated_env(environ):
+    """environ for the tests: git's and epc's variables replaced, KIT_BIN first on PATH."""
+    env = {k: v for k, v in environ.items()
+           if not k.startswith(("GIT_", "EPICYCLE_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
+    env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
+               GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.invalid",
+               GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid",
+               # Off: the detached auto-maintenance a commit starts, which packs objects and rewrites
+               # .git/objects while a test clones or snapshots the repo.
+               GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="false",
+               PATH=os.pathsep.join((str(KIT_BIN), environ.get("PATH", os.defpath))))
+    return env
+
+
+ENV = isolated_env(os.environ)
 
 # block-one as a Markdown formatter rewrites it: emphasis, bullets, wrapping, table padding
 # and escapes change; the words stay.
@@ -229,6 +241,20 @@ class EpicycleTest(KitTest):
         for name in hooks.NAMES:
             self.assertEqual((path / ".git" / "hooks" / name).read_text(), hooks.shim(name))
         self.assertEqual(git("status", "--porcelain", cwd=path), "M AGENTS.md")
+
+    def test_a_fixture_commit_runs_its_hooks_with_no_epc_on_the_callers_path(self):
+        path = self.consumer()
+        # The hooks run this checkout's epc, whose blocks/ lacks the fixture kit's blocks.
+        (path / "AGENTS.md").write_text("# Consumer\n")
+        commit(path, "chore: drop the blocks")
+        env = isolated_env(dict(os.environ, PATH=restricted_path(self.dir / "path")))
+        (path / "work.txt").write_text("work\n")
+        git("add", "work.txt", cwd=path)
+        refused = run("git", "commit", "-qm", "an unconventional message", cwd=path, env=env, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("commit message: header must be `type(scope): summary`", refused.stderr)
+        run("git", "commit", "-qm", "feat: add work", cwd=path, env=env)
+        self.assertEqual(git("log", "-1", "--format=%s", cwd=path), "feat: add work")
 
     def test_epc_install_leaves_no_epicycle_folder_kit_link_agent_setting_or_core_hooks_path_in_the_checkout(self):
         path = self.consumer(install=False)

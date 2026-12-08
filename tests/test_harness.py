@@ -26,7 +26,7 @@ LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycl
 
 
 def setUpModule():
-    global TMP, KIT_REMOTE, ARCHIVES, COMMITS, BIN
+    global TMP, KIT_REMOTE, ARCHIVES, COMMITS
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-harness-test.")).resolve()
     kit = TMP / "kit"
     run("git", "init", "-q", "-b", "main", kit, cwd=TMP)
@@ -50,10 +50,6 @@ def setUpModule():
             ARCHIVES / f"{commit}.tar.gz", commit, cwd=kit)
     KIT_REMOTE = TMP / "kit.git"
     run("git", "clone", "-q", "--bare", kit, KIT_REMOTE, cwd=TMP)
-    BIN = TMP / "bin"
-    BIN.mkdir()
-    (BIN / "epc").write_text(f'#!/bin/sh\nexec {sys.executable} -B {EPC} "$@"\n')
-    (BIN / "epc").chmod(0o755)
 
 
 def tearDownModule():
@@ -68,8 +64,7 @@ class HarnessTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.env = dict(ENV, EPICYCLE_CACHE=str(self.dir / "cache"), EPICYCLE_REMOTE=str(KIT_REMOTE),
-                        EPICYCLE_ARCHIVE=f"file://{ARCHIVES}/{{commit}}.tar.gz",
-                        PATH=f"{BIN}{os.pathsep}{ENV['PATH']}")
+                        EPICYCLE_ARCHIVE=f"file://{ARCHIVES}/{{commit}}.tar.gz")
         self.outside = self.dir / "outside"
         self.outside.mkdir()
 

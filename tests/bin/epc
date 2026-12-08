@@ -1,0 +1,9 @@
+#!/bin/sh
+# Runs this checkout's bin/epc: the epc the tests' PATH holds for the fixture repos' hook shims.
+# It bypasses the launcher, so a fixture's hooks run this working tree's code and blocks/,
+# whatever version the fixture pins.
+#
+# Usage: epc <arguments>
+#
+# Environment: PATH's python3 runs bin/epc, as ./check runs the tests.
+exec python3 -B "$(dirname "$0")/../../bin/epc" "$@"

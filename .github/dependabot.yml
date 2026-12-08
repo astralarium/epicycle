@@ -6,4 +6,4 @@ updates:
     schedule:
       interval: weekly
     commit-message:
-      prefix: "ci(release)"
+      prefix: "ci"
