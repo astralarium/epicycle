@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
 
 
-# git options running none of the shims: the tests' PATH holds no epc.
+# git options running none of the shims.
 HOOKLESS = ("-c", "core.hooksPath=/dev/null")
 
 
