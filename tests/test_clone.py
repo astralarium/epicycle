@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_epicycle import ENV, EPC, FIXTURES, ROOT, git, old_git, run
+from test_epicycle import ENV, EPC, FIXTURES, ROOT, git, git_reporting, run
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
@@ -119,10 +119,27 @@ class CloneTest(unittest.TestCase):
 
     def test_epc_clone_with_a_git_below_2_39_on_path_refuses_and_names_git_2_39(self):
         remote = self.pinned()
-        result = self.run_clone(remote, env=old_git(self.dir / "old-git", self.env))
+        result = self.run_clone(remote, env=git_reporting(self.dir / "old-git", self.env))
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertEqual(result.stderr, "epc clone: needs git 2.39 or later; found git 2.38.1\n")
         self.assertEqual(list(self.outside.iterdir()), [])
+
+    def test_epc_refuses_when_no_git_is_on_path_naming_it(self):
+        remote = self.pinned()
+        empty = self.dir / "no-git"
+        empty.mkdir()
+        result = self.run_clone(remote, env=dict(self.env, PATH=str(empty)))
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(result.stderr, "epc clone: needs git 2.39 or later; found no git on PATH\n")
+        self.assertEqual(list(self.outside.iterdir()), [])
+
+    def test_epc_accepts_git_2_39_0(self):
+        self.clone(self.pinned(), env=git_reporting(self.dir / "git-2.39.0", self.env, version="2.39.0"))
+        self.assertTrue((self.outside / "app" / "main" / "app" / ".git").is_dir())
+
+    def test_epc_accepts_a_git_whose_version_it_cannot_read(self):
+        self.clone(self.pinned(), env=git_reporting(self.dir / "git-unread", self.env, version="unknown"))
+        self.assertTrue((self.outside / "app" / "main" / "app" / ".git").is_dir())
 
     def test_epc_clone_puts_the_primary_checkout_at_main_under_the_repo_s_name_and_records_its_origin_under_remotes(self):
         remote = self.pinned()

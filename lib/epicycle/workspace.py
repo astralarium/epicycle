@@ -589,6 +589,12 @@ class Listed:
         self.path, self.branch, self.lock, self.prunable = path, None, None, False
 
 
+def bare_repo(path):
+    """Whether the repo git lists first at path is bare, as its git folder, path itself or
+    path/.git, reads core.bare."""
+    return is_bare(path if config.bare_args(path) else path / ".git")
+
+
 def worktree_list(checkout):
     """A Listed per linked worktree of the repo of checkout, a primary checkout, a bare repo or a
     linked worktree of one, but checkout itself."""
@@ -600,10 +606,12 @@ def worktree_list(checkout):
     for field in run.stdout.split("\0"):
         if field.startswith("worktree "):
             entry = Listed(Path(field[len("worktree "):]))
-            # Bare: git run in a linked worktree omits "bare" where core.bare lives in config.worktree.
-            if first and config.bare_args(entry.path):
-                entry = None
-            first = False
+        elif not field:
+            # Git run in a linked worktree lists a bare repo's own entry without "bare" where
+            # core.bare lives in config.worktree.
+            if entry is not None and not (first and bare_repo(entry.path)):
+                out.append(entry)
+            entry, first = None, False
         elif entry is None:
             continue
         elif field.startswith("branch refs/heads/"):
@@ -613,9 +621,6 @@ def worktree_list(checkout):
         elif field == "prunable" or field.startswith("prunable "):
             entry.prunable = True
         elif field == "bare":
-            entry = None
-        elif not field:
-            out.append(entry)
             entry = None
     return [found for found in out if found.path.resolve() != Path(checkout).resolve()]
 

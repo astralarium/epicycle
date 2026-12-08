@@ -79,7 +79,7 @@ def git(*args, cwd):
     return run("git", *args, cwd=cwd).stdout.strip()
 
 
-def old_git(folder, env, version="2.38.1"):
+def git_reporting(folder, env, version="2.38.1"):
     """env with a git first on PATH, in folder, that reports version and hands every other
     command to the git env finds."""
     real = shutil.which("git", path=env["PATH"])

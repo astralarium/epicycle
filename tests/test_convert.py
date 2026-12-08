@@ -327,20 +327,23 @@ class ConvertTest(unittest.TestCase):
                          f"--worktrees {proj}\n")
         self.assertEqual(snapshot(self.outside), before)
 
-    def bare_project(self, proj, *options, worktree_config=False):
-        """proj holding a bare clone of a fixture remote in .bare, named by its .git file, with the
-        linked worktrees main on main and feature on feat/x; options go to git clone."""
+    def bare_project(self, proj, *options, worktree_config=False, git_dir=".bare"):
+        """proj holding a bare clone of a fixture remote in git_dir, .bare named by a .git file or
+        .git itself, with the linked worktrees main on main and feature on feat/x; options go to
+        git clone."""
         remote = self.dir / "app.git"
         if not remote.exists():
             self.remote()
-        run("git", "clone", "-q", "--bare", *options, remote, proj / ".bare", cwd=self.dir)
+        bare = proj / git_dir
+        run("git", "clone", "-q", "--bare", *options, remote, bare, cwd=self.dir)
         if worktree_config:
-            git("config", "extensions.worktreeConfig", "true", cwd=proj / ".bare")
-            git("config", "--unset", "core.bare", cwd=proj / ".bare")
-            git("config", "--worktree", "core.bare", "true", cwd=proj / ".bare")
-        (proj / ".git").write_text("gitdir: ./.bare\n")
-        git("worktree", "add", "-q", proj / "main", "main", cwd=proj)
-        git("worktree", "add", "-q", "-b", "feat/x", proj / "feature", cwd=proj)
+            git("config", "extensions.worktreeConfig", "true", cwd=bare)
+            git("config", "--unset", "core.bare", cwd=bare)
+            git("config", "--worktree", "core.bare", "true", cwd=bare)
+        if git_dir != ".git":
+            (proj / ".git").write_text(f"gitdir: ./{git_dir}\n")
+        git(f"--git-dir={bare}", "worktree", "add", "-q", proj / "main", "main", cwd=proj)
+        git(f"--git-dir={bare}", "worktree", "add", "-q", "-b", "feat/x", proj / "feature", cwd=proj)
         return remote
 
     def test_epc_convert_worktrees_folds_the_worktree_on_the_default_branch_into_the_primary_keeping_staged_unstaged_and_untracked_work(self):
@@ -421,6 +424,29 @@ class ConvertTest(unittest.TestCase):
         proj = self.outside / "proj"
         self.bare_project(proj, worktree_config=True)
         self.assert_folds_a_bare_project(proj, dropped_reflog=False)
+
+    def test_epc_convert_worktrees_folds_a_bare_repo_at_proj_git_that_keeps_core_bare_in_its_worktree_config(self):
+        """Git before 2.48 lists such a repo's own entry as proj, without "bare"."""
+        proj = self.outside / "proj"
+        self.bare_project(proj, worktree_config=True, git_dir=".git")
+        self.assert_folds_a_bare_project(proj, dropped_reflog=False)
+
+    def test_the_worktree_listing_drops_a_bare_first_entry_that_git_lists_without_its_bare_line(self):
+        proj = self.outside / "proj"
+        self.bare_project(proj, git_dir=".git")
+        listing = (f"worktree {proj}\0HEAD {'0' * 40}\0branch refs/heads/main\0\0"
+                   f"worktree {proj / 'main'}\0HEAD {'0' * 40}\0branch refs/heads/main\0\0"
+                   f"worktree {proj / 'feature'}\0HEAD {'0' * 40}\0branch refs/heads/feat/x\0\0")
+        real = subprocess.run
+
+        def listed_without_bare(args, **kwargs):
+            if args[-4:] == ["worktree", "list", "--porcelain", "-z"]:
+                return subprocess.CompletedProcess(args, 0, listing, "")
+            return real(args, **kwargs)
+
+        with mock.patch.object(workspace.subprocess, "run", side_effect=listed_without_bare):
+            found = workspace.worktree_list(proj / "main")
+        self.assertEqual([(entry.path, entry.branch) for entry in found], [(proj / "feature", "feat/x")])
 
     def test_epc_convert_worktrees_folds_a_bare_repo_under_the_reftable_format(self):
         made = run("git", "init", "-q", "--ref-format=reftable", self.dir / "probe", cwd=self.dir, check=False)

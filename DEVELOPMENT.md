@@ -40,9 +40,10 @@ and `.codex/hooks.json` (Codex: approve the hook with `/hooks`, again after a ch
 
 `./check` is the check every commit runs; `./check --full`, the check before a merge, adds the
 package tests. CI runs `./check --full` on each pull request and each push to `main`, on Python
-3.9 and the latest 3.x (`.github/workflows/check.yml`). Fixture marker pairs stay empty;
-`tests/fixtures/epicycle.json` keeps `epc doctor` on the kit out of them. The check per change
-kind and reading failures: the `verify` skill (`docs/skills/verify/SKILL.md`).
+3.9, the latest 3.x and Debian 12 with its git 2.39 (`.github/workflows/check.yml`). Fixture
+marker pairs stay empty; `tests/fixtures/epicycle.json` keeps `epc doctor` on the kit out of
+them. The check per change kind and reading failures: the `verify` skill
+(`docs/skills/verify/SKILL.md`).
 
 The package tests in `tests/test_bootstrap.py` need `build`, `setuptools>=77` and
 `setuptools-scm>=8` in the Python running `./check --full`, which fails without them. Run it

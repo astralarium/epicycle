@@ -12,7 +12,7 @@ import unittest
 
 import test_epicycle
 from test_clone import snapshot
-from test_epicycle import ROOT, KitTest, block, git, old_git, run, with_block
+from test_epicycle import ROOT, KitTest, block, git, git_reporting, run, with_block
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import harness  # noqa: E402
@@ -47,7 +47,7 @@ class DoctorTest(KitTest):
 
     def test_epc_doctor_names_a_git_below_2_39(self):
         ws = self.consumer().parent.parent
-        self.env = old_git(self.dir / "old-git", self.env)
+        self.env = git_reporting(self.dir / "old-git", self.env)
         result = self.epc(ws, "doctor", ok=False)
         self.assertEqual(result.stderr, "epc doctor: needs git 2.39 or later; found git 2.38.1\n"
                                         "epc doctor: 1 failed\n")
