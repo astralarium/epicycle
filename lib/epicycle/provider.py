@@ -690,7 +690,8 @@ class Session:
         return sorted((part for part in found if part is not None), key=lambda part: part.time)
 
     def trusted(self, repo, author):
-        """Whether the host gives author write access or more in repo."""
+        """Whether the host gives author write access or more in repo, or author is the token's own
+        login, a bot's included."""
         key = (repo.lower(), author.lower())
         if key not in self.permissions:
             try:
@@ -699,7 +700,8 @@ class Session:
                 if error.status != 404:
                     raise
                 data = {}
-            self.permissions[key] = self.host.writes(data)
+            self.permissions[key] = (self.host.writes(data)
+                                     or author.lower() == (self.token_user.get("login") or "").lower())
         return self.permissions[key]
 
     @functools.cached_property
@@ -720,8 +722,8 @@ class Session:
         return held or self.host.person(self.token_user)
 
     def opener_trusted(self, repo, author):
-        """Whether author has write access in repo or is the token's own login, a bot's included."""
-        return self.trusted(repo, author) or author.lower() == (self.token_user.get("login") or "").lower()
+        """The same as trusted."""
+        return self.trusted(repo, author)
 
 
 PROVIDERS = (GitHub(),)

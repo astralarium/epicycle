@@ -218,6 +218,22 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(self.lists()[2:3], ["1. #12"])
         self.assertIn("owner/repo#11 left out of owner/repo#33: no longer a sub-issue", out)
 
+    def test_an_open_pr_of_a_features_branch_that_an_author_without_write_access_opened_is_left_unlisted(self):
+        self.epic(subs=[self.feature(12, "feat/a")])
+        self.host.pull(REPO, 7, "bob", head="feat/a")
+        self.refresh()
+        self.assertEqual(self.lists()[2:3], ["1. #12"])
+        self.assertNotIn("#7", self.body())
+
+    def test_epc_epic_refresh_writes_nothing_into_an_epic_issue_an_author_without_write_access_opened(self):
+        self.host.issue(REPO, 33, "bob", title="The epic", body="## Aim", milestone="01 Kit")
+        self.host.sub_issues(REPO, 33)
+        run = self.epc("epic", "refresh", f"{REPO}#33", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("owner/repo#33 issue open bob: opened by an author without write access; point its milestone's "
+                      "Epic line at an issue a writer opened", run.stderr)
+        self.assertEqual(self.body(), "## Aim")
+
     def test_epc_epic_refresh_refuses_a_pr(self):
         self.host.pull(REPO, 40, "alice")
         run = self.epc("epic", "refresh", f"{REPO}#40", ok=False)
@@ -247,6 +263,16 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(self.lists(), ["## Features", "", "1. #12", "", "## Open items"])
         self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/34"]["body"], "Untouched.")
         self.assertEqual(run.stdout.count("owner/repo#33 refreshed"), 1)
+
+    def test_epc_sync_names_the_fix_of_an_epic_an_author_without_write_access_opened_and_no_rerun(self):
+        self.host.issue(REPO, 33, "bob", title="The epic", body="## Aim", milestone="01 Kit")
+        self.host.sub_issues(REPO, 33)
+        self.primaries()
+        run = self.epc("sync", ok=False)
+        self.assertIn("owner/repo#33 issue open bob: opened by an author without write access; point its milestone's "
+                      "Epic line at an issue a writer opened\n", run.stderr)
+        self.assertNotIn("rerun epc epic refresh", run.stderr)
+        self.assertEqual(self.body(), "## Aim")
 
     def test_epc_sync_without_a_token_warns_and_skips_the_epics_lists(self):
         self.epic(body="Kept.", subs=[self.feature(12, "feat/a")])

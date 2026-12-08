@@ -17,12 +17,11 @@ import re
 import sys
 from pathlib import Path
 
-from epicycle import body, config, items, layout, provider
+from epicycle import body, config, items, layout, provider, tracking
 
 MARKER = "<!-- epc-lists -->"
 NEEDS_YOU = " · needs you"
 EPIC_LINE = re.compile(r"\s*Epic:\s*(\S+)\s*")
-FEATURE_LINE = re.compile(r"\s*-\s+Feature:\s*(\S+).*")
 # A feature issue's title: `<branch>`: summary.
 FEATURE_TITLE = re.compile(r"`([^`]+)`:")
 ENTRY = re.compile(r"([0-9]+)\.\s+(.*)")
@@ -55,29 +54,13 @@ def epics_named(description):
     return [ref for ref in refs if ref and ref[0]]
 
 
-def feature_names(pull, issue):
-    """Whether the PR's Feature line names issue."""
-    for line in pull.body.replace("\r\n", "\n").split("\n"):
-        match = FEATURE_LINE.fullmatch(line)
-        if match:
-            ref = reference(match.group(1), pull.repo)
-            return ref is not None and key(ref) == issue.key
-    return False
-
-
 def feature_pulls(session, issue, repos):
-    """The PRs of issue's branch belonging to it: an open PR while the issue is open, any PR
-    whose Feature line names it."""
+    """The PRs of issue's branch belonging to it, as tracking.belongs gives."""
     match = FEATURE_TITLE.match(issue.title)
     if not match or not session.trusted(issue.repo, issue.author):
         return []
-    found = []
-    for repo in repos:
-        for pull in session.head_pulls(repo, match.group(1)):
-            if (pull.state in ("open", "draft") and issue.state == "open"
-                    or session.trusted(repo, pull.author) and feature_names(pull, issue)):
-                found.append(pull)
-    return found
+    return [pull for repo in repos for pull in session.head_pulls(repo, match.group(1))
+            if tracking.belongs(session, pull, issue)]
 
 
 class Refresh:
@@ -223,6 +206,9 @@ def refresh(session, repo, number, repos, out=sys.stdout):
     epic = session.details(repo, number)
     if epic.kind != "issue":
         raise items.Failure(f"{epic.reference} is a PR; an epic is an issue")
+    if not session.trusted(repo, epic.author):
+        raise items.Failure(f"{epic.reference} {epic.kind} {epic.state} {epic.author}: opened by an author "
+                            "without write access; point its milestone's Epic line at an issue a writer opened")
     lists = Refresh(session, epic, [repo, *(other for other in repos if other.lower() != repo.lower())])
     written = session.edit_body(repo, number, lists.edit)
     for note in lists.notes:
@@ -261,6 +247,8 @@ def sync_host(session, repos, out):
     for epic_repo, number in epics:
         try:
             refresh(session, epic_repo, number, repos, out)
-        except (provider.HostError, items.Failure) as error:
+        except provider.HostError as error:
             failed.append(f"{epic_repo}#{number}: {error}; rerun epc epic refresh {epic_repo}#{number}")
+        except items.Failure as error:
+            failed.append(str(error))
     return failed

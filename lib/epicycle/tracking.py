@@ -12,11 +12,11 @@ status after the line's last `: `:
 A line moves forward only: Planned (the status Planned, or none), In progress (any other unchecked
 status), done (checked).
 
-A PR of the branch's head in its own repo belongs to the feature while open, and where its
-`- Feature:` line names the issue. A repo whose branch has none gains a draft PR into the
-feature's base, its body the Feature line and `## Needs you`. Where that line is hidden (a private
-issue, a public repo), a merged PR by a trusted author, opened after the issue, belongs to it. An
-open PR whose base is the head of a feature's merged PR takes that PR's base. An open feature issue
+A PR of the branch's head in its own repo by a trusted author belongs to the feature while open,
+and where its `- Feature:` line names the issue. A repo whose branch has none gains a draft PR
+into the feature's base, its body the Feature line and `## Needs you`. Where that line is hidden
+(a private issue, a public repo), a merged PR, opened after the issue, belongs to it. An open PR
+whose base is the head of a feature's merged PR takes that PR's base. An open feature issue
 closes once a PR of it merged in each repo holding its branch or such a PR, none is open and
 `## Needs you` holds no unchecked item.
 
@@ -39,6 +39,7 @@ from .workspace import Failure, git
 TASKS = "Tasks"
 # A task line: its box, its task's name up to a space or a colon, the rest.
 LINE = re.compile(r"- \[([ xX])\] ([^\s:]+)(.*)")
+FEATURE_LINE = re.compile(r"\s*-\s+Feature:\s*(\S+).*")
 BASE_LINE = re.compile(r"\s*-\s+Base:\s*(\S+).*")
 TOP_ITEM = re.compile(r"- \S")
 NEEDS_YOU = "Needs you"
@@ -209,7 +210,7 @@ def commit_ref(session, issue, repo, commit):
     if repo.lower() == issue.repo.lower():
         return commit[:12]
     if session.public(issue.repo) and not session.public(repo):
-        print(f"{repo}@{commit[:12]} left out of {issue.reference}: a commit of a private repo in a public issue")
+        print(f"{issue.reference}: {repo}@{commit[:12]} left out: a commit of a private repo in a public issue")
         return "Done"
     return f"{repo}@{commit[:12]}"
 
@@ -284,7 +285,7 @@ def land(ws, repo, branch, task, commit, title):
 def feature_named(pull):
     """(owner/repo, number) of the issue the PR's Feature line names; None without one."""
     for line in pull.body.replace("\r\n", "\n").split("\n"):
-        match = epic.FEATURE_LINE.fullmatch(line)
+        match = FEATURE_LINE.fullmatch(line)
         if match:
             return epic.reference(match.group(1), pull.repo)
     return None
@@ -303,7 +304,12 @@ def merged_pull(session, repo, branch, issue):
         named = feature_named(pull) if session.trusted(repo, pull.author) else None
         if named is None:
             continue
-        found = session.details(*named)
+        try:
+            found = session.details(*named)
+        except provider.HostError as error:
+            if error.status not in epic.GONE:
+                raise
+            continue
         if title_branch(found.title) == branch and session.trusted(found.repo, found.author):
             return pull, found
     return None
@@ -410,16 +416,22 @@ class Based:
         return None
 
     def write(self, base):
-        """Writes the Base line naming base, a branch name, into an issue without one."""
+        """Writes the Base line naming base, a branch name, into an issue without one: its feature
+        issue, or the branch where there is none or a public issue would name a private one."""
         if self.issue is None or self.named:
             return
         try:
+            session = self.issues.session
             try:
                 found = self.issues.feature(base)
             except Failure:
                 found = None
+            if found and session.public(self.issue.repo) and not session.public(found.repo):
+                print(f"{found.reference} left out of {self.issue.reference}: an issue of a private repo in a "
+                      "public issue", flush=True)
+                found = None
             text = in_body(found.repo, found.number, self.issue.repo) if found else f"`{base}`"
-            if self.issues.session.edit_body(self.issue.repo, self.issue.number, lambda held: with_base(held, text)):
+            if session.edit_body(self.issue.repo, self.issue.number, lambda held: with_base(held, text)):
                 print(f"{self.issue.reference} Base: {text}", flush=True)
         except provider.HostError as error:
             print(f"{self.issue.reference}: its Base line went unwritten: {error}; add - Base: `{base}`", flush=True)
@@ -437,22 +449,32 @@ def epic_of(session, issue):
 
 
 def belongs(session, pull, issue):
-    """Whether the PR of the head of issue's branch belongs to issue: open; or by a trusted author,
-    its Feature line naming issue, or merged after issue opened where the line is hidden."""
+    """Whether the PR of the head of issue's branch, by a trusted author, belongs to issue: open
+    while issue is; its Feature line naming issue; or merged after issue opened where the line is
+    hidden."""
+    if not session.trusted(pull.repo, pull.author):
+        return False
     if pull.state in ("open", "draft"):
-        return True
+        return issue.state == "open"
     named = feature_named(pull)
     if named is not None:
-        return epic.key(named) == issue.key and session.trusted(pull.repo, pull.author)
+        return epic.key(named) == issue.key
     return (pull.state == "merged" and pull.created > issue.created and session.public(pull.repo)
-            and not session.public(issue.repo) and session.trusted(pull.repo, pull.author))
+            and not session.public(issue.repo))
 
 
 def open_pull(issues, issue, ws, repo, branch, base):
     """The feature's draft PR of branch into base in ws's repo, made where no PR of the repo
-    belongs to issue; None for one that belongs. Prints the PR made."""
+    belongs to issue; None for one that belongs or an untrusted author's open PR of branch into
+    base, which it names. Prints the PR made."""
     session, own = issues.session, served(ws, repo)[1]
-    if any(belongs(session, pull, issue) for pull in session.head_pulls(own, branch)):
+    pulls = session.head_pulls(own, branch)
+    if any(belongs(session, pull, issue) for pull in pulls):
+        return None
+    held = next((pull for pull in pulls if pull.state in ("open", "draft") and pull.base == base), None)
+    if held is not None:
+        print(f"{held.reference} pr {held.state} {held.author}: opened by an author without write access; close it "
+              "to let epc open the feature's PR", flush=True)
         return None
     title = f"{branch.partition('/')[0]}: {issue.title[epic.FEATURE_TITLE.match(issue.title).end():].strip()}"
     hidden = session.public(own) and not session.public(issue.repo)
@@ -484,8 +506,8 @@ def ahead(primary, base, ref):
 
 def landings(primary, base, branch):
     """(task, commit, summary) of each Task trailer of base..branch in the repo of primary, oldest
-    first."""
-    log = git("log", "--reverse", "--no-show-signature",
+    first; first parents alone, a merged branch's commits being another feature's."""
+    log = git("log", "--reverse", "--first-parent", "--no-show-signature",
               "--format=%H%x00%(trailers:key=Task,valueonly,separator=%x2C)%x00%s%x02",
               f"{base}..refs/heads/{branch}", cwd=primary)
     out = []
