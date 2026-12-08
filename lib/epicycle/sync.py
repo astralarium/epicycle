@@ -6,8 +6,9 @@ with its primary checkout: repairs the linked worktrees at the layout's places, 
 the workspace; fetches origin and fast-forwards the primary checkout to its upstream. On GitHub:
 moves the feature issues' task lines forward, opens the PR of each pushed feature branch that has
 none, retargets each open PR whose base PR merged and closes each feature issue whose PRs merged
-(lib/epicycle/tracking.py), then refreshes the lists of each epic an open milestone names
-(lib/epicycle/epic.py). Then removes each feature folder whose
+(lib/epicycle/tracking.py), assigns the user to each open item whose Needs you holds an unchecked
+box and unassigns them where its list holds none (lib/epicycle/items.py), then refreshes the lists
+of each epic an open milestone names (lib/epicycle/epic.py). Then removes each feature folder whose
 branches all merged into origin's default branch or their base as origin holds it (a repo without
 an origin: its local branches), with its peers and landed task folders, as `epc worktree remove`
 does; a folder holding a branch at its start commit, one without a start commit, or one tracking
@@ -24,7 +25,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import config, epic, harness, hooks, launcher, layout, provider, tracking, workspace, worktree
+from . import config, epic, harness, hooks, items, launcher, layout, provider, tracking, workspace, worktree
 from .workspace import Failure, git
 
 
@@ -279,7 +280,7 @@ def unlisted_checkouts(ws):
 
 def host_steps(ws, listed):
     """For each provider serving a repo of ws: the feature issues' task lines, the features' PRs,
-    retargeting and closing, then the epics' lists; warns once for a provider without a token.
+    retargeting and closing, assignment, then the epics' lists; warns once for a provider without a token.
     Returns the failures."""
     features = {branch: task_names(ws, folder, branch, listed)
                 for folder, (branch, _) in feature_folders(ws, listed).items() if branch is not None}
@@ -295,6 +296,7 @@ def host_steps(ws, listed):
             continue
         failed += tracking.sync_features(ws, session, repos, features)
         sys.stdout.flush()
+        failed += items.sync_assignees(session, repos)
         failed += epic.sync_host(session, repos, sys.stdout)
     return failed
 

@@ -10,6 +10,8 @@ Usage:
   epc watch --pr [<repo>#]<n>... [--since <time>]
   epc pr view <item> [-R <owner>/<repo>] [--untrusted]
   epc issue view <item> [-R <owner>/<repo>] [--untrusted]
+  epc pr needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
+  epc issue needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
   epc epic refresh <item> [-R <owner>/<repo>]
   epc hook <name> [<git's arguments>]
   epc guard < <PreToolUse payload> | epc guard --cwd <dir> -- <command>
@@ -69,7 +71,9 @@ Usage:
             its base where none belongs to the feature; moves each open PR whose base is the
             head of a feature's merged PR to that PR's base; closes as completed each feature
             issue whose PRs merged in every repo holding its branch, none open and no unchecked
-            item under Needs you; then refreshes the lists of each epic an open milestone names,
+            item under Needs you; assigns the user to each open item, opened by an author with
+            write access, whose Needs you holds an unchecked box, and unassigns them where its
+            list holds none; then refreshes the lists of each epic an open milestone names,
             as epic refresh does; runs each repo's prune from its primary checkout; a failed
             step is reported, exits 1 and the rest runs (lib/epicycle/sync.py)
   watch     waits for a change to the PRs or the `action-needed` issues of each repo named: a
@@ -81,6 +85,13 @@ Usage:
             prints the PR or issue <item> with its comments and reviews; text by authors
             without write access is left out and counted, --untrusted prints it fenced; GitHub
             alone (lib/epicycle/items.py)
+  pr needs, issue needs
+            lists `- [ ] <text>` under Needs you of <item>, in place of a placeholder, and assigns
+            the user, a ready PR returning to draft (a `Draft: ` title prefix where the host
+            refuses drafts); --done checks the item whose text equals <text>, else the one
+            holding it, else the one unchecked item, and unassigns the user once none is left
+            unchecked; then refreshes the lists of the item's epic; GitHub alone
+            (lib/epicycle/items.py)
   epic refresh
             rewrites the lists between the two `<!-- epc-lists -->` lines of the epic issue
             <item>: its sub-issues with their PRs, and the other open issues of its milestones,
@@ -248,7 +259,8 @@ doctor reads its `blocks/`, and install and update refuse.
 
 Environment: EPICYCLE_REMOTE (git URL of the kit), EPICYCLE_ARCHIVE (archive URL with
 {commit}), EPICYCLE_CACHE (archive cache directory); watch, sync, pr, issue and epic: EPICYCLE_GITHUB_API
-(API base URL), GH_TOKEN (default: `gh auth token`).
+(API base URL), GH_TOKEN (default: `gh auth token`); sync, pr needs and issue needs:
+EPICYCLE_USER (the user's login; default: the token's).
 """
 
 import os
@@ -1085,11 +1097,18 @@ def main():
     sub.add_argument("--since", type=since_time, metavar="TIME",
                      help="count each item updated at or after TIME (ISO 8601) as changed")
     for kind in ("pr", "issue"):
-        sub = commands.add_parser(kind).add_subparsers(dest="action", required=True).add_parser("view")
+        actions = commands.add_parser(kind).add_subparsers(dest="action", required=True)
+        sub = actions.add_parser("view")
         sub.add_argument("item", help="<n>, #<n>, <owner>/<repo>#<n> or its URL")
         sub.add_argument("-R", "--repo", metavar="OWNER/REPO", help="the repo of a bare number")
         sub.add_argument("--untrusted", action="store_true",
                          help="print the text of authors without write access, fenced")
+        sub = actions.add_parser("needs")
+        sub.add_argument("item", help="<n>, #<n>, <owner>/<repo>#<n> or its URL")
+        sub.add_argument("text", nargs="?", help="the item for the user, one line")
+        sub.add_argument("--done", nargs="?", const=True, metavar="TEXT",
+                         help="check the item TEXT names, or the one unchecked item")
+        sub.add_argument("-R", "--repo", metavar="OWNER/REPO", help="the repo of a bare number")
     sub = commands.add_parser("epic").add_subparsers(dest="action", required=True).add_parser("refresh")
     sub.add_argument("item", help="the epic issue: <n>, #<n>, <owner>/<repo>#<n> or its URL")
     sub.add_argument("-R", "--repo", metavar="OWNER/REPO", help="the repo of a bare number")
@@ -1122,6 +1141,13 @@ def main():
         if args.command in ("pr", "issue"):
             from epicycle import items
             try:
+                if args.action == "needs" and args.done is not None:
+                    if args.text is not None and args.done is not True:
+                        raise items.Failure("pass the text once: --done <text>")
+                    text = args.text if args.done is True else args.done
+                    return items.needs(args.command, text, args.item, True, args.repo)
+                if args.action == "needs":
+                    return items.needs(args.command, args.text, args.item, False, args.repo)
                 return items.view(args.command, args.item, args.repo, args.untrusted)
             except items.Failure as error:
                 raise Failure(str(error)) from None

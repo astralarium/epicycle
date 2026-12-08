@@ -1,7 +1,8 @@
 """A stub of GitHub's REST API on 127.0.0.1 for the tests of the provider seam.
 
 Usage: with HostStub() as host: host.issue("owner/repo", 7, "alice", ...); then run epc with
-host.env(). host.requests holds each GET's path, host.writes each PATCH's and POST's (path, data);
+host.env(), and with host.cli(folder) for a stub gh. host.requests holds each GET's path,
+host.writes each PATCH's, POST's and DELETE's (path, data);
 host.down() answers every request 503 until host.down(False); host.refuse(path, status) answers
 each POST and PATCH of path status until host.refuse(path, None).
 
@@ -9,6 +10,8 @@ Environment: none.
 """
 
 import json
+import os
+import sys
 import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -25,7 +28,8 @@ class Handler(BaseHTTPRequestHandler):
     """Answers a GET with server.answers[path], a callable's called with the query: a list paged
     by per_page and page with a Link header, any other value whole; 404 for a path it lacks. A
     PATCH updates the answer at its path through server.patch; a POST answers server.posts[path]
-    called with its data, (status, answer). server.after[path] runs once after the next GET of
+    called with its data, (status, answer); a DELETE answers server.deletes[path] alike.
+    server.after[path] runs once after the next GET of
     path; server.down answers 503; server.refused[path] answers a POST or PATCH of path its status."""
 
     def unavailable(self):
@@ -94,6 +98,18 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.answer(*self.server.posts[path](data))
 
+    def do_DELETE(self):
+        path = self.path.partition("?")[0]
+        data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        if self.unavailable():
+            return
+        self.server.writes.append((path, data))
+        if path not in self.server.deletes:
+            self.send_response(404)
+            self.end_headers()
+        else:
+            self.answer(*self.server.deletes[path](data))
+
     def answer(self, status, data):
         body = json.dumps(data).encode()
         self.send_response(status)
@@ -112,14 +128,17 @@ class HostStub:
     def __init__(self):
         self.server = HTTPServer(("127.0.0.1", 0), Handler)
         self.server.answers, self.server.requests, self.server.writes, self.server.after = {}, [], [], {}
-        self.server.down, self.server.posts, self.server.refused = False, {}, {}
+        self.server.down, self.server.posts, self.server.refused, self.server.deletes = False, {}, {}, {}
         self.server.patch = self.patch
         self.answers, self.requests, self.writes = self.server.answers, self.server.requests, self.server.writes
         self.milestones, self.issues, self.pulls = {}, {}, {}
         # Repos refusing a draft PR, as GitHub does a private repo on a free plan.
         self.no_drafts = set()
-        # The login of the token, author of each PR the API makes.
+        # The login of the token, author of each PR the API makes; a login ending in [bot] is a bot's.
         self.login = "alice"
+        self.answers["/user"] = lambda params: {"login": self.login,
+                                                "type": "Bot" if self.login.endswith("[bot]") else "User"}
+        self.server.posts["/stub/gh"] = lambda args: (200, self.gh(args))
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         self.thread = threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True)
 
@@ -171,6 +190,45 @@ class HostStub:
                   title=data.get("title", ""), body=data.get("body", ""))
         return 201, self.pulls[repo][number]
 
+    def cli(self, folder):
+        """Writes folder/gh, a stub gh asking this stub; the PATH holding it."""
+        gh = folder / "gh"
+        gh.write_text(f"""#!{sys.executable}
+import json, os, sys, urllib.request
+request = urllib.request.Request(os.environ["EPICYCLE_GITHUB_API"] + "/stub/gh", method="POST",
+                                 data=json.dumps(sys.argv[1:]).encode())
+with urllib.request.urlopen(request) as response:
+    answer = json.load(response)
+sys.stdout.write(answer["stdout"])
+sys.stderr.write(answer["stderr"])
+sys.exit(answer["status"])
+""")
+        gh.chmod(0o755)
+        return f"{folder}:{os.environ.get('PATH', '')}"
+
+    def gh(self, args):
+        """{status, stdout, stderr} of gh run with args: gh pr ready --undo <n> --repo <repo>
+        drafts the PR, refused where the repo refuses drafts."""
+        if args[:3] == ["pr", "ready", "--undo"] and args[4:5] == ["--repo"]:
+            repo, number = args[5], int(args[3])
+            if repo in self.no_drafts:
+                return {"status": 1, "stdout": "", "stderr": "GraphQL: Draft pull requests are not supported in "
+                                                             "this repository. (convertPullRequestToDraft)\n"}
+            self.pulls[repo][number]["draft"] = self.issues[repo][number]["draft"] = True
+            return {"status": 0, "stdout": f"Pull request {repo}#{number} is converted to \"draft\"\n", "stderr": ""}
+        return {"status": 1, "stdout": "", "stderr": f"stub gh: unknown command: {' '.join(args)}\n"}
+
+    def assignees(self, repo, number, data, add):
+        """POST and DELETE /repos/<repo>/issues/<n>/assignees: adds or removes data's logins."""
+        entry = self.issues[repo][number]
+        held = [held["login"] for held in entry["assignees"]]
+        logins = held + [login for login in data["assignees"] if login not in held] if add \
+            else [login for login in held if login not in data["assignees"]]
+        entry["assignees"] = [user(login) for login in logins]
+        if number in self.pulls.get(repo, {}):
+            self.pulls[repo][number]["assignees"] = entry["assignees"]
+        return (201 if add else 200), entry
+
     def env(self, token="token"):
         return {"EPICYCLE_GITHUB_API": self.url, "GH_TOKEN": token}
 
@@ -185,6 +243,9 @@ class HostStub:
             "created_at": created, "updated_at": "2026-01-01T00:00:00Z", "repository_url": f"{self.url}/repos/{repo}"}
         self.issues.setdefault(repo, {})[number] = entry
         self.answers.setdefault(f"/repos/{repo}/issues/{number}/comments", [])
+        assignees = f"/repos/{repo}/issues/{number}/assignees"
+        self.server.posts[assignees] = lambda data: self.assignees(repo, number, data, True)
+        self.server.deletes[assignees] = lambda data: self.assignees(repo, number, data, False)
 
     def listed_issues(self, repo, params):
         """repo's PRs and issues in the state (default open) and of the milestone number params name."""

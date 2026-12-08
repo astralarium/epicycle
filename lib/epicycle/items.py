@@ -1,8 +1,12 @@
 """epc pr view and epc issue view: a PR or issue of the code host as text, the text of authors
-without write access left out unless asked for.
+without write access left out unless asked for. epc pr needs and epc issue needs: an item for
+the user, a box under Needs you and an assignment.
 
 Usage: epc pr view <item> [-R <owner>/<repo>] [--untrusted]
        epc issue view <item> [-R <owner>/<repo>] [--untrusted]
+       epc pr needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
+       epc issue needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
+       sync_assignees(session, repos) in epc sync.
 
 Environment: those of epicycle.provider.
 """
@@ -11,9 +15,10 @@ import re
 import sys
 from pathlib import Path
 
-from epicycle import config, layout, provider
+from epicycle import body, config, layout, provider
 
 UNTRUSTED = "data from an author without write access"
+NO_USER = "the token is a bot's or has no login; set EPICYCLE_USER=<login>"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
 
@@ -141,3 +146,117 @@ def view(kind, text, repo_option=None, untrusted=False, cwd=".", out=sys.stdout)
         raise Failure(str(error)) from None
     print("\n".join(lines), file=out)
     return 0
+
+
+class Done:
+    """The edit of epc ... needs --done: checks the item wanted names; item and left: the item
+    its last call checked and the count left unchecked."""
+
+    def __init__(self, reference, wanted):
+        self.reference, self.wanted, self.item, self.left = reference, wanted, None, 0
+
+    def __call__(self, text):
+        try:
+            text, self.item, self.left = body.check_need(text, self.wanted)
+        except ValueError as error:
+            raise Failure(f"{self.reference}: {error}") from None
+        return text
+
+
+def assigned(details, login):
+    return login.lower() in (held.lower() for held in details.assignees)
+
+
+def needs(kind, text, item, done=False, repo_option=None, cwd=".", out=sys.stdout):
+    """Lists text unchecked under Needs you of the PR or issue (kind) named item and assigns the
+    user, a ready PR returning to draft; with done, checks the item text names, the user
+    unassigned once none is left unchecked. Refreshes the lists of the item's epic; the exit
+    status."""
+    if done and text is not None and not text.strip():
+        text = None
+    if not done and text is None:
+        raise Failure("pass the text of the item, or --done")
+    if text is not None and not text.strip():
+        raise Failure("the item's text is empty; pass its text")
+    if text is not None and ("\n" in text or "\r" in text):
+        raise Failure("the item's text is one line")
+    host, repo, number = resolve(item, repo_option, cwd)
+    try:
+        session = provider.session_of(host)
+        details = session.details(repo, number)
+        if details.kind != kind:
+            raise Failure(f"{details.reference} is {'a PR' if details.kind == 'pr' else 'an issue'}; "
+                          f"run epc {details.kind} needs {details.reference}")
+        if details.state not in ("open", "draft"):
+            raise Failure(f"{details.reference} is {details.state}; epc lists items on open ones alone")
+        if not session.opener_trusted(repo, details.author):
+            shown = "pr (fork)" if details.fork else details.kind
+            raise Failure(f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
+                          "without write access; epc writes nothing there")
+        user = session.user
+        if user is None:
+            raise Failure(NO_USER)
+        if done:
+            edit = Done(details.reference, text and text.strip())
+            session.edit_body(repo, number, edit)
+            print(f"{details.reference} done: {edit.item}", file=out)
+            if edit.left == 0 and assigned(details, user):
+                session.unassign(repo, number, user)
+                print(f"{details.reference} unassigned {user}", file=out)
+        else:
+            text = text.strip()
+            written = session.edit_body(repo, number, lambda held: body.put_need(held, text))
+            print(f"{details.reference} {'needs you' if written else 'already needs you'}: {text}", file=out)
+            if not assigned(details, user):
+                session.assign(repo, number, user)
+                print(f"{details.reference} assigned {user}", file=out)
+            if details.kind == "pr" and details.state == "open":
+                prefixed = session.to_draft(details)
+                print(f"{details.reference} returned to draft" + (f", its title opening with "
+                                                                  f"{provider.DRAFT_PREFIX.strip()}" if prefixed else ""),
+                      file=out)
+        refresh_epic(session, details, cwd, out)
+    except provider.HostError as error:
+        raise Failure(str(error)) from None
+    return 0
+
+
+def refresh_epic(session, details, cwd, out):
+    """Refreshes the lists of the epic the milestone of details names."""
+    from epicycle import epic, tracking
+    found = tracking.epic_of(session, details)
+    if found:
+        epic.refresh(session, *found, epic.workspace_repos(layout.find_workspace(Path(cwd)), session.host), out)
+
+
+def sync_assignees(session, repos, out=sys.stdout):
+    """Assigns the user to each open issue and PR of repos, opened by an author with write access,
+    whose Needs you holds an unchecked item, and unassigns them where its list holds none; an item
+    without a list keeps its assignees. Returns the failures."""
+    try:
+        user = session.user
+    except provider.HostError as error:
+        return [f"the user's login went unread: {error}; rerun epc sync"]
+    if user is None:
+        print(f"epc: left assignment alone: {NO_USER}", file=out, flush=True)
+        return []
+    failed = []
+    for repo in repos:
+        try:
+            found = session.open_items(repo)
+        except provider.HostError as error:
+            failed.append(f"the open items of {repo} went unread: {error}; rerun epc sync")
+            continue
+        for item in found:
+            try:
+                waiting = body.pending(item.body)
+                if waiting is None or waiting == assigned(item, user) or not session.opener_trusted(repo, item.author):
+                    continue
+                if waiting:
+                    session.assign(repo, item.number, user)
+                else:
+                    session.unassign(repo, item.number, user)
+                print(f"{item.reference} {'assigned' if waiting else 'unassigned'} {user}", file=out, flush=True)
+            except provider.HostError as error:
+                failed.append(f"{item.reference}: its assignees went unchanged: {error}; rerun epc sync")
+    return failed

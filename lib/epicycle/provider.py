@@ -4,9 +4,11 @@ The seam rests on what GitHub, GitLab and Codeberg/Forgejo share: a PR or MR, it
 labels, issues, comments, reviews, an author's permission and a CLI. GitHub is the one provider.
 
 Environment: EPICYCLE_GITHUB_API (the GitHub API's base URL; default https://api.github.com),
-GH_TOKEN (the GitHub token; default: `gh auth token`).
+GH_TOKEN (the GitHub token; default: `gh auth token`), EPICYCLE_USER (the user's login; default: the
+token's).
 """
 
+import functools
 import json
 import os
 import re
@@ -140,6 +142,10 @@ class GitHub:
         return ["gh", "pr", "list", "--repo", repo, "--head", branch, "--state", "open", "--limit", "1",
                 "--json", "number,isDraft,baseRefName"]
 
+    def draft_command(self, repo, number):
+        """Returns the open PR to draft."""
+        return ["gh", "pr", "ready", "--undo", str(number), "--repo", repo]
+
     def pull_request(self, output):
         """The PullRequest of pr_command's output; None where it lists none."""
         data = json.loads(output)
@@ -159,15 +165,24 @@ class GitHub:
         """The PR or issue number, in the shape of an entry of the issues list."""
         return f"{self.api(repo)}/issues/{number}"
 
+    def assignees_url(self, repo, number):
+        return f"{self.api(repo)}/issues/{number}/assignees"
+
+    def user_url(self):
+        """The token's user."""
+        return os.environ.get("EPICYCLE_GITHUB_API", "https://api.github.com").rstrip("/") + "/user"
+
     def pull_url(self, repo, number):
         return f"{self.api(repo)}/pulls/{number}"
 
     def pulls_url(self, repo):
         return f"{self.api(repo)}/pulls"
 
-    def drafts_refused(self, error):
-        """Whether a failed PR creation is the host refusing a draft in the repo."""
-        return error.status == 422 and "draft" in error.detail.lower()
+    def refuses_drafts(self, detail):
+        """Whether a failure's detail, an API answer or gh's output, is the host refusing a draft
+        in the repo. gh's wording for draft_command is unconfirmed on a repo refusing drafts."""
+        detail = detail.lower()
+        return "draft" in detail and "not supported" in detail
 
     def parts_urls(self, repo, number, pr):
         """kind -> the list of the item's parts of that kind."""
@@ -305,6 +320,11 @@ class GitHub:
         """Whether a permission answer grants write access or more."""
         return data.get("role_name") in self.WRITE_ROLES or data.get("permission") in self.WRITE_ROLES
 
+    def person(self, data):
+        """The login of a user answer; None for a bot."""
+        found = data.get("login") or ""
+        return None if data.get("type") == "Bot" or found.endswith("[bot]") or not found else found
+
 
 def drafted(data):
     """Whether an API PR's title marks it a draft."""
@@ -363,6 +383,19 @@ class Session:
             raise HostError(f"{url}: {error}") from error
         return data, link.group(1) if link else None
 
+    def cli(self, command):
+        """Runs the provider's CLI; raises HostError, its output the detail, where it fails."""
+        try:
+            run = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=TIMEOUT)
+        except OSError as error:
+            raise HostError(f"{command[0]} cannot run ({error.strerror})") from error
+        except subprocess.TimeoutExpired as error:
+            raise HostError(f"{command[0]} ran past {TIMEOUT}s") from error
+        if run.returncode != 0:
+            output = (run.stderr or run.stdout).strip()
+            last = output.splitlines()[-1] if output else f"exited {run.returncode}"
+            raise HostError(f"{shlex.join(command)}: {last}", detail=output)
+
     def pages(self, url):
         """Every entry of a paged list."""
         out = []
@@ -394,11 +427,23 @@ class Session:
         try:
             answer = self.get(self.host.pulls_url(repo), "POST", data)[0]
         except HostError as error:
-            if not self.host.drafts_refused(error):
+            if not (error.status == 422 and self.host.refuses_drafts(error.detail)):
                 raise
             answer = self.get(self.host.pulls_url(repo), "POST",
                               dict(data, draft=False, title=DRAFT_PREFIX + title))[0]
         return self.host.pull_details(repo, answer)
+
+    def to_draft(self, details):
+        """Returns the open PR to draft; a host refusing drafts gets DRAFT_PREFIX on its title.
+        Whether the title took the prefix."""
+        try:
+            self.cli(self.host.draft_command(details.repo, details.number))
+        except HostError as error:
+            if not self.host.refuses_drafts(error.detail):
+                raise
+            self.set_title(details.repo, details.number, DRAFT_PREFIX + details.title)
+            return True
+        return False
 
     def set_milestone(self, repo, number, milestone):
         """Puts the PR or issue in the repo's milestone number."""
@@ -406,6 +451,12 @@ class Session:
 
     def set_title(self, repo, number, title):
         self.get(self.host.item_url(repo, number), "PATCH", {"title": title})
+
+    def assign(self, repo, number, login):
+        self.get(self.host.assignees_url(repo, number), "POST", {"assignees": [login]})
+
+    def unassign(self, repo, number, login):
+        self.get(self.host.assignees_url(repo, number), "DELETE", {"assignees": [login]})
 
     def set_base(self, repo, number, base):
         """Points the PR's base at the branch base."""
@@ -432,6 +483,10 @@ class Session:
         """The Details of the repo's open issues, no PR."""
         return [self.host.details(repo, data, None) for data in self.pages(self.host.open_issues_url(repo))
                 if "pull_request" not in data]
+
+    def open_items(self, repo):
+        """The Details of the repo's open issues and PRs; a PR's without its pulls entry."""
+        return [self.host.details(repo, data, None) for data in self.pages(self.host.open_issues_url(repo))]
 
     def head_pulls(self, repo, branch):
         """The Details of the PRs of every state whose head is branch of repo itself, by number."""
@@ -467,6 +522,27 @@ class Session:
                 data = {}
             self.permissions[key] = self.host.writes(data)
         return self.permissions[key]
+
+    @functools.cached_property
+    def token_user(self):
+        """The user answer of the token; {} for a token with no login."""
+        try:
+            return self.get(self.host.user_url())[0]
+        except HostError as error:
+            if error.status not in (403, 404):
+                raise
+            return {}
+
+    @functools.cached_property
+    def user(self):
+        """The user's login: EPICYCLE_USER, else the token's; None for a bot's token and one with
+        no login."""
+        held = os.environ.get("EPICYCLE_USER", "").strip()
+        return held or self.host.person(self.token_user)
+
+    def opener_trusted(self, repo, author):
+        """Whether author has write access in repo or is the token's own login, a bot's included."""
+        return self.trusted(repo, author) or author.lower() == (self.token_user.get("login") or "").lower()
 
 
 PROVIDERS = (GitHub(),)

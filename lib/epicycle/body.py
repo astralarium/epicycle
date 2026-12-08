@@ -1,7 +1,9 @@
-"""A PR's or issue's Markdown body: its sections and the part between two marker lines.
+"""A PR's or issue's Markdown body: its sections, the part between two marker lines and the
+checkbox list of its Needs you section.
 
 Usage: put_marked(body, marker, text) rewrites the marked part; marked(body, marker) reads it;
-section(lines, name) finds a section by its heading.
+section(lines, name) finds a section by its heading; pending(body), put_need(body, text) and
+check_need(body, text) read and edit Needs you.
 
 Environment: none.
 """
@@ -11,6 +13,11 @@ import re
 # A section's heading: # or ##.
 HEADING = re.compile(r"#{1,2}\s")
 FENCE = re.compile(r"\s{0,3}(`{3,}|~{3,})")
+NEEDS_YOU = "Needs you"
+# A Needs you item: its marker and box, its check, the box's end, its text.
+NEED = re.compile(r"([-*+]\s+\[)([ xX])(\]\s+)(\S.*)")
+# A Needs you placeholder, as "Nothing: agents are working."
+PLACEHOLDER = re.compile(r"Nothing:\s.*")
 
 
 def lines_of(body):
@@ -91,3 +98,74 @@ def trimmed(lines):
     start = next((i for i, line in enumerate(lines) if line.strip()), len(lines))
     end = next((i for i in range(len(lines), start, -1) if lines[i - 1].strip()), start)
     return lines[start:end]
+
+
+def needs(lines):
+    """(index, checked, text) of each item of the Needs you section of lines; None without the
+    section."""
+    span = section(lines, NEEDS_YOU)
+    if span is None:
+        return None
+    found = ((index, NEED.fullmatch(lines[index].rstrip())) for index in unfenced(lines) if span[0] < index < span[1])
+    return [(index, match.group(2) != " ", match.group(4)) for index, match in found if match]
+
+
+def pending(text):
+    """Whether Needs you holds an unchecked item; None where it holds no list."""
+    found = needs(lines_of(text)[0])
+    return any(not checked for _, checked, _ in found) if found else None
+
+
+def put_need(text, item):
+    """text with item unchecked under Needs you: a checked item unchecked, a new one after the
+    list, in place of a placeholder; a body without the section gains it ahead of its first ##
+    heading, at its end without one."""
+    lines, newline = lines_of(text)
+    found = needs(lines)
+    ending = newline if len(lines) > 1 and lines[-1] == "" else ""
+    if found is None:
+        heads = [index for index in unfenced(lines) if lines[index].startswith("## ")]
+        cut = heads[0] if heads else len(lines)
+        head, tail = trimmed(lines[:cut]), trimmed(lines[cut:])
+        return newline.join(head + ([""] if head else []) + [f"## {NEEDS_YOU}", "", f"- [ ] {item}"]
+                            + ([""] + tail if tail else [])) + ending
+    for index, checked, held in found:
+        if held.rstrip() == item:
+            if checked:
+                match = NEED.fullmatch(lines[index].rstrip())
+                lines[index] = f"{match.group(1)} {match.group(3)}{match.group(4)}"
+            return newline.join(lines)
+    if found:
+        lines.insert(found[-1][0] + 1, f"- [ ] {item}")
+        return newline.join(lines)
+    start, end = section(lines, NEEDS_YOU)
+    rest = trimmed([line for line in lines[start + 1:end] if not PLACEHOLDER.fullmatch(line.strip())])
+    part = [lines[start], "", f"- [ ] {item}", *([""] + rest if rest else []), *([""] if end < len(lines) else [])]
+    return newline.join(lines[:start] + part + lines[end:]) + (ending if end == len(lines) else "")
+
+
+def check_need(text, wanted=None):
+    """(text with one unchecked item checked, that item's text, the count left unchecked): the
+    item whose text equals wanted, else the one holding it, case ignored; for None, the one
+    unchecked item. Raises ValueError, listing the unchecked items, for no match or several."""
+    lines, newline = lines_of(text)
+    unchecked = [(index, held.rstrip()) for index, checked, held in needs(lines) or () if not checked]
+    if wanted is None:
+        matches = unchecked
+    else:
+        matches = [entry for entry in unchecked if entry[1].lower() == wanted.lower()] \
+            or [entry for entry in unchecked if wanted.lower() in entry[1].lower()]
+    if len(matches) != 1:
+        listed = "; ".join(held for _, held in unchecked)
+        if not unchecked:
+            raise ValueError(f"no item under {NEEDS_YOU} is unchecked")
+        if wanted is None:
+            raise ValueError(f"{len(unchecked)} items are unchecked: {listed}; pass the text of one")
+        if matches:
+            raise ValueError(f"{len(matches)} unchecked items hold {wanted!r}: "
+                             f"{'; '.join(held for _, held in matches)}; pass the text of one")
+        raise ValueError(f"no unchecked item holds {wanted!r}; the unchecked items: {listed}")
+    index, held = matches[0]
+    match = NEED.fullmatch(lines[index].rstrip())
+    lines[index] = f"{match.group(1)}x{match.group(3)}{match.group(4)}"
+    return newline.join(lines), held, len(unchecked) - 1
