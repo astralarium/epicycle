@@ -721,10 +721,6 @@ class Session:
         held = os.environ.get("EPICYCLE_USER", "").strip()
         return held or self.host.person(self.token_user)
 
-    def opener_trusted(self, repo, author):
-        """The same as trusted."""
-        return self.trusted(repo, author)
-
 
 PROVIDERS = (GitHub(),)
 
