@@ -30,8 +30,10 @@ Usage:
   install   in the checkout holding the current directory: pins <version> (default: the pinned
             one, else the workspace's), places its version folder, fills the marked blocks from
             that folder's `blocks/`, adds the conventions block to `AGENTS.md` (creating it) when
-            the kit has one and writes the repo's hook shims (lib/epicycle/hooks.py), leaving the
-            code host untouched, warning of a config holding no check; in a workspace outside
+            the kit has one, `@AGENTS.md` to `CLAUDE.md` (creating it), and writes the repo's hook
+            shims (lib/epicycle/hooks.py), leaving the code host untouched, warning of a config
+            holding no check; a repo without `epicycle.json` gains one holding the pin and its
+            workspace entry's check and checkout; in a workspace outside
             any checkout, pins the workspace at <version>, places its version folder and has that
             version's bin/epc write the harness (lib/epicycle/harness.py), each repo keeping its
             own pin
@@ -48,7 +50,8 @@ Usage:
             skill, where the project holds one, its shims and `core.hooksPath` where it holds
             `epicycle.json`, and each leftover of the kit copy with its new home; a checkout
             pinning another version than this kit is examined by that version's bin/epc; notes
-            each repo holding no check, each repo pinned at another version than the workspace
+            each repo holding no check, each workspace entry's check or checkout the repo's own
+            `epicycle.json` also holds, each repo pinned at another version than the workspace
             and each version folder no pin names; names each linked worktree git records outside
             the workspace while a place of the layout holds it, as after a move, with the fix epc
             sync; writes nothing, naming a missing version folder; feature and task worktrees are
@@ -333,6 +336,7 @@ if __name__ == "__main__" and sys.argv[1:2] == ["hook"]:  # git's arguments pass
 
 import argparse  # noqa: E402
 import contextlib  # noqa: E402
+import json  # noqa: E402
 import re  # noqa: E402
 import shlex  # noqa: E402
 import shutil  # noqa: E402
@@ -562,7 +566,7 @@ def install(args, update):
             return workspace.write_harness(place.workspace.root)
         return workspace.install(place.workspace.root, requested, update)
     root = place.root
-    text, config = kit_config.read(root)
+    text, config = checkout_config(place)
     if not isinstance(config, dict):
         raise Failure(f"{CONFIG}: must be a JSON object")
     if place.workspace.version == layout.MAIN:
@@ -618,6 +622,37 @@ def install(args, update):
             print_notes(*notes)
 
 
+def checkout_config(place):
+    """(its text, None for a starter; its parsed config) of the checkout at place: its
+    epicycle.json, else, in a task or feature worktree, a starter holding the check and checkout
+    of the workspace's entry."""
+    if (place.root / CONFIG).is_file():
+        return kit_config.read(place.root)
+    if place.kind not in ("task", "feature"):
+        raise Failure(f"{place.repo} holds no {CONFIG}; run epc install in a task worktree: "
+                      "epc worktree add --task <task> <feature branch>")
+    entry = place.workspace.repos.get(place.repo) or {}
+    return None, {group: entry[group] for group in kit_config.GROUPS if group in entry}
+
+
+def with_claude_import(root, lines):
+    """CLAUDE.md's lines with the line @AGENTS.md added at their end; None where it imports
+    AGENTS.md, links to it or is no file."""
+    path = root / CLAUDE_MD
+    if (path.is_symlink() or path.exists()) and (not path.is_file()
+                                                 or path.resolve() == (root / AGENTS_MD).resolve()):
+        return None
+    if any(AGENTS_IMPORT.search(line) for _, line in outside_code(lines)):
+        return None
+    newline = "\r\n" if lines and lines[0].endswith("\r\n") else "\n"
+    out = list(lines)
+    if out and not out[-1].endswith("\n"):
+        out[-1] += newline
+    if out and out[-1].strip():
+        out.append(newline)
+    return out + [f"@{AGENTS_MD}{newline}"]
+
+
 def runs_installer(folder):
     """The running bin/epc and lib/epicycle/ are those of the kit tree folder."""
     return launcher.same_kit(folder, KIT)
@@ -640,29 +675,39 @@ def lay_out(root, update, text, config, version, commit, texts):
         new = filled(lines, found, texts)
         if new != lines:
             edits[(root / rel).resolve()] = new
-    conventions = None  # what install does to AGENTS.md for the conventions block
+    done = []  # what install did to AGENTS.md and CLAUDE.md
     if CONVENTIONS in texts:
         agents_path = (root / AGENTS_MD).resolve()
         agents = edits.get(agents_path) or read_lines(root, AGENTS_MD)
         if not any(b.name == CONVENTIONS for b in find_blocks(AGENTS_MD, agents)):
-            conventions = (f"added the conventions block to {AGENTS_MD}" if (root / AGENTS_MD).exists()
-                           else f"created {AGENTS_MD} holding the conventions block")
+            done.append(f"added the conventions block to {AGENTS_MD}" if (root / AGENTS_MD).exists()
+                        else f"created {AGENTS_MD} holding the conventions block")
             edits[agents_path] = with_conventions(agents, texts[CONVENTIONS])
+    claude_path = (root / CLAUDE_MD).resolve()
+    claude = with_claude_import(root, edits.get(claude_path) or read_lines(root, CLAUDE_MD))
+    if claude is not None:
+        edits[claude_path] = claude
+        done.append(f"added @{AGENTS_MD} to {CLAUDE_MD}" if (root / CLAUDE_MD).exists()
+                    else f"created {CLAUDE_MD} importing {AGENTS_MD}")
     kit_hooks.write_shims(root)
     for path, lines in edits.items():
         with open(path, "w", encoding="utf-8", newline="") as f:
             f.write("".join(lines))
     before = config.get("version")
+    if text is None:
+        pin = {"version": version, "commit": commit} if version else {}
+        (root / CONFIG).write_text(json.dumps({**pin, **config}, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"epc: created {CONFIG}")
+    elif version is not None:
+        (root / CONFIG).write_text(kit_config.pinned_text(text, config, version, commit), encoding="utf-8")
     if version is None:
         print("epc: filled the blocks from the kit's working tree, which this workspace runs")
+    elif update and before:
+        print(f"epc: updated {before} ({short(config['commit'])}) to {version} ({short(commit)})")
     else:
-        (root / CONFIG).write_text(kit_config.pinned_text(text, config, version, commit), encoding="utf-8")
-        if update and before:
-            print(f"epc: updated {before} ({short(config['commit'])}) to {version} ({short(commit)})")
-        else:
-            print(f"epc: installed {version} ({short(commit)})")
-    if conventions:
-        print(f"epc: {conventions}")
+        print(f"epc: installed {version} ({short(commit)})")
+    for line in done:
+        print(f"epc: {line}")
     if config.get("check") is None:
         print(f"epc: warning: {kit_config.no_check(root.name, root)}", file=sys.stderr)
     return 0
@@ -970,6 +1015,21 @@ def moved_worktrees(workspace, repo, rel):
             "move of the workspace; epc sync repairs it" for place, recorded in layout.moved_worktrees(workspace, repo)]
 
 
+def entry_doubles(workspace, repo, primary):
+    """A notice for each group, check or checkout, that both the workspace's entry for repo and
+    the repo's own epicycle.json on its default branch, the HEAD of its primary checkout primary,
+    hold."""
+    run = git("show", f"HEAD:{CONFIG}", cwd=primary, check=False)
+    if run.returncode != 0:
+        return []
+    try:
+        own = kit_config.as_object(kit_config.parse(run.stdout.decode(errors="replace")))
+    except Failure:
+        return []
+    return [f"the workspace's entry for {repo} holds {group}, which its {CONFIG} holds too; delete it from "
+            "the entry" for group in kit_config.GROUPS if group in workspace.repos[repo] and group in own]
+
+
 def workspace_doctor(workspace):
     """(problems, notices) of the workspace: its config, pin, version folder and harness; each repo's
     primary checkout, its shims and the kit copy's leftovers; repos pinned at another version than
@@ -1001,6 +1061,7 @@ def workspace_doctor(workspace):
         with contextlib.suppress(Failure):
             if kit_config.checkout_commands(workspace, repo, primary).check_commit is None:
                 notices.append(f"{rel}: {kit_config.no_check(repo, primary)}")
+        notices += [f"{rel}: {notice}" for notice in entry_doubles(workspace, repo, primary)]
         if (primary / CONFIG).is_file():
             try:
                 problems += [f"{rel}: {p}" for p in repo_checkout_problems(workspace, primary)]

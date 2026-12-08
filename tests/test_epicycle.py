@@ -250,7 +250,8 @@ class EpicycleTest(KitTest):
         self.assertEqual(self.versions(path), ["v0.9.0"])
         for name in hooks.NAMES:
             self.assertEqual((path / ".git" / "hooks" / name).read_text(), hooks.shim(name))
-        self.assertEqual(git("status", "--porcelain", cwd=path), "M AGENTS.md")
+        self.assertEqual((path / "CLAUDE.md").read_text(), "@AGENTS.md\n")
+        self.assertEqual(git("status", "--porcelain", cwd=path), "M AGENTS.md\n?? CLAUDE.md")
 
     def test_a_fixture_commit_runs_its_hooks_with_no_epc_on_the_callers_path(self):
         path = self.consumer()

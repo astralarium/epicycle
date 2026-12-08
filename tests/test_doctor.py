@@ -182,6 +182,32 @@ class DoctorTest(KitTest):
                       "epicycle.json\n",
                       result.stdout)
 
+    def test_epc_doctor_names_a_workspace_entrys_check_that_the_repos_epicycle_json_also_holds(self):
+        path = self.consumer()
+        ws = path.parent.parent
+        config = json.loads((ws / "epicycle.json").read_text())
+        config["repos"]["consumer"]["check"] = "true"
+        (ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
+        result = self.epc(ws, "doctor")
+        self.assertIn("epc doctor: main/consumer: the workspace's entry for consumer holds check, which its "
+                      "epicycle.json holds too; delete it from the entry\n", result.stdout)
+
+    def test_epc_doctor_takes_the_repos_epicycle_json_from_its_default_branch_for_the_workspace_entrys_check(self):
+        path = self.consumer()
+        ws = path.parent.parent
+        config = json.loads((ws / "epicycle.json").read_text())
+        config["repos"]["consumer"]["checkout"] = {"setup": "true"}
+        (ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
+        own = json.loads((path / "epicycle.json").read_text())
+        own["checkout"] = {"setup": "true"}
+        (path / "epicycle.json").write_text(json.dumps(own, indent=2) + "\n")
+        self.assertNotIn("holds checkout", self.epc(ws, "doctor").stdout)
+        git("rm", "-q", "--cached", "epicycle.json", cwd=path)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: untrack the config", cwd=path)
+        config["repos"]["consumer"]["check"] = "true"
+        (ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
+        self.assertNotIn("delete it from the entry", self.epc(ws, "doctor", ok=None).stdout)
+
     def test_epc_doctor_writes_nothing_and_names_each_missing_version_folder_with_its_epc_install(self):
         path = self.consumer()
         ws = path.parent.parent
