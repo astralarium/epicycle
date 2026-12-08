@@ -93,14 +93,17 @@ Usage:
             the user, a ready PR returning to draft (a `Draft: ` title prefix where the host
             refuses drafts); --done checks the item whose text equals <text>, else the one
             holding it, else the one unchecked item, and unassigns the user once none is left
-            unchecked; then refreshes the lists of the item's epic; GitHub alone
-            (lib/epicycle/items.py)
+            unchecked; then refreshes the lists of the item's epic and, without --done, ends with
+            `<item> watch: <command>`, the epc watch that waits on it from before the writes;
+            GitHub alone (lib/epicycle/items.py)
   pr ready  marks the PR <item> ready, a `Draft: ` title prefix removed, and returns at once;
             refuses while its head's checks are pending or failed, or an item under Needs you is
             unchecked, naming each; a head with no checks holding a workflow file stays pending
             10 minutes from the later of its commit and the PR's opening or reopening; then
-            writes `Nothing: ready to merge.` where Needs you holds no list, unassigns the user
-            and refreshes the lists of its epic; GitHub alone (lib/epicycle/items.py)
+            writes `Nothing: ready to merge.` where Needs you holds no list, unassigns the user,
+            refreshes the lists of its epic and ends with `<item> watch: <command>`, the epc
+            watch that waits on the PR from before the writes; GitHub alone
+            (lib/epicycle/items.py)
   epic refresh
             rewrites the lists between the two `<!-- epc-lists -->` lines of the epic issue
             <item>: its sub-issues with their PRs, and the other open issues of its milestones,

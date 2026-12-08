@@ -1,7 +1,8 @@
 """epc pr view and epc issue view: a PR or issue of the code host as text, the text of authors
 without write access left out unless asked for. epc pr needs and epc issue needs: an item for
-the user, a box under Needs you and an assignment. epc pr ready: a PR whose checks passed and
-whose Needs you holds no unchecked item, marked ready.
+the user, a box under Needs you and an assignment, and the epc watch that waits on it. epc pr
+ready: a PR whose checks passed and whose Needs you holds no unchecked item, marked ready, and
+the epc watch that waits on it.
 
 Usage: epc pr view <item> [-R <owner>/<repo>] [--untrusted]
        epc issue view <item> [-R <owner>/<repo>] [--untrusted]
@@ -13,6 +14,7 @@ Usage: epc pr view <item> [-R <owner>/<repo>] [--untrusted]
 Environment: those of epicycle.provider.
 """
 
+import datetime
 import re
 import sys
 from pathlib import Path
@@ -174,7 +176,8 @@ def needs(kind, text, item, done=False, repo_option=None, cwd=".", out=sys.stdou
     """Lists text unchecked under Needs you of the PR or issue (kind) named item and assigns the
     user, a ready PR returning to draft; with done, checks the item text names, the user
     unassigned once none is left unchecked, at once where none was; refuses a body without
-    items. Refreshes the lists of the item's epic; the exit status."""
+    items. Refreshes the lists of the item's epic; without done, then prints the epc watch that
+    waits on the item from before the writes. The exit status."""
     if done and text is not None and not text.strip():
         text = None
     if not done and text is None:
@@ -184,6 +187,7 @@ def needs(kind, text, item, done=False, repo_option=None, cwd=".", out=sys.stdou
     if text is not None and ("\n" in text or "\r" in text):
         raise Failure("the item's text is one line")
     host, repo, number = resolve(item, repo_option, cwd)
+    begun = now()
     try:
         session = provider.session_of(host)
         details = session.details(repo, number)
@@ -219,9 +223,23 @@ def needs(kind, text, item, done=False, repo_option=None, cwd=".", out=sys.stdou
                                                                   f"{provider.DRAFT_PREFIX.strip()}" if prefixed else ""),
                       file=out)
         refresh_epic(session, details, cwd, out)
+        if not done:
+            print(watch_line(details, repo, session.started or begun), file=out)
     except provider.HostError as error:
         raise Failure(str(error)) from None
     return 0
+
+
+def now():
+    """The local time in the host's format, UTC."""
+    return datetime.datetime.now(datetime.timezone.utc).strftime(provider.STAMP)
+
+
+def watch_line(details, repo, since):
+    """The line naming the epc watch that waits on the item from since: its PR alone, an issue's
+    whole repo."""
+    named = f"--pr {details.number} " if details.kind == "pr" else ""
+    return f"{details.reference} watch: epc watch {named}-R {repo} --since {since}"
 
 
 def put_ready(text):
@@ -232,8 +250,10 @@ def put_ready(text):
 def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     """Marks the PR named item ready, where its head's checks passed and its Needs you holds no
     unchecked item: a draft or DRAFT_PREFIX title is made ready, then a Needs you without a list
-    reads READY and the user is unassigned; then refreshes the lists of its epic. The exit status."""
+    reads READY and the user is unassigned; then refreshes the lists of its epic and prints the epc
+    watch that waits on the PR from before the writes. The exit status."""
     host, repo, number = resolve(item, repo_option, cwd)
+    begun = now()
     try:
         session = provider.session_of(host)
         details = session.details(repo, number)
@@ -270,6 +290,7 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
             session.unassign(repo, number, user)
             print(f"{details.reference} unassigned {user}", file=out)
         refresh_epic(session, details, cwd, out)
+        print(watch_line(details, repo, session.started or begun), file=out)
     except provider.HostError as error:
         raise Failure(str(error)) from None
     return 0

@@ -8,14 +8,15 @@ description: Deliver code as features planned in issues, each task implemented, 
 You orchestrate: plan, brief subagents, rerun their checks, land tasks, keep the issues current.
 A result a subagent reports counts once you rerun it.
 
-| Role             | Agent                        | Tier              |
-| ---------------- | ---------------------------- | ----------------- |
-| Plan an epic     | general-purpose subagent     | senior            |
-| Implement a task | `implementer`                | worker            |
-| Review a task    | `reviewer`                   | worker            |
-| Final review     | `reviewer`, one of each tier | senior and worker |
-| Rule a dispute   | `reviewer`                   | senior            |
-| Stuck check      | `implementer`                | senior            |
+| Role                      | Agent                        | Tier              |
+| ------------------------- | ---------------------------- | ----------------- |
+| Plan an epic              | general-purpose subagent     | senior            |
+| Implement a task          | `implementer`                | worker            |
+| Review a task             | `reviewer`                   | worker            |
+| Final review              | `reviewer`, one of each tier | senior and worker |
+| Review a final-review fix | `reviewer`                   | senior            |
+| Rule a dispute            | `reviewer`                   | senior            |
+| Stuck check               | `implementer`                | senior            |
 
 ## Sizing
 
@@ -52,15 +53,13 @@ the user.
 
 ## Task loop
 
-Run `epc sync` at the start of each session. A feature's worktree:
-`epc worktree add <branch> [--base <ref>] [--repo <name>]`. A task's:
-`epc worktree add --task <n> <branch>`; a fix task's:
-`epc worktree add --task <n> <branch> --title <title>`.
-Before a feature's first task, the base check passes in its worktree and the epic
-preconditions `AGENTS.md` names hold. Each screen the feature needs is accepted, where
-`AGENTS.md` names accepted designs; else the design skill proposes it and its acceptance goes
-to the user as an item.
-Tasks with disjoint files and no dependency run at once; the rest in plan order.
+Run `epc sync` at the start of each session. Worktrees: a feature's
+`epc worktree add <branch> [--base <ref>] [--repo <name>]`; a task's
+`epc worktree add --task <n> <branch> [--title <title>]`, the title for a fix task. Before a
+feature's first task, the base check passes in its worktree and the epic preconditions
+`AGENTS.md` names hold. Each screen the feature needs is accepted, where `AGENTS.md` names
+accepted designs; else the design skill proposes it and its acceptance goes to the user as an
+item. Tasks with disjoint files and no dependency run at once; the rest in plan order.
 
 1. **Implement.** A worker-tier `implementer` commits each checked step on the task branch.
 2. **Check.** Rerun the task's check on the branch head. Red: the same implementer gets the
@@ -83,10 +82,9 @@ Each route runs once per task:
 
 - **Late fix**: round 3 ends with blocking findings, or their count stops falling, and the
   implementer accepts them. It fixes them; the reviewer confirms once.
-- **Dispute**: at the Late fix trigger the implementer disputes a finding; or a finding
-  reopens; or a fix undoes an earlier one. A fresh senior-tier `reviewer` rules on the goal,
-  the spec text and both positions; the implementer fixes what it upholds; that reviewer
-  confirms once.
+- **Dispute**: at the Late fix trigger the implementer disputes a finding; or a finding reopens;
+  or a fix undoes an earlier one. A fresh senior-tier `reviewer` rules on the goal, the spec
+  text and both positions; the implementer fixes what it upholds; that reviewer confirms once.
 - **Stuck check**: the same check failure twice, or a third red check. One senior-tier
   `implementer` pass.
 - **Re-plan**: the implementer needs files outside the task. Re-scope or split the task in
@@ -98,12 +96,14 @@ tasks independent of it.
 
 ## Final review
 
-At each feature's end, after `check.merge`, before the PR is marked ready. Each iteration
-runs a senior-tier and a worker-tier `reviewer` in parallel at high effort. Merge their
-blocking findings by root cause into fix tasks, which run the task loop. Advisory findings
-get one pass. The first iteration reviews `<base>..<branch>`; each later one the previous
-iteration's fix range and what it touches. The review ends at an iteration with no blocking
-findings; after three, the blocking findings left go to the user as an item in the PR.
+At each feature's end, after `check.merge`, before the PR is marked ready. Each iteration runs
+a senior-tier and a worker-tier `reviewer` in parallel at high effort. Merge their blocking
+findings by root cause into fix tasks; advisory findings get one pass. A fix task runs the task
+loop with a senior-tier `reviewer`, its advisory pass included, given the finding and the
+feature's Decisions. The first iteration reviews `<base>..<branch>`; each later one the
+previous iteration's fix range and what it touches. The review ends at an iteration with no
+blocking findings. Once their count stops falling, a finding reopens, a fix undoes an earlier
+one, or a fifth iteration ends with one, those left go to the user as an item in the PR.
 
 ## The user's items
 
@@ -112,18 +112,17 @@ findings; after three, the blocking findings left go to the user as an item in t
   `epc pr needs <n> --done` and `epc issue needs <n> --done` check an item once answered.
 - A task verified by the user is implemented, checked and reviewed like any other; its check
   goes to the user as an item: what to try, where, and what passes.
-- `epc watch` runs in the background whenever a PR or issue waits on the user, agents working
-  or not. Before arming, note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`) and read the board
-  (Resuming's reads); arm with `epc watch --since <time>`. At each exit, act on the changed
-  items and, while anything still waits, re-arm from the watch's last line, `since <time>`. It
-  reports your own writes since that time once; they need no action.
+- While a PR or issue is the user's, `epc watch` runs in the background, whatever else runs:
+  armed right after `epc pr needs`, `epc issue needs` or `epc pr ready` with the command each
+  prints last. At each exit, act on the changed items and re-arm from the watch's last line,
+  `since <time>`, until the item is done. Your own writes it reports need no action.
 - A harness without background commands, or a watch exiting 1, keeps the reads of Resuming.
 
 ## The host
 
-Read issues and PRs through `epc issue view` and `epc pr view`; everything else is plain
-`gh`. Work on the repo's own branches. The conventions block lists the bookkeeping `epc`
-keeps; leave it to `epc`.
+Read issues and PRs through `epc issue view` and `epc pr view`; everything else is plain `gh`.
+Work on the repo's own branches. `epc` keeps the bookkeeping the conventions block lists; leave
+it to `epc`.
 
 ## Close
 
@@ -132,17 +131,18 @@ keeps; leave it to `epc`.
 2. Make the PR body final from `templates/pr.md`: read it (`epc pr view <n>`) right before
    the write (`gh pr edit <n> --body-file -`), keeping its Feature line and its checked
    boxes. Its Review section holds each ruling with its evidence.
-3. `epc pr ready <n>`; where it names a pending check, `epc watch --pr <n>`, then
-   `epc pr ready <n>` again.
+3. `epc pr ready <n>`, then arm the command it prints last; where it names a pending check,
+   `epc watch --pr <n>`, then `epc pr ready <n>` again.
 4. The user merges; then `epc sync`.
 
 The epic's close checks its standing note is empty, then deletes it.
 
 ## Resuming
 
-At the start of each session and when the user says so, read the PRs and issues assigned to
-the user, the feature issues' task lists, `epc worktree list`, `git log --grep 'Task: '`
-and the standing note.
+At the start of each session and when the user says so, note the time
+(`date -u +%Y-%m-%dT%H:%M:%SZ`), then read the PRs and issues assigned to the user, the feature
+issues' task lists, `epc worktree list`, `git log --grep 'Task: '` and the standing note;
+while an item is the user's, arm `epc watch --since <time>`.
 
 ## Notes
 
