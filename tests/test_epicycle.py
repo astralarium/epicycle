@@ -19,6 +19,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from test_hooks import restricted_path
 from test_layout import off_layout_worktrees
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -243,11 +244,10 @@ class EpicycleTest(KitTest):
 
     def test_a_fixture_commit_runs_its_hooks_with_no_epc_on_the_callers_path(self):
         path = self.consumer()
+        # The hooks run this checkout's epc, whose blocks/ lacks the fixture kit's blocks.
         (path / "AGENTS.md").write_text("# Consumer\n")
         commit(path, "chore: drop the blocks")
-        bare = os.pathsep.join(d for d in os.environ.get("PATH", os.defpath).split(os.pathsep)
-                               if not (Path(d or ".") / "epc").exists())
-        env = isolated_env(dict(os.environ, PATH=bare))
+        env = isolated_env(dict(os.environ, PATH=restricted_path(self.dir / "path")))
         (path / "work.txt").write_text("work\n")
         git("add", "work.txt", cwd=path)
         refused = run("git", "commit", "-qm", "an unconventional message", cwd=path, env=env, check=False)

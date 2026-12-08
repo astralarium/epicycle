@@ -9,9 +9,14 @@ on:
 
 permissions: {}
 
+# A newer push to a pull request cancels its running check; each push to main runs to the end.
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -19,10 +24,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # build 1.5 and setuptools 83 need Python 3.10.
+          # setup-python holds 3.9 for Ubuntu 24.04 and earlier; build 1.5 and setuptools 83 need
+          # Python 3.10.
           - python: "3.9"
+            os: ubuntu-24.04
             tools: build==1.4.4 setuptools==82.0.1 setuptools-scm==10.3.4
+          # tools: release.yml's pins.
           - python: "3.x"
+            os: ubuntu-latest
             tools: build==1.6.1 setuptools==84.2.1 setuptools-scm==10.3.4
     name: check (Python ${{ matrix.python }})
     steps:
