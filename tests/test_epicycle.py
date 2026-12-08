@@ -653,7 +653,7 @@ class EpicycleTest(KitTest):
             f"epc doctor: main/consumer: AGENTS.md:{line + 4}: Workflow key Spec: a section of the project's own in AGENTS.md "
             "states it",
             f"epc doctor: main/consumer: AGENTS.md:{line + 5}: Workflow key Gates: the verify skill holds the check per change "
-            "kind, else check.commit of the repo's epicycle.json, or, in a repo without one, of the workspace's entry "
+            "kind, else check.commit of the repo's epicycle.json, or, in a repo without its own epicycle.json, of the workspace's entry "
             "for the repo; check.merge runs at each feature's end, "
             "before its PR is marked ready",
             f"epc doctor: main/consumer: AGENTS.md:{line + 6}: Workflow key Models: deliver and the conventions block state the "

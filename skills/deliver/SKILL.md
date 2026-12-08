@@ -59,10 +59,10 @@ Run `epc sync` at the start of each session. A feature's worktree:
 check passes in its worktree and the epic preconditions `AGENTS.md` names hold. Each screen the
 feature needs is accepted, where `AGENTS.md` names accepted designs; else the design skill
 proposes it and its acceptance goes to the user as an item. `epc` warns at each checkout it adds
-where a repo holds no check; raise one `epc pr needs` item per repo proposing a `check.commit`
-once the first squash opens the draft PR. Where its verify skill gives none either, skip the
-base check; each task's check and `check.merge` are the tests the tasks add. Independent tasks
-with disjoint files run at once; the rest in plan order.
+where a repo holds no `check.commit`; on it, raise one `epc pr needs` item per repo once the
+first squash opens the draft PR, proposing a `check.commit`: the verify skill's check, where it
+gives one. Where neither gives a check, skip the base check; each task's check and `check.merge`
+are the tasks' tests. Independent tasks with disjoint files run at once; the rest in plan order.
 
 1. **Implement.** A worker-tier `implementer` commits each checked step on the task branch.
 2. **Check.** Rerun the task's check on the branch head. Red: the same implementer gets the
