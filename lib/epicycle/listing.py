@@ -15,7 +15,7 @@ import contextlib
 import os
 from concurrent.futures import ThreadPoolExecutor
 
-from . import layout, provider, sync, worktree
+from . import layout, sync, worktree
 from .workspace import Failure, git
 
 # FIELD separates a trailer from its summary, ENTRY the log entries; git()'s strip keeps both.
@@ -161,6 +161,7 @@ def folder_rows(ws, branch, places, listed):
 
 def pull_requests(rows):
     """Adds each feature row's open PR to its fields."""
+    from . import provider
     asked = [row for row in rows if row.lookup]
     with ThreadPoolExecutor(max_workers=LOOKUPS) as pool:
         found = list(pool.map(lambda row: provider.pull_request(*row.lookup), asked))

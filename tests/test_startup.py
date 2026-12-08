@@ -1,0 +1,97 @@
+"""The modules each command loads (bin/epc, lib/epicycle/launcher.py), read from python3's
+-X importtime report.
+
+Each test runs in a one-repo workspace from tests/test_bootstrap.py, pinned to v0.9.0 with no
+version folder: the commands under test read the disk alone.
+"""
+
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from test_bootstrap import BOOTSTRAP, checkout, workspace
+from test_epicycle import ENV, EPC, ROOT, git
+
+# Modules that reach the network.
+NETWORK = ("urllib.request", "urllib.error", "http.client", "socket", "ssl")
+# The modules of the workspace commands: init, clone, convert, repo, worktree, sync, watch.
+WORKSPACE_COMMANDS = tuple(f"epicycle.{name}" for name in (
+    "workspace", "worktree", "sync", "listing", "harness", "check", "watch", "provider"))
+LAUNCHER = "epicycle.launcher"
+
+
+def imported(*args, cwd, stdin=None, env=None):
+    """(the run, the modules a python3 run of args imports)."""
+    result = subprocess.run([sys.executable, "-B", "-X", "importtime", *map(str, args)], cwd=cwd, env=env or ENV,
+                            input=stdin, capture_output=True, text=True)
+    modules = {line.rsplit("|", 1)[1].strip() for line in result.stderr.splitlines()
+               if line.startswith("import time:") and "|" in line}
+    return result, modules
+
+
+class StartupTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="epicycle-startup-test.")).resolve()
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.ws = workspace(self.dir / "ws", "v0.9.0")
+        self.primary = self.ws / "main" / "app"
+
+    def assertNoneImported(self, modules, names):
+        self.assertEqual(sorted(modules & set(names)), [])
+
+    def test_epc_guard_imports_neither_the_workspace_commands_the_launcher_nor_a_network_module(self):
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git status"},
+                              "cwd": str(self.primary)})
+        result, modules = imported(EPC, "guard", cwd=self.primary, stdin=payload)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("epicycle.guard", modules)
+        self.assertNoneImported(modules, (*WORKSPACE_COMMANDS, LAUNCHER, *NETWORK))
+
+    def test_epc_hook_imports_neither_the_workspace_commands_nor_a_network_module(self):
+        for where in (self.primary, self.dir / "outside"):
+            with self.subTest(where=where.name):
+                where.mkdir(exist_ok=True)
+                result, modules = imported(EPC, "hook", "pre-commit", cwd=where)
+                self.assertEqual(result.returncode, 0 if where == self.primary else 1, result.stderr)
+                self.assertIn("epicycle.hooks", modules)
+                self.assertNoneImported(modules, (*WORKSPACE_COMMANDS, *NETWORK))
+
+    def test_the_launcher_imports_no_network_module_before_it_downloads_a_release(self):
+        kit = checkout(self.dir / "kit", kit="v0.9.0")
+        env = dict(ENV, PYTHONPATH=str(ROOT / "lib"), EPICYCLE_CACHE=str(self.dir / "cache"),
+                   EPICYCLE_REMOTE=str(self.dir / "no-remote.git"),
+                   EPICYCLE_ARCHIVE=f"file://{self.dir}/no-archives/{{commit}}.tar.gz")
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": str(self.dir)})
+        for label, cwd, args, stdin in (("guard with no release cached", self.dir, ("guard",), payload),
+                                        ("a checkout of the kit", kit, ("doctor",), None),
+                                        ("hook outside a workspace", self.dir, ("hook", "pre-commit"), None)):
+            with self.subTest(label):
+                result, modules = imported(BOOTSTRAP, *args, cwd=cwd, stdin=stdin, env=env)
+                self.assertIn(result.returncode, (0, 1), result.stderr)
+                self.assertIn(LAUNCHER, modules)
+                self.assertNoneImported(modules, (*NETWORK, "tarfile"))
+        with self.subTest("a release filled from its cached archive"):
+            git("tag", "-a", "v0.9.0", "-m", "Release v0.9.0", cwd=kit)
+            commit = git("rev-parse", "HEAD", cwd=kit)
+            (self.dir / "cache").mkdir(exist_ok=True)
+            git("archive", "--format=tar.gz", f"--prefix=epicycle-{commit}/", "-o",
+                str(self.dir / "cache" / f"{commit}.tar.gz"), commit, cwd=kit)
+            result, modules = imported(BOOTSTRAP, "--kit", "v0.9.0", "doctor", cwd=self.dir,
+                                       env=dict(env, EPICYCLE_REMOTE=str(kit)))
+            self.assertEqual((result.returncode, result.stdout), (0, "v0.9.0 doctor\n"), result.stderr)
+            self.assertIn("tarfile", modules)
+            self.assertNoneImported(modules, NETWORK)
+
+    def test_epc_worktree_list_imports_no_network_module(self):
+        result, modules = imported(EPC, "worktree", "list", cwd=self.ws)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("epicycle.listing", modules)
+        self.assertNoneImported(modules, NETWORK)
+
+
+if __name__ == "__main__":
+    unittest.main()
