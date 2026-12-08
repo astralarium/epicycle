@@ -22,7 +22,8 @@ A result a subagent reports counts once you rerun it.
 - An epic is features planned together: an increment, where `AGENTS.md` names increments,
   else work the user asks to plan as one.
 - A task is one implementer pass: one set of files or one vertical slice.
-- A change is a feature of one task.
+- A change is a feature of one task. Adopting a repo new to the kit is a change: its task
+  runs `epc install` in its task worktree, then `epc worktree squash`.
 - Every feature has its issue, titled "`<branch>`: summary", before work starts; the issue
   is its plan.
 
@@ -55,12 +56,12 @@ the user.
 Run `epc sync` at the start of each session. A feature's worktree:
 `epc worktree add <branch> [--base <ref>] [--repo <name>]`. A task's:
 `epc worktree add --task <n> <branch>`; a fix task's:
-`epc worktree add --task <n> <branch> --title <title>`.
-Before a feature's first task, the base check passes in its worktree and the epic
-preconditions `AGENTS.md` names hold. Each screen the feature needs is accepted, where
-`AGENTS.md` names accepted designs; else the design skill proposes it and its acceptance goes
-to the user as an item.
-Tasks with disjoint files and no dependency run at once; the rest in plan order.
+`epc worktree add --task <n> <branch> --title <title>`. Before a feature's first task, the
+base check passes in its worktree and the epic preconditions `AGENTS.md` names hold. Each
+screen the feature needs is accepted, where `AGENTS.md` names accepted designs; else the design
+skill proposes it and its acceptance goes to the user as an item. An `epc` warning that a repo
+holds no check becomes an `epc pr needs` item proposing a `check.commit` once the first squash
+opens the draft PR. Independent tasks with disjoint files run at once; the rest in plan order.
 
 1. **Implement.** A worker-tier `implementer` commits each checked step on the task branch.
 2. **Check.** Rerun the task's check on the branch head. Red: the same implementer gets the
@@ -92,9 +93,8 @@ Each route runs once per task:
 - **Re-plan**: the implementer needs files outside the task. Re-scope or split the task in
   the feature issue and restart it.
 
-A task still open after its route keeps its folder, branch and In progress line;
-`epc issue needs` on the feature issue puts the open finding to the user. Work continues on
-tasks independent of it.
+A task open after its route keeps its folder, branch and In progress line; `epc issue needs`
+on the feature issue puts the open finding to the user. Tasks independent of it go on.
 
 ## Final review
 

@@ -25,7 +25,9 @@ The project part below provides, under these names:
 - **Review scratch folder**: where reviewers write scratch files.
 
 A part left out falls back: the check is `check.commit`, a golden file comes from
-`git show <revision>:<path>`, scratch files go in a `mktemp -d` folder.
+`git show <revision>:<path>`, scratch files go in a `mktemp -d` folder. With the check part
+left out too, a repo holding no `check.commit` has no check: `epc` warns, and the user gets an
+item proposing one.
 <!-- epicycle:verify -->
 
 ## Checks

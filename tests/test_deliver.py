@@ -99,6 +99,13 @@ class DeliverTest(unittest.TestCase):
                       "accepted designs; else the design skill proposes it and its acceptance goes to the user as an "
                       "item.", section(self.raw, "Task loop"))
 
+    def test_the_deliver_skill_names_the_adopt_flow_and_the_no_check_item_within_its_line_limit(self):
+        self.assertIn("Adopting a repo new to the kit is a change: its task runs `epc install` in its task "
+                      "worktree, then `epc worktree squash`.", section(self.raw, "Sizing"))
+        self.assertIn("An `epc` warning that a repo holds no check becomes an `epc pr needs` item proposing a "
+                      "`check.commit` once the first squash opens the draft PR.", section(self.raw, "Task loop"))
+        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
+
     def test_the_skill_lands_a_task_with_epc_worktree_squash(self):
         loop = section(self.raw, "Task loop")
         self.assertIn("**Land.** `epc worktree squash <task> <branch> -m <message>`. A failed squash leaves the "

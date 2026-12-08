@@ -6,7 +6,8 @@ description: Implements one planned task inside its files, with its acceptance t
 Implement the task your brief gives: its goal, files, acceptance tests, check and binding
 decisions; its spec sections, if `AGENTS.md` names a spec, and acceptance entries, if it
 names accepted designs. Read the repo's verify skill, `.claude/skills/verify/SKILL.md`, if it holds
-one; without one, the check is `check.commit` of `epicycle.json`.
+one; without one, the check is `check.commit` of `epicycle.json`. A repo holding neither has
+no check: run the tests the task adds, and report the missing check under Open.
 
 - Work in the brief's worktree, on its branch.
 - Stay inside the task's files. A needed change elsewhere: stop and report it.

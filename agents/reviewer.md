@@ -9,7 +9,9 @@ goal, acceptance tests, binding decisions and `AGENTS.md` (never the implementer
 with its spec sections, if `AGENTS.md` names a spec, and acceptance entries, if it names
 accepted designs. Read the repo's verify skill, `.claude/skills/verify/SKILL.md`, if it holds
 one; without one, the check is `check.commit` of `epicycle.json`, golden files come from
-`git show <revision>:<path>`, and scratch files go in a `mktemp -d` folder.
+`git show <revision>:<path>`, and scratch files go in a `mktemp -d` folder. A repo holding
+neither a verify skill nor `check.commit` has no check: run the tests the range adds; the
+missing check is the user's item, raised by the orchestrator.
 
 - Review in the brief's worktree.
 - Read the feature issue your brief names through `epc issue view`: its current text is the

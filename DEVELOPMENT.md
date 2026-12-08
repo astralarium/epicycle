@@ -57,7 +57,7 @@ edits each consumer makes.
 
 | Hook | Refuses |
 |---|---|
-| `pre-commit` | a commit whose marked blocks differ from `blocks/`, or while `./check` fails (`epicycle.json` check.commit) |
+| `pre-commit` | a commit whose marked blocks differ from `blocks/`, or while `./check` fails (`epicycle.json` check.commit); a repo without check.commit passes with a warning |
 | `commit-msg` | a message outside the Git section of `AGENTS.md`; any well-formed scope passes |
 | `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch |
 
@@ -108,4 +108,5 @@ at the tag's version and publishes it through PyPI trusted publishing, from the 
 environment `pypi`. The commits since the previous tag pick the bump; the tag message holds
 their `BREAKING CHANGE:` footers. The bump rules and what it refuses: the header of
 `lib/epicycle/release.py`. A run failing after its tag is pushed resumes with "Re-run failed
-jobs"; a new run finds `main` released.
+jobs". A new run refuses while `main`'s head carries that tag; once `main` moves, it releases the
+next version, and the failed version stays unpublished.
