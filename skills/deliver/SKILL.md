@@ -116,7 +116,7 @@ findings; after three, the blocking findings left go to the user as an item in t
 - `epc watch` runs in the background whenever a PR or issue waits on the user, agents working
   or not. Before arming, note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`) and read the board
   (Resuming's reads); arm with `epc watch --since <time>`. At each exit, act on the changed
-  items and re-arm while anything still waits.
+  items and, while anything still waits, re-arm from the watch's last line, `since <time>`.
 - A harness without background commands, or a watch exiting 1, keeps the reads of Resuming.
 
 ## The host

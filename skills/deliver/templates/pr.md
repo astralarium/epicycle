@@ -1,4 +1,4 @@
-- Feature: <owner>/<repo>#<n>
+- Feature: <#<n>; <owner>/<repo>#<n> across repos>
 
 ## Needs you
 
