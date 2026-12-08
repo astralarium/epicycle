@@ -219,8 +219,9 @@ Usage:
             its branch, and per repo the path, the last landed task (the newest `Task:` trailer of
             the commits ahead of the base and that commit's summary), the commits ahead of its base
             (`branch.<branch>.epicycleBase`, default: the branch it lands on) and its open PR
-            (number, draft or ready, base) through the origin's provider CLI (`gh` for GitHub),
-            empty without the CLI or a remote on its host; then its peers and each open task
+            (number, draft or ready, base; the one into its base first, else the newest) through
+            the provider seam, empty where the host fails, no token reaches it or the origin has
+            no provider; then its peers and each open task
             folder's checkouts, listed under the feature branch where the feature has no folder;
             then, under "checkouts in trouble", each folder no one branch takes, with the reason and
             its task folders, and each task worktree holding a branch in place of its task branch;

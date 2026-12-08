@@ -19,6 +19,8 @@ from dataclasses import dataclass
 
 # Seconds each call of the provider's CLI, and each API request, gets.
 TIMEOUT = 30
+# Concurrent requests of open_pulls.
+LOOKUPS = 8
 # The title prefix of a PR epc reads as a draft: a ready PR on a host refusing drafts.
 DRAFT_PREFIX = "Draft: "
 # Seconds a head with no checks and a workflow file stays pending, from the later of its commit
@@ -29,18 +31,6 @@ PENDING = ("queued", "in_progress", "waiting", "requested", "pending")
 FAILED = ("failure", "cancelled", "timed_out", "startup_failure", "action_required", "error")
 # The host's time format.
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
-
-
-@dataclass(frozen=True)
-class PullRequest:
-    """A branch's open PR."""
-
-    number: int
-    draft: bool
-    base: str
-
-    def __str__(self):
-        return f"PR #{self.number} {'draft' if self.draft else 'ready'} into {self.base}"
 
 
 @dataclass(frozen=True)
@@ -167,11 +157,6 @@ class GitHub:
         match = self.ITEM_URL.match(url)
         return (match.group(1), int(match.group(2))) if match else None
 
-    def pr_command(self, repo, branch):
-        """Lists the open PR of branch as JSON."""
-        return ["gh", "pr", "list", "--repo", repo, "--head", branch, "--state", "open", "--limit", "1",
-                "--json", "number,isDraft,baseRefName"]
-
     def draft_command(self, repo, number):
         """Returns the open PR to draft."""
         return ["gh", "pr", "ready", "--undo", str(number), "--repo", repo]
@@ -179,13 +164,6 @@ class GitHub:
     def ready_command(self, repo, number):
         """Marks the draft PR ready."""
         return ["gh", "pr", "ready", str(number), "--repo", repo]
-
-    def pull_request(self, output):
-        """The PullRequest of pr_command's output; None where it lists none."""
-        data = json.loads(output)
-        if not data:
-            return None
-        return PullRequest(int(data[0]["number"]), bool(data[0].get("isDraft")), data[0].get("baseRefName", ""))
 
     def issues_url(self, repo, since):
         """The repo's PRs and issues updated at or after since (ISO 8601 UTC), oldest first."""
@@ -258,11 +236,11 @@ class GitHub:
         """The open PRs and issues of the repo's milestone number."""
         return f"{self.api(repo)}/issues?milestone={number}&state=open&per_page=100"
 
-    def head_pulls_url(self, repo, branch):
-        """The PRs of every state whose head is branch of repo."""
+    def head_pulls_url(self, repo, branch, state="all"):
+        """The PRs in state (open, closed or all) whose head is branch of repo."""
         import urllib.parse
         head = urllib.parse.quote(f"{repo.split('/')[0]}:{branch}", safe="")
-        return f"{self.api(repo)}/pulls?state=all&head={head}&per_page=100"
+        return f"{self.api(repo)}/pulls?state={state}&head={head}&per_page=100"
 
     def open_pulls_url(self, repo):
         return f"{self.api(repo)}/pulls?state=open&per_page=100"
@@ -683,9 +661,11 @@ class Session:
         return [self.host.details(repo, data, None) for data in self.pages(self.host.open_issues_url(repo))
                 if "pull_request" not in data]
 
-    def head_pulls(self, repo, branch):
-        """The Details of the PRs of every state whose head is branch of repo itself, by number."""
-        found = (self.host.pull_details(repo, data) for data in self.pages(self.host.head_pulls_url(repo, branch)))
+    def head_pulls(self, repo, branch, state="all"):
+        """The Details of the PRs in state (open, closed or all) whose head is branch of repo
+        itself, by number."""
+        found = (self.host.pull_details(repo, data)
+                 for data in self.pages(self.host.head_pulls_url(repo, branch, state)))
         return sorted((pull for pull in found if not pull.fork and pull.head == branch), key=lambda pull: pull.number)
 
     def open_pulls(self, repo):
@@ -769,20 +749,30 @@ def provider(url):
     return None, None
 
 
-def pull_request(root, branch):
-    """The open PR of branch on the code host of the checkout's origin; None without one, a
-    provider for its host or a working CLI."""
-    host, repo = provider(origin_url(root))
-    if host is None:
-        return None
-    try:
-        run = subprocess.run(host.pr_command(repo, branch), cwd=root, capture_output=True, text=True,
-                             stdin=subprocess.DEVNULL, timeout=TIMEOUT)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if run.returncode != 0:
-        return None
-    try:
-        return host.pull_request(run.stdout)
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return None
+def open_pulls(heads):
+    """The Details of the open PR of each (checkout, branch, base) of heads on the code host of the
+    checkout's origin: the one into base, else the newest; None without one, a provider for its
+    host, a token or an answer. One Session per host serves every lookup."""
+    from concurrent.futures import ThreadPoolExecutor
+    found = [provider(origin_url(root)) for root, _, _ in heads]
+    sessions = {}
+    for host, _ in found:
+        if host is not None and host.name not in sessions:
+            try:
+                sessions[host.name] = session_of(host)
+            except HostError:
+                sessions[host.name] = None
+
+    def lookup(head, origin):
+        (_, branch, base), (host, repo) = head, origin
+        session = sessions.get(host.name) if host is not None else None
+        if session is None:
+            return None
+        try:
+            pulls = session.head_pulls(repo, branch, "open")
+        except (HostError, KeyError, TypeError, AttributeError):
+            return None
+        return next((pull for pull in pulls if pull.base == base), pulls[-1] if pulls else None)
+
+    with ThreadPoolExecutor(max_workers=LOOKUPS) as pool:
+        return list(pool.map(lookup, heads, found))

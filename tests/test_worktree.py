@@ -22,6 +22,7 @@ from test_epicycle import ENV, EPC, ROOT, git, git_reporting, run
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
+from hoststub import HostStub  # noqa: E402
 
 TEARDOWN = 'echo "teardown $(pwd -P)" >>"$KIT_TEST_LOG"'
 
@@ -943,10 +944,10 @@ class SquashTest(WorktreeTestCase):
 
 
 class WorktreeListTest(WorktreeTestCase):
-    def list(self, cwd=None, path=None):
-        """epc worktree list's stdout; path: the PATH it runs with."""
-        env = dict(self.env, PATH=path) if path else self.env
-        result = run(sys.executable, "-B", EPC, "worktree", "list", cwd=cwd or self.ws, env=env, check=False)
+    def list(self, cwd=None, env=None):
+        """epc worktree list's stdout; env: its environment (default: the test's)."""
+        result = run(sys.executable, "-B", EPC, "worktree", "list", cwd=cwd or self.ws, env=env or self.env,
+                     check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout
 
@@ -1002,24 +1003,58 @@ class WorktreeListTest(WorktreeTestCase):
             "  feat-c/app  no task landed, 0 ahead of main",
         ])
 
-    def test_epc_worktree_list_shows_a_features_pr_from_a_stub_gh_and_leaves_it_empty_without_gh(self):
+    def hosted(self):
+        """A feature feat/x whose origin is example/app on a stub host; the host and the list's env."""
         ws, feature = self.feature()
         git("remote", "set-url", "origin", "https://github.com/example/app.git", cwd=ws / "main" / "app")
+        host = HostStub().__enter__()
+        self.addCleanup(host.__exit__)
+        host.repo("example/app")
+        return host, dict(self.env, **host.env())
+
+    def test_epc_worktree_list_shows_a_features_open_pr_from_the_host_and_leaves_out_its_closed_ones(self):
+        host, env = self.hosted()
+        host.pull("example/app", 3, "alice", head="feat/x", merged=True)
+        host.pull("example/app", 7, "alice", head="feat/x", draft=True)
+        host.pull("example/app", 8, "alice", head="feat/other")
+        self.assertEqual(self.row(self.list(env=env), "feat-x/app"),
+                         "no task landed, 0 ahead of main, PR #7 draft into main")
+        host.edit("example/app", 7, draft=False)
+        self.assertEqual(self.row(self.list(env=env), "feat-x/app"),
+                         "no task landed, 0 ahead of main, PR #7 ready into main")
+        host.edit("example/app", 7, state="closed")
+        self.assertEqual(self.row(self.list(env=env), "feat-x/app"), "no task landed, 0 ahead of main")
+
+    def test_epc_worktree_list_shows_the_open_pr_into_the_features_base_else_the_newest_reading_open_prs_alone(self):
+        host, env = self.hosted()
+        host.pull("example/app", 7, "alice", head="feat/x", base="feat/old")
+        host.pull("example/app", 8, "alice", head="feat/x", base="main")
+        host.pull("example/app", 9, "alice", head="feat/x", base="feat/older")
+        self.assertEqual(self.row(self.list(env=env), "feat-x/app"),
+                         "no task landed, 0 ahead of main, PR #8 ready into main")
+        self.assertTrue(all("state=open" in path for path in host.requests if "/pulls?" in path), host.requests)
+        host.edit("example/app", 8, state="closed")
+        self.assertEqual(self.row(self.list(env=env), "feat-x/app"),
+                         "no task landed, 0 ahead of main, PR #9 ready into feat/older")
+
+    def test_epc_worktree_list_shows_a_pr_titled_draft_as_draft(self):
+        host, env = self.hosted()
+        host.pull("example/app", 7, "alice", head="feat/x", title="Draft: feat: add x")
+        self.assertEqual(self.row(self.list(env=env), "feat-x/app"),
+                         "no task landed, 0 ahead of main, PR #7 draft into main")
+
+    def test_epc_worktree_list_leaves_the_pr_out_where_the_host_is_down_or_no_token_reaches_it(self):
+        host, env = self.hosted()
+        host.pull("example/app", 7, "alice", head="feat/x")
+        host.down()
+        self.assertEqual(self.row(self.list(env=env), "feat-x/app"), "no task landed, 0 ahead of main")
+        host.down(False)
         path = self.dir / "path"
         path.mkdir()
         os.symlink(shutil.which("git", path=ENV.get("PATH")), path / "git")
-        log = self.dir / "gh.log"
-        (path / "gh").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >> "{log}"\n'
-                                 "echo '[{\"number\": 7, \"isDraft\": true, \"baseRefName\": \"main\"}]'\n")
-        (path / "gh").chmod(0o755)
-        out = self.list(path=str(path))
-        self.assertEqual(self.row(out, "feat-x/app"), "no task landed, 0 ahead of main, PR #7 draft into main")
-        self.assertEqual(log.read_text().splitlines(),
-                         ["pr", "list", "--repo", "example/app", "--head", "feat/x", "--state", "open", "--limit", "1",
-                          "--json", "number,isDraft,baseRefName"])
-
-        (path / "gh").unlink()
-        self.assertEqual(self.row(self.list(path=str(path)), "feat-x/app"), "no task landed, 0 ahead of main")
+        tokenless = {name: value for name, value in env.items() if name != "GH_TOKEN"}
+        self.assertEqual(self.row(self.list(env=dict(tokenless, PATH=str(path))), "feat-x/app"),
+                         "no task landed, 0 ahead of main")
 
     def test_epc_worktree_list_shows_each_repo_of_a_several_repo_feature_and_marks_its_peers(self):
         ws = self.workspace("app", "lib", "docs")
