@@ -1080,7 +1080,7 @@ class WorktreeListTest(WorktreeTestCase):
                 host.answers["/repos/example/app/collaborators/alice/permission"] = answer
                 self.assertEqual(self.row(self.list(env=env), "feat-x/app"), "no task landed, 0 ahead of main")
 
-    def test_epc_worktree_list_leaves_rows_without_their_prs_and_reads_the_tokens_user_once_per_author_when_it_is_malformed(self):
+    def test_epc_worktree_list_leaves_rows_without_their_prs_and_reads_the_tokens_user_exactly_once_per_author_when_it_is_malformed(self):
         host, env = self.hosted("feat/y", "feat/z")
         host.pull("example/app", 7, "alice", head="feat/x")
         host.pull("example/app", 8, "alice", head="feat/y")
@@ -1092,7 +1092,7 @@ class WorktreeListTest(WorktreeTestCase):
                 out = self.list(env=env)
                 for row in ("feat-x/app", "feat-y/app", "feat-z/app"):
                     self.assertEqual(self.row(out, row), "no task landed, 0 ahead of main")
-                self.assertLessEqual(host.requests.count("/user"), 2, host.requests)
+                self.assertEqual(host.requests.count("/user"), 2, host.requests)
 
     def test_epc_worktree_list_shows_a_writers_pr_when_the_tokens_user_read_fails(self):
         host, env = self.hosted()

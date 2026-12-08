@@ -126,16 +126,16 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("The review ends at an iteration with no blocking findings. Once their count stops falling, a "
                       "finding reopens, a fix undoes an earlier one, or a fifth iteration ends with one, those left go "
                       "to the user as an item in the PR.", review)
-        self.assertIn("A fix task runs the task loop with a senior-tier `reviewer`, its advisory pass included, given "
-                      "the finding and the feature's Decisions.", review)
+        self.assertIn("Each fix task, the advisory pass's included, runs the task loop with a senior-tier `reviewer` "
+                      "given the finding and the feature's Decisions.", review)
         self.assertIn("| Review a final-review fix | `reviewer` | senior |", self.text)
         self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
-    def test_the_skill_runs_epc_pr_ready_after_check_merge_and_the_final_review_then_arms_the_watch_it_prints_and_a_watch_on_a_pending_check(self):
+    def test_the_skill_runs_epc_pr_ready_after_check_merge_and_the_final_review_watches_a_pending_check_and_arms_the_watch_it_prints_once_it_marks_the_pr_ready(self):
         close = section(self.raw, "Close")
         steps = ("1. `check.merge`, then the final review; after its last fix task, `check.merge` again on the "
-                 "head.", "3. `epc pr ready <n>`, then arm the command it prints last; where it names a pending "
-                 "check, `epc watch --pr <n>`, then `epc pr ready <n>` again.")
+                 "head.", "3. `epc pr ready <n>`; where it names a pending check, `epc watch --pr <n>`, then "
+                 "`epc pr ready <n>` again. Once it marks the PR ready, arm the command it prints last.")
         self.assertLess(close.index(steps[0]), close.index(steps[1]))
         self.assertEqual(self.text.count("--pr"), 1)
 

@@ -176,8 +176,9 @@ def needs(kind, text, item, done=False, repo_option=None, cwd=".", out=sys.stdou
     """Lists text unchecked under Needs you of the PR or issue (kind) named item and assigns the
     user, a ready PR returning to draft; with done, checks the item text names, the user
     unassigned once none is left unchecked, at once where none was; refuses a body without
-    items. Refreshes the lists of the item's epic; without done, then prints the epc watch that
-    waits on the item from before the writes. The exit status."""
+    items. Refreshes the lists of the item's epic; without done, prints the epc watch that waits
+    on the item from before the writes once its Needs you is written, last, a later failure
+    included. The exit status."""
     if done and text is not None and not text.strip():
         text = None
     if not done and text is None:
@@ -188,6 +189,7 @@ def needs(kind, text, item, done=False, repo_option=None, cwd=".", out=sys.stdou
         raise Failure("the item's text is one line")
     host, repo, number = resolve(item, repo_option, cwd)
     begun = now()
+    armed = False
     try:
         session = provider.session_of(host)
         details = session.details(repo, number)
@@ -213,6 +215,7 @@ def needs(kind, text, item, done=False, repo_option=None, cwd=".", out=sys.stdou
         else:
             text = text.strip()
             written = session.edit_body(repo, number, lambda held: body.put_need(held, text))
+            armed = True
             print(f"{details.reference} {'needs you' if written else 'already needs you'}: {text}", file=out)
             if not assigned(details, user):
                 session.assign(repo, number, user)
@@ -223,10 +226,11 @@ def needs(kind, text, item, done=False, repo_option=None, cwd=".", out=sys.stdou
                                                                   f"{provider.DRAFT_PREFIX.strip()}" if prefixed else ""),
                       file=out)
         refresh_epic(session, details, cwd, out)
-        if not done:
-            print(watch_line(details, repo, session.started or begun), file=out)
     except provider.HostError as error:
         raise Failure(str(error)) from None
+    finally:
+        if armed:
+            print(watch_line(details, repo, session.started or begun), file=out)
     return 0
 
 
@@ -250,8 +254,9 @@ def put_ready(text):
 def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     """Marks the PR named item ready, where its head's checks passed and its Needs you holds no
     unchecked item: a draft or DRAFT_PREFIX title is made ready, then a Needs you without a list
-    reads READY and the user is unassigned; then refreshes the lists of its epic and prints the epc
-    watch that waits on the PR from before the writes. The exit status."""
+    reads READY and the user is unassigned; then refreshes the lists of its epic. Once the PR is
+    ready, prints the epc watch that waits on it from before the writes, last, a later failure
+    included. The exit status."""
     host, repo, number = resolve(item, repo_option, cwd)
     begun = now()
     try:
@@ -281,16 +286,18 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
         unprefixed = session.ready(repo, number)
         print(f"{details.reference} ready" + (f", its title without {provider.DRAFT_PREFIX.strip()}"
                                               if unprefixed else ""), file=out)
-        if session.edit_body(repo, number, put_ready):
-            print(f"{details.reference} needs you: {READY}", file=out)
-        user = session.user
-        if user is None:
-            print(f"{details.reference} left assignment alone: {NO_USER}", file=out)
-        elif assigned(details, user):
-            session.unassign(repo, number, user)
-            print(f"{details.reference} unassigned {user}", file=out)
-        refresh_epic(session, details, cwd, out)
-        print(watch_line(details, repo, session.started or begun), file=out)
+        try:
+            if session.edit_body(repo, number, put_ready):
+                print(f"{details.reference} needs you: {READY}", file=out)
+            user = session.user
+            if user is None:
+                print(f"{details.reference} left assignment alone: {NO_USER}", file=out)
+            elif assigned(details, user):
+                session.unassign(repo, number, user)
+                print(f"{details.reference} unassigned {user}", file=out)
+            refresh_epic(session, details, cwd, out)
+        finally:
+            print(watch_line(details, repo, session.started or begun), file=out)
     except provider.HostError as error:
         raise Failure(str(error)) from None
     return 0

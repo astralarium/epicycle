@@ -98,9 +98,9 @@ tasks independent of it.
 
 At each feature's end, after `check.merge`, before the PR is marked ready. Each iteration runs
 a senior-tier and a worker-tier `reviewer` in parallel at high effort. Merge their blocking
-findings by root cause into fix tasks; advisory findings get one pass. A fix task runs the task
-loop with a senior-tier `reviewer`, its advisory pass included, given the finding and the
-feature's Decisions. The first iteration reviews `<base>..<branch>`; each later one the
+findings by root cause into fix tasks; advisory findings get one pass. Each fix task, the
+advisory pass's included, runs the task loop with a senior-tier `reviewer` given the finding and
+the feature's Decisions. The first iteration reviews `<base>..<branch>`; each later one the
 previous iteration's fix range and what it touches. The review ends at an iteration with no
 blocking findings. Once their count stops falling, a finding reopens, a fix undoes an earlier
 one, or a fifth iteration ends with one, those left go to the user as an item in the PR.
@@ -131,8 +131,8 @@ it to `epc`.
 2. Make the PR body final from `templates/pr.md`: read it (`epc pr view <n>`) right before
    the write (`gh pr edit <n> --body-file -`), keeping its Feature line and its checked
    boxes. Its Review section holds each ruling with its evidence.
-3. `epc pr ready <n>`, then arm the command it prints last; where it names a pending check,
-   `epc watch --pr <n>`, then `epc pr ready <n>` again.
+3. `epc pr ready <n>`; where it names a pending check, `epc watch --pr <n>`, then
+   `epc pr ready <n>` again. Once it marks the PR ready, arm the command it prints last.
 4. The user merges; then `epc sync`.
 
 The epic's close checks its standing note is empty, then deletes it.

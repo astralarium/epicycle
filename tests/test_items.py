@@ -403,6 +403,22 @@ class NeedsTest(WriteCase):
         self.assertIn("1. #18\n   - #8 · needs you\n", self.body(f"/repos/{REPO}/issues/33"))
         self.assertIn("owner/repo#33 refreshed", run.stdout)
 
+    def test_epc_pr_needs_prints_the_epc_watch_command_when_refreshing_the_epic_fails_after_its_writes(self):
+        self.host.now = T1
+        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
+        self.host.issue(REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.", milestone="01 Kit")
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit")
+        self.host.sub_issues(REPO, 33, (REPO, 18))
+        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, milestone="01 Kit",
+                       body=f"- Feature: #18\n\n{NEEDS}Nothing: agents are working.")
+        self.host.refuse(f"/repos/{REPO}/issues/33", 502)
+        run = self.needs("pr", f"{REPO}#8", "Choose the name", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("- [ ] Choose the name", self.body())
+        self.assertIn("502", run.stderr)
+        self.assertEqual(run.stdout.splitlines()[-1],
+                         f"owner/repo#8 watch: epc watch --pr 8 -R owner/repo --since {T1}")
+
     def test_epc_pr_needs_on_a_feature_whose_epic_an_untrusted_author_opened_lists_the_item_notes_the_refusal_and_exits_0(self):
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "mallory", title="The epic", body="## Aim", milestone="01 Kit")
@@ -639,6 +655,21 @@ class ReadyTest(WriteCase):
         run = self.ready(f"{REPO}#8")
         self.assertIn("1. #18\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
         self.assertIn("owner/repo#33 refreshed", run.stdout)
+
+    def test_epc_pr_ready_prints_the_epc_watch_command_when_refreshing_the_epic_fails_after_marking_the_pr_ready(self):
+        self.host.now = T1
+        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
+        self.host.issue(REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.", milestone="01 Kit")
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit")
+        self.host.sub_issues(REPO, 33, (REPO, 18))
+        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, milestone="01 Kit", assignees=["alice"],
+                       body=f"- Feature: #18\n\n{NEEDS}- [x] Choose the name")
+        self.host.refuse(f"/repos/{REPO}/issues/33", 502)
+        run = self.ready(f"{REPO}#8", ok=False)
+        self.assertFalse(self.draft())
+        self.assertIn("502", run.stderr)
+        self.assertEqual(run.stdout.splitlines()[-1],
+                         f"owner/repo#8 watch: epc watch --pr 8 -R owner/repo --since {T1}")
 
     def test_epc_pr_ready_on_a_feature_whose_epic_an_untrusted_author_opened_marks_it_ready_notes_the_refusal_and_exits_0(self):
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
