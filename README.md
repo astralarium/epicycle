@@ -112,17 +112,22 @@ A release is an annotated tag `vMAJOR.MINOR.PATCH`; its message, the release not
 
 ## Status board
 
-The PRs show the state of all work: a draft has agents working; a draft labelled
-`action-needed` has an item of yours pending, at the top of its body; a ready PR means merge
-now. An issue labelled `action-needed` holds an item due after a merge. `epc install` creates
-the label. Watch two saved GitHub searches:
+The PRs and their assignees show the state of all work:
+
+- a draft PR assigned to no one has agents working;
+- a draft PR with an assignee has an item of yours pending, under "Needs you" in its body;
+- a ready PR, assigned to no one, means merge now;
+- an issue assigned to you holds an item due after a merge.
+
+On a host without draft PRs, a ready PR whose title opens with `Draft: ` is a draft. You are
+the login `EPICYCLE_USER` names, else the login of the host token. `epc pr needs` and
+`epc issue needs` list an item and assign you; `epc pr ready` marks a PR ready once its checks
+pass and every item is checked. Watch two saved GitHub searches:
 
 - `is:pr is:open draft:false`: PRs to merge;
-- `is:open label:action-needed`: PRs and issues waiting on you.
+- `is:open assignee:@me`: PRs and issues waiting on you.
 
-An epic's design doc, committed in its lead repo, holds its scope, tasks and decisions; its
-tracking lives on the provider. Its milestone links the design doc; each feature has an issue
-whose task list carries each task's status, and each open question an issue.
+An epic's plan is its epic issue and the feature issues under it, in the epic's milestone.
 
 Private and local notes live in the workspace folder's `.notes/`, outside every repo.
 

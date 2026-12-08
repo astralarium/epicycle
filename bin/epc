@@ -30,11 +30,10 @@ Usage:
   install   in the checkout holding the current directory: pins <version> (default: the pinned
             one, else the workspace's), places its version folder, fills the marked blocks from
             that folder's `blocks/`, adds the conventions block to `AGENTS.md` (creating it) when
-            the kit has one, writes the repo's hook shims (lib/epicycle/hooks.py) and creates the
-            `action-needed` label on the origin through its provider's CLI (`gh` for GitHub),
-            naming the label where it cannot; in a workspace outside any checkout, pins the
-            workspace at <version>, places its version folder and has that version's bin/epc
-            write the harness (lib/epicycle/harness.py), each repo keeping its own pin
+            the kit has one and writes the repo's hook shims (lib/epicycle/hooks.py), leaving the
+            code host untouched; in a workspace outside any checkout, pins the workspace at
+            <version>, places its version folder and has that version's bin/epc write the harness
+            (lib/epicycle/harness.py), each repo keeping its own pin
   update    without <version>, moves to the newest release and prints the release notes since
             the pin, also when it refuses, or says it is already there; with one, installs it;
             in a workspace outside any checkout, moves the workspace's pin and repoints the
@@ -660,9 +659,6 @@ def lay_out(root, update, text, config, version, commit, texts):
             print(f"epc: installed {version} ({short(commit)})")
     if conventions:
         print(f"epc: {conventions}")
-    if not update:
-        from epicycle import provider
-        print(f"epc: {provider.create_label(root)}")
     return 0
 
 

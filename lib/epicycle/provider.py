@@ -1,7 +1,7 @@
 """The code host, reached through its REST API and its CLI.
 
 The seam rests on what GitHub, GitLab and Codeberg/Forgejo share: a PR or MR, its draft state,
-labels, issues, comments, reviews, an author's permission and a CLI. GitHub is the one provider.
+assignees, issues, comments, reviews, an author's permission and a CLI. GitHub is the one provider.
 
 Environment: EPICYCLE_GITHUB_API (the GitHub API's base URL; default https://api.github.com),
 GH_TOKEN (the GitHub token; default: `gh auth token`), EPICYCLE_USER (the user's login; default: the
@@ -17,9 +17,6 @@ import shlex
 import subprocess
 from dataclasses import dataclass
 
-LABEL = "action-needed"
-LABEL_COLOR = "d93f0b"
-LABEL_DESCRIPTION = "An item of the user's is pending"
 # Seconds each call of the provider's CLI, and each API request, gets.
 TIMEOUT = 30
 # The title prefix of a PR epc reads as a draft: a ready PR on a host refusing drafts.
@@ -170,10 +167,6 @@ class GitHub:
         match = self.ITEM_URL.match(url)
         return (match.group(1), int(match.group(2))) if match else None
 
-    def label_command(self, repo):
-        return ["gh", "label", "create", LABEL, "--force", "--repo", repo,
-                "--color", LABEL_COLOR, "--description", LABEL_DESCRIPTION]
-
     def pr_command(self, repo, branch):
         """Lists the open PR of branch as JSON."""
         return ["gh", "pr", "list", "--repo", repo, "--head", branch, "--state", "open", "--limit", "1",
@@ -197,10 +190,6 @@ class GitHub:
     def issues_url(self, repo, since):
         """The repo's PRs and issues updated at or after since (ISO 8601 UTC), oldest first."""
         return f"{self.api(repo)}/issues?state=all&sort=updated&direction=asc&per_page=100&since={since}"
-
-    def labelled_url(self, repo):
-        """The repo's open PRs and issues carrying LABEL."""
-        return f"{self.api(repo)}/issues?state=open&labels={LABEL}&per_page=100"
 
     def item_url(self, repo, number):
         """The PR or issue number, in the shape of an entry of the issues list."""
@@ -778,31 +767,6 @@ def provider(url):
         if repo:
             return host, repo
     return None, None
-
-
-def create_label(root):
-    """Creates LABEL on the checkout's origin; returns a line naming what happened or what to do."""
-    url = origin_url(root)
-    host, repo = provider(url)
-    if not url:
-        return f"create the label {LABEL} on the repo's code host once it has an origin"
-    if host is None:
-        return (f"create the label {LABEL} on the repo's code host: its origin, {url}, "
-                "is on a host epc has no provider for")
-    command = host.label_command(repo)
-    try:
-        run = subprocess.run(command, cwd=root, capture_output=True, text=True, stdin=subprocess.DEVNULL,
-                             timeout=TIMEOUT)
-    except OSError as error:
-        reason = f"{command[0]} cannot run ({error.strerror})"
-    except subprocess.TimeoutExpired:
-        reason = f"{command[0]} ran past {TIMEOUT}s"
-    else:
-        if run.returncode == 0:
-            return f"created the label {LABEL} on {host.name} ({repo})"
-        output = (run.stderr or run.stdout).strip().splitlines()
-        reason = output[-1] if output else f"{command[0]} exited {run.returncode}"
-    return f"create the label {LABEL} on {host.name}: {reason}; run {shlex.join(command)}"
 
 
 def pull_request(root, branch):
