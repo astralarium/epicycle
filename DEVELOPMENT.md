@@ -4,7 +4,9 @@ Workflow and conventions: `AGENTS.md`. The consumer interface: `README.md`.
 
 ## Setup
 
-The kit runs on git 2.38 or later (`git merge-tree --write-tree`) and Python 3.9 or later.
+The kit runs on git 2.39 or later and Python 3.9 or later. Git 2.39 is the oldest the kit tests, Debian 12's;
+`git merge-tree --write-tree` needs 2.38. The floor rises only for a git feature the kit needs, its reason
+stated here.
 
 Once per machine, build the kit's workspace (`README.md`, Install):
 

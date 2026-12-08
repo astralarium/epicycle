@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -118,6 +119,26 @@ class ConvertTest(unittest.TestCase):
         self.assertNotIn("Traceback", result.stderr)
         return result.stderr
 
+    def unwritable(self, folder):
+        """Takes the write permission of folder away; the returned call, also a cleanup, restores
+        the mode it found."""
+        mode = stat.S_IMODE(folder.stat().st_mode)
+        folder.chmod(mode & ~0o222)
+        self.addCleanup(folder.chmod, mode)
+        return lambda: folder.chmod(mode)
+
+    def test_a_test_that_takes_a_folders_write_permission_away_leaves_its_mode_as_it_found_it(self):
+        restored, cleaned = self.outside / "restored", self.outside / "cleaned"
+        for folder in (restored, cleaned):
+            folder.mkdir()
+            folder.chmod(0o775)
+        # Cleanups run last first: this check follows the restore unwritable registers.
+        self.addCleanup(lambda: self.assertEqual(stat.S_IMODE(cleaned.stat().st_mode), 0o775))
+        self.unwritable(cleaned)
+        self.assertEqual(stat.S_IMODE(cleaned.stat().st_mode), 0o555)
+        self.unwritable(restored)()
+        self.assertEqual(stat.S_IMODE(restored.stat().st_mode), 0o775)
+
     def config(self, ws):
         return json.loads((ws / "epicycle.json").read_text())
 
@@ -184,12 +205,11 @@ class ConvertTest(unittest.TestCase):
         folder.mkdir()
         app = self.checkout(self.pinned(), folder / "app")
         before = snapshot(self.outside)
-        folder.chmod(0o555)
-        self.addCleanup(folder.chmod, 0o755)
+        writable = self.unwritable(folder)
         stderr = self.refused(cwd=app)
         self.assertTrue(stderr.startswith(f"epc convert: cannot place the version folder of v0.9.0 beside {app}, "
                                           "and moved nothing: "), stderr)
-        folder.chmod(0o755)
+        writable()
         self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_convert_turns_a_folder_of_checkouts_into_a_several_repo_workspace(self):
@@ -382,28 +402,33 @@ class ConvertTest(unittest.TestCase):
         self.assertNotIn("check out main", result.stdout)
         self.assertEqual(snapshot(self.outside), before)
 
-    def test_epc_convert_worktrees_folds_a_bare_repo_under_the_reftable_format_and_under_extensions_worktreeconfig(self):
+    def assert_folds_a_bare_project(self, proj, dropped_reflog):
+        """epc convert --worktrees folds proj, a bare_project, keeping the work in its worktree main."""
+        (proj / "main" / "work.txt").write_text("uncommitted\n")
+        dropped = f"epc: drop the HEAD reflog of {proj / 'main'}, which the reftable format keeps"
+        (self.assertIn if dropped_reflog else self.assertNotIn)(
+            dropped, self.convert("--worktrees", "--dry-run", cwd=proj).stdout)
+        self.convert("--worktrees", cwd=proj)
+        primary = proj / "main" / "app"
+        self.assertEqual((primary / "work.txt").read_text(), "uncommitted\n")
+        self.assertEqual(git("status", "--porcelain", cwd=primary), "?? work.txt")
+        self.assertEqual(git("branch", "--show-current", cwd=primary), "main")
+        self.assertEqual(git("config", "--type=bool", "core.bare", cwd=primary), "false")
+        self.assertEqual(self.listed(primary), [(primary, False), (proj / "feat-x" / "app", False)])
+
+    def test_epc_convert_worktrees_folds_a_bare_repo_that_keeps_core_bare_in_its_worktree_config(self):
+        """Git before 2.48, run in a linked worktree, lists such a repo's own entry without "bare"."""
+        proj = self.outside / "proj"
+        self.bare_project(proj, worktree_config=True)
+        self.assert_folds_a_bare_project(proj, dropped_reflog=False)
+
+    def test_epc_convert_worktrees_folds_a_bare_repo_under_the_reftable_format(self):
         made = run("git", "init", "-q", "--ref-format=reftable", self.dir / "probe", cwd=self.dir, check=False)
-        variants = {"worktreeConfig": ((), True)}
-        if made.returncode == 0:
-            variants["reftable"] = (("--ref-format=reftable",), False)
-        for variant, (options, worktree_config) in variants.items():
-            with self.subTest(variant=variant):
-                proj = self.outside / variant
-                self.bare_project(proj, *options, worktree_config=worktree_config)
-                (proj / "main" / "work.txt").write_text("uncommitted\n")
-                dropped = f"epc: drop the HEAD reflog of {proj / 'main'}, which the reftable format keeps"
-                (self.assertIn if variant == "reftable" else self.assertNotIn)(
-                    dropped, self.convert("--worktrees", "--dry-run", cwd=proj).stdout)
-                self.convert("--worktrees", cwd=proj)
-                primary = proj / "main" / "app"
-                self.assertEqual((primary / "work.txt").read_text(), "uncommitted\n")
-                self.assertEqual(git("status", "--porcelain", cwd=primary), "?? work.txt")
-                self.assertEqual(git("branch", "--show-current", cwd=primary), "main")
-                self.assertEqual(git("config", "--type=bool", "core.bare", cwd=primary), "false")
-                self.assertEqual(self.listed(primary), [(primary, False), (proj / "feat-x" / "app", False)])
         if made.returncode != 0:
             self.skipTest(f"this git lacks the reftable ref format: {made.stderr.strip()}")
+        proj = self.outside / "proj"
+        self.bare_project(proj, "--ref-format=reftable")
+        self.assert_folds_a_bare_project(proj, dropped_reflog=True)
 
     def test_epc_convert_worktrees_refuses_a_fold_of_a_worktree_holding_sparse_checkout_or_per_worktree_config(self):
         cases = {"config": ("config.worktree", "per-worktree config", ("config", "--worktree", "fixture.key", "kept")),
@@ -1325,13 +1350,12 @@ class ConvertTest(unittest.TestCase):
 
     def test_epc_convert_worktrees_keeps_each_worktree_working_where_the_repo_links_worktrees_by_relative_paths(self):
         app = self.checkout(self.remote(), self.outside / "app")
-        made = run("git", "-c", "worktree.useRelativePaths=true", "worktree", "add", "-q", "-b", "feat/beside",
-                   self.outside / "app-feature", cwd=app, check=False)
-        if made.returncode != 0:
-            self.skipTest(f"this git lacks relative worktree links: {made.stderr.strip()}")
+        git("-c", "worktree.useRelativePaths=true", "worktree", "add", "-q", "-b", "feat/beside", self.outside / "app-feature",
+            cwd=app)
+        if Path((self.outside / "app-feature" / ".git").read_text()[len("gitdir: "):].strip()).is_absolute():
+            self.skipTest("this git writes an absolute path in a worktree's .git file")
         git("-c", "worktree.useRelativePaths=true", "worktree", "add", "-q", "-b", "feat/inner", app / "trees" / "inner",
             cwd=app)
-        self.assertFalse(Path((self.outside / "app-feature" / ".git").read_text()[len("gitdir: "):].strip()).is_absolute())
         self.convert("--worktrees", cwd=app)
         main = app / "main" / "app"
         moved = [app / "feat-beside" / "app", app / "feat-inner" / "app"]
@@ -1450,11 +1474,10 @@ class ConvertTest(unittest.TestCase):
         trees = self.outside / "trees"
         beside = self.worktree(app, "feat/beside", trees / "app-feature")
         before = unstamped_folders(snapshot(self.outside))
-        trees.chmod(0o555)
-        self.addCleanup(trees.chmod, 0o755)
+        writable = self.unwritable(trees)
         stderr = self.refused("--worktrees", cwd=app)
         self.assertTrue(stderr.startswith("epc convert: cannot move the checkouts, and moved none: "), stderr)
-        trees.chmod(0o755)
+        writable()
         self.assertEqual(unstamped_folders(snapshot(self.outside)), before)
         self.assertEqual(self.listed(app), [(app, False), (beside, False)])
 

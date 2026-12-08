@@ -596,10 +596,14 @@ def worktree_list(checkout):
                          capture_output=True, text=True, env=config.project_env())
     if run.returncode != 0:
         raise Failure(f"git worktree list in {checkout}: {run.stderr.strip()}")
-    out, entry = [], None
+    out, entry, first = [], None, True
     for field in run.stdout.split("\0"):
         if field.startswith("worktree "):
             entry = Listed(Path(field[len("worktree "):]))
+            # Bare: git run in a linked worktree omits "bare" where core.bare lives in config.worktree.
+            if first and config.bare_args(entry.path):
+                entry = None
+            first = False
         elif entry is None:
             continue
         elif field.startswith("branch refs/heads/"):
