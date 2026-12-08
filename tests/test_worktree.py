@@ -200,31 +200,36 @@ class WorktreeAddTest(WorktreeTestCase):
         self.assertEqual(self.head("HEAD", task), self.head("HEAD", feature))
         self.assertTrue((ws / "main" / "app" / ".git" / "worktrees" / "feat-x-5.1").is_dir())
 
-    def test_epc_worktree_add_writes_the_features_base_start_commit_and_plan_doc_to_its_branch_config(self):
+    def test_epc_worktree_add_writes_the_features_base_and_start_commit_to_its_branch_config(self):
         ws = self.workspace("app")
         primary = ws / "main" / "app"
         tip = self.push_commit("app")
-        self.epc("worktree", "add", "feat/x", "--plan", "plans/01-x.md", cwd=ws)
+        self.epc("worktree", "add", "feat/x", cwd=ws)
         self.assertEqual(self.branch_config("branch.feat/x.epicycleStart", primary), tip)
         self.commit(ws / "feat-x" / "app")
         self.epc("worktree", "add", "feat/y", "--base", "feat/x", cwd=ws)
         self.epc("worktree", "add", "feat/z", "--base", "origin/main", cwd=ws)
         self.assertEqual(self.branch_config("branch.feat/x.epicycleBase", primary), "main")
-        self.assertEqual(self.branch_config("branch.feat/x.epicyclePlan", primary), "plans/01-x.md")
         self.assertEqual(self.branch_config("branch.feat/y.epicycleBase", primary), "feat/x")
-        self.assertEqual(self.branch_config("branch.feat/y.epicyclePlan", primary), "")
         self.assertEqual(self.branch_config("branch.feat/y.epicycleStart", primary), self.head("feat/x", primary))
         self.assertEqual(self.branch_config("branch.feat/z.epicycleBase", primary), "main")
         self.assertFalse((primary / ".git" / "config.worktree").exists())
         self.assertEqual(self.branch_config("extensions.worktreeConfig", primary), "")
 
-    def test_a_features_base_and_plan_survive_git_branch_m_and_go_with_git_branch_d(self):
+    def test_epc_worktree_add_refuses_plan(self):
+        ws = self.workspace("app")
+        result = self.epc("worktree", "add", "feat/x", "--plan", "plans/01-x.md", cwd=ws, check=False)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("unrecognized arguments: --plan plans/01-x.md", result.stderr)
+        self.assertFalse((ws / "feat-x").exists())
+        self.assertNotIn("feat/x", git("branch", "--list", cwd=ws / "main" / "app"))
+
+    def test_a_features_base_survives_git_branch_m_and_goes_with_git_branch_d(self):
         ws = self.workspace("app")
         primary = ws / "main" / "app"
-        self.epc("worktree", "add", "feat/x", "--plan", "plans/01-x.md", cwd=ws)
+        self.epc("worktree", "add", "feat/x", cwd=ws)
         git("branch", "-m", "feat/x", "feat/y", cwd=primary)
         self.assertEqual(self.branch_config("branch.feat/y.epicycleBase", primary), "main")
-        self.assertEqual(self.branch_config("branch.feat/y.epicyclePlan", primary), "plans/01-x.md")
         git("worktree", "remove", ws / "feat-x" / "app", cwd=primary)
         git("branch", "-D", "feat/y", cwd=primary)
         listed = run("git", "config", "--get-regexp", r"^branch\.", cwd=primary, env=self.env, check=False).stdout
@@ -277,28 +282,26 @@ class WorktreeAddTest(WorktreeTestCase):
                          f"epc worktree add: feat/x of lib is checked out in {ws / 'feat-y' / 'lib'}\n")
         self.assertFalse((ws / "feat-x").exists())
 
-    def test_epc_worktree_add_of_an_existing_branch_writes_its_plan_and_a_base_it_lacks_and_refuses_another_base(self):
+    def test_epc_worktree_add_of_an_existing_branch_writes_a_base_it_lacks_and_refuses_another_base(self):
         ws = self.workspace("app")
         primary = ws / "main" / "app"
         git("branch", "feat/x", cwd=primary)
-        self.epc("worktree", "add", "feat/x", "--base", "main", "--plan", "plans/01-x.md", cwd=ws)
+        self.epc("worktree", "add", "feat/x", "--base", "main", cwd=ws)
         self.assertEqual(self.branch_config("branch.feat/x.epicycleBase", primary), "main")
-        self.assertEqual(self.branch_config("branch.feat/x.epicyclePlan", primary), "plans/01-x.md")
         git("branch", "feat/y", cwd=primary)
         git("config", "branch.feat/y.epicycleBase", "feat/x", cwd=primary)
         self.assertEqual(self.refused("feat/y", "--base", "main", cwd=ws),
                          "epc worktree add: feat/y of app holds the base feat/x; it keeps it\n")
         self.assertFalse((ws / "feat-y").exists())
 
-    def test_a_later_epc_worktree_add_of_another_repo_takes_the_features_base_and_plan(self):
+    def test_a_later_epc_worktree_add_of_another_repo_takes_the_features_base(self):
         ws = self.workspace("app", "lib")
-        self.epc("worktree", "add", "feat/x", "--repo", "app", "--plan", "plans/01-x.md", cwd=ws)
+        self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
         self.epc("worktree", "add", "feat/y", "--repo", "app", "--base", "feat/x", cwd=ws)
         self.epc("worktree", "add", "feat/y", "--repo", "lib", cwd=ws)
         self.epc("worktree", "add", "feat/x", "--repo", "lib", cwd=ws)
         lib = ws / "main" / "lib"
         self.assertEqual(self.branch_config("branch.feat/x.epicycleBase", lib), "main")
-        self.assertEqual(self.branch_config("branch.feat/x.epicyclePlan", lib), "plans/01-x.md")
         # lib held no feat/x when feat/y joined it: its base is the default branch.
         self.assertEqual(self.branch_config("branch.feat/y.epicycleBase", lib), "main")
 
@@ -597,7 +600,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.assertEqual(self.branches(ws), ["feat/x", "main"])
 
     def test_epc_worktree_remove_leaves_no_epicycle_key_of_the_features_branch_in_git_config(self):
-        ws, _ = self.feature("feat/x", "--plan", "plans/01-x.md")
+        ws, _ = self.feature("feat/x", "--base", "main")
         self.epc("worktree", "remove", "feat/x", cwd=ws)
         listed = run("git", "config", "--get-regexp", r"^branch\.", cwd=ws / "main" / "app", env=self.env,
                      check=False).stdout
@@ -954,6 +957,16 @@ class WorktreeListTest(WorktreeTestCase):
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", f"feat: add {name}", "-m", f"Task: {task}",
             cwd=checkout)
 
+    def feature_paths(self, out):
+        """The paths of the rows under the features' headings."""
+        paths, heading = [], None
+        for line in out.splitlines():
+            if not line.startswith(" "):
+                heading = line
+            elif heading not in ("main", "checkouts in trouble"):
+                paths.append(line.split()[0])
+        return paths
+
     def row(self, out, path):
         """The fields printed after path."""
         line = next(line for line in out.splitlines() if line.strip().startswith(path + " "))
@@ -973,14 +986,21 @@ class WorktreeListTest(WorktreeTestCase):
         self.assertEqual(self.row(out, "feat-y/app"), "task 3: feat: add three.txt, 1 ahead of feat/x")
         self.assertEqual(self.row(out, "feat-z/app"), "no task landed, 0 ahead of main")
 
-    def test_epc_worktree_list_groups_the_features_by_the_plan_doc_their_branch_config_names(self):
+    def test_epc_worktree_list_prints_each_feature_without_a_plan_group(self):
         ws = self.workspace("app")
-        for branch, plan in (("feat/b", "plans/02-b.md"), ("feat/a", "plans/01-a.md"), ("feat/d", None),
-                             ("feat/c", "plans/01-a.md")):
-            self.epc("worktree", "add", branch, *(("--plan", plan) if plan else ()), cwd=ws)
-        lines = [line.strip() for line in self.list().splitlines()]
-        order = ["main", "plan plans/01-a.md", "feat/a", "feat/c", "plan plans/02-b.md", "feat/b", "no plan", "feat/d"]
-        self.assertEqual([line for line in lines if line in order], order)
+        for branch in ("feat/b", "feat/a", "feat/c"):
+            self.epc("worktree", "add", branch, cwd=ws)
+        git("config", "branch.feat/a.epicyclePlan", "plans/01-a.md", cwd=ws / "main" / "app")
+        self.assertEqual(self.list().splitlines(), [
+            "main",
+            "  main/app    main",
+            "feat/a",
+            "  feat-a/app  no task landed, 0 ahead of main",
+            "feat/b",
+            "  feat-b/app  no task landed, 0 ahead of main",
+            "feat/c",
+            "  feat-c/app  no task landed, 0 ahead of main",
+        ])
 
     def test_epc_worktree_list_shows_a_features_pr_from_a_stub_gh_and_leaves_it_empty_without_gh(self):
         ws, feature = self.feature()
@@ -1014,7 +1034,7 @@ class WorktreeListTest(WorktreeTestCase):
             self.assertEqual(self.row(out, f".tasks/feat-x/2/{repo}"), "peer")
         for repo in ("app", "lib", "docs"):
             self.assertEqual(self.row(out, f"main/{repo}"), "main")
-        paths = [line.split()[0] for line in out.splitlines() if line.startswith("    ")]
+        paths = self.feature_paths(out)
         self.assertEqual(paths, ["feat-x/app", "feat-x/docs", "feat-x/lib", ".tasks/feat-x/2/app",
                                  ".tasks/feat-x/2/lib", ".tasks/feat-x/2/docs"])
 
@@ -1027,7 +1047,7 @@ class WorktreeListTest(WorktreeTestCase):
             git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", branch, target, cwd=primary)
         out = self.list()
         self.assertEqual(self.row(out, ".tasks/feat-x/1/app"), "task/feat/x/1, 1 ahead of feat/x")
-        self.assertIn("  feat/x\n", out)
+        self.assertIn("\nfeat/x\n", out)
         for name in ("elsewhere", "stray", "odd"):
             self.assertNotIn(name, out)
         self.assertEqual(out.splitlines()[-2], "checkouts in trouble")
@@ -1081,14 +1101,14 @@ class WorktreeListTest(WorktreeTestCase):
         git("branch", "feat/x", cwd=primary)
         self.epc("worktree", "add", "--task", "1", "feat/x", cwd=ws)
         out = self.list()
-        self.assertIn("  feat/x\n    .tasks/feat-x/1/app", out)
+        self.assertIn("\nfeat/x\n  .tasks/feat-x/1/app", out)
         self.assertEqual(self.row(out, ".tasks/feat-x/1/app"), "task/feat/x/1, 0 ahead of feat/x")
 
         self.epc("worktree", "add", "feat/y", cwd=ws)
         self.epc("worktree", "add", "--task", "2", "feat/y", cwd=ws)
         shutil.rmtree(ws / "feat-y")
         out = self.list()
-        self.assertIn("  feat/y\n    .tasks/feat-y/2/app", out)
+        self.assertIn("\nfeat/y\n  .tasks/feat-y/2/app", out)
 
         git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", "feat/other", ws / "feat-z" / "app",
             cwd=primary)
@@ -1133,19 +1153,19 @@ class WorktreeListTest(WorktreeTestCase):
         for task in ("10", "9", "5.10", "5.9"):
             self.epc("worktree", "add", "--task", task, "feat/x", cwd=ws)
         out = self.list()
-        paths = [line.split()[0] for line in out.splitlines() if line.startswith("    ")]
+        paths = self.feature_paths(out)
         self.assertEqual(paths, ["feat-x/app"] + [f".tasks/feat-x/{task}/app" for task in ("5.9", "5.10", "9", "10")])
         self.assertEqual(out.splitlines()[0], "main")
         rows = [line for line in out.splitlines() if line.startswith("  ") and len(line.split()) > 1]
         self.assertEqual({len(re.match(r"\s*\S+\s+", line).group()) for line in rows},
-                         {len("    .tasks/feat-x/5.10/app  ")})
+                         {len("  .tasks/feat-x/5.10/app  ")})
 
     def test_epc_worktree_list_lists_a_task_named_by_a_superscript_digit(self):
         ws, feature = self.feature()
         for task in ("\u00b2", "2"):
             self.epc("worktree", "add", "--task", task, "feat/x", cwd=ws)
         out = self.list()
-        paths = [line.split()[0] for line in out.splitlines() if line.startswith("    ")]
+        paths = self.feature_paths(out)
         self.assertEqual(paths, ["feat-x/app", ".tasks/feat-x/2/app", ".tasks/feat-x/\u00b2/app"])
         self.assertEqual(self.row(out, ".tasks/feat-x/\u00b2/app"), "task/feat/x/\u00b2, 0 ahead of feat/x")
 
@@ -1185,8 +1205,7 @@ class WorktreeListTest(WorktreeTestCase):
         self.epc("worktree", "add", "--task", "1", "feat/x", cwd=ws)
         git("switch", "-q", "feat/x", cwd=ws / ".tasks" / "feat-x" / "1" / "app")
         out = self.list()
-        self.assertNotIn("  feat/x\n", out)
-        self.assertNotIn("no plan", out.splitlines())
+        self.assertNotIn("feat/x", out.splitlines())
         self.assertEqual(self.row(out, ".tasks/feat-x/1/app"), "holds feat/x in place of task/feat/x/1")
 
 

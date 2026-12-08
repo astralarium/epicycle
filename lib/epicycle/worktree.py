@@ -3,7 +3,7 @@ checkout with its setup run after its creation and its teardown before its remov
 on its feature branch as one commit.
 
 A feature worktree sits at <ws>/<branch folder>/<repo> on its branch, created from its base after
-a fetch; its base, plan doc and peer choice go to the branch's config. A task worktree sits at
+a fetch; its base and peer choice go to the branch's config. A task worktree sits at
 <ws>/.tasks/<branch folder>/<task>/<repo> on task/<feature branch>/<task>, created from the
 feature branch's head. Every other repo of a folder sits in it as a peer: detached, locked with
 the reason `epicycle peer`, at origin's default branch in a feature folder, at the feature
@@ -25,9 +25,8 @@ from pathlib import Path
 from . import commit_message, config, hooks, launcher, layout, workspace
 from .workspace import Failure, git
 
-# Branch config keys of a feature: the branch it was cut from and merges into, its plan doc.
+# Branch config key of a feature: the branch it was cut from and merges into.
 BASE_KEY = "epicycleBase"
-PLAN_KEY = "epicyclePlan"
 # Branch config key of a feature: the commit a new branch was created at; unset for a branch taken as it is.
 START_KEY = "epicycleStart"
 # Branch config key of a feature: the --peers choice its folder was made with; unset for every repo.
@@ -296,12 +295,12 @@ def existing(primary, repo, branch, name, target):
     return Plan(repo, primary, target, branch, name)
 
 
-def feature_plan(ws, repo, branch, base, plan_doc):
+def feature_plan(ws, repo, branch, base):
     """The Plan of repo's feature worktree on branch, after a fetch of origin. An existing local
-    branch is taken as it is; its config takes plan_doc, and base where it holds none, refusing a
-    different held base. A new branch starts from base, else the base another repo of ws holds for
-    the branch where this repo holds it too, else origin's default branch; it takes plan_doc, else
-    the plan another repo holds, and its start commit. Refuses a new branch origin holds."""
+    branch is taken as it is; its config takes base where it holds none, refusing a different held
+    base. A new branch starts from base, else the base another repo of ws holds for the branch
+    where this repo holds it too, else origin's default branch; its config takes that base and its
+    start commit. Refuses a new branch origin holds."""
     primary = layout.path(ws, repo)
     check_branch(branch, primary)
     target = layout.path(ws, repo, branch)
@@ -314,8 +313,6 @@ def feature_plan(ws, repo, branch, base, plan_doc):
             if held is not None and held != found:
                 raise Failure(f"{branch} of {repo} holds the base {held}; it keeps it")
             plan.config[BASE_KEY] = found
-        if plan_doc is not None:
-            plan.config[PLAN_KEY] = plan_doc
         return plan
     if has_ref(primary, f"refs/remotes/origin/{branch}"):
         raise Failure(f"the origin of {repo} holds a branch {branch}; name the feature another branch")
@@ -326,10 +323,8 @@ def feature_plan(ws, repo, branch, base, plan_doc):
         found = base_of(primary, repo, held)
     else:
         found = default_base(primary, repo)
-    plan_doc = plan_doc if plan_doc is not None else held_config(ws, branch, PLAN_KEY)
     start = git("rev-parse", found[1], cwd=primary)
-    settings = {BASE_KEY: found[0], START_KEY: start, **({PLAN_KEY: plan_doc} if plan_doc is not None else {})}
-    return Plan(repo, primary, target, branch, name, start=start, config=settings)
+    return Plan(repo, primary, target, branch, name, start=start, config={BASE_KEY: found[0], START_KEY: start})
 
 
 def task_plan(ws, repo, feature, task):
@@ -446,7 +441,7 @@ def add_all(ws, plans, base=None):
     return failed
 
 
-def add(branch, repos=(), base=None, plan_doc=None, task=None, peers=None, cwd=None):
+def add(branch, repos=(), base=None, task=None, peers=None, cwd=None):
     """Adds the feature worktree of branch in each repo of repos, or with task the task worktree of
     the feature branch, fills its folder with the peers of the other repos, then runs each one's
     setup. peers: the --peers value, limiting the feature folder's peers. Every refusal comes
@@ -460,9 +455,9 @@ def add(branch, repos=(), base=None, plan_doc=None, task=None, peers=None, cwd=N
     if task is not None:
         if len(chosen) > 1:
             raise Failure(f"a task changes one repo; name one of {', '.join(chosen)}")
-        if base is not None or plan_doc is not None or peers is not None:
-            raise Failure("a task starts from its feature branch's head and its folder's repos; --base, --plan and "
-                          "--peers name a feature's")
+        if base is not None or peers is not None:
+            raise Failure("a task starts from its feature branch's head and its folder's repos; --base and --peers "
+                          "name a feature's")
         plans = [task_plan(ws, chosen[0], branch, task)]
         peer_plans = task_peers(ws, branch, task, [repo for repo in ws.repos if repo != chosen[0]])
     else:
@@ -470,7 +465,7 @@ def add(branch, repos=(), base=None, plan_doc=None, task=None, peers=None, cwd=N
         if peers is not None:
             peers = ",".join(peer_choice(ws, peers)) or NO_PEERS
             check_choice(ws, branch, chosen, peers)
-        plans = [feature_plan(ws, repo, branch, base, plan_doc) for repo in chosen]
+        plans = [feature_plan(ws, repo, branch, base) for repo in chosen]
         choice = peers if peers is not None else held_config(ws, branch, PEERS_KEY)
         for plan in plans:
             if choice is not None:

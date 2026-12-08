@@ -126,7 +126,7 @@ the provider (step 3).
    - A design doc in another repo is linked by commit permalink
      (`https://github.com/<owner>/<repo>/blob/<commit>/<path>`).
    - References run from private repos to public ones only: no public item names a private
-     repo. Private notes go in `<ws>/.plans/`, untracked.
+     repo. Private notes go in `<ws>/.notes/`, untracked.
    - **PR**: open the epic's draft PR at the epic branch's first push holding a commit, step
      2's or else the first task's landing
      (`gh pr create --draft --base <base branch> --milestone "<epic>"`), then fill the feature

@@ -29,9 +29,6 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("then the task's check on the result.", text)
         self.assertIn("A conflict or a red check: `git merge --abort`, leaving the epic branch unchanged", text)
 
-    def test_the_skill_points_private_notes_at_ws_plans(self):
-        self.assertIn("no public item names a private repo. Private notes go in `<ws>/.plans/`, untracked.", flat(DELIVER))
-
     def test_the_skills_design_doc_defaults_to_plans_nn_slug_md(self):
         self.assertIn("(the plan doc the user names, else `plans/<nn>-<slug>.md`)", flat(DELIVER))
 

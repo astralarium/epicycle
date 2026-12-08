@@ -765,7 +765,7 @@ def at_place(root, names, name, path):
 
 
 # The folders of a workspace root no branch folder takes, compared ignoring case.
-KEPT = {folder.lower() for folder in (layout.PRIMARY, layout.RESERVED, layout.TASKS, layout.VERSIONS)}
+KEPT = {folder.lower() for folder in (layout.PRIMARY, layout.TASKS, layout.VERSIONS)}
 
 
 def place_worktrees(root, names, move, listed, stale):

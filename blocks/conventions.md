@@ -34,7 +34,7 @@ no edit justifications, no debugging history.
 ### Local notes
 
 The workspace folder `<ws>`, holding the checkouts, is local. Private and local notes (names kept
-out of a repo, checklists, briefs, scratch) go in `<ws>/.plans/`, untracked.
+out of a repo, checklists, briefs, scratch) go in `<ws>/.notes/`, untracked.
 Committed docs, issues and PRs never name a workspace's own location, paths or notes;
 the `<ws>/…` layout placeholders are fine.
 

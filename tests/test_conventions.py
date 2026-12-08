@@ -245,9 +245,19 @@ class LocalNotesTest(unittest.TestCase):
     def setUp(self):
         self.block = " ".join(CONVENTIONS.split())
 
-    def test_the_conventions_block_names_ws_plans_as_the_home_of_local_notes(self):
+    def test_the_deliver_skill_and_the_conventions_block_point_private_notes_at_ws_notes(self):
         self.assertIn("Private and local notes (names kept out of a repo, checklists, briefs, scratch) "
-                      "go in `<ws>/.plans/`, untracked.", self.block)
+                      "go in `<ws>/.notes/`, untracked.", self.block)
+        deliver = " ".join((ROOT / "skills" / "deliver" / "SKILL.md").read_text(encoding="utf-8").split())
+        self.assertIn("no public item names a private repo. Private notes go in `<ws>/.notes/`, untracked.", deliver)
+
+    def test_no_tracked_file_outside_tests_names_the_kits_plan_doc_the_plan_key_the_plan_flag_or_dot_plans(self):
+        names = (b"plans/01-shared-kit.md", b"epicyclePlan", b"--plan", b".plans")
+        tracked = git("ls-files", "-z", cwd=ROOT).split("\0")
+        files = [rel for rel in tracked if rel and not rel.startswith("tests/") and (ROOT / rel).is_file()]
+        found = [(rel, name.decode()) for rel in files for name in names if name in (ROOT / rel).read_bytes()]
+        self.assertTrue(files)
+        self.assertEqual(found, [])
 
     def test_the_conventions_block_keeps_a_workspaces_own_paths_out_of_committed_docs_issues_and_prs(self):
         self.assertIn("Committed docs, issues and PRs never name a workspace's own location, paths or notes; "

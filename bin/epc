@@ -14,7 +14,7 @@ Usage:
   epc clone [<name>=]<url>... [--dir <dir>]
   epc convert [[<name>=]<path>...] [--dir <dir>] [--worktrees] [--dry-run]
   epc repo add [<name>=]<url>...
-  epc worktree add <branch> [--base <ref>] [--repo <name>[,…]]… [--plan <doc>] [--peers <name>,…|none]
+  epc worktree add <branch> [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
   epc worktree add --task <task> <feature branch> [--repo <name>]
   epc worktree remove <branch>...
   epc worktree remove --task <task> <feature branch>
@@ -123,23 +123,22 @@ Usage:
             refuses; a rerun keeps the checkouts (lib/epicycle/workspace.py)
   worktree add
             from anywhere in a workspace, adds the feature worktree of <branch> at `<branch
-            folder>/<repo>` in each --repo, a list separated by commas (default: the repo
-            holding the current directory, else the workspace's one repo): after a fetch of
-            origin, an existing local branch as it is, else a new branch from <base> (default:
-            origin's default branch), refusing a name origin holds; writes the base's branch
-            name, <doc> and a new branch's start commit to `branch.<branch>.epicycleBase`,
-            `branch.<branch>.epicyclePlan` and `branch.<branch>.epicycleStart`; with --task, the
-            task worktree at `.tasks/<branch folder>/<task>/<repo>` on `task/<branch>/<task>`,
-            from the feature branch's head; git names the worktree after the branch folder, a
-            task's adding -<task>; fills the folder with every other repo as a peer: detached,
-            locked with the reason `epicycle peer`, at origin's default branch in a feature
-            folder (--peers: the named repos alone, or none; written to
-            `branch.<branch>.epicyclePeers`, which a later add and the task folders follow), at
-            the feature folder's HEAD for it in a task folder; git names a peer -<branch
-            folder>, a task folder's --<branch folder>-<task>; a --repo whose folder holds a
-            clean peer puts that peer on the branch and unlocks it; refuses a --repo with no
-            check in its own config or the workspace's, a repo serving as a peer alone; runs
-            each worktree's setup, a failing one keeping its worktree (lib/epicycle/worktree.py)
+            folder>/<repo>` in each --repo, a list separated by commas (default: the repo holding
+            the current directory, else the workspace's one repo): after a fetch of origin, an
+            existing local branch as it is, else a new branch from <base> (default: origin's default
+            branch), refusing a name origin holds; writes the base's branch name and a new branch's
+            start commit to `branch.<branch>.epicycleBase` and `branch.<branch>.epicycleStart`; with
+            --task, the task worktree at `.tasks/<branch folder>/<task>/<repo>` on
+            `task/<branch>/<task>`, from the feature branch's head; git names the worktree after the
+            branch folder, a task's adding -<task>; fills the folder with every other repo as a
+            peer: detached, locked with the reason `epicycle peer`, at origin's default branch in a
+            feature folder (--peers: the named repos alone, or none; written to
+            `branch.<branch>.epicyclePeers`, which a later add and the task folders follow), at the
+            feature folder's HEAD for it in a task folder; git names a peer -<branch folder>, a task
+            folder's --<branch folder>-<task>; a --repo whose folder holds a clean peer puts that
+            peer on the branch and unlocks it; refuses a --repo with no check in its own config or
+            the workspace's, a repo serving as a peer alone; runs each worktree's setup, a failing
+            one keeping its worktree (lib/epicycle/worktree.py)
   worktree remove
             from anywhere in a workspace, removes the feature worktree of each <branch> in each
             repo, or with --task the task worktree of the feature branch, with the folder's
@@ -167,17 +166,16 @@ Usage:
             prints each git command that changes a ref, the index or a worktree
             (lib/epicycle/worktree.py)
   worktree list
-            from anywhere in a workspace, prints the primary checkouts, then each feature
-            folder, grouped by `branch.<branch>.epicyclePlan`: its branch, and per repo the path,
-            the last landed task (the newest `Task:` trailer of the commits ahead of the base and
-            that commit's summary), the commits ahead of its base (`branch.<branch>.epicycleBase`,
-            default: the branch it lands on) and its open PR (number, draft or ready, base)
-            through the origin's provider CLI (`gh` for GitHub), empty without the CLI or a
-            remote on its host; then its peers and each open task folder's checkouts, listed
-            under the feature branch where the feature has no folder; then, under "checkouts in
-            trouble", each folder no one branch takes, with the reason and its task folders, and
-            each task worktree holding a branch in place of its task branch; paths relative to
-            the workspace root, worktrees outside the layout left out
+            from anywhere in a workspace, prints the primary checkouts, then each feature folder:
+            its branch, and per repo the path, the last landed task (the newest `Task:` trailer of
+            the commits ahead of the base and that commit's summary), the commits ahead of its base
+            (`branch.<branch>.epicycleBase`, default: the branch it lands on) and its open PR
+            (number, draft or ready, base) through the origin's provider CLI (`gh` for GitHub),
+            empty without the CLI or a remote on its host; then its peers and each open task
+            folder's checkouts, listed under the feature branch where the feature has no folder;
+            then, under "checkouts in trouble", each folder no one branch takes, with the reason and
+            its task folders, and each task worktree holding a branch in place of its task branch;
+            paths relative to the workspace root, worktrees outside the layout left out
             (lib/epicycle/listing.py)
 
 init, clone, convert, repo add, install, update, sync and worktree add, remove and squash refuse
@@ -1048,7 +1046,6 @@ def main():
     sub.add_argument("--base", help="the branch a new feature branch starts from (default: origin's default branch)")
     sub.add_argument("--repo", dest="repos", action="append", default=[], metavar="NAME",
                      help="repos of the workspace, separated by commas; repeat for more")
-    sub.add_argument("--plan", help="the feature's plan doc")
     sub.add_argument("--peers", metavar="NAME,…|none", help="the repos the feature folder holds as peers "
                      "(default: every other repo)")
     sub = commands.add_parser("watch")
@@ -1076,7 +1073,7 @@ def main():
         if args.command == "worktree" and args.action == "remove":
             return worktree.remove(args.branches, args.task)
         if args.command == "worktree":
-            return worktree.add(args.branch, args.repos, args.base, args.plan, args.task, args.peers)
+            return worktree.add(args.branch, args.repos, args.base, args.task, args.peers)
         if args.command == "watch":
             from epicycle import watch
             held = layout.find_workspace(Path.cwd())

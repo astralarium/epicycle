@@ -1,14 +1,13 @@
 """`epc worktree list`: a workspace's checkouts at a glance.
 
-Prints the primary checkouts, then each feature folder, grouped by the plan doc its branch config
-names: its branch, and per repo the path, the last landed task (the newest `Task:` trailer of the
-commits ahead of the base), the commits ahead of its base and its open PR through the provider
-seam; then its peers and its open task folders, under the branch taking the folder where the
-feature has no folder of its own; then, under "checkouts in trouble", each layout folder no one
-branch takes, with the reason and its task folders, and each task worktree holding a branch in
-place of its task branch. A layout folder is one a local branch takes or a local task branch's
-feature branch names. Paths are relative to the workspace root; a worktree outside the layout
-stays out.
+Prints the primary checkouts, then each feature folder: its branch, and per repo the path, the
+last landed task (the newest `Task:` trailer of the commits ahead of the base), the commits ahead
+of its base and its open PR through the provider seam; then its peers and its open task folders,
+under the branch taking the folder where the feature has no folder of its own; then, under
+"checkouts in trouble", each layout folder no one branch takes, with the reason and its task
+folders, and each task worktree holding a branch in place of its task branch. A layout folder is
+one a local branch takes or a local task branch's feature branch names. Paths are relative to the
+workspace root; a worktree outside the layout stays out.
 """
 
 import contextlib
@@ -20,7 +19,6 @@ from .workspace import Failure, git
 
 # FIELD separates a trailer from its summary, ENTRY the log entries; git()'s strip keeps both.
 FIELD, ENTRY = "\x00", "\x02"
-NO_PLAN = "no plan"
 TROUBLE = "checkouts in trouble"
 # Concurrent PR lookups.
 LOOKUPS = 8
@@ -191,7 +189,7 @@ def list_worktrees(cwd=None):
         if place.kind != "primary" and place.folder:
             held.setdefault(place.folder, []).append(place)
     resolved, named = sync.feature_folders(ws, listed), branch_folders(ws, primaries)
-    features, unresolved, apart = {}, [], []
+    features, unresolved, apart = [], [], []
     for folder in sorted(held):
         if folder in resolved:
             branch, reason = resolved[folder]
@@ -210,14 +208,11 @@ def list_worktrees(cwd=None):
         apart += [("  ", row) for row in aside]
         if not rows:
             continue
-        plan = worktree.held_config(ws, branch, worktree.PLAN_KEY) or NO_PLAN
-        features.setdefault(plan, []).append((branch, rows))
+        features.append((branch, rows))
     lines = [layout.PRIMARY] + [("  ", Row(os.path.relpath(os.path.realpath(layout.path(ws, repo)), rel),
                                           [primary_branch(listed[repo], ws, repo)])) for repo in primaries]
-    for plan in sorted(features, key=lambda plan: (plan == NO_PLAN, plan)):
-        lines.append(plan if plan == NO_PLAN else f"plan {plan}")
-        for branch, rows in sorted(features[plan], key=lambda found: found[0]):
-            lines += [f"  {branch}"] + [("    ", row) for row in rows]
+    for branch, rows in sorted(features, key=lambda found: found[0]):
+        lines += [branch] + [("  ", row) for row in rows]
     if unresolved or apart:
         lines += [TROUBLE] + unresolved + apart
     shown = [line for line in lines if not isinstance(line, str)]

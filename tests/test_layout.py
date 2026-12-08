@@ -103,17 +103,6 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(layout.path(ws, "app", "feat/data/tables"), self.ws / "feat-data-tables" / "app")
         self.assertEqual(layout.path(ws, "app", "feat/data", "1.1"), self.ws / ".tasks" / "feat-data" / "1.1" / "app")
 
-    def test_the_layout_refuses_a_repo_or_branch_folder_named_plans(self):
-        ws = write_workspace(self.ws, workspace_config(["app"]))
-        with self.assertRaisesRegex(layout.LayoutError, r"'\.plans'"):
-            layout.path(ws, "app", ".plans")
-        with self.assertRaisesRegex(layout.LayoutError, r"'\.plans'"):
-            layout.path(ws, "app", ".plans", "1.1")
-        data = workspace_config(["app"])
-        data["repos"][".plans"] = {"remotes": {"origin": "https://example.invalid/notes.git"}}
-        with self.assertRaisesRegex(config.ConfigError, r"repos holds '\.plans'"):
-            write_workspace(self.ws, data)
-
     def test_the_layout_puts_a_several_repo_workspace_s_checkouts_under_each_repo_s_name(self):
         ws = write_workspace(self.ws, workspace_config(["app", "lib"]))
         self.assertEqual(layout.path(ws, "lib"), self.ws / "main" / "lib")
@@ -141,7 +130,7 @@ class LayoutTest(unittest.TestCase):
         ]:
             self.assertEqual(place(directory), (self.ws, *expected), directory)
 
-        for directory in (self.ws, self.ws / ".plans", self.ws / ".tasks", self.ws / "feat-data"):
+        for directory in (self.ws, self.ws / ".notes", self.ws / ".tasks", self.ws / "feat-data"):
             directory.mkdir(exist_ok=True)
             found = layout.locate(directory)
             self.assertEqual((found.workspace.root, found.repo, found.kind, found.root),
@@ -238,7 +227,7 @@ class LayoutTest(unittest.TestCase):
 
     def test_the_layout_lists_every_checkout_of_a_workspace_with_its_place(self):
         build(self.ws, ["app", "lib"])
-        (self.ws / ".plans" / "notes").mkdir(parents=True)
+        (self.ws / ".notes" / "scratch").mkdir(parents=True)
         task = self.ws / ".tasks" / "feat-data" / "1.1"
         listed = [(p.repo, p.kind, p.folder, p.task, p.root) for p in layout.checkouts(config.load_workspace(self.ws))]
         self.assertEqual(sorted(listed, key=lambda p: str(p[4])), sorted([

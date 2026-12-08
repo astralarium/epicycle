@@ -37,7 +37,7 @@ adds repos, `<name>=<url>` naming one; `epc sync` brings the disk to the workspa
 name, one repo or several: `main/<repo>` the primary, `<branch folder>/<repo>` a feature worktree,
 `.tasks/<branch folder>/<task>/<repo>` a task worktree. `epc worktree squash <task> -m <message>`
 lands a reviewed task on its feature branch as one commit; `epc worktree list` shows each feature
-with its last landed task, its commits ahead of its base and its PR, grouped by plan doc. The
+with its last landed task, its commits ahead of its base and its PR. The
 workspace's `epicycle.json` lists each repo with its remotes. Open editor and agent sessions in
 the workspace folder: its harness links the kit's skills and agents and runs the guard. Inside a
 workspace, `epc` runs the version it pins (`epc hook`: the checkout's); elsewhere, the newest
@@ -124,8 +124,7 @@ An epic's design doc, committed in its lead repo, holds its scope, tasks and dec
 tracking lives on the provider. Its milestone links the design doc; each feature has an issue
 whose task list carries each task's status, and each open question an issue.
 
-Private and local notes live in the workspace folder's `.plans/`, outside every repo; no repo
-or feature folder takes the name `.plans`.
+Private and local notes live in the workspace folder's `.notes/`, outside every repo.
 
 ## Hooks and guard
 
