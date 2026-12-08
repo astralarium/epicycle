@@ -176,6 +176,10 @@ class GitHub:
         """The repo's milestones; state: open, closed or all."""
         return f"{self.api(repo)}/milestones?state={state}&per_page=100"
 
+    def open_issues_url(self, repo):
+        """The repo's open PRs and issues."""
+        return f"{self.api(repo)}/issues?state=open&per_page=100"
+
     def milestone_issues_url(self, repo, number):
         """The open PRs and issues of the repo's milestone number."""
         return f"{self.api(repo)}/issues?milestone={number}&state=open&per_page=100"
@@ -371,6 +375,11 @@ class Session:
         return [self.host.details(repo, data, None) for data in self.pages(self.host.milestone_issues_url(repo, number))
                 if "pull_request" not in data]
 
+    def open_issues(self, repo):
+        """The Details of the repo's open issues, no PR."""
+        return [self.host.details(repo, data, None) for data in self.pages(self.host.open_issues_url(repo))
+                if "pull_request" not in data]
+
     def head_pulls(self, repo, branch):
         """The Details of the PRs of every state whose head is branch of repo itself, by number."""
         found = (self.host.pull_details(repo, data) for data in self.pages(self.host.head_pulls_url(repo, branch)))
@@ -404,6 +413,14 @@ class Session:
 
 
 PROVIDERS = (GitHub(),)
+
+
+def session_of(host):
+    """A Session of host with its token; raises HostError without one."""
+    token = host.token()
+    if token is None:
+        raise HostError(f"no {host.name} token; set GH_TOKEN or run gh auth login")
+    return Session(host, token)
 
 
 def origin_url(root):

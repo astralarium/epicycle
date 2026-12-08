@@ -251,7 +251,7 @@ class EpicTest(unittest.TestCase):
         self.epic(body="Kept.", subs=[self.feature(12, "feat/a")])
         self.primaries()
         run = self.epc("sync", token=False)
-        self.assertIn("epc: skipped the epics' lists of GitHub: no GitHub token; set GH_TOKEN or run gh auth login",
+        self.assertIn("epc: skipped the host steps of GitHub: no GitHub token; set GH_TOKEN or run gh auth login",
                       run.stdout)
         self.assertEqual(self.body(), "Kept.")
         self.assertEqual(self.host.requests, [])

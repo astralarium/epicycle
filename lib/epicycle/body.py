@@ -1,6 +1,7 @@
 """A PR's or issue's Markdown body: its sections and the part between two marker lines.
 
-Usage: put_marked(body, marker, text) rewrites the marked part; marked(body, marker) reads it.
+Usage: put_marked(body, marker, text) rewrites the marked part; marked(body, marker) reads it;
+section(lines, name) finds a section by its heading.
 
 Environment: none.
 """
@@ -41,6 +42,16 @@ def sections(lines):
     if any(line.strip() for line in lines[:starts[0] if starts else len(lines)]):
         starts.insert(0, 0)
     return starts
+
+
+def section(lines, name):
+    """(the index of the heading of the section titled name, the index the next section opens
+    at); None without one."""
+    starts = [index for index in unfenced(lines) if HEADING.match(lines[index])]
+    for at, start in enumerate(starts):
+        if lines[start].lstrip("#").strip() == name:
+            return start, starts[at + 1] if at + 1 < len(starts) else len(lines)
+    return None
 
 
 def marker_lines(lines, marker):

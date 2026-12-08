@@ -8,7 +8,7 @@ line `Epic: <owner>/<repo>#<n>`. An open item with an assignee ends in ` · need
 epic lists no item of a private repo.
 
 Usage: epc epic refresh <item> [-R <owner>/<repo>]
-       sync_epics(ws) refreshes each epic an open milestone of ws's repos names.
+       sync_host(session, repos, out) refreshes each epic an open milestone of repos names.
 
 Environment: those of epicycle.provider.
 """
@@ -238,38 +238,15 @@ def workspace_repos(root, host):
     return [repo for served, repo in found if served is host]
 
 
-def session_of(host):
-    token = host.token()
-    if token is None:
-        raise items.Failure(f"no {host.name} token; set GH_TOKEN or run gh auth login")
-    return provider.Session(host, token)
-
-
 def main(text, repo_option=None, cwd=".", out=sys.stdout):
     """epc epic refresh; the exit status."""
     host, repo, number = items.resolve(text, repo_option, cwd)
-    session = session_of(host)
     try:
+        session = provider.session_of(host)
         refresh(session, repo, number, workspace_repos(layout.find_workspace(Path(cwd)), host), out)
     except provider.HostError as error:
         raise items.Failure(str(error)) from None
     return 0
-
-
-def sync_epics(ws, out=sys.stdout):
-    """Refreshes, once each, the epic each open milestone of ws's repos names; the failures."""
-    failed = []
-    for host in provider.PROVIDERS:
-        repos = workspace_repos(ws.root, host)
-        if not repos:
-            continue
-        try:
-            session = session_of(host)
-        except items.Failure as error:
-            print(f"epc: skipped the epics' lists of {host.name}: {error}", file=out)
-            continue
-        failed += sync_host(session, repos, out)
-    return failed
 
 
 def sync_host(session, repos, out):

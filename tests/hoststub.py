@@ -1,7 +1,8 @@
 """A stub of GitHub's REST API on 127.0.0.1 for the tests of the provider seam.
 
 Usage: with HostStub() as host: host.issue("owner/repo", 7, "alice", ...); then run epc with
-host.env(). host.requests holds each GET's path, host.writes each PATCH's (path, data).
+host.env(). host.requests holds each GET's path, host.writes each PATCH's (path, data);
+host.down() answers every request 503 until host.down(False).
 
 Environment: none.
 """
@@ -22,10 +23,19 @@ def user(login):
 class Handler(BaseHTTPRequestHandler):
     """Answers a GET with server.answers[path], a callable's called with the query: a list paged
     by per_page and page with a Link header, any other value whole; 404 for a path it lacks. A
-    PATCH updates the answer at its path. server.after[path] runs once after the next GET of path."""
+    PATCH updates the answer at its path. server.after[path] runs once after the next GET of path;
+    server.down answers 503."""
+
+    def unavailable(self):
+        if self.server.down:
+            self.send_response(503)
+            self.end_headers()
+        return self.server.down
 
     def do_GET(self):
         self.server.requests.append(self.path)
+        if self.unavailable():
+            return
         path, _, query = self.path.partition("?")
         params = {key: values[0] for key, values in urllib.parse.parse_qs(query).items()}
         if path not in self.server.answers:
@@ -55,6 +65,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_PATCH(self):
         path = self.path.partition("?")[0]
         data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        if self.unavailable():
+            return
         self.server.writes.append((path, data))
         if path not in self.server.answers:
             self.send_response(404)
@@ -78,6 +90,7 @@ class HostStub:
     def __init__(self):
         self.server = HTTPServer(("127.0.0.1", 0), Handler)
         self.server.answers, self.server.requests, self.server.writes, self.server.after = {}, [], [], {}
+        self.server.down = False
         self.answers, self.requests, self.writes = self.server.answers, self.server.requests, self.server.writes
         self.milestones, self.issues, self.pulls = {}, {}, {}
         self.url = f"http://127.0.0.1:{self.server.server_port}"
@@ -91,6 +104,10 @@ class HostStub:
         self.server.shutdown()
         self.server.server_close()
         self.thread.join()
+
+    def down(self, down=True):
+        """Answers every request 503 while down."""
+        self.server.down = down
 
     def env(self, token="token"):
         return {"EPICYCLE_GITHUB_API": self.url, "GH_TOKEN": token}

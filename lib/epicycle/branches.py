@@ -1,0 +1,31 @@
+"""A repo's branches: a ref's presence, origin's default branch, a task's branch name.
+
+Usage: has_ref(primary, ref); default_base(primary, repo); task_branch(feature, task).
+
+Environment: none.
+"""
+
+import subprocess
+
+from . import config, hooks
+from .workspace import Failure
+
+
+def task_branch(feature, task):
+    return f"task/{feature}/{task}"
+
+
+def has_ref(primary, ref):
+    return subprocess.run(["git", "rev-parse", "--verify", "--quiet", ref], cwd=primary, capture_output=True,
+                          env=config.project_env()).returncode == 0
+
+
+def default_base(primary, repo):
+    """(the default branch of origin, its ref) in the checkout at primary."""
+    found = hooks.default_branch("origin", cwd=primary)
+    if not found:
+        raise Failure(f"cannot read the default branch of the origin of {primary}; set it: "
+                      f"git -C {primary} remote set-head origin --auto")
+    if not has_ref(primary, f"refs/remotes/origin/{found}"):
+        raise Failure(f"the origin of {repo} holds no branch {found}, its default branch")
+    return found, f"refs/remotes/origin/{found}"

@@ -129,11 +129,8 @@ def render(details, parts, trusted, untrusted):
 def view(kind, text, repo_option=None, untrusted=False, cwd=".", out=sys.stdout):
     """Prints the PR or issue (kind) named text; the exit status."""
     host, repo, number = resolve(text, repo_option, cwd)
-    token = host.token()
-    if token is None:
-        raise Failure(f"no {host.name} token; set GH_TOKEN or run gh auth login")
-    session = provider.Session(host, token)
     try:
+        session = provider.session_of(host)
         details = session.details(repo, number)
         if details.kind != kind:
             raise Failure(f"{details.reference} is {'a PR' if details.kind == 'pr' else 'an issue'}; "
