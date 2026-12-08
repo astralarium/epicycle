@@ -12,7 +12,7 @@ import unittest
 
 import test_epicycle
 from test_clone import snapshot
-from test_epicycle import ROOT, KitTest, block, git, run, with_block
+from test_epicycle import ROOT, KitTest, block, git, git_reporting, run, with_block
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import harness  # noqa: E402
@@ -44,6 +44,13 @@ class DoctorTest(KitTest):
         result = self.epc(outside / "cloned", "doctor")
         self.assertEqual(result.stderr, "")
         self.assertIn(f"epc doctor: v0.9.0 ({test_epicycle.KIT_FIRST[:12]}) ok", result.stdout)
+
+    def test_epc_doctor_names_a_git_below_2_39(self):
+        ws = self.consumer().parent.parent
+        self.env = git_reporting(self.dir / "old-git", self.env)
+        result = self.epc(ws, "doctor", ok=False)
+        self.assertEqual(result.stderr, "epc doctor: needs git 2.39 or later; found git 2.38.1\n"
+                                        "epc doctor: 1 failed\n")
 
     def test_epc_doctor_names_the_epc_repo_add_that_restores_a_missing_primary_checkout(self):
         path = self.consumer()

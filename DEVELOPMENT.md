@@ -4,7 +4,10 @@ Workflow and conventions: `AGENTS.md`. The consumer interface: `README.md`.
 
 ## Setup
 
-The kit runs on git 2.38 or later (`git merge-tree --write-tree`) and Python 3.9 or later.
+The kit runs on git 2.39 or later and Python 3.9 or later. Git 2.39 is the oldest the kit tests, Debian 12's;
+`git merge-tree --write-tree` needs 2.38. The floor rises only for a git feature the kit needs, its reason
+stated here. `GIT_FLOOR` in `lib/epicycle/config.py` holds it: the commands that change a workspace refuse a
+git below it, and `epc doctor` names one.
 
 Once per machine, build the kit's workspace (`README.md`, Install):
 
@@ -37,9 +40,10 @@ and `.codex/hooks.json` (Codex: approve the hook with `/hooks`, again after a ch
 
 `./check` is the check every commit runs; `./check --full`, the check before a merge, adds the
 package tests. CI runs `./check --full` on each pull request and each push to `main`, on Python
-3.9 and the latest 3.x (`.github/workflows/check.yml`). Fixture marker pairs stay empty;
-`tests/fixtures/epicycle.json` keeps `epc doctor` on the kit out of them. The check per change
-kind and reading failures: the `verify` skill (`docs/skills/verify/SKILL.md`).
+3.9, the latest 3.x and Debian 12 with its git 2.39 (`.github/workflows/check.yml`). Fixture
+marker pairs stay empty; `tests/fixtures/epicycle.json` keeps `epc doctor` on the kit out of
+them. The check per change kind and reading failures: the `verify` skill
+(`docs/skills/verify/SKILL.md`).
 
 The package tests in `tests/test_bootstrap.py` need `build`, `setuptools>=77` and
 `setuptools-scm>=8` in the Python running `./check --full`, which fails without them. Run it

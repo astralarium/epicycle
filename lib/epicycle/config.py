@@ -23,6 +23,32 @@ class ConfigError(Exception):
     """The checkout or its config cannot serve the request; the message says why."""
 
 
+# The oldest git the kit runs on; DEVELOPMENT.md, Setup, states why.
+GIT_FLOOR = (2, 39)
+
+
+def git_problem():
+    """Why the git on PATH falls short of GIT_FLOOR; None where it meets it or its version reads
+    as no MAJOR.MINOR."""
+    import subprocess
+    floor = ".".join(map(str, GIT_FLOOR))
+    try:
+        run = subprocess.run(["git", "--version"], capture_output=True, text=True, env=project_env())
+    except OSError:
+        return f"needs git {floor} or later; found no git on PATH"
+    found = re.search(r"(\d+)\.(\d+)\S*", run.stdout)
+    if found and (int(found[1]), int(found[2])) < GIT_FLOOR:
+        return f"needs git {floor} or later; found git {found[0]}"
+    return None
+
+
+def require_git():
+    """Refuses a git on PATH below GIT_FLOOR."""
+    problem = git_problem()
+    if problem:
+        raise ConfigError(problem)
+
+
 def bare_args(cwd):
     """["--git-dir=<cwd>"] where cwd is a git dir itself, a bare repo, which git reads under
     safe.bareRepository=explicit through --git-dir alone; [] for any other folder."""

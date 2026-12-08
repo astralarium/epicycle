@@ -79,6 +79,18 @@ def git(*args, cwd):
     return run("git", *args, cwd=cwd).stdout.strip()
 
 
+def git_reporting(folder, env, version="2.38.1"):
+    """env with a git first on PATH, in folder, that reports version and hands every other
+    command to the git env finds."""
+    real = shutil.which("git", path=env["PATH"])
+    folder.mkdir(parents=True, exist_ok=True)
+    fake = folder / "git"
+    fake.write_text(f'#!/bin/sh\nif [ "$*" = --version ]; then echo "git version {version}"; exit 0; fi\n'
+                    f'exec {shlex.quote(real)} "$@"\n')
+    fake.chmod(0o755)
+    return dict(env, PATH=f"{folder}{os.pathsep}{env['PATH']}")
+
+
 def tree(path):
     """{relative path: (is link, executable, bytes)} for every file under path, bytecode aside."""
     out = {}

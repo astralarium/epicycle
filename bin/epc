@@ -33,19 +33,20 @@ Usage:
             the pin, also when it refuses, or says it is already there; with one, installs it;
             in a workspace outside any checkout, moves the workspace's pin and repoints the
             harness's links
-  doctor    from anywhere in a workspace, names each missing or stale piece of it: the workspace's
-            config, pin, version folder and harness; in each repo's primary checkout, its config
-            (a removed field with its home) and pin, its blocks against its pinned version's (a
-            retired one with its replacement), the conventions block in `AGENTS.md`, a `CLAUDE.md`
-            importing `AGENTS.md`, a leftover `## Workflow` section of `AGENTS.md` (each key with
-            its home), the verify block of the verify skill, where the project holds one, its
-            shims and `core.hooksPath` where it holds `epicycle.json`, and each leftover of the kit
-            copy with its new home; a checkout pinning another version than this kit is examined
-            by that version's bin/epc; notes each repo pinned at another version than the
-            workspace and each version folder no pin names; names each linked worktree git
-            records outside the workspace while a place of the layout holds it, as after a move,
-            with the fix epc sync; writes nothing, naming a missing version folder; feature and
-            task worktrees are pre-commit's to verify
+  doctor    from anywhere in a workspace, names each missing or stale piece of it: a git below
+            2.39; the workspace's config, pin, version folder and harness; in each repo's
+            primary checkout, its config (a removed field with its home) and pin, its blocks
+            against its pinned version's (a retired one with its replacement), the conventions
+            block in `AGENTS.md`, a `CLAUDE.md` importing `AGENTS.md`, a leftover `## Workflow`
+            section of `AGENTS.md` (each key with its home), the verify block of the verify
+            skill, where the project holds one, its shims and `core.hooksPath` where it holds
+            `epicycle.json`, and each leftover of the kit copy with its new home; a checkout
+            pinning another version than this kit is examined by that version's bin/epc; notes
+            each repo pinned at another version than the workspace and each version folder no
+            pin names; names each linked worktree git records outside the workspace while a
+            place of the layout holds it, as after a move, with the fix epc sync; writes
+            nothing, naming a missing version folder; feature and task worktrees are
+            pre-commit's to verify
   sync      from anywhere in a workspace: clones each repo the config lists and the disk lacks,
             with its shims, setup and peers, naming a checkout under main the config omits; in
             each repo: runs git worktree repair in the primary checkout, naming each linked
@@ -179,9 +180,11 @@ Usage:
             the workspace root, worktrees outside the layout left out
             (lib/epicycle/listing.py)
 
-install, update, doctor, sync, repo add and worktree refuse outside a workspace, naming epc convert. A release
-is an annotated tag vMAJOR.MINOR.PATCH on the kit's remote; its message holds the release notes.
-Releases order by semantic version; a <version> of 1.2.3 names v1.2.3. A version folder is
+init, clone, convert, repo add, install, update, sync and worktree add, remove and squash refuse
+a git below 2.39, naming the git found; doctor names it. install, update, doctor, sync, repo add
+and worktree refuse outside a workspace, naming epc convert. A release is an annotated tag
+vMAJOR.MINOR.PATCH on the kit's remote; its message holds the release notes. Releases order by
+semantic version; a <version> of 1.2.3 names v1.2.3. A version folder is
 `<workspace>/.epicycle/<version>/`, the release's tree, fetched at its first use
 (lib/epicycle/launcher.py).
 
@@ -923,6 +926,7 @@ def workspace_doctor(workspace):
     workspace = layout.Workspace(Path(workspace.root).resolve(), workspace.repos, workspace.version,
                                  workspace.commit)
     problems, tree = workspace_pin_problems(workspace)
+    problems += filter(None, [kit_config.git_problem()])
     notices = []
     if tree is not None:
         try:
@@ -1000,6 +1004,10 @@ def since_time(text):
         raise argparse.ArgumentTypeError(f"{text!r} is no ISO 8601 time") from None
 
 
+# The commands that change nothing; each other one refuses a git below kit_config.GIT_FLOOR.
+READ_ONLY = ("doctor", "watch", "worktree list")
+
+
 def main():
     if sys.argv[1:2] == ["check"]:
         print("epc check: renamed; run epc doctor", file=sys.stderr)
@@ -1049,7 +1057,10 @@ def main():
     sub.add_argument("--since", type=since_time, metavar="TIME",
                      help="count each item updated at or after TIME (ISO 8601) as changed")
     args = parser.parse_args()
+    label = " ".join(filter(None, (args.command, getattr(args, "action", None))))
     try:
+        if label not in READ_ONLY:
+            kit_config.require_git()
         if args.command == "init":
             return workspace.init(args.dir)
         if args.command == "clone":
@@ -1077,7 +1088,6 @@ def main():
             return sync.sync()
         return install(args, update=args.command == "update")
     except (Failure, workspace.Failure, launcher.Failure, layout.LayoutError) as error:
-        label = " ".join(filter(None, (args.command, getattr(args, "action", None))))
         print(f"epc {label}: {error}", file=sys.stderr)
         return 1
 

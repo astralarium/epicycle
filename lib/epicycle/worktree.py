@@ -679,8 +679,8 @@ def removal(ws, repo, feature, task, listed, fetch=True, remote_base=False, land
 
 def check_squashed(primary, repo, feature, task, branch):
     """Refuses a task branch whose changes its feature branch lacks: merging it into the feature
-    yields a tree other than the feature's. A merge-tree git fails to run, git before 2.38 among
-    them, refuses too, leaving the branch's deletion to the user."""
+    yields a tree other than the feature's. A merge-tree git fails to run refuses too, leaving the
+    branch's deletion to the user; git 2.39, the kit's floor, runs it."""
     run = subprocess.run(["git", "merge-tree", "--write-tree", f"refs/heads/{feature}", f"refs/heads/{branch}"],
                          cwd=primary, capture_output=True, text=True, env=config.project_env())
     if run.returncode == 1:

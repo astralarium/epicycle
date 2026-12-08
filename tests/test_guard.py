@@ -22,6 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
+from test_epicycle import git_reporting
 from test_layout import off_layout_worktrees
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -543,6 +544,12 @@ class VerdictTest(unittest.TestCase):
 
     def test_epc_guard_cwd_keeps_a_samples_verdicts(self):
         self.assert_no_failures(wrong_verdicts(SAMPLE, cwd_form, processes=True))
+
+    def test_epc_guard_judges_a_command_with_a_git_below_2_39_on_path(self):
+        env = git_reporting(TMP / "old-git", ENV)
+        self.assertEqual(run("git", "--version", cwd=TMP, env=env).stdout, "git version 2.38.1\n")
+        self.assertEqual(cwd_form("git reset --hard", MAIN, env).returncode, 2)
+        self.assertEqual(cwd_form("git reset --hard", TASK, env).returncode, 0)
 
     def test_a_substitution_making_a_git_commit_message_is_allowed(self):
         result = judged("git commit -m \"$(printf 'fix: drop notes')\"", TASK)
