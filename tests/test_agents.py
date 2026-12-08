@@ -65,16 +65,6 @@ REVIEWS_LINES = ("Group findings by root cause.",
                  "One structural fix that deletes the mechanism beats per-finding patches,",
                  "but consider if simpler fixes are better.")
 
-SPEC = "spec sections and acceptance entries, if `AGENTS.md` names them"
-BRIEF_CONTENTS = {
-    "Implementer": ("Task number and goal", "the branch and its worktree",
-                    "the trailer, for an epic task", "files in scope",
-                    "acceptance tests", "check", "binding decisions", SPEC, "for fixes, the findings by ID"),
-    "Reviewer": ("Goal", "the branch and its worktree", "acceptance tests", "binding decisions",
-                 SPEC + ", with where their references were at `<review-base>`", "commit range", "round"),
-}
-
-
 def flat(text):
     """The text with each whitespace run as one space."""
     return " ".join(text.split())
@@ -90,25 +80,6 @@ def runs(text, n=SHARED_RUN):
     words = re.findall(r"[a-z0-9<>/.-]+", text.lower().replace("`", ""))
     words = [w.strip(".") for w in words if w.strip(".")]
     return {" ".join(words[i:i + n]) for i in range(len(words) - n + 1)}
-
-
-def section(text, heading):
-    """The text from the heading to the next heading of its level or higher."""
-    level = heading.split(" ")[0]
-    start = text.index(heading + "\n")
-    rest = text[start + len(heading) + 1:]
-    ends = [m.start() for m in re.finditer(r"(?m)^#{1,%d} " % len(level), rest)]
-    return rest[:ends[0]] if ends else rest
-
-
-def briefs():
-    """The deliver skill's Briefs table, as {brief: contents}."""
-    rows = {}
-    for line in section(DELIVER.read_text(encoding="utf-8"), "## Briefs").splitlines():
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) == 2 and cells[0] in BRIEF_CONTENTS:
-            rows[cells[0]] = cells[1]
-    return rows
 
 
 class AgentsTest(unittest.TestCase):
@@ -137,15 +108,13 @@ class AgentsTest(unittest.TestCase):
     def test_the_reviewer_agent_runs_nothing_of_a_fork_pr(self):
         self.assertRegex(flat(body(REVIEWER)), REVIEWER_DUTIES["runs nothing of a fork PR"])
 
-    def test_the_skills_briefs_carry_the_task_alone_no_duty_an_agent_file_states(self):
-        rows = briefs()
-        self.assertEqual(sorted(rows), sorted(BRIEF_CONTENTS))
-        duties = list(IMPLEMENTER_DUTIES.values()) + list(REVIEWER_DUTIES.values())
-        for brief, contents in rows.items():
-            with self.subTest(brief=brief):
-                self.assertEqual(contents.split("; "), list(BRIEF_CONTENTS[brief]))
-                for pattern in duties:
-                    self.assertNotRegex(contents, pattern)
+    def test_the_skills_briefs_name_the_feature_issue_and_the_task_and_state_no_duty_an_agent_file_states(self):
+        text = flat(body(DELIVER))
+        self.assertIn("Briefs name the feature issue and the task, and point at files; a fix brief adds the findings "
+                      "by ID.", text)
+        for pattern in list(IMPLEMENTER_DUTIES.values()) + list(REVIEWER_DUTIES.values()):
+            with self.subTest(duty=pattern):
+                self.assertNotRegex(text, pattern)
 
     def test_neither_agent_restates_a_rule_of_the_conventions_block(self):
         rules = runs(CONVENTIONS.read_text(encoding="utf-8"))

@@ -248,7 +248,7 @@ class LocalNotesTest(unittest.TestCase):
     def test_the_deliver_skill_and_the_conventions_block_point_private_notes_at_ws_notes(self):
         self.assertIn("local notes live in `<ws>/.notes/`, untracked.", self.block)
         deliver = " ".join((ROOT / "skills" / "deliver" / "SKILL.md").read_text(encoding="utf-8").split())
-        self.assertIn("no public item names a private repo. Private notes go in `<ws>/.notes/`, untracked.", deliver)
+        self.assertIn("The standing note is `<ws>/.notes/<epic>.md`", deliver)
 
     def test_no_tracked_file_outside_tests_names_the_kits_plan_doc_the_plan_key_the_plan_flag_or_dot_plans(self):
         names = (b"plans/01-shared-kit.md", b"epicyclePlan", b"--plan", b".plans")
@@ -264,9 +264,9 @@ class LocalNotesTest(unittest.TestCase):
 
 
 def kit_milestone_texts():
-    """Each agent, block and doc of the kit, its root Markdown files and bin/epc."""
+    """Each skill, agent, block and doc of the kit, its root Markdown files and bin/epc."""
     files = sorted(ROOT.glob("*.md")) + [ROOT / "bin" / "epc"]
-    for folder in ("agents", "blocks", "docs"):
+    for folder in ("skills", "agents", "blocks", "docs"):
         files += sorted(p for p in (ROOT / folder).rglob("*") if p.is_file())
     return files
 
@@ -313,12 +313,13 @@ class DeliveryModelTest(unittest.TestCase):
         self.assertIn("`!` marks a change to the consumer interface: a config field, a block name, a hook's contract, "
                       "a skill's or agent's workflow.", agents)
 
-    def test_no_agent_block_doc_or_agents_md_of_the_kit_nor_bin_epc_names_a_milestone_review(self):
+    def test_no_skill_agent_block_doc_or_agents_md_of_the_kit_nor_bin_epc_names_a_milestone_review(self):
         names = re.compile(r"milestone review|milestone and final reviews?|at each milestone|milestone's diff",
                            re.IGNORECASE)
         files = kit_milestone_texts()
         self.assertIn(ROOT / "AGENTS.md", files)
         self.assertIn(ROOT / "agents" / "reviewer.md", files)
+        self.assertIn(ROOT / "skills" / "deliver" / "SKILL.md", files)
         for path in files:
             with self.subTest(path=path.relative_to(ROOT).as_posix()):
                 self.assertIsNone(names.search(" ".join(path.read_text(encoding="utf-8").split())))

@@ -13,7 +13,6 @@ from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import HostStub  # noqa: E402
@@ -418,25 +417,6 @@ class WatchTest(unittest.TestCase):
                              capture_output=True, text=True, timeout=30)
         self.assertEqual((run.returncode, run.stderr), (1, "epc watch: no GitHub token; set GH_TOKEN or run gh auth "
                                                            "login\n"))
-
-
-class DeliverWatchTest(unittest.TestCase):
-    def test_the_skill_starts_the_watcher_only_when_every_open_task_waits_on_the_user(self):
-        text = " ".join(DELIVER.read_text(encoding="utf-8").split())
-        self.assertIn("Watch only when every open task waits on the user (a labelled draft or a ready PR)", text)
-        self.assertIn("run `epc watch --pr <n> … --since <the last noted time>`", text)
-        self.assertIn("as a background command", text)
-        self.assertIn("re-arm it while the user is still awaited. Stop it once agents work.", text)
-        self.assertIn("Codex, GitLab and Forgejo keep the reads of Resuming.", text)
-
-    def test_the_skill_reads_the_board_and_passes_since_at_each_arm(self):
-        text = " ".join(DELIVER.read_text(encoding="utf-8").split())
-        note = text.index("Before each arm: note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`)")
-        read = text.index("then read the board (Resuming's reads); if it shows anything new, act and start over.")
-        arm = text.index("After a read showing nothing new, run `epc watch --pr <n> … --since <the last noted time>`")
-        self.assertLess(note, read)
-        self.assertLess(read, arm)
-        self.assertIn("exits 1 (a refused token, an unknown repo, an unsupported host)", text)
 
 
 if __name__ == "__main__":

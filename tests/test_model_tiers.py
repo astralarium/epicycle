@@ -9,8 +9,7 @@ MODEL = re.compile(r"\b(opus|sonnet|haiku|fable|gemini|llama|mistral|codestral|d
                    r"|\b(claude|gpt|o[134]|codex)-[\w.]", re.IGNORECASE)
 FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
-ROLES = ("Plan an epic", "Implement a task", "Review a task", "Milestone and final review",
-         "Escalation: dispute", "Escalation: stuck check")
+ROLES = ("Plan an epic", "Implement a task", "Review a task", "Final review", "Rule a dispute", "Stuck check")
 
 
 def kit_texts():
@@ -49,12 +48,13 @@ class ModelTiersTest(unittest.TestCase):
                     self.assertIsNotNone(front)
                     self.assertNotRegex(front.group(1), r"(?m)^model\s*:")
 
-    def test_the_deliver_skills_role_table_gives_each_role_a_tier(self):
+    def test_the_skills_role_table_gives_each_role_a_tier_and_names_the_final_review(self):
         rows = role_table(DELIVER.read_text(encoding="utf-8"))
         self.assertEqual([r[0] for r in rows], list(ROLES))
         for role, _agent, tier in rows:
             with self.subTest(role=role):
-                self.assertIn(tier, ("worker", "senior"))
+                self.assertIn(tier, ("worker", "senior", "senior and worker"))
+        self.assertEqual(dict((r[0], r[2]) for r in rows)["Final review"], "senior and worker")
 
 
 if __name__ == "__main__":
