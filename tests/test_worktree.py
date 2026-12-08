@@ -1017,9 +1017,12 @@ class WorktreeListTest(WorktreeTestCase):
             "  feat-c/app  no task landed, 0 ahead of main",
         ])
 
-    def hosted(self):
-        """A feature feat/x whose origin is example/app on a stub host; the host and the list's env."""
+    def hosted(self, *others):
+        """A feature feat/x, and one of each branch of others, whose origin is example/app on a stub host;
+        the host and the list's env."""
         ws, feature = self.feature()
+        for branch in others:
+            self.epc("worktree", "add", branch, cwd=ws)
         git("remote", "set-url", "origin", "https://github.com/example/app.git", cwd=ws / "main" / "app")
         host = HostStub().__enter__()
         self.addCleanup(host.__exit__)
@@ -1057,6 +1060,17 @@ class WorktreeListTest(WorktreeTestCase):
         out = self.list(env=env)
         self.assertEqual(self.row(out, "feat-x/app"), "no task landed, 0 ahead of main")
         self.assertNotIn("feat/secret-base", out)
+
+    def test_epc_worktree_list_asks_the_host_once_for_an_authors_permission_across_features(self):
+        branches = ["feat/x", *(f"feat/{name}" for name in "abcdefg")]
+        host, env = self.hosted(*branches[1:])
+        for number, branch in enumerate(branches, 10):
+            host.pull("example/app", number, "alice", head=branch)
+        out = self.list(env=env)
+        for number, branch in enumerate(branches, 10):
+            self.assertIn(f"PR #{number} ready into main", self.row(out, branch.replace("/", "-") + "/app"))
+        self.assertEqual(host.permission_requests("example/app", "alice"), 1)
+        self.assertEqual(sum(path == "/user" for path in host.requests), 1, host.requests)
 
     def test_epc_worktree_list_shows_a_pr_titled_draft_as_draft(self):
         host, env = self.hosted()

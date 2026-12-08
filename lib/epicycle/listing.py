@@ -35,7 +35,8 @@ def base_ref(primary, repo, branch):
 def last_task(primary, base, branch):
     """(task, summary) of the newest first-parent commit of base..branch carrying a Task trailer, a
     merged branch's commits being another feature's; None for none."""
-    log = git("log", "--first-parent", "--no-show-signature", "--format=%(trailers:key=Task,valueonly,separator=%x2C)%x00%s%x02",
+    log = git("log", "--first-parent", "--no-show-signature",
+              "--format=%(trailers:key=Task,valueonly,separator=%x2C)%x00%s%x02",
               f"{base}..refs/heads/{branch}", cwd=primary)
     for entry in log.split(ENTRY):
         task, _, summary = entry.strip("\n").partition(FIELD)

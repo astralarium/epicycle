@@ -670,8 +670,8 @@ class FeaturePullTest(HostCase):
         self.epic(REPO)
         self.host.issue(REPO, 33, "mallory", title="An epic", body="## Aim\n\nAn aim.")
         run = self.land()
-        self.assertIn("owner/repo#33 issue open mallory: opened by an author without write access; point its "
-                      "milestone's Epic line at an issue a writer opened\n", run.stdout)
+        self.assertIn("owner/repo#33 issue open mallory: opened by an author without write access; "
+                      "name an issue a writer opened as the epic\n", run.stdout)
         self.assertNotIn("rerun epc sync", run.stdout)
         self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), "## Aim\n\nAn aim.")
 

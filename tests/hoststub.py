@@ -138,11 +138,16 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+class Server(HTTPServer):
+    # A backlog for every concurrent request of epc's lookup threads; the default 5 resets the rest.
+    request_queue_size = 64
+
+
 class HostStub:
     """The stub server and builders of its answers, each in GitHub's shape."""
 
     def __init__(self):
-        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.server = Server(("127.0.0.1", 0), Handler)
         self.server.answers, self.server.requests, self.server.writes, self.server.after = {}, [], [], {}
         self.server.down, self.server.posts, self.server.refused, self.server.deletes = False, {}, {}, {}
         self.server.patch, self.server.stub = self.patch, self

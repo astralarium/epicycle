@@ -198,11 +198,10 @@ def refresh(session, repo, number, repos, out=sys.stdout):
     count. Prints a line saying whether it wrote."""
     epic = session.details(repo, number)
     if epic.kind != "issue":
-        raise Misdirected(f"{epic.reference} is a PR; an epic is an issue; point its milestone's Epic line at an "
-                          "issue")
+        raise Misdirected(f"{epic.reference} is a PR; an epic is an issue; name an issue as the epic")
     if not session.trusted(repo, epic.author):
         raise Misdirected(f"{epic.reference} {epic.kind} {epic.state} {epic.author}: opened by an author "
-                          "without write access; point its milestone's Epic line at an issue a writer opened")
+                          "without write access; name an issue a writer opened as the epic")
     lists = Refresh(session, epic, [repo, *(other for other in repos if other.lower() != repo.lower())])
     written = session.edit_body(repo, number, lists.edit)
     for note in lists.notes:

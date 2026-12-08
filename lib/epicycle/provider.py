@@ -754,7 +754,8 @@ def provider(url):
 def open_pulls(heads):
     """The Details of the open PR of each (checkout, branch, base) of heads on the code host of the
     checkout's origin, by a trusted author: the one into base, else the newest; None without one, a
-    provider for its host, a token or an answer. One Session per host serves every lookup."""
+    provider for its host, a token or an answer. One Session per host serves every lookup; threads
+    read the heads' open PRs, the calling thread their authors' trust."""
     from concurrent.futures import ThreadPoolExecutor
     found = [provider(origin_url(root)) for root, _, _ in heads]
     sessions = {}
@@ -765,16 +766,27 @@ def open_pulls(heads):
             except HostError:
                 sessions[host.name] = None
 
+    def session(origin):
+        host, _ = origin
+        return sessions.get(host.name) if host is not None else None
+
     def lookup(head, origin):
-        (_, branch, base), (host, repo) = head, origin
-        session = sessions.get(host.name) if host is not None else None
-        if session is None:
+        if session(origin) is None:
             return None
         try:
-            pulls = [pull for pull in session.head_pulls(repo, branch, "open") if session.trusted_open(pull)]
+            return session(origin).head_pulls(origin[1], head[1], "open")
         except (HostError, KeyError, TypeError, AttributeError):
             return None
-        return next((pull for pull in pulls if pull.base == base), pulls[-1] if pulls else None)
+
+    def pick(head, origin, pulls):
+        if pulls is None:
+            return None
+        try:
+            pulls = [pull for pull in pulls if session(origin).trusted_open(pull)]
+        except HostError:
+            return None
+        return next((pull for pull in pulls if pull.base == head[2]), pulls[-1] if pulls else None)
 
     with ThreadPoolExecutor(max_workers=LOOKUPS) as pool:
-        return list(pool.map(lookup, heads, found))
+        read = list(pool.map(lookup, heads, found))
+    return [pick(head, origin, pulls) for head, origin, pulls in zip(heads, found, read)]

@@ -394,8 +394,8 @@ class NeedsTest(WriteCase):
         run = self.needs("pr", f"{REPO}#8", "Choose the name")
         self.assertEqual(run.returncode, 0)
         self.assertIn("- [ ] Choose the name", self.body())
-        self.assertIn("owner/repo#33 issue open mallory: opened by an author without write access; point its "
-                      "milestone's Epic line at an issue a writer opened\n", run.stdout)
+        self.assertIn("owner/repo#33 issue open mallory: opened by an author without write access; "
+                      "name an issue a writer opened as the epic\n", run.stdout)
         self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), "## Aim")
 
     def test_epc_pr_needs_on_a_feature_whose_milestone_names_a_pr_as_its_epic_lists_the_item_notes_the_refusal_and_exits_0(self):
@@ -405,9 +405,9 @@ class NeedsTest(WriteCase):
         self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, milestone="01 Kit",
                        body=f"- Feature: #18\n\n{NEEDS}Nothing: agents are working.")
         run = self.needs("pr", f"{REPO}#8", "Choose the name")
+        self.assertEqual(run.returncode, 0)
         self.assertIn("- [ ] Choose the name", self.body())
-        self.assertIn("owner/repo#40 is a PR; an epic is an issue; point its milestone's Epic line at an issue\n",
-                      run.stdout)
+        self.assertIn("owner/repo#40 is a PR; an epic is an issue; name an issue as the epic\n", run.stdout)
         self.assertEqual(self.body(f"/repos/{REPO}/issues/40"), "Kept.")
 
     def sync_workspace(self):
@@ -620,8 +620,8 @@ class ReadyTest(WriteCase):
                        body=f"- Feature: #18\n\n{NEEDS}- [x] Choose the name")
         run = self.ready(f"{REPO}#8")
         self.assertIn("owner/repo#8 ready", run.stdout)
-        self.assertIn("owner/repo#33 issue open mallory: opened by an author without write access; point its "
-                      "milestone's Epic line at an issue a writer opened\n", run.stdout)
+        self.assertIn("owner/repo#33 issue open mallory: opened by an author without write access; "
+                      "name an issue a writer opened as the epic\n", run.stdout)
         self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), "## Aim")
 
     def test_epc_pr_ready_with_a_bots_token_and_no_epicycle_user_marks_the_pr_ready_and_leaves_assignment_alone(self):
