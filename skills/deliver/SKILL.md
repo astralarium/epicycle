@@ -42,8 +42,7 @@ A result a subagent reports counts once you rerun it.
 - Issue types Epic and Feature where the host offers them; else the epic's title opens with
   `Epic <nn>:`.
 - An open question is an issue in the milestone, from `templates/question.md`.
-- A decision lives in the narrowest issue it governs. A plan change during a task is a
-  re-plan.
+- A decision lives in the narrowest issue it governs. A plan change during a task is a re-plan.
 
 ## Stacking
 
@@ -116,7 +115,8 @@ findings; after three, the blocking findings left go to the user as an item in t
 - `epc watch` runs in the background whenever a PR or issue waits on the user, agents working
   or not. Before arming, note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`) and read the board
   (Resuming's reads); arm with `epc watch --since <time>`. At each exit, act on the changed
-  items and, while anything still waits, re-arm from the watch's last line, `since <time>`.
+  items and, while anything still waits, re-arm from the watch's last line, `since <time>`. It
+  reports your own writes since that time once; they need no action.
 - A harness without background commands, or a watch exiting 1, keeps the reads of Resuming.
 
 ## The host

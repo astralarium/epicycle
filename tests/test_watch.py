@@ -388,6 +388,17 @@ class WatchTest(unittest.TestCase):
         self.host.after_read(f"/repos/{REPO}/issues", lambda: setattr(self.host, "now", at(1 / 60)))
         self.assertWaits(polls=1)
 
+    def test_epc_watch_reports_a_pr_marked_ready_in_the_first_answers_second_after_its_repos_start_read(self):
+        self.host.pull(REPO, 8, "alice", draft=True, created=at(-60))
+
+        def ready_then_tick():
+            self.host.edit(REPO, 8, T0, draft=False)
+            self.host.event(REPO, 8, "ready_for_review", T0)
+            self.host.now = at(1 / 60)
+
+        self.host.after_read(f"/repos/{REPO}/pulls", ready_then_tick)
+        self.assertEqual(self.changes(polls=1), ["owner/repo#8 pr open: ready"])
+
     def test_epc_watch_reports_once_across_two_watches_an_item_of_another_repo_opened_between_the_two_lists(self):
         self.workspace(repo=REPO, lib=LIB)
 

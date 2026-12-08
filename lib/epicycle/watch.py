@@ -11,9 +11,9 @@ is in, an item of the start is compared, as the list holds it, with its start st
 through its events and its body's edit history, and each is read for its comments and reviews; a
 stamped PR's checks are read again, and checks still pending each interval. Only what is dated
 before the earliest list's time counts: an item stamped later is read through its events and edit
-history up to then, and the rest waits for the next lists. The first lists read an item of a repo
-whose start read answered after the first answer's second through its events and edit history from
-the next second on. --since moves the start back: for each item stamped from that time on, its
+history up to then, and the rest waits for the next lists. A repo's start read may answer after the
+second of the first answer; the first lists then also read its start items' events dated from the
+next second on. --since moves the start back: for each item stamped from that time on, its
 comments, reviews and events dated from then on count, as does each Needs you box its body's edit
 history shows unchecked then and checked at the lists, and checks finished since. The last line's
 time is where a following `epc watch --since` resumes. The interval starts at 30 s and lengthens to
@@ -96,7 +96,7 @@ class Target:
     latest: dict = field(default_factory=dict)  # number -> Details of each open PR as last read
     checks: dict = field(default_factory=dict)  # number -> Checks of each open PR as last read
     # The second after began where its start read answered later: the first poll reads its start
-    # items' events from then on.
+    # items' events from then on, besides comparing them with their start state.
     late: str = None
 
     def scoped(self, details):
@@ -183,13 +183,15 @@ class Watch:
         return replace(details, fork=pull.fork, sha=pull.sha)
 
     def examine(self, target, details, upper, events=False, lower=None):
-        """The lines of the changes of a stamped item, dated before upper: against its start
-        state, or through its events where it has none or events is set, those dated from lower
-        (default since) on; then its comments and reviews. With events, the Needs you boxes its
-        body held unchecked at lower and checked at upper."""
-        whats, session, lower = [], self.session, lower or self.since
+        """The lines of the changes of a stamped item, dated before upper: against its start state
+        unless events is set; through its events dated from lower (default since) on where it has
+        no start state, events is set or lower is given; then its comments and reviews. With events
+        or lower, the Needs you boxes its body held unchecked at lower and checked at upper."""
+        whats, session = [], self.session
         opener = self.trusted(details, details.author)
         before = None if events else target.start.get(details.number)
+        history = events or lower is not None
+        lower = lower or self.since
         if before is not None:
             if before.state != details.state:
                 whats.append(transition(before.state, details.state))
@@ -198,13 +200,13 @@ class Watch:
             if opener:
                 checked = body.boxes(before.body)[0] & body.boxes(details.body)[1]
                 whats += [f"checked {text}" for text in sorted(checked)]
-        else:
+        if before is None or history:
             if lower <= details.created < upper and opener:
                 whats.append(f"opened by {details.author}")
             changes = [event_change(event, self.assigned(details))
                        for event in session.events(details.repo, details.number) if lower <= event.time < upper]
             whats += [what for what in changes if what and not (what == "closed" and "merged" in changes)]
-            if events and opener and details.created < lower:
+            if history and opener and details.created < lower:
                 then, now = (body.boxes(text) for text in
                              session.bodies_at(details.repo, details.number, lower, upper))
                 whats += [f"checked {text}" for text in sorted(then[0] & now[1])]
@@ -252,7 +254,7 @@ class Watch:
                     # The list may hold a change dated after upper; the next lists hold the item.
                     lines += self.examine(target, details, upper, events=True, lower=late)
                     continue
-                lines += self.examine(target, details, upper, events=late is not None, lower=late)
+                lines += self.examine(target, details, upper, lower=late)
                 latest.pop(details.number, None)
                 before = checks.pop(details.number, None)
                 if details.kind == "pr" and details.state in ("open", "draft"):
