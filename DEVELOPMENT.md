@@ -57,18 +57,20 @@ PATH="<build venv>/bin:$PATH" ./check --full
 
 ## Releases
 
-From a clean checkout, with the build venv of Tests on PATH, as the release runs
-`./check --full`:
+Once, before the first run: the GitHub environment `pypi` deploys from the branch `main`
+(Settings, Environments, `pypi`, Deployment branches and tags), as the release workflow
+publishes from a run on `main`.
+
+Run the `release` workflow (`.github/workflows/release.yml`) on `main`, from Actions or:
 
 ```sh
-PATH="<build venv>/bin:$PATH" scripts/release
+gh workflow run release            # add -f major=true for the next major (v1.0.0 from 0.x)
 ```
 
-It tags `origin/main` as the next `vMAJOR.MINOR.PATCH` and pushes the tag; the commits since
-the previous tag pick the bump (`v0.1.0` first). The tag message holds the `BREAKING CHANGE:`
-footers since the previous tag (`First release` for the first). `--major` cuts the next major
-(`v1.0.0` from 0.x). The bump rules and what it refuses: its header.
-
-The tag runs `.github/workflows/release.yml`, which builds the PyPI package `epicycle`
-(`pyproject.toml`) at the tag's version and publishes it through PyPI trusted publishing, from
-the GitHub environment `pypi`.
+It runs `./check --full` on `main` through the check workflow, tags `main` as the next
+`vMAJOR.MINOR.PATCH`, pushes the tag, and builds the PyPI package `epicycle` (`pyproject.toml`)
+at the tag's version and publishes it through PyPI trusted publishing, from the GitHub
+environment `pypi`. The commits since the previous tag pick the bump; the tag message holds
+their `BREAKING CHANGE:` footers. The bump rules and what it refuses: the header of
+`lib/epicycle/release.py`. A run failing after its tag is pushed resumes with "Re-run failed
+jobs"; a new run finds `main` released.

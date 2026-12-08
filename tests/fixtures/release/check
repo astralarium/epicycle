@@ -1,6 +1,0 @@
-#!/bin/sh
-# Stub check for scripts/release tests: fails a run without --full, which skips the package
-# tests the release publishes, and fails once a file named red exists in the checkout.
-# Usage: ./check --full
-[ "$1" = --full ] || { echo "stub check: run without --full" >&2; exit 1; }
-[ ! -e red ]

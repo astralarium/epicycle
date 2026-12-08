@@ -1,21 +1,76 @@
-# Publishes the epicycle package to PyPI for a release tag, through trusted publishing.
+# Cuts the kit's next release from main: runs the check workflow on it, tags it as the next
+# vMAJOR.MINOR.PATCH (lib/epicycle/release.py), pushes the tag, and publishes the epicycle package
+# at that version to PyPI through trusted publishing.
 name: release
 
 on:
-  push:
-    tags:
-      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      major:
+        description: Tag the next major whatever the commits (v1.0.0 from 0.x)
+        type: boolean
+        default: false
 
 permissions: {}
 
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
+  main:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != refs/heads/main ]; then
+            echo "release: run on main, not $REF (gh workflow run release --ref main)" >&2
+            exit 1
+          fi
+
+  check:
+    needs: main
+    permissions:
+      contents: read
+    uses: ./.github/workflows/check.yml
+
+  tag:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }} # the commit the check ran on
+          fetch-depth: 0 # the history and tags since the previous release
+          persist-credentials: true # pushes the tag
+      - id: tag
+        env:
+          MAJOR: ${{ inputs.major }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          args=()
+          if [ "$MAJOR" = true ]; then args=(--major); fi
+          tag=$(PYTHONPATH=lib python3 -B -m epicycle.release "${args[@]}")
+          git push origin "refs/tags/$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: tag
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ needs.tag.outputs.tag }}
           fetch-depth: 0 # setuptools-scm reads the version from the tag
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

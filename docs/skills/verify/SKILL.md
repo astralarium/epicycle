@@ -64,9 +64,8 @@ verified by its pre-commit.
 
 ## User checks
 
-A release: `PATH="<build venv>/bin:$PATH" scripts/release` tags `origin/main` as the next
-`vMAJOR.MINOR.PATCH`; the build venv is on `PATH` as the release runs `./check --full`
-(`DEVELOPMENT.md`, Releases).
+A release: run the `release` workflow on `main` (`gh workflow run release`); it tags `main` as
+the next `vMAJOR.MINOR.PATCH` and publishes it (`DEVELOPMENT.md`, Releases).
 
 ## Golden file at a revision
 

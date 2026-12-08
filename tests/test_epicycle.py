@@ -5,7 +5,7 @@ The fixture kit is a git repository tagged v0.9.0 and v0.10.0 (tests/fixtures/ki
 kit's bin/epc and lib/epicycle, so each release's installer is the one under test, then the
 kit-update overlay; as strings, v0.10.0 sorts first), served by a local bare
 remote holding the tags and by file:// archives. The tags are annotated with release notes as
-scripts/release writes them. Each consumer is the primary checkout of a one-repo workspace.
+the release workflow writes them. Each consumer is the primary checkout of a one-repo workspace.
 """
 
 import json

@@ -21,7 +21,7 @@ ENV.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1")
 
 CONFIG = {"version": "", "commit": "", "check": "true"}
 
-# The footers of a `!` commit's closing paragraph, as commit-msg and scripts/release read them:
+# The footers of a `!` commit's closing paragraph, as commit-msg and lib/epicycle/release.py read them:
 # (case, closing paragraph, footer texts, the refusal or None).
 NEEDS_FOOTER = "`!` needs a `BREAKING CHANGE:` footer"
 HOLDS_TRAILER = ("the `BREAKING CHANGE:` footer holds the trailer `{}`; "
