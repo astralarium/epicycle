@@ -812,6 +812,12 @@ class SettleTest(HostCase):
         self.epc("sync")
         self.assertEqual(self.base(42), "feat/w")
 
+    def test_epc_sync_retargets_a_stacked_pr_past_a_merged_head_holding_an_untrusted_authors_open_pr(self):
+        self.stacked()
+        self.host.pull(REPO, 50, "mallory", head="feat/w")
+        self.epc("sync")
+        self.assertEqual(self.base(42), "main")
+
     def test_a_private_feature_issue_closes_once_its_public_repos_pr_merged(self):
         self.host.repo(REPO, private=True)
         self.workspace("repo", "lib")

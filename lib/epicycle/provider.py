@@ -672,6 +672,10 @@ class Session:
         """The Details of the repo's open PRs, forks' included."""
         return [self.host.pull_details(repo, data) for data in self.pages(self.host.open_pulls_url(repo))]
 
+    def trusted_open(self, pull):
+        """Whether pull is open, a draft included, and opened by an author trusted in its repo."""
+        return pull.state in ("open", "draft") and self.trusted(pull.repo, pull.author)
+
     def public(self, repo):
         """Whether repo is public."""
         if repo.lower() not in self.visibility:
@@ -749,8 +753,8 @@ def provider(url):
 
 def open_pulls(heads):
     """The Details of the open PR of each (checkout, branch, base) of heads on the code host of the
-    checkout's origin: the one into base, else the newest; None without one, a provider for its
-    host, a token or an answer. One Session per host serves every lookup."""
+    checkout's origin, by a trusted author: the one into base, else the newest; None without one, a
+    provider for its host, a token or an answer. One Session per host serves every lookup."""
     from concurrent.futures import ThreadPoolExecutor
     found = [provider(origin_url(root)) for root, _, _ in heads]
     sessions = {}
@@ -767,7 +771,7 @@ def open_pulls(heads):
         if session is None:
             return None
         try:
-            pulls = session.head_pulls(repo, branch, "open")
+            pulls = [pull for pull in session.head_pulls(repo, branch, "open") if session.trusted_open(pull)]
         except (HostError, KeyError, TypeError, AttributeError):
             return None
         return next((pull for pull in pulls if pull.base == base), pulls[-1] if pulls else None)

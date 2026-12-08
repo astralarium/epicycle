@@ -17,7 +17,8 @@ import re
 import sys
 from pathlib import Path
 
-from epicycle import body, config, items, layout, provider, tracking
+from epicycle import body, config, items, layout, provider
+from epicycle.membership import belongs, key, reference
 
 MARKER = "<!-- epc-lists -->"
 NEEDS_YOU = " · needs you"
@@ -34,19 +35,6 @@ HEAD_ITEM = re.compile(r"((?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+|https://\S
 GONE = (404, 410)
 
 
-def reference(text, repo):
-    """(owner/repo, number) of an item's name, a bare number of repo; None for other text."""
-    try:
-        _, named, number = provider.parse_name(text)
-    except ValueError:
-        return None
-    return named or repo, number
-
-
-def key(ref):
-    return ref[0].lower(), ref[1]
-
-
 def epics_named(description):
     """The (owner/repo, number) of each epic a milestone's description names."""
     found = (EPIC_LINE.fullmatch(line) for line in description.replace("\r\n", "\n").split("\n"))
@@ -55,12 +43,12 @@ def epics_named(description):
 
 
 def feature_pulls(session, issue, repos):
-    """The PRs of issue's branch belonging to it, as tracking.belongs gives."""
+    """The PRs of issue's branch belonging to it, as membership.belongs gives."""
     match = FEATURE_TITLE.match(issue.title)
     if not match or not session.trusted(issue.repo, issue.author):
         return []
     return [pull for repo in repos for pull in session.head_pulls(repo, match.group(1))
-            if tracking.belongs(session, pull, issue)]
+            if belongs(session, pull, issue)]
 
 
 class Refresh:

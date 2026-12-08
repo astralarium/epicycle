@@ -217,15 +217,15 @@ Usage:
   worktree list
             from anywhere in a workspace, prints the primary checkouts, then each feature folder:
             its branch, and per repo the path, the last landed task (the newest `Task:` trailer of
-            the commits ahead of the base and that commit's summary), the commits ahead of its base
-            (`branch.<branch>.epicycleBase`, default: the branch it lands on) and its open PR
-            (number, draft or ready, base; the one into its base first, else the newest) through
-            the provider seam, empty where the host fails, no token reaches it or the origin has
-            no provider; then its peers and each open task
-            folder's checkouts, listed under the feature branch where the feature has no folder;
-            then, under "checkouts in trouble", each folder no one branch takes, with the reason and
-            its task folders, and each task worktree holding a branch in place of its task branch;
-            paths relative to the workspace root, worktrees outside the layout left out
+            the first-parent commits ahead of the base and that commit's summary), the commits
+            ahead of its base (`branch.<branch>.epicycleBase`, default: the branch it lands on) and
+            its open PR by a trusted author (number, draft or ready, base; the one into its base
+            first, else the newest) through the provider seam, empty where the host fails, no token
+            reaches it or the origin has no provider; then its peers and each open task folder's
+            checkouts, listed under the feature branch where the feature has no folder; then, under
+            "checkouts in trouble", each folder no one branch takes, with the reason and its task
+            folders, and each task worktree holding a branch in place of its task branch; paths
+            relative to the workspace root, worktrees outside the layout left out
             (lib/epicycle/listing.py)
 
 init, clone, convert, repo add, install, update, sync and worktree add, remove and squash refuse

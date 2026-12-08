@@ -987,6 +987,20 @@ class WorktreeListTest(WorktreeTestCase):
         self.assertEqual(self.row(out, "feat-y/app"), "task 3: feat: add three.txt, 1 ahead of feat/x")
         self.assertEqual(self.row(out, "feat-z/app"), "no task landed, 0 ahead of main")
 
+    def test_epc_worktree_list_names_the_features_own_last_task_after_a_merge_brings_in_anothers(self):
+        ws, feature = self.feature()
+        self.landed(feature, "1", "one.txt")
+        git("checkout", "-q", "--detach", "main", cwd=feature)
+        (feature / "other.txt").write_text("other\n")
+        git("add", "-A", cwd=feature)
+        # The later commit date puts the merged-in commit first in a walk of every parent.
+        run("git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: add other.txt", "-m", "Task: 7",
+            cwd=feature, env=dict(self.env, GIT_COMMITTER_DATE="2090-01-01T00:00:00Z"))
+        other = git("rev-parse", "HEAD", cwd=feature)
+        git("checkout", "-q", "feat/x", cwd=feature)
+        git("-c", "core.hooksPath=/dev/null", "merge", "-q", "--no-ff", "-m", "Merge other", other, cwd=feature)
+        self.assertEqual(self.row(self.list(), "feat-x/app"), "task 1: feat: add one.txt, 3 ahead of main")
+
     def test_epc_worktree_list_prints_each_feature_without_a_plan_group(self):
         ws = self.workspace("app")
         for branch in ("feat/b", "feat/a", "feat/c"):
@@ -1036,6 +1050,13 @@ class WorktreeListTest(WorktreeTestCase):
         host.edit("example/app", 8, state="closed")
         self.assertEqual(self.row(self.list(env=env), "feat-x/app"),
                          "no task landed, 0 ahead of main, PR #9 ready into feat/older")
+
+    def test_epc_worktree_list_leaves_out_an_open_pr_an_untrusted_author_opened(self):
+        host, env = self.hosted()
+        host.pull("example/app", 9, "bob", head="feat/x", base="feat/secret-base")
+        out = self.list(env=env)
+        self.assertEqual(self.row(out, "feat-x/app"), "no task landed, 0 ahead of main")
+        self.assertNotIn("feat/secret-base", out)
 
     def test_epc_worktree_list_shows_a_pr_titled_draft_as_draft(self):
         host, env = self.hosted()

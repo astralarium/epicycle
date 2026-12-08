@@ -32,14 +32,13 @@ import re
 import subprocess
 import sys
 
-from . import body, config, epic, items, layout, provider
+from . import body, config, epic, items, layout, membership, provider
 from .branches import default_base, has_ref, task_branch
 from .workspace import Failure, git
 
 TASKS = "Tasks"
 # A task line: its box, its task's name up to a space or a colon, the rest.
 LINE = re.compile(r"- \[([ xX])\] ([^\s:]+)(.*)")
-FEATURE_LINE = re.compile(r"\s*-\s+Feature:\s*(\S+).*")
 BASE_LINE = re.compile(r"\s*-\s+Base:\s*(\S+).*")
 TOP_ITEM = re.compile(r"- \S")
 IDLE = "Nothing: agents are working."
@@ -280,15 +279,6 @@ def land(ws, repo, branch, task, commit, title):
             print(f"{found[0]}#{found[1]}: its lists went unwritten: {error}; rerun epc sync", flush=True)
 
 
-def feature_named(pull):
-    """(owner/repo, number) of the issue the PR's Feature line names; None without one."""
-    for line in pull.body.replace("\r\n", "\n").split("\n"):
-        match = FEATURE_LINE.fullmatch(line)
-        if match:
-            return epic.reference(match.group(1), pull.repo)
-    return None
-
-
 def merged_pull(session, repo, branch, issue):
     """(the newest merged PR of branch in repo belonging to a feature, that feature's issue): issue,
     or for None any feature issue of branch; None where no such PR merged."""
@@ -296,10 +286,10 @@ def merged_pull(session, repo, branch, issue):
         if pull.state != "merged":
             continue
         if issue is not None:
-            if belongs(session, pull, issue):
+            if membership.belongs(session, pull, issue):
                 return pull, issue
             continue
-        named = feature_named(pull) if session.trusted(repo, pull.author) else None
+        named = membership.feature_named(pull) if session.trusted(repo, pull.author) else None
         if named is None:
             continue
         try:
@@ -328,7 +318,7 @@ def base_named(issues, issue):
         match = BASE_LINE.fullmatch(lines[index])
         if not match:
             continue
-        ref = epic.reference(match.group(1), issue.repo)
+        ref = membership.reference(match.group(1), issue.repo)
         if ref is None:
             branch = match.group(1).strip("`")
             return branch, issues.feature(branch)
@@ -446,28 +436,13 @@ def epic_of(session, issue):
     return None
 
 
-def belongs(session, pull, issue):
-    """Whether the PR of the head of issue's branch, by a trusted author, belongs to issue: open
-    while issue is; its Feature line naming issue; or merged after issue opened where the line is
-    hidden."""
-    if not session.trusted(pull.repo, pull.author):
-        return False
-    if pull.state in ("open", "draft"):
-        return issue.state == "open"
-    named = feature_named(pull)
-    if named is not None:
-        return epic.key(named) == issue.key
-    return (pull.state == "merged" and pull.created > issue.created and session.public(pull.repo)
-            and not session.public(issue.repo))
-
-
 def open_pull(issues, issue, ws, repo, branch, base):
     """The feature's draft PR of branch into base in ws's repo, made where no PR of the repo
     belongs to issue; None for one that belongs or an untrusted author's open PR of branch into
     base, which it names. Prints the PR made."""
     session, own = issues.session, served(ws, repo)[1]
     pulls = session.head_pulls(own, branch)
-    if any(belongs(session, pull, issue) for pull in pulls):
+    if any(membership.belongs(session, pull, issue) for pull in pulls):
         return None
     held = next((pull for pull in pulls if pull.state in ("open", "draft") and pull.base == base), None)
     if held is not None:
@@ -479,7 +454,8 @@ def open_pull(issues, issue, ws, repo, branch, base):
     lines = [] if hidden else [f"- Feature: {in_body(issue.repo, issue.number, own)}", ""]
     found = epic_of(session, issue)
     milestone = next((held for held in session.milestones(own, "open")
-                      if found and epic.key(found) in map(epic.key, epic.epics_named(held.description))), None)
+                      if found and membership.key(found) in map(membership.key, epic.epics_named(held.description))),
+                     None)
     pull = session.create_pull(own, branch, base, title, "\n".join(lines + [f"## {body.NEEDS_YOU}", "", IDLE]))
     print(f"{pull.reference} opened: {'draft ' if pull.state == 'draft' else ''}PR of {branch} into {base}")
     if hidden:
@@ -525,12 +501,12 @@ def base_ref(primary, repo, branch):
 
 def settled_base(issues, repo, branch, cache):
     """The branch a PR of repo into branch goes into: branch, or where its feature's PR merged and
-    none of it is open, that PR's base, repeated. cache: (repo, branch) -> its answer."""
+    no PR of it by a trusted author is open, that PR's base, repeated. cache: (repo, branch) -> its answer."""
     key, seen = (repo.lower(), branch), {branch}
     if key not in cache:
         current = branch
         while True:
-            if any(pull.state in ("open", "draft") for pull in issues.session.head_pulls(repo, current)):
+            if any(map(issues.session.trusted_open, issues.session.head_pulls(repo, current))):
                 break
             found = merged_pull(issues.session, repo, current, issues.feature(current))
             if found is None or found[0].base in seen:
@@ -575,7 +551,7 @@ def merged(issues, issue, held):
     repos. Reads held's repos first, stopping at the first that settles it."""
     session, branch, done = issues.session, title_branch(issue.title), set()
     for repo in sorted(issues.repos, key=lambda repo: repo.lower() not in held):
-        pulls = [pull for pull in session.head_pulls(repo, branch) if belongs(session, pull, issue)]
+        pulls = [pull for pull in session.head_pulls(repo, branch) if membership.belongs(session, pull, issue)]
         if any(pull.state in ("open", "draft") for pull in pulls):
             return False
         if any(pull.state == "merged" for pull in pulls):

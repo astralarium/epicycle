@@ -1,13 +1,13 @@
 """`epc worktree list`: a workspace's checkouts at a glance.
 
 Prints the primary checkouts, then each feature folder: its branch, and per repo the path, the
-last landed task (the newest `Task:` trailer of the commits ahead of the base), the commits ahead
-of its base and its open PR through the provider seam; then its peers and its open task folders,
-under the branch taking the folder where the feature has no folder of its own; then, under
-"checkouts in trouble", each layout folder no one branch takes, with the reason and its task
-folders, and each task worktree holding a branch in place of its task branch. A layout folder is
-one a local branch takes or a local task branch's feature branch names. Paths are relative to the
-workspace root; a worktree outside the layout stays out.
+last landed task (the newest `Task:` trailer of the first-parent commits ahead of the base), the
+commits ahead of its base and its open PR by a trusted author through the provider seam; then its
+peers and its open task folders, under the branch taking the folder where the feature has no folder
+of its own; then, under "checkouts in trouble", each layout folder no one branch takes, with the
+reason and its task folders, and each task worktree holding a branch in place of its task branch.
+A layout folder is one a local branch takes or a local task branch's feature branch names. Paths
+are relative to the workspace root; a worktree outside the layout stays out.
 """
 
 import contextlib
@@ -33,8 +33,9 @@ def base_ref(primary, repo, branch):
 
 
 def last_task(primary, base, branch):
-    """(task, summary) of the newest commit of base..branch carrying a Task trailer; None for none."""
-    log = git("log", "--no-show-signature", "--format=%(trailers:key=Task,valueonly,separator=%x2C)%x00%s%x02",
+    """(task, summary) of the newest first-parent commit of base..branch carrying a Task trailer, a
+    merged branch's commits being another feature's; None for none."""
+    log = git("log", "--first-parent", "--no-show-signature", "--format=%(trailers:key=Task,valueonly,separator=%x2C)%x00%s%x02",
               f"{base}..refs/heads/{branch}", cwd=primary)
     for entry in log.split(ENTRY):
         task, _, summary = entry.strip("\n").partition(FIELD)
