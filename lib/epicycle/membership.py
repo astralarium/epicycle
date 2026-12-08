@@ -1,5 +1,9 @@
 """Which PRs belong to a feature issue: a PR's `- Feature:` line and the items names refer to.
 
+A PR of the branch's head in its own repo by a trusted author belongs to the open feature while it
+is open, and where its `- Feature:` line names the issue. Where that line is hidden (a private issue, a
+public repo), a merged PR, opened after the issue, belongs to it.
+
 Usage: belongs(session, pull, issue); feature_named(pull); reference(text, repo); key(ref).
 
 Environment: those of epicycle.provider.
@@ -40,7 +44,7 @@ def belongs(session, pull, issue):
     while issue is; its Feature line naming issue; or merged after issue opened where the line is
     hidden."""
     if pull.state in ("open", "draft"):
-        return issue.state == "open" and session.trusted(pull.repo, pull.author)
+        return issue.state == "open" and session.trusted_open(pull)
     if not session.trusted(pull.repo, pull.author):
         return False
     named = feature_named(pull)

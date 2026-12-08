@@ -115,23 +115,37 @@ class DeliverTest(unittest.TestCase):
                       "feature branch unchanged", loop)
         self.assertIn("the reviewer confirms once, and the squash reruns.", loop)
 
-    def test_the_skill_states_the_final_review_a_senior_and_a_worker_reviewer_each_iteration_the_fix_range_after_the_first_the_user_after_three(self):
+    def test_the_skill_states_the_final_review_a_senior_and_a_worker_reviewer_each_iteration_and_the_fix_range_after_the_first(self):
         review = section(self.raw, "Final review")
         for rule in ("At each feature's end, after `check.merge`, before the PR is marked ready.",
                      "Each iteration runs a senior-tier and a worker-tier `reviewer` in parallel at high effort.",
                      "Merge their blocking findings by root cause into fix tasks",
                      "The first iteration reviews `<base>..<branch>`; each later one the previous iteration's fix "
                      "range and what it touches.",
-                     "The review ends at an iteration with no blocking findings; after three, the blocking findings "
-                     "left go to the user as an item in the PR."):
+                     "The review ends at an iteration with no blocking findings."):
             with self.subTest(rule=rule):
                 self.assertIn(rule, review)
 
-    def test_the_skill_runs_epc_pr_ready_after_check_merge_and_the_final_review_and_arms_epc_watch_pr_only_where_ready_names_a_pending_check(self):
+    def test_the_deliver_skill_arms_the_watch_on_ask_escalates_a_final_review_on_convergence_with_a_fifth_iteration_cap_and_reviews_final_review_fixes_at_the_senior_tier_within_its_line_limit(self):
+        items = section(self.raw, "The user's items")
+        self.assertIn("While a PR or issue is the user's, `epc watch` runs in the background, whatever else runs: "
+                      "armed right after `epc pr needs`, `epc issue needs` or `epc pr ready` with the command each "
+                      "prints last.", items)
+        self.assertIn("re-arm from the watch's last line, `since <time>`, until the item is done.", items)
+        review = section(self.raw, "Final review")
+        self.assertIn("The review ends at an iteration with no blocking findings. Once their count stops falling, a "
+                      "finding reopens, a fix undoes an earlier one, or a fifth iteration ends with one, those left go "
+                      "to the user as an item in the PR.", review)
+        self.assertIn("Each fix task, the advisory pass's included, runs the task loop with a senior-tier `reviewer` "
+                      "given the finding and the feature's Decisions.", review)
+        self.assertIn("| Review a final-review fix | `reviewer` | senior |", self.text)
+        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
+
+    def test_the_skill_runs_epc_pr_ready_after_check_merge_and_the_final_review_watches_a_pending_check_and_arms_the_watch_it_prints_once_it_marks_the_pr_ready(self):
         close = section(self.raw, "Close")
         steps = ("1. `check.merge`, then the final review; after its last fix task, `check.merge` again on the "
-                 "head.", "3. `epc pr ready <n>`; where it names a pending check, "
-                 "`epc watch --pr <n>`, then `epc pr ready <n>` again.")
+                 "head.", "3. `epc pr ready <n>`; where it names a pending check, `epc watch --pr <n>`, then "
+                 "`epc pr ready <n>` again. Once it marks the PR ready, arm the command it prints last.")
         self.assertLess(close.index(steps[0]), close.index(steps[1]))
         self.assertEqual(self.text.count("--pr"), 1)
 
@@ -161,15 +175,12 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("`epc issue needs` on the feature issue puts the open finding to the user.",
                       section(self.raw, "Stop rules"))
 
-    def test_the_skill_keeps_epc_watch_armed_while_a_pr_waits_on_the_user_agents_working_or_not(self):
-        items = section(self.raw, "The user's items")
-        self.assertIn("`epc watch` runs in the background whenever a PR or issue waits on the user, agents working "
-                      "or not.", items)
-        note = items.index("Before arming, note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`)")
-        self.assertLess(note, items.index("read the board"))
-        self.assertLess(items.index("read the board"), items.index("arm with `epc watch --since <time>`"))
-        self.assertIn("At each exit, act on the changed items and, while anything still waits, re-arm from "
-                      "the watch's last line, `since <time>`.", items)
+    def test_the_skill_notes_the_time_before_resumings_reads_and_then_arms_epc_watch_since_it(self):
+        resuming = section(self.raw, "Resuming")
+        note = resuming.index("note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`)")
+        self.assertLess(note, resuming.index("then read the PRs and issues assigned to the user"))
+        self.assertLess(resuming.index("the standing note"),
+                        resuming.index("while an item is the user's, arm `epc watch --since <time>`."))
 
     def test_the_pr_template_writes_the_feature_line_as_the_short_reference_and_the_full_form_across_repos(self):
         first = (TEMPLATES / "pr.md").read_text().splitlines()[0]

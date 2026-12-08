@@ -12,11 +12,9 @@ status after the line's last `: `:
 A line moves forward only: Planned (the status Planned, or none), In progress (any other unchecked
 status), done (checked).
 
-A PR of the branch's head in its own repo by a trusted author belongs to the feature while open,
-and where its `- Feature:` line names the issue. A repo whose branch has none gains a draft PR
-into the feature's base, its body the Feature line and `## Needs you`. Where that line is hidden
-(a private issue, a public repo), a merged PR, opened after the issue, belongs to it. An open PR
-whose base is the head of a feature's merged PR takes that PR's base. An open feature issue
+A repo whose branch has no PR of the feature gains a draft PR into the feature's base, its body
+the Feature line and `## Needs you`. An open PR whose base is the head of a feature's merged PR
+takes that PR's base while no trusted author's PR of that head is open. An open feature issue
 closes once a PR of it merged in each repo holding its branch or such a PR, none is open and
 `## Needs you` holds no unchecked item.
 
@@ -275,6 +273,8 @@ def land(ws, repo, branch, task, commit, title):
     if found:
         try:
             epic.refresh(session, *found, issues.repos)
+        except epic.Misdirected as error:
+            print(error, flush=True)
         except (provider.HostError, items.Failure) as error:
             print(f"{found[0]}#{found[1]}: its lists went unwritten: {error}; rerun epc sync", flush=True)
 

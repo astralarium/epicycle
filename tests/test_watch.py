@@ -451,6 +451,14 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertEqual(err, "epc watch: the host's answer holds no Date header; check EPICYCLE_GITHUB_API\n")
 
+    def test_epc_watch_exits_1_on_a_malformed_permission_answer(self):
+        self.host.issue(REPO, 1, "alice", created=at(-60))
+        self.host.answers[f"/repos/{REPO}/collaborators/alice/permission"] = []
+        status, lines, err = self.watch(lambda: self.host.edit(REPO, 1, state="closed"))
+        self.assertEqual(status, 1, err)
+        self.assertIn(f"/repos/{REPO}/collaborators/alice/permission: malformed answer\n", err)
+        self.assertNotIn("retrying", err)
+
     def test_epc_watch_keeps_polling_through_a_host_outage(self):
         self.host.issue(REPO, 1, "alice", created=at(-60))
 

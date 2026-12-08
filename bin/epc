@@ -74,12 +74,12 @@ epc issue view <item> [-R <owner>/<repo>] [--untrusted]
 
 epc pr needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
 epc issue needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
-  Lists <text> under Needs you of <item> and assigns the user, a ready PR returning to draft;
-  --done checks the item and unassigns the user once none is left.
+  Lists <text> under Needs you of <item> and assigns the user, a ready PR returning to draft,
+  and ends with its epc watch; --done checks the item and unassigns the user once none is left.
 
 epc pr ready <item> [-R <owner>/<repo>]
-  Marks the PR ready to merge; refuses while a check is pending or failed or an item under
-  Needs you is unchecked.
+  Marks the PR ready to merge and ends with `<item> watch: <command>`, the epc watch waiting
+  on it; refuses while a check is pending or failed or an item under Needs you is unchecked.
 
 epc epic refresh <item> [-R <owner>/<repo>]
   Rewrites the lists of the epic issue <item>: its features with their PRs and its

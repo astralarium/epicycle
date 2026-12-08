@@ -230,8 +230,8 @@ class EpicTest(unittest.TestCase):
         self.host.sub_issues(REPO, 33)
         run = self.epc("epic", "refresh", f"{REPO}#33", ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertIn("owner/repo#33 issue open bob: opened by an author without write access; point its milestone's "
-                      "Epic line at an issue a writer opened", run.stderr)
+        self.assertIn("owner/repo#33 issue open bob: opened by an author without write access; "
+                      "name an issue a writer opened as the epic", run.stderr)
         self.assertEqual(self.body(), "## Aim")
 
     def test_epc_epic_refresh_refuses_a_pr(self):
@@ -269,8 +269,8 @@ class EpicTest(unittest.TestCase):
         self.host.sub_issues(REPO, 33)
         self.primaries()
         run = self.epc("sync", ok=False)
-        self.assertIn("owner/repo#33 issue open bob: opened by an author without write access; point its milestone's "
-                      "Epic line at an issue a writer opened\n", run.stderr)
+        self.assertIn("owner/repo#33 issue open bob: opened by an author without write access; "
+                      "name an issue a writer opened as the epic\n", run.stderr)
         self.assertNotIn("rerun epc epic refresh", run.stderr)
         self.assertEqual(self.body(), "## Aim")
 
