@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Runs the script tests beside this file (test_*.py) as parallel jobs: each job a
+`python3 -B -m unittest` process for one class's tests, at most JOB_SIZE of them; a class with a
+class setup or teardown stays one job. Prints one line per module with its tests, skips and summed
+job seconds, a failing job's whole output and its rerun command, and a last line with tests, skips,
+seconds and the result. Fails when a job fails, no tests are discovered, or the tests run differ in
+number from the tests discovered. An interrupt, SIGTERM or SIGHUP stops every job.
+
+Usage: tests/run-tests [module | module.Class]...   (no arguments: every test)
+
+Environment: KIT_TEST_JOBS, the jobs at a time (default: the usable cores). Jobs share one
+temporary root as TMPDIR, removed at exit.
+"""
+
+import os
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from collections import OrderedDict
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+JOB_SIZE = 8
+STOPS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
+RAN = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
+SKIPPED = re.compile(r"^(?:OK|FAILED) \(.*\bskipped=(\d+)", re.MULTILINE)
+
+
+class Interrupted(Exception):
+    pass
+
+
+class Job:
+    """One unittest process: names to run, their module, and once done its output and status."""
+
+    def __init__(self, module, names):
+        self.module = module
+        self.names = names
+        self.process = None
+        self.output = None
+        self.started = 0.0
+        self.seconds = 0.0
+        self.ran = 0
+        self.skipped = 0
+        self.ok = False
+
+    def expected(self):
+        return 1 if self.names == [self.module] else len(self.names)
+
+    def command(self):
+        return [sys.executable, "-B", "-m", "unittest", *self.names]
+
+    def rerun(self):
+        return f"(cd {shlex.quote(str(HERE))} && {shlex.join(self.command())})"
+
+
+def usable_cores():
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 1
+
+
+def job_count():
+    value = os.environ.get("KIT_TEST_JOBS", "")
+    if not value:
+        return usable_cores()
+    if not re.fullmatch(r"[0-9]+", value) or int(value) < 1:
+        sys.exit(f"run-tests: KIT_TEST_JOBS is {value!r}; it takes a positive number")
+    return int(value)
+
+
+def tests_in(suite):
+    for test in suite:
+        if isinstance(test, unittest.TestSuite):
+            yield from tests_in(test)
+        else:
+            yield test
+
+
+def has_class_fixture(cls):
+    return any(getattr(cls, name).__func__ is not getattr(unittest.TestCase, name).__func__
+               for name in ("setUpClass", "tearDownClass"))
+
+
+def discover(selected):
+    """Jobs by module, the modules largest first; a module that fails to import is one job by name."""
+    sys.dont_write_bytecode = True
+    suite = unittest.defaultTestLoader.discover(str(HERE), pattern="test_*.py", top_level_dir=str(HERE))
+    classes = OrderedDict()
+    for test in tests_in(suite):
+        cls = type(test)
+        if cls.__module__ == "unittest.loader":
+            module, name = test.id().rsplit(".", 1)[1], None
+        else:
+            module, name = cls.__module__, f"{cls.__module__}.{cls.__qualname__}"
+        if selected and module not in selected and name not in selected:
+            continue
+        classes.setdefault((module, name), (cls, []))[1].append(test.id())
+    unknown = set(selected) - {m for m, _ in classes} - {n for _, n in classes}
+    if unknown:
+        sys.exit(f"run-tests: no tests named {', '.join(sorted(unknown))}")
+    modules = OrderedDict()
+    for (module, name), (cls, ids) in classes.items():
+        jobs = modules.setdefault(module, [])
+        if name is None:
+            jobs.append(Job(module, [module]))
+        elif has_class_fixture(cls):
+            jobs.append(Job(module, ids))
+        else:
+            jobs.extend(Job(module, ids[i:i + JOB_SIZE]) for i in range(0, len(ids), JOB_SIZE))
+    return sorted(modules.items(), key=lambda item: -sum(len(j.names) for j in item[1]))
+
+
+def start(job, env):
+    job.output = tempfile.TemporaryFile()
+    job.started = time.monotonic()
+    job.process = subprocess.Popen(job.command(), cwd=HERE, env=env, stdin=subprocess.DEVNULL,
+                                   stdout=job.output, stderr=subprocess.STDOUT, start_new_session=True,
+                                   preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS))
+
+
+def finish(job):
+    job.seconds = time.monotonic() - job.started
+    job.output.seek(0)
+    text = job.output.read().decode(errors="replace")
+    job.output.close()
+    job.output = text
+    found = RAN.findall(text)
+    job.ran = int(found[-1]) if found else 0
+    skipped = SKIPPED.findall(text)
+    job.skipped = int(skipped[-1]) if skipped else 0
+    job.ok = job.process.returncode == 0 and job.ran == job.expected()
+
+
+def stop(running):
+    for job in running:
+        try:
+            os.killpg(job.process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    for job in running:
+        job.process.wait()
+
+
+def report(module, jobs, width):
+    tests = sum(len(j.names) for j in jobs)
+    failed = [j for j in jobs if not j.ok]
+    print(f"{'FAIL' if failed else 'ok':<4}  {module:<{width}}  {tests:>4} tests  "
+          f"{sum(j.skipped for j in jobs):>3} skipped  {sum(j.seconds for j in jobs):6.1f} job s", flush=True)
+    for job in failed:
+        print(job.output.rstrip("\n"))
+        if job.ran != job.expected():
+            print(f"run-tests: the job ran {job.ran} of {job.expected()} tests")
+        print(f"rerun: {job.rerun()}", flush=True)
+
+
+def run(modules, slots, env):
+    """Runs every job, slots at a time; reports each module as its last job ends. True if all pass."""
+    width = max(len(m) for m, _ in modules)
+    pending = [job for _, jobs in modules for job in jobs]
+    left = {module: len(jobs) for module, jobs in modules}
+    by_module = dict(modules)
+    running = []
+    try:
+        while pending or running:
+            while pending and len(running) < slots:
+                job = pending.pop(0)
+                # An interrupt lands once the job is in running, where stop() finds it.
+                signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
+                try:
+                    start(job, env)
+                    running.append(job)
+                finally:
+                    signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS)
+            time.sleep(0.02)
+            for job in [j for j in running if j.process.poll() is not None]:
+                running.remove(job)
+                finish(job)
+                left[job.module] -= 1
+                if not left[job.module]:
+                    report(job.module, by_module[job.module], width)
+    finally:
+        stop(running)
+    return all(j.ok for _, jobs in modules for j in jobs)
+
+
+def interrupt(signum, frame):
+    raise Interrupted()
+
+
+def main(args):
+    slots = job_count()
+    for signum in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(signum) is not signal.SIG_IGN:
+            signal.signal(signum, interrupt)
+    root = tempfile.mkdtemp(prefix="epc-tests.")
+    began = time.monotonic()
+    try:
+        modules = discover(args)
+        if not modules:
+            print("run-tests: no tests discovered", file=sys.stderr)
+            return 1
+        env = dict(os.environ, TMPDIR=root)
+        passed = run(modules, slots, env)
+    except (KeyboardInterrupt, Interrupted):
+        print("run-tests: interrupted", file=sys.stderr)
+        return 130
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    discovered = sum(j.expected() for _, jobs in modules for j in jobs)
+    ran = sum(j.ran for _, jobs in modules for j in jobs)
+    skipped = sum(j.skipped for _, jobs in modules for j in jobs)
+    if ran != discovered:
+        print(f"run-tests: ran {ran} tests of {discovered} discovered")
+        passed = False
+    print(f"ran {ran} tests, {skipped} skipped, in {time.monotonic() - began:.1f} s: {'OK' if passed else 'FAILED'}")
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

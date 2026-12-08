@@ -35,13 +35,18 @@ Run from the checkout root; `epicycle.json` names them.
 
 - `./check`, check.commit, which pre-commit runs on every commit: the verification of the
   marked blocks in `AGENTS.md` and this skill against `blocks/`, the script tests
-  (`tests/test_*.py`) and the distribution into fixture consumers (`tests/test-distribution`);
-  about two minutes.
+  (`tests/test_*.py`, as parallel jobs through `tests/run-tests`) and, beside them, the
+  distribution into fixture consumers (`tests/test-distribution`); 81 s on a 12-core Mac at a
+  one-minute load average of 9.
 - `./check --full`, check.merge: `./check` with the package tests in `tests/test_bootstrap.py`,
   which build the PyPI package offline and install it into fresh virtual environments. They
   need `build`, `setuptools>=77` and `setuptools-scm>=8` in `python3`, and fail without them:
   run `PATH="<build venv>/bin:$PATH" ./check --full` (the build venv: `DEVELOPMENT.md`, Tests);
-  about three minutes.
+  88 s on the same Mac at a load average of 64.
+- `tests/run-tests [module | module.Class]...` runs the named script tests alone;
+  `KIT_TEST_JOBS` sets the jobs at a time, the usable cores by default. The usable cores are the
+  CPU affinity, which ignores a cgroup CPU quota: in a container with a quota, set
+  `KIT_TEST_JOBS` to the quota's cores.
 
 `epc doctor` checks the workspace and each repo's primary checkout: `epicycle.json`, the blocks,
 the verify skill, the `CLAUDE.md` import, the hook shims and the harness; a branch's change is
@@ -77,8 +82,10 @@ A directory from `mktemp -d`, outside the checkout; delete it when the review en
 - The verification and `bin/epc doctor` print one line per problem, naming the file and, for
   a block, the first differing word; a block change in `blocks/` means updating its copy in `AGENTS.md`
   or this skill to match.
-- `./check` prints each step; a failing step prints its full output. A unittest failure names
-  the test, whose name states the behaviour; `tests/test-distribution` prints a `FAIL` line
-  per failed check.
-- A test leaving a temporary directory behind (`epicycle-*` in `$TMPDIR`) failed before its
-  cleanup; delete it.
+- `./check` prints each step; a failing step prints its full output. The script tests print a
+  line per module; a failing job prints its output and the command rerunning it. A unittest
+  failure names the test, whose name states the behaviour; `tests/test-distribution` prints a
+  `FAIL` line per failed check.
+- A test run alone through `python3 -m unittest` that leaves a temporary directory behind
+  (`epicycle-*` in `$TMPDIR`) failed before its cleanup; delete it. `tests/run-tests` removes
+  its temporary root at exit.

@@ -1,5 +1,6 @@
 """`epc guard`: its verdicts on agent commands against the checkout each targets, the three ways
-an agent hook calls it, and its failures, which block.
+an agent hook calls it, and its failures, which block. The rules run in this process through
+guard.main; a sample of verdicts, and the hook's own failures, run through the hook command.
 
 Case checkouts: a workspace ws/ of the repos app and lib. app's primary checkout main/app/ is on
 main, its feature worktree epic-01-data/app/ on epic/01-data and its task worktree
@@ -7,6 +8,8 @@ main, its feature worktree epic-01-data/app/ on epic/01-data and its task worktr
 locked. Outside it, plain/ on main. `epc` on PATH runs bin/epc.
 """
 
+import contextlib
+import io
 import json
 import os
 import shlex
@@ -17,13 +20,14 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest import mock
 
 from test_layout import off_layout_worktrees
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures"
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import harness  # noqa: E402
+from epicycle import guard, harness  # noqa: E402
 
 ENV = {k: v for k, v in os.environ.items()
        if not k.startswith(("GIT_", "EPICYCLE_", "KIT_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
@@ -364,6 +368,10 @@ EXPECTED = ([(2, where, command) for command in BLOCKED_EVERYWHERE for where in 
             + [(0, "task", command) for command in BLOCKED_FAST_FORWARD]
             + [(0, where, command) for command in ALLOWED for where in ("main", "feature", "task")])
 
+# The cases the hook command judges: a stride through each list, in each checkout.
+SAMPLE_COMMANDS = set(BLOCKED_EVERYWHERE[::20] + BLOCKED_FAST_FORWARD[::18] + ALLOWED[::30])
+SAMPLE = [case for case in EXPECTED if case[2] in SAMPLE_COMMANDS]
+
 # (sentence, hook input): the guard blocks what it cannot read.
 FAILS_CLOSED = [
     ("the guard blocks a payload that is not JSON", "not json"),
@@ -397,27 +405,68 @@ def payload(shape, command, cwd):
     return json.dumps(data)
 
 
+def claude_form(command, cwd):
+    """(arguments, stdin) of the Claude Code hook."""
+    return [], payload(CLAUDE_PAYLOAD, command, cwd)
+
+
+def codex_form(command, cwd):
+    """(arguments, stdin) of the Codex hook."""
+    return [], payload(CODEX_PAYLOAD, command, cwd)
+
+
+def codex_bash_lc_form(command, cwd):
+    """(arguments, stdin) of the Codex hook on a command Codex wraps in bash -lc."""
+    return codex_form(f"bash -lc {shlex.quote(command)}", cwd)
+
+
+def cwd_args(command, cwd):
+    """(arguments, stdin) of another agent's pre-command hook."""
+    return ["--cwd", str(cwd), "--", command], ""
+
+
+def in_process(form):
+    """A verdict from guard.main in this process, on the arguments and stdin bytes `form` builds."""
+    def verdict(command, cwd):
+        args, stdin = form(command, cwd)
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            status = guard.main(args, io.BytesIO(stdin.encode()))
+        return subprocess.CompletedProcess(["epc", "guard", *args], status, "", stderr.getvalue())
+    return verdict
+
+
+judged = in_process(claude_form)
+cwd_judged = in_process(cwd_args)
+
+
 def claude(session, command, cwd, env=None):
     """The settings' hook command, run as Claude Code runs it: in the session checkout, with
     CLAUDE_PROJECT_DIR at it, on a payload whose cwd is where the agent works."""
-    return run("sh", "-c", HOOK, cwd=session, input=payload(CLAUDE_PAYLOAD, command, cwd),
+    return run("sh", "-c", HOOK, cwd=session, input=claude_form(command, cwd)[1],
                env=dict(env or ENV, CLAUDE_PROJECT_DIR=str(session)), check=False)
 
 
 def codex(command, cwd, env=None):
     """The Codex hook command, run as Codex runs it: in the session's cwd."""
-    return run("sh", "-c", HOOK, cwd=cwd, input=payload(CODEX_PAYLOAD, command, cwd), env=env, check=False)
+    return run("sh", "-c", HOOK, cwd=cwd, input=codex_form(command, cwd)[1], env=env, check=False)
 
 
 def cwd_form(command, cwd, env=None):
     """The form for another agent's pre-command hook."""
-    return run("epc", "guard", "--cwd", cwd, "--", command, cwd=ROOT, env=env, check=False)
+    return run("epc", "guard", *cwd_args(command, cwd)[0], cwd=ROOT, env=env, check=False)
 
 
-def wrong_verdicts(cases, verdict):
-    """A line per case whose exit differs from the expected 2 (blocked) or 0 (allowed)."""
-    with ThreadPoolExecutor(max_workers=16) as pool:
-        results = list(pool.map(lambda case: verdict(case[2], PLACES[case[1]]), cases))
+def wrong_verdicts(cases, verdict, processes=False):
+    """A line per case whose exit differs from the expected 2 (blocked) or 0 (allowed); `processes`
+    runs the verdicts as parallel processes."""
+    def judge(case):
+        return verdict(case[2], PLACES[case[1]])
+    if processes:
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            results = list(pool.map(judge, cases))
+    else:
+        results = list(map(judge, cases))
     out = []
     for (want, where, command), result in zip(cases, results):
         if result.returncode != want:
@@ -433,7 +482,7 @@ def peer(primary, folder, rev="HEAD"):
 
 
 def setUpModule():
-    global TMP, WS, MAIN, FEATURE, TASK, FEATURE_PEER, TASK_PEER, LIB, PLAIN, PLACES
+    global ENVIRON, TMP, WS, MAIN, FEATURE, TASK, FEATURE_PEER, TASK_PEER, LIB, PLAIN, PLACES
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-guard.")).resolve()
     WS = TMP / "ws"
     MAIN, LIB = WS / "main" / "app", WS / "main" / "lib"
@@ -457,35 +506,46 @@ def setUpModule():
     (tools / "epc").write_text(f'#!/bin/sh\nexec {shlex.quote(str(ROOT / "bin" / "epc"))} "$@"\n')
     (tools / "epc").chmod(0o755)
     ENV["PATH"] = f"{tools}{os.pathsep}{ENV['PATH']}"
+    # The in-process guard reads the hook's environment.
+    ENVIRON = mock.patch.dict(os.environ, ENV, clear=True)
+    ENVIRON.start()
 
 
 def tearDownModule():
+    ENVIRON.stop()
     shutil.rmtree(TMP)
 
 
 class VerdictTest(unittest.TestCase):
-    def test_every_case_keeps_its_verdict_for_a_claude_code_payload(self):
-        failures = wrong_verdicts(EXPECTED, lambda command, cwd: claude(WS, command, cwd))
+    def assert_no_failures(self, failures):
         self.assertEqual(failures, [], "\n".join(failures))
 
-    def test_every_case_keeps_its_verdict_whichever_checkout_the_session_runs_in(self):
-        failures = wrong_verdicts(EXPECTED, lambda command, cwd: claude(FEATURE, command, cwd))
-        self.assertEqual(failures, [], "\n".join(failures))
+    def test_every_case_keeps_its_verdict_for_a_claude_code_payload(self):
+        self.assert_no_failures(wrong_verdicts(EXPECTED, in_process(claude_form)))
 
     def test_every_case_keeps_its_verdict_for_a_codex_payload(self):
-        failures = wrong_verdicts(EXPECTED, codex)
-        self.assertEqual(failures, [], "\n".join(failures))
+        self.assert_no_failures(wrong_verdicts(EXPECTED, in_process(codex_form)))
 
     def test_every_case_keeps_its_verdict_for_a_codex_payload_running_it_in_bash_lc(self):
-        failures = wrong_verdicts(EXPECTED, lambda command, cwd: codex(f"bash -lc {shlex.quote(command)}", cwd))
-        self.assertEqual(failures, [], "\n".join(failures))
+        self.assert_no_failures(wrong_verdicts(EXPECTED, in_process(codex_bash_lc_form)))
 
     def test_every_case_keeps_its_verdict_in_the_cwd_form(self):
-        failures = wrong_verdicts(EXPECTED, lambda command, cwd: cwd_form(command, cwd))
-        self.assertEqual(failures, [], "\n".join(failures))
+        self.assert_no_failures(wrong_verdicts(EXPECTED, in_process(cwd_args)))
+
+    def test_the_hook_command_keeps_a_samples_verdicts_as_claude_code_runs_it_from_the_workspace_root_and_from_a_feature_worktree(self):
+        for session in (WS, FEATURE):
+            with self.subTest(session=str(session.relative_to(TMP))):
+                self.assert_no_failures(wrong_verdicts(
+                    SAMPLE, lambda command, cwd: claude(session, command, cwd), processes=True))
+
+    def test_the_hook_command_keeps_a_samples_verdicts_as_codex_runs_it(self):
+        self.assert_no_failures(wrong_verdicts(SAMPLE, codex, processes=True))
+
+    def test_epc_guard_cwd_keeps_a_samples_verdicts(self):
+        self.assert_no_failures(wrong_verdicts(SAMPLE, cwd_form, processes=True))
 
     def test_a_substitution_making_a_git_commit_message_is_allowed(self):
-        result = claude(MAIN, "git commit -m \"$(printf 'fix: drop notes')\"", TASK)
+        result = judged("git commit -m \"$(printf 'fix: drop notes')\"", TASK)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_a_block_names_the_reason_and_the_guard_on_stderr(self):
@@ -500,7 +560,7 @@ class RuleTest(unittest.TestCase):
     def assert_verdicts(self, cases):
         for want, command, cwd in cases:
             with self.subTest(command=command, cwd=str(cwd.relative_to(TMP))):
-                self.assertEqual(claude(MAIN, command, cwd).returncode, want, command)
+                self.assertEqual(judged(command, cwd).returncode, want, command)
 
     def checkouts(self):
         return (MAIN, FEATURE, TASK, FEATURE_PEER, TASK_PEER, LIB)
@@ -602,29 +662,29 @@ class RuleTest(unittest.TestCase):
     def test_the_guard_tells_a_peer_by_its_lock_in_a_task_folder(self):
         folder = WS / ".tasks" / "epic-01-data" / "2"
         git("worktree", "add", "-q", "--detach", folder / "lib", cwd=LIB)
-        self.assertEqual(cwd_form("git commit -m x", folder / "lib").returncode, 0)
+        self.assertEqual(cwd_judged("git commit -m x", folder / "lib").returncode, 0)
         git("worktree", "lock", "--reason", "another reason", folder / "lib", cwd=LIB)
-        self.assertEqual(cwd_form("git commit -m x", folder / "lib").returncode, 0)
+        self.assertEqual(cwd_judged("git commit -m x", folder / "lib").returncode, 0)
         git("worktree", "unlock", folder / "lib", cwd=LIB)
         git("worktree", "lock", "--reason", "epicycle peer", folder / "lib", cwd=LIB)
-        self.assertEqual(cwd_form("git commit -m x", folder / "lib").returncode, 2)
+        self.assertEqual(cwd_judged("git commit -m x", folder / "lib").returncode, 2)
 
     def test_git_commit_is_blocked_in_a_feature_worktree_an_agent_detached_which_stays_a_feature(self):
         detached = WS / "fix-detached" / "app"
         git("worktree", "add", "-q", "-b", "fix/detached", detached, cwd=MAIN)
         git("checkout", "-q", "--detach", cwd=detached)
-        self.assertEqual(cwd_form("git commit -m x", detached).returncode, 2)
+        self.assertEqual(cwd_judged("git commit -m x", detached).returncode, 2)
 
     def test_git_commit_passes_in_a_linked_worktree_outside_a_workspace(self):
         outside = TMP / "outside-worktree"
         git("worktree", "add", "-q", "-b", "fix/outside", outside, cwd=MAIN)
-        self.assertEqual(cwd_form("git commit -m x", outside).returncode, 0)
-        self.assertEqual(cwd_form("git reset --hard", outside).returncode, 0)
-        self.assertEqual(cwd_form("git commit -n -m x", outside).returncode, 2)
+        self.assertEqual(cwd_judged("git commit -m x", outside).returncode, 0)
+        self.assertEqual(cwd_judged("git reset --hard", outside).returncode, 0)
+        self.assertEqual(cwd_judged("git commit -n -m x", outside).returncode, 2)
 
-    def test_git_c_a_feature_worktree_merge_ff_only_passes_from_a_session_in_a_task_worktree(self):
-        self.assertEqual(claude(TASK, f"git -C {FEATURE} merge --ff-only task/epic/01-data/1", TASK).returncode, 0)
-        self.assertEqual(claude(TASK, f"git -C {FEATURE} merge task/epic/01-data/1", TASK).returncode, 2)
+    def test_git_c_a_feature_worktree_merge_ff_only_from_a_task_worktree_passes(self):
+        self.assertEqual(judged(f"git -C {FEATURE} merge --ff-only task/epic/01-data/1", TASK).returncode, 0)
+        self.assertEqual(judged(f"git -C {FEATURE} merge task/epic/01-data/1", TASK).returncode, 2)
 
     def test_the_rules_hold_in_a_several_repo_workspaces_checkouts(self):
         feature, task = WS / "fix-lib" / "lib", WS / ".tasks" / "fix-lib" / "1" / "lib"
@@ -702,9 +762,8 @@ class RuleTest(unittest.TestCase):
 
     def test_a_command_in_a_checkout_outside_a_workspace_passes(self):
         cases = [(0, "plain", command) for command in BLOCKED_EVERYWHERE + BLOCKED_FAST_FORWARD]
-        failures = wrong_verdicts(cases, lambda command, cwd: claude(WS, command, cwd))
-        failures += wrong_verdicts(cases, lambda command, cwd: codex(command, cwd))
-        failures += wrong_verdicts(cases, lambda command, cwd: cwd_form(command, cwd))
+        failures = [failure for form in (claude_form, codex_form, cwd_args)
+                    for failure in wrong_verdicts(cases, in_process(form))]
         self.assertEqual(failures, [], "\n".join(failures))
 
     def test_a_cwd_outside_a_workspace_runs_unguarded(self):
@@ -715,25 +774,25 @@ class RuleTest(unittest.TestCase):
             git("init", "-q", "--bare", bare, cwd=TMP)
         for cwd in (outside, bare, bare / "objects"):
             with self.subTest(cwd=str(cwd.relative_to(TMP))):
-                self.assertEqual(claude(WS, "git commit -n", cwd).returncode, 0)
-                self.assertEqual(cwd_form("git commit -n", cwd).returncode, 0)
+                self.assertEqual(judged("git commit -n", cwd).returncode, 0)
+                self.assertEqual(cwd_judged("git commit -n", cwd).returncode, 0)
 
     def test_a_linked_worktree_off_the_layouts_places_takes_a_feature_worktrees_rules(self):
         folder = Path(tempfile.mkdtemp(dir=TMP))
         for shape, (ws, worktree) in off_layout_worktrees(folder).items():
             primary = ws / "main" / "app"
             with self.subTest(shape):
-                self.assertEqual(cwd_form("git reset --hard", worktree / "src").returncode, 2)
-                self.assertEqual(cwd_form("git commit -m x", worktree).returncode, 2)
-                self.assertEqual(cwd_form("git reset --hard", primary).returncode, 2)
+                self.assertEqual(cwd_judged("git reset --hard", worktree / "src").returncode, 2)
+                self.assertEqual(cwd_judged("git commit -m x", worktree).returncode, 2)
+                self.assertEqual(cwd_judged("git reset --hard", primary).returncode, 2)
 
     def test_a_clone_inside_a_workspace_takes_the_every_checkout_rules_alone(self):
         clone = WS / "tmp" / "foo"
         if not clone.exists():
             git("clone", "-q", MAIN, clone, cwd=TMP)
-        self.assertEqual(cwd_form("git reset --hard", clone).returncode, 0)
-        self.assertEqual(cwd_form("git commit -m x", clone).returncode, 0)
-        self.assertEqual(cwd_form("git commit -n", clone).returncode, 2)
+        self.assertEqual(cwd_judged("git reset --hard", clone).returncode, 0)
+        self.assertEqual(cwd_judged("git commit -m x", clone).returncode, 0)
+        self.assertEqual(cwd_judged("git commit -n", clone).returncode, 2)
 
     def test_the_guard_hook_blocks_with_exit_2_naming_the_install_where_epc_is_missing_from_path(self):
         empty = Path(tempfile.mkdtemp(dir=TMP))
@@ -745,8 +804,8 @@ class RuleTest(unittest.TestCase):
 
     def test_a_cwd_in_a_workspace_that_does_not_exist_takes_the_rules_of_every_checkout(self):
         missing = WS / "missing"
-        self.assertEqual(claude(WS, "git commit -n", missing).returncode, 2)
-        self.assertEqual(claude(WS, "git reset --hard", missing).returncode, 0)
+        self.assertEqual(judged("git commit -n", missing).returncode, 2)
+        self.assertEqual(judged("git reset --hard", missing).returncode, 0)
 
 
 class FailureTest(unittest.TestCase):
@@ -754,16 +813,17 @@ class FailureTest(unittest.TestCase):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
 
     def test_the_guard_blocks_input_it_cannot_read(self):
-        for sentence, text in FAILS_CLOSED:
+        usages = (["--cwd", str(MAIN)], ["--cwd", str(MAIN), "--", "git status", "extra"], ["--cmd", "x"])
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            payloads = pool.map(lambda text: run("epc", "guard", cwd=MAIN, input=text, check=False),
+                                [text for _, text in FAILS_CLOSED])
+            usage_results = pool.map(lambda args: run("epc", "guard", *args, cwd=MAIN, check=False), usages)
+            cases = [(sentence, result, "fails closed") for (sentence, _), result in zip(FAILS_CLOSED, payloads)]
+            cases += [(f"args={args}", result, "usage: epc guard") for args, result in zip(usages, usage_results)]
+        for sentence, result, wanted in cases:
             with self.subTest(sentence):
-                result = run("epc", "guard", cwd=MAIN, input=text, check=False)
                 self.assertEqual(result.returncode, 2)
-                self.assertIn("fails closed", result.stderr)
-        for args in (["--cwd", str(MAIN)], ["--cwd", str(MAIN), "--", "git status", "extra"], ["--cmd", "x"]):
-            with self.subTest(args=args):
-                result = run("epc", "guard", *args, cwd=MAIN, check=False)
-                self.assertEqual(result.returncode, 2)
-                self.assertIn("usage: epc guard", result.stderr)
+                self.assertIn(wanted, result.stderr)
 
     def test_the_guard_blocks_a_command_when_its_own_run_fails(self):
         broken = self.dir / "kit"

@@ -36,17 +36,12 @@ Environment: EPICYCLE_REMOTE (git URL of the kit), EPICYCLE_ARCHIVE (archive URL
 
 import contextlib
 import hashlib
-import io
 import os
 import re
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
-import urllib.error
-import urllib.request
-import zlib
 from pathlib import Path
 
 from . import layout
@@ -177,6 +172,8 @@ class Releases:
             (self.cache / f"{commit}.tar.gz").unlink()
 
     def download(self, commit):
+        import urllib.error
+        import urllib.request
         url = self.archive.format(commit=commit)
         try:
             with urllib.request.urlopen(url, timeout=120) as response:
@@ -201,6 +198,9 @@ class Releases:
 def write_tree(data, commit, target):
     """Writes the tree of commit's archive, its top directory dropped, into the empty folder
     target; a file under a symlink of the archive is refused."""
+    import io
+    import tarfile
+    import zlib
     umask = os.umask(0)
     os.umask(umask)
     links = set()

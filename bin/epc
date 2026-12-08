@@ -221,33 +221,76 @@ Environment: EPICYCLE_REMOTE (git URL of the kit), EPICYCLE_ARCHIVE (archive URL
 URL), GH_TOKEN (default: `gh auth token`).
 """
 
-import argparse
 import os
-import re
-import shlex
-import shutil
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 sys.dont_write_bytecode = True  # runs leave no __pycache__ in lib/
 # The kit holding this command: bin/epc.
 KIT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(KIT / "lib"))
+
+# guard and hook run on every agent command and git hook: each loads its own modules alone.
+if __name__ == "__main__" and sys.argv[1:2] == ["guard"]:
+    from epicycle import guard
+    sys.exit(guard.main(sys.argv[2:], sys.stdin.buffer))
+
 from epicycle import config as kit_config  # noqa: E402
-from epicycle import check as kit_check  # noqa: E402
 from epicycle import hooks as kit_hooks  # noqa: E402
 from epicycle import layout  # noqa: E402
-from epicycle import provider  # noqa: E402
-from epicycle import watch  # noqa: E402
-from epicycle import guard, harness, launcher, listing, sync, workspace, worktree  # noqa: E402
+
+CONFIG = kit_config.CONFIG
+# A refusal with its reason; the command exits 1.
+Failure = kit_config.ConfigError
+
+
+def checkout_root():
+    root = layout.checkout_root(Path.cwd())
+    if root is None:
+        raise Failure("run epc inside the project's git checkout")
+    return root
+
+
+def hook(arguments):
+    """Runs this kit's hook arguments[0] with git's arguments, in the checkout holding the current
+    directory."""
+    if not arguments or arguments[0] not in kit_hooks.NAMES:
+        raise Failure(f"takes a hook name: {', '.join(kit_hooks.NAMES)}")
+    name, args = arguments[0], arguments[1:]
+    if layout.find_workspace(Path.cwd()) is None:
+        from epicycle import launcher
+        raise Failure(launcher.outside_refusal(layout.checkout_root(Path.cwd())))
+    root = checkout_root()
+    if not (root / CONFIG).is_file():
+        return kit_hooks.lfs_pass_through(name, args) if name in kit_hooks.LFS_HOOKS else 0
+    script = KIT / "hooks" / name
+    try:
+        os.execv(str(script), [str(script), *args])
+    except OSError as error:
+        raise Failure(f"cannot run {script}: {error.strerror}")
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["hook"]:  # git's arguments pass through unparsed
+    try:
+        sys.exit(hook(sys.argv[2:]))
+    except (Failure, layout.LayoutError) as error:
+        print(f"epc hook: {error}", file=sys.stderr)
+        sys.exit(1)
+
+import argparse  # noqa: E402
+import re  # noqa: E402
+import shlex  # noqa: E402
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+import tempfile  # noqa: E402
+
+from epicycle import check as kit_check  # noqa: E402
+from epicycle import harness, launcher, listing, sync, workspace, worktree  # noqa: E402
 from epicycle.launcher import release_key, short  # noqa: E402
 from epicycle.check import (  # noqa: E402
     AGENTS_IMPORT, AGENTS_MD, CLAUDE_MD, CONVENTIONS, block_problems, find_blocks, first_difference, outside_code, read_lines,
     retired_block, words)
 
-CONFIG = kit_config.CONFIG
 # A leftover kit copy of a checkout, which the project's marked files leave out.
 COPY = ".epicycle"
 
@@ -284,8 +327,6 @@ INSTALLER = "bin/epc"
 # Set for the bin/epc of the version a checkout or the workspace pins or moves to: install and
 # update lay the checkout out or write the workspace's harness, doctor examines the checkout alone.
 HANDED_OFF = launcher.INSTALLER
-# A refusal with its reason; the command exits 1.
-Failure = kit_config.ConfigError
 
 
 def git(*args, cwd=None, check=True):
@@ -431,13 +472,6 @@ def with_conventions(lines, text):
 # --- install and update ------------------------------------------------------------------
 
 
-def checkout_root():
-    root = layout.checkout_root(Path.cwd())
-    if root is None:
-        raise Failure("run epc inside the project's git checkout")
-    return root
-
-
 def is_kit(root):
     """The checkout is the kit itself: it holds bin/epc and lib/epicycle/."""
     return (root / "bin" / "epc").is_file() and (root / "lib" / "epicycle").is_dir()
@@ -575,6 +609,7 @@ def lay_out(root, update, text, config, version, commit, texts):
     if conventions:
         print(f"epc: {conventions}")
     if not update:
+        from epicycle import provider
         print(f"epc: {provider.create_label(root)}")
     return 0
 
@@ -956,26 +991,9 @@ def doctor():
     return report(problems, notices, "the kit's working tree" if workspace.version == layout.MAIN else pinned)
 
 
-def hook(arguments):
-    """Runs this kit's hook arguments[0] with git's arguments, in the checkout holding the current
-    directory."""
-    if not arguments or arguments[0] not in kit_hooks.NAMES:
-        raise Failure(f"takes a hook name: {', '.join(kit_hooks.NAMES)}")
-    name, args = arguments[0], arguments[1:]
-    if layout.find_workspace(Path.cwd()) is None:
-        raise Failure(launcher.outside_refusal(layout.checkout_root(Path.cwd())))
-    root = checkout_root()
-    if not (root / CONFIG).is_file():
-        return kit_hooks.lfs_pass_through(name, args) if name in kit_hooks.LFS_HOOKS else 0
-    script = KIT / "hooks" / name
-    try:
-        os.execv(str(script), [str(script), *args])
-    except OSError as error:
-        raise Failure(f"cannot run {script}: {error.strerror}")
-
-
 def since_time(text):
     """The --since time in the host's format."""
+    from epicycle import watch
     try:
         return watch.stamp(text)
     except ValueError:
@@ -986,14 +1004,6 @@ def main():
     if sys.argv[1:2] == ["check"]:
         print("epc check: renamed; run epc doctor", file=sys.stderr)
         return 1
-    if sys.argv[1:2] == ["guard"]:
-        return guard.main(sys.argv[2:], sys.stdin.buffer)
-    if sys.argv[1:2] == ["hook"]:  # git's arguments pass through unparsed
-        try:
-            return hook(sys.argv[2:])
-        except (Failure, layout.LayoutError) as error:
-            print(f"epc hook: {error}", file=sys.stderr)
-            return 1
     parser = argparse.ArgumentParser(prog="epc", description="Pin, fill and examine a checkout; build its workspace.")
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("install", "update"):
@@ -1057,6 +1067,7 @@ def main():
         if args.command == "worktree":
             return worktree.add(args.branch, args.repos, args.base, args.plan, args.task, args.peers)
         if args.command == "watch":
+            from epicycle import watch
             held = layout.find_workspace(Path.cwd())
             return watch.main(args.prs, layout.checkout_root(Path.cwd()),
                               kit_config.load_workspace(held) if held else None, args.since)
