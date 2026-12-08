@@ -1,9 +1,10 @@
 """`epc guard`: its verdicts on agent commands against the checkout each targets, the three ways
 an agent hook calls it, and its failures, which block.
 
-Case checkouts: a workspace ws/ of the repo app, whose primary checkout main/app/ is on main
-and whose feature worktree feature/app/ is on epic/01-data; outside it, plain/ on main. `epc` on
-PATH runs bin/epc.
+Case checkouts: a workspace ws/ of the repos app and lib. app's primary checkout main/app/ is on
+main, its feature worktree epic-01-data/app/ on epic/01-data and its task worktree
+.tasks/epic-01-data/1/app/ on task/epic/01-data/1; lib's peers sit beside both, detached and
+locked. Outside it, plain/ on main. `epc` on PATH runs bin/epc.
 """
 
 import json
@@ -55,7 +56,7 @@ git stash clear
 EOF
 )\""""
 
-# Blocked in the main checkout and in a linked worktree.
+# Blocked in every checkout.
 BLOCKED_EVERYWHERE = [
     'git commit -m "a; b" --no-verify',
     'git commit -m "a | b" -n',
@@ -118,10 +119,37 @@ BLOCKED_EVERYWHERE = [
     "bash -ec 'git status; git stash drop'",
     "bash -o pipefail -c 'git stash drop'",
     "bash -O extglob -c 'git stash drop'",
+    # branch names
+    "git switch -c fix-x",
+    "git switch --create fix-x main",
+    "git checkout -b fix-x",
+    "git branch fix-x",
+    "git branch fix-x main",
+    "git branch -m fix-x",
+    "git branch -m epic/01-data fix-x",
+    "git branch -c fix-x",
+    "git branch -C epic/01-data fix-x",
+    "git worktree add -b fix-x ../w",
+    "git worktree add --lock --reason why -b fix-x ../w",
+    "git switch -cfix-x",
+    "git checkout -bfix-x",
+    "git branch -M main",
+    "git branch -m main old-main",
+    "git worktree add ../w",
+    "git worktree add --lock ../fix-x",
+    "git worktree add --orphan ../w",
+    "git checkout --orphan trunk",
+    "git switch --orphan trunk",
+    # task branches
+    "git push origin task/epic/01-data/1",
+    "git push -u origin task/epic/01-data/1",
+    "git push origin +task/epic/01-data/1",
+    "git push origin task/epic/01-data/1:epic/01-data",
+    "git push origin refs/heads/task/epic/01-data/1",
 ]
 
-# Blocked in the main checkout; they pass in a linked worktree.
-BLOCKED_IN_MAIN = [
+# Blocked in the primary checkout and a feature worktree; they pass in a task worktree.
+BLOCKED_FAST_FORWARD = [
     "git reset --hard",
     "git reset --hard origin/main",
     "git reset -q --hard HEAD~1",
@@ -137,16 +165,17 @@ BLOCKED_IN_MAIN = [
     "git status && git reset --hard",
     "bash -c 'git reset --hard'",
     "(git clean -fd)",
-]
-
-# Pass in every checkout.
-ALLOWED = [
-    "git push -u origin epic/01-data",
-    "git push origin HEAD",
-    "git push",
-    "git push --dry-run origin epic/01-data",
-    "git push origin main:epic/01-data",
-    "git push origin HEAD:heads/epic/01-data",
+    "git commit",
+    "git revert HEAD",
+    "git cherry-pick abc",
+    "git rebase main",
+    "git am patches.mbox",
+    "git switch epic/02-x",
+    "git switch -c epic/02-x",
+    "git merge epic/02-x",
+    "git merge --no-ff epic/02-x",
+    "git pull origin main",
+    "git switch -C main",
     'git commit -am "x"',
     'git commit -m "fix -n"',
     'git commit -m "-n"',
@@ -160,6 +189,31 @@ ALLOWED = [
     "git commit -m 'see `git stash drop` and $(git stash drop)'",
     'git commit -m "see \\`git stash drop\\`"',
     "git revert abc",
+    "git merge main",
+    "git switch -c epic/02-x main",
+    "git switch --detach main",
+    "git switch -",
+    "git pull",
+    "git pull --no-rebase origin main",
+    "git pull --rebase=false",
+    "git pull -s ours origin main",
+    "git -c core.hooksPath=.epicycle/hooks commit -m x",
+    "git switch main",
+    "git merge epic/01-x",
+    "git commit -m x",
+    "git rebase -i HEAD~3",
+    "git pull --rebase origin main",
+    "git -c core.hooksPath=/dev/null commit -m x",
+]
+
+# Pass in every checkout.
+ALLOWED = [
+    "git push -u origin epic/01-data",
+    "git push origin HEAD",
+    "git push",
+    "git push --dry-run origin epic/01-data",
+    "git push origin main:epic/01-data",
+    "git push origin HEAD:heads/epic/01-data",
     "git log --oneline | head",
     "git log --oneline 2>/dev/null | head -5",
     "git status # git commit -n",
@@ -171,27 +225,17 @@ ALLOWED = [
     "cat <<'EOF'\ngit reset --hard\nEOF",
     "git reset HEAD~1",
     "git reset --soft HEAD~1",
-    "git merge main",
     "gh pr create --base main",
     'gh pr create --base main --title "pr merge"',
     "gh pr view 12",
-    "git switch -c epic/02-x main",
-    "git switch -cfix-x",
-    "git checkout -bfix-x",
     "git checkout -b epic/02-x main",
     "git checkout epic/02-x",
     "git checkout epic/02-x --",
     "git checkout --detach main",
-    "git switch --detach main",
-    "git switch -",
     "git checkout -",
     "git fetch",
     "git fetch origin main:refs/remotes/origin/main",
-    "git pull",
     "git pull --ff-only origin main",
-    "git pull --no-rebase origin main",
-    "git pull --rebase=false",
-    "git pull -s ours origin main",
     "git branch",
     "git branch -m epic/02-x",
     "git branch -m epic/02-x && git push origin HEAD",
@@ -238,7 +282,6 @@ ALLOWED = [
     "git config --list --show-origin",
     "git config core.hooksPath .epicycle/hooks",
     "git config set core.hooksPath .epicycle/hooks",
-    "git -c core.hooksPath=.epicycle/hooks commit -m x",
     "env git push origin HEAD",
     "rm -rf build",
     "cat .epicycle/hooks/pre-push > /tmp/pre-push",
@@ -251,41 +294,75 @@ ALLOWED = [
     "cat .epicycle/v0.1.0/bin/epc .claude/settings.json .codex/hooks.json",
     "cd build/scratch && git rm -q .epicycle/v0.1.0/bin/epc",
     # main: the remote's ruleset decides
-    "git switch main",
     "git checkout main",
-    "git switch -C main",
-    "git checkout -B main",
     "git push origin main",
     "git push origin HEAD:refs/heads/main",
-    "git branch -M main",
-    "git branch -c epic/01-data main",
     "git worktree add ../w main",
-    "git worktree add -B main ../w",
-    "git merge epic/01-x",
-    "git commit -m x",
     "git update-ref HEAD epic/01-data",
-    "git branch -f main HEAD",
     "git branch -D main",
-    "git branch -m main old-main",
     "git update-ref refs/heads/main HEAD",
     "git push origin :epic/01-old",
+    # the guard's rules
+    "git merge --ff-only epic/02-x",
+    "git pull --ff-only",
+    "git merge --abort",
+    "git merge --continue",
+    "git rebase --continue",
+    "git rebase --abort",
+    "git cherry-pick --quit",
+    "git revert --abort",
+    "git am --abort",
+    "git commit -h",
+    "git switch --help",
+    "git branch --list fix",
+    "git branch -vv",
+    "git branch --show-current",
+    "git branch -D fix-x",
+    "git push origin task-notes",
+    "git rebase --skip",
+    "git rebase --edit-todo",
+    "git rebase --show-current-patch",
+    "git am --show-current-patch",
+    "git am --resolved",
+    "git am -r",
+    "git commit --dry-run",
+    "git push --dry-run origin task/epic/01-data/1",
+    "git push -n origin task/epic/01-data/1",
+    'git branch "$b" main',
+    'git checkout -b "$branch" main',
+    "git checkout -b ${BRANCH} main",
+    "git branch `name` main",
+    'git branch -m "$old" "$new"',
+    'git worktree add -b "$BR" ../w main',
+    'git worktree add "$dir"',
+    "git worktree add --orphan -b fix/x ../w",
+    "git pull --dry-run",
+    "git am --allow-empty",
+    "git am --retry",
+    # accepted misses
+    "git checkout -B main",
+    "git worktree add -B main ../w",
+    "git worktree add -B fix-x ../w main",
+    "git branch -f main HEAD",
+    "git branch --force fix-x",
+    "git branch -f main origin/main",
+    "git push origin HEAD:task/epic/01-data/1",
     "git push --all origin",
+    "git push --mirror origin",
+    "git push --branches origin",
     # left to pre-push, or harmless in a task worktree
     "git push --force",
     "git push -f origin HEAD",
     "git push origin +epic/01-data",
-    "git rebase -i HEAD~3",
-    "git pull --rebase origin main",
     "git config pull.rebase true",
     "git config core.hooksPath /dev/null",
-    "git -c core.hooksPath=/dev/null commit -m x",
 ]
 
 # (want, checkout, command): 2 blocked, 0 allowed.
-EXPECTED = ([(2, where, command) for command in BLOCKED_EVERYWHERE for where in ("main", "feature")]
-            + [(2, "main", command) for command in BLOCKED_IN_MAIN]
-            + [(0, "feature", command) for command in BLOCKED_IN_MAIN]
-            + [(0, where, command) for command in ALLOWED for where in ("main", "feature")])
+EXPECTED = ([(2, where, command) for command in BLOCKED_EVERYWHERE for where in ("main", "feature", "task")]
+            + [(2, where, command) for command in BLOCKED_FAST_FORWARD for where in ("main", "feature")]
+            + [(0, "task", command) for command in BLOCKED_FAST_FORWARD]
+            + [(0, where, command) for command in ALLOWED for where in ("main", "feature", "task")])
 
 # (sentence, hook input): the guard blocks what it cannot read.
 FAILS_CLOSED = [
@@ -349,17 +426,31 @@ def wrong_verdicts(cases, verdict):
     return out
 
 
+def peer(primary, folder, rev="HEAD"):
+    """A peer of the repo at primary in folder: detached and locked with the peer's reason."""
+    git("worktree", "add", "-q", "--detach", "--lock", "--reason", "epicycle peer", folder, rev, cwd=primary)
+    return folder
+
+
 def setUpModule():
-    global TMP, WS, MAIN, FEATURE, PLAIN, PLACES
+    global TMP, WS, MAIN, FEATURE, TASK, FEATURE_PEER, TASK_PEER, LIB, PLAIN, PLACES
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-guard.")).resolve()
     WS = TMP / "ws"
-    MAIN, FEATURE, PLAIN = WS / "main" / "app", WS / "feature" / "app", TMP / "plain"
-    PLACES = {"main": MAIN, "feature": FEATURE, "plain": PLAIN}
+    MAIN, LIB = WS / "main" / "app", WS / "main" / "lib"
+    FEATURE, FEATURE_PEER = WS / "epic-01-data" / "app", WS / "epic-01-data" / "lib"
+    TASK, TASK_PEER = WS / ".tasks" / "epic-01-data" / "1" / "app", WS / ".tasks" / "epic-01-data" / "1" / "lib"
+    PLAIN = TMP / "plain"
+    PLACES = {"main": MAIN, "feature": FEATURE, "task": TASK, "plain": PLAIN}
     WS.mkdir()
-    (WS / "epicycle.json").write_text(json.dumps({"repos": {"app": {"remotes": {"origin": "https://example.invalid/app.git"}}}}))
-    git("init", "-q", "-b", "main", MAIN, cwd=TMP)
-    git("commit", "-q", "--allow-empty", "-m", "chore: start", cwd=MAIN)
+    (WS / "epicycle.json").write_text(json.dumps({"repos": {
+        repo: {"remotes": {"origin": f"https://example.invalid/{repo}.git"}} for repo in ("app", "lib")}}))
+    for primary in (MAIN, LIB):
+        git("init", "-q", "-b", "main", primary, cwd=TMP)
+        git("commit", "-q", "--allow-empty", "-m", "chore: start", cwd=primary)
     git("worktree", "add", "-q", "-b", "epic/01-data", FEATURE, cwd=MAIN)
+    git("worktree", "add", "-q", "-b", "task/epic/01-data/1", TASK, "epic/01-data", cwd=MAIN)
+    peer(LIB, FEATURE_PEER)
+    peer(LIB, TASK_PEER)
     git("init", "-q", "-b", "main", PLAIN, cwd=TMP)
     tools = TMP / "bin"
     tools.mkdir()
@@ -394,73 +485,207 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(failures, [], "\n".join(failures))
 
     def test_a_substitution_making_a_git_commit_message_is_allowed(self):
-        result = claude(MAIN, "git commit -m \"$(printf 'fix: drop notes')\"", FEATURE)
+        result = claude(MAIN, "git commit -m \"$(printf 'fix: drop notes')\"", TASK)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_a_block_names_the_reason_and_the_guard_on_stderr(self):
         result = codex("git reset --hard", MAIN)
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stderr.strip(), "Blocked by epc guard: git reset --hard discards uncommitted "
-                                                "work in the main checkout; work in a linked worktree (AGENTS.md, Git).")
+                                                "work in the primary checkout, a feature worktree or a peer; work in a "
+                                                "task worktree (AGENTS.md, Git).")
 
 
 class RuleTest(unittest.TestCase):
     def assert_verdicts(self, cases):
         for want, command, cwd in cases:
-            with self.subTest(command=command, cwd=cwd.name):
+            with self.subTest(command=command, cwd=str(cwd.relative_to(TMP))):
                 self.assertEqual(claude(MAIN, command, cwd).returncode, want, command)
 
-    def test_git_reset_hard_passes_in_a_linked_worktree_and_is_blocked_in_the_main_checkout(self):
-        self.assert_verdicts([(0, "git reset --hard", FEATURE), (2, "git reset --hard", MAIN)])
+    def checkouts(self):
+        return (MAIN, FEATURE, TASK, FEATURE_PEER, TASK_PEER, LIB)
 
-    def test_git_clean_f_and_git_switch_f_are_blocked_in_the_main_checkout_and_pass_in_a_linked_worktree(self):
+    def test_git_switch_c_git_checkout_b_git_branch_and_git_worktree_add_b_with_a_name_lacking_a_slash_are_blocked_in_every_checkout(self):
+        self.assert_verdicts([(2, command, cwd) for cwd in self.checkouts()
+                              for command in ("git switch -c fix-x", "git checkout -b fix-x", "git branch fix-x",
+                                              "git worktree add -b fix-x ../w")])
+
+    def test_git_branch_git_checkout_b_and_git_worktree_add_b_with_a_slashed_name_pass_in_every_checkout_the_primary_included(self):
+        self.assert_verdicts([(0, command, cwd) for cwd in self.checkouts()
+                              for command in ("git branch fix/x", "git checkout -b fix/x",
+                                              "git worktree add -b fix/x ../../fix-x/app")])
+
+    def test_git_switch_c_with_a_slashed_name_passes_in_a_task_worktree(self):
+        self.assert_verdicts([(0, "git switch -c fix/x", TASK), (0, "git switch -C fix/x main", TASK)])
+
+    def test_git_branch_m_to_a_name_lacking_a_slash_is_blocked(self):
+        self.assert_verdicts([(2, "git branch -m fix-x", TASK), (2, "git branch -m fix/x fix-x", MAIN),
+                              (0, "git branch -m fix/x fix/y", TASK)])
+
+    def test_git_branch_c_to_a_name_lacking_a_slash_is_blocked(self):
+        self.assert_verdicts([(2, "git branch -c fix-x", TASK), (2, "git branch -C fix/x fix-x", MAIN),
+                              (0, "git branch -c fix/x fix/y", TASK)])
+
+    def test_a_branch_name_given_through_a_variable_or_a_substitution_passes(self):
+        commands = ('git -C main/app worktree add -b "$BR" ../../feat-foo/app', 'git branch "$b" main',
+                    'git checkout -b "$b" main', 'git branch -m "$old" "$new"', "git branch ${BRANCH} main",
+                    "git checkout -b `git rev-parse --abbrev-ref HEAD`-x main")
+        self.assert_verdicts([(0, command, cwd) for command in commands for cwd in self.checkouts() + (WS,)]
+                             + [(0, command, TASK) for command in ('git switch -c "$branch"', "git switch -c $b",
+                                                                   "git switch -c ${BRANCH}")])
+
+    def test_pushd_into_a_task_worktree_from_the_primary_checkout_passes_a_commit(self):
+        self.assert_verdicts([(0, "pushd ../../.tasks/epic-01-data/1/app && git commit -m x && popd", MAIN),
+                              (0, f"pushd {TASK}; git reset --hard; popd", MAIN),
+                              (2, "pushd ../../.tasks/epic-01-data/1/app && git commit -m x && popd && git commit -m y",
+                               MAIN),
+                              (2, "popd; git reset --hard", MAIN),
+                              (2, f"(pushd {TASK}); git commit -m x", MAIN),
+                              (0, 'pushd "$wt" && git commit -m x', MAIN),
+                              (0, f"pushd {PLAIN}; git stash; popd", MAIN),
+                              (0, f"cd {PLAIN}; git stash", MAIN),
+                              (2, "pushd ../../.tasks/epic-01-data/1/app && git commit -n -m x", MAIN)])
+
+    def test_git_worktree_add_of_a_bare_path_is_blocked_in_each_checkout_kind(self):
+        self.assert_verdicts([(2, "git worktree add ../../fix-x/app", cwd) for cwd in self.checkouts()]
+                             + [(0, command, cwd) for cwd in self.checkouts()
+                                for command in ("git worktree add -b fix/x ../../fix-x/app",
+                                                "git worktree add --detach ../../fix-x/app",
+                                                "git worktree add ../../fix-x/app fix/x")])
+
+    def test_a_slashless_branch_in_an_unresolved_scratch_repo_passes(self):
+        self.assert_verdicts([(0, 'cd "$(mktemp -d)" && git init -q && git checkout -b trunk', MAIN),
+                              (0, 'cd "$tmp" && git switch -c trunk && git branch scratch', TASK),
+                              (0, 'git -C "$tmp" worktree add ../w', FEATURE),
+                              (0, 'cd "$tmp" && git branch -m trunk', MAIN),
+                              (0, 'cd "$tmp" && git worktree add -b scratch ../w', MAIN),
+                              (2, 'cd "$(mktemp -d)" && git init -q && git commit -n -m x', MAIN)])
+
+    def test_git_am_resolved_passes_in_a_feature_worktree(self):
+        self.assert_verdicts([(0, "git am --resolved", FEATURE), (0, "git am -r", FEATURE),
+                              (2, "git am patches.mbox", FEATURE)])
+
+    def test_git_push_dry_run_of_a_task_branch_passes(self):
+        self.assert_verdicts([(0, "git push --dry-run origin task/epic/01-data/1", cwd) for cwd in self.checkouts()]
+                             + [(2, "git push origin task/epic/01-data/1", TASK)])
+
+    def test_git_push_of_a_task_branch_is_blocked_in_every_checkout_git_push_of_a_feature_branch_passes(self):
+        self.assert_verdicts([(2, "git push -u origin task/epic/01-data/1", cwd) for cwd in self.checkouts()]
+                             + [(0, "git push -u origin epic/01-data", cwd) for cwd in self.checkouts()])
+
+    def test_git_commit_git_revert_git_cherry_pick_git_rebase_and_git_am_are_blocked_in_the_primary_checkout_and_in_a_feature_worktree_and_pass_in_a_task_worktree(self):
+        commands = ("git commit -m x", "git revert HEAD", "git cherry-pick abc", "git rebase main", "git am patches.mbox")
+        self.assert_verdicts([(2, command, cwd) for command in commands for cwd in (MAIN, FEATURE)]
+                             + [(0, command, TASK) for command in commands])
+
+    def test_git_switch_with_c_and_a_slashed_name_too_is_blocked_in_the_primary_checkout_and_in_a_feature_worktree(self):
+        self.assert_verdicts([(2, command, cwd) for command in ("git switch fix/x", "git switch -c fix/x")
+                              for cwd in (MAIN, FEATURE)])
+
+    def test_git_merge_ff_only_and_git_pull_ff_only_pass_in_the_primary_checkout_and_in_a_feature_worktree_git_merge_and_git_pull_without_ff_only_are_blocked_there(self):
+        self.assert_verdicts([(want, command, cwd) for cwd in (MAIN, FEATURE)
+                              for want, command in ((0, "git merge --ff-only task/epic/01-data/1"),
+                                                    (0, "git pull --ff-only"),
+                                                    (2, "git merge task/epic/01-data/1"), (2, "git pull"))])
+
+    def test_git_merge_abort_git_rebase_continue_and_git_cherry_pick_quit_pass_in_the_primary_checkout(self):
+        self.assert_verdicts([(0, "git merge --abort", MAIN), (0, "git rebase --continue", MAIN),
+                              (0, "git cherry-pick --quit", MAIN)])
+
+    def test_git_reset_hard_is_blocked_in_a_feature_worktree_and_passes_in_a_task_worktree(self):
+        self.assert_verdicts([(2, "git reset --hard", FEATURE), (0, "git reset --hard", TASK)])
+
+    def test_git_commit_is_blocked_in_a_peer_of_a_feature_folder_and_of_a_task_folder_and_passes_in_the_task_worktree_beside_that_peer(self):
+        self.assert_verdicts([(2, "git commit -m x", FEATURE_PEER), (2, "git commit -m x", TASK_PEER),
+                              (0, "git commit -m x", TASK)])
+
+    def test_the_guard_tells_a_peer_by_its_lock_in_a_task_folder(self):
+        folder = WS / ".tasks" / "epic-01-data" / "2"
+        git("worktree", "add", "-q", "--detach", folder / "lib", cwd=LIB)
+        self.assertEqual(cwd_form("git commit -m x", folder / "lib").returncode, 0)
+        git("worktree", "lock", "--reason", "another reason", folder / "lib", cwd=LIB)
+        self.assertEqual(cwd_form("git commit -m x", folder / "lib").returncode, 0)
+        git("worktree", "unlock", folder / "lib", cwd=LIB)
+        git("worktree", "lock", "--reason", "epicycle peer", folder / "lib", cwd=LIB)
+        self.assertEqual(cwd_form("git commit -m x", folder / "lib").returncode, 2)
+
+    def test_git_commit_is_blocked_in_a_feature_worktree_an_agent_detached_which_stays_a_feature(self):
+        detached = WS / "fix-detached" / "app"
+        git("worktree", "add", "-q", "-b", "fix/detached", detached, cwd=MAIN)
+        git("checkout", "-q", "--detach", cwd=detached)
+        self.assertEqual(cwd_form("git commit -m x", detached).returncode, 2)
+
+    def test_git_commit_passes_in_a_linked_worktree_outside_a_workspace(self):
+        outside = TMP / "outside-worktree"
+        git("worktree", "add", "-q", "-b", "fix/outside", outside, cwd=MAIN)
+        self.assertEqual(cwd_form("git commit -m x", outside).returncode, 0)
+        self.assertEqual(cwd_form("git reset --hard", outside).returncode, 0)
+        self.assertEqual(cwd_form("git commit -n -m x", outside).returncode, 2)
+
+    def test_git_c_a_feature_worktree_merge_ff_only_passes_from_a_session_in_a_task_worktree(self):
+        self.assertEqual(claude(TASK, f"git -C {FEATURE} merge --ff-only task/epic/01-data/1", TASK).returncode, 0)
+        self.assertEqual(claude(TASK, f"git -C {FEATURE} merge task/epic/01-data/1", TASK).returncode, 2)
+
+    def test_the_rules_hold_in_a_several_repo_workspaces_checkouts(self):
+        feature, task = WS / "fix-lib" / "lib", WS / ".tasks" / "fix-lib" / "1" / "lib"
+        git("worktree", "add", "-q", "-b", "fix/lib", feature, cwd=LIB)
+        git("worktree", "add", "-q", "-b", "task/fix/lib/1", task, "fix/lib", cwd=LIB)
+        peer(MAIN, WS / ".tasks" / "fix-lib" / "1" / "app")
+        self.assert_verdicts([(2, "git commit -m x", LIB), (2, "git commit -m x", feature),
+                              (2, "git reset --hard", feature), (0, "git commit -m x", task),
+                              (0, "git reset --hard", task), (2, "git commit -m x", WS / ".tasks" / "fix-lib" / "1" / "app"),
+                              (2, "git commit -n -m x", task), (2, "git switch -c fix-x", task)])
+
+    def test_git_clean_f_and_git_switch_f_are_blocked_in_the_primary_checkout_and_pass_in_a_task_worktree(self):
         self.assert_verdicts([(2, "git clean -f", MAIN), (2, "git switch -f epic/02-x", MAIN),
-                              (0, "git clean -f", FEATURE), (0, "git switch -f epic/02-x", FEATURE)])
+                              (0, "git clean -f", TASK), (0, "git switch -f epic/02-x", TASK)])
 
     def test_git_commit_no_verify_is_blocked_in_every_checkout(self):
-        self.assert_verdicts([(2, "git commit --no-verify -m x", MAIN), (2, "git commit --no-verify -m x", FEATURE)])
+        self.assert_verdicts([(2, "git commit --no-verify -m x", cwd) for cwd in self.checkouts()])
 
     def test_git_stash_is_blocked_in_every_checkout_and_git_stash_list_passes(self):
-        self.assert_verdicts([(2, "git stash", MAIN), (2, "git stash pop", FEATURE),
-                              (0, "git stash list", MAIN), (0, "git stash show", FEATURE)])
+        self.assert_verdicts([(2, "git stash", MAIN), (2, "git stash pop", TASK),
+                              (0, "git stash list", MAIN), (0, "git stash show", TASK)])
 
     def test_a_stash_message_naming_list_or_show_is_blocked(self):
-        self.assert_verdicts([(2, "git stash -m list", MAIN), (2, "git stash --message show", FEATURE)])
+        self.assert_verdicts([(2, "git stash -m list", MAIN), (2, "git stash --message show", TASK)])
 
-    def test_git_clean_nfd_passes_and_git_clean_fd_is_blocked_in_the_main_checkout(self):
+    def test_git_clean_nfd_passes_and_git_clean_fd_is_blocked_in_the_primary_checkout(self):
         self.assert_verdicts([(0, "git clean -nfd", MAIN), (0, "git clean --dry-run -fd", MAIN),
                               (2, "git clean -fd", MAIN)])
 
     def test_gh_pr_merge_is_blocked_in_every_checkout(self):
-        self.assert_verdicts([(2, "gh pr merge 12", MAIN), (2, "gh pr merge 12", FEATURE)])
+        self.assert_verdicts([(2, "gh pr merge 12", MAIN), (2, "gh pr merge 12", TASK)])
 
-    def test_cd_into_a_linked_worktree_then_git_reset_hard_passes_git_c_the_main_checkout_reset_hard_is_blocked_a_relative_cd_resolves_against_the_payloads_cwd(self):
+    def test_cd_into_a_task_worktree_then_git_reset_hard_passes_git_c_the_primary_checkout_reset_hard_is_blocked_a_relative_cd_resolves_against_the_payloads_cwd(self):
         (MAIN / "docs").mkdir(exist_ok=True)
+        task = "../../.tasks/epic-01-data/1/app"
         self.assert_verdicts([
-            (0, "cd ../../feature/app && git reset --hard", MAIN),
-            (0, f"cd {FEATURE} && git reset --hard", MAIN),
-            (0, "(cd ../../feature/app && git status); cd ../../feature/app; git reset --hard", MAIN),
-            (2, "(cd ../../feature/app && git status); git reset --hard", MAIN),
-            (2, "git -C ../../main/app reset --hard", FEATURE),
+            (0, f"cd {task} && git reset --hard", MAIN),
+            (0, f"cd {TASK} && git reset --hard", MAIN),
+            (0, f"(cd {task} && git status); cd {task}; git reset --hard", MAIN),
+            (2, f"(cd {task} && git status); git reset --hard", MAIN),
+            (2, "git -C ../../../../main/app reset --hard", TASK),
             (2, f"git -C {MAIN} reset --hard", PLAIN),
-            (0, "git -C ../../feature/app reset --hard", MAIN),
+            (0, f"git -C {task} reset --hard", MAIN),
+            (2, "git -C ../../epic-01-data/app reset --hard", MAIN),
             (2, f"cd {MAIN} && git reset --hard", PLAIN),
             (0, f"cd {PLAIN} && git reset --hard", MAIN),
             # A cd in a pipeline or a background job runs in a subshell.
-            (2, "cd ../../feature/app | git reset --hard", MAIN),
-            (2, "git status | cd ../../feature/app; git reset --hard", MAIN),
-            (2, "cd ../../feature/app & git reset --hard", MAIN),
-            (2, "cd ../../feature/app |& cat; git reset --hard", MAIN),
+            (2, f"cd {task} | git reset --hard", MAIN),
+            (2, f"git status | cd {task}; git reset --hard", MAIN),
+            (2, f"cd {task} & git reset --hard", MAIN),
+            (2, f"cd {task} |& cat; git reset --hard", MAIN),
         ])
-        # The hook runs in feature/app/; the payload's cwd is main/app/docs.
-        self.assertEqual(claude(FEATURE, "cd .. && git reset --hard", MAIN / "docs").returncode, 2)
+        # The hook runs in the task worktree; the payload's cwd is main/app/docs.
+        self.assertEqual(claude(TASK, "cd .. && git reset --hard", MAIN / "docs").returncode, 2)
         self.assertEqual(cwd_form("cd .. && git reset --hard", MAIN / "docs").returncode, 2)
 
     def test_cd_into_a_directory_that_does_not_exist_yet_then_git_reset_hard_passes(self):
         self.assert_verdicts([(0, "git worktree add -b epic/02-x ../fresh && cd ../fresh && git reset --hard", MAIN)])
 
-    def test_cd_wt_then_git_reset_hard_passes_in_a_session_rooted_in_the_main_checkout(self):
-        self.assert_verdicts([(0, 'wt=../../feature/app; cd "$wt" && git reset --hard', MAIN),
+    def test_cd_wt_then_git_reset_hard_passes_in_a_session_rooted_in_the_primary_checkout(self):
+        self.assert_verdicts([(0, 'wt=../../.tasks/epic-01-data/1/app; cd "$wt" && git reset --hard', MAIN),
                               (0, 'git -C "$wt" reset --hard', MAIN)])
 
     def test_a_heredoc_body_naming_git_reset_hard_passes(self):
@@ -468,15 +693,15 @@ class RuleTest(unittest.TestCase):
                               (2, "cat > notes.md <<'EOF'\nnotes\nEOF\ngit reset --hard", MAIN)])
 
     def test_bash_c_with_a_blocked_command_is_blocked(self):
-        self.assert_verdicts([(2, "bash -c 'git reset --hard'", MAIN), (2, "bash -lc 'git stash drop'", FEATURE),
-                              (0, "bash -c 'git reset --hard'", FEATURE)])
+        self.assert_verdicts([(2, "bash -c 'git reset --hard'", MAIN), (2, "bash -lc 'git stash drop'", TASK),
+                              (0, "bash -c 'git reset --hard'", TASK)])
 
     def test_unbalanced_quotes_pass(self):
         self.assert_verdicts([(0, 'git reset --hard "unclosed', MAIN), (0, "git commit -n -m 'oops", FEATURE),
                               (0, 'echo "it\'s', MAIN), (0, "echo $(git stash drop", MAIN)])
 
     def test_a_command_in_a_checkout_outside_a_workspace_passes(self):
-        cases = [(0, "plain", command) for command in BLOCKED_EVERYWHERE + BLOCKED_IN_MAIN]
+        cases = [(0, "plain", command) for command in BLOCKED_EVERYWHERE + BLOCKED_FAST_FORWARD]
         failures = wrong_verdicts(cases, lambda command, cwd: claude(WS, command, cwd))
         failures += wrong_verdicts(cases, lambda command, cwd: codex(command, cwd))
         failures += wrong_verdicts(cases, lambda command, cwd: cwd_form(command, cwd))
@@ -493,13 +718,13 @@ class RuleTest(unittest.TestCase):
                 self.assertEqual(claude(WS, "git commit -n", cwd).returncode, 0)
                 self.assertEqual(cwd_form("git commit -n", cwd).returncode, 0)
 
-    def test_a_linked_worktree_off_the_layouts_places_takes_a_feature_worktrees_rules_and_its_primary_the_main_checkouts(self):
+    def test_a_linked_worktree_off_the_layouts_places_takes_a_feature_worktrees_rules(self):
         folder = Path(tempfile.mkdtemp(dir=TMP))
         for shape, (ws, worktree) in off_layout_worktrees(folder).items():
             primary = ws / "main" / "app"
             with self.subTest(shape):
-                self.assertEqual(cwd_form("git reset --hard", worktree / "src").returncode, 0)
-                self.assertEqual(cwd_form("git commit -n", worktree).returncode, 2)
+                self.assertEqual(cwd_form("git reset --hard", worktree / "src").returncode, 2)
+                self.assertEqual(cwd_form("git commit -m x", worktree).returncode, 2)
                 self.assertEqual(cwd_form("git reset --hard", primary).returncode, 2)
 
     def test_a_clone_inside_a_workspace_takes_the_every_checkout_rules_alone(self):
@@ -507,6 +732,7 @@ class RuleTest(unittest.TestCase):
         if not clone.exists():
             git("clone", "-q", MAIN, clone, cwd=TMP)
         self.assertEqual(cwd_form("git reset --hard", clone).returncode, 0)
+        self.assertEqual(cwd_form("git commit -m x", clone).returncode, 0)
         self.assertEqual(cwd_form("git commit -n", clone).returncode, 2)
 
     def test_the_guard_hook_blocks_with_exit_2_naming_the_install_where_epc_is_missing_from_path(self):

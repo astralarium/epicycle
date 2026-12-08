@@ -80,9 +80,15 @@ What holds these rules, through the hook shims `epc install` writes:
   remote's default branch. `git push --no-verify` is the user's override.
 - The agent guard blocks, in every checkout, skipping the hooks (`commit -n`,
   `commit --no-verify`, `push --no-verify`), every `git stash` except `list` and `show` (every
-  worktree shares the stash; commit work in progress on its branch) and `gh pr merge`; in the
-  main checkout, discarding uncommitted work (`reset --hard`, `checkout -f`, `switch -f` or
-  `--discard-changes`, `clean -f`). Work in a linked worktree.
+  worktree shares the stash; commit work in progress on its branch), `gh pr merge`, a new branch
+  name without `/` (`branch`, `branch -m`, `branch -c`, `switch -c`, `switch --orphan`,
+  `checkout -b`, `checkout --orphan`, `worktree add -b`, `worktree add <path>` alone) and
+  pushing a `task/*` branch.
+- In the primary checkout, feature worktrees and peers, which move only by fast-forward, it also
+  blocks discarding uncommitted work (`reset --hard`, `checkout -f`, `switch -f` or
+  `--discard-changes`, `clean -f`), `commit`, `revert`, `cherry-pick`, `rebase`, `am`, `switch`,
+  and `merge` or `pull` without `--ff-only`; resuming an operation (`--abort`, `--continue`, …)
+  passes. Commit in a task worktree.
 - The remote's branch protection keeps `main`.
 
 ## Delegation
