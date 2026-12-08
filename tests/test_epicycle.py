@@ -640,11 +640,20 @@ class EpicycleTest(KitTest):
             f"epc doctor: main/consumer: AGENTS.md:{line + 4}: Workflow key Spec: a section of the project's own in AGENTS.md "
             "states it",
             f"epc doctor: main/consumer: AGENTS.md:{line + 5}: Workflow key Gates: the verify skill holds the check per change "
-            "kind, else check.commit of epicycle.json; check.merge of epicycle.json runs at each milestone and "
-            "before a PR is marked ready",
+            "kind, else check.commit of epicycle.json; check.merge of epicycle.json runs at each feature's end, "
+            "before its PR is marked ready",
             f"epc doctor: main/consumer: AGENTS.md:{line + 6}: Workflow key Models: deliver and the conventions block state the "
             "model tier per role; delete it",
             "epc doctor: 4 failed"])
+
+    def test_epc_doctors_gates_home_names_the_features_end(self):
+        path = self.consumer()
+        agents = (path / "AGENTS.md").read_text()
+        (path / "AGENTS.md").write_text(f"{agents}\n## Workflow\n\n- **Gates**: `true`.\n")
+        result = self.epc(path, "doctor", ok=False)
+        self.assertIn("Workflow key Gates: ", result.stderr)
+        self.assertIn("check.merge of epicycle.json runs at each feature's end, before its PR is marked ready",
+                      result.stderr)
 
     def test_epc_doctor_passes_on_an_agents_md_without_a_workflow_section(self):
         path = self.consumer()

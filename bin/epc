@@ -360,7 +360,7 @@ WORKFLOW_HOMES = {
     "Worktree": "deliver states its git worktree commands; delete it",
     "Base check": "the verify skill holds it, else check.commit of epicycle.json",
     "Gates": "the verify skill holds the check per change kind, else check.commit of epicycle.json; "
-             "check.merge of epicycle.json runs at each milestone and before a PR is marked ready",
+             "check.merge of epicycle.json runs at each feature's end, before its PR is marked ready",
     "Always reviewed": "deliver reviews every change and every task; delete it",
     "Architecture": OWN_PROSE,
     "Acceptance": OWN_PROSE,
