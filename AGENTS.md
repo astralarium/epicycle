@@ -30,6 +30,8 @@ That covers names, comments and output labels too: name things for what they are
 with no draft numbers, review rounds or "old"/"candidate" variants.
 Guides and skills say what to do and where to look;
 how a mechanism works lives in its code and header comment.
+Help, usage text, messages, docs and plans give the essentials for use;
+every line costs an agent's context. An error message is one line: what failed and the fix.
 
 ### Comments
 
@@ -120,6 +122,8 @@ messages, PR bodies and review comments. Fixtures and examples use generic names
 
 Each script opens with a header: what it does, its usage, its environment.
 Commands need git, coreutils and python3's standard library, Python 3.9 and later.
+Rules every agent needs go in the `conventions` block, which every agent and subagent loads;
+role rules go in the agent files.
 Test names state the behaviour as a sentence.
 Tests build throwaway repositories from `tests/fixtures/` in a temporary directory.
 
