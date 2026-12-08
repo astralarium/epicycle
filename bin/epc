@@ -66,9 +66,12 @@ Usage:
             the line of each task a `Task:` trailer of a feature's <base>..<branch> names on the
             feature issue, appending a line it lacks, and sets an open task folder's Planned
             line In progress; opens the draft PR of each feature branch origin holds ahead of
-            its base where none belongs to the feature; then refreshes the lists of each epic an
-            open milestone names, as epic refresh does; runs each repo's prune from its primary
-            checkout; a failed step is reported, exits 1 and the rest runs (lib/epicycle/sync.py)
+            its base where none belongs to the feature; moves each open PR whose base is the
+            head of a feature's merged PR to that PR's base; closes as completed each feature
+            issue whose PRs merged in every repo holding its branch, none open and no unchecked
+            item under Needs you; then refreshes the lists of each epic an open milestone names,
+            as epic refresh does; runs each repo's prune from its primary checkout; a failed
+            step is reported, exits 1 and the rest runs (lib/epicycle/sync.py)
   watch     waits for a change to the PRs or the `action-needed` issues of each repo named: a
             bare <n> the checkout's origin, <repo>#<n> the workspace's repo <repo>; prints one
             line per changed item, naming its repo where several are watched, and exits 0; an

@@ -622,5 +622,176 @@ class FeaturePullTest(HostCase):
         self.assertEqual(self.made()["milestone"]["title"], "owner/repo 01")
 
 
+class SettleTest(HostCase):
+    def base(self, number):
+        return self.host.pulls[REPO][number]["base"]["ref"]
+
+    def closed(self, path=ISSUE):
+        return any(written == path and data.get("state") == "closed" for written, data in self.host.writes)
+
+    def stacked(self, base_state="merged"):
+        """feat/w's merged PR #41 into main, feat/x's PR #40 into feat/w in base_state, feat/y's
+        open PR #42 into feat/x; #16 closed and #17 open, the issues of feat/w and feat/x."""
+        self.workspace("repo")
+        self.host.issue(REPO, 16, "alice", title="`feat/w`: a base", state="closed")
+        self.feature_issue(number=17)
+        self.host.pull(REPO, 41, "alice", head="feat/w", body="- Feature: #16", merged=True)
+        self.host.pull(REPO, 40, "alice", base="feat/w", head="feat/x", body="- Feature: #17",
+                       merged=base_state == "merged")
+        self.host.pull(REPO, 42, "alice", base="feat/x", head="feat/y", body="- Feature: #18")
+
+    def test_epc_sync_retargets_a_pr_whose_base_pr_merged_to_that_prs_base_in_the_run_that_removes_the_bases_feature_folder(self):
+        self.based("Base: #17")
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #17", merged=True)
+        self.host.pull(REPO, 41, "alice", base="feat/x", head="feat/y", body="- Feature: #18")
+        git("push", "-q", "origin", "feat/x:main", ":feat/x", cwd=self.ws / "feat-x" / "repo")
+        run = self.epc("sync")
+        self.assertEqual(self.base(41), "main")
+        self.assertIn("owner/repo#41 retargeted from feat/x to main", run.stdout)
+        self.assertFalse((self.ws / "feat-x").exists(), run.stdout)
+
+    def test_epc_sync_retargets_through_two_merged_bases(self):
+        self.stacked()
+        run = self.epc("sync")
+        self.assertEqual(self.base(42), "main")
+        self.assertIn("owner/repo#42 retargeted from feat/x to main", run.stdout)
+
+    def test_epc_sync_leaves_a_pr_whose_base_pr_is_open(self):
+        self.stacked(base_state="open")
+        self.epc("sync")
+        self.assertEqual(self.base(42), "feat/x")
+        self.assertNotIn(f"/repos/{REPO}/pulls/42", [path for path, _ in self.host.writes])
+
+    def test_epc_sync_leaves_a_pr_whose_base_is_a_branch_name_reused_after_an_earlier_features_merged_pr(self):
+        self.workspace("repo")
+        self.host.issue(REPO, 5, "alice", title="`feat/x`: an earlier feature", state="closed")
+        self.host.pull(REPO, 10, "alice", head="feat/x", body="- Feature: #5", merged=True)
+        self.feature_issue(number=17)
+        self.host.pull(REPO, 42, "alice", base="feat/x", head="feat/y", body="- Feature: #18")
+        self.epc("sync")
+        self.assertEqual(self.base(42), "feat/x")
+
+    def test_epc_sync_closes_a_feature_issue_whose_prs_have_all_merged(self):
+        self.workspace("repo")
+        self.feature_issue()
+        self.epc("worktree", "add", "feat/x")
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #18", merged=True)
+        run = self.epc("sync")
+        self.assertEqual((self.host.answers[ISSUE]["state"], self.host.answers[ISSUE]["state_reason"]),
+                         ("closed", "completed"))
+        self.assertIn("owner/repo#18 closed: its PRs merged", run.stdout)
+
+    def test_epc_sync_keeps_a_feature_issue_open_while_one_of_its_prs_in_another_repo_is_open(self):
+        self.workspace("repo", "lib")
+        self.feature_issue()
+        self.epc("worktree", "add", "feat/x", "--repo", "repo")
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #18", merged=True)
+        self.host.pull(LIB, 3, "alice", head="feat/x", body="- Feature: owner/repo#18")
+        self.epc("sync")
+        self.assertFalse(self.closed())
+
+    def test_epc_sync_keeps_a_feature_issue_whose_only_pr_closed_unmerged(self):
+        self.workspace("repo")
+        self.feature_issue()
+        self.epc("worktree", "add", "feat/x")
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #18", state="closed")
+        self.epc("sync")
+        self.assertFalse(self.closed())
+
+    def test_epc_sync_keeps_a_new_feature_issue_open_beside_an_earlier_features_merged_pr_on_the_same_branch_name(self):
+        self.workspace("repo")
+        self.host.issue(REPO, 5, "alice", title="`feat/x`: an earlier feature", state="closed")
+        self.host.pull(REPO, 10, "alice", head="feat/x", body="- Feature: #5", merged=True)
+        self.feature_issue()
+        self.epc("worktree", "add", "feat/x")
+        self.epc("sync")
+        self.assertFalse(self.closed())
+
+    def test_epc_sync_keeps_a_feature_issue_with_an_unchecked_item_under_needs_you(self):
+        self.workspace("repo")
+        self.feature_issue(body="## Needs you\n\n- [x] Pick a name\n- [ ] Approve the design")
+        self.epc("worktree", "add", "feat/x")
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #18", merged=True)
+        self.epc("sync")
+        self.assertFalse(self.closed())
+
+    def test_epc_sync_keeps_a_feature_issue_while_a_repo_holding_the_features_branch_has_no_merged_pr_of_it(self):
+        self.workspace("repo", "lib")
+        self.feature_issue()
+        self.epc("worktree", "add", "feat/x", "--repo", "repo,lib")
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #18", merged=True)
+        self.epc("sync")
+        self.assertFalse(self.closed())
+
+    def test_epc_sync_closes_an_issue_whose_folder_was_already_removed_once_its_needs_you_item_is_checked(self):
+        self.workspace("repo")
+        self.feature_issue(body="## Needs you\n\n- [ ] Approve the design")
+        self.epc("worktree", "add", "feat/x")
+        self.commit(self.ws / "feat-x" / "repo", "feat: work")
+        git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat-x" / "repo")
+        git("push", "-q", "origin", "feat/x:main", ":feat/x", cwd=self.ws / "feat-x" / "repo")
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #18", merged=True)
+        run = self.epc("sync")
+        self.assertFalse((self.ws / "feat-x").exists(), run.stdout)
+        self.assertFalse(self.closed())
+        self.host.answers[ISSUE]["body"] = "## Needs you\n\n- [x] Approve the design"
+        self.epc("sync")
+        self.assertTrue(self.closed())
+
+    def test_epc_sync_names_a_forks_retargeted_pr_by_its_number_kind_state_and_author_alone(self):
+        self.stacked()
+        self.host.permission(REPO, "bob", "read")
+        self.host.pull(REPO, 43, "bob", base="feat/x", head="feat/y", head_repo="bob/repo")
+        run = self.epc("sync")
+        self.assertEqual(self.base(43), "main")
+        self.assertIn("owner/repo#43 pr (fork) open bob retargeted\n", run.stdout)
+        self.assertNotIn("#43 retargeted from", run.stdout)
+
+    def test_epc_sync_leaves_the_base_of_a_pr_whose_head_is_the_branch_its_base_settles_on(self):
+        self.stacked()
+        self.host.pull(REPO, 43, "alice", base="feat/x", head="main")
+        self.epc("sync")
+        self.assertEqual(self.base(43), "feat/x")
+        self.assertEqual(self.base(42), "main")
+
+    def test_epc_sync_retargets_no_further_than_a_merged_base_whose_branch_has_an_open_pr(self):
+        self.stacked()
+        self.host.pull(REPO, 43, "alice", head="feat/w", body="- Feature: #16")
+        self.epc("sync")
+        self.assertEqual(self.base(42), "feat/w")
+
+    def test_a_private_feature_issue_closes_once_its_public_repos_pr_merged(self):
+        self.host.repo(REPO, private=True)
+        self.workspace("repo", "lib")
+        self.feature_issue()
+        self.host.pull(LIB, 3, "alice", head="feat/x", body="## Needs you\n\nNothing: ready to merge.", merged=True,
+                       created="2026-01-03T00:00:00Z")
+        run = self.epc("sync")
+        self.assertTrue(self.closed(), run.stdout)
+
+    def test_epc_sync_keeps_a_private_feature_issue_open_beside_a_public_repos_merged_pr_opened_before_it(self):
+        self.host.repo(REPO, private=True)
+        self.workspace("repo", "lib")
+        self.feature_issue()
+        self.host.pull(LIB, 3, "alice", head="feat/x", body="## Needs you\n\nNothing: ready to merge.", merged=True,
+                       created="2025-12-31T00:00:00Z")
+        self.epc("sync")
+        self.assertFalse(self.closed())
+
+    def test_epc_sync_refuses_two_open_feature_issues_for_one_branch_and_closes_neither(self):
+        self.host.repo(REPO, private=True)
+        self.workspace("repo", "lib")
+        self.feature_issue()
+        self.feature_issue(number=19)
+        self.host.pull(LIB, 3, "alice", head="feat/x", body="## Needs you\n\nNothing: ready to merge.", merged=True,
+                       created="2026-01-03T00:00:00Z")
+        run = self.epc("sync", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(run.stderr.count("are each titled for feat/x; close all but one"), 1, run.stderr)
+        self.assertRegex(run.stderr, r"owner/repo#1[89] and owner/repo#1[89] are each titled for feat/x")
+        self.assertFalse(self.closed())
+        self.assertFalse(self.closed(f"/repos/{REPO}/issues/19"))
+
+
 if __name__ == "__main__":
     unittest.main()

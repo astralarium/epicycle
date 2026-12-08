@@ -144,8 +144,10 @@ class HostStub:
             self.server.refused[path] = status
 
     def patch(self, path, data):
-        """Updates the entry at path with data, a milestone number taking that milestone; an
-        issues entry of a PR updates its pulls entry too."""
+        """Updates the entry at path with data, a milestone number taking that milestone, a PR's
+        base branch its base; an issues entry of a PR updates its pulls entry too."""
+        if "/pulls/" in path and "base" in data:
+            data = dict(data, base=dict(self.answers[path]["base"], ref=data["base"]))
         repo, _, rest = path.removeprefix("/repos/").rpartition("/issues/")
         if "milestone" in data and rest.isdigit():
             found = next((m for m in self.milestones.get(repo, ()) if m["number"] == data["milestone"]), None)
@@ -172,14 +174,15 @@ class HostStub:
     def env(self, token="token"):
         return {"EPICYCLE_GITHUB_API": self.url, "GH_TOKEN": token}
 
-    def issue(self, repo, number, author, title="", body="", assignees=(), milestone=None, state="open"):
+    def issue(self, repo, number, author, title="", body="", assignees=(), milestone=None, state="open",
+              created="2026-01-01T00:00:00Z"):
         """An issue; milestone names the title of one of repo's milestones, or any title."""
         number_of = next((m["number"] for m in self.milestones.get(repo, ()) if m["title"] == milestone), 0)
         entry = self.answers[f"/repos/{repo}/issues/{number}"] = {
             "number": number, "title": title, "body": body, "state": state, "user": user(author),
             "assignees": [user(login) for login in assignees], "labels": [], "comments": 0,
             "milestone": {"title": milestone, "number": number_of} if milestone else None,
-            "updated_at": "2026-01-01T00:00:00Z", "repository_url": f"{self.url}/repos/{repo}"}
+            "created_at": created, "updated_at": "2026-01-01T00:00:00Z", "repository_url": f"{self.url}/repos/{repo}"}
         self.issues.setdefault(repo, {})[number] = entry
         self.answers.setdefault(f"/repos/{repo}/issues/{number}/comments", [])
 
@@ -202,7 +205,8 @@ class HostStub:
         self.answers[f"/repos/{repo}/pulls/{number}"] = self.pulls.setdefault(repo, {})[number] = {
             "number": number, "draft": draft, "base": {"ref": base, "repo": {"full_name": repo}},
             "head": {"ref": head, "repo": {"full_name": head_repo or repo}}, "merged_at": merged_at,
-            **{name: entry[name] for name in ("state", "title", "body", "user", "assignees", "milestone")}}
+            **{name: entry[name] for name in ("state", "title", "body", "user", "assignees", "milestone",
+                                                       "created_at")}}
         self.answers.setdefault(f"/repos/{repo}/pulls/{number}/reviews", [])
         self.answers.setdefault(f"/repos/{repo}/pulls/{number}/comments", [])
 

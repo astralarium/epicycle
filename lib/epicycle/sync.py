@@ -4,8 +4,9 @@ Brings the disk to the workspace's config: first clones each listed repo whose p
 is missing, with its shims and setup, and reports a checkout the config omits. In each repo
 with its primary checkout: repairs the linked worktrees at the layout's places, as after a move of
 the workspace; fetches origin and fast-forwards the primary checkout to its upstream. On GitHub:
-moves the feature issues' task lines forward and opens the PR of each pushed feature branch that
-has none (lib/epicycle/tracking.py), then refreshes the lists of each epic an open milestone names
+moves the feature issues' task lines forward, opens the PR of each pushed feature branch that has
+none, retargets each open PR whose base PR merged and closes each feature issue whose PRs merged
+(lib/epicycle/tracking.py), then refreshes the lists of each epic an open milestone names
 (lib/epicycle/epic.py). Then removes each feature folder whose
 branches all merged into origin's default branch or their base as origin holds it (a repo without
 an origin: its local branches), with its peers and landed task folders, as `epc worktree remove`
@@ -277,8 +278,9 @@ def unlisted_checkouts(ws):
 
 
 def host_steps(ws, listed):
-    """For each provider serving a repo of ws: the feature issues' task lines and the features'
-    PRs, then the epics' lists; warns once for a provider without a token. Returns the failures."""
+    """For each provider serving a repo of ws: the feature issues' task lines, the features' PRs,
+    retargeting and closing, then the epics' lists; warns once for a provider without a token.
+    Returns the failures."""
     features = {branch: task_names(ws, folder, branch, listed)
                 for folder, (branch, _) in feature_folders(ws, listed).items() if branch is not None}
     failed = []

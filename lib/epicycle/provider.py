@@ -68,6 +68,7 @@ class Details:
     base: str  # a PR's base branch; empty for an issue
     head: str  # a PR's head branch; empty for an issue
     fork: bool  # a PR whose head lives in another repo
+    created: str = ""  # ISO 8601 UTC
 
     @property
     def reference(self):
@@ -200,6 +201,9 @@ class GitHub:
         head = urllib.parse.quote(f"{repo.split('/')[0]}:{branch}", safe="")
         return f"{self.api(repo)}/pulls?state=all&head={head}&per_page=100"
 
+    def open_pulls_url(self, repo):
+        return f"{self.api(repo)}/pulls?state=open&per_page=100"
+
     def repo_url(self, repo):
         return self.api(repo)
 
@@ -256,7 +260,8 @@ class GitHub:
                        title=issue.get("title") or "", body=issue.get("body") or "",
                        assignees=tuple(login(user) for user in issue.get("assignees") or ()),
                        milestone=milestone.get("title") or "",
-                       base=((pull or {}).get("base") or {}).get("ref", ""), head=head.get("ref", ""), fork=fork)
+                       base=((pull or {}).get("base") or {}).get("ref", ""), head=head.get("ref", ""), fork=fork,
+                       created=issue.get("created_at") or "")
 
     def pull_details(self, repo, pull):
         """The Details of a pulls entry."""
@@ -269,7 +274,8 @@ class GitHub:
                        assignees=tuple(login(user) for user in pull.get("assignees") or ()),
                        milestone=(pull.get("milestone") or {}).get("title") or "",
                        base=(pull.get("base") or {}).get("ref", ""), head=head.get("ref", ""),
-                       fork=(head.get("repo") or {}).get("full_name", "").lower() != repo.lower())
+                       fork=(head.get("repo") or {}).get("full_name", "").lower() != repo.lower(),
+                       created=pull.get("created_at") or "")
 
     def entry_repo(self, data):
         """The owner/repo of an issues entry."""
@@ -401,6 +407,14 @@ class Session:
     def set_title(self, repo, number, title):
         self.get(self.host.item_url(repo, number), "PATCH", {"title": title})
 
+    def set_base(self, repo, number, base):
+        """Points the PR's base at the branch base."""
+        self.get(self.host.pull_url(repo, number), "PATCH", {"base": base})
+
+    def close_issue(self, repo, number):
+        """Closes the issue as completed."""
+        self.get(self.host.item_url(repo, number), "PATCH", {"state": "closed", "state_reason": "completed"})
+
     def sub_issues(self, repo, number):
         """The Details of the issue's sub-issues in their order."""
         return [self.host.details(self.host.entry_repo(data), data, None)
@@ -423,6 +437,10 @@ class Session:
         """The Details of the PRs of every state whose head is branch of repo itself, by number."""
         found = (self.host.pull_details(repo, data) for data in self.pages(self.host.head_pulls_url(repo, branch)))
         return sorted((pull for pull in found if not pull.fork and pull.head == branch), key=lambda pull: pull.number)
+
+    def open_pulls(self, repo):
+        """The Details of the repo's open PRs, forks' included."""
+        return [self.host.pull_details(repo, data) for data in self.pages(self.host.open_pulls_url(repo))]
 
     def public(self, repo):
         """Whether repo is public."""
