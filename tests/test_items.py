@@ -384,6 +384,32 @@ class NeedsTest(WriteCase):
         self.assertIn("1. #18\n   - #8 · needs you\n", self.body(f"/repos/{REPO}/issues/33"))
         self.assertIn("owner/repo#33 refreshed", run.stdout)
 
+    def test_epc_pr_needs_on_a_feature_whose_epic_an_untrusted_author_opened_lists_the_item_notes_the_refusal_and_exits_0(self):
+        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
+        self.host.issue(REPO, 33, "mallory", title="The epic", body="## Aim", milestone="01 Kit")
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit")
+        self.host.sub_issues(REPO, 33, (REPO, 18))
+        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, milestone="01 Kit",
+                       body=f"- Feature: #18\n\n{NEEDS}Nothing: agents are working.")
+        run = self.needs("pr", f"{REPO}#8", "Choose the name")
+        self.assertEqual(run.returncode, 0)
+        self.assertIn("- [ ] Choose the name", self.body())
+        self.assertIn("owner/repo#33 issue open mallory: opened by an author without write access; point its "
+                      "milestone's Epic line at an issue a writer opened\n", run.stdout)
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), "## Aim")
+
+    def test_epc_pr_needs_on_a_feature_whose_milestone_names_a_pr_as_its_epic_lists_the_item_notes_the_refusal_and_exits_0(self):
+        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#40")
+        self.host.pull(REPO, 40, "alice", head="feat/epic", body="Kept.")
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit")
+        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, milestone="01 Kit",
+                       body=f"- Feature: #18\n\n{NEEDS}Nothing: agents are working.")
+        run = self.needs("pr", f"{REPO}#8", "Choose the name")
+        self.assertIn("- [ ] Choose the name", self.body())
+        self.assertIn("owner/repo#40 is a PR; an epic is an issue; point its milestone's Epic line at an issue\n",
+                      run.stdout)
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/40"), "Kept.")
+
     def sync_workspace(self):
         """A workspace of the repo, its primary cloned from a local bare remote."""
         (self.scratch / "epicycle.json").write_text(json.dumps({"repos": {
@@ -584,6 +610,19 @@ class ReadyTest(WriteCase):
         run = self.ready(f"{REPO}#8")
         self.assertIn("1. #18\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
         self.assertIn("owner/repo#33 refreshed", run.stdout)
+
+    def test_epc_pr_ready_on_a_feature_whose_epic_an_untrusted_author_opened_marks_it_ready_notes_the_refusal_and_exits_0(self):
+        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
+        self.host.issue(REPO, 33, "mallory", title="The epic", body="## Aim", milestone="01 Kit")
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit")
+        self.host.sub_issues(REPO, 33, (REPO, 18))
+        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, milestone="01 Kit", assignees=["alice"],
+                       body=f"- Feature: #18\n\n{NEEDS}- [x] Choose the name")
+        run = self.ready(f"{REPO}#8")
+        self.assertIn("owner/repo#8 ready", run.stdout)
+        self.assertIn("owner/repo#33 issue open mallory: opened by an author without write access; point its "
+                      "milestone's Epic line at an issue a writer opened\n", run.stdout)
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), "## Aim")
 
     def test_epc_pr_ready_with_a_bots_token_and_no_epicycle_user_marks_the_pr_ready_and_leaves_assignment_alone(self):
         self.host.login = "ci[bot]"

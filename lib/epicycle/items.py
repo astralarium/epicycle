@@ -276,11 +276,15 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
 
 
 def refresh_epic(session, details, cwd, out):
-    """Refreshes the lists of the epic the milestone of details names."""
+    """Refreshes the lists of the epic the milestone of details names; prints a refusal of the
+    item named as epic as a note."""
     from epicycle import epic, tracking
     found = tracking.epic_of(session, details)
     if found:
-        epic.refresh(session, *found, epic.workspace_repos(layout.find_workspace(Path(cwd)), session.host), out)
+        try:
+            epic.refresh(session, *found, epic.workspace_repos(layout.find_workspace(Path(cwd)), session.host), out)
+        except epic.Misdirected as error:
+            print(error, file=out)
 
 
 def sync_assignees(session, repos, out=sys.stdout):

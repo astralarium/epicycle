@@ -188,15 +188,21 @@ def entries(text):
     return out
 
 
+class Misdirected(items.Failure):
+    """A refusal of the item a milestone's Epic line names: a PR, or an issue an author without write
+    access opened. The message ends in its one fix."""
+
+
 def refresh(session, repo, number, repos, out=sys.stdout):
     """Rewrites the lists of the epic issue repo#number; repos: those whose PRs and milestones
     count. Prints a line saying whether it wrote."""
     epic = session.details(repo, number)
     if epic.kind != "issue":
-        raise items.Failure(f"{epic.reference} is a PR; an epic is an issue")
+        raise Misdirected(f"{epic.reference} is a PR; an epic is an issue; point its milestone's Epic line at an "
+                          "issue")
     if not session.trusted(repo, epic.author):
-        raise items.Failure(f"{epic.reference} {epic.kind} {epic.state} {epic.author}: opened by an author "
-                            "without write access; point its milestone's Epic line at an issue a writer opened")
+        raise Misdirected(f"{epic.reference} {epic.kind} {epic.state} {epic.author}: opened by an author "
+                          "without write access; point its milestone's Epic line at an issue a writer opened")
     lists = Refresh(session, epic, [repo, *(other for other in repos if other.lower() != repo.lower())])
     written = session.edit_body(repo, number, lists.edit)
     for note in lists.notes:

@@ -665,6 +665,16 @@ class FeaturePullTest(HostCase):
         self.assertIn("owner/repo#33 refreshed", run.stdout)
         self.assertEqual(self.made()["milestone"]["title"], "owner/repo 01")
 
+    def test_a_landing_notes_the_refusal_of_an_epic_an_untrusted_author_opened_with_its_one_fix(self):
+        self.workspace("repo")
+        self.epic(REPO)
+        self.host.issue(REPO, 33, "mallory", title="An epic", body="## Aim\n\nAn aim.")
+        run = self.land()
+        self.assertIn("owner/repo#33 issue open mallory: opened by an author without write access; point its "
+                      "milestone's Epic line at an issue a writer opened\n", run.stdout)
+        self.assertNotIn("rerun epc sync", run.stdout)
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), "## Aim\n\nAn aim.")
+
 
 class SettleTest(HostCase):
     def base(self, number):

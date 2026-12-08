@@ -275,6 +275,8 @@ def land(ws, repo, branch, task, commit, title):
     if found:
         try:
             epic.refresh(session, *found, issues.repos)
+        except epic.Misdirected as error:
+            print(error, flush=True)
         except (provider.HostError, items.Failure) as error:
             print(f"{found[0]}#{found[1]}: its lists went unwritten: {error}; rerun epc sync", flush=True)
 
