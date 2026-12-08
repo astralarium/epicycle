@@ -10,6 +10,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 sys.path.insert(0, str(HERE))
 from hoststub import HostStub  # noqa: E402
 
@@ -20,7 +21,7 @@ EPIC = f"/repos/{REPO}/issues/33"
 
 def git(*args, cwd):
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True,
-                   env=dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1"))
+                   env=dict(os.environ, GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1"))
 
 
 class EpicTest(unittest.TestCase):
@@ -38,7 +39,7 @@ class EpicTest(unittest.TestCase):
 
     def epc(self, *args, cwd=None, ok=True, token=True):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))}
-        env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", **self.host.env())
+        env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", **self.host.env())
         if not token:
             del env["GH_TOKEN"]
             stubs = self.scratch / "bin"

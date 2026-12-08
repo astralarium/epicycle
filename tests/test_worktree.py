@@ -351,7 +351,7 @@ class WorktreeAddTest(WorktreeTestCase):
         made = run("git", "init", "-q", "--ref-format=reftable", self.dir / "probe", cwd=self.dir, check=False)
         if made.returncode != 0:
             self.skipTest(f"this git lacks the reftable ref format: {made.stderr.strip()}")
-        self.env.update(GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_1="init.defaultRefFormat", GIT_CONFIG_VALUE_1="reftable")
+        self.env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="init.defaultRefFormat", GIT_CONFIG_VALUE_0="reftable")
         ws = self.workspace("app")
         self.assertEqual(git("rev-parse", "--show-ref-format", cwd=ws / "main" / "app"), "reftable")
         self.epc("worktree", "add", "feat/x-1", cwd=ws)
@@ -1367,7 +1367,7 @@ class SyncTest(WorktreeTestCase):
         self.refill()
 
     def test_epc_sync_refills_a_peer_whose_folder_was_deleted_by_hand_where_git_links_worktrees_by_relative_paths(self):
-        self.env.update(GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_1="worktree.useRelativePaths", GIT_CONFIG_VALUE_1="true")
+        self.env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="worktree.useRelativePaths", GIT_CONFIG_VALUE_0="true")
         admin = self.refill()
         if Path((admin / "gitdir").read_text().strip()).is_absolute():
             self.skipTest("this git lacks relative worktree links")

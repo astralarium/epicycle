@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
+GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import provider  # noqa: E402
@@ -68,7 +69,7 @@ class StatusBoardTest(unittest.TestCase):
             gh.chmod(0o755)
             # A hook's GIT_DIR and the like name the kit's repository; the scratch repo takes none.
             env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-            env.update(PATH=f"{scratch / 'bin'}{os.pathsep}{os.environ['PATH']}", GIT_CONFIG_GLOBAL="/dev/null",
+            env.update(PATH=f"{scratch / 'bin'}{os.pathsep}{os.environ['PATH']}", GIT_CONFIG_GLOBAL=str(GITCONFIG),
                        GIT_CONFIG_NOSYSTEM="1")
             subprocess.run(["git", "init", "-q", scratch / "repo"], env=env, check=True)
             subprocess.run(["git", "-C", scratch / "repo", "remote", "add", "origin", "git@github.com:owner/repo.git"],

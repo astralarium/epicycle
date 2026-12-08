@@ -11,6 +11,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import HostStub  # noqa: E402
@@ -36,7 +37,7 @@ class HostCase(unittest.TestCase):
     def epc(self, *args, cwd=None, env=None):
         env = {**{k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))},
                **(env or {})}
-        env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", **self.host.env())
+        env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", **self.host.env())
         return subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "epc"), *args], cwd=cwd or self.scratch,
                               env=env, capture_output=True, text=True, timeout=60)
 
@@ -365,7 +366,7 @@ class NeedsTest(HostCase):
         (self.scratch / "epicycle.json").write_text(json.dumps({"repos": {
             "repo": {"remotes": {"origin": "https://github.com/owner/repo.git"}, "check": "true"}}}))
         remote, source = self.scratch / "remote.git", self.scratch / "source"
-        env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t",
+        env = dict(os.environ, GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t",
                    GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t",
                    GIT_COMMITTER_EMAIL="t@example.invalid")
         for args in (["init", "-q", "--bare", "-b", "main", str(remote)], ["init", "-q", "-b", "main", str(source)],

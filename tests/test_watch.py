@@ -18,6 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
+GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import provider, watch  # noqa: E402
@@ -109,7 +110,7 @@ class Stub(BaseHTTPRequestHandler):
 def scratch_repo(scratch, origin, **variables):
     """A git repository at scratch with origin, and the environment to run in it."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", **variables)
+    env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", **variables)
     subprocess.run(["git", "init", "-q", scratch], env=env, check=True)
     subprocess.run(["git", "-C", scratch, "remote", "add", "origin", origin], env=env, check=True)
     return env

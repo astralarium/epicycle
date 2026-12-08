@@ -14,7 +14,7 @@ root=$(cd "$here/.." && pwd -P)
 fixtures=$here/fixtures
 
 # Isolate from the caller's git config and environment.
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_CONFIG_GLOBAL=$fixtures/gitconfig GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
 unset CLAUDE_PROJECT_DIR KIT_FIXTURE_HOOK_DELAY KIT_FIXTURE_HOOK_BUSY GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE PYTHONDONTWRITEBYTECODE

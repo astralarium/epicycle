@@ -25,6 +25,7 @@ from test_layout import off_layout_worktrees
 ROOT = Path(__file__).resolve().parent.parent
 EPC = ROOT / "bin" / "epc"
 FIXTURES = ROOT / "tests" / "fixtures"
+GITCONFIG = FIXTURES / "gitconfig"
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
 
@@ -36,12 +37,9 @@ def isolated_env(environ):
     """environ for the tests: git's and epc's variables replaced, KIT_BIN first on PATH."""
     env = {k: v for k, v in environ.items()
            if not k.startswith(("GIT_", "EPICYCLE_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
-    env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
+    env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1",
                GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.invalid",
                GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid",
-               # Off: the detached auto-maintenance a commit starts, which packs objects and rewrites
-               # .git/objects while a test clones or snapshots the repo.
-               GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="false",
                PATH=os.pathsep.join((str(KIT_BIN), environ.get("PATH", os.defpath))))
     return env
 
