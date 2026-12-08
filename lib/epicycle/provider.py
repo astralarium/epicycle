@@ -405,8 +405,9 @@ def drafted(data):
 
 
 def login(user):
-    """The login of an API user object; ghost for a deleted account."""
-    return (user or {}).get("login") or "ghost"
+    """The login of an API user object; ghost for a deleted account and a malformed one."""
+    found = user.get("login") if isinstance(user, dict) else None
+    return found if isinstance(found, str) and found else "ghost"
 
 
 # An item's name besides a URL: <n>, #<n> or <owner>/<repo>#<n>.
@@ -698,12 +699,15 @@ class Session:
         login, a bot's included."""
         key = (repo.lower(), author.lower())
         if key not in self.permissions:
+            url = self.host.permission_url(repo, author)
             try:
-                data = self.get(self.host.permission_url(repo, author))[0]
+                data = self.get(url)[0]
             except HostError as error:
                 if error.status != 404:
                     raise
                 data = {}
+            if not isinstance(data, dict):
+                raise HostError(f"{url}: malformed answer", 200)
             self.permissions[key] = (self.host.writes(data)
                                      or author.lower() == (self.token_user.get("login") or "").lower())
         return self.permissions[key]
@@ -711,12 +715,16 @@ class Session:
     @functools.cached_property
     def token_user(self):
         """The user answer of the token; {} for a token with no login."""
+        url = self.host.user_url()
         try:
-            return self.get(self.host.user_url())[0]
+            data = self.get(url)[0]
         except HostError as error:
             if error.status not in (403, 404):
                 raise
             return {}
+        if not isinstance(data, dict) or not isinstance(data.get("login") or "", str):
+            raise HostError(f"{url}: malformed answer", 200)
+        return data
 
     @functools.cached_property
     def user(self):
@@ -755,7 +763,8 @@ def open_pulls(heads):
     """The Details of the open PR of each (checkout, branch, base) of heads on the code host of the
     checkout's origin, by a trusted author: the one into base, else the newest; None without one, a
     provider for its host, a token or an answer. One Session per host serves every lookup; threads
-    read the heads' open PRs, the calling thread their authors' trust."""
+    read the heads' open PRs, the calling thread their authors' trust, asking once for an author and
+    repo whose trust read fails."""
     from concurrent.futures import ThreadPoolExecutor
     found = [provider(origin_url(root)) for root, _, _ in heads]
     sessions = {}
@@ -771,21 +780,37 @@ def open_pulls(heads):
         return sessions.get(host.name) if host is not None else None
 
     def lookup(head, origin):
-        if session(origin) is None:
+        _, branch, _ = head
+        _, repo = origin
+        held = session(origin)
+        if held is None:
             return None
         try:
-            return session(origin).head_pulls(origin[1], head[1], "open")
+            return held.head_pulls(repo, branch, "open")
         except (HostError, KeyError, TypeError, AttributeError):
             return None
+
+    # (host, repo, author) of each trust read that failed.
+    failed = set()
 
     def pick(head, origin, pulls):
         if pulls is None:
             return None
-        try:
-            pulls = [pull for pull in pulls if session(origin).trusted_open(pull)]
-        except HostError:
-            return None
-        return next((pull for pull in pulls if pull.base == head[2]), pulls[-1] if pulls else None)
+        _, _, base = head
+        host, _ = origin
+        held = session(origin)
+        kept = []
+        for pull in pulls:
+            key = (host.name, pull.repo.lower(), pull.author.lower())
+            if key in failed:
+                return None
+            try:
+                if held.trusted_open(pull):
+                    kept.append(pull)
+            except HostError:
+                failed.add(key)
+                return None
+        return next((pull for pull in kept if pull.base == base), kept[-1] if kept else None)
 
     with ThreadPoolExecutor(max_workers=LOOKUPS) as pool:
         read = list(pool.map(lookup, heads, found))

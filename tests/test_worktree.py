@@ -1072,6 +1072,53 @@ class WorktreeListTest(WorktreeTestCase):
         self.assertEqual(host.permission_requests("example/app", "alice"), 1)
         self.assertEqual(sum(path == "/user" for path in host.requests), 1, host.requests)
 
+    def test_epc_worktree_list_leaves_a_row_without_its_pr_when_the_host_answers_a_permission_read_malformed(self):
+        host, env = self.hosted()
+        host.pull("example/app", 7, "alice", head="feat/x")
+        for answer in ([], ["odd"], None):
+            with self.subTest(answer=answer):
+                host.answers["/repos/example/app/collaborators/alice/permission"] = answer
+                self.assertEqual(self.row(self.list(env=env), "feat-x/app"), "no task landed, 0 ahead of main")
+
+    def test_epc_worktree_list_leaves_rows_without_their_prs_and_reads_the_tokens_user_once_per_author_when_it_is_malformed(self):
+        host, env = self.hosted("feat/y", "feat/z")
+        host.pull("example/app", 7, "alice", head="feat/x")
+        host.pull("example/app", 8, "alice", head="feat/y")
+        host.pull("example/app", 9, "bob", head="feat/z")
+        for answer in ([], {"login": 7}, None):
+            with self.subTest(answer=answer):
+                host.answers["/user"] = answer
+                host.requests.clear()
+                out = self.list(env=env)
+                for row in ("feat-x/app", "feat-y/app", "feat-z/app"):
+                    self.assertEqual(self.row(out, row), "no task landed, 0 ahead of main")
+                self.assertLessEqual(host.requests.count("/user"), 2, host.requests)
+
+    def test_epc_worktree_list_shows_a_writers_pr_when_the_tokens_user_read_fails(self):
+        host, env = self.hosted()
+        host.pull("example/app", 7, "alice", head="feat/x")
+        host.permission("example/app", "alice", "write")
+        host.deny("/user", 500)
+        self.assertEqual(self.row(self.list(env=env), "feat-x/app"),
+                         "no task landed, 0 ahead of main, PR #7 ready into main")
+
+    def test_epc_worktree_list_leaves_out_an_open_pr_whose_authors_login_is_malformed(self):
+        host, env = self.hosted()
+        host.pull("example/app", 7, "alice", head="feat/x")
+        host.pulls["example/app"][7]["user"]["login"] = 7
+        self.assertEqual(self.row(self.list(env=env), "feat-x/app"), "no task landed, 0 ahead of main")
+
+    def test_epc_worktree_list_asks_the_host_once_for_an_authors_permission_across_features_when_the_host_refuses_it(self):
+        branches = ["feat/x", *(f"feat/{name}" for name in "abcdefg")]
+        host, env = self.hosted(*branches[1:])
+        for number, branch in enumerate(branches, 10):
+            host.pull("example/app", number, "alice", head=branch)
+        host.deny("/repos/example/app/collaborators/alice/permission")
+        out = self.list(env=env)
+        for branch in branches:
+            self.assertEqual(self.row(out, branch.replace("/", "-") + "/app"), "no task landed, 0 ahead of main")
+        self.assertEqual(host.permission_requests("example/app", "alice"), 1)
+
     def test_epc_worktree_list_shows_a_pr_titled_draft_as_draft(self):
         host, env = self.hosted()
         host.pull("example/app", 7, "alice", head="feat/x", title="Draft: feat: add x")

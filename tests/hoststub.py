@@ -4,7 +4,8 @@ Usage: with HostStub() as host: host.issue("owner/repo", 7, "alice", ...); then 
 host.env(), and with host.cli(folder) for a stub gh. host.requests holds each GET's path,
 host.writes each PATCH's, POST's and DELETE's (path, data);
 host.down() answers every request 503 until host.down(False); host.refuse(path, status) answers
-each POST and PATCH of path status until host.refuse(path, None). host.now, an ISO 8601 UTC time,
+each POST and PATCH of path status until host.refuse(path, None); host.deny(path, status) answers
+each GET of path status until host.deny(path, None). host.now, an ISO 8601 UTC time,
 is the host's clock: each answer's Date and each write's stamp; None follows the real clock.
 host.dateless leaves the Date header out of each answer.
 
@@ -35,7 +36,8 @@ class Handler(BaseHTTPRequestHandler):
     PATCH updates the answer at its path through server.patch; a POST answers server.posts[path]
     called with its data, (status, answer); a DELETE answers server.deletes[path] alike.
     server.after[path] runs once after the next GET of
-    path; server.down answers 503; server.refused[path] answers a POST or PATCH of path its status."""
+    path; server.down answers 503; server.refused[path] answers a POST or PATCH of path its status;
+    server.denied[path] a GET of path."""
 
     def date_time_string(self, timestamp=None):
         now = self.server.stub.now
@@ -60,6 +62,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         path, _, query = self.path.partition("?")
         params = {key: values[0] for key, values in urllib.parse.parse_qs(query).items()}
+        if path in self.server.denied:
+            self.answer(self.server.denied[path], {"message": "denied"})
+            return
         if path not in self.server.answers:
             self.send_response(404)
             self.end_headers()
@@ -150,6 +155,7 @@ class HostStub:
         self.server = Server(("127.0.0.1", 0), Handler)
         self.server.answers, self.server.requests, self.server.writes, self.server.after = {}, [], [], {}
         self.server.down, self.server.posts, self.server.refused, self.server.deletes = False, {}, {}, {}
+        self.server.denied = {}
         self.server.patch, self.server.stub = self.patch, self
         self.answers, self.requests, self.writes = self.server.answers, self.server.requests, self.server.writes
         self.milestones, self.issues, self.pulls = {}, {}, {}
@@ -187,6 +193,13 @@ class HostStub:
             self.server.refused.pop(path, None)
         else:
             self.server.refused[path] = status
+
+    def deny(self, path, status=403):
+        """Answers each GET of path status; None answers them again."""
+        if status is None:
+            self.server.denied.pop(path, None)
+        else:
+            self.server.denied[path] = status
 
     def patch(self, path, data):
         """Updates the entry at path with data, a milestone number taking that milestone, a PR's
