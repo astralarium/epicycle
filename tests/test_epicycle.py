@@ -784,7 +784,7 @@ class DefaultVersionTest(KitTest):
             path = self.consumer(install=False, ws="unpinned")
             result = self.epc(path, "update", ok=False)
             self.assertEqual(result.stderr, "epc update: epicycle.json: version is required; epc install pins it\n"
-                                            "epicycle.json: commit is required; epc install pins it\n")
+                                            "epc update: epicycle.json: commit is required; epc install pins it\n")
             self.assertEqual(self.versions(path), [])
         with self.subTest(pin="a number"):
             path = self.consumer(ws="number")

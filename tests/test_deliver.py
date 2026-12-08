@@ -78,7 +78,7 @@ class DeliverTest(unittest.TestCase):
             with self.subTest(span=span):
                 status, usage = epc_help(*command)
                 self.assertEqual(status, 0)
-                self.assertTrue(usage.startswith(f"usage: epc {' '.join(command)}".rstrip()))
+                self.assertRegex(usage, r"(?m)^%s( |$)" % re.escape(" ".join(("epc", *command))))
                 for option in (w for w in words if w.startswith("-")):
                     self.assertRegex(usage, r"(?<![\w-])%s(?![\w-])" % re.escape(option))
 

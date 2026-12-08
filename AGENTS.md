@@ -4,8 +4,8 @@ Shared agent workflow: skills, subagents, convention blocks, git hooks, the comm
 checker and the agent git guard. Projects pin a release of it; their workspace holds it in
 `.epicycle/<version>/`.
 
-- Layout, the consumer interface, consuming and updating: `README.md`.
-- Setup, the hooks and releases: `DEVELOPMENT.md`.
+- What a user needs: `README.md`; commands and config fields: the `bin/epc` header.
+- Setup, layout, the consumer interface, the hooks and releases: `DEVELOPMENT.md`.
 - The kit's workspace pins `main`: every command and each checkout's hooks run a working tree
   of the kit.
 - Skills: the kit's in `skills/`; its own `verify` skill in `docs/skills/verify/`.

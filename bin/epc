@@ -1,281 +1,122 @@
 #!/usr/bin/env python3
-"""Pins a checkout to a kit release, fills its marked blocks and examines it; builds and
-refreshes the workspace around the checkouts.
+"""Builds a workspace around a project's checkouts, pins each to a kit release and keeps its
+worktrees, hooks and host bookkeeping.
 
-Usage:
-  epc install [<version>]
-  epc update [<version>]
-  epc doctor
-  epc sync
-  epc watch [--pr <item>...] [-R <owner>/<repo>] [--since <time>]
-  epc pr view <item> [-R <owner>/<repo>] [--untrusted]
-  epc issue view <item> [-R <owner>/<repo>] [--untrusted]
-  epc pr needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
-  epc issue needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
-  epc pr ready <item> [-R <owner>/<repo>]
-  epc epic refresh <item> [-R <owner>/<repo>]
-  epc hook <name> [<git's arguments>]
-  epc guard < <PreToolUse payload> | epc guard --cwd <dir> -- <command>
-  epc init [<dir>]
-  epc clone [<name>=]<url>... [--dir <dir>]
-  epc convert [[<name>=]<path>...] [--dir <dir>] [--worktrees] [--dry-run]
-  epc repo add [<name>=]<url>...
-  epc worktree add <branch> [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
-  epc worktree add --task <task> <feature branch> [--repo <name>] [--title <title>]
-  epc worktree remove <branch>...
-  epc worktree remove --task <task> <feature branch>
-  epc worktree squash <task> [<feature branch>] -m <message>
-  epc worktree list
+Usage: epc [--kit <version>] <command> [<arguments>]; epc <command> -h prints the command's
+paragraph; --kit runs that release.
 
-  install   in the checkout holding the current directory: pins <version> (default: the pinned
-            one, else the workspace's), places its version folder, fills the marked blocks from
-            that folder's `blocks/`, adds the conventions block to `AGENTS.md` (creating it) when
-            the kit has one, `@AGENTS.md` to `CLAUDE.md` (creating it), and writes the repo's hook
-            shims (lib/epicycle/hooks.py), leaving the code host untouched, warning of a config
-            holding no check; a repo without `epicycle.json` gains one holding the pin and its
-            workspace entry's check and checkout; in a workspace outside
-            any checkout, pins the workspace at <version>, places its version folder and has that
-            version's bin/epc write the harness (lib/epicycle/harness.py), each repo keeping its
-            own pin
-  update    without <version>, moves to the newest release and prints the release notes since
-            the pin, also when it refuses, or says it is already there; with one, installs it;
-            in a workspace outside any checkout, moves the workspace's pin and repoints the
-            harness's links
-  doctor    from anywhere in a workspace, names each missing or stale piece of it: a git below
-            2.39; the workspace's config, pin, version folder and harness; in each repo's
-            primary checkout, its config (a removed field with its home) and pin, its blocks
-            against its pinned version's (a retired one with its replacement), the conventions
-            block in `AGENTS.md`, a `CLAUDE.md` importing `AGENTS.md`, a leftover `## Workflow`
-            section of `AGENTS.md` (each key with its home), the verify block of the verify
-            skill, where the project holds one, its shims and `core.hooksPath` where it holds
-            `epicycle.json`, and each leftover of the kit copy with its new home; a checkout
-            pinning another version than this kit is examined by that version's bin/epc; notes
-            each repo holding no check, each workspace entry's check or checkout the repo's own
-            `epicycle.json` also holds, each repo pinned at another version than the workspace
-            and each version folder no pin names; names each linked worktree git records outside
-            the workspace while a place of the layout holds it, as after a move, with the fix epc
-            sync; writes nothing, naming a missing version folder; feature and task worktrees are
-            pre-commit's to verify
-  sync      from anywhere in a workspace: clones each repo the config lists and the disk lacks,
-            with its shims, setup and peers, naming a checkout under main the config omits; in
-            each repo: runs git worktree repair in the primary checkout, naming each linked
-            worktree at its place of the layout; fetches origin and fast-forwards the primary
-            checkout to its upstream; then removes each feature folder whose branches all merged
-            into origin's default branch or their base as origin holds it (a repo without an
-            origin: its local branches), with its peers and landed task folders, as worktree
-            remove does, keeping and naming a refused one, one whose branch sits at its start
-            commit (`branch.<branch>.epicycleStart`) and one whose branch holds no start commit;
-            moves each clean peer of a feature folder left to origin's default branch; deletes
-            each version folder no pin names; adds and fetches each listed remote a primary
-            lacks, naming a remote whose URL differs and one the config omits, changing neither;
-            after the fast-forwards, on GitHub, skipped with a warning without a token: checks
-            the line of each task a `Task:` trailer of a feature's <base>..<branch> names on the
-            feature issue, appending a line it lacks, and sets an open task folder's Planned
-            line In progress; opens the draft PR of each feature branch origin holds ahead of
-            its base where none belongs to the feature; moves each open PR whose base is the
-            head of a feature's merged PR to that PR's base; closes as completed each feature
-            issue whose PRs merged in every repo holding its branch, none open and no unchecked
-            item under Needs you; assigns the user to each open item, opened by an author with
-            write access, whose Needs you holds an unchecked box, and unassigns them where its
-            list holds none; then refreshes the lists of each epic an open milestone names,
-            as epic refresh does; runs each repo's prune from its primary checkout; a failed
-            step is reported, exits 1 and the rest runs (lib/epicycle/sync.py)
-  watch     waits for a change the user or CI made to the PRs and issues of every repo of the
-            workspace (else the checkout's; -R one repo), or to the PRs --pr names: a state, the
-            assignees, a box checked under Needs you, a comment or review by an author with
-            write access, a PR's pending checks finished, a new item by such an author; prints a
-            line per change, then `since <time>`, the --since of the following watch, and exits
-            0; --since <time> (ISO 8601, UTC unless it names an offset) also counts the changes
-            dated from then on; a repo on another host is skipped; GitHub alone
-            (lib/epicycle/watch.py)
-  pr view, issue view
-            prints the PR or issue <item> with its comments and reviews; text by authors
-            without write access is left out and counted, --untrusted prints it fenced; GitHub
-            alone (lib/epicycle/items.py)
-  pr needs, issue needs
-            lists `- [ ] <text>` under Needs you of <item>, in place of a placeholder, and assigns
-            the user, a ready PR returning to draft (a `Draft: ` title prefix where the host
-            refuses drafts); --done checks the item whose text equals <text>, else the one
-            holding it, else the one unchecked item, and unassigns the user once none is left
-            unchecked; then refreshes the lists of the item's epic; GitHub alone
-            (lib/epicycle/items.py)
-  pr ready  marks the PR <item> ready, a `Draft: ` title prefix removed, and returns at once;
-            refuses while its head's checks are pending or failed, or an item under Needs you is
-            unchecked, naming each; a head with no checks holding a workflow file stays pending
-            10 minutes from the later of its commit and the PR's opening or reopening; then
-            writes `Nothing: ready to merge.` where Needs you holds no list, unassigns the user
-            and refreshes the lists of its epic; GitHub alone (lib/epicycle/items.py)
-  epic refresh
-            rewrites the lists between the two `<!-- epc-lists -->` lines of the epic issue
-            <item>: its sub-issues with their PRs, and the other open issues of its milestones,
-            those whose description holds `Epic: <owner>/<repo>#<n>`; a body without the lines
-            gains them after its first section; GitHub alone (lib/epicycle/epic.py)
-  hook      runs this kit's hooks/<name> in the checkout holding the current directory, with
-            git's arguments and standard input; the repo's shims call it (lib/epicycle/hooks.py);
-            in a checkout holding no `epicycle.json`, the Git LFS pass-through alone; refuses
-            outside a workspace, naming epc convert, or in a linked worktree of a workspace's
-            primary checkout `epc convert --worktrees <ws>`, which moves it in
-  guard     the agent guard the harness's pre-command hooks call: judges the command against
-            the checkout it targets, by the workspace layout; exits 0 to allow, 2 with the
-            reason on stderr to block; a target outside a workspace runs unguarded; blocks
-            gh pr view --comments, gh issue view --comments and gh pr checkout, naming the epc
-            form (lib/epicycle/guard.py)
-  init      outside a workspace and any checkout, builds an empty one at <dir> (default: the
-            current directory): its `epicycle.json` with no repos and the newest release's pin,
-            that version's folder and the harness (lib/epicycle/workspace.py)
-  clone     outside a workspace, builds one at <dir> as init then repo add do (<dir> defaults to
-            the repo's name with one URL and is required with several), pinned at the newest
-            release a repo pins, else the newest release; a rerun keeps the checkouts and the
-            workspace's `epicycle.json` (lib/epicycle/workspace.py)
-  convert   builds a plan first, every move with its final path, every refusal with its fix and
-            what the user updates by hand; --dry-run prints it, changes nothing, fetches nothing
-            and exits 1 where a refusal stands; a run refuses on any refusal, else prints the plan
-            and executes it. One <path> (default: the current directory) without --dir: the
-            checkout holding it becomes a workspace in place, its folder the workspace and the
-            checkout moving to its `main/<repo>`, carrying all it holds; a folder of checkouts
-            becomes a workspace holding each at `main/<repo>`, the repo named for its folder.
-            Several, or --dir: each checkout joins one workspace at <dir> (default: the folder each
-            sits in, its other checkouts staying), an existing workspace included, which lists them
-            and gives its folders their peers; a checkout is named <name>, else for its origin.
-            Inside a workspace, the workspace is laid out again, and a folder holding a checkout of
-            no repo of it is refused. Each linked worktree outside the layout becomes a feature:
-            --worktrees moves it to `<branch folder>/<repo>`, a worktree inside the primary's tree
-            travelling with it first, and runs its setup; without --worktrees it refuses, printing
-            the plan. A worktree at its place in the layout stays, peers included. A bare repo
-            becomes the primary checkout under --worktrees alone: the worktree on the default
-            branch folds into it, else git checks that branch out afresh; a plain bare clone
-            converts in place and gains origin's fetch refspec. Prints a suggested `epicycleBase`
-            and `epicycleStart` of each feature with the `git config` commands setting them, and
-            writes none. Repairs the linked worktrees, checks git lists each moved one at its
-            place, removes the folders the moves emptied, then writes the config with each remote
-            of each checkout, the pin, the shims, setup and the harness as clone does. Refuses,
-            before anything moves: a checkout or moving worktree mid-rebase, merge, bisect,
-            cherry-pick or revert; a moving worktree locked, detached, missing, holding checked-out
-            submodules, or whose place is taken, kept or shared with another branch; a move across
-            filesystems; a mirror clone; a fold of a worktree holding per-worktree config,
-            sparse-checkout, submodules or per-worktree refs; a pin whose version folder cannot be
-            placed. Prunes, unlocks and switches nothing. A failed move puts every checkout and
-            worktree back; a rerun keeps the checkouts and the workspace's `epicycle.json`
-            (lib/epicycle/workspace.py)
-  repo add  from anywhere in a workspace, adds each repo <url> as <name> (default: the repo's
-            name, as git clone names it): clones each into `main/<name>` and checks its config
-            and hooks before listing any, one failure removing every clone; lists them under the
-            workspace's repos, writes each one's shims where it holds its own `epicycle.json`,
-            runs setup and refreshes the harness once; moves no checkout; gives each feature and
-            task folder made without --peers a peer of each new repo, as worktree add does;
-            refuses a name another repo holds, ignoring case, suggesting `<owner>-<name>=<url>`,
-            an origin another repo holds and a repo whose own `epicycle.json` or hooks the kit
-            refuses; a rerun keeps the checkouts (lib/epicycle/workspace.py)
-  worktree add
-            from anywhere in a workspace, adds the feature worktree of <branch> at `<branch
-            folder>/<repo>` in each --repo, a list separated by commas (default: the repo holding
-            the current directory, else the workspace's one repo): after a fetch of origin, an
-            existing local branch as it is, else a new branch from <base> (default: the feature
-            issue's `- Base:` line, else the base the branch holds in another repo, else origin's
-            default branch), refusing a name origin holds and a <base> differing from the issue's
-            line, writing the line into an issue without one; writes the base's branch name and a
-            new branch's start commit to `branch.<branch>.epicycleBase` and
-            `branch.<branch>.epicycleStart`; with
-            --task, the task worktree at `.tasks/<branch folder>/<task>/<repo>` on
-            `task/<branch>/<task>`, from the feature branch's head, setting the task's line on
-            the feature issue (the open issue titled "`<branch>`: <summary>") In progress and
-            refusing first a feature without its issue and a task without a line, which
-            --title appends; a host failure warns; git names the worktree after the
-            branch folder, a task's adding -<task>; fills the folder with every other repo as a
-            peer: detached, locked with the reason `epicycle peer`, at origin's default branch in a
-            feature folder (--peers: the named repos alone, or none; written to
-            `branch.<branch>.epicyclePeers`, which a later add and the task folders follow), at the
-            feature folder's HEAD for it in a task folder; git names a peer -<branch folder>, a task
-            folder's --<branch folder>-<task>; a --repo whose folder holds a clean peer puts that
-            peer on the branch and unlocks it; warns of a --repo with no check in its own config
-            or the workspace's; runs each worktree's setup, a failing one keeping its worktree
-            (lib/epicycle/worktree.py)
-  worktree remove
-            from anywhere in a workspace, removes the feature worktree of each <branch> in each
-            repo, or with --task the task worktree of the feature branch, with the folder's
-            peers: runs each one's teardown, a failing one keeping its worktree, then removes it
-            with its ignored files, a peer unlocked first, its branch with its config and the
-            folders left empty; refuses, naming every refusal of every branch before removing
-            any, a worktree with uncommitted changes, a lock other than a peer's or checked-out
-            submodules, a feature holding task worktrees, a feature branch holding commits
-            outside origin's default branch and its base (`branch.<branch>.epicycleBase`,
-            default: the default branch) and a task whose HEAD sits outside its feature branch
-            or whose branch holds changes outside it, by `git merge-tree --write-tree`
-            (lib/epicycle/worktree.py)
-  worktree squash
-            from anywhere in a workspace, lands <task> of <feature branch> (default: the feature
-            of the folder holding the current directory) as one commit of <message> and the
-            trailer `Task: <task>`: in the task worktree, detaches at the feature branch's head,
-            squashes the task branch with `git merge --squash`, or, onto a feature branch
-            rewritten under the task, applies the task's net change with `git apply --3way`;
-            refuses a result whose change differs from the task's, by `git patch-id`, and a
-            message the commit-msg rules refuse; runs the check in the task worktree where the
-            pre-commit hook leaves it out (no shim or no `epicycle.json`); commits, the hooks
-            running; then fast-forwards the feature worktree to the commit, building once more
-            onto a feature branch moved meanwhile, pushes the feature branch to origin, checks
-            the task's line on the feature issue with the commit, opens the feature's draft PR
-            where none of the repo belongs to it, a host failure warning, and removes the task
-            folder as worktree remove does; a conflict, a failed commit or an interruption puts
-            the task worktree back on its branch, the feature branch unchanged, and names the
-            next step; prints each git command that changes a ref, the index or a worktree
-            (lib/epicycle/worktree.py)
-  worktree list
-            from anywhere in a workspace, prints the primary checkouts, then each feature folder:
-            its branch, and per repo the path, the last landed task (the newest `Task:` trailer of
-            the commits ahead of the base and that commit's summary), the commits ahead of its base
-            (`branch.<branch>.epicycleBase`, default: the branch it lands on) and its open PR
-            (number, draft or ready, base) through the origin's provider CLI (`gh` for GitHub),
-            empty without the CLI or a remote on its host; then its peers and each open task
-            folder's checkouts, listed under the feature branch where the feature has no folder;
-            then, under "checkouts in trouble", each folder no one branch takes, with the reason and
-            its task folders, and each task worktree holding a branch in place of its task branch;
-            paths relative to the workspace root, worktrees outside the layout left out
-            (lib/epicycle/listing.py)
+epc init [<dir>]
+  Builds an empty workspace at <dir> (default: the current directory), pinned at the newest
+  release.
 
-init, clone, convert, repo add, install, update, sync and worktree add, remove and squash refuse
-a git below 2.39, naming the git found; doctor names it. install, update, doctor, sync, repo add
-and worktree refuse outside a workspace, naming epc convert. A release is an annotated tag
-vMAJOR.MINOR.PATCH on the kit's remote; its message holds the release notes. Releases order by
-semantic version; a <version> of 1.2.3 names v1.2.3. A version folder is
-`<workspace>/.epicycle/<version>/`, the release's tree, fetched at its first use
-(lib/epicycle/launcher.py).
+epc clone [<name>=]<url>... [--dir <dir>]
+  Builds a workspace at <dir> holding each repo at `main/<name>`; <dir> defaults to the repo's
+  name with one URL. A rerun keeps the checkouts.
 
-Runs in the git checkout holding the current directory, configured by `epicycle.json` at
-its root (fields in brackets are optional):
+epc convert [[<name>=]<path>...] [--dir <dir>] [--worktrees] [--dry-run]
+  Turns the checkout holding <path> (default: the current directory) into a workspace in
+  place, or gathers several checkouts into the workspace at <dir>. --worktrees moves linked
+  worktrees into the layout as features; --dry-run prints the plan, each refusal with its fix,
+  and changes nothing.
 
-  version, commit   the pinned kit version and commit; install writes them
-  [check]           the project's check, run from the checkout root: a command, or commit
-                    (pre-commit runs it on every commit) and [merge] (what passes before a
-                    merge; default: commit); a command string names both; without one,
-                    commits pass with a warning
+epc repo add [<name>=]<url>...
+  Clones each repo into `main/<name>` and lists it in the workspace.
+
+epc sync
+  Brings the workspace to its config and its host: clones missing repos, fast-forwards each
+  primary checkout, removes merged feature folders, and reconciles feature issues, PRs and
+  epic lists.
+
+epc install [<version>]
+  In a checkout: pins <version> (default: the pin, else the workspace's), fills the marked
+  blocks and writes the hook shims; a repo new to the kit gains `epicycle.json`, the
+  conventions block in `AGENTS.md` and `@AGENTS.md` in `CLAUDE.md`. Outside any checkout: pins
+  the workspace and writes its harness. What a repo holds for the kit: the kit's
+  `DEVELOPMENT.md`, The consumer interface.
+
+epc update [<version>]
+  Moves the pin to <version> (default: the newest release) and prints the release notes since
+  the old pin; make the edits they name in the same change.
+
+epc doctor
+  Names each missing or stale piece of the workspace and of each repo's primary checkout;
+  writes nothing.
+
+epc worktree add <branch> [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
+epc worktree add --task <task> <feature branch> [--repo <name>] [--title <title>]
+  Adds the feature worktree of <branch> at `<branch folder>/<repo>`, a new branch starting at
+  <base> (default: the feature issue's Base line, else the base the branch holds in another
+  repo, else origin's default branch); every other repo joins the folder as a peer. --task
+  adds the task worktree at `.tasks/<branch folder>/<task>/<repo>` on `task/<branch>/<task>`.
+
+epc worktree squash <task> [<feature branch>] -m <message>
+  Lands <task> on its feature branch as one checked commit of <message> and `Task: <task>`,
+  pushes the feature branch, checks the task on the feature issue, opens the feature's draft
+  PR and removes the task folder. A failure leaves the feature branch unchanged.
+
+epc worktree remove <branch>...
+epc worktree remove --task <task> <feature branch>
+  Removes each feature folder, or the task folder, with its peers and branch; refuses
+  uncommitted work and unmerged commits.
+
+epc worktree list
+  Prints each feature folder: its branch, last landed task, commits ahead of its base and PR;
+  then the checkouts in trouble.
+
+epc watch [--pr <item>...] [-R <owner>/<repo>] [--since <time>]
+  Waits for a change the user or CI makes to the workspace's PRs and issues, or to the PRs
+  --pr names; prints a line per change, then `since <time>`, the next watch's --since.
+
+epc pr view <item> [-R <owner>/<repo>] [--untrusted]
+epc issue view <item> [-R <owner>/<repo>] [--untrusted]
+  Prints <item> with its comments and reviews; text by authors without write access is
+  counted, or with --untrusted printed fenced.
+
+epc pr needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
+epc issue needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
+  Lists <text> under Needs you of <item> and assigns the user, a ready PR returning to draft;
+  --done checks the item and unassigns the user once none is left.
+
+epc pr ready <item> [-R <owner>/<repo>]
+  Marks the PR ready to merge; refuses while a check is pending or failed or an item under
+  Needs you is unchecked.
+
+epc epic refresh <item> [-R <owner>/<repo>]
+  Rewrites the lists of the epic issue <item>: its features with their PRs and its
+  milestones' other open issues.
+
+epc hook <name> [<git's arguments>]
+  Runs the kit's git hook <name>; the repo's hook shims call it.
+
+epc guard < <PreToolUse payload>
+epc guard --cwd <dir> -- <command>
+  The agent guard, which an agent's pre-command hook calls: exits 0 to allow <command>, 2 with
+  the reason on stderr to block it; a target outside a workspace passes.
+
+An <item> is <n>, #<n>, <owner>/<repo>#<n> or its URL; the host is GitHub. A <version> names a
+release, an annotated tag vMAJOR.MINOR.PATCH whose message holds the release notes; 1.2.3 names
+v1.2.3. Inside a workspace, epc runs the release it pins, from `.epicycle/<version>/`. The
+commands that change a workspace need git 2.39 or later.
+
+A checkout's `epicycle.json`, at its root (fields in brackets are optional; any other is
+refused):
+
+  version, commit   the pinned kit release; install writes them
+  [check]           the project's check, run from the checkout root: a command, or commit (run
+                    on every commit) and [merge] (run before a merge; default: commit);
+                    without one, commits pass with a warning
   [checkout]        commands run from a checkout's root: [setup] after its creation,
                     [teardown] before its removal, [prune] sweeping leftovers of checkouts gone
 
-Any other field is refused. A workspace is a folder, itself no checkout, holding an
-`epicycle.json` with repos; each checkout sits under its repo's name: `main/<repo>`,
-`<branch folder>/<repo>`, `.tasks/<branch folder>/<task>/<repo>` (lib/epicycle/config.py,
-lib/epicycle/layout.py):
+The workspace's `epicycle.json`, in its folder:
 
-  repos             repo name -> remotes (remote name -> URL, origin required) and, for a repo
-                    holding no `epicycle.json`, its [check] and [checkout] as above;
-                    worktree add, squash and doctor warn of a repo with no check in either;
-                    may be empty, and a listed repo's primary checkout may be absent. A name
-                    is its folder: letters, digits, ., _ and -, opening with neither . nor -;
-                    names equal ignoring case and two repos with one origin are refused
-  [version, commit] the workspace's kit pin; version main, with no commit, runs the kit's
-                    primary checkout in place (lib/epicycle/launcher.py)
+  repos             repo name -> its remotes (remote name -> URL, origin required) and, for a
+                    repo holding no `epicycle.json`, its [check] and [checkout]
+  [version, commit] the workspace's pin; version main runs the kit's primary checkout in place
 
-Any other field is refused. A checkout takes its own `epicycle.json`, else its repo's entry in
-the workspace's. Git LFS is on where a tracked `.gitattributes` sets
-`filter=lfs` on a non-comment line; pre-push refuses every update of the remote's default branch.
-
-A checkout of the kit itself (it holds `bin/epc` and `lib/epicycle/`) runs its working tree:
-doctor reads its `blocks/`, and install and update refuse.
-
-Environment: EPICYCLE_REMOTE (git URL of the kit), EPICYCLE_ARCHIVE (archive URL with
-{commit}), EPICYCLE_CACHE (archive cache directory); watch, sync, pr, issue and epic: EPICYCLE_GITHUB_API
-(API base URL), GH_TOKEN (default: `gh auth token`); sync, pr needs, pr ready and issue needs:
-EPICYCLE_USER (the user's login; default: the token's).
+Environment: EPICYCLE_REMOTE (the kit's git URL), EPICYCLE_ARCHIVE (archive URL with
+{commit}), EPICYCLE_CACHE (archive cache folder), GH_TOKEN (default: `gh auth token`),
+EPICYCLE_GITHUB_API (API base URL), EPICYCLE_USER (the user's login; default: the token's).
 """
 
 import os
@@ -286,6 +127,26 @@ sys.dont_write_bytecode = True  # runs leave no __pycache__ in lib/
 # The kit holding this command: bin/epc.
 KIT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(KIT / "lib"))
+
+def command_help(words):
+    """The header's paragraphs whose usage lines open with `epc <words>`; the whole header for no
+    words."""
+    if not words:
+        return __doc__.strip()
+    usage = " ".join(("epc", *words))
+    return "\n\n".join(p for p in __doc__.strip().split("\n\n")
+                       if any(line == usage or line.startswith(usage + " ") for line in p.splitlines()))
+
+
+def refuse(label, error):
+    """Prints each line of the refusal error as its own line, `epc <label>: <line>`."""
+    for line in filter(None, str(error).splitlines()):
+        print(f"epc {label}: {line}", file=sys.stderr)
+
+
+if __name__ == "__main__" and sys.argv[1:2] in (["guard"], ["hook"]) and sys.argv[2:] in (["-h"], ["--help"]):
+    print(command_help(sys.argv[1:2]))
+    sys.exit(0)
 
 # guard and hook run on every agent command and git hook: each loads its own modules alone.
 if __name__ == "__main__" and sys.argv[1:2] == ["guard"]:
@@ -331,7 +192,7 @@ if __name__ == "__main__" and sys.argv[1:2] == ["hook"]:  # git's arguments pass
     try:
         sys.exit(hook(sys.argv[2:]))
     except (Failure, layout.LayoutError) as error:
-        print(f"epc hook: {error}", file=sys.stderr)
+        refuse("hook", error)
         sys.exit(1)
 
 import argparse  # noqa: E402
@@ -1119,6 +980,29 @@ def since_time(text):
         raise argparse.ArgumentTypeError(f"{text!r} is no ISO 8601 time") from None
 
 
+class Help(argparse.Action):
+    """-h: prints the command's paragraph of the header and exits 0."""
+
+    def __init__(self, option_strings, dest, **kwargs):
+        super().__init__(option_strings, dest, nargs=0, help=argparse.SUPPRESS)
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        print(command_help(parser.prog.split()[1:]))
+        parser.exit()
+
+
+class Parser(argparse.ArgumentParser):
+    """A parser whose -h prints the command's paragraph of the header and whose error is one line."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **{**kwargs, "add_help": False})
+        self.add_argument("-h", "--help", action=Help)
+
+    def error(self, message):
+        print(f"{self.prog}: {message}; {self.prog} -h prints its usage", file=sys.stderr)
+        self.exit(2)
+
+
 # The commands that change nothing; each other one refuses a git below kit_config.GIT_FLOOR.
 READ_ONLY = ("doctor", "watch", "worktree list", "pr view", "issue view")
 
@@ -1127,72 +1011,61 @@ def main():
     if sys.argv[1:2] == ["check"]:
         print("epc check: renamed; run epc doctor", file=sys.stderr)
         return 1
-    parser = argparse.ArgumentParser(prog="epc", description="Pin, fill and examine a checkout; build its workspace.")
+    parser = Parser(prog="epc")
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("install", "update"):
         commands.add_parser(name).add_argument("version", nargs="?")
     commands.add_parser("doctor")
     commands.add_parser("sync")
-    commands.add_parser("init").add_argument("dir", nargs="?", help="the workspace's folder (default: the current "
-                                                                    "directory)")
+    commands.add_parser("init").add_argument("dir", nargs="?")
     sub = commands.add_parser("clone")
     sub.add_argument("urls", nargs="+", metavar="[NAME=]URL")
-    sub.add_argument("--dir", help="the workspace's folder (default: the repo's name, with one URL)")
+    sub.add_argument("--dir")
     sub = commands.add_parser("convert")
     sub.add_argument("paths", nargs="*", metavar="[NAME=]PATH")
-    sub.add_argument("--dir", help="the folder of the workspace the checkouts join")
-    sub.add_argument("--worktrees", action="store_true", help="move each linked worktree outside the layout to "
-                     "its branch folder, and make a bare repo a primary checkout")
-    sub.add_argument("--dry-run", action="store_true", help="print the plan and change nothing")
+    sub.add_argument("--dir")
+    sub.add_argument("--worktrees", action="store_true")
+    sub.add_argument("--dry-run", action="store_true")
     sub = commands.add_parser("repo").add_subparsers(dest="action", required=True).add_parser("add")
     sub.add_argument("urls", nargs="+", metavar="[NAME=]URL")
     actions = commands.add_parser("worktree").add_subparsers(dest="action", required=True)
     sub = actions.add_parser("remove")
-    sub.add_argument("branches", nargs="+", metavar="branch",
-                     help="a feature branch; with --task, the task's one feature branch")
-    sub.add_argument("--task", help="remove the task worktree of the feature branch")
+    sub.add_argument("branches", nargs="+", metavar="branch")
+    sub.add_argument("--task")
     sub = actions.add_parser("squash")
-    sub.add_argument("task", help="the task to land")
-    sub.add_argument("branch", nargs="?", help="its feature branch (default: the feature of the folder holding the "
-                     "current directory)")
-    sub.add_argument("-m", "--message", required=True, help="the commit message; the Task trailer follows it")
+    sub.add_argument("task")
+    sub.add_argument("branch", nargs="?")
+    sub.add_argument("-m", "--message", required=True)
     actions.add_parser("list")
     sub = actions.add_parser("add")
-    sub.add_argument("branch", help="the feature branch; with --task, the task's feature branch")
-    sub.add_argument("--task", help="add the task worktree of the feature branch")
-    sub.add_argument("--title", help="the title of a task line the feature issue lacks")
-    sub.add_argument("--base", help="the branch a new feature branch starts from (default: the feature issue's Base line, "
-                     "else the base the branch holds, else origin's default branch)")
-    sub.add_argument("--repo", dest="repos", action="append", default=[], metavar="NAME",
-                     help="repos of the workspace, separated by commas; repeat for more")
-    sub.add_argument("--peers", metavar="NAME,…|none", help="the repos the feature folder holds as peers "
-                     "(default: every other repo)")
+    sub.add_argument("branch")
+    sub.add_argument("--task")
+    sub.add_argument("--title")
+    sub.add_argument("--base")
+    sub.add_argument("--repo", dest="repos", action="append", default=[], metavar="NAME")
+    sub.add_argument("--peers", metavar="NAME,…|none")
     sub = commands.add_parser("watch")
-    sub.add_argument("--pr", dest="prs", nargs="+", action="extend", default=[], metavar="ITEM",
-                     help="watch these PRs alone: <n>, #<n>, <owner>/<repo>#<n> or its URL")
-    sub.add_argument("-R", "--repo", metavar="OWNER/REPO", help="the repo to watch, or of a bare number")
-    sub.add_argument("--since", type=since_time, metavar="TIME",
-                     help="count the changes dated at or after TIME (ISO 8601)")
+    sub.add_argument("--pr", dest="prs", nargs="+", action="extend", default=[], metavar="ITEM")
+    sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
+    sub.add_argument("--since", type=since_time, metavar="TIME")
     for kind in ("pr", "issue"):
         actions = commands.add_parser(kind).add_subparsers(dest="action", required=True)
         sub = actions.add_parser("view")
-        sub.add_argument("item", help="<n>, #<n>, <owner>/<repo>#<n> or its URL")
-        sub.add_argument("-R", "--repo", metavar="OWNER/REPO", help="the repo of a bare number")
-        sub.add_argument("--untrusted", action="store_true",
-                         help="print the text of authors without write access, fenced")
+        sub.add_argument("item")
+        sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
+        sub.add_argument("--untrusted", action="store_true")
         sub = actions.add_parser("needs")
-        sub.add_argument("item", help="<n>, #<n>, <owner>/<repo>#<n> or its URL")
-        sub.add_argument("text", nargs="?", help="the item for the user, one line")
-        sub.add_argument("--done", nargs="?", const=True, metavar="TEXT",
-                         help="check the item TEXT names, or the one unchecked item")
-        sub.add_argument("-R", "--repo", metavar="OWNER/REPO", help="the repo of a bare number")
+        sub.add_argument("item")
+        sub.add_argument("text", nargs="?")
+        sub.add_argument("--done", nargs="?", const=True, metavar="TEXT")
+        sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
         if kind == "pr":
             sub = actions.add_parser("ready")
-            sub.add_argument("item", help="<n>, #<n>, <owner>/<repo>#<n> or its URL")
-            sub.add_argument("-R", "--repo", metavar="OWNER/REPO", help="the repo of a bare number")
+            sub.add_argument("item")
+            sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
     sub = commands.add_parser("epic").add_subparsers(dest="action", required=True).add_parser("refresh")
-    sub.add_argument("item", help="the epic issue: <n>, #<n>, <owner>/<repo>#<n> or its URL")
-    sub.add_argument("-R", "--repo", metavar="OWNER/REPO", help="the repo of a bare number")
+    sub.add_argument("item")
+    sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
     args = parser.parse_args()
     label = " ".join(filter(None, (args.command, getattr(args, "action", None))))
     try:
@@ -1244,7 +1117,7 @@ def main():
             return sync.sync()
         return install(args, update=args.command == "update")
     except (Failure, workspace.Failure, launcher.Failure, layout.LayoutError) as error:
-        print(f"epc {label}: {error}", file=sys.stderr)
+        refuse(label, error)
         return 1
 
 

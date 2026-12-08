@@ -59,8 +59,8 @@ class StatusBoardTest(unittest.TestCase):
         self.assertIn("On a host without draft PRs, a ready PR whose title opens with `Draft: ` is a draft.",
                       flat(ROOT / "README.md"))
 
-    def test_the_readmes_status_board_gives_each_board_state_by_draft_and_assignment(self):
-        board = section(flat(ROOT / "README.md"), "Status board")
+    def test_the_readmes_daily_use_gives_each_board_state_by_draft_and_assignment(self):
+        board = section(flat(ROOT / "README.md"), "Daily use")
         for state in ("a draft PR assigned to no one has agents working;",
                       "a draft PR with an assignee has an item of yours pending",
                       "a ready PR, assigned to no one, means merge now;",

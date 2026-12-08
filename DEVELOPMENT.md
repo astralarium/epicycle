@@ -1,6 +1,7 @@
 # Development
 
-Workflow and conventions: `AGENTS.md`. The consumer interface: `README.md`.
+What a user needs: `README.md`. Workflow and conventions: `AGENTS.md`. Commands and config
+fields: the `bin/epc` header.
 
 ## Setup
 
@@ -9,7 +10,7 @@ The kit runs on git 2.39 or later and Python 3.9 or later. Git 2.39 is the oldes
 stated here. `GIT_FLOOR` in `lib/epicycle/config.py` holds it: the commands that change a workspace refuse a
 git below it, and `epc doctor` names one.
 
-Once per machine, build the kit's workspace (`README.md`, Install):
+Once per machine, build the kit's workspace:
 
 ```sh
 pipx install epicycle
@@ -22,6 +23,36 @@ The workspace pins `main`: every command runs the working tree of the primary ch
 After editing a block in `blocks/`, copy its text between its markers in `AGENTS.md` or the
 `verify` skill.
 
+## Layout
+
+| Path | Holds |
+|---|---|
+| `skills/`, `agents/` | skills and subagents; the workspace links them all, each agent also as a Codex agent in `.codex/agents/<name>.toml` |
+| `blocks/` | shared text a project keeps between `<!-- epicycle:<name> -->` markers: `conventions`, `verify`, `ui-workflow`, `ui-driver`, `workspace` |
+| `hooks/` | git hooks |
+| `bin/` | `epc` and the commit checker |
+| `lib/` | modules behind `bin/` |
+| `pyproject.toml`, `packaging/`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py` | the PyPI package `epicycle`, installing the `epc` command |
+
+## The consumer interface
+
+A workspace holds a project's repos and, in `.epicycle/<version>/`, each kit release they pin.
+A repo holds for the kit what follows; `epc install` writes the config, the conventions block and
+`CLAUDE.md` where they are missing:
+
+| Item | Where |
+|---|---|
+| Conventions | `AGENTS.md`, the `conventions` block; a `CLAUDE.md` imports it with a line `@AGENTS.md` |
+| Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `conventions` block |
+| Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, if any | `AGENTS.md`, the project's own sections naming them; deliver and the agents follow what it names |
+| Kit config | `epicycle.json` (fields: the `bin/epc` header) |
+| The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.commit` |
+| UI driver, if any | a workflow skill opening with `ui-workflow` (then Driver, Launch and session, Limits) and a driver agent opening with `ui-driver` (then Tools, App notes); a Codex `.toml` agent holds its block in `developer_instructions` |
+
+Each block names the project sections that follow it. `epc update`, in one change on a branch,
+moves the pin and prints the release notes since it, the `BREAKING CHANGE:` footers naming the
+edits each consumer makes.
+
 ## Git hooks and agent guard
 
 | Hook | Refuses |
@@ -30,11 +61,15 @@ After editing a block in `blocks/`, copy its text between its markers in `AGENTS
 | `commit-msg` | a message outside the Git section of `AGENTS.md`; any well-formed scope passes |
 | `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch |
 
-`git push --no-verify`, the user's own override, skips `pre-push` and its Git LFS upload.
+`git push --no-verify`, the user's own override, skips `pre-push` and its Git LFS upload. Git LFS
+is on where a tracked `.gitattributes` sets `filter=lfs` on a non-comment line.
 
 The agent guard, `epc guard`, runs from the workspace's `.claude/settings.json` (Claude Code)
 and `.codex/hooks.json` (Codex: approve the hook with `/hooks`, again after a change to
-`.codex/hooks.json`).
+`.codex/hooks.json`). Another agent's pre-command hook calls it with
+`exec epc guard --cwd "$PWD" -- "$1"`, `$1` the command about to run. To see it at work, ask an
+agent to run `git stash drop 'stash@{9999}'`: the guard blocks it; unguarded, git reports that
+no such stash exists.
 
 ## Tests
 
