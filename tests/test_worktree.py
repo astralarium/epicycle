@@ -17,8 +17,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_clone import SETUP, release_kit
-from test_epicycle import ENV, EPC, ROOT, git, run
+from test_clone import SETUP, release_kit, snapshot
+from test_epicycle import ENV, EPC, ROOT, git, old_git, run
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
@@ -129,6 +129,14 @@ class WorktreeTestCase(unittest.TestCase):
 
 
 class WorktreeAddTest(WorktreeTestCase):
+    def test_epc_worktree_add_with_a_git_below_2_39_on_path_refuses_and_changes_nothing(self):
+        ws = self.workspace("app")
+        before = snapshot(ws)
+        self.env = old_git(self.dir / "old-git", self.env)
+        self.assertEqual(self.refused("feat/x", cwd=ws),
+                         "epc worktree add: needs git 2.39 or later; found git 2.38.1\n")
+        self.assertEqual(snapshot(ws), before)
+
     def test_epc_worktree_add_puts_a_feature_worktree_under_the_branch_folder_on_a_branch_created_from_origins_default_branch(self):
         ws = self.workspace("app")
         tip = self.push_commit("app")

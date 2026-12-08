@@ -6,7 +6,8 @@ Workflow and conventions: `AGENTS.md`. The consumer interface: `README.md`.
 
 The kit runs on git 2.39 or later and Python 3.9 or later. Git 2.39 is the oldest the kit tests, Debian 12's;
 `git merge-tree --write-tree` needs 2.38. The floor rises only for a git feature the kit needs, its reason
-stated here.
+stated here. `GIT_FLOOR` in `lib/epicycle/config.py` holds it: the commands that change a workspace refuse a
+git below it, and `epc doctor` names one.
 
 Once per machine, build the kit's workspace (`README.md`, Install):
 
