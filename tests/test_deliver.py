@@ -158,7 +158,12 @@ class DeliverTest(unittest.TestCase):
         note = items.index("Before arming, note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`)")
         self.assertLess(note, items.index("read the board"))
         self.assertLess(items.index("read the board"), items.index("arm with `epc watch --since <time>`"))
-        self.assertIn("re-arm while anything still waits.", items)
+        self.assertIn("At each exit, act on the changed items and, while anything still waits, re-arm from "
+                      "the watch's last line, `since <time>`.", items)
+
+    def test_the_pr_template_writes_the_feature_line_as_the_short_reference_and_the_full_form_across_repos(self):
+        first = (TEMPLATES / "pr.md").read_text().splitlines()[0]
+        self.assertEqual("- Feature: <#<n>; <owner>/<repo>#<n> across repos>", first)
 
     def test_the_skill_names_the_standing_notes_file(self):
         self.assertIn("The standing note is `<ws>/.notes/<epic>.md`, `<epic>` the milestone's title in lower case "

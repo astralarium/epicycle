@@ -2,8 +2,8 @@
 checkbox list of its Needs you section.
 
 Usage: put_marked(body, marker, text) rewrites the marked part; marked(body, marker) reads it;
-section(lines, name) finds a section by its heading; pending(body), put_need(body, text),
-put_first(body, line) and check_need(body, text) read and edit Needs you.
+section(lines, name) finds a section by its heading; pending(body), boxes(body), put_need(body,
+text), put_first(body, line) and check_need(body, text) read and edit Needs you.
 
 Environment: none.
 """
@@ -14,8 +14,8 @@ import re
 HEADING = re.compile(r"#{1,2}\s")
 FENCE = re.compile(r"\s{0,3}(`{3,}|~{3,})")
 NEEDS_YOU = "Needs you"
-# A Needs you item: its marker and box, its check, the box's end, its text.
-NEED = re.compile(r"([-*+]\s+\[)([ xX])(\]\s+)(\S.*)")
+# A Needs you item: its indent, marker and box, its check, the box's end, its text.
+NEED = re.compile(r"(\s*[-*+]\s+\[)([ xX])(\]\s+)(\S.*)")
 # A Needs you placeholder, as "Nothing: agents are working."
 PLACEHOLDER = re.compile(r"Nothing:\s.*")
 
@@ -110,6 +110,14 @@ def needs(lines):
     return [(index, match.group(2) != " ", match.group(4)) for index, match in found if match]
 
 
+def boxes(text):
+    """(the unchecked texts, the checked texts) of Needs you."""
+    out = (set(), set())
+    for _, checked, held in needs(lines_of(text)[0]) or ():
+        out[checked].add(held)
+    return out
+
+
 def pending(text):
     """Whether Needs you holds an unchecked item; None where it holds no list."""
     found = needs(lines_of(text)[0])
@@ -155,9 +163,15 @@ def put_first(text, first):
 def check_need(text, wanted=None):
     """(text with one unchecked item checked, that item's text, the count left unchecked): the
     item whose text equals wanted, else the one holding it, case ignored; for None, the one
-    unchecked item. Raises ValueError, listing the unchecked items, for no match or several."""
+    unchecked item; (text, None, 0) with none unchecked. Raises ValueError for a body without
+    items, and, listing the unchecked items, for no match or several."""
     lines, newline = lines_of(text)
-    unchecked = [(index, held.rstrip()) for index, checked, held in needs(lines) or () if not checked]
+    found = needs(lines)
+    if not found:
+        raise ValueError(f"it holds no item under {NEEDS_YOU}; pass the item's text in place of --done to list it")
+    unchecked = [(index, held.rstrip()) for index, checked, held in found if not checked]
+    if not unchecked:
+        return text, None, 0
     if wanted is None:
         matches = unchecked
     else:
@@ -165,8 +179,6 @@ def check_need(text, wanted=None):
             or [entry for entry in unchecked if wanted.lower() in entry[1].lower()]
     if len(matches) != 1:
         listed = "; ".join(held for _, held in unchecked)
-        if not unchecked:
-            raise ValueError(f"no item under {NEEDS_YOU} is unchecked")
         if wanted is None:
             raise ValueError(f"{len(unchecked)} items are unchecked: {listed}; pass the text of one")
         if matches:

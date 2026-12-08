@@ -227,7 +227,7 @@ class TrackingTest(HostCase):
         self.task(repo="lib")
         run = self.epc("worktree", "squash", "1", "feat/x", "-m", "feat: add the first")
         self.assertEqual(self.body(), "## Tasks\n\n- [x] 1 First: Done")
-        self.assertIn(f"owner/lib@{self.landed('lib')} left out of owner/repo#18: a commit of a private repo in a "
+        self.assertIn(f"owner/repo#18: owner/lib@{self.landed('lib')} left out: a commit of a private repo in a "
                       "public issue", run.stdout)
 
     def test_epc_worktree_squash_lands_the_task_warns_and_exits_0_when_the_host_fails(self):
@@ -327,6 +327,28 @@ class TrackingTest(HostCase):
         self.host.answers[ISSUE]["body"] = "- Base: `feat/x`\n\n## Tasks\n\n- [ ] 2 Second: Planned"
         self.epc("sync")
         self.assertEqual(self.body(), f"- Base: `feat/x`\n\n## Tasks\n\n- [x] 2 Second: {commit}")
+
+    def test_epc_sync_keeps_the_line_of_a_task_whose_trailer_came_in_with_a_merged_branch(self):
+        self.workspace("repo")
+        self.feature_issue(body="## Tasks\n\n- [ ] 1 First: Planned\n- [ ] 2 Second: Planned")
+        self.epc("worktree", "add", "feat/x")
+        primary, checkout = self.ws / "main" / "repo", self.ws / "feat-x" / "repo"
+        git("branch", "feat/other", "main", cwd=primary)
+        git("worktree", "add", "-q", str(self.ws / "other"), "feat/other", cwd=primary)
+        self.commit(self.ws / "other", "feat: another feature's task\n\nTask: 2", name="other.txt")
+        self.commit(checkout, "feat: add the first\n\nTask: 1")
+        git("merge", "-q", "--no-ff", "-m", "Merge branch 'feat/other' into feat/x", "feat/other", cwd=checkout)
+        first = git("rev-parse", "HEAD^1", cwd=checkout)[:12]
+        self.epc("sync")
+        self.assertEqual(self.body(), f"## Tasks\n\n- [x] 1 First: {first}\n- [ ] 2 Second: Planned")
+
+    def test_a_feature_issue_the_tokens_own_login_opened_counts_without_write_access(self):
+        self.host.login = "carol"
+        self.workspace("repo")
+        self.feature_issue(author="carol")
+        self.epc("worktree", "add", "feat/x")
+        self.epc("worktree", "add", "--task", "1", "feat/x")
+        self.assertEqual(self.body(), "## Tasks\n\n- [ ] 1 First: In progress (`task/feat/x/1`)")
 
 
 class BaseLineTest(unittest.TestCase):
@@ -439,6 +461,16 @@ class FeaturePullTest(HostCase):
         self.assertEqual(self.host.pulls[REPO][30]["body"], "By hand.")
         self.assertEqual([path for path, _ in self.host.writes if "/pulls" in path or path.endswith("/30")], [])
 
+    def test_an_open_pr_of_the_branch_into_its_base_by_an_author_without_write_access_is_named_with_its_fix_and_no_pr_is_made(self):
+        self.workspace("repo")
+        self.feature_issue()
+        self.host.pull(REPO, 30, "bob", head="feat/x")
+        run = self.land()
+        self.assertIn("owner/repo#30 pr open bob: opened by an author without write access; close it to let epc "
+                      "open the feature's PR", run.stdout)
+        self.assertNotIn("went unmade", run.stdout)
+        self.assertEqual([path for path, _ in self.host.writes if path == f"/repos/{REPO}/pulls"], [])
+
     def test_a_merged_pr_of_an_earlier_feature_on_the_same_branch_name_stops_no_new_pr(self):
         self.workspace("repo")
         self.feature_issue()
@@ -467,6 +499,17 @@ class FeaturePullTest(HostCase):
         run = self.epc("worktree", "add", "feat/x", "--base", "feat/w")
         self.assertEqual(self.body(), "- Base: #17\n\n## Tasks\n\n- [ ] 1 First: Planned")
         self.assertIn("owner/repo#18 Base: #17", run.stdout)
+
+    def test_epc_worktree_add_base_writes_the_branch_into_a_public_issue_whose_base_issue_is_private_with_a_note(self):
+        self.host.repo(LIB, private=True)
+        self.workspace("repo", "lib")
+        self.feature_issue(repo=LIB, number=4, branch="feat/w")
+        self.feature_issue()
+        self.epc("worktree", "add", "feat/w", "--repo", "repo")
+        run = self.epc("worktree", "add", "feat/x", "--base", "feat/w", "--repo", "repo")
+        self.assertEqual(self.body(), "- Base: `feat/w`\n\n## Tasks\n\n- [ ] 1 First: Planned")
+        self.assertIn("owner/lib#4 left out of owner/repo#18: an issue of a private repo in a public issue", run.stdout)
+        self.assertIn("owner/repo#18 Base: `feat/w`", run.stdout)
 
     def test_epc_worktree_add_base_refuses_a_base_that_differs_from_the_issues_line(self):
         self.workspace("repo")
@@ -672,6 +715,14 @@ class SettleTest(HostCase):
         self.epc("sync")
         self.assertEqual(self.base(42), "feat/x")
 
+    def test_epc_sync_reads_a_merged_pr_whose_feature_line_names_a_gone_issue_as_one_without_the_line(self):
+        self.workspace("repo")
+        self.feature_issue(number=17)
+        self.host.pull(REPO, 10, "alice", head="feat/w", body="- Feature: #99", merged=True)
+        self.host.pull(REPO, 42, "alice", base="feat/w", head="feat/x", body="- Feature: #17")
+        self.epc("sync")
+        self.assertEqual(self.base(42), "feat/w")
+
     def test_epc_sync_closes_a_feature_issue_whose_prs_have_all_merged(self):
         self.workspace("repo")
         self.feature_issue()
@@ -760,6 +811,12 @@ class SettleTest(HostCase):
         self.host.pull(REPO, 43, "alice", head="feat/w", body="- Feature: #16")
         self.epc("sync")
         self.assertEqual(self.base(42), "feat/w")
+
+    def test_epc_sync_retargets_a_stacked_pr_past_a_merged_head_holding_an_untrusted_authors_open_pr(self):
+        self.stacked()
+        self.host.pull(REPO, 50, "mallory", head="feat/w")
+        self.epc("sync")
+        self.assertEqual(self.base(42), "main")
 
     def test_a_private_feature_issue_closes_once_its_public_repos_pr_merged(self):
         self.host.repo(REPO, private=True)

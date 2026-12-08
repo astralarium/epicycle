@@ -136,6 +136,11 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.changes(lambda: self.host.edit(REPO, 3, body=checked)),
                          ["owner/repo#3 pr draft: checked Try the login page"])
 
+    def test_epc_watch_takes_a_box_checked_inside_a_fenced_block_under_needs_you_for_no_change(self):
+        body = "## Needs you\n\n```\n- [ ] Try the login page\n```\n"
+        self.host.pull(REPO, 3, "alice", draft=True, body=body, created=at(-60))
+        self.assertWaits(lambda: self.host.edit(REPO, 3, body=body.replace("[ ]", "[x]")))
+
     def test_epc_watch_reports_a_comment_and_a_review_by_an_author_with_write_access(self):
         self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
 
@@ -340,6 +345,59 @@ class WatchTest(unittest.TestCase):
         status, lines, err = self.watch(lambda: self.host.after_read(f"/repos/{REPO}/issues", close_between_the_lists))
         self.assertEqual(lines, ["owner/lib#2 issue closed: closed", f"since {at(2)}"])
         self.assertWaits(since=at(2))
+
+    def between_the_reads(self, change):
+        """A watch of both repos, change made to owner/lib#2 between the reads of the two; its lines."""
+        self.workspace(repo=REPO, lib=LIB)
+
+        def made():
+            change()
+            self.host.now = at(0.1)
+
+        self.host.after_read(f"/repos/{REPO}/issues", made)
+        return self.changes(polls=2)
+
+    def test_epc_watch_reports_an_item_of_a_later_repo_assigned_between_the_first_repos_read_and_its_own(self):
+        self.host.issue(LIB, 2, "alice", created=at(-60))
+
+        def assign():
+            self.host.edit(LIB, 2, at(0.05), assignees=["bob"])
+            self.host.event(LIB, 2, "assigned", at(0.05))
+
+        self.assertEqual(self.between_the_reads(assign), ["owner/lib#2 issue open: assignees bob"])
+
+    def test_epc_watch_reports_a_box_of_a_later_repo_checked_between_the_first_repos_read_and_its_own(self):
+        body = "## Needs you\n\n- [ ] Try it\n"
+        self.host.pull(LIB, 2, "alice", draft=True, body=body, created=at(-60))
+        checked = body.replace("[ ]", "[x]")
+        self.assertEqual(self.between_the_reads(lambda: self.host.edit(LIB, 2, at(0.05), body=checked)),
+                         ["owner/lib#2 pr draft: checked Try it"])
+
+    def test_epc_watch_reports_a_pr_of_a_later_repo_marked_ready_between_the_first_repos_read_and_its_own(self):
+        self.host.pull(LIB, 2, "alice", draft=True, created=at(-60))
+
+        def ready():
+            self.host.edit(LIB, 2, at(0.05), draft=False)
+            self.host.event(LIB, 2, "ready_for_review", at(0.05))
+
+        self.assertEqual(self.between_the_reads(ready), ["owner/lib#2 pr open: ready"])
+
+    def test_epc_watch_waits_through_an_assignment_made_in_the_second_of_its_first_read(self):
+        self.host.pull(REPO, 8, "alice", draft=True, assignees=["alice"], created=at(-60))
+        self.host.event(REPO, 8, "assigned", T0)
+        self.host.after_read(f"/repos/{REPO}/issues", lambda: setattr(self.host, "now", at(1 / 60)))
+        self.assertWaits(polls=1)
+
+    def test_epc_watch_reports_a_pr_marked_ready_in_the_first_answers_second_after_its_repos_start_read(self):
+        self.host.pull(REPO, 8, "alice", draft=True, created=at(-60))
+
+        def ready_then_tick():
+            self.host.edit(REPO, 8, T0, draft=False)
+            self.host.event(REPO, 8, "ready_for_review", T0)
+            self.host.now = at(1 / 60)
+
+        self.host.after_read(f"/repos/{REPO}/pulls", ready_then_tick)
+        self.assertEqual(self.changes(polls=1), ["owner/repo#8 pr open: ready"])
 
     def test_epc_watch_reports_once_across_two_watches_an_item_of_another_repo_opened_between_the_two_lists(self):
         self.workspace(repo=REPO, lib=LIB)

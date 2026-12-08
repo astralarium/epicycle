@@ -275,6 +275,24 @@ class NeedsTest(WriteCase):
         self.assertEqual(self.body(), f"{NEEDS}- [x] A\n- [ ] B")
         self.assertEqual(self.assignees(), ["alice"])
 
+    def test_epc_pr_needs_done_with_no_item_left_unchecked_unassigns_the_user_and_keeps_the_body(self):
+        self.host.pull(REPO, 8, "alice", draft=True, assignees=["alice"], body=f"{NEEDS}- [x] Choose the name")
+        run = self.needs("pr", f"{REPO}#8", "--done", "Choose the name")
+        self.assertEqual(self.body(), f"{NEEDS}- [x] Choose the name")
+        self.assertEqual(self.assignees(), [])
+        self.assertEqual(run.stdout.splitlines(), ["owner/repo#8 done: nothing unchecked under Needs you",
+                                                   "owner/repo#8 unassigned alice"])
+
+    def test_epc_pr_needs_done_refuses_a_body_without_items_under_needs_you_keeping_the_assignees(self):
+        for held in ("Text.", f"{NEEDS}Nothing: agents are working."):
+            self.host.pull(REPO, 8, "alice", draft=True, assignees=["alice"], body=held)
+            run = self.needs("pr", f"{REPO}#8", "--done", ok=False)
+            self.assertEqual(run.returncode, 1)
+            self.assertIn("owner/repo#8: it holds no item under Needs you; pass the item's text in place of "
+                          "--done to list it", run.stderr)
+            self.assertEqual(self.assignees(), ["alice"])
+            self.assertEqual(self.host.writes, [])
+
     def test_epc_pr_needs_done_refuses_text_that_two_items_hold_listing_them(self):
         self.host.pull(REPO, 8, "alice", draft=True, assignees=["alice"],
                        body=f"{NEEDS}- [ ] Name the repo\n- [ ] Name the branch")
@@ -614,8 +632,17 @@ class NeedsBodyTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no unchecked item holds 'z'; the unchecked items: A; B"):
             body.check_need(f"{NEEDS}- [ ] A\n- [ ] B\n- [x] z", "z")
 
+    def test_done_with_no_item_unchecked_keeps_the_text_and_takes_no_item(self):
+        text = f"{NEEDS}- [x] A"
+        self.assertEqual(body.check_need(text, "z"), (text, None, 0))
+
+    def test_an_indented_item_counts_and_keeps_its_indent_when_checked(self):
+        self.assertEqual(body.boxes(f"{NEEDS}  - [ ] A\n- [x] B"), ({"A"}, {"B"}))
+        self.assertEqual(body.check_need(f"{NEEDS}  - [ ] A"), (f"{NEEDS}  - [x] A", "A", 0))
+
     def test_an_item_inside_a_fenced_block_is_text(self):
         self.assertIsNone(body.pending(f"{NEEDS}```\n- [ ] A\n```"))
+        self.assertEqual(body.boxes(f"{NEEDS}```\n- [x] A\n```"), (set(), set()))
         self.assertTrue(body.pending(f"{NEEDS}- [ ] A"))
 
 

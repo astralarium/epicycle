@@ -60,8 +60,8 @@ epc worktree remove --task <task> <feature branch>
   uncommitted work and unmerged commits.
 
 epc worktree list
-  Prints each feature folder: its branch, last landed task, commits ahead of its base and PR;
-  then the checkouts in trouble.
+  Prints each feature folder: its branch, last landed task, commits ahead of its base and open
+  PR by a trusted author; then the checkouts in trouble.
 
 epc watch [--pr <item>...] [-R <owner>/<repo>] [--since <time>]
   Waits for a change the user or CI makes to the workspace's PRs and issues, or to the PRs

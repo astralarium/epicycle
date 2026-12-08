@@ -173,8 +173,8 @@ def assigned(details, login):
 def needs(kind, text, item, done=False, repo_option=None, cwd=".", out=sys.stdout):
     """Lists text unchecked under Needs you of the PR or issue (kind) named item and assigns the
     user, a ready PR returning to draft; with done, checks the item text names, the user
-    unassigned once none is left unchecked. Refreshes the lists of the item's epic; the exit
-    status."""
+    unassigned once none is left unchecked, at once where none was; refuses a body without
+    items. Refreshes the lists of the item's epic; the exit status."""
     if done and text is not None and not text.strip():
         text = None
     if not done and text is None:
@@ -192,7 +192,7 @@ def needs(kind, text, item, done=False, repo_option=None, cwd=".", out=sys.stdou
                           f"run epc {details.kind} needs {details.reference}")
         if details.state not in ("open", "draft"):
             raise Failure(f"{details.reference} is {details.state}; epc lists items on open ones alone")
-        if not session.opener_trusted(repo, details.author):
+        if not session.trusted(repo, details.author):
             shown = "pr (fork)" if details.fork else details.kind
             raise Failure(f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
                           "without write access; epc writes nothing there")
@@ -202,7 +202,7 @@ def needs(kind, text, item, done=False, repo_option=None, cwd=".", out=sys.stdou
         if done:
             edit = Done(details.reference, text and text.strip())
             session.edit_body(repo, number, edit)
-            print(f"{details.reference} done: {edit.item}", file=out)
+            print(f"{details.reference} done: {edit.item or f'nothing unchecked under {body.NEEDS_YOU}'}", file=out)
             if edit.left == 0 and assigned(details, user):
                 session.unassign(repo, number, user)
                 print(f"{details.reference} unassigned {user}", file=out)
@@ -241,7 +241,7 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
             raise Failure(f"{details.reference} is an issue; epc pr ready takes a PR")
         if details.state not in ("open", "draft"):
             raise Failure(f"{details.reference} is {details.state}; epc marks open PRs ready alone")
-        if not session.opener_trusted(repo, details.author):
+        if not session.trusted(repo, details.author):
             shown = "pr (fork)" if details.fork else details.kind
             raise Failure(f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
                           "without write access; epc writes nothing there")
@@ -304,7 +304,7 @@ def sync_assignees(session, repos, out=sys.stdout):
         for item in found:
             try:
                 waiting = body.pending(item.body)
-                if waiting is None or waiting == assigned(item, user) or not session.opener_trusted(repo, item.author):
+                if waiting is None or waiting == assigned(item, user) or not session.trusted(repo, item.author):
                     continue
                 if waiting:
                     session.assign(repo, item.number, user)
