@@ -42,8 +42,6 @@ LINE = re.compile(r"- \[([ xX])\] ([^\s:]+)(.*)")
 FEATURE_LINE = re.compile(r"\s*-\s+Feature:\s*(\S+).*")
 BASE_LINE = re.compile(r"\s*-\s+Base:\s*(\S+).*")
 TOP_ITEM = re.compile(r"- \S")
-NEEDS_YOU = "Needs you"
-UNCHECKED = re.compile(r"\s*[-*+]\s+\[ \]\s")
 IDLE = "Nothing: agents are working."
 # A commit header's summary, after its conventional type and scope.
 SUMMARY = re.compile(r"[A-Za-z]+(?:\([^)]*\))?!?: (.+)")
@@ -482,7 +480,7 @@ def open_pull(issues, issue, ws, repo, branch, base):
     found = epic_of(session, issue)
     milestone = next((held for held in session.milestones(own, "open")
                       if found and epic.key(found) in map(epic.key, epic.epics_named(held.description))), None)
-    pull = session.create_pull(own, branch, base, title, "\n".join(lines + [f"## {NEEDS_YOU}", "", IDLE]))
+    pull = session.create_pull(own, branch, base, title, "\n".join(lines + [f"## {body.NEEDS_YOU}", "", IDLE]))
     print(f"{pull.reference} opened: {'draft ' if pull.state == 'draft' else ''}PR of {branch} into {base}")
     if hidden:
         print(f"{issue.reference} left out of {pull.reference}: an issue of a private repo in a public PR")
@@ -571,14 +569,6 @@ def retarget(issues):
     return failed
 
 
-def needs_user(text):
-    """Whether the body's Needs you section holds an unchecked item."""
-    lines = body.lines_of(text)[0]
-    span = body.section(lines, NEEDS_YOU)
-    return span is not None and any(span[0] < index < span[1] and UNCHECKED.match(lines[index])
-                                    for index in body.unfenced(lines))
-
-
 def merged(issues, issue, held):
     """Whether issue's feature has merged: a PR of its branch belonging to it merged in each repo of
     held, the owner/repo of each holding the branch, and in one at least; none open in issues'
@@ -617,7 +607,7 @@ def close_merged(ws, issues, primaries):
         held = {served(ws, repo)[1].lower() for repo, primary in primaries.items()
                 if has_ref(primary, f"refs/heads/{branch}") or has_ref(primary, f"refs/remotes/origin/{branch}")}
         try:
-            if needs_user(issue.body) or not merged(issues, issue, held):
+            if body.pending(issue.body) or not merged(issues, issue, held):
                 continue
         except provider.HostError as error:
             failed.append(f"{issue.reference}: its PRs went unread: {error}; rerun epc sync")

@@ -11,12 +11,14 @@ is in, an item of the start is compared, as the list holds it, with its start st
 through its events and its body's edit history, and each is read for its comments and reviews; a
 stamped PR's checks are read again, and checks still pending each interval. Only what is dated
 before the earliest list's time counts: an item stamped later is read through its events and edit
-history up to then, and the rest waits for the next lists. --since moves the start back: for each
-item stamped from that time on, its comments, reviews and events dated from then on count, as does
-each Needs you box its body's edit history shows unchecked then and checked at the lists, and checks
-finished since. The last line's time is where a following `epc watch --since` resumes. The interval
-starts at 30 s and lengthens to 5 min over an hour of quiet. Network errors, server errors and rate
-limits are retried; another host failure exits 1.
+history up to then, and the rest waits for the next lists. The first lists read an item of a repo
+whose start read answered after the first answer's second through its events and edit history from
+the next second on. --since moves the start back: for each item stamped from that time on, its
+comments, reviews and events dated from then on count, as does each Needs you box its body's edit
+history shows unchecked then and checked at the lists, and checks finished since. The last line's
+time is where a following `epc watch --since` resumes. The interval starts at 30 s and lengthens to
+5 min over an hour of quiet. Network errors, server errors and rate limits are retried; another
+host failure exits 1.
 
 Usage: epc watch [--pr <item>...] [-R <owner>/<repo>] [--since <time>]
   without --pr: every repo of the workspace, else the checkout's, -R naming one repo alone;
@@ -28,7 +30,6 @@ Environment: those of epicycle.provider.
 
 import collections
 import datetime
-import re
 import sys
 import time
 from dataclasses import dataclass, field, replace
@@ -40,8 +41,6 @@ START = 30
 CEILING = 300
 # Seconds without a change until the interval reaches CEILING.
 RAMP = 3600
-# A box of a checkbox list: its mark and its text.
-BOX = re.compile(r"\s*[-*+]\s+\[([ xX])\]\s+(.*\S)\s*$")
 # An issue event -> the state change it makes.
 STATE_EVENTS = {"closed": "closed", "reopened": "reopened", "merged": "merged", "ready_for_review": "ready",
                 "convert_to_draft": "draft"}
@@ -63,18 +62,6 @@ def stamp(text):
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=datetime.timezone.utc)
     return moment.astimezone(datetime.timezone.utc).strftime(provider.STAMP)
-
-
-def boxes(text):
-    """(the unchecked texts, the checked texts) of the body's Needs you list."""
-    lines, _ = body.lines_of(text)
-    found = body.section(lines, "Needs you")
-    out = (set(), set())
-    for line in lines[found[0] + 1:found[1]] if found else ():
-        match = BOX.match(line)
-        if match:
-            out[match.group(1) != " "].add(match.group(2))
-    return out
 
 
 def transition(before, after):
@@ -108,6 +95,9 @@ class Target:
     start: dict = field(default_factory=dict)  # number -> Details at the start
     latest: dict = field(default_factory=dict)  # number -> Details of each open PR as last read
     checks: dict = field(default_factory=dict)  # number -> Checks of each open PR as last read
+    # The second after began where its start read answered later: the first poll reads its start
+    # items' events from then on.
+    late: str = None
 
     def scoped(self, details):
         return self.prs is None or (details.kind == "pr" and details.number in self.prs)
@@ -161,6 +151,9 @@ class Watch:
         if self.began is None:
             self.began = self.host_time(session.started)
             self.since = self.given or self.began
+        if self.given is None and self.host_time(session.now) > self.began:
+            target.late = (datetime.datetime.strptime(self.began, provider.STAMP)
+                           + datetime.timedelta(seconds=1)).strftime(provider.STAMP)
 
     def begin(self):
         """Reads each open PR's start checks after the --since lists; the lines of the changes
@@ -189,12 +182,12 @@ class Watch:
         pull = self.session.pull(details.repo, details.number)
         return replace(details, fork=pull.fork, sha=pull.sha)
 
-    def examine(self, target, details, upper, events=False):
+    def examine(self, target, details, upper, events=False, lower=None):
         """The lines of the changes of a stamped item, dated before upper: against its start
-        state, or through its events where it has none or events is set; then its comments and
-        reviews. With events, the Needs you boxes its body held unchecked at since and checked
-        at upper."""
-        whats, session = [], self.session
+        state, or through its events where it has none or events is set, those dated from lower
+        (default since) on; then its comments and reviews. With events, the Needs you boxes its
+        body held unchecked at lower and checked at upper."""
+        whats, session, lower = [], self.session, lower or self.since
         opener = self.trusted(details, details.author)
         before = None if events else target.start.get(details.number)
         if before is not None:
@@ -203,16 +196,17 @@ class Watch:
             if sorted(before.assignees) != sorted(details.assignees):
                 whats.append(self.assigned(details))
             if opener:
-                whats += [f"checked {text}" for text in sorted(boxes(before.body)[0] & boxes(details.body)[1])]
+                checked = body.boxes(before.body)[0] & body.boxes(details.body)[1]
+                whats += [f"checked {text}" for text in sorted(checked)]
         else:
-            if self.since <= details.created < upper and opener:
+            if lower <= details.created < upper and opener:
                 whats.append(f"opened by {details.author}")
             changes = [event_change(event, self.assigned(details))
-                       for event in session.events(details.repo, details.number) if self.since <= event.time < upper]
+                       for event in session.events(details.repo, details.number) if lower <= event.time < upper]
             whats += [what for what in changes if what and not (what == "closed" and "merged" in changes)]
-            if events and opener and details.created < self.since:
-                then, now = (boxes(text) for text in
-                             session.bodies_at(details.repo, details.number, self.since, upper))
+            if events and opener and details.created < lower:
+                then, now = (body.boxes(text) for text in
+                             session.bodies_at(details.repo, details.number, lower, upper))
                 whats += [f"checked {text}" for text in sorted(then[0] & now[1])]
         whats += [f"{part.kind} by {part.author}" for part in session.parts(details, self.since)
                   if part.time < upper and self.trusted(details, part.author)]
@@ -253,11 +247,12 @@ class Watch:
                 if not target.scoped(details):
                     continue
                 details = self.completed(details)
+                late = target.late if details.number in target.start else None
                 if stamp >= upper:
                     # The list may hold a change dated after upper; the next lists hold the item.
-                    lines += self.examine(target, details, upper, events=True)
+                    lines += self.examine(target, details, upper, events=True, lower=late)
                     continue
-                lines += self.examine(target, details, upper)
+                lines += self.examine(target, details, upper, events=late is not None, lower=late)
                 latest.pop(details.number, None)
                 before = checks.pop(details.number, None)
                 if details.kind == "pr" and details.state in ("open", "draft"):
@@ -270,7 +265,7 @@ class Watch:
                                                  upper, lines)
             kept.append((target, latest, checks))
         for target, latest, checks in kept:
-            target.latest, target.checks = latest, checks
+            target.latest, target.checks, target.late = latest, checks, None
         self.window = upper
         return lines
 
