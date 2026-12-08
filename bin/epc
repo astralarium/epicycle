@@ -7,7 +7,7 @@ Usage:
   epc update [<version>]
   epc doctor
   epc sync
-  epc watch --pr [<repo>#]<n>... [--since <time>]
+  epc watch [--pr <item>...] [-R <owner>/<repo>] [--since <time>]
   epc pr view <item> [-R <owner>/<repo>] [--untrusted]
   epc issue view <item> [-R <owner>/<repo>] [--untrusted]
   epc pr needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
@@ -76,11 +76,14 @@ Usage:
             list holds none; then refreshes the lists of each epic an open milestone names,
             as epic refresh does; runs each repo's prune from its primary checkout; a failed
             step is reported, exits 1 and the rest runs (lib/epicycle/sync.py)
-  watch     waits for a change to the PRs or the `action-needed` issues of each repo named: a
-            bare <n> the checkout's origin, <repo>#<n> the workspace's repo <repo>; prints one
-            line per changed item, naming its repo where several are watched, and exits 0; an
-            item updated at or after <time> (ISO 8601, UTC unless it names an offset) counts as
-            changed; GitHub alone (lib/epicycle/watch.py)
+  watch     waits for a change the user or CI made to the PRs and issues of every repo of the
+            workspace (else the checkout's; -R one repo), or to the PRs --pr names: a state, the
+            assignees, a box checked under Needs you, a comment or review by an author with
+            write access, a PR's pending checks finished, a new item by such an author; prints a
+            line per change, then `since <time>`, the --since of the following watch, and exits
+            0; --since <time> (ISO 8601, UTC unless it names an offset) also counts the changes
+            dated from then on; a repo on another host is skipped; GitHub alone
+            (lib/epicycle/watch.py)
   pr view, issue view
             prints the PR or issue <item> with its comments and reviews; text by authors
             without write access is left out and counted, --untrusted prints it fenced; GitHub
@@ -1092,10 +1095,11 @@ def main():
     sub.add_argument("--peers", metavar="NAME,…|none", help="the repos the feature folder holds as peers "
                      "(default: every other repo)")
     sub = commands.add_parser("watch")
-    sub.add_argument("--pr", dest="prs", nargs="+", action="extend", required=True, metavar="[REPO#]N",
-                     help="PRs of the feature: N of the checkout's repo, REPO#N of the workspace's repo REPO")
+    sub.add_argument("--pr", dest="prs", nargs="+", action="extend", default=[], metavar="ITEM",
+                     help="watch these PRs alone: <n>, #<n>, <owner>/<repo>#<n> or its URL")
+    sub.add_argument("-R", "--repo", metavar="OWNER/REPO", help="the repo to watch, or of a bare number")
     sub.add_argument("--since", type=since_time, metavar="TIME",
-                     help="count each item updated at or after TIME (ISO 8601) as changed")
+                     help="count the changes dated at or after TIME (ISO 8601)")
     for kind in ("pr", "issue"):
         actions = commands.add_parser(kind).add_subparsers(dest="action", required=True)
         sub = actions.add_parser("view")
@@ -1135,9 +1139,7 @@ def main():
             return worktree.add(args.branch, args.repos, args.base, args.task, args.peers, title=args.title)
         if args.command == "watch":
             from epicycle import watch
-            held = layout.find_workspace(Path.cwd())
-            return watch.main(args.prs, layout.checkout_root(Path.cwd()),
-                              kit_config.load_workspace(held) if held else None, args.since)
+            return watch.main(args.prs, args.repo, args.since, Path.cwd())
         if args.command in ("pr", "issue"):
             from epicycle import items
             try:
