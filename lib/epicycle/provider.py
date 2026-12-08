@@ -19,6 +19,8 @@ LABEL_COLOR = "d93f0b"
 LABEL_DESCRIPTION = "An item of the user's is pending"
 # Seconds each call of the provider's CLI, and each API request, gets.
 TIMEOUT = 30
+# The title prefix of a PR epc reads as a draft: a ready PR on a host refusing drafts.
+DRAFT_PREFIX = "Draft: "
 
 
 @dataclass(frozen=True)
@@ -95,11 +97,12 @@ class Part:
 
 
 class HostError(Exception):
-    """A request the host failed or refused; status is the HTTP status, None without one."""
+    """A request the host failed or refused; status is the HTTP status, None without one; detail
+    the answer's body."""
 
-    def __init__(self, message, status=None):
+    def __init__(self, message, status=None, detail=""):
         super().__init__(message)
-        self.status = status
+        self.status, self.detail = status, detail
 
 
 class GitHub:
@@ -157,6 +160,13 @@ class GitHub:
 
     def pull_url(self, repo, number):
         return f"{self.api(repo)}/pulls/{number}"
+
+    def pulls_url(self, repo):
+        return f"{self.api(repo)}/pulls"
+
+    def drafts_refused(self, error):
+        """Whether a failed PR creation is the host refusing a draft in the repo."""
+        return error.status == 422 and "draft" in error.detail.lower()
 
     def parts_urls(self, repo, number, pr):
         """kind -> the list of the item's parts of that kind."""
@@ -226,7 +236,7 @@ class GitHub:
             state = data["state"]
         elif pull.get("merged_at"):
             state = "merged"
-        elif data["state"] == "open" and data.get("draft"):
+        elif data["state"] == "open" and (data.get("draft") or drafted(data)):
             state = "draft"
         else:
             state = data["state"]
@@ -251,7 +261,7 @@ class GitHub:
     def pull_details(self, repo, pull):
         """The Details of a pulls entry."""
         state = "merged" if pull.get("merged_at") else pull.get("state", "open")
-        if state == "open" and pull.get("draft"):
+        if state == "open" and (pull.get("draft") or drafted(pull)):
             state = "draft"
         head = pull.get("head") or {}
         return Details(repo=repo, number=pull["number"], kind="pr", state=state, author=login(pull.get("user")),
@@ -288,6 +298,11 @@ class GitHub:
     def writes(self, data):
         """Whether a permission answer grants write access or more."""
         return data.get("role_name") in self.WRITE_ROLES or data.get("permission") in self.WRITE_ROLES
+
+
+def drafted(data):
+    """Whether an API PR's title marks it a draft."""
+    return (data.get("title") or "").startswith(DRAFT_PREFIX)
 
 
 def login(user):
@@ -332,8 +347,12 @@ class Session:
                 data = json.load(response)
                 link = re.search(r'<([^>]+)>;\s*rel="next"', response.headers.get("Link") or "")
         except urllib.error.HTTPError as error:
+            try:
+                detail = error.read().decode(errors="replace")
+            except OSError:
+                detail = ""
             error.close()
-            raise HostError(f"{error.code} {error.reason} from {url}", error.code) from error
+            raise HostError(f"{error.code} {error.reason} from {url}", error.code, detail) from error
         except (OSError, ValueError) as error:
             raise HostError(f"{url}: {error}") from error
         return data, link.group(1) if link else None
@@ -361,6 +380,26 @@ class Session:
             return False
         self.get(self.host.item_url(repo, number), "PATCH", {"body": changed})
         return True
+
+    def create_pull(self, repo, head, base, title, body):
+        """The Details of a new draft PR of head into base. A host refusing drafts gets a ready PR,
+        its title opening with DRAFT_PREFIX."""
+        data = {"head": head, "base": base, "title": title, "body": body, "draft": True}
+        try:
+            answer = self.get(self.host.pulls_url(repo), "POST", data)[0]
+        except HostError as error:
+            if not self.host.drafts_refused(error):
+                raise
+            answer = self.get(self.host.pulls_url(repo), "POST",
+                              dict(data, draft=False, title=DRAFT_PREFIX + title))[0]
+        return self.host.pull_details(repo, answer)
+
+    def set_milestone(self, repo, number, milestone):
+        """Puts the PR or issue in the repo's milestone number."""
+        self.get(self.host.item_url(repo, number), "PATCH", {"milestone": milestone})
+
+    def set_title(self, repo, number, title):
+        self.get(self.host.item_url(repo, number), "PATCH", {"title": title})
 
     def sub_issues(self, repo, number):
         """The Details of the issue's sub-issues in their order."""

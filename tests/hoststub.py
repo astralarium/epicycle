@@ -1,8 +1,9 @@
 """A stub of GitHub's REST API on 127.0.0.1 for the tests of the provider seam.
 
 Usage: with HostStub() as host: host.issue("owner/repo", 7, "alice", ...); then run epc with
-host.env(). host.requests holds each GET's path, host.writes each PATCH's (path, data);
-host.down() answers every request 503 until host.down(False).
+host.env(). host.requests holds each GET's path, host.writes each PATCH's and POST's (path, data);
+host.down() answers every request 503 until host.down(False); host.refuse(path, status) answers
+each POST and PATCH of path status until host.refuse(path, None).
 
 Environment: none.
 """
@@ -23,8 +24,9 @@ def user(login):
 class Handler(BaseHTTPRequestHandler):
     """Answers a GET with server.answers[path], a callable's called with the query: a list paged
     by per_page and page with a Link header, any other value whole; 404 for a path it lacks. A
-    PATCH updates the answer at its path. server.after[path] runs once after the next GET of path;
-    server.down answers 503."""
+    PATCH updates the answer at its path through server.patch; a POST answers server.posts[path]
+    called with its data, (status, answer). server.after[path] runs once after the next GET of
+    path; server.down answers 503; server.refused[path] answers a POST or PATCH of path its status."""
 
     def unavailable(self):
         if self.server.down:
@@ -68,13 +70,33 @@ class Handler(BaseHTTPRequestHandler):
         if self.unavailable():
             return
         self.server.writes.append((path, data))
+        if path in self.server.refused:
+            self.answer(self.server.refused[path], {"message": "refused"})
+            return
         if path not in self.server.answers:
             self.send_response(404)
             self.end_headers()
             return
-        self.server.answers[path].update(data)
-        body = json.dumps(self.server.answers[path]).encode()
-        self.send_response(200)
+        self.server.patch(path, data)
+        self.answer(200, self.server.answers[path])
+
+    def do_POST(self):
+        path = self.path.partition("?")[0]
+        data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        if self.unavailable():
+            return
+        self.server.writes.append((path, data))
+        if path in self.server.refused:
+            self.answer(self.server.refused[path], {"message": "refused"})
+        elif path not in self.server.posts:
+            self.send_response(404)
+            self.end_headers()
+        else:
+            self.answer(*self.server.posts[path](data))
+
+    def answer(self, status, data):
+        body = json.dumps(data).encode()
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -90,9 +112,14 @@ class HostStub:
     def __init__(self):
         self.server = HTTPServer(("127.0.0.1", 0), Handler)
         self.server.answers, self.server.requests, self.server.writes, self.server.after = {}, [], [], {}
-        self.server.down = False
+        self.server.down, self.server.posts, self.server.refused = False, {}, {}
+        self.server.patch = self.patch
         self.answers, self.requests, self.writes = self.server.answers, self.server.requests, self.server.writes
         self.milestones, self.issues, self.pulls = {}, {}, {}
+        # Repos refusing a draft PR, as GitHub does a private repo on a free plan.
+        self.no_drafts = set()
+        # The login of the token, author of each PR the API makes.
+        self.login = "alice"
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         self.thread = threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True)
 
@@ -108,6 +135,39 @@ class HostStub:
     def down(self, down=True):
         """Answers every request 503 while down."""
         self.server.down = down
+
+    def refuse(self, path, status=500):
+        """Answers each POST and PATCH of path status; None answers them again."""
+        if status is None:
+            self.server.refused.pop(path, None)
+        else:
+            self.server.refused[path] = status
+
+    def patch(self, path, data):
+        """Updates the entry at path with data, a milestone number taking that milestone; an
+        issues entry of a PR updates its pulls entry too."""
+        repo, _, rest = path.removeprefix("/repos/").rpartition("/issues/")
+        if "milestone" in data and rest.isdigit():
+            found = next((m for m in self.milestones.get(repo, ()) if m["number"] == data["milestone"]), None)
+            data = dict(data, milestone={"title": found["title"], "number": found["number"]} if found else None)
+        self.answers[path].update(data)
+        pull = self.pulls.get(repo, {}).get(int(rest)) if rest.isdigit() else None
+        if pull is not None:
+            pull.update({name: value for name, value in data.items() if name in pull})
+
+    def create_pull(self, repo, data):
+        """POST /repos/<repo>/pulls: a new PR of the token's login, numbered after the repo's items;
+        422 for a draft where the repo refuses one and for a head and base an open PR holds."""
+        if data.get("draft") and repo in self.no_drafts:
+            return 422, {"message": "Validation Failed",
+                         "errors": [{"message": "Draft pull requests are not supported in this repository."}]}
+        if any(entry["state"] == "open" and entry["head"] == {"ref": data["head"], "repo": {"full_name": repo}}
+               and entry["base"]["ref"] == data["base"] for entry in self.pulls.get(repo, {}).values()):
+            return 422, {"message": "Validation Failed", "errors": [{"message": "A pull request already exists"}]}
+        number = max(self.issues.get(repo, {0: None})) + 1
+        self.pull(repo, number, self.login, base=data["base"], head=data["head"], draft=bool(data.get("draft")),
+                  title=data.get("title", ""), body=data.get("body", ""))
+        return 201, self.pulls[repo][number]
 
     def env(self, token="token"):
         return {"EPICYCLE_GITHUB_API": self.url, "GH_TOKEN": token}
@@ -169,6 +229,7 @@ class HostStub:
                                           "visibility": "private" if private else "public"}
         self.answers[f"/repos/{repo}/issues"] = lambda params: self.listed_issues(repo, params)
         self.answers[f"/repos/{repo}/pulls"] = lambda params: self.listed_pulls(repo, params)
+        self.server.posts[f"/repos/{repo}/pulls"] = lambda data: self.create_pull(repo, data)
         self.answers[f"/repos/{repo}/milestones"] = lambda params: [
             entry for entry in self.milestones.get(repo, ()) if params.get("state", "open") in ("all", entry["state"])]
 

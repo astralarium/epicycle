@@ -65,9 +65,10 @@ Usage:
             after the fast-forwards, on GitHub, skipped with a warning without a token: checks
             the line of each task a `Task:` trailer of a feature's <base>..<branch> names on the
             feature issue, appending a line it lacks, and sets an open task folder's Planned
-            line In progress; then refreshes the lists of each epic an open milestone names, as
-            epic refresh does; runs each repo's prune from its primary checkout; a failed step
-            is reported, exits 1 and the rest runs (lib/epicycle/sync.py)
+            line In progress; opens the draft PR of each feature branch origin holds ahead of
+            its base where none belongs to the feature; then refreshes the lists of each epic an
+            open milestone names, as epic refresh does; runs each repo's prune from its primary
+            checkout; a failed step is reported, exits 1 and the rest runs (lib/epicycle/sync.py)
   watch     waits for a change to the PRs or the `action-needed` issues of each repo named: a
             bare <n> the checkout's origin, <repo>#<n> the workspace's repo <repo>; prints one
             line per changed item, naming its repo where several are watched, and exits 0; an
@@ -142,9 +143,12 @@ Usage:
             from anywhere in a workspace, adds the feature worktree of <branch> at `<branch
             folder>/<repo>` in each --repo, a list separated by commas (default: the repo holding
             the current directory, else the workspace's one repo): after a fetch of origin, an
-            existing local branch as it is, else a new branch from <base> (default: origin's default
-            branch), refusing a name origin holds; writes the base's branch name and a new branch's
-            start commit to `branch.<branch>.epicycleBase` and `branch.<branch>.epicycleStart`; with
+            existing local branch as it is, else a new branch from <base> (default: the feature
+            issue's `- Base:` line, else the base the branch holds in another repo, else origin's
+            default branch), refusing a name origin holds and a <base> differing from the issue's
+            line, writing the line into an issue without one; writes the base's branch name and a
+            new branch's start commit to `branch.<branch>.epicycleBase` and
+            `branch.<branch>.epicycleStart`; with
             --task, the task worktree at `.tasks/<branch folder>/<task>/<repo>` on
             `task/<branch>/<task>`, from the feature branch's head, setting the task's line on
             the feature issue (the open issue titled "`<branch>`: <summary>") In progress and
@@ -181,7 +185,8 @@ Usage:
             message the commit-msg rules refuse; commits, the hooks running; then fast-forwards
             the feature worktree to the commit, building once more onto a feature branch moved
             meanwhile, pushes the feature branch to origin, checks the task's line on the
-            feature issue with the commit, a host failure warning, and removes the task folder as
+            feature issue with the commit, opens the feature's draft PR where none of the repo
+            belongs to it, a host failure warning, and removes the task folder as
             worktree remove does; a conflict, a failed commit or an interruption puts the task
             worktree back on its branch, the feature branch unchanged, and names the next step;
             prints each git command that changes a ref, the index or a worktree
@@ -1065,7 +1070,8 @@ def main():
     sub.add_argument("branch", help="the feature branch; with --task, the task's feature branch")
     sub.add_argument("--task", help="add the task worktree of the feature branch")
     sub.add_argument("--title", help="the title of a task line the feature issue lacks")
-    sub.add_argument("--base", help="the branch a new feature branch starts from (default: origin's default branch)")
+    sub.add_argument("--base", help="the branch a new feature branch starts from (default: the feature issue's Base line, "
+                     "else the base the branch holds, else origin's default branch)")
     sub.add_argument("--repo", dest="repos", action="append", default=[], metavar="NAME",
                      help="repos of the workspace, separated by commas; repeat for more")
     sub.add_argument("--peers", metavar="NAME,…|none", help="the repos the feature folder holds as peers "

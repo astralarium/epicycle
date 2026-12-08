@@ -276,20 +276,29 @@ def existing(primary, repo, branch, name, target):
     return Plan(repo, primary, target, branch, name)
 
 
-def feature_plan(ws, repo, branch, base):
+def feature_plan(ws, repo, branch, base, based=None):
     """The Plan of repo's feature worktree on branch, after a fetch of origin. An existing local
-    branch is taken as it is; its config takes base where it holds none, refusing a different held
-    base. A new branch starts from base, else the base another repo of ws holds for the branch
-    where this repo holds it too, else origin's default branch; its config takes that base and its
-    start commit. Refuses a new branch origin holds."""
+    branch is taken as it is; its config takes the base the feature issue's Base line gives, else
+    base where it holds none, refusing a different held base. A new branch starts from base, else
+    the issue's line's base, else the base another repo of ws holds for the branch where this repo
+    holds it too, else origin's default branch; its config takes that base and its start commit.
+    Refuses a new branch origin holds and a base differing from the issue's line. based: the
+    tracking.Based of the feature."""
     primary = layout.path(ws, repo)
     check_branch(branch, primary)
     target = layout.path(ws, repo, branch)
     git("fetch", "-q", "--prune", "origin", cwd=primary)
     name = worktree_name(branch)
+    issue_base = based.bases.get(repo) if based else None
+    if base is not None and based:
+        refusal = based.refusal(repo, base_of(primary, repo, base)[0])
+        if refusal:
+            raise Failure(refusal)
     if has_ref(primary, f"refs/heads/{branch}"):
         plan = existing(primary, repo, branch, name, target)
-        if base is not None:
+        if base is None and issue_base is not None:
+            plan.config[BASE_KEY] = issue_base
+        elif base is not None:
             found, held = base_of(primary, repo, base)[0], branch_config(primary, branch, BASE_KEY)
             if held is not None and held != found:
                 raise Failure(f"{branch} of {repo} holds the base {held}; it keeps it")
@@ -300,6 +309,8 @@ def feature_plan(ws, repo, branch, base):
     held = held_config(ws, branch, BASE_KEY) if base is None else None
     if base is not None:
         found = base_of(primary, repo, base)
+    elif issue_base is not None:
+        found = base_of(primary, repo, issue_base)
     elif held is not None and any(has_ref(primary, f"refs/{kind}/{held}") for kind in ("heads", "remotes/origin")):
         found = base_of(primary, repo, held)
     else:
@@ -449,7 +460,8 @@ def add(branch, repos=(), base=None, task=None, peers=None, cwd=None, title=None
         if peers is not None:
             peers = ",".join(peer_choice(ws, peers)) or NO_PEERS
             check_choice(ws, branch, chosen, peers)
-        plans = [feature_plan(ws, repo, branch, base) for repo in chosen]
+        based = tracking.Based(ws, chosen, branch, base)
+        plans = [feature_plan(ws, repo, branch, base, based) for repo in chosen]
         choice = peers if peers is not None else held_config(ws, branch, PEERS_KEY)
         for plan in plans:
             if choice is not None:
@@ -469,6 +481,8 @@ def add(branch, repos=(), base=None, task=None, peers=None, cwd=None, title=None
     failed = add_all(ws, plans + peer_plans, branch if task is not None else None)
     if line is not None and (plans[0].target / ".git").exists():
         line.write()
+    if task is None and base is not None and (plans[0].target / ".git").exists():
+        based.write(plans[0].config[BASE_KEY])
     if failed:
         raise Failure("; ".join(failed))
     return 0
@@ -914,10 +928,10 @@ def is_detached(checkout):
 def squash(task, message, feature=None, cwd=None):
     """Lands task on its feature branch as one commit with the trailer Task: <task>: builds it in
     the task worktree, fast-forwards the feature worktree to it, pushes the feature branch, checks
-    the task's line on the feature issue and removes the task folder as remove does. A feature
-    that moves during the build takes one rebuild onto its new head. A failed build puts the task
-    worktree back on its branch, the feature branch unchanged. Prints each git command that
-    changes a ref, the index or a worktree."""
+    the task's line on the feature issue, opens the feature's PR where it has none and removes the
+    task folder as remove does. A feature that moves during the build takes one rebuild onto its
+    new head. A failed build puts the task worktree back on its branch, the feature branch
+    unchanged. Prints each git command that changes a ref, the index or a worktree."""
     ws = load(cwd)
     feature = feature or feature_of(ws, cwd or Path.cwd())
     repo = task_repo(ws, feature, task)

@@ -4,8 +4,9 @@ Brings the disk to the workspace's config: first clones each listed repo whose p
 is missing, with its shims and setup, and reports a checkout the config omits. In each repo
 with its primary checkout: repairs the linked worktrees at the layout's places, as after a move of
 the workspace; fetches origin and fast-forwards the primary checkout to its upstream. On GitHub:
-moves the feature issues' task lines forward (lib/epicycle/tracking.py), then refreshes the lists of
-each epic an open milestone names (lib/epicycle/epic.py). Then removes each feature folder whose
+moves the feature issues' task lines forward and opens the PR of each pushed feature branch that
+has none (lib/epicycle/tracking.py), then refreshes the lists of each epic an open milestone names
+(lib/epicycle/epic.py). Then removes each feature folder whose
 branches all merged into origin's default branch or their base as origin holds it (a repo without
 an origin: its local branches), with its peers and landed task folders, as `epc worktree remove`
 does; a folder holding a branch at its start commit, one without a start commit, or one tracking
@@ -276,8 +277,8 @@ def unlisted_checkouts(ws):
 
 
 def host_steps(ws, listed):
-    """For each provider serving a repo of ws: the feature issues' task lines, then the epics'
-    lists; warns once for a provider without a token. Returns the failures."""
+    """For each provider serving a repo of ws: the feature issues' task lines and the features'
+    PRs, then the epics' lists; warns once for a provider without a token. Returns the failures."""
     features = {branch: task_names(ws, folder, branch, listed)
                 for folder, (branch, _) in feature_folders(ws, listed).items() if branch is not None}
     failed = []
@@ -290,7 +291,7 @@ def host_steps(ws, listed):
         except provider.HostError as error:
             print(f"epc: skipped the host steps of {host.name}: {error}")
             continue
-        failed += tracking.sync_tasks(ws, session, repos, features)
+        failed += tracking.sync_features(ws, session, repos, features)
         sys.stdout.flush()
         failed += epic.sync_host(session, repos, sys.stdout)
     return failed
