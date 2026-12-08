@@ -30,8 +30,8 @@ That covers names, comments and output labels too: name things for what they are
 with no draft numbers, review rounds or "old"/"candidate" variants.
 Guides and skills say what to do and where to look;
 how a mechanism works lives in its code and header comment.
-Help, usage text, messages, docs and plans give the essentials for use;
-every line costs an agent's context. An error message is one line: what failed and the fix.
+Help, usage text, messages, docs and plans give the essentials for use.
+An error message is one line: what failed and the fix.
 
 ### Comments
 
