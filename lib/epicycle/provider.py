@@ -71,6 +71,17 @@ class Details:
     def reference(self):
         return f"{self.repo}#{self.number}"
 
+    @property
+    def key(self):
+        return self.repo.lower(), self.number
+
+
+@dataclass(frozen=True)
+class Milestone:
+    number: int
+    title: str
+    description: str
+
 
 @dataclass(frozen=True)
 class Part:
@@ -158,6 +169,26 @@ class GitHub:
     def permission_url(self, repo, login):
         return f"{self.api(repo)}/collaborators/{login}/permission"
 
+    def sub_issues_url(self, repo, number):
+        return f"{self.api(repo)}/issues/{number}/sub_issues?per_page=100"
+
+    def milestones_url(self, repo, state):
+        """The repo's milestones; state: open, closed or all."""
+        return f"{self.api(repo)}/milestones?state={state}&per_page=100"
+
+    def milestone_issues_url(self, repo, number):
+        """The open PRs and issues of the repo's milestone number."""
+        return f"{self.api(repo)}/issues?milestone={number}&state=open&per_page=100"
+
+    def head_pulls_url(self, repo, branch):
+        """The PRs of every state whose head is branch of repo."""
+        import urllib.parse
+        head = urllib.parse.quote(f"{repo.split('/')[0]}:{branch}", safe="")
+        return f"{self.api(repo)}/pulls?state=all&head={head}&per_page=100"
+
+    def repo_url(self, repo):
+        return self.api(repo)
+
     def api(self, repo):
         base = os.environ.get("EPICYCLE_GITHUB_API", "https://api.github.com").rstrip("/")
         return f"{base}/repos/{repo}"
@@ -201,16 +232,41 @@ class GitHub:
                     title=data.get("title", ""))
 
     def details(self, repo, issue, pull):
-        """The Details of an issues entry and, for a PR, its pulls entry."""
+        """The Details of an issues entry and, for a PR, its pulls entry; a PR without its pulls
+        entry holds no base, head or fork."""
         head = (pull or {}).get("head") or {}
         fork = pull is not None and (head.get("repo") or {}).get("full_name", "").lower() != repo.lower()
         milestone = issue.get("milestone") or {}
-        return Details(repo=repo, number=issue["number"], kind="issue" if pull is None else "pr",
+        return Details(repo=repo, number=issue["number"], kind="issue" if "pull_request" not in issue else "pr",
                        state=self.item(issue).state, author=login(issue.get("user")),
                        title=issue.get("title") or "", body=issue.get("body") or "",
                        assignees=tuple(login(user) for user in issue.get("assignees") or ()),
                        milestone=milestone.get("title") or "",
                        base=((pull or {}).get("base") or {}).get("ref", ""), head=head.get("ref", ""), fork=fork)
+
+    def pull_details(self, repo, pull):
+        """The Details of a pulls entry."""
+        state = "merged" if pull.get("merged_at") else pull.get("state", "open")
+        if state == "open" and pull.get("draft"):
+            state = "draft"
+        head = pull.get("head") or {}
+        return Details(repo=repo, number=pull["number"], kind="pr", state=state, author=login(pull.get("user")),
+                       title=pull.get("title") or "", body=pull.get("body") or "",
+                       assignees=tuple(login(user) for user in pull.get("assignees") or ()),
+                       milestone=(pull.get("milestone") or {}).get("title") or "",
+                       base=(pull.get("base") or {}).get("ref", ""), head=head.get("ref", ""),
+                       fork=(head.get("repo") or {}).get("full_name", "").lower() != repo.lower())
+
+    def entry_repo(self, data):
+        """The owner/repo of an issues entry."""
+        return "/".join(data["repository_url"].rstrip("/").split("/")[-2:])
+
+    def milestone(self, data):
+        return Milestone(data["number"], data.get("title") or "", data.get("description") or "")
+
+    def public(self, data):
+        """Whether a repo answer is public; an internal repo is not."""
+        return (data.get("visibility") or ("private" if data.get("private") else "public")) == "public"
 
     def part(self, kind, data):
         """The Part of kind of one entry of its list; None for a review not yet submitted."""
@@ -253,17 +309,20 @@ def parse_name(text):
 
 
 class Session:
-    """Reads of one host's API with one token; each author's permission is asked once per repo."""
+    """Calls of one host's API with one token; each author's permission and each repo's
+    visibility is asked once."""
 
     def __init__(self, host, token):
-        self.host, self.headers, self.permissions = host, host.headers(token), {}
+        self.host, self.headers, self.permissions, self.visibility = host, host.headers(token), {}, {}
 
-    def get(self, url):
-        """The decoded answer and its next page's URL, or None."""
+    def get(self, url, method="GET", data=None):
+        """The decoded answer and its next page's URL, or None; data goes as the JSON body."""
         # Loaded at the first request: importers of this module stay off the network modules.
         import urllib.error
         import urllib.request
-        request = urllib.request.Request(url, headers=self.headers)
+        headers = dict(self.headers, **({"Content-Type": "application/json"} if data is not None else {}))
+        request = urllib.request.Request(url, headers=headers, method=method,
+                                         data=None if data is None else json.dumps(data).encode())
         try:
             with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
                 data = json.load(response)
@@ -287,6 +346,41 @@ class Session:
         issue = self.get(self.host.item_url(repo, number))[0]
         pull = self.get(self.host.pull_url(repo, number))[0] if "pull_request" in issue else None
         return self.host.details(repo, issue, pull)
+
+    def edit_body(self, repo, number, edit):
+        """Reads the item's body right before the write, writes edit(body) where it differs;
+        whether it wrote."""
+        issue = self.get(self.host.item_url(repo, number))[0]
+        body = issue.get("body") or ""
+        changed = edit(body)
+        if changed == body:
+            return False
+        self.get(self.host.item_url(repo, number), "PATCH", {"body": changed})
+        return True
+
+    def sub_issues(self, repo, number):
+        """The Details of the issue's sub-issues in their order."""
+        return [self.host.details(self.host.entry_repo(data), data, None)
+                for data in self.pages(self.host.sub_issues_url(repo, number))]
+
+    def milestones(self, repo, state="all"):
+        return [self.host.milestone(data) for data in self.pages(self.host.milestones_url(repo, state))]
+
+    def milestone_issues(self, repo, number):
+        """The Details of the open issues, no PR, of the repo's milestone number."""
+        return [self.host.details(repo, data, None) for data in self.pages(self.host.milestone_issues_url(repo, number))
+                if "pull_request" not in data]
+
+    def head_pulls(self, repo, branch):
+        """The Details of the PRs of every state whose head is branch of repo itself, by number."""
+        found = (self.host.pull_details(repo, data) for data in self.pages(self.host.head_pulls_url(repo, branch)))
+        return sorted((pull for pull in found if not pull.fork and pull.head == branch), key=lambda pull: pull.number)
+
+    def public(self, repo):
+        """Whether repo is public."""
+        if repo.lower() not in self.visibility:
+            self.visibility[repo.lower()] = self.host.public(self.get(self.host.repo_url(repo))[0])
+        return self.visibility[repo.lower()]
 
     def parts(self, details):
         """The item's comments, reviews and review comments in time order."""

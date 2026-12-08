@@ -3,7 +3,8 @@
 Brings the disk to the workspace's config: first clones each listed repo whose primary checkout
 is missing, with its shims and setup, and reports a checkout the config omits. In each repo
 with its primary checkout: repairs the linked worktrees at the layout's places, as after a move of
-the workspace; fetches origin and fast-forwards the primary checkout to its upstream. Then removes
+the workspace; fetches origin and fast-forwards the primary checkout to its upstream; refreshes the
+lists of each epic an open milestone of a GitHub repo names (lib/epicycle/epic.py). Then removes
 each feature folder whose branches all merged into origin's default branch or their base as origin
 holds it (a repo without an origin: its local branches), with its peers and landed task folders, as
 `epc worktree remove` does; a folder holding a branch at its start commit, one without a start
@@ -20,7 +21,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import config, harness, hooks, launcher, layout, workspace, worktree
+from . import config, epic, harness, hooks, launcher, layout, workspace, worktree
 from .workspace import Failure, git
 
 
@@ -286,6 +287,8 @@ def sync(cwd=None):
         failed += repair(primary, layout.linked_places(ws, repo))
     for primary in primaries.values():
         failed += update_primary(primary)
+    sys.stdout.flush()
+    failed += epic.sync_epics(ws)
     sys.stdout.flush()
     listed = {repo: worktree.worktrees(primary) for repo, primary in primaries.items()}
     # Folders fill_peers leaves: those kept as they are, and those whose removal ran, a failed one included.

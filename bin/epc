@@ -10,6 +10,7 @@ Usage:
   epc watch --pr [<repo>#]<n>... [--since <time>]
   epc pr view <item> [-R <owner>/<repo>] [--untrusted]
   epc issue view <item> [-R <owner>/<repo>] [--untrusted]
+  epc epic refresh <item> [-R <owner>/<repo>]
   epc hook <name> [<git's arguments>]
   epc guard < <PreToolUse payload> | epc guard --cwd <dir> -- <command>
   epc init [<dir>]
@@ -61,8 +62,10 @@ Usage:
             moves each clean peer of a feature folder left to origin's default branch; deletes
             each version folder no pin names; adds and fetches each listed remote a primary
             lacks, naming a remote whose URL differs and one the config omits, changing neither;
-            runs each repo's prune from its primary checkout; a failed step is reported, exits 1
-            and the rest runs (lib/epicycle/sync.py)
+            after the fast-forwards, refreshes the lists of each epic an open milestone of a
+            GitHub repo names, as epic refresh does, skipping them with a warning without a
+            token; runs each repo's prune from its primary checkout; a failed step is reported,
+            exits 1 and the rest runs (lib/epicycle/sync.py)
   watch     waits for a change to the PRs or the `action-needed` issues of each repo named: a
             bare <n> the checkout's origin, <repo>#<n> the workspace's repo <repo>; prints one
             line per changed item, naming its repo where several are watched, and exits 0; an
@@ -72,6 +75,11 @@ Usage:
             prints the PR or issue <item> with its comments and reviews; text by authors
             without write access is left out and counted, --untrusted prints it fenced; GitHub
             alone (lib/epicycle/items.py)
+  epic refresh
+            rewrites the lists between the two `<!-- epc-lists -->` lines of the epic issue
+            <item>: its sub-issues with their PRs, and the other open issues of its milestones,
+            those whose description holds `Epic: <owner>/<repo>#<n>`; a body without the lines
+            gains them after its first section; GitHub alone (lib/epicycle/epic.py)
   hook      runs this kit's hooks/<name> in the checkout holding the current directory, with
             git's arguments and standard input; the repo's shims call it (lib/epicycle/hooks.py);
             in a checkout holding no `epicycle.json`, the Git LFS pass-through alone; refuses
@@ -225,7 +233,7 @@ A checkout of the kit itself (it holds `bin/epc` and `lib/epicycle/`) runs its w
 doctor reads its `blocks/`, and install and update refuse.
 
 Environment: EPICYCLE_REMOTE (git URL of the kit), EPICYCLE_ARCHIVE (archive URL with
-{commit}), EPICYCLE_CACHE (archive cache directory); watch, pr and issue: EPICYCLE_GITHUB_API
+{commit}), EPICYCLE_CACHE (archive cache directory); watch, sync, pr, issue and epic: EPICYCLE_GITHUB_API
 (API base URL), GH_TOKEN (default: `gh auth token`).
 """
 
@@ -1066,6 +1074,9 @@ def main():
         sub.add_argument("-R", "--repo", metavar="OWNER/REPO", help="the repo of a bare number")
         sub.add_argument("--untrusted", action="store_true",
                          help="print the text of authors without write access, fenced")
+    sub = commands.add_parser("epic").add_subparsers(dest="action", required=True).add_parser("refresh")
+    sub.add_argument("item", help="the epic issue: <n>, #<n>, <owner>/<repo>#<n> or its URL")
+    sub.add_argument("-R", "--repo", metavar="OWNER/REPO", help="the repo of a bare number")
     args = parser.parse_args()
     label = " ".join(filter(None, (args.command, getattr(args, "action", None))))
     try:
@@ -1096,6 +1107,12 @@ def main():
             from epicycle import items
             try:
                 return items.view(args.command, args.item, args.repo, args.untrusted)
+            except items.Failure as error:
+                raise Failure(str(error)) from None
+        if args.command == "epic":
+            from epicycle import epic, items
+            try:
+                return epic.main(args.item, args.repo)
             except items.Failure as error:
                 raise Failure(str(error)) from None
         if args.command == "doctor":
