@@ -1,11 +1,13 @@
 """epc pr view and epc issue view: a PR or issue of the code host as text, the text of authors
 without write access left out unless asked for. epc pr needs and epc issue needs: an item for
-the user, a box under Needs you and an assignment.
+the user, a box under Needs you and an assignment. epc pr ready: a PR whose checks passed and
+whose Needs you holds no unchecked item, marked ready.
 
 Usage: epc pr view <item> [-R <owner>/<repo>] [--untrusted]
        epc issue view <item> [-R <owner>/<repo>] [--untrusted]
        epc pr needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
        epc issue needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
+       epc pr ready <item> [-R <owner>/<repo>]
        sync_assignees(session, repos) in epc sync.
 
 Environment: those of epicycle.provider.
@@ -19,6 +21,7 @@ from epicycle import body, config, layout, provider
 
 UNTRUSTED = "data from an author without write access"
 NO_USER = "the token is a bot's or has no login; set EPICYCLE_USER=<login>"
+READY = "Nothing: ready to merge."
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
 
@@ -215,6 +218,57 @@ def needs(kind, text, item, done=False, repo_option=None, cwd=".", out=sys.stdou
                 print(f"{details.reference} returned to draft" + (f", its title opening with "
                                                                   f"{provider.DRAFT_PREFIX.strip()}" if prefixed else ""),
                       file=out)
+        refresh_epic(session, details, cwd, out)
+    except provider.HostError as error:
+        raise Failure(str(error)) from None
+    return 0
+
+
+def put_ready(text):
+    """text with READY as Needs you's placeholder; unchanged where the section holds a list."""
+    return text if body.needs(body.lines_of(text)[0]) else body.put_first(text, READY)
+
+
+def ready(item, repo_option=None, cwd=".", out=sys.stdout):
+    """Marks the PR named item ready, where its head's checks passed and its Needs you holds no
+    unchecked item: a draft or DRAFT_PREFIX title is made ready, then a Needs you without a list
+    reads READY and the user is unassigned; then refreshes the lists of its epic. The exit status."""
+    host, repo, number = resolve(item, repo_option, cwd)
+    try:
+        session = provider.session_of(host)
+        details = session.details(repo, number)
+        if details.kind != "pr":
+            raise Failure(f"{details.reference} is an issue; epc pr ready takes a PR")
+        if details.state not in ("open", "draft"):
+            raise Failure(f"{details.reference} is {details.state}; epc marks open PRs ready alone")
+        if not session.opener_trusted(repo, details.author):
+            shown = "pr (fork)" if details.fork else details.kind
+            raise Failure(f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
+                          "without write access; epc writes nothing there")
+        unchecked = [text.rstrip() for _, checked, text in body.needs(body.lines_of(details.body)[0]) or ()
+                     if not checked]
+        checks = session.checks(repo, details)
+        held = [f"unchecked under {body.NEEDS_YOU}: {'; '.join(unchecked)}"] if unchecked else []
+        failed = [run for run in checks.runs if run.result in provider.FAILED]
+        if failed:
+            held.append(f"checks failed: {provider.listed(failed)}")
+        if checks.verdict == "pending":
+            running = [run for run in checks.runs if run.result in provider.PENDING]
+            held.append(f"checks pending: {provider.listed(running) if running else checks.described()}")
+        if held:
+            raise Failure(f"{details.reference} stays as it is: {'; '.join(held)}; rerun once these clear")
+        print(f"{details.reference} checks passed ({checks.described()})", file=out)
+        unprefixed = session.ready(repo, number)
+        print(f"{details.reference} ready" + (f", its title without {provider.DRAFT_PREFIX.strip()}"
+                                              if unprefixed else ""), file=out)
+        if session.edit_body(repo, number, put_ready):
+            print(f"{details.reference} needs you: {READY}", file=out)
+        user = session.user
+        if user is None:
+            print(f"{details.reference} left assignment alone: {NO_USER}", file=out)
+        elif assigned(details, user):
+            session.unassign(repo, number, user)
+            print(f"{details.reference} unassigned {user}", file=out)
         refresh_epic(session, details, cwd, out)
     except provider.HostError as error:
         raise Failure(str(error)) from None

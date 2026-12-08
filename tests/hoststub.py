@@ -11,6 +11,7 @@ host.dateless leaves the Date header out of each answer.
 Environment: none.
 """
 
+import base64
 import datetime
 import email.utils
 import json
@@ -233,7 +234,8 @@ sys.exit(answer["status"])
 
     def gh(self, args):
         """{status, stdout, stderr} of gh run with args: gh pr ready --undo <n> --repo <repo>
-        drafts the PR, refused where the repo refuses drafts."""
+        drafts the PR, refused where the repo refuses drafts; gh pr ready <n> --repo <repo> marks it
+        ready."""
         if args[:3] == ["pr", "ready", "--undo"] and args[4:5] == ["--repo"]:
             repo, number = args[5], int(args[3])
             if repo in self.no_drafts:
@@ -241,6 +243,11 @@ sys.exit(answer["status"])
                                                              "this repository. (convertPullRequestToDraft)\n"}
             self.pulls[repo][number]["draft"] = self.issues[repo][number]["draft"] = True
             return {"status": 0, "stdout": f"Pull request {repo}#{number} is converted to \"draft\"\n", "stderr": ""}
+        if args[:2] == ["pr", "ready"] and args[3:4] == ["--repo"] and len(args) == 5:
+            repo, number = args[4], int(args[2])
+            self.pulls[repo][number]["draft"] = self.issues[repo][number]["draft"] = False
+            return {"status": 0, "stdout": f"Pull request {repo}#{number} is marked as \"ready for review\"\n",
+                    "stderr": ""}
         return {"status": 1, "stdout": "", "stderr": f"stub gh: unknown command: {' '.join(args)}\n"}
 
     def assignees(self, repo, number, data, add):
@@ -366,13 +373,18 @@ sys.exit(answer["status"])
 
     def commit(self, repo, sha, time, workflows=None):
         """A commit at time with no checks; workflows, where given, are the files of
-        .github/workflows at every head of repo."""
+        .github/workflows at every head of repo: names, or a dict of name -> text, each file's
+        contents answered."""
         self.answers[f"/repos/{repo}/commits/{sha}"] = {"sha": sha, "commit": {"committer": {"date": time}}}
         self.answers.setdefault(f"/repos/{repo}/commits/{sha}/check-runs", {"total_count": 0, "check_runs": []})
         self.answers.setdefault(f"/repos/{repo}/commits/{sha}/status", {"state": "pending", "statuses": []})
         if workflows is not None:
             self.answers[f"/repos/{repo}/contents/.github/workflows"] = [
                 {"name": name, "path": f".github/workflows/{name}", "type": "file"} for name in workflows]
+            for name, text in (workflows.items() if isinstance(workflows, dict) else ()):
+                self.answers[f"/repos/{repo}/contents/.github/workflows/{name}"] = {
+                    "name": name, "path": f".github/workflows/{name}", "type": "file", "encoding": "base64",
+                    "content": base64.b64encode(text.encode()).decode()}
 
     def check_run(self, repo, sha, name, status="completed", conclusion="success", time=None):
         """Adds or updates the head's check run name."""

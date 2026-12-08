@@ -1,11 +1,12 @@
-"""epc pr view, epc issue view, epc pr needs, epc issue needs and the assignment of epc sync
-against a stub GitHub API on 127.0.0.1."""
+"""epc pr view, epc issue view, epc pr needs, epc issue needs, epc pr ready and the assignment of
+epc sync against a stub GitHub API on 127.0.0.1."""
 
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -204,24 +205,28 @@ NEEDS = "## Needs you\n\n"
 PULL = f"/repos/{REPO}/issues/8"
 
 
-class NeedsTest(HostCase):
+class WriteCase(HostCase):
+    """The stub host with the repo and a stub gh on PATH."""
+
     def setUp(self):
         super().setUp()
         self.host.repo(REPO)
         (self.scratch / "bin").mkdir()
         self.path = self.host.cli(self.scratch / "bin")
 
-    def needs(self, kind, *args, ok=True, **env):
-        run = self.epc(kind, "needs", *args, env={"PATH": self.path, **env})
-        if ok:
-            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        return run
-
     def body(self, path=PULL):
         return self.host.answers[path]["body"]
 
     def assignees(self, path=PULL):
         return [user["login"] for user in self.host.answers[path]["assignees"]]
+
+
+class NeedsTest(WriteCase):
+    def needs(self, kind, *args, ok=True, **env):
+        run = self.epc(kind, "needs", *args, env={"PATH": self.path, **env})
+        if ok:
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        return run
 
     def test_epc_pr_needs_replaces_the_placeholder_with_an_unchecked_item_and_assigns_the_user(self):
         self.host.pull(REPO, 8, "alice", draft=True, body=f"- Feature: #18\n\n{NEEDS}Nothing: agents are working.\n")
@@ -412,6 +417,182 @@ class NeedsTest(HostCase):
         run = self.sync()
         self.assertEqual(self.assignees(), [])
         self.assertIn("epc: left assignment alone: the token is a bot's or has no login", run.stdout)
+
+
+def minutes(count):
+    """T1 plus count minutes, ISO 8601 UTC."""
+    return f"2026-01-01T{count // 60:02d}:{count % 60:02d}:00Z"
+
+
+SHA = f"{8:040x}"
+
+
+class ReadyTest(WriteCase):
+    def ready(self, *args, ok=True, **env):
+        run = self.epc("pr", "ready", *args, env={"PATH": self.path, **env})
+        if ok:
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        else:
+            self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        return run
+
+    def draft(self):
+        return self.host.pulls[REPO][8]["draft"]
+
+    def test_epc_pr_ready_refuses_a_pr_with_an_unchecked_item_naming_it(self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}- [x] Old\n- [ ] Choose the name")
+        run = self.ready(f"{REPO}#8", ok=False)
+        self.assertIn("unchecked under Needs you: Choose the name;", run.stderr)
+        self.assertNotIn("Old", run.stderr)
+        self.assertTrue(self.draft())
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_pr_ready_refuses_a_pr_whose_check_failed_naming_the_job(self):
+        self.host.pull(REPO, 8, "alice", draft=True)
+        self.host.check_run(REPO, SHA, "build", time=T1)
+        self.host.check_run(REPO, SHA, "lint", conclusion="failure", time=T1)
+        run = self.ready(f"{REPO}#8", ok=False)
+        self.assertIn("checks failed: lint failure;", run.stderr)
+        self.assertTrue(self.draft())
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_pr_ready_refuses_a_pr_whose_check_is_pending_naming_the_job_and_returns_at_once(self):
+        self.host.pull(REPO, 8, "alice", draft=True)
+        self.host.check_run(REPO, SHA, "build", status="in_progress")
+        self.host.check_run(REPO, SHA, "lint", time=T1)
+        started = time.monotonic()
+        run = self.ready(f"{REPO}#8", ok=False)
+        self.assertLess(time.monotonic() - started, 15)
+        self.assertIn("checks pending: build in_progress;", run.stderr)
+        self.assertTrue(self.draft())
+
+    def test_epc_pr_ready_refuses_a_pr_whose_check_was_cancelled(self):
+        self.host.pull(REPO, 8, "alice", draft=True)
+        self.host.check_run(REPO, SHA, "build", conclusion="cancelled", time=T1)
+        run = self.ready(f"{REPO}#8", ok=False)
+        self.assertIn("checks failed: build cancelled;", run.stderr)
+        self.assertTrue(self.draft())
+
+    def test_epc_pr_ready_marks_ready_a_pr_whose_checks_had_all_passed_before_it_ran(self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}- [x] Choose the name")
+        self.host.check_run(REPO, SHA, "build", time=T1)
+        self.host.status(REPO, SHA, "deploy", "success", T1)
+        run = self.ready("8", "-R", REPO)
+        self.assertFalse(self.draft())
+        self.assertEqual(self.body(), f"{NEEDS}- [x] Choose the name")
+        self.assertEqual(run.stdout.splitlines(), ["owner/repo#8 checks passed (build success, deploy success)",
+                                                   "owner/repo#8 ready"])
+
+    def test_epc_pr_ready_refuses_a_pr_with_no_checks_whose_head_holds_a_workflow_file_and_is_under_10_minutes_old_naming_the_checks_as_pending(self):
+        self.host.now = minutes(0)
+        self.host.pull(REPO, 8, "alice", draft=True)
+        self.host.commit(REPO, SHA, minutes(0), workflows=["ci.yml"])
+        self.host.now = minutes(9)
+        run = self.ready(f"{REPO}#8", ok=False)
+        self.assertIn("checks pending: none yet; workflows .github/workflows/ci.yml;", run.stderr)
+        self.assertTrue(self.draft())
+
+    def test_epc_pr_ready_marks_ready_a_pr_with_no_checks_10_minutes_after_its_head_commit_in_a_repo_whose_workflows_run_on_workflow_dispatch_alone_with_a_note_naming_the_heads_workflow_files(self):
+        self.host.now = minutes(0)
+        self.host.pull(REPO, 8, "alice", draft=True)
+        self.host.commit(REPO, SHA, minutes(0), workflows={
+            "dispatch.yml": "name: release\non: workflow_dispatch\njobs:\n  release:\n    runs-on: ubuntu-latest\n"
+                            "    steps:\n      - run: true\n"})
+        self.host.now = minutes(10)
+        run = self.ready(f"{REPO}#8")
+        self.assertFalse(self.draft())
+        self.assertIn("owner/repo#8 checks passed (none in 10 minutes; workflows .github/workflows/dispatch.yml)",
+                      run.stdout)
+
+    def test_epc_pr_ready_counts_the_10_minutes_from_the_prs_creation_and_from_its_reopening_where_that_is_later_than_the_head_commit(self):
+        self.host.now = minutes(20)
+        self.host.pull(REPO, 8, "alice", draft=True)
+        self.host.commit(REPO, SHA, minutes(0), workflows=["ci.yml"])
+        self.host.now = minutes(25)
+        self.assertIn("checks pending: none yet", self.ready(f"{REPO}#8", ok=False).stderr)
+        self.host.event(REPO, 8, "reopened", minutes(30))
+        self.host.now = minutes(35)
+        self.assertIn("checks pending: none yet", self.ready(f"{REPO}#8", ok=False).stderr)
+        self.host.now = minutes(40)
+        self.ready(f"{REPO}#8")
+        self.assertFalse(self.draft())
+
+    def test_epc_pr_ready_marks_ready_at_once_a_pr_with_no_checks_whose_head_holds_no_workflow_file(self):
+        self.host.now = minutes(0)
+        self.host.pull(REPO, 8, "alice", draft=True)
+        run = self.ready(f"{REPO}#8")
+        self.assertFalse(self.draft())
+        self.assertIn("owner/repo#8 checks passed (none; the head holds no workflow file)", run.stdout)
+
+    def test_epc_pr_ready_refuses_a_pr_whose_commit_status_failed_naming_it(self):
+        self.host.pull(REPO, 8, "alice", draft=True)
+        self.host.check_run(REPO, SHA, "build", time=T1)
+        self.host.status(REPO, SHA, "deploy", "failure", T1)
+        run = self.ready(f"{REPO}#8", ok=False)
+        self.assertIn("checks failed: deploy failure;", run.stderr)
+        self.assertTrue(self.draft())
+
+    def test_epc_pr_ready_removes_draft_from_the_title_of_a_ready_pr_where_the_host_refuses_drafts(self):
+        self.host.no_drafts.add(REPO)
+        self.host.pull(REPO, 8, "alice", title="Draft: feat: x")
+        run = self.ready(f"{REPO}#8")
+        self.assertEqual(self.host.pulls[REPO][8]["title"], "feat: x")
+        self.assertIn("owner/repo#8 ready, its title without Draft:", run.stdout)
+
+    def test_epc_pr_ready_unassigns_the_user(self):
+        self.host.pull(REPO, 8, "alice", draft=True, assignees=["alice", "bob"])
+        run = self.ready(f"{REPO}#8")
+        self.assertEqual(self.assignees(), ["bob"])
+        self.assertIn("owner/repo#8 unassigned alice", run.stdout)
+
+    def test_epc_pr_ready_writes_nothing_ready_to_merge_where_needs_you_holds_no_list(self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=f"- Feature: #18\n\n{NEEDS}Nothing: agents are working.\n")
+        self.host.pull(REPO, 9, "alice", draft=True, body="- Feature: #18\n\n## Notes\n\nText.")
+        self.ready(f"{REPO}#8")
+        self.ready(f"{REPO}#9")
+        self.assertEqual(self.body(), f"- Feature: #18\n\n{NEEDS}Nothing: ready to merge.\n")
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/9"),
+                         f"- Feature: #18\n\n{NEEDS}Nothing: ready to merge.\n\n## Notes\n\nText.")
+
+    def test_epc_pr_ready_drops_the_prs_needs_you_mark_from_its_epics_lists(self):
+        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
+        self.host.issue(REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.", milestone="01 Kit")
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit")
+        self.host.sub_issues(REPO, 33, (REPO, 18))
+        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, milestone="01 Kit", assignees=["alice"],
+                       body=f"- Feature: #18\n\n{NEEDS}- [x] Choose the name")
+        self.epc("epic", "refresh", f"{REPO}#33")
+        self.assertIn("   - #8 · needs you\n", self.body(f"/repos/{REPO}/issues/33"))
+        run = self.ready(f"{REPO}#8")
+        self.assertIn("1. #18\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
+        self.assertIn("owner/repo#33 refreshed", run.stdout)
+
+    def test_epc_pr_ready_with_a_bots_token_and_no_epicycle_user_marks_the_pr_ready_and_leaves_assignment_alone(self):
+        self.host.login = "ci[bot]"
+        self.host.pull(REPO, 8, "alice", draft=True, assignees=["alice"])
+        run = self.ready(f"{REPO}#8")
+        self.assertFalse(self.draft())
+        self.assertEqual(self.assignees(), ["alice"])
+        self.assertIn("owner/repo#8 left assignment alone: the token is a bot's or has no login", run.stdout)
+
+    def test_epc_pr_ready_refuses_a_merged_pr_naming_its_state(self):
+        self.host.pull(REPO, 8, "alice", merged=True)
+        run = self.ready(f"{REPO}#8", ok=False)
+        self.assertIn("owner/repo#8 is merged", run.stderr)
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_pr_ready_refuses_an_issue(self):
+        self.host.issue(REPO, 7, "alice")
+        run = self.ready(f"{REPO}#7", ok=False)
+        self.assertIn("owner/repo#7 is an issue", run.stderr)
+
+    def test_epc_pr_ready_refuses_a_pr_an_author_without_write_access_opened_naming_it_alone(self):
+        self.host.pull(REPO, 8, "mallory", draft=True, title="Secret title", head="secret-branch")
+        run = self.ready(f"{REPO}#8", ok=False)
+        self.assertIn("owner/repo#8 pr draft mallory", run.stderr)
+        self.assertNotIn("Secret", run.stderr)
+        self.assertNotIn("secret-branch", run.stderr)
+        self.assertEqual(self.host.writes, [])
 
 
 class NeedsBodyTest(unittest.TestCase):

@@ -12,6 +12,7 @@ Usage:
   epc issue view <item> [-R <owner>/<repo>] [--untrusted]
   epc pr needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
   epc issue needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
+  epc pr ready <item> [-R <owner>/<repo>]
   epc epic refresh <item> [-R <owner>/<repo>]
   epc hook <name> [<git's arguments>]
   epc guard < <PreToolUse payload> | epc guard --cwd <dir> -- <command>
@@ -95,6 +96,12 @@ Usage:
             holding it, else the one unchecked item, and unassigns the user once none is left
             unchecked; then refreshes the lists of the item's epic; GitHub alone
             (lib/epicycle/items.py)
+  pr ready  marks the PR <item> ready, a `Draft: ` title prefix removed, and returns at once;
+            refuses while its head's checks are pending or failed, or an item under Needs you is
+            unchecked, naming each; a head with no checks holding a workflow file stays pending
+            10 minutes from the later of its commit and the PR's opening or reopening; then
+            writes `Nothing: ready to merge.` where Needs you holds no list, unassigns the user
+            and refreshes the lists of its epic; GitHub alone (lib/epicycle/items.py)
   epic refresh
             rewrites the lists between the two `<!-- epc-lists -->` lines of the epic issue
             <item>: its sub-issues with their PRs, and the other open issues of its milestones,
@@ -262,7 +269,7 @@ doctor reads its `blocks/`, and install and update refuse.
 
 Environment: EPICYCLE_REMOTE (git URL of the kit), EPICYCLE_ARCHIVE (archive URL with
 {commit}), EPICYCLE_CACHE (archive cache directory); watch, sync, pr, issue and epic: EPICYCLE_GITHUB_API
-(API base URL), GH_TOKEN (default: `gh auth token`); sync, pr needs and issue needs:
+(API base URL), GH_TOKEN (default: `gh auth token`); sync, pr needs, pr ready and issue needs:
 EPICYCLE_USER (the user's login; default: the token's).
 """
 
@@ -1113,6 +1120,10 @@ def main():
         sub.add_argument("--done", nargs="?", const=True, metavar="TEXT",
                          help="check the item TEXT names, or the one unchecked item")
         sub.add_argument("-R", "--repo", metavar="OWNER/REPO", help="the repo of a bare number")
+        if kind == "pr":
+            sub = actions.add_parser("ready")
+            sub.add_argument("item", help="<n>, #<n>, <owner>/<repo>#<n> or its URL")
+            sub.add_argument("-R", "--repo", metavar="OWNER/REPO", help="the repo of a bare number")
     sub = commands.add_parser("epic").add_subparsers(dest="action", required=True).add_parser("refresh")
     sub.add_argument("item", help="the epic issue: <n>, #<n>, <owner>/<repo>#<n> or its URL")
     sub.add_argument("-R", "--repo", metavar="OWNER/REPO", help="the repo of a bare number")
@@ -1150,6 +1161,8 @@ def main():
                     return items.needs(args.command, text, args.item, True, args.repo)
                 if args.action == "needs":
                     return items.needs(args.command, args.text, args.item, False, args.repo)
+                if args.action == "ready":
+                    return items.ready(args.item, args.repo)
                 return items.view(args.command, args.item, args.repo, args.untrusted)
             except items.Failure as error:
                 raise Failure(str(error)) from None

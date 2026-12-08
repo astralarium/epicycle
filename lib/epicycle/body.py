@@ -2,8 +2,8 @@
 checkbox list of its Needs you section.
 
 Usage: put_marked(body, marker, text) rewrites the marked part; marked(body, marker) reads it;
-section(lines, name) finds a section by its heading; pending(body), put_need(body, text) and
-check_need(body, text) read and edit Needs you.
+section(lines, name) finds a section by its heading; pending(body), put_need(body, text),
+put_first(body, line) and check_need(body, text) read and edit Needs you.
 
 Environment: none.
 """
@@ -122,25 +122,33 @@ def put_need(text, item):
     heading, at its end without one."""
     lines, newline = lines_of(text)
     found = needs(lines)
-    ending = newline if len(lines) > 1 and lines[-1] == "" else ""
-    if found is None:
-        heads = [index for index in unfenced(lines) if lines[index].startswith("## ")]
-        cut = heads[0] if heads else len(lines)
-        head, tail = trimmed(lines[:cut]), trimmed(lines[cut:])
-        return newline.join(head + ([""] if head else []) + [f"## {NEEDS_YOU}", "", f"- [ ] {item}"]
-                            + ([""] + tail if tail else [])) + ending
+    if not found:
+        return put_first(text, f"- [ ] {item}")
     for index, checked, held in found:
         if held.rstrip() == item:
             if checked:
                 match = NEED.fullmatch(lines[index].rstrip())
                 lines[index] = f"{match.group(1)} {match.group(3)}{match.group(4)}"
             return newline.join(lines)
-    if found:
-        lines.insert(found[-1][0] + 1, f"- [ ] {item}")
-        return newline.join(lines)
-    start, end = section(lines, NEEDS_YOU)
+    lines.insert(found[-1][0] + 1, f"- [ ] {item}")
+    return newline.join(lines)
+
+
+def put_first(text, first):
+    """text with first as the first line of Needs you, its placeholders dropped; a body without
+    the section gains it ahead of its first ## heading, at its end without one."""
+    lines, newline = lines_of(text)
+    ending = newline if len(lines) > 1 and lines[-1] == "" else ""
+    span = section(lines, NEEDS_YOU)
+    if span is None:
+        heads = [index for index in unfenced(lines) if lines[index].startswith("## ")]
+        cut = heads[0] if heads else len(lines)
+        head, tail = trimmed(lines[:cut]), trimmed(lines[cut:])
+        return newline.join(head + ([""] if head else []) + [f"## {NEEDS_YOU}", "", first]
+                            + ([""] + tail if tail else [])) + ending
+    start, end = span
     rest = trimmed([line for line in lines[start + 1:end] if not PLACEHOLDER.fullmatch(line.strip())])
-    part = [lines[start], "", f"- [ ] {item}", *([""] + rest if rest else []), *([""] if end < len(lines) else [])]
+    part = [lines[start], "", first, *([""] + rest if rest else []), *([""] if end < len(lines) else [])]
     return newline.join(lines[:start] + part + lines[end:]) + (ending if end == len(lines) else "")
 
 

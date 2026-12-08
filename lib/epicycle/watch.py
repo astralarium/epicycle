@@ -231,11 +231,8 @@ class Watch:
     def checks_line(self, details, checks):
         """The line of finished checks: each job's result, counts for an untrusted opener's PR."""
         trusted = self.trusted(details, details.author)
-        if not checks.runs:
-            shown = f"; workflows {', '.join(checks.workflows)}" if trusted else ""
-            jobs = f"none in {provider.QUIET // 60} minutes{shown}"
-        elif trusted:
-            jobs = ", ".join(f"{run.name} {run.result}" for run in checks.runs)
+        if not checks.runs or trusted:
+            jobs = checks.described(shown=trusted)
         else:
             counts = collections.Counter(run.result for run in checks.runs)
             jobs = ", ".join(f"{count} {result}" for result, count in sorted(counts.items()))

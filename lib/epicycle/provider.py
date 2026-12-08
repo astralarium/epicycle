@@ -120,6 +120,21 @@ class Checks:
     workflows: tuple  # the workflow files of a head with no checks
     finished: str  # when the last check finished, or a head with none passed; else empty
 
+    def described(self, shown=True):
+        """The checks as words: each job and its result, else the wait on the workflow files,
+        named where shown."""
+        if self.runs:
+            return listed(self.runs)
+        if not self.workflows:
+            return "none; the head holds no workflow file"
+        files = f"; workflows {', '.join(self.workflows)}" if shown else ""
+        return ("none yet" if self.verdict == "pending" else f"none in {QUIET // 60} minutes") + files
+
+
+def listed(runs):
+    """Each of runs, a Check, as its name and result."""
+    return ", ".join(f"{run.name} {run.result}" for run in runs)
+
 
 class HostError(Exception):
     """A request the host failed or refused; status is the HTTP status, None without one; detail
@@ -167,6 +182,10 @@ class GitHub:
     def draft_command(self, repo, number):
         """Returns the open PR to draft."""
         return ["gh", "pr", "ready", "--undo", str(number), "--repo", repo]
+
+    def ready_command(self, repo, number):
+        """Marks the draft PR ready."""
+        return ["gh", "pr", "ready", str(number), "--repo", repo]
 
     def pull_request(self, output):
         """The PullRequest of pr_command's output; None where it lists none."""
@@ -622,6 +641,17 @@ class Session:
             if not self.host.refuses_drafts(error.detail):
                 raise
             self.set_title(details.repo, details.number, DRAFT_PREFIX + details.title)
+            return True
+        return False
+
+    def ready(self, repo, number):
+        """Marks the PR ready, read right before: a draft through the CLI, a title opening with
+        DRAFT_PREFIX without it. Whether the title lost the prefix."""
+        data = self.get(self.host.pull_url(repo, number))[0]
+        if data.get("draft"):
+            self.cli(self.host.ready_command(repo, number))
+        if drafted(data):
+            self.set_title(repo, number, data["title"][len(DRAFT_PREFIX):])
             return True
         return False
 
