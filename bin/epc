@@ -79,8 +79,9 @@ Usage:
             primary checkout `epc convert --worktrees <ws>`, which moves it in
   guard     the agent guard the harness's pre-command hooks call: judges the command against
             the checkout it targets, by the workspace layout; exits 0 to allow, 2 with the
-            reason on stderr to block; a target outside a workspace runs unguarded
-            (lib/epicycle/guard.py)
+            reason on stderr to block; a target outside a workspace runs unguarded; blocks
+            gh pr view --comments, gh issue view --comments and gh pr checkout, naming the epc
+            form (lib/epicycle/guard.py)
   init      outside a workspace and any checkout, builds an empty one at <dir> (default: the
             current directory): its `epicycle.json` with no repos and the newest release's pin,
             that version's folder and the harness (lib/epicycle/workspace.py)

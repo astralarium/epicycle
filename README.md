@@ -140,11 +140,13 @@ against pushes made with the user's credentials, an agent's included. `pre-push`
 where the remote offers no ruleset.
 
 The guard stops agent commands the hooks cannot see: in every checkout, skipping the hooks,
-using the shared stash, merging a pull request, naming a new branch without `/` and pushing a
-task branch; in the primary checkout, feature worktrees and peers, which move only by
-fast-forward, discarding uncommitted work and every commit, rebase, `git switch` and merge but
-`--ff-only`. Agents commit in task worktrees. Codex runs it once you approve its hook with
-`/hooks`.
+using the shared stash, merging a pull request, naming a new branch without `/`, pushing a
+task branch and the host reads `epc` serves (`gh pr view --comments` and
+`gh issue view --comments`, read with `epc pr view` and `epc issue view`; `gh pr checkout`,
+for which `epc worktree add <branch>` makes a worktree); in the primary checkout, feature
+worktrees and peers, which move only by fast-forward, discarding uncommitted work and every
+commit, rebase, `git switch` and merge but `--ff-only`. Agents commit in task worktrees. Codex
+runs it once you approve its hook with `/hooks`.
 
 To see the guard at work, ask an agent to run `git stash drop 'stash@{9999}'`: the guard blocks
 it; unguarded, git reports that no such stash exists.

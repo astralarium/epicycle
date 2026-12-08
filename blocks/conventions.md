@@ -68,8 +68,10 @@ What holds these rules, through the hook shims `epc install` writes:
   `commit --no-verify`, `push --no-verify`), every `git stash` except `list` and `show` (every
   worktree shares the stash; commit work in progress on its branch), `gh pr merge`, a new branch
   name without `/` (`branch`, `branch -m`, `branch -c`, `switch -c`, `switch --orphan`,
-  `checkout -b`, `checkout --orphan`, `worktree add -b`, `worktree add <path>` alone) and
-  pushing a `task/*` branch.
+  `checkout -b`, `checkout --orphan`, `worktree add -b`, `worktree add <path>` alone),
+  pushing a `task/*` branch and the host reads `epc` serves: `gh pr view --comments` and
+  `gh issue view --comments` (`epc pr view`, `epc issue view`), `gh pr checkout` and `gh co`
+  (`epc worktree add <branch>`).
 - In the primary checkout, feature worktrees and peers, which move only by fast-forward, it also
   blocks discarding uncommitted work (`reset --hard`, `checkout -f`, `switch -f` or
   `--discard-changes`, `clean -f`), `commit`, `revert`, `cherry-pick`, `rebase`, `am`, `switch`,
