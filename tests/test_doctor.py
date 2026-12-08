@@ -182,6 +182,22 @@ class DoctorTest(KitTest):
                       "epicycle.json\n",
                       result.stdout)
 
+    def test_epc_doctor_names_a_repo_without_claude_md(self):
+        path = self.consumer()
+        (path / "CLAUDE.md").unlink()
+        result = self.epc(path.parent.parent, "doctor", ok=False)
+        self.assertIn("epc doctor: main/consumer: CLAUDE.md is missing; epc install creates it importing AGENTS.md\n",
+                      result.stderr)
+
+    def test_epc_doctor_names_a_claude_md_link_pointing_at_nothing(self):
+        path = self.consumer()
+        (path / "CLAUDE.md").unlink()
+        (path / "CLAUDE.md").symlink_to("GONE.md")
+        result = self.epc(path.parent.parent, "doctor", ok=False)
+        self.assertIn("epc doctor: main/consumer: link CLAUDE.md is broken; it points at GONE.md: delete it, then "
+                      "epc install\n", result.stderr)
+        self.assertNotIn("CLAUDE.md is missing", result.stderr)
+
     def test_epc_doctor_names_a_workspace_entrys_check_that_the_repos_epicycle_json_also_holds(self):
         path = self.consumer()
         ws = path.parent.parent

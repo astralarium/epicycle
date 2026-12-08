@@ -177,98 +177,63 @@ class ReleaseTest(unittest.TestCase):
         self.assert_refused("HEAD is still v0.1.0", ["v0.1.0"])
 
 
-def parse_yaml(text):
-    """The block mappings, block sequences and plain or quoted scalars of a workflow file, as dicts,
-    lists and strings; a key with no value maps to None, a block scalar (`|`, `>-`) to its raw
-    lines joined."""
-    lines = []
-    for raw in text.splitlines():
-        stripped = re.sub(r"(^|\s)#.*", "", raw).rstrip()
-        if stripped.strip():
-            lines.append((len(stripped) - len(stripped.lstrip()), stripped.strip(), raw))
+def section(text, key, indent=0):
+    """The lines nested under the line `key:` at indent spaces in text, a workflow file; None where
+    text lacks it."""
+    pad = " " * indent
+    match = re.search(rf"^{pad}{re.escape(key)}:[^\n]*\n((?:{pad}  .*\n|[ \t]*\n)*)", text, re.M)
+    return match and match.group(1)
 
-    def scalar(value):
-        value = value.strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            return value[1:-1]
-        return value
 
-    def block(i, indent):
-        """(node, next line index) of the lines from i at indent."""
-        if lines[i][1].startswith("- "):
-            items = []
-            while i < len(lines) and lines[i][0] == indent and lines[i][1].startswith("- "):
-                rest = lines[i][1][2:]
-                if ":" in rest and not rest.startswith(("\"", "'")):
-                    lines[i] = (indent + 2, rest, lines[i][2])
-                    node, i = block(i, indent + 2)
-                else:
-                    node, i = scalar(rest), i + 1
-                items.append(node)
-            return items, i
-        mapping = {}
-        while i < len(lines) and lines[i][0] == indent:
-            key, _, value = lines[i][1].partition(":")
-            value = value.strip()
-            i += 1
-            if value in ("|", ">-", ">", "|-"):
-                start = i
-                while i < len(lines) and lines[i][0] > indent:
-                    i += 1
-                mapping[key] = "\n".join(raw.strip() for _, _, raw in lines[start:i])
-            elif value:
-                mapping[key] = scalar(value)
-            elif i < len(lines) and (lines[i][0] > indent or (lines[i][0] == indent and lines[i][1].startswith("- "))):
-                mapping[key], i = block(i, lines[i][0])
-            else:
-                mapping[key] = None
-        return mapping, i
-
-    return block(0, 0)[0]
+def keys(text, indent):
+    """The keys of the lines of text at indent spaces."""
+    return re.findall(rf"^{' ' * indent}([\w-]+):", text, re.M)
 
 
 class ReleaseWorkflowTest(unittest.TestCase):
     def setUp(self):
-        self.release = parse_yaml((WORKFLOWS / "release.yml").read_text())
-        self.jobs = self.release["jobs"]
+        self.text = (WORKFLOWS / "release.yml").read_text()
+        jobs = section(self.text, "jobs")
+        self.jobs = {name: section(jobs, name, 2) for name in keys(jobs, 2)}
 
     def needs(self, job):
         """The jobs job waits on, directly or through others."""
-        direct = self.jobs[job].get("needs") or []
-        direct = [direct] if isinstance(direct, str) else direct
+        match = re.search(r"^    needs: \[?([\w, -]+?)\]?$", self.jobs[job], re.M)
+        direct = [name.strip() for name in match.group(1).split(",")] if match else []
         return set(direct).union(*(self.needs(name) for name in direct))
 
     def test_the_release_workflow_checks_main_before_it_tags(self):
-        self.assertEqual(list(self.release["on"]), ["workflow_dispatch"])
-        check = self.jobs["check"]
-        self.assertEqual(check["uses"], "./.github/workflows/check.yml")
+        self.assertEqual(keys(section(self.text, "on"), 2), ["workflow_dispatch"])
+        self.assertRegex(self.jobs["check"], r"(?m)^    uses: \./\.github/workflows/check\.yml$")
         self.assertEqual(self.needs("check"), {"main"})
-        tagging = [name for name, job in self.jobs.items()
-                   if any("epicycle.release" in step.get("run", "") for step in job.get("steps", []))]
-        self.assertEqual(tagging, ["tag"])
+        self.assertEqual([name for name, job in self.jobs.items() if "epicycle.release" in job], ["tag"])
         self.assertIn("check", self.needs("tag"))
-        checkout = self.jobs["tag"]["steps"][0]
-        self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
+        steps = section(self.jobs["tag"], "steps", 4)
+        checkout = re.match(r"      - uses: actions/checkout@.*\n((?:        .*\n)*)", steps)
+        self.assertRegex(checkout.group(1), r"(?m)^        with:\n          ref: \$\{\{ github\.sha \}\}(?: #.*)?$")
         self.assertIn("tag", self.needs("publish"))
 
     def test_the_release_workflow_fails_a_run_off_main(self):
-        guard = self.jobs["main"]["steps"][0]
-        self.assertEqual(guard["env"], {"REF": "${{ github.ref }}"})
+        guard = re.search(r"^      - env:\n          REF: \$\{\{ github\.ref \}\}\n        run: \|\n((?:          .*\n)+)",
+                          self.jobs["main"], re.M)
+        script = "".join(line[10:] + "\n" for line in guard.group(1).splitlines())
         for ref, status, said in (("refs/heads/main", 0, ""), ("refs/heads/feat/x", 1, "release: run on main")):
             with self.subTest(ref=ref):
-                result = run("bash", "-ec", guard["run"], cwd=ROOT, env=dict(ENV, REF=ref), check=False)
+                result = run("bash", "-ec", script, cwd=ROOT, env=dict(ENV, REF=ref), check=False)
                 self.assertEqual(result.returncode, status, result.stderr)
                 self.assertIn(said, result.stderr)
 
     def test_the_check_workflow_runs_as_a_reusable_workflow_and_on_pull_requests_and_pushes_to_main(self):
-        check = parse_yaml((WORKFLOWS / "check.yml").read_text())
-        self.assertEqual(set(check["on"]), {"pull_request", "push", "workflow_call"})
-        self.assertEqual(check["on"]["push"], {"branches": ["main"]})
+        on = section((WORKFLOWS / "check.yml").read_text(), "on")
+        self.assertEqual(set(keys(on, 2)), {"pull_request", "push", "workflow_call"})
+        self.assertEqual(section(on, "push", 2), "    branches:\n      - main\n")
 
     def test_the_release_workflow_takes_a_major_input_for_the_major_flag(self):
-        major = self.release["on"]["workflow_dispatch"]["inputs"]["major"]
-        self.assertEqual((major["type"], major["default"]), ("boolean", "false"))
-        self.assertIn("--major", self.jobs["tag"]["steps"][1]["run"])
+        major = section(section(self.text, "on"), "major", 6)
+        self.assertRegex(major, r"(?m)^        type: boolean$")
+        self.assertRegex(major, r"(?m)^        default: false$")
+        self.assertRegex(self.jobs["tag"], r"(?m)^          MAJOR: \$\{\{ inputs\.major \}\}$")
+        self.assertRegex(self.jobs["tag"], r"args=\(--major\)")
 
 
 if __name__ == "__main__":

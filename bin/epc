@@ -29,10 +29,10 @@ epc sync
 
 epc install [<version>]
   In a checkout: pins <version> (default: the pin, else the workspace's), fills the marked
-  blocks and writes the hook shims; a repo new to the kit gains `epicycle.json`, the
-  conventions block in `AGENTS.md` and `@AGENTS.md` in `CLAUDE.md`. Outside any checkout: pins
-  the workspace and writes its harness. What a repo holds for the kit: the kit's
-  `DEVELOPMENT.md`, The consumer interface.
+  blocks, adds the conventions block to `AGENTS.md` and `@AGENTS.md` to `CLAUDE.md`, creating
+  each, and writes the hook shims; a task worktree of a repo new to the kit gains
+  `epicycle.json`. Outside any checkout: pins the workspace and writes its harness. What a
+  repo holds for the kit: the kit's `DEVELOPMENT.md`, The consumer interface.
 
 epc update [<version>]
   Moves the pin to <version> (default: the newest release) and prints the release notes since
@@ -485,11 +485,11 @@ def install(args, update):
 
 def checkout_config(place):
     """(its text, None for a starter; its parsed config) of the checkout at place: its
-    epicycle.json, else, in a task or feature worktree, a starter holding the check and checkout
-    of the workspace's entry."""
+    epicycle.json, else, in a task worktree, a starter holding the check and checkout of the
+    workspace's entry."""
     if (place.root / CONFIG).is_file():
         return kit_config.read(place.root)
-    if place.kind not in ("task", "feature"):
+    if place.kind != "task":
         raise Failure(f"{place.repo} holds no {CONFIG}; run epc install in a task worktree: "
                       "epc worktree add --task <task> <feature branch>")
     entry = place.workspace.repos.get(place.repo) or {}
@@ -724,7 +724,7 @@ def pinned_blocks(workspace, config):
 
 def checkout_problems(workspace, root):
     """Each missing or stale piece of the checkout at root: its config and pin, its marked blocks
-    against its pinned version's, the conventions block, the CLAUDE.md import and a leftover
+    against its pinned version's, the conventions block, CLAUDE.md and its import and a leftover
     Workflow section."""
     kit = is_kit(root)
     # A workspace pinned to main runs the kit primary's working tree for every checkout.
@@ -757,6 +757,11 @@ def checkout_problems(workspace, root):
         except Failure as error:
             problems.append(str(error))
         problems += check_conventions(root, texts)
+    claude = root / CLAUDE_MD
+    if claude.is_symlink() and not claude.exists():
+        problems.append(f"link {CLAUDE_MD} is broken; it points at {os.readlink(claude)}: delete it, then epc install")
+    elif not claude.exists():
+        problems.append(f"{CLAUDE_MD} is missing; epc install creates it importing {AGENTS_MD}")
     problems += check_claude_import(root)
     problems += check_workflow(root)
     return problems

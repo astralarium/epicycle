@@ -190,20 +190,8 @@ def chosen_repos(ws, repos, cwd):
         primary = layout.path(ws, repo)
         if not (primary / ".git").is_dir():
             raise Failure(f"the primary checkout of {repo} is missing at {primary}")
-        try:
-            config.checkout_commands(ws, repo, primary)
-        except config.ConfigError as error:
-            raise Failure(f"cannot read the {layout.CONFIG} of {primary}: {error}") from None
         out.append(repo)
     return out
-
-
-def warn_unchecked(ws, repos):
-    """Warns of each of repos whose primary checkout holds no check, nor its workspace entry."""
-    for repo in repos:
-        primary = layout.path(ws, repo)
-        if config.checkout_commands(ws, repo, primary).check_commit is None:
-            print(f"epc: warning: {config.no_check(repo, primary)}", file=sys.stderr)
 
 
 def peer_choice(ws, text):
@@ -413,9 +401,9 @@ def check_choice(ws, branch, chosen, choice):
 
 
 def add_all(ws, plans, base=None):
-    """Creates each worktree of plans, writes its branch config and runs its setup; base names the
-    start of a new branch whose config holds none. A failed creation stops; a failing setup keeps
-    its worktree. Returns the failures."""
+    """Creates each worktree of plans, writes its branch config and runs its setup, warning of a
+    branch's checkout that holds no check; base names the start of a new branch whose config holds
+    none. A failed creation stops; a failing setup keeps its worktree. Returns the failures."""
     failed = []
     for plan in plans:
         try:
@@ -432,9 +420,12 @@ def add_all(ws, plans, base=None):
             print(f"epc: {'put the peer' if plan.held else 'added'} {plan.target} on {how}")
         sys.stdout.flush()
         try:
-            workspace.setup(ws, plan.repo, plan.target)
+            commands = workspace.setup(ws, plan.repo, plan.target)
         except Failure as error:
             failed.append(f"{error}; the worktree stays: fix it, then rerun the setup there")
+            continue
+        if plan.branch is not None and commands.check_commit is None:
+            print(f"epc: warning: {config.no_check(plan.repo, plan.target)}", file=sys.stderr)
     return failed
 
 
@@ -483,7 +474,6 @@ def add(branch, repos=(), base=None, task=None, peers=None, cwd=None, title=None
     line = None
     if task is not None:
         line = tracking.Start(ws, chosen[0], branch, task, title)
-    warn_unchecked(ws, chosen)
     failed = add_all(ws, plans + peer_plans, branch if task is not None else None)
     if line is not None and (plans[0].target / ".git").exists():
         line.write()

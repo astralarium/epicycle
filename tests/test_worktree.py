@@ -125,6 +125,19 @@ class WorktreeTestCase(unittest.TestCase):
         self.commit(checkout)
         return ws, feature, checkout
 
+    def plain_task(self, **entry):
+        """A workspace of plain, a repo without its own epicycle.json whose workspace entry holds
+        entry, holding feat/x and its task worktree 1 with a commit."""
+        self.epc("clone", self.remote("plain", own_config=False), "--dir", "ws", cwd=self.outside)
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["plain"].update(entry)
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        self.epc("worktree", "add", "feat/x", cwd=self.ws)
+        self.epc("worktree", "add", "--task", "1", "feat/x", cwd=self.ws)
+        checkout = self.ws / ".tasks" / "feat-x" / "1" / "plain"
+        self.commit(checkout)
+        return self.ws, self.ws / "feat-x" / "plain", checkout
+
     def branches(self, ws):
         return git("branch", "--format=%(refname:short)", cwd=ws / "main" / "app").splitlines()
 
@@ -368,16 +381,29 @@ class WorktreeAddTest(WorktreeTestCase):
                          "case; name the feature another branch\n")
         self.assertNotIn("feat/login", self.branches(ws))
 
-    def test_epc_worktree_add_names_the_primary_whose_epicycle_json_the_kit_refuses(self):
-        ws = self.workspace("app")
-        primary = ws / "main" / "app"
-        (primary / "epicycle.json").write_text("{")
-        self.assertIn(f"epc worktree add: cannot read the epicycle.json of {primary}: ", self.refused("feat/x", cwd=ws))
-        self.assertFalse((ws / "feat-x").exists())
+    def test_epc_worktree_add_names_the_added_checkout_whose_epicycle_json_the_kit_refuses_and_keeps_it(self):
+        ws, feature = self.feature()
+        (feature / "epicycle.json").write_text("{")
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: break the config", cwd=feature)
+        task = ws / ".tasks" / "feat-x" / "1" / "app"
+        stderr = self.refused("--task", "1", "feat/x", cwd=ws)
+        self.assertIn(f"epc worktree add: cannot run checkout.setup in {task}: ", stderr)
+        self.assertNotIn("warning", stderr)
+        self.assertEqual(git("branch", "--show-current", cwd=task), "task/feat/x/1")
 
     def test_epc_worktree_add_outside_a_workspace_refuses_naming_epc_convert(self):
         self.assertEqual(self.refused("feat/x", cwd=self.outside),
                          "epc worktree add: runs inside a workspace; make one of this checkout: epc convert\n")
+
+    def test_epc_worktree_add_on_a_feature_whose_epicycle_json_holds_a_check_gives_no_warning(self):
+        ws, feature, checkout = self.plain_task()
+        (checkout / "epicycle.json").write_text(json.dumps({"check": "true"}))
+        git("add", "epicycle.json", cwd=checkout)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: take epicycle", cwd=checkout)
+        self.epc("worktree", "squash", "1", "feat/x", "-m", "feat: take epicycle", cwd=ws)
+        result = self.epc("worktree", "add", "--task", "2", "feat/x", cwd=ws)
+        self.assertEqual(result.stderr, "")
+        self.assertTrue((ws / ".tasks" / "feat-x" / "2" / "plain" / "epicycle.json").is_file())
 
 
 class PeerTest(WorktreeTestCase):
@@ -856,19 +882,6 @@ class SquashTest(WorktreeTestCase):
         self.commit(self.ws / ".tasks" / "feat-x" / "1" / "plain")
         self.squash("1", "feat/x", "-m", "Land the work.")
         self.assertEqual(self.message("HEAD", self.ws / "feat-x" / "plain"), "Land the work.\n\nTask: 1")
-
-    def plain_task(self, **entry):
-        """A workspace of plain, a repo without its own epicycle.json whose workspace entry holds
-        entry, holding feat/x and its task worktree 1 with a commit."""
-        self.epc("clone", self.remote("plain", own_config=False), "--dir", "ws", cwd=self.outside)
-        data = json.loads((self.ws / "epicycle.json").read_text())
-        data["repos"]["plain"].update(entry)
-        (self.ws / "epicycle.json").write_text(json.dumps(data))
-        self.epc("worktree", "add", "feat/x", cwd=self.ws)
-        self.epc("worktree", "add", "--task", "1", "feat/x", cwd=self.ws)
-        checkout = self.ws / ".tasks" / "feat-x" / "1" / "plain"
-        self.commit(checkout)
-        return self.ws, self.ws / "feat-x" / "plain", checkout
 
     def test_epc_worktree_squash_runs_the_workspace_entrys_check_in_a_repo_without_epicycle_json_and_leaves_the_feature_branch_unchanged_when_it_fails(self):
         ws, feature, checkout = self.plain_task(check="pwd -P >>\"$KIT_TEST_LOG\"; exit 3")
