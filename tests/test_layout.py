@@ -185,7 +185,7 @@ class LayoutTest(unittest.TestCase):
         empty = self.tmp / "empty-path"
         empty.mkdir()
         result = subprocess.run(
-            [sys.executable, "-c", probe, str(ROOT / "lib"), str(self.ws / "main" / "app"),
+            [sys.executable, "-B", "-c", probe, str(ROOT / "lib"), str(self.ws / "main" / "app"),
              str(self.ws / "feat-data" / "app"), str(folder / "app"), str(folder / "lib")],
             env=dict(ENV, PATH=str(empty)), capture_output=True, text=True, check=True)
         self.assertEqual(result.stdout.split(), ["primary", "feature", "task", "peer"])

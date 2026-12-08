@@ -36,15 +36,17 @@ Run from the checkout root; `epicycle.json` names them.
 - `./check`, check.commit, which pre-commit runs on every commit: the verification of the
   marked blocks in `AGENTS.md` and this skill against `blocks/`, the script tests
   (`tests/test_*.py`, as parallel jobs through `tests/run-tests`) and, beside them, the
-  distribution into fixture consumers (`tests/test-distribution`); about four minutes on a
-  12-core Mac under shared load, fourteen with `KIT_TEST_JOBS=1`.
+  distribution into fixture consumers (`tests/test-distribution`); 81 s on a 12-core Mac at a
+  one-minute load average of 9.
 - `./check --full`, check.merge: `./check` with the package tests in `tests/test_bootstrap.py`,
   which build the PyPI package offline and install it into fresh virtual environments. They
   need `build`, `setuptools>=77` and `setuptools-scm>=8` in `python3`, and fail without them:
   run `PATH="<build venv>/bin:$PATH" ./check --full` (the build venv: `DEVELOPMENT.md`, Tests);
-  about a minute and a half more than `./check`.
+  88 s on the same Mac at a load average of 64.
 - `tests/run-tests [module | module.Class]...` runs the named script tests alone;
-  `KIT_TEST_JOBS` sets the jobs at a time, the usable cores by default.
+  `KIT_TEST_JOBS` sets the jobs at a time, the usable cores by default. The usable cores are the
+  CPU affinity, which ignores a cgroup CPU quota: in a container with a quota, set
+  `KIT_TEST_JOBS` to the quota's cores.
 
 `epc doctor` checks the workspace and each repo's primary checkout: `epicycle.json`, the blocks,
 the verify skill, the `CLAUDE.md` import, the hook shims and the harness; a branch's change is

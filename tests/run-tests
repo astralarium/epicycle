@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Runs the script tests beside this file (test_*.py) as parallel jobs: each job a
 `python3 -B -m unittest` process for one class's tests, at most JOB_SIZE of them; a class with a
-class setup or teardown stays one job. Prints one line per module, a failing job's whole output
-and its rerun command, and a last line with tests, seconds and the result. Fails when a job fails
-or the tests run differ in number from the tests discovered.
+class setup or teardown stays one job. Prints one line per module with its tests, skips and summed
+job seconds, a failing job's whole output and its rerun command, and a last line with tests, skips,
+seconds and the result. Fails when a job fails, no tests are discovered, or the tests run differ in
+number from the tests discovered. An interrupt, SIGTERM or SIGHUP stops every job.
 
 Usage: tests/run-tests [module | module.Class]...   (no arguments: every test)
 
@@ -26,8 +27,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 JOB_SIZE = 8
-STOPS = {signal.SIGINT, signal.SIGTERM}
+STOPS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
 RAN = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
+SKIPPED = re.compile(r"^(?:OK|FAILED) \(.*\bskipped=(\d+)", re.MULTILINE)
 
 
 class Interrupted(Exception):
@@ -45,6 +47,7 @@ class Job:
         self.started = 0.0
         self.seconds = 0.0
         self.ran = 0
+        self.skipped = 0
         self.ok = False
 
     def expected(self):
@@ -54,7 +57,7 @@ class Job:
         return [sys.executable, "-B", "-m", "unittest", *self.names]
 
     def rerun(self):
-        return f"(cd {shlex.quote(str(HERE))} && {shlex.join(['python3', '-B', '-m', 'unittest', *self.names])})"
+        return f"(cd {shlex.quote(str(HERE))} && {shlex.join(self.command())})"
 
 
 def usable_cores():
@@ -130,6 +133,8 @@ def finish(job):
     job.output = text
     found = RAN.findall(text)
     job.ran = int(found[-1]) if found else 0
+    skipped = SKIPPED.findall(text)
+    job.skipped = int(skipped[-1]) if skipped else 0
     job.ok = job.process.returncode == 0 and job.ran == job.expected()
 
 
@@ -147,7 +152,7 @@ def report(module, jobs, width):
     tests = sum(len(j.names) for j in jobs)
     failed = [j for j in jobs if not j.ok]
     print(f"{'FAIL' if failed else 'ok':<4}  {module:<{width}}  {tests:>4} tests  "
-          f"{sum(j.seconds for j in jobs):6.1f} s", flush=True)
+          f"{sum(j.skipped for j in jobs):>3} skipped  {sum(j.seconds for j in jobs):6.1f} job s", flush=True)
     for job in failed:
         print(job.output.rstrip("\n"))
         if job.ran != job.expected():
@@ -191,11 +196,16 @@ def interrupt(signum, frame):
 
 def main(args):
     slots = job_count()
-    signal.signal(signal.SIGTERM, interrupt)
+    for signum in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(signum) is not signal.SIG_IGN:
+            signal.signal(signum, interrupt)
     root = tempfile.mkdtemp(prefix="epc-tests.")
     began = time.monotonic()
     try:
         modules = discover(args)
+        if not modules:
+            print("run-tests: no tests discovered", file=sys.stderr)
+            return 1
         env = dict(os.environ, TMPDIR=root)
         passed = run(modules, slots, env)
     except (KeyboardInterrupt, Interrupted):
@@ -205,10 +215,11 @@ def main(args):
         shutil.rmtree(root, ignore_errors=True)
     discovered = sum(j.expected() for _, jobs in modules for j in jobs)
     ran = sum(j.ran for _, jobs in modules for j in jobs)
+    skipped = sum(j.skipped for _, jobs in modules for j in jobs)
     if ran != discovered:
         print(f"run-tests: ran {ran} tests of {discovered} discovered")
         passed = False
-    print(f"ran {ran} tests in {time.monotonic() - began:.1f} s: {'OK' if passed else 'FAILED'}")
+    print(f"ran {ran} tests, {skipped} skipped, in {time.monotonic() - began:.1f} s: {'OK' if passed else 'FAILED'}")
     return 0 if passed else 1
 
 

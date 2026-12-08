@@ -34,7 +34,7 @@ fi
 distribution=$(mktemp "${TMPDIR:-/tmp}/epicycle-check.XXXXXX")
 "$ROOT/tests/test-distribution" >"$distribution" 2>&1 &
 pid=$!
-trap 'if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi; rm -f "$distribution"' EXIT
+trap 'if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; rm -f "$distribution"' EXIT
 step "epc install, update and doctor; hooks, guard, release (tests/test_*.py)"
 "$ROOT/tests/run-tests"
 step "distribution into fixture consumers (tests/test-distribution)"

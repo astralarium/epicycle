@@ -24,13 +24,20 @@ WORKSPACE_COMMANDS = tuple(f"epicycle.{name}" for name in (
 LAUNCHER = "epicycle.launcher"
 
 
-def imported(*args, cwd, stdin=None, env=None):
-    """(the run, the modules a python3 run of args imports)."""
-    result = subprocess.run([sys.executable, "-B", "-X", "importtime", *map(str, args)], cwd=cwd, env=env or ENV,
+def import_report(args, cwd, stdin, env):
+    """(the run, the modules python3's -X importtime report names for a run of args)."""
+    result = subprocess.run([sys.executable, "-B", "-X", "importtime", *map(str, args)], cwd=cwd, env=env,
                             input=stdin, capture_output=True, text=True)
-    modules = {line.rsplit("|", 1)[1].strip() for line in result.stderr.splitlines()
-               if line.startswith("import time:") and "|" in line}
-    return result, modules
+    return result, {line.rsplit("|", 1)[1].strip() for line in result.stderr.splitlines()
+                    if line.startswith("import time:") and "|" in line}
+
+
+def imported(*args, cwd, stdin=None, env=None):
+    """(the run, the modules a python3 run of args imports beyond those of `python3 -c pass` in the
+    same environment: site, sitecustomize and .pth imports)."""
+    env = env or ENV
+    result, modules = import_report(args, cwd, stdin, env)
+    return result, modules - import_report(("-c", "pass"), cwd, None, env)[1]
 
 
 class StartupTest(unittest.TestCase):

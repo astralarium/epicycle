@@ -1,10 +1,14 @@
 """tests/run-tests on fixture suites from tests/fixtures/run-tests/, each copied beside a copy of the
-runner in a temporary directory."""
+runner in a temporary directory and run by this test's interpreter."""
 
 import os
+import shlex
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -13,7 +17,8 @@ ROOT = Path(__file__).resolve().parent.parent
 RUNNER = ROOT / "tests" / "run-tests"
 FIXTURES = ROOT / "tests" / "fixtures" / "run-tests"
 
-ENV = {k: v for k, v in os.environ.items() if not k.startswith("KIT_")}
+ENV = {k: v for k, v in os.environ.items()
+       if not k.startswith("KIT_") and k not in ("FORCE_COLOR", "PYTHON_COLORS")}
 
 PLAIN = [f"test_big.Plain.test_{n:02}" for n in range(10)]
 WITH_CLASS_SETUP = [f"test_big.WithClassSetup.test_{n:02}" for n in range(10)]
@@ -32,12 +37,16 @@ class RunTestsTest(unittest.TestCase):
         self.log = self.dir / "log"
         self.log.touch()
 
-    def run_tests(self, fixture, *args, jobs="4"):
+    def command(self, fixture, *args, jobs="4"):
+        """(the runner's command, its environment) for the fixture suite."""
         for path in (FIXTURES / fixture).iterdir():
             shutil.copy2(path, self.suite / path.name)
         env = dict(ENV, KIT_TEST_JOBS=jobs, TMPDIR=str(self.tmp), RUN_TESTS_LOG=str(self.log))
-        return subprocess.run([str(self.suite / "run-tests"), *args], cwd=self.dir, env=env,
-                              capture_output=True, text=True)
+        return [sys.executable, str(self.suite / "run-tests"), *args], env
+
+    def run_tests(self, fixture, *args, jobs="4"):
+        command, env = self.command(fixture, *args, jobs=jobs)
+        return subprocess.run(command, cwd=self.dir, env=env, capture_output=True, text=True)
 
     def logged(self):
         return [line.split(" ", 1) for line in self.log.read_text().splitlines()]
@@ -47,7 +56,7 @@ class RunTestsTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         ran = Counter(label for _, label in self.logged() if not label.startswith("setup "))
         self.assertEqual(ran, Counter(PLAIN + WITH_CLASS_SETUP + SMALL))
-        self.assertEqual(result.stdout.splitlines()[-1].split(" in ")[0], "ran 22 tests")
+        self.assertEqual(result.stdout.splitlines()[-1].split(" in ")[0], "ran 22 tests, 0 skipped,")
 
     def test_run_tests_prints_one_line_per_module_and_exits_0_when_every_test_passes(self):
         result = self.run_tests("passing")
@@ -56,7 +65,9 @@ class RunTestsTest(unittest.TestCase):
         self.assertEqual(len(lines), 3, result.stdout)
         self.assertEqual(sorted(line.split()[:3] for line in lines[:2]),
                          [["ok", "test_big", "20"], ["ok", "test_small", "2"]])
-        self.assertRegex(lines[-1], r"^ran 22 tests in \d+\.\d s: OK$")
+        for line in lines[:2]:
+            self.assertRegex(line, r" tests +0 skipped +\d+\.\d job s$")
+        self.assertRegex(lines[-1], r"^ran 22 tests, 0 skipped, in \d+\.\d s: OK$")
 
     def test_run_tests_prints_a_failing_jobs_output_and_its_rerun_command_and_exits_1(self):
         result = self.run_tests("failing")
@@ -64,16 +75,16 @@ class RunTestsTest(unittest.TestCase):
         self.assertRegex(result.stdout, r"(?m)^FAIL  test_failing +2 tests")
         self.assertIn("AssertionError: the failing fixture's message", result.stdout)
         rerun = [line for line in result.stdout.splitlines() if line.startswith("rerun: ")]
-        self.assertEqual(rerun, [f"rerun: (cd {self.suite} && python3 -B -m unittest "
+        self.assertEqual(rerun, [f"rerun: (cd {self.suite} && {shlex.quote(sys.executable)} -B -m unittest "
                                  "test_failing.Failing.test_fails test_failing.Failing.test_passes)"])
-        self.assertRegex(result.stdout.splitlines()[-1], r"^ran 2 tests in .*: FAILED$")
+        self.assertRegex(result.stdout.splitlines()[-1], r"^ran 2 tests, 0 skipped, in .*: FAILED$")
 
     def test_run_tests_fails_a_module_that_cannot_be_imported(self):
         result = self.run_tests("broken")
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertRegex(result.stdout, r"(?m)^FAIL  test_broken ")
         self.assertIn("a_module_that_is_missing", result.stdout)
-        self.assertIn("python3 -B -m unittest test_broken)", result.stdout)
+        self.assertIn(f"{shlex.quote(sys.executable)} -B -m unittest test_broken)", result.stdout)
 
     def test_run_tests_fails_a_job_that_exits_before_its_tests_ran(self):
         result = self.run_tests("exits")
@@ -81,7 +92,7 @@ class RunTestsTest(unittest.TestCase):
         self.assertRegex(result.stdout, r"(?m)^FAIL  test_exits ")
         self.assertIn("run-tests: the job ran 0 of 1 tests\nrerun: ", result.stdout)
         self.assertIn("run-tests: ran 0 tests of 1 discovered", result.stdout)
-        self.assertRegex(result.stdout.splitlines()[-1], r"^ran 0 tests in .*: FAILED$")
+        self.assertRegex(result.stdout.splitlines()[-1], r"^ran 0 tests, 0 skipped, in .*: FAILED$")
 
     def test_run_tests_splits_a_class_above_the_job_size_into_jobs_that_each_run_the_modules_setup(self):
         result = self.run_tests("passing", "test_big.Plain")
@@ -118,6 +129,38 @@ class RunTestsTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertIn(f"run-tests: KIT_TEST_JOBS is '{jobs}'; it takes a positive number", result.stderr)
                 self.assertEqual(self.log.read_text(), "")
+
+    def test_run_tests_reports_the_skipped_tests_of_each_module_and_of_the_run(self):
+        result = self.run_tests("skipping")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(sorted(line.split()[:5] for line in lines[:2]),
+                         [["ok", "test_one_skip", "2", "tests", "1"], ["ok", "test_two_skips", "3", "tests", "2"]])
+        self.assertRegex(lines[-1], r"^ran 5 tests, 3 skipped, in .*: OK$")
+
+    def test_run_tests_stops_every_job_on_a_hangup_and_leaves_its_temporary_root_empty(self):
+        command, env = self.command("hangup")
+        runner = subprocess.Popen(command, cwd=self.dir, env=env, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True)
+        self.addCleanup(runner.kill)
+        deadline = time.monotonic() + 30
+        while not self.log.read_text() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(self.log.read_text(), "the job never started")
+        job = int(self.logged()[0][0])
+        runner.send_signal(signal.SIGHUP)
+        stdout, stderr = runner.communicate(timeout=30)
+        self.assertEqual(runner.returncode, 130, stdout + stderr)
+        self.assertIn("run-tests: interrupted", stderr)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(job, 0)
+        self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def test_run_tests_refuses_a_run_that_discovers_no_tests(self):
+        result = self.run_tests("empty")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.stderr, "run-tests: no tests discovered\n")
+        self.assertEqual(list(self.tmp.iterdir()), [])
 
     def test_run_tests_leaves_its_temporary_root_empty_of_files(self):
         result = self.run_tests("passing")
