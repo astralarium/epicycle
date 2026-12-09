@@ -1,9 +1,9 @@
 """A PR's or issue's Markdown body: its sections, the part between two marker lines and the
-checkbox list of its Needs you section.
+checkbox list of its Needs attention section.
 
 Usage: put_marked(body, marker, text) rewrites the marked part; marked(body, marker) reads it;
 section(lines, name) finds a section by its heading; pending(body), boxes(body), put_need(body,
-text), put_first(body, line) and check_need(body, text) read and edit Needs you.
+text), put_first(body, line) and check_need(body, text) read and edit Needs attention.
 
 Environment: none.
 """
@@ -13,10 +13,10 @@ import re
 # A section's heading: # or ##.
 HEADING = re.compile(r"#{1,2}\s")
 FENCE = re.compile(r"\s{0,3}(`{3,}|~{3,})")
-NEEDS_YOU = "Needs you"
-# A Needs you item: its indent, marker and box, its check, the box's end, its text.
+NEEDS_ATTENTION = "Needs attention"
+# A Needs attention item: its indent, marker and box, its check, the box's end, its text.
 NEED = re.compile(r"(\s*[-*+]\s+\[)([ xX])(\]\s+)(\S.*)")
-# A Needs you placeholder, as "Nothing: agents are working."
+# A Needs attention placeholder, as "Nothing: agents are working."
 PLACEHOLDER = re.compile(r"Nothing:\s.*")
 
 
@@ -101,9 +101,9 @@ def trimmed(lines):
 
 
 def needs(lines):
-    """(index, checked, text) of each item of the Needs you section of lines; None without the
+    """(index, checked, text) of each item of the Needs attention section of lines; None without the
     section."""
-    span = section(lines, NEEDS_YOU)
+    span = section(lines, NEEDS_ATTENTION)
     if span is None:
         return None
     found = ((index, NEED.fullmatch(lines[index].rstrip())) for index in unfenced(lines) if span[0] < index < span[1])
@@ -111,7 +111,7 @@ def needs(lines):
 
 
 def boxes(text):
-    """(the unchecked texts, the checked texts) of Needs you."""
+    """(the unchecked texts, the checked texts) of Needs attention."""
     out = (set(), set())
     for _, checked, held in needs(lines_of(text)[0]) or ():
         out[checked].add(held)
@@ -119,13 +119,13 @@ def boxes(text):
 
 
 def pending(text):
-    """Whether Needs you holds an unchecked item; None where it holds no list."""
+    """Whether Needs attention holds an unchecked item; None where it holds no list."""
     found = needs(lines_of(text)[0])
     return any(not checked for _, checked, _ in found) if found else None
 
 
 def put_need(text, item):
-    """text with item unchecked under Needs you: a checked item unchecked, a new one after the
+    """text with item unchecked under Needs attention: a checked item unchecked, a new one after the
     list, in place of a placeholder; a body without the section gains it ahead of its first ##
     heading, at its end without one."""
     lines, newline = lines_of(text)
@@ -143,16 +143,16 @@ def put_need(text, item):
 
 
 def put_first(text, first):
-    """text with first as the first line of Needs you, its placeholders dropped; a body without
-    the section gains it ahead of its first ## heading, at its end without one."""
+    """text with first as the first line of Needs attention, its placeholders dropped; a body
+    without the section gains it ahead of its first ## heading, at its end without one."""
     lines, newline = lines_of(text)
     ending = newline if len(lines) > 1 and lines[-1] == "" else ""
-    span = section(lines, NEEDS_YOU)
+    span = section(lines, NEEDS_ATTENTION)
     if span is None:
         heads = [index for index in unfenced(lines) if lines[index].startswith("## ")]
         cut = heads[0] if heads else len(lines)
         head, tail = trimmed(lines[:cut]), trimmed(lines[cut:])
-        return newline.join(head + ([""] if head else []) + [f"## {NEEDS_YOU}", "", first]
+        return newline.join(head + ([""] if head else []) + [f"## {NEEDS_ATTENTION}", "", first]
                             + ([""] + tail if tail else [])) + ending
     start, end = span
     rest = trimmed([line for line in lines[start + 1:end] if not PLACEHOLDER.fullmatch(line.strip())])
@@ -168,7 +168,8 @@ def check_need(text, wanted=None):
     lines, newline = lines_of(text)
     found = needs(lines)
     if not found:
-        raise ValueError(f"it holds no item under {NEEDS_YOU}; pass the item's text in place of --done to list it")
+        raise ValueError(f"it holds no item under {NEEDS_ATTENTION}; pass the item's text in place of --done "
+                         "to list it")
     unchecked = [(index, held.rstrip()) for index, checked, held in found if not checked]
     if not unchecked:
         return text, None, 0

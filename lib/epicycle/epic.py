@@ -4,8 +4,7 @@
 Features: the epic's sub-issues in order, each with the PRs of its branch, the PRs it already
 lists staying; an entry naming a branch in place of an issue keeps its ordinal and its lines.
 Open items: the other open issues of the epic's milestones, those whose description holds the
-line `Epic: <owner>/<repo>#<n>`. An open item with an assignee ends in ` · needs you`. A public
-epic lists no item of a private repo.
+line `Epic: <owner>/<repo>#<n>`. A public epic lists no item of a private repo.
 
 Usage: epc epic refresh <item> [-R <owner>/<repo>]
        sync_host(session, repos, out) refreshes each epic an open milestone of repos names.
@@ -21,7 +20,6 @@ from epicycle import body, config, items, layout, provider
 from epicycle.membership import belongs, key, reference
 
 MARKER = "<!-- epc-lists -->"
-NEEDS_YOU = " · needs you"
 EPIC_LINE = re.compile(r"\s*Epic:\s*(\S+)\s*")
 # A feature issue's title: `<branch>`: summary.
 FEATURE_TITLE = re.compile(r"`([^`]+)`:")
@@ -107,17 +105,17 @@ class Refresh:
         return False
 
     def line(self, ref, rest=""):
-        """ref as the epic's body names it, then rest, marked where it needs the user."""
+        """ref as the epic's body names it, then rest."""
         item = self.item(ref)
         name = f"#{item.number}" if item.repo.lower() == self.epic.repo.lower() else item.reference
-        return name + rest + (NEEDS_YOU if item.state in ("open", "draft") and item.assignees else "")
+        return name + rest
 
     def nested(self, lines, width, added=()):
         """The nested lines of an entry, each PR named again and shown or left out, then added."""
         out, held = [], set()
         for line in lines:
             match = NESTED.fullmatch(line)
-            named = match and HEAD_ITEM.fullmatch(match.group(2).replace(NEEDS_YOU, "").strip())
+            named = match and HEAD_ITEM.fullmatch(match.group(2).strip())
             ref = named and not named.group(2) and reference(named.group(1), self.epic.repo)
             if not ref or self.item(ref) is None:
                 out.append(line)
@@ -135,7 +133,7 @@ class Refresh:
         """The Features list, from the one text holds and the host's items."""
         fixed, listed = [], {}
         for ordinal, head, lines in entries(text):
-            match = HEAD_ITEM.match(head.replace(NEEDS_YOU, ""))
+            match = HEAD_ITEM.match(head)
             ref = match and reference(match.group(1), self.epic.repo)
             if not ref:
                 fixed.append((ordinal, head, lines))

@@ -18,7 +18,7 @@ TEMPLATE_SECTIONS = {
     "epic.md": ["Features", "Open items", "Aim", "Delivers", "Leaves out", "Releases", "Decisions"],
     "feature.md": ["Tasks", "Decisions", "<n> <title>"],
     "question.md": ["Options", "Decides"],
-    "pr.md": ["Needs you", "Delivers", "Verification", "Review"],
+    "pr.md": ["Needs attention", "Delivers", "Verification", "Review"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
 LENGTH = 150
@@ -190,6 +190,17 @@ class DeliverTest(unittest.TestCase):
     def test_the_pr_template_writes_the_feature_line_as_the_short_reference_and_the_full_form_across_repos(self):
         first = (TEMPLATES / "pr.md").read_text().splitlines()[0]
         self.assertEqual("- Feature: <#<n>; <owner>/<repo>#<n> across repos>", first)
+
+    def test_the_pr_template_holds_needs_attention(self):
+        self.assertIn("\n## Needs attention\n\n- [ ] <item>\n", (TEMPLATES / "pr.md").read_text(encoding="utf-8"))
+
+    def test_no_file_of_bin_lib_skills_blocks_or_the_docs_names_needs_you(self):
+        files = [path for folder in ("bin", "lib", "skills", "blocks", "docs")
+                 for path in (ROOT / folder).rglob("*") if path.is_file() and "__pycache__" not in path.parts]
+        files += sorted(ROOT.glob("*.md"))
+        named = [str(path.relative_to(ROOT)) for path in files
+                 if "needs you" in path.read_text(encoding="utf-8", errors="replace").lower()]
+        self.assertEqual(named, [])
 
     def test_the_skill_names_the_standing_notes_file(self):
         self.assertIn("The standing note is `<ws>/.notes/<epic>.md`, `<epic>` the milestone's title in lower case "

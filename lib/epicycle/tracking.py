@@ -12,11 +12,11 @@ status after the line's last `: `:
 A line moves forward only: Planned (the status Planned, or none), In progress (any other unchecked
 status), done (checked).
 
-A repo whose branch has no PR of the feature gains a draft PR into the feature's base, its body
-the Feature line and `## Needs you`. A base gives way (merged_base) where its feature merged: a
-feature's base to that feature's base, an open PR's base to the merged PR's base. An open feature issue
-closes once a PR of it merged in each repo holding its branch or such a PR, none is open and
-`## Needs you` holds no unchecked item.
+A repo whose branch has no PR of the feature gains a draft PR into the feature's base, its body the
+Feature line and `## Needs attention`. A base gives way (merged_base) where its feature merged: a
+feature's base to that feature's base, an open PR's base to the merged PR's base. An open feature
+issue closes once a PR of it merged in each repo holding its branch or such a PR, none is open and
+`## Needs attention` holds no unchecked item.
 
 Usage: Start(ws, repo, branch, task, title) before epc worktree add --task makes the worktree,
        then .write(); Based(ws, repos, branch, base) before epc worktree add <branch> makes the
@@ -482,7 +482,7 @@ def open_pull(issues, issue, ws, repo, branch, base):
     milestone = next((held for held in session.milestones(own, "open")
                       if found and membership.key(found) in map(membership.key, epic.epics_named(held.description))),
                      None)
-    pull = session.create_pull(own, branch, base, title, "\n".join(lines + [f"## {body.NEEDS_YOU}", "", IDLE]))
+    pull = session.create_pull(own, branch, base, title, "\n".join(lines + [f"## {body.NEEDS_ATTENTION}", "", IDLE]))
     print(f"{pull.reference} opened: {'draft ' if pull.state == 'draft' else ''}PR of {branch} into {base}")
     if hidden:
         print(f"{issue.reference} left out of {pull.reference}: an issue of a private repo in a public PR")
@@ -589,7 +589,7 @@ def merged(issues, issue, held):
 
 def close_merged(ws, issues, primaries):
     """Closes as completed each open feature issue of issues' repos whose feature merged, held the
-    repos of primaries, {repo: its primary}, holding its branch, and whose Needs you holds no
+    repos of primaries, {repo: its primary}, holding its branch, and whose Needs attention holds no
     unchecked item; refuses two for one branch. Returns the failures."""
     try:
         found = issues.features()

@@ -387,12 +387,12 @@ class FeaturePullTest(HostCase):
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", body="## Tasks\n\n- [ ] 1 First: Planned",
                         milestone="owner/repo 01")
 
-    def test_epc_worktree_squash_opens_the_features_draft_pr_after_its_push_its_body_the_feature_line_and_needs_you_alone(self):
+    def test_epc_worktree_squash_opens_the_features_draft_pr_after_its_push_its_body_the_feature_line_and_needs_attention_alone(self):
         self.workspace("repo")
         self.feature_issue()
         run = self.land()
         pull = self.made()
-        self.assertEqual(pull["body"], "- Feature: #18\n\n## Needs you\n\nNothing: agents are working.")
+        self.assertEqual(pull["body"], "- Feature: #18\n\n## Needs attention\n\nNothing: agents are working.")
         self.assertTrue(pull["draft"])
         self.assertEqual(pull["head"]["ref"], "feat/x")
         self.assertIn("owner/repo#19 opened: draft PR of feat/x into main", run.stdout)
@@ -652,7 +652,7 @@ class FeaturePullTest(HostCase):
         self.epc("worktree", "add", "feat/x", "--repo", "repo,lib")
         run = self.land("1", "lib")
         pull = self.made(LIB)
-        self.assertEqual(pull["body"], "## Needs you\n\nNothing: agents are working.")
+        self.assertEqual(pull["body"], "## Needs attention\n\nNothing: agents are working.")
         self.assertIn(f"owner/repo#18 left out of owner/lib#{pull['number']}: an issue of a private repo in a public PR",
                       run.stdout)
         self.land("2", "lib")
@@ -678,7 +678,7 @@ class FeaturePullTest(HostCase):
         self.commit(self.ws / "feat-x" / "repo", "feat: work")
         git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat-x" / "repo")
         run = self.epc("sync")
-        self.assertEqual(self.made()["body"], "- Feature: #18\n\n## Needs you\n\nNothing: agents are working.")
+        self.assertEqual(self.made()["body"], "- Feature: #18\n\n## Needs attention\n\nNothing: agents are working.")
         self.assertIn("owner/repo#19 opened: draft PR of feat/x into main", run.stdout)
         self.epc("sync")
         self.made()
@@ -871,9 +871,9 @@ class SettleTest(HostCase):
         self.epc("sync")
         self.assertFalse(self.closed())
 
-    def test_epc_sync_keeps_a_feature_issue_with_an_unchecked_item_under_needs_you(self):
+    def test_epc_sync_keeps_a_feature_issue_with_an_unchecked_item_under_needs_attention(self):
         self.workspace("repo")
-        self.feature_issue(body="## Needs you\n\n- [x] Pick a name\n- [ ] Approve the design")
+        self.feature_issue(body="## Needs attention\n\n- [x] Pick a name\n- [ ] Approve the design")
         self.epc("worktree", "add", "feat/x")
         self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #18", merged=True)
         self.epc("sync")
@@ -887,9 +887,9 @@ class SettleTest(HostCase):
         self.epc("sync")
         self.assertFalse(self.closed())
 
-    def test_epc_sync_closes_an_issue_whose_folder_was_already_removed_once_its_needs_you_item_is_checked(self):
+    def test_epc_sync_closes_an_issue_whose_folder_was_already_removed_once_its_needs_attention_item_is_checked(self):
         self.workspace("repo")
-        self.feature_issue(body="## Needs you\n\n- [ ] Approve the design")
+        self.feature_issue(body="## Needs attention\n\n- [ ] Approve the design")
         self.epc("worktree", "add", "feat/x")
         self.commit(self.ws / "feat-x" / "repo", "feat: work")
         git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat-x" / "repo")
@@ -898,7 +898,7 @@ class SettleTest(HostCase):
         run = self.epc("sync")
         self.assertFalse((self.ws / "feat-x").exists(), run.stdout)
         self.assertFalse(self.closed())
-        self.host.answers[ISSUE]["body"] = "## Needs you\n\n- [x] Approve the design"
+        self.host.answers[ISSUE]["body"] = "## Needs attention\n\n- [x] Approve the design"
         self.epc("sync")
         self.assertTrue(self.closed())
 
@@ -934,7 +934,7 @@ class SettleTest(HostCase):
         self.host.repo(REPO, private=True)
         self.workspace("repo", "lib")
         self.feature_issue()
-        self.host.pull(LIB, 3, "alice", head="feat/x", body="## Needs you\n\nNothing: ready to merge.", merged=True,
+        self.host.pull(LIB, 3, "alice", head="feat/x", body="## Needs attention\n\nNothing: ready to merge.", merged=True,
                        created="2026-01-03T00:00:00Z")
         run = self.epc("sync")
         self.assertTrue(self.closed(), run.stdout)
@@ -943,7 +943,7 @@ class SettleTest(HostCase):
         self.host.repo(REPO, private=True)
         self.workspace("repo", "lib")
         self.feature_issue()
-        self.host.pull(LIB, 3, "alice", head="feat/x", body="## Needs you\n\nNothing: ready to merge.", merged=True,
+        self.host.pull(LIB, 3, "alice", head="feat/x", body="## Needs attention\n\nNothing: ready to merge.", merged=True,
                        created="2025-12-31T00:00:00Z")
         self.epc("sync")
         self.assertFalse(self.closed())
@@ -953,7 +953,7 @@ class SettleTest(HostCase):
         self.workspace("repo", "lib")
         self.feature_issue()
         self.feature_issue(number=19)
-        self.host.pull(LIB, 3, "alice", head="feat/x", body="## Needs you\n\nNothing: ready to merge.", merged=True,
+        self.host.pull(LIB, 3, "alice", head="feat/x", body="## Needs attention\n\nNothing: ready to merge.", merged=True,
                        created="2026-01-03T00:00:00Z")
         run = self.epc("sync", ok=False)
         self.assertEqual(run.returncode, 1)

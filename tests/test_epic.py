@@ -110,14 +110,14 @@ class EpicTest(unittest.TestCase):
         self.refresh()
         self.assertEqual(self.lists()[-4:], ["## Open items", "", "- #20", "- #21"])
 
-    def test_an_item_with_an_assignee_is_marked_needs_you(self):
+    def test_the_epics_lists_name_each_item_with_no_needs_you_marker(self):
         self.epic(subs=[self.feature(12, "feat/a", assignees=["bob"])])
         self.host.pull(REPO, 40, "alice", head="feat/a", assignees=["bob"])
         self.host.issue(REPO, 20, "alice", milestone="01 Kit", assignees=["bob"])
         self.host.issue(REPO, 21, "alice", milestone="01 Kit")
         self.refresh()
-        self.assertEqual(self.lists(), ["## Features", "", "1. #12 · needs you", "   - #40 · needs you", "",
-                                        "## Open items", "", "- #20 · needs you", "- #21"])
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "   - #40", "", "## Open items", "", "- #20",
+                                        "- #21"])
 
     def test_an_entry_naming_a_branch_in_place_of_an_issue_keeps_its_ordinal_and_its_prs(self):
         listed = f"{MARK}\n## Features\n\n1. #12\n2. `refactor/config`\n   - #9\n{MARK}"
@@ -184,7 +184,7 @@ class EpicTest(unittest.TestCase):
                           subs=[self.feature(12, "feat/a", assignees=["bob"])])
                 self.host.pull(REPO, 7, "alice", head="other", merged=True)
                 self.refresh()
-                self.assertEqual(self.lists()[2:5], [f"1. {head} · needs you", "   - #7", ""])
+                self.assertEqual(self.lists()[2:5], [f"1. {head}", "   - #7", ""])
 
     def test_an_entry_opening_with_an_items_url_and_a_fragment_stays_as_written(self):
         head = "https://github.com/owner/repo/issues/13#issuecomment-1 see"
