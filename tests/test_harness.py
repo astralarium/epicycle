@@ -34,6 +34,7 @@ def setUpModule():
     (kit / "bin").mkdir()
     shutil.copy2(EPC, kit / "bin" / "epc")
     shutil.copytree(ROOT / "lib" / "epicycle", kit / "lib" / "epicycle", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy2(ROOT / "blocks" / "conventions.md", kit / "blocks" / "conventions.md")
     (kit / "lib" / "release").write_text("v0.9.0\n")
     ARCHIVES = TMP / "archives"
     ARCHIVES.mkdir()
@@ -56,6 +57,8 @@ def tearDownModule():
     shutil.rmtree(TMP)
 
 
+CONVENTIONS_IMPORT = "@.epicycle/v0.9.0/blocks/conventions.md"
+HOLDS_CONVENTIONS = "# app\n\n<!-- epicycle:conventions -->\nThe conventions.\n<!-- epicycle:conventions -->\n"
 OWN_SKILL = {".claude/skills/own-skill/SKILL.md": "# Own skill\n"}
 OWN_AGENT = {".codex/agents/own.toml": 'name = "own"\n'}
 
@@ -239,6 +242,29 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("\n@main/app/AGENTS.md\n", (ws / "AGENTS.md").read_text())
         self.epc("repo", "add", self.remote("lib"), cwd=ws)
         self.assertIn("\n@main/app/AGENTS.md\n@main/lib/AGENTS.md\n", (ws / "AGENTS.md").read_text())
+
+    def test_the_workspaces_agents_md_imports_the_kits_conventions_block_when_no_repos_agents_md_holds_it(self):
+        ws = self.workspace()
+        self.assertIn(f"\n{CONVENTIONS_IMPORT}\n@main/app/AGENTS.md\n", (ws / "AGENTS.md").read_text())
+        self.assertTrue((ws / CONVENTIONS_IMPORT[1:]).is_file())
+
+    def test_the_workspaces_agents_md_imports_no_conventions_block_beside_a_repo_whose_agents_md_holds_it(self):
+        ws = self.workspace()
+        self.epc("repo", "add", self.remote("lib", files={"AGENTS.md": HOLDS_CONVENTIONS}), cwd=ws)
+        agents = (ws / "AGENTS.md").read_text()
+        self.assertIn("\n@main/app/AGENTS.md\n@main/lib/AGENTS.md\n", agents)
+        self.assertNotIn("conventions.md", agents)
+
+    def test_epc_sync_drops_the_import_once_an_adopted_repos_primary_holds_the_block(self):
+        ws = self.workspace()
+        self.assertIn(CONVENTIONS_IMPORT, (ws / "AGENTS.md").read_text())
+        source = self.dir / "app-source"
+        (source / "AGENTS.md").write_text(HOLDS_CONVENTIONS)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "docs: take the conventions", cwd=source)
+        git("push", "-q", self.dir / "app.git", "main", cwd=source)
+        self.epc("sync", cwd=ws)
+        self.assertEqual((ws / "main/app/AGENTS.md").read_text(), HOLDS_CONVENTIONS)
+        self.assertNotIn("conventions.md", (ws / "AGENTS.md").read_text())
 
     def test_a_second_install_keeps_the_users_text_in_the_workspace_agents_md_and_the_users_entries_in_its_settings(self):
         ws = self.workspace()

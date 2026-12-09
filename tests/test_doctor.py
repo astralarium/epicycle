@@ -172,6 +172,20 @@ class DoctorTest(KitTest):
         result = self.epc(ws, "doctor")
         self.assertEqual(result.stderr, "")
 
+    def test_epc_doctor_names_no_claude_md_of_a_repo_without_epicycle_json(self):
+        path = self.consumer()
+        (path / "epicycle.json").unlink()
+        (path / "CLAUDE.md").write_text("# Notes\n")
+        result = self.epc(path.parent.parent, "doctor")
+        self.assertNotIn("CLAUDE.md", result.stdout + result.stderr)
+
+    def test_epc_doctor_names_a_claude_md_importing_no_agents_md_in_a_repo_holding_epicycle_json(self):
+        path = self.consumer()
+        (path / "CLAUDE.md").write_text("# Notes\n")
+        result = self.epc(path.parent.parent, "doctor", ok=False)
+        self.assertIn("epc doctor: main/consumer: CLAUDE.md imports no AGENTS.md; add the line @AGENTS.md\n",
+                      result.stderr)
+
     def test_epc_doctor_names_a_repo_without_a_check(self):
         path = self.consumer()
         config = json.loads((path / "epicycle.json").read_text())

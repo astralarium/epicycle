@@ -2,8 +2,10 @@
 
 At the workspace root:
 
-  AGENTS.md                 the kit's workspace block, stating the layout and importing each
-                            primary checkout's AGENTS.md; the user's text stays outside it
+  AGENTS.md                 the kit's workspace block, stating the layout and importing the kit
+                            tree's conventions block, where no primary checkout's AGENTS.md holds
+                            it, and each primary checkout's AGENTS.md; the user's text stays
+                            outside it
   CLAUDE.md                 imports AGENTS.md
   .claude/settings.json     the guard hook, `epc guard`, and the deny and ask entries
   .codex/hooks.json         the guard hook, `epc guard`
@@ -440,12 +442,26 @@ class Harness:
 
     # --- AGENTS.md and CLAUDE.md
 
+    def holds_conventions(self):
+        """Some repo's primary AGENTS.md holds the conventions block; one failing to read holds none."""
+        for _, primary in self.primaries():
+            try:
+                found = check.find_blocks(AGENTS_MD, check.read_lines(primary, AGENTS_MD))
+            except config.ConfigError:
+                continue
+            if any(block.name == check.CONVENTIONS for block in found):
+                return True
+        return False
+
     def block_text(self, held):
-        """The workspace block: the kit's text, then an import of each repo's primary AGENTS.md,
-        present or not, but those in held, the imports the user's text holds."""
+        """The workspace block: the kit's text, then an import of the kit tree's conventions block
+        where no repo's primary AGENTS.md holds it, then of each repo's primary AGENTS.md, present
+        or not; the imports held, those the user's text holds, left out."""
         source = self.tree / "blocks" / f"{BLOCK}.md"
         text = (source if source.is_file() else KIT / "blocks" / f"{BLOCK}.md").read_text(encoding="utf-8")
-        imports = [f"@{self.rel(layout.path(self.workspace, repo) / AGENTS_MD)}" for repo in self.workspace.repos]
+        conventions = self.tree / "blocks" / f"{check.CONVENTIONS}.md"
+        imports = [f"@{self.rel(conventions)}"] if conventions.is_file() and not self.holds_conventions() else []
+        imports += [f"@{self.rel(layout.path(self.workspace, repo) / AGENTS_MD)}" for repo in self.workspace.repos]
         imports = [line for line in imports if line not in held]
         return text.rstrip("\n") + "\n" + ("\n" + "\n".join(imports) + "\n" if imports else "")
 

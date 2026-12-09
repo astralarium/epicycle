@@ -262,11 +262,30 @@ class HostSetupTest(HostCase):
         self.assertEqual(run.stdout.splitlines()[-2:], [f"epc host setup: made: {self.BRANCH_RULES}: ruleset 2",
                                                         f"epc host setup: made: {self.CHECKS}: ruleset 3"])
 
-    def test_epc_doctor_names_a_fork_whose_issues_are_off(self):
+    def guest(self):
+        """Makes the repo a guest: its primary checkout holds no epicycle.json."""
+        (self.ws / "main" / "consumer" / "epicycle.json").unlink()
+
+    def test_epc_doctor_names_no_repository_setting_of_a_repo_without_epicycle_json(self):
+        self.differing()
+        self.guest()
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_host_setup_plans_no_change_to_a_repo_without_epicycle_json(self):
+        self.differing()
+        self.guest()
+        self.assertEqual(self.setup("--dry-run").stdout.splitlines(), ["epc host setup: nothing to change"])
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_doctor_names_a_fork_with_issues_off_whether_or_not_it_holds_epicycle_json(self):
         self.differing(fork=True, has_issues=False)
-        self.assertEqual(self.doctor(), [
-            f"epc doctor: main/consumer: {REPO} is a fork with issues off; turn on Issues in Settings > General > "
-            "Features"])
+        line = f"epc doctor: main/consumer: {REPO} is a fork with issues off; turn on Issues in Settings > General > " \
+               "Features"
+        self.assertEqual(self.doctor(), [line])
+        self.guest()
+        self.assertEqual(self.doctor(), [line])
+        self.assertEqual(self.setup("--dry-run").stdout.splitlines(), [
+            f"epc host setup: {REPO}: turn issues on", "epc host setup: 1 change; --dry-run makes none"])
 
     def test_epc_doctor_names_none_of_a_forks_merge_protection_or_ruleset_settings(self):
         self.differing(fork=True, allow_merge_commit=False, delete_branch_on_merge=False)

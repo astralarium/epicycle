@@ -38,8 +38,8 @@ epc update [<version>]
 epc doctor
 epc host setup [--dry-run]
   Doctor names each missing or stale piece of the workspace, of each repo's primary checkout
-  and of its repository settings on the code host; writes nothing. Host setup makes those
-  settings once the user confirms, --dry-run printing each change; the guard blocks agents.
+  and of an adopted repo's or fork's settings on the code host; writes nothing. Host setup makes
+  those settings once the user confirms, --dry-run printing each change; the guard blocks agents.
 
 epc worktree add <branch> [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
 epc worktree add --task <task> <feature branch> [--repo <name>] [--title <title>]
@@ -428,6 +428,17 @@ def install(args, update):
         if os.environ.get(HANDED_OFF) == "1":
             return workspace.write_harness(place.workspace.root)
         return workspace.install(place.workspace.root, requested, update)
+    done = install_checkout(place, requested, update)
+    # A primary's AGENTS.md decides the harness's conventions import.
+    if done == 0 and place.kind == "primary" and os.environ.get(HANDED_OFF) != "1":
+        failed = sync.write_harness(place.workspace)
+        if failed:
+            raise Failure("; ".join(failed))
+    return done
+
+
+def install_checkout(place, requested, update):
+    """Installs or updates the kit in the checkout at place, at the version requested."""
     root = place.root
     text, config = checkout_config(place)
     if not isinstance(config, dict):
@@ -903,6 +914,7 @@ def entry_doubles(workspace, repo, primary):
 def repo_settings(workspace, repo, sessions):
     """(the Session of the code host serving repo's origin, the repo's name there, its Settings), or
     None for an origin no host serves; sessions holds a Session, or the error opening it, per host.
+    A guest, a repo whose primary checkout holds no epicycle.json, takes a fork's settings alone.
     Raises provider.HostError, naming the repo, where its settings fail to read."""
     from epicycle import provider
     entry = workspace.repos[repo]
@@ -918,7 +930,9 @@ def repo_settings(workspace, repo, sessions):
     try:
         if isinstance(sessions[host.name], str):
             raise provider.HostError(sessions[host.name])
-        return sessions[host.name], name, sessions[host.name].settings(name)
+        session = sessions[host.name]
+        guest = not (layout.path(workspace, repo) / CONFIG).is_file()
+        return session, name, session.settings(name, guest)
     except provider.HostError as error:
         raise provider.HostError(f"{name}'s settings are unread: {error}") from None
 
@@ -1043,8 +1057,6 @@ def workspace_doctor(workspace):
             pinned = launcher.read_pin(primary)[0]
             if released and pinned and pinned != workspace.version:
                 notices.append(f"{rel} pins {pinned}, and the workspace {workspace.version}")
-        else:
-            problems += [f"{rel}: {p}" for p in check_claude_import(primary)]
         problems += leftovers(primary, rel)
         problems += moved_worktrees(workspace, repo, rel)
         notices += settings_lines(workspace, repo, rel, sessions)

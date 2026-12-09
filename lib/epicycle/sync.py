@@ -3,7 +3,8 @@
 Brings the disk to the workspace's config: first clones each listed repo whose primary checkout
 is missing, with its shims and setup, and reports a checkout the config omits. In each repo
 with its primary checkout: repairs the linked worktrees at the layout's places, as after a move of
-the workspace; fetches origin and fast-forwards the primary checkout to its upstream. On GitHub:
+the workspace; fetches origin and fast-forwards the primary checkout to its upstream. Then rewrites
+the harness (lib/epicycle/harness.py) from the primaries as they now stand. On GitHub:
 moves the feature issues' task lines forward, opens the PR of each pushed feature branch that has
 none, retargets each open PR whose base PR merged and closes each feature issue whose PRs merged
 (lib/epicycle/tracking.py), assigns the user to each open item whose Needs attention holds an
@@ -218,9 +219,9 @@ def move_peers(ws, folder):
 
 
 def clone_missing(ws):
-    """Clones each repo ws lists whose primary checkout is missing, with its shims and setup, then
-    refreshes the harness; returns the failures."""
-    failed, cloned = [], []
+    """Clones each repo ws lists whose primary checkout is missing, with its shims and setup;
+    returns the failures."""
+    failed = []
     for repo, entry in ws.repos.items():
         primary = layout.path(ws, repo)
         if (primary / ".git").exists():
@@ -241,10 +242,22 @@ def clone_missing(ws):
             workspace.setup(ws, repo, primary)
         except (Failure, config.ConfigError) as error:
             failed.append(str(error))
-        cloned.append(repo)
-    if cloned:
-        harness.write(ws)
     return failed
+
+
+def write_harness(ws):
+    """Rewrites the harness of ws; returns the failures. A workspace without its pinned kit tree
+    keeps its harness, reported."""
+    try:
+        harness.kit_tree(ws)
+    except harness.Failure as error:
+        print(f"epc: kept the harness: {error}")
+        return []
+    try:
+        harness.write(ws)
+    except config.ConfigError as error:
+        return [f"the harness: {error}"]
+    return []
 
 
 def match_remotes(ws, repo, primary):
@@ -314,6 +327,7 @@ def sync(cwd=None):
         failed += repair(primary, layout.linked_places(ws, repo))
     for primary in primaries.values():
         failed += update_primary(primary)
+    failed += write_harness(ws)
     sys.stdout.flush()
     listed = {repo: worktree.worktrees(primary) for repo, primary in primaries.items()}
     failed += host_steps(ws, listed)
