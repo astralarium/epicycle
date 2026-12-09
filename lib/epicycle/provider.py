@@ -531,6 +531,10 @@ class GitHub:
         """Whether a repo answer is public; an internal repo is not."""
         return (data.get("visibility") or ("private" if data.get("private") else "public")) == "public"
 
+    def default_branch(self, data):
+        """The default branch of a repo answer."""
+        return data.get("default_branch") or ""
+
     def part(self, kind, data):
         """The Part of kind of one entry of its list; None for a review not yet submitted."""
         if kind == "review":
@@ -616,11 +620,11 @@ def parse_name(text):
 
 class Session:
     """Calls of one host's API with one token; each author's permission and each repo's
-    visibility is asked once. now is the host's time at its last answer, started at its first;
+    answer is asked once. now is the host's time at its last answer, started at its first;
     None for an answer without a Date."""
 
     def __init__(self, host, token):
-        self.host, self.headers, self.permissions, self.visibility = host, host.headers(token), {}, {}
+        self.host, self.headers, self.permissions, self.repos = host, host.headers(token), {}, {}
         self.now, self.started, self.heads = None, None, {}
 
     def get(self, url, method="GET", data=None):
@@ -948,9 +952,17 @@ class Session:
 
     def public(self, repo):
         """Whether repo is public."""
-        if repo.lower() not in self.visibility:
-            self.visibility[repo.lower()] = self.host.public(self.get(self.host.repo_url(repo))[0])
-        return self.visibility[repo.lower()]
+        return self.host.public(self.repo(repo))
+
+    def default_branch(self, repo):
+        """The default branch of repo."""
+        return self.host.default_branch(self.repo(repo))
+
+    def repo(self, repo):
+        """repo's answer, asked once."""
+        if repo.lower() not in self.repos:
+            self.repos[repo.lower()] = self.get(self.host.repo_url(repo))[0]
+        return self.repos[repo.lower()]
 
     def parts(self, details, since=None):
         """The item's comments, reviews and review comments in time order; since (ISO 8601 UTC)

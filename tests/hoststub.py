@@ -491,9 +491,10 @@ sys.exit(answer["status"])
         self.answers[f"/repos/{repo}/issues/{number}/sub_issues"] = lambda params: [
             self.answers[f"/repos/{other}/issues/{n}"] for other, n in refs]
 
-    def repo(self, repo, private=False):
-        """A repo, its lists of PRs, issues and milestones answered, empty at first."""
-        self.answers[f"/repos/{repo}"] = {"full_name": repo, "private": private,
+    def repo(self, repo, private=False, default="main"):
+        """A repo, its default branch default, its lists of PRs, issues and milestones answered,
+        empty at first."""
+        self.answers[f"/repos/{repo}"] = {"full_name": repo, "private": private, "default_branch": default,
                                           "visibility": "private" if private else "public"}
         self.answers[f"/repos/{repo}/issues"] = lambda params: self.listed_issues(repo, params)
         self.answers[f"/repos/{repo}/pulls"] = lambda params: self.listed_pulls(repo, params)

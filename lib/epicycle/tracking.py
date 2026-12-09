@@ -13,8 +13,8 @@ A line moves forward only: Planned (the status Planned, or none), In progress (a
 status), done (checked).
 
 A repo whose branch has no PR of the feature gains a draft PR into the feature's base, its body
-the Feature line and `## Needs you`. An open PR whose base is the head of a feature's merged PR
-takes that PR's base while no trusted author's PR of that head is open. An open feature issue
+the Feature line and `## Needs you`. A base gives way (merged_base) where its feature merged: a
+feature's base to that feature's base, an open PR's base to the merged PR's base. An open feature issue
 closes once a PR of it merged in each repo holding its branch or such a PR, none is open and
 `## Needs you` holds no unchecked item.
 
@@ -279,35 +279,49 @@ def land(ws, repo, branch, task, commit, title):
             print(f"{found[0]}#{found[1]}: its lists went unwritten: {error}; rerun epc sync", flush=True)
 
 
-def merged_pull(session, repo, branch, issue):
-    """(the newest merged PR of branch in repo belonging to a feature, that feature's issue): issue,
-    or for None any feature issue of branch; None where no such PR merged."""
-    for pull in reversed(session.head_pulls(repo, branch)):
+def merged_base(issues, repo, primary, branch, issue, seen=frozenset()):
+    """(the newest merged PR by which base branch of repo, primary its checkout or None, gives way,
+    its feature issue: issue, or for None the feature issue of branch its Feature line names); None
+    while a trusted PR of branch is open or where no such PR merged. The PR: of the repo's own
+    branch, a writer's push; its Feature line naming the issue, or, with no line, opened no earlier
+    than the issue and merged into the default branch or a base of the issue's base_chain. A PR made
+    before the kit wrote the line counts for an issue open or named by a Base line: a PR on a base
+    whose issue closed keeps its base. seen: the issue keys whose chains are being read."""
+    session = issues.session
+    pulls = session.head_pulls(repo, branch)
+    if any(map(session.trusted_open, pulls)):
+        return None
+    default = default_of(issues, repo, primary)
+    for pull in reversed(pulls):
         if pull.state != "merged":
             continue
-        if issue is not None:
-            if membership.belongs(session, pull, issue):
-                return pull, issue
+        named = membership.feature_named(pull)
+        found = issue if issue is not None else named_feature(session, named, branch)
+        if found is None:
             continue
-        named = membership.feature_named(pull) if session.trusted(repo, pull.author) else None
-        if named is None:
-            continue
-        try:
-            found = session.details(*named)
-        except provider.HostError as error:
-            if error.status not in epic.GONE:
-                raise
-            continue
-        if title_branch(found.title) == branch and session.trusted(found.repo, found.author):
+
+        def chain():
+            return () if found.key in seen else base_chain(issues, found, primary, repo, seen)
+
+        if ((named is not None and membership.key(named) == found.key)
+                or (named is None and pull.created >= found.created
+                    and (pull.base == default or pull.base in chain()))):
             return pull, found
     return None
 
 
-def merged_feature(session, repo, branch, issue):
-    """The feature issue a merged PR of branch in repo belongs to: issue, or for None any feature
-    issue of branch; None where no such PR merged."""
-    found = merged_pull(session, repo, branch, issue)
-    return found and found[1]
+def named_feature(session, named, branch):
+    """The trusted author's feature issue of branch named, an (owner/repo, number); None for any
+    other or a gone item."""
+    if named is None:
+        return None
+    try:
+        found = session.details(*named)
+    except provider.HostError as error:
+        if error.status not in epic.GONE:
+            raise
+        return None
+    return found if title_branch(found.title) == branch and session.trusted(found.repo, found.author) else None
 
 
 def base_named(issues, issue):
@@ -330,6 +344,11 @@ def base_named(issues, issue):
     return None
 
 
+def default_of(issues, repo, primary):
+    """The default branch of repo: the host's, else origin's in its checkout primary."""
+    return issues.session.default_branch(repo) or (default_base(primary, repo)[0] if primary else "")
+
+
 def held_base(primary, branch):
     """The branch.<branch>.epicycleBase of the repo of primary; None where unset."""
     run = subprocess.run(["git", "config", "--get", f"branch.{branch}.epicycleBase"], cwd=primary,
@@ -337,24 +356,31 @@ def held_base(primary, branch):
     return run.stdout.strip() or None if run.returncode == 0 else None
 
 
-def base_branch(issues, issue, ws, repo):
-    """The base branch of issue's feature in ws's repo: the branch its Base line names, else the
-    base the branch holds in the repo, else origin's default branch; a base whose feature merged
-    gives way to that feature's base."""
-    primary, own = layout.path(ws, repo), served(ws, repo)[1]
-    seen, current = {issue.key}, issue
+def base_chain(issues, issue, primary, repo, seen=frozenset()):
+    """Each base of issue's feature in repo, primary its checkout or None: the branch its Base line
+    names, else the base the branch holds in primary, else the default branch (default_of); then
+    while a base's feature merged, that feature's base."""
+    seen, current = set(seen) | {issue.key}, issue
     while True:
         named = base_named(issues, current)
         if named is None:
-            held, default = held_base(primary, title_branch(current.title)), default_base(primary, repo)[0]
+            held = held_base(primary, title_branch(current.title)) if primary else None
+            default = default_of(issues, repo, primary)
             if held is None or held == default:
-                return default
+                yield default
+                return
             named = held, issues.feature(held)
-        merged = merged_feature(issues.session, own, *named)
-        if merged is None or merged.key in seen:
-            return named[0]
-        seen.add(merged.key)
-        current = merged
+        yield named[0]
+        merged = merged_base(issues, repo, primary, *named, frozenset(seen))
+        if merged is None or merged[1].key in seen:
+            return
+        seen.add(merged[1].key)
+        current = merged[1]
+
+
+def base_branch(issues, issue, ws, repo):
+    """The base branch of issue's feature in ws's repo: the last of its base_chain."""
+    return list(base_chain(issues, issue, layout.path(ws, repo), served(ws, repo)[1]))[-1]
 
 
 def with_base(text, base):
@@ -499,16 +525,14 @@ def base_ref(primary, repo, branch):
     raise Failure(f"the base {branch} names no branch of {repo}, local or of origin")
 
 
-def settled_base(issues, repo, branch, cache):
-    """The branch a PR of repo into branch goes into: branch, or where its feature's PR merged and
-    no PR of it by a trusted author is open, that PR's base, repeated. cache: (repo, branch) -> its answer."""
+def settled_base(issues, repo, primary, branch, cache):
+    """The branch a PR of repo, primary its checkout or None, into branch goes into: branch, or where branch
+    gives way, the base of the PR it merged by, repeated. cache: (repo, branch) -> its answer."""
     key, seen = (repo.lower(), branch), {branch}
     if key not in cache:
         current = branch
         while True:
-            if any(map(issues.session.trusted_open, issues.session.head_pulls(repo, current))):
-                break
-            found = merged_pull(issues.session, repo, current, issues.feature(current))
+            found = merged_base(issues, repo, primary, current, issues.feature(current))
             if found is None or found[0].base in seen:
                 break
             current = found[0].base
@@ -517,12 +541,14 @@ def settled_base(issues, repo, branch, cache):
     return cache[key]
 
 
-def retarget(issues):
-    """Moves each open PR of issues' repos whose base is the head of a feature's merged PR to its
-    settled base; prints each PR moved, one of a fork or an untrusted author by its number, kind,
-    state and author alone. Returns the failures."""
+def retarget(issues, checkouts):
+    """Moves each open PR of issues' repos whose base gives way to its settled base; checkouts:
+    owner/repo, lowercase -> its primary, a repo without one read from the host alone. Prints each PR moved,
+    one of a fork or an untrusted author by its number, kind, state and author alone. Returns the
+    failures."""
     session, failed, cache = issues.session, [], {}
     for repo in issues.repos:
+        primary = checkouts.get(repo.lower())
         try:
             pulls = session.open_pulls(repo)
         except provider.HostError as error:
@@ -530,7 +556,7 @@ def retarget(issues):
             continue
         for pull in pulls:
             try:
-                base = settled_base(issues, repo, pull.base, cache)
+                base = settled_base(issues, repo, primary, pull.base, cache)
                 # A PR of base itself, as one syncing it back, keeps its base.
                 if base == pull.base or not pull.fork and pull.head == base:
                     continue
@@ -642,6 +668,7 @@ def sync_features(ws, session, repos, features):
                     open_pull(issues, issue, ws, repo, branch, base(repo))
             except (provider.HostError, Failure) as error:
                 failed.append(unmade(branch, served(ws, repo)[1], error))
-    failed += retarget(issues) + close_merged(ws, issues, primaries)
+    checkouts = {served(ws, repo)[1].lower(): primary for repo, primary in primaries.items()}
+    failed += retarget(issues, checkouts) + close_merged(ws, issues, primaries)
     # A refusal of two issues for one branch comes from each step that reads it: named once.
     return list(dict.fromkeys(failed))
