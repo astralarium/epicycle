@@ -371,8 +371,8 @@ sys.exit(answer["status"])
 
     def edit(self, repo, number, time=None, **fields):
         """Sets fields of the PR or issue, its pulls entry too, and stamps it at time (default:
-        now); merged=True merges a PR."""
-        time = time or self.now
+        now, else 2026-01-01); merged=True merges a PR."""
+        time = time or self.now or "2026-01-01T00:00:00Z"
         entry = self.issues[repo][number]
         pull = self.pulls.get(repo, {}).get(number)
         if fields.pop("merged", False):
@@ -493,14 +493,14 @@ sys.exit(answer["status"])
                 "contexts": list(protection), "checks": [{"context": name, "app_id": None}
                                                          for name in protection_checks]}}}
 
-    def settings(self, repo, branch="main", sha="f" * 40, merged=1, reported=(), rules=(), bypass=(),
+    def settings(self, repo, branch="main", sha="f" * 40, merged=True, reported=(), rules=(), bypass=(),
                  protection=None, **fields):
         """repo's settings, the kit's where unnamed: fields override the repo answer's, None leaving
-        one out; branch, the default; merged numbers the PR last merged into it (None: none), its head
-        sha reporting the check runs reported, each required by ruleset 1; rules, further rule types of
-        ruleset 1, whose bypass list is bypass (None: left out of its answer); protection, overriding
-        fields of the branch's protection answer, False for an unprotected branch. A POST of a ruleset
-        creates it, its rules given on the default branch."""
+        one out; branch, the default; merged numbers the PR last merged into it (True: after the repo's
+        items; None: none), its head sha reporting the check runs reported, each required by ruleset 1;
+        rules, further rule types of ruleset 1, whose bypass list is bypass (None: left out of its
+        answer); protection, overriding fields of the branch's protection answer, False for an
+        unprotected branch. A POST of a ruleset creates it, its rules given on the default branch."""
         answer = self.answers[f"/repos/{repo}"]
         answer.update(default_branch=branch, allow_merge_commit=True, allow_squash_merge=False,
                       allow_rebase_merge=False, allow_auto_merge=False, delete_branch_on_merge=True, has_issues=True)
@@ -521,6 +521,8 @@ sys.exit(answer["status"])
             "bypass_actors": [{"actor_type": actor, "bypass_mode": "always"} for actor in bypass]})}
         self.answers[f"/repos/{repo}/branches/{quoted}"] = {"name": branch, "protected": True,
                                                             "protection": {"required_status_checks": {"contexts": []}}}
+        if merged is True:
+            merged = max(self.issues.get(repo, {0: None})) + 1
         if merged is not None:
             self.pull(repo, merged, "alice", base=branch, head="feat/done", merged=True, sha=sha)
         for name in reported:

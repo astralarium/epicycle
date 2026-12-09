@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 
 # The header's length in lines as it stands; a change that grows the header fails here.
-HEADER_LENGTH = 123
+HEADER_LENGTH = 126
 SECTIONS = ["Install", "Usage", "Commands"]
 COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
             "worktree squash", "worktree merge", "worktree remove", "worktree list", "watch", "pr view", "issue view",
@@ -181,6 +181,18 @@ class EssentialsTest(KitTest):
                                             cwd=self.dir, env=self.env, capture_output=True, text=True, timeout=60)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout, f"{summaries[command_words]}\n\n{paragraph}\n")
+
+    def test_epc_setup_h_states_what_apply_reviewed_and_end_do_within_its_recorded_length(self):
+        result = subprocess.run([sys.executable, "-B", str(EPC), "setup", "-h"], cwd=self.dir, env=self.env,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = " ".join(result.stdout.split())
+        for said in ("--apply runs each step still missing, a rerun resuming, and ends with the action items",
+                     "It stops at the task and the final review: --reviewed task or final passes the stop",
+                     "--end <repo> ends that repo's adoption"):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+        self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
 
     def test_the_readme_holds_install_usage_and_commands(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")

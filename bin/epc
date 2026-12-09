@@ -6,10 +6,12 @@ Usage: epc [--kit <version>] <command> [<arguments>]
 
 epc setup [--plan <answers> | --apply <answers> [--reviewed task|final] [--end <repo>]]
   Print the folder's state and setup's questions, each with its default and the flag of its answer.
-  --plan prints each step --apply takes, ending with the --apply command. Each writes nothing and
-  runs the newest release. <answers>: --url <url>, --create <owner>/<name>, --visibility
-  public|private|internal, --commit <path>,…, --dir <dir>, --adopt <repo>,…|none, and the
-  repeatable --check <repo>=<command> and --checkout-setup <repo>=<command>.
+  --plan prints each step --apply takes, ending with the --apply command. Both write nothing; setup
+  runs the newest release. --apply runs each step still missing, a rerun resuming, and ends with the
+  action items. It stops at the task and the final review: --reviewed task or final passes the stop.
+  --end <repo> ends that repo's adoption. <answers>: --url <url>, --create <owner>/<name>,
+  --visibility public|private|internal, --commit <path>,…, --dir <dir>, --adopt <repo>,…|none, and
+  the repeatable --check <repo>=<command> and --checkout-setup <repo>=<command>.
 
 epc init [<dir>]
   Build an empty workspace in <dir> (default: here), pinned at the newest release.
@@ -49,8 +51,9 @@ epc worktree add <branch> [--base <ref>] [--repo <name>[,…]]… [--peers <name
 epc worktree add --task <task> <feature branch> [--repo <name>] [--title <title>]
   Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers (default: all;
   --peers names them). A new branch starts at --base (default: the feature issue's Base line, else
-  the branch's base in another repo, else origin's default branch). --task adds the task worktree
-  `.tasks/<branch folder>/<task>/<repo>` on `task/<branch>/<task>`; --title titles its line.
+  the branch's base in another repo where it differs from that repo's default branch, else origin's
+  default branch). --task adds the task worktree `.tasks/<branch folder>/<task>/<repo>` on
+  `task/<branch>/<task>`; --title titles its line.
 
 epc worktree squash <task> [<feature branch>] -m <message>
 epc worktree merge [--continue] <feature branch> [<base>] [--repo <name>]
