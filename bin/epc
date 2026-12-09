@@ -4,6 +4,13 @@
 Usage: epc [--kit <version>] <command> [<arguments>]
   Bare epc lists the commands; epc <command> -h, its summary and paragraph; --kit runs that release.
 
+epc setup [--plan <answers> | --apply <answers> [--reviewed task|final] [--end <repo>]]
+  Print the folder's state and setup's questions, each with its default and the flag of its answer.
+  --plan prints each step --apply takes, ending with the --apply command. Each writes nothing and
+  runs the newest release. <answers>: --url <url>, --create <owner>/<name>, --visibility
+  public|private|internal, --commit <path>,…, --dir <dir>, --adopt <repo>,…|none, and the
+  repeatable --check <repo>=<command> and --checkout-setup <repo>=<command>.
+
 epc init [<dir>]
   Build an empty workspace in <dir> (default: here), pinned at the newest release.
 
@@ -113,7 +120,8 @@ The workspace's `epicycle.json`, in its folder:
 
 Environment: EPICYCLE_REMOTE (kit git URL), EPICYCLE_ARCHIVE (archive URL with {commit}),
 EPICYCLE_CACHE (cache folder; default: ${XDG_CACHE_HOME:-~/.cache}/epicycle), GH_TOKEN (default:
-`gh auth token`), EPICYCLE_GITHUB_API (API base URL), EPICYCLE_USER (default: the token's login).
+`gh auth token`), EPICYCLE_GITHUB_API (API base URL), EPICYCLE_USER (default: the token's login);
+setup's restart step reads CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, CODEX_SESSION_ID and CODEX_THREAD_ID.
 """
 
 import os
@@ -1193,6 +1201,20 @@ def main():
     sub = commands.add_parser("host").add_subparsers(dest="action", required=True).add_parser("setup")
     sub.add_argument("--dry-run", action="store_true")
     commands.add_parser("sync")
+    sub = commands.add_parser("setup")
+    mode = sub.add_mutually_exclusive_group()
+    mode.add_argument("--plan", action="store_true")
+    mode.add_argument("--apply", action="store_true")
+    sub.add_argument("--reviewed", choices=("task", "final"))
+    sub.add_argument("--end", metavar="REPO")
+    sub.add_argument("--url")
+    sub.add_argument("--create", metavar="OWNER/NAME")
+    sub.add_argument("--visibility", choices=("public", "private", "internal"))
+    sub.add_argument("--commit", metavar="PATH,…")
+    sub.add_argument("--dir")
+    sub.add_argument("--adopt", metavar="REPO,…|none")
+    sub.add_argument("--check", action="append", metavar="REPO=COMMAND")
+    sub.add_argument("--checkout-setup", action="append", metavar="REPO=COMMAND")
     commands.add_parser("init").add_argument("dir", nargs="?")
     sub = commands.add_parser("clone")
     sub.add_argument("urls", nargs="+", metavar="[NAME=]URL")
@@ -1252,6 +1274,12 @@ def main():
     try:
         if label not in READ_ONLY:
             kit_config.require_git()
+        if args.command == "setup":
+            from epicycle import setup
+            try:
+                return setup.main(args)
+            except setup.Failure as error:
+                raise Failure(str(error)) from None
         if args.command == "init":
             return workspace.init(args.dir)
         if args.command == "clone":

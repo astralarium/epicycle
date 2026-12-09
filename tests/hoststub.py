@@ -543,16 +543,24 @@ sys.exit(answer["status"])
         self.answers[f"/repos/{repo}/issues/{number}/sub_issues"] = lambda params: [
             self.answers[f"/repos/{other}/issues/{n}"] for other, n in refs]
 
-    def repo(self, repo, private=False, default="main"):
-        """A repo, its default branch default, its lists of PRs, issues and milestones answered,
-        empty at first."""
+    def repo(self, repo, private=False, default="main", fork=False, push=True):
+        """A repo, its default branch default, a fork where fork, the token's user writing to it where
+        push, its lists of PRs, issues and milestones answered, empty at first."""
         self.answers[f"/repos/{repo}"] = {"full_name": repo, "private": private, "default_branch": default,
-                                          "visibility": "private" if private else "public"}
+                                          "visibility": "private" if private else "public", "fork": fork,
+                                          "permissions": {"admin": False, "maintain": False, "push": push,
+                                                          "pull": True}}
         self.answers[f"/repos/{repo}/issues"] = lambda params: self.listed_issues(repo, params)
         self.answers[f"/repos/{repo}/pulls"] = lambda params: self.listed_pulls(repo, params)
         self.server.posts[f"/repos/{repo}/pulls"] = lambda data: self.create_pull(repo, data)
         self.answers[f"/repos/{repo}/milestones"] = lambda params: [
             entry for entry in self.milestones.get(repo, ()) if params.get("state", "open") in ("all", entry["state"])]
+
+    def file(self, repo, path, text=""):
+        """The file path of repo, at every ref."""
+        self.answers[f"/repos/{repo}/contents/{path}"] = {
+            "name": path.rpartition("/")[2], "path": path, "type": "file", "encoding": "base64",
+            "content": base64.b64encode(text.encode()).decode()}
 
     def after_read(self, path, action):
         """Runs action once after the next GET of path."""

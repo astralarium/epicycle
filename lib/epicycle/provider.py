@@ -516,6 +516,20 @@ class GitHub:
     def permission_url(self, repo, login):
         return f"{self.api(repo)}/collaborators/{login}/permission"
 
+    def contents_url(self, repo, path, ref):
+        import urllib.parse
+        return f"{self.api(repo)}/contents/{urllib.parse.quote(path)}?ref={urllib.parse.quote(ref, safe='')}"
+
+    def fork(self, data):
+        """Whether a repo answer is a fork."""
+        return data.get("fork") is True
+
+    def pushes(self, data):
+        """Whether a repo answer grants the token's user write access or more."""
+        permissions = data.get("permissions") or {}
+        return isinstance(permissions, dict) and any(permissions.get(role) is True
+                                                     for role in ("admin", "maintain", "push"))
+
     def sub_issues_url(self, repo, number):
         return f"{self.api(repo)}/issues/{number}/sub_issues?per_page=100"
 
@@ -1129,6 +1143,16 @@ class Session:
         if repo.lower() not in self.repos:
             self.repos[repo.lower()] = self.get(self.host.repo_url(repo))[0]
         return self.repos[repo.lower()]
+
+    def holds(self, repo, path, ref):
+        """Whether repo holds the file path at ref."""
+        try:
+            self.get(self.host.contents_url(repo, path, ref))
+        except HostError as error:
+            if error.status == 404:
+                return False
+            raise
+        return True
 
     def parts(self, details, since=None):
         """The item's comments, reviews and review comments in time order; since (ISO 8601 UTC)

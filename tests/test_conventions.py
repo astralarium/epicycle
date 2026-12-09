@@ -263,7 +263,7 @@ class LocalNotesTest(unittest.TestCase):
         self.assertIn("The standing note is `<ws>/.notes/<epic>.md`", deliver)
 
     def test_no_tracked_file_outside_tests_names_the_kits_plan_doc_the_plan_key_the_plan_flag_or_dot_plans(self):
-        names = (b"plans/01-shared-kit.md", b"epicyclePlan", b"--plan", b".plans")
+        names = (b"plans/01-shared-kit.md", b"epicyclePlan", b"--plan <doc>", b"worktree add --plan", b".plans")
         tracked = git("ls-files", "-z", cwd=ROOT).split("\0")
         files = [rel for rel in tracked if rel and not rel.startswith("tests/") and (ROOT / rel).is_file()]
         found = [(rel, name.decode()) for rel in files for name in names if name in (ROOT / rel).read_bytes()]
