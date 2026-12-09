@@ -1941,21 +1941,28 @@ def closing(state, repos, answers, host, mode, asked=(), waiting=(), fixes=(), h
     return f"Next, run {command}"
 
 
-def ended_body(text, name):
-    """text, the adoption issue's body, its task line of name reading Ended."""
+def ended_body(text, name, tasks=()):
+    """text, the adoption issue's body, its task line of name and the line of each of tasks reading
+    Ended."""
     lines, newline = body.lines_of(text)
     for index in body.unfenced(lines):
         match = TASK_LINE.fullmatch(lines[index])
         if match and match[2] == name:
             lines[index] = lines[index][:match.start(3)] + ENDED
             break
+    found = tracking.task_lines(lines)
+    for task in tasks:
+        if task in found:
+            index, title, rank = found[task]
+            lines[index] = tracking.render(task, title, rank, ENDED)
     return newline.join(lines)
 
 
 def end_adoption(state, repos, answers, host, name):
-    """Ends name's adoption: its task line reads Ended, worktree.end removes its task and feature
-    worktrees, their peers and its local branches, the issue closes as not planned where name was its
-    last repo. The lines naming the deletion of its remote branch and the continuing command."""
+    """Ends name's adoption: its task line and those of its open fix tasks read Ended, worktree.end
+    removes its task, fix task and feature worktrees, their peers and its local branches, the issue
+    closes as not planned where name was its last repo. The lines naming the deletion of its remote
+    branch and the continuing command."""
     adoption = state.adoption
     if adoption is None or name not in adoption.repos:
         raise Failure(f"--end {name}: no open adoption issue adopts {name}; drop --end")
@@ -1972,11 +1979,14 @@ def end_adoption(state, repos, answers, host, name):
         folders = worktree.ending(state.workspace, name, FEATURE, task, rerun) if repo.local else []
     except worktree.Failure as error:
         raise Failure(str(error)) from None
-    with writing(f"{name}'s task line {ENDED} on {web_url(issue)}"):
-        wrote = session.edit_body(issue.repo, issue.number, lambda text: ended_body(text, name))
+    fixes = [held for _, held, _ in folders if held not in (None, task)]
+    lines = f"{name}'s task line" + (f" and that of its fix task {fixes[0]}" if len(fixes) == 1 else
+                                     f" and those of its fix tasks {', '.join(fixes)}" if fixes else "")
+    with writing(f"{lines} {ENDED} on {web_url(issue)}"):
+        wrote = session.edit_body(issue.repo, issue.number, lambda text: ended_body(text, name, fixes))
     if wrote:
-        print(f"marked {name}'s task line {ENDED} on {web_url(issue)}", flush=True)
-    failed = worktree.end(state.workspace, name, FEATURE, task, folders, rerun) if repo.local else []
+        print(f"marked {lines} {ENDED} on {web_url(issue)}", flush=True)
+    failed = worktree.end(state.workspace, name, FEATURE, folders, rerun) if repo.local else []
     if failed:
         raise Failure("; ".join(failed))
     if repo.local and workspace.read_git("rev-parse", "--verify", "-q", f"refs/remotes/origin/{FEATURE}",

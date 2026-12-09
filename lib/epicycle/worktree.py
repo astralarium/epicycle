@@ -788,11 +788,12 @@ def remove_all(ws, removals, rerun, echo=False):
 
 
 def ending(ws, repo, feature, task, rerun):
-    """(each folder, the Removal of each of its worktrees) ending repo's work on feature, its
-    uncommitted and unlanded work dropped: the task folder of task, peers included, and repo's
-    feature worktree, with the feature folder's peers where no other repo's feature worktree stays
-    there. Refuses a worktree of repo, or one of the task folder besides a peer, holding another
-    branch than its own; rerun names the command to run again."""
+    """(each folder, its task or None, the Removal of each of its worktrees) ending repo's work on
+    feature, its uncommitted and unlanded work dropped: the task folder of task and each task folder
+    holding a worktree of repo besides a peer, peers included, and repo's feature worktree,
+    with the feature folder's peers where no other repo's feature worktree stays there. Refuses a
+    worktree of repo, or one of those task folders besides a peer, holding another branch than its
+    own; rerun names the command to run again."""
     primaries = {name: layout.path(ws, name) for name in ws.repos if (layout.path(ws, name) / ".git").is_dir()}
     for primary in primaries.values():
         git("worktree", "prune", cwd=primary)
@@ -813,29 +814,32 @@ def ending(ws, repo, feature, task, rerun):
                             f"git -C {target} switch {branch}, then run {rerun}")
         return Removal(name, primaries[name], target, found.branch, force=True)
 
-    folders = []
-    if task is not None:
-        folders.append((layout.path(ws, repo, feature, task).parent,
-                        [found for found in (held(name, task) for name in listed) if found]))
+    prefix = os.path.realpath(ws.root / layout.TASKS / layout.branch_folder(feature)) + os.sep
+    tasks = [] if task is None else [task]
+    for entry in listed.get(repo, []):
+        if not entry.peer and entry.path.startswith(prefix) and Path(entry.path).parent.name not in tasks:
+            tasks.append(Path(entry.path).parent.name)
+    folders = [(layout.path(ws, repo, feature, held_task).parent, held_task,
+                [found for found in (held(name, held_task) for name in listed) if found]) for held_task in tasks]
     in_feature = [found for found in (held(name, None) for name in listed) if found]
     stays = any(not found.peer and found.repo != repo for found in in_feature)
-    folders.append((layout.path(ws, repo, feature).parent,
+    folders.append((layout.path(ws, repo, feature).parent, None,
                     [found for found in in_feature if found.repo == repo or not stays]))
     if refusals:
         raise Failure("; ".join(refusals))
     return folders
 
 
-def end(ws, repo, feature, task, folders, rerun):
+def end(ws, repo, feature, folders, rerun):
     """Runs the removals of folders, ending's result, each after its teardown, then deletes repo's
-    task branch of task and its feature branch where they remain. A failing teardown keeps its
-    worktree, to be removed by rerun. Returns the failures."""
+    branch of each folder's task and its feature branch where they remain. A failing teardown keeps
+    its worktree, to be removed by rerun. Returns the failures."""
     failed = []
-    for folder, removals in folders:
+    for folder, _, removals in folders:
         failed += remove_all(ws, removals, rerun)
         remove_empty(folder, ws.root)
     primary = layout.path(ws, repo)
-    for branch in ([task_branch(feature, task)] if task is not None else []) + [feature]:
+    for branch in [task_branch(feature, held) for _, held, _ in folders if held is not None] + [feature]:
         if has_ref(primary, f"refs/heads/{branch}") and not checked_out(primary, branch):
             try:
                 shown("branch", "-q", "-D", branch, cwd=primary, echo=False)

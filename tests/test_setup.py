@@ -1857,6 +1857,49 @@ class FinishTest(AdoptTestCase):
                          [f"delete web's remote branch chore/epicycle, which closes its PR {self.WEB}: git -C {web} push "
                           "--no-verify origin --delete chore/epicycle"])
 
+    def test_epc_setup_apply_end_removes_the_ended_repos_fix_task_worktree_its_peers_and_its_branch_and_epc_sync_then_removes_the_merged_feature_folder(self):
+        self.landed("lib", "web")
+        self.check_run("alice/web", 1)
+        self.apply("--reviewed", "final")
+        run(EPC, "worktree", "add", "--task", "1.3", "chore/epicycle", "--repo", "web", "--title", "Fix web's checks",
+            cwd=self.ws, env=self.env)
+        fix = self.task("web", "1.3").parent
+        self.assertTrue((fix / "lib" / ".git").exists())
+        self.close("web", 1)
+        result = self.apply("--end", "web")
+        web, lib = self.ws / "main" / "web", self.ws / "main" / "lib"
+        self.assertIn("marked web's task line and that of its fix task 1.3 Ended on "
+                      "https://github.com/alice/lib/issues/1\n", result.stdout)
+        self.assertIn("- [ ] 1.3 Fix web's checks: Ended", self.issue()["body"])
+        self.assertFalse(fix.exists())
+        for checkout in (web, lib):
+            self.assertNotIn(str(fix), git("worktree", "list", "--porcelain", cwd=checkout))
+        self.assertEqual(git("branch", "--list", "chore/epicycle", "task/*", cwd=web), "")
+        git("update-ref", "-d", "refs/heads/chore/epicycle", cwd=self.github / "alice" / "web.git")
+        self.merge("lib", 2)
+        result = self.apply("--adopt", "lib", "--check", "lib=true")
+        self.assertIn("run: epc sync", self.ran(result))
+        self.assertFalse((self.ws / "chore-epicycle").exists())
+        self.assertFalse((self.ws / ".tasks" / "chore-epicycle").exists())
+        self.assertEqual(git("branch", "--list", "chore/epicycle", "task/*", cwd=lib), "")
+
+    def test_epc_setup_apply_end_refuses_a_fix_task_worktree_of_the_ended_repo_holding_another_branch(self):
+        self.landed("lib", "web")
+        self.check_run("alice/web", 1)
+        self.apply("--reviewed", "final")
+        run(EPC, "worktree", "add", "--task", "1.3", "chore/epicycle", "--repo", "web", "--title", "Fix web's checks",
+            cwd=self.ws, env=self.env)
+        fix = self.task("web", "1.3")
+        git("switch", "-q", "-c", "feat/precious", cwd=fix)
+        self.close("web", 1)
+        result = self.apply("--end", "web", ok=False)
+        self.assertEqual(result.stderr, f"epc setup: {fix} has feat/precious checked out in place of "
+                                        f"task/chore/epicycle/1.3; switch it back: git -C {fix} switch "
+                                        "task/chore/epicycle/1.3, then run epc setup --apply --end web\n")
+        self.assertTrue(fix.exists())
+        self.assertNotIn("Ended", self.issue()["body"])
+        self.assertNotEqual(git("branch", "--list", "task/chore/epicycle/1.3", cwd=self.ws / "main" / "web"), "")
+
     def test_epc_setup_apply_rerun_after_end_completes_the_other_repos_adoption(self):
         self.ended()
         result = self.apply("--adopt", "lib", "--check", "lib=true", "--reviewed", "final")
