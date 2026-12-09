@@ -93,12 +93,8 @@ with admin access.
 A repo whose origin is a fork expects one setting: issues on, which a new fork starts with off.
 Its default branch mirrors upstream's and takes no merges: the settings above are upstream's.
 
-`epc host setup` makes the changes, the user's command alone: it prints each one and makes them
-once the user confirms, `--dry-run` printing them alone. It sets the repo's fields and gives
-the branch rules where they differ by the ruleset `default branch rules`, and the checks the head
-of the PR last merged reports by the ruleset `required checks`: it creates each, or updates the
-repo's own one of that name, keeping its other rules, enabling it and adding the default branch
-to it, and names each ruleset. A fork gets its issues on.
+`epc host setup`, the user's command alone, prints each change and makes them once the user
+confirms. It creates or updates the repo's rulesets `default branch rules` and `required checks`.
 
 ## Tests
 

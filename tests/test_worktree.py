@@ -1044,7 +1044,8 @@ class MergeTest(WorktreeTestCase):
     def test_epc_worktree_merge_stops_on_a_conflict_naming_the_files_and_continue_lands_the_committed_merge(self):
         feature, head, main, checkout, stderr = self.conflicted()
         self.assertIn("merging main into feat/x conflicts in README.md; resolve them, then commit it in "
-                      f"{checkout}, then land it: epc worktree merge --continue feat/x", stderr)
+                      f"{checkout}, then land it: epc worktree merge --continue feat/x; to drop it: git -C {checkout} "
+                      "merge --abort && epc worktree remove --task merge feat/x", stderr)
         self.assertEqual(self.head("HEAD", feature), head)
         self.assertIn(f"{checkout} holds a merge under way; resolve it, then commit it",
                       self.merge("--continue", "feat/x", ok=False).stderr)

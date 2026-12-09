@@ -159,6 +159,14 @@ class HostSetupTest(HostCase):
             "epc host setup: 4 changes; --dry-run makes none"])
         self.assertEqual(self.host.writes, [])
 
+    def test_epc_host_setup_names_an_unread_setting_and_finds_nothing_to_change_among_the_settings_read(self):
+        self.host.settings(REPO, reported=["test"], rules=["pull_request", "non_fast_forward", "deletion"],
+                           bypass=None, protection=False)
+        self.assertEqual(self.setup().stdout.splitlines(), [
+            f"epc host setup: {REPO}'s settings unread: admins included: a token with admin access reads them",
+            "epc host setup: nothing to change among the settings read"])
+        self.assertEqual(self.host.writes, [])
+
     def test_epc_host_setup_applies_the_changes_once_confirmed(self):
         self.differing()
         self.assertEqual(self.setup(answer="n\n").stdout.splitlines()[-1], "epc host setup: none made")

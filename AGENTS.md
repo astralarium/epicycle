@@ -80,7 +80,9 @@ Conventional commits: `type(scope): summary`.
 A feature is a branch `<type>/<slug>`, the type its commit type (`fix/block-compare`), reaching
 its base through a PR the user merges with a merge commit. A task is a branch
 `task/<feature branch>/<n>`, landing on its feature as one squashed commit with a `Task: <n>`
-trailer; task branches stay local. Commit each step whose check passes. Undo with `git revert`.
+trailer; task branches stay local. A base's new commits land on a feature through
+`epc worktree merge` as one merge commit. Commit each step whose check passes. Undo with
+`git revert`.
 Never merge to `main`, force-push, rewrite pushed history, or skip hooks.
 
 What holds these rules, through the hook shims `epc install` writes:

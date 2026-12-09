@@ -53,8 +53,9 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("A feature waiting on review or merge blocks nothing: the next feature stacks on its branch "
                       "(`epc worktree add <branch> --base <parent>`).", section(self.raw, "Stacking"))
 
-    def test_the_skill_takes_a_parents_new_landings_or_a_moved_main_through_epc_worktree_merge(self):
-        self.assertIn("It takes the parent's new landings, or a moved `main`, through `epc worktree merge <branch>`.",
+    def test_the_skill_takes_a_parents_new_landings_through_epc_worktree_merge_and_a_moved_main_through_the_parent(self):
+        self.assertIn("It takes the parent's new landings through `epc worktree merge <branch>`; a moved `main` reaches it "
+                      "through its parent: `epc worktree merge <parent>` first.",
                       section(self.raw, "Stacking"))
 
     def test_the_skill_holds_its_sections_in_order(self):
@@ -148,8 +149,7 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_skill_runs_epc_pr_ready_after_check_merge_and_the_final_review_watches_a_pending_check_and_arms_the_watch_it_prints_once_it_marks_the_pr_ready(self):
         close = section(self.raw, "Close")
-        steps = ("1. `check.merge`, then the final review; after its last fix task, `check.merge` again on the "
-                 "head.", "3. `epc pr ready <n>`; where it refuses on a pending check, `epc watch --pr <n>`, then "
+        steps = ("1. `check.merge`, then the final review; after its last fix task, `check.merge` on the head.", "3. `epc pr ready <n>`; where it refuses on a pending check, `epc watch --pr <n>`, then "
                  "`epc pr ready <n>` again. Once it marks the PR ready, arm the command it prints last.")
         self.assertLess(close.index(steps[0]), close.index(steps[1]))
         self.assertEqual(self.text.count("--pr"), 1)

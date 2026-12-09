@@ -89,6 +89,7 @@ TASK_BRANCH = re.compile(r"(refs/heads/)?task/.+")
 UNSLASHED_REASON = "names a branch without /; name it <type>/<slug>"
 CHECKOUT_REASON = ("switches this checkout to a pull request's branch; for a branch of the repo run "
                    "epc worktree add <branch>")
+MERGE_FIX = "merge in a task worktree, or take a base into a feature: epc worktree merge <feature> [<base>]"
 # Options of `git branch` other than creating one from its first argument: list, delete, move, copy,
 # upstream, describe; and force, which mostly resets an existing branch.
 BRANCH_MODES = ("-f", "--force", "-d", "-D", "--delete", "-m", "-M", "--move", "-c", "-C", "--copy",
@@ -113,7 +114,7 @@ RULES = (
          unless=("--json",)),
     Rule("gh pr checkout", (), EVERY, CHECKOUT_REASON, unless=HELP),
     Rule("gh co", (), EVERY, CHECKOUT_REASON, unless=HELP),
-    Rule("epc host", ("setup",), EVERY, "changes the repository settings, which are the user's", unless=HELP),
+    Rule("epc host", ("setup",), EVERY, "applies repository settings, which are the user's", unless=HELP),
     Rule("git branch", (), RESOLVED, UNSLASHED_REASON, unless=BRANCH_MODES, names=first_argument, bad=UNSLASHED),
     Rule("git branch", ("-m", "-M", "--move", "-c", "-C", "--copy"), RESOLVED, UNSLASHED_REASON,
          names=last_argument, bad=UNSLASHED),
@@ -135,10 +136,9 @@ RULES = (
     Rule("git rebase", (), FAST_FORWARD, "rewrites the branch", unless=RESUME + HELP),
     Rule("git switch", (), FAST_FORWARD, "changes the checkout's branch", unless=HELP),
     Rule("git merge", (), FAST_FORWARD, "without --ff-only can make a merge commit",
-         unless=("--ff-only",) + RESUME + HELP,
-         fix="merge in a task worktree, or take a base into a feature: epc worktree merge <feature> [<base>]"),
+         unless=("--ff-only",) + RESUME + HELP, fix=MERGE_FIX),
     Rule("git pull", (), FAST_FORWARD, "without --ff-only can make a merge commit",
-         unless=("--ff-only",) + DRY_RUN + HELP),
+         unless=("--ff-only",) + DRY_RUN + HELP, fix=MERGE_FIX),
 )
 
 

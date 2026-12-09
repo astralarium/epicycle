@@ -236,6 +236,16 @@ class NeedsTest(WriteCase):
         self.assertEqual(run.stdout.splitlines()[:2], ["owner/repo#8 needs you: Choose the name",
                                                        "owner/repo#8 assigned alice"])
 
+    def test_epc_pr_needs_takes_the_items_text_after_r(self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}Nothing: agents are working.\n")
+        self.needs("pr", "8", "-R", REPO, "Choose the name")
+        self.assertEqual(self.body(), f"{NEEDS}- [ ] Choose the name\n")
+
+    def test_epc_pr_needs_keeps_an_option_like_text_after_a_leading_double_dash(self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}Nothing: agents are working.\n")
+        self.needs("pr", "-R", REPO, "--", "8", "--done")
+        self.assertEqual(self.body(), f"{NEEDS}- [ ] --done\n")
+
     def test_epc_pr_needs_prints_the_epc_watch_command_for_its_item(self):
         self.host.now = T1
         self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}Nothing: agents are working.")

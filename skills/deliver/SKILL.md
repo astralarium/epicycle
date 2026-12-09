@@ -48,8 +48,9 @@ A result a subagent reports counts once you rerun it.
 ## Stacking
 
 A feature waiting on review or merge blocks nothing: the next feature stacks on its branch
-(`epc worktree add <branch> --base <parent>`). It takes the parent's new landings, or a moved
-`main`, through `epc worktree merge <branch>`. Wait only when all planned work is the user's.
+(`epc worktree add <branch> --base <parent>`). It takes the parent's new landings through
+`epc worktree merge <branch>`; a moved `main` reaches it through its parent:
+`epc worktree merge <parent>` first. Wait only when all planned work is the user's.
 
 ## Task loop
 
@@ -126,8 +127,7 @@ Work on the repo's own branches. Leave the bookkeeping the conventions block lis
 
 ## Close
 
-1. `check.merge`, then the final review; after its last fix task, `check.merge` again on
-   the head.
+1. `check.merge`, then the final review; after its last fix task, `check.merge` on the head.
 2. Make the PR body final from `templates/pr.md`: read it (`epc pr view <n>`) right before
    the write (`gh pr edit <n> --body-file -`), keeping its Feature line and its checked
    boxes. Its Review section holds each ruling with its evidence.

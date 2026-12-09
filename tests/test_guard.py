@@ -760,14 +760,15 @@ class RuleTest(unittest.TestCase):
         for cwd in self.checkouts():
             self.assert_blocked_naming("gh issue view 7 -c", cwd, "run epc issue view <n>")
 
-    def test_the_guards_refusal_of_git_merge_in_a_feature_worktree_names_epc_worktree_merge(self):
-        self.assert_blocked_naming("git merge main", FEATURE, "epc worktree merge <feature> [<base>]")
+    def test_the_guards_refusal_of_git_merge_and_git_pull_in_a_feature_worktree_names_epc_worktree_merge(self):
+        for command in ("git merge main", "git pull origin main"):
+            self.assert_blocked_naming(command, FEATURE, "epc worktree merge <feature> [<base>]")
 
     def test_the_guard_blocks_an_agent_running_epc_host_setup(self):
         for cwd in self.checkouts():
             result = judged("epc host setup", cwd)
             self.assertEqual(result.returncode, 2)
-            self.assertEqual(result.stderr.strip(), "Blocked by epc guard: epc host setup changes the repository "
+            self.assertEqual(result.stderr.strip(), "Blocked by epc guard: epc host setup applies repository "
                                                     "settings, which are the user's (AGENTS.md, Git).")
 
     def test_the_guard_blocks_gh_pr_checkout_and_gh_co(self):

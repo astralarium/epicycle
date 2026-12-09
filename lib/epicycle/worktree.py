@@ -1128,7 +1128,8 @@ def merge(feature, base=None, repos=(), resume=False, cwd=None):
         if not conflicts:
             raise
         raise Failure(f"merging {name} into {feature} conflicts in {', '.join(conflicts)}; resolve them, then "
-                      f"{then}") from None
+                      f"{then}; to drop it: git -C {checkout} merge --abort && epc worktree remove --task "
+                      f"{MERGE_TASK} {feature}") from None
     try:
         run_check(ws, repo, checkout)
         shown("commit", "-q", "--no-edit", cwd=checkout, echo=True)

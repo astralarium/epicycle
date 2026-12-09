@@ -954,7 +954,7 @@ def host_setup(dry_run):
     place = layout.locate(Path.cwd())
     if place is None:
         raise Failure(CONVERT)
-    workspace, sessions, planned, failed = place.workspace, {}, [], False
+    workspace, sessions, planned, failed, unread = place.workspace, {}, [], False, False
     for repo in workspace.repos:
         rel = Path(os.path.relpath(layout.path(workspace, repo), workspace.root)).as_posix()
         try:
@@ -966,15 +966,16 @@ def host_setup(dry_run):
         if read is None:
             continue
         session, name, found = read
+        unread = unread or bool(found.unread)
         for line in unread_lines(name, found):
-            print(f"epc host setup: {rel}: {line}")
+            print(f"epc host setup: {line}")
         for change in found.changes:
             print(f"epc host setup: {change.line}")
         if found.changes:
             planned.append((session, name, found.changes))
     count = sum(len(changes) for _, _, changes in planned)
     if not count:
-        print("epc host setup: nothing to change")
+        print("epc host setup: nothing to change" + " among the settings read" * unread)
         return 1 if failed else 0
     counted = f"{count} change" + "s" * (count > 1)
     if dry_run:
@@ -1112,6 +1113,18 @@ class Parser(argparse.ArgumentParser):
     def error(self, message):
         print(f"{self.prog}: {message}; {self.prog} -h prints its usage", file=sys.stderr)
         self.exit(2)
+
+    def parse_known_args(self, args=None, namespace=None):
+        """Intermixed in a command's own parser: an option may come between its positionals. A `--`
+        keeps argparse's own parse, which ends the options there."""
+        words = sys.argv[1:] if args is None else args
+        if self._subparsers is not None or getattr(self, "_intermixed", False) or "--" in words:
+            return super().parse_known_args(args, namespace)
+        self._intermixed = True
+        try:
+            return self.parse_known_intermixed_args(args, namespace)
+        finally:
+            self._intermixed = False
 
 
 # The commands that change nothing; each other one refuses a git below kit_config.GIT_FLOOR.
