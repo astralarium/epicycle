@@ -15,11 +15,12 @@ from epicycle import config  # noqa: E402
 
 # The header's length in lines as it stands; a change that grows the header fails here.
 HEADER_LENGTH = 118
-SECTIONS = ["What it is", "Install", "Start", "Daily use", "What agents may do", "Commands"]
+SECTIONS = ["Install", "Usage", "Commands"]
 COMMANDS = ("init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
             "worktree squash", "worktree merge", "worktree remove", "worktree list", "watch", "pr view", "issue view",
             "pr needs", "issue needs", "pr ready", "epic refresh", "hook", "guard")
 SPAN = re.compile(r"`([^`]*)`")
+WORD = re.compile(r"[a-z]+")
 
 
 def setUpModule():
@@ -35,6 +36,16 @@ def header():
     text = EPC.read_text(encoding="utf-8")
     start = text.index('"""')
     return text[start + 3:text.index('"""', start + 3)]
+
+
+def command(usage):
+    """The command words of a usage line: `epc worktree add <branch>` -> `worktree add`."""
+    words = []
+    for token in usage.split()[1:]:
+        if not WORD.fullmatch(token):
+            break
+        words.append(token)
+    return " ".join(words)
 
 
 def config_fields():
@@ -82,13 +93,21 @@ class EssentialsTest(KitTest):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout, paragraph + "\n")
 
-    def test_the_readme_holds_its_six_sections(self):
+    def test_the_readme_holds_install_usage_and_commands(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertEqual(re.findall(r"(?m)^## (.+)$", readme), SECTIONS)
-        for text in ("pipx install epicycle", "pipx upgrade epicycle", "epc clone <url>", "epc convert",
-                     "pipx install epicycle && epc convert .", "epc <command> -h"):
+        for text in ("pipx install epicycle", "Use `epc setup` to set up this repo", "epc <command> -h"):
             with self.subTest(text=text):
                 self.assertIn(text, readme)
+
+    def test_each_command_of_the_bin_epc_header_has_a_row_in_the_readmes_commands_table(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        table = readme[readme.index("## Commands"):]
+        rows = {command(span) for line in table.splitlines() if line.startswith("| `epc ")
+                for span in SPAN.findall(line.split("|")[1])}
+        usages = {command(line) for line in header().splitlines() if line.startswith("epc ")}
+        self.assertEqual(usages, set(COMMANDS))
+        self.assertEqual(sorted(usages - rows), [])
 
     def test_the_readme_names_no_config_field(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")

@@ -17,6 +17,12 @@ pipx install epicycle
 epc clone https://github.com/astralarium/epicycle.git   # or, in a clone: epc convert
 ```
 
+A cloud environment's setup script:
+
+```sh
+pipx install epicycle && epc convert .
+```
+
 The workspace pins `main`: every command runs the working tree of the primary checkout,
 `main/epicycle`, and each checkout of the kit runs its own working tree's hooks
 (`lib/epicycle/launcher.py` header).
