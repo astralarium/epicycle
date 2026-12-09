@@ -707,6 +707,8 @@ def workspace_repo(state, name, url, host):
         return repo
     repo.task = adoption.tasks.get(name, (None, ""))[0]
     repo.pull = host.pull(url)
+    if repo.pull is not None and repo.pull.state == "closed" and not owned(repo, repo.pull):
+        repo.pull = None
     if repo.pull is not None:
         repo.stage = {"merged": MERGED, "closed": CLOSED, "draft": DRAFT}.get(repo.pull.state, READY)
     elif local and workspace.read_git("cat-file", "-e", f"refs/heads/{FEATURE}:{layout.CONFIG}",
@@ -1151,7 +1153,10 @@ def workspace_plan_lines(state, answers, repos, host, confirm=False):
     if on_github(state, answers, repos):
         out += [f"before --apply, the user runs: {step}" for step in host.prerequisites()]
     out.append("the plan:")
-    steps = []
+    adopted = [repo for repo in repos if repo.name in answers.adopt]
+    working = [repo for repo in adopted if repo.stage not in (MERGED, ADOPTED)]
+    held = blocked(working)
+    steps = [f"the user's item, before every step: {delete_item(repo, host.pull(repo.url))}" for repo in held]
     if state.update:
         steps.append(f"update the workspace's pin {state.workspace.version} to {state.update}, at {root}: epc update")
     if state.kind == NO_REPOS:
@@ -1164,8 +1169,6 @@ def workspace_plan_lines(state, answers, repos, host, confirm=False):
             ": setup reads it then, resuming an adoption under way" if state.unread == LOGIN_WAIT
             else "; run epc setup --plan again once GitHub answers"))
     steps += [f"{repo.name}: {repo.progress()}" for repo in repos if repo.stage == MERGED]
-    adopted = [repo for repo in repos if repo.name in answers.adopt]
-    working = [repo for repo in adopted if repo.stage not in (MERGED, ADOPTED)]
     if working:
         unread = [repo.name for repo in working if repo.unread]
         waits = f", once setup reads {', '.join(unread)} on GitHub" if unread else ""
@@ -1179,7 +1182,7 @@ def workspace_plan_lines(state, answers, repos, host, confirm=False):
         steps.append("adopt no repo")
     steps += [f"skip {repo.name}: {repo.skip}" for repo in repos
               if repo.skip and repo.stage not in (ADOPTED, MERGED)]
-    line = confirm_line(answers) if confirm else closing(state, repos, answers, host, PLAN)
+    line = confirm_line(answers, held) if confirm else closing(state, repos, answers, host, PLAN, held=held)
     return out + [f"  {step}" for step in steps] + [line]
 
 
@@ -1359,6 +1362,15 @@ def apply_workspace(held, given, host, reviewed=None, end=None):
     if changes:
         return changes + workspace_plan_lines(state, resolved(state, answers, repos, host), repos, host, confirm=True)
     full = resolved(state, answers, repos, host)
+    deleting = blocked([repo for repo in repos if repo.name in full.adopt])
+    if deleting:
+        names = ", ".join(repo.name for repo in deleting)
+        before = "the adoption's issue" if state.adoption is None else f"{names}'s first step"
+        return workspace_found_lines(state, repos) + [
+            f"stopped before {before}: the origin of {names} holds {FEATURE}, which no open adoption owns",
+            "action items:",
+            *[f"  the user: {delete_item(repo, host.pull(repo.url))}" for repo in deleting],
+            closing(state, repos, full, host, APPLY, held=deleting)]
     rerun = apply_command(full)
     if state.update:
         run_epc(["update"], state.folder, rerun)
@@ -1768,6 +1780,23 @@ def remote_branch(repo):
                                                   cwd=repo.primary))
 
 
+def owned(repo, pull):
+    """Whether pull belongs to repo's adoption: its head commit is on the local feature branch, else,
+    where none is, on origin's; --end deletes both refs."""
+    if not (repo.local and pull.sha):
+        return False
+    ref = f"refs/heads/{FEATURE}"
+    if workspace.read_git("rev-parse", "--verify", "-q", ref, cwd=repo.primary) is None:
+        ref = f"refs/remotes/origin/{FEATURE}"
+    return workspace.read_git("merge-base", "--is-ancestor", pull.sha, ref, cwd=repo.primary) is not None
+
+
+def blocked(repos):
+    """The repos before their task branch whose origin holds the adoption's feature branch, which no
+    open adoption owns: the user deletes it before the adoption starts there."""
+    return [repo for repo in repos if repo.stage is None and remote_branch(repo)]
+
+
 def delete_item(repo, pull):
     """The user's item deleting repo's remote feature branch, which closes pull where it is open."""
     closes = f", which closes its PR {web_url(pull)}" if pull is not None and pull.state in ("open", "draft") else ""
@@ -1812,16 +1841,23 @@ def item_lines(state, repos, answers, host, command):
             + ([WHY_MERGE] if unmerged else []))
 
 
-def confirm_line(answers):
-    """The line closing a plan for the user's confirmation."""
-    return f"Show the user this plan; once they confirm, run {apply_command(answers)}"
+def deleted(held):
+    """The user's deletion of the remote feature branch of the repos held."""
+    return f"the user deletes the remote branch {FEATURE} of {', '.join(repo.name for repo in held)}"
 
 
-def closing(state, repos, answers, host, mode, asked=(), waiting=(), fixes=()):
+def confirm_line(answers, held=()):
+    """The line closing a plan for the user's confirmation, and the deletion of the remote branch of
+    the repos held."""
+    then = f"they confirm and {deleted(held)}" if held else "they confirm"
+    return f"Show the user this plan; once {then}, run {apply_command(answers)}"
+
+
+def closing(state, repos, answers, host, mode, asked=(), waiting=(), fixes=(), held=()):
     """The line closing the output of mode, ASK, PLAN or APPLY, read from the live state: a refusal's
-    fix; the questions asked, the adoption's repos alone taking --apply; the user's confirmation of a
-    plan with nothing yet run; else the next step's command, None for a ready workspace with nothing
-    left."""
+    fix; the questions asked, the adoption's repos alone taking --apply; the rerun once the user deletes
+    the remote branch of the repos held; the user's confirmation of a plan with nothing yet run; else
+    the next step's command, None for a ready workspace with nothing left."""
     command = apply_command(answers)
     outside = state.kind not in (WORKSPACE, NO_REPOS)
     adoption = state.adoption
@@ -1832,6 +1868,10 @@ def closing(state, repos, answers, host, mode, asked=(), waiting=(), fixes=()):
     if asked:
         then = "--apply" if adoption is not None and not outside_adoption(state, repos) else "--plan"
         return f"Ask the user all of them in one message, then run epc setup {then} <flags>."
+    if held:
+        if mode == PLAN and (adoption is None or joining(state, repos, answers)):
+            return confirm_line(answers, held)
+        return f"Next, once {deleted(held)}, run {command}"
     if mode == ASK and (outside or adoption is None):
         return None if state.ready and not state.doctor.pending else "Run epc setup --plan."
     if outside or (mode == PLAN and (adoption is None or joining(state, repos, answers))):
@@ -1899,6 +1939,9 @@ def end_adoption(state, repos, answers, host, name):
             run_step(["git", "worktree", "remove", "--force", str(path)], repo.primary, rerun)
         if workspace.read_git("rev-parse", "--verify", "-q", f"refs/heads/{branch}", cwd=repo.primary) is not None:
             run_step(["git", "branch", "-q", "-D", branch], repo.primary, rerun)
+    if repo.local and workspace.read_git("rev-parse", "--verify", "-q", f"refs/remotes/origin/{FEATURE}",
+                                         cwd=repo.primary) is not None:
+        run_step(["git", "branch", "-q", "-d", "-r", f"origin/{FEATURE}"], repo.primary, rerun)
     out = [f"ended {name}'s adoption; {name} stays a guest"]
     left = [held for held in adoption.adopting if held != name]
     if not left:

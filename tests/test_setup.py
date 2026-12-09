@@ -744,8 +744,13 @@ class WorkspaceTestCase(KitTest):
                         body=f"- Repos: {names}\n\n## Needs attention\n\n## Tasks\n\n{tasks}\n\n## Reviews\n\n{lines}\n")
 
     def feature_pull(self, repo, number, **fields):
-        """The adoption feature's PR repo#number into main."""
-        self.host.pull(repo, number, "alice", head=setup.FEATURE, title="adopt", **fields)
+        """The adoption feature's PR repo#number into main, its head the local feature branch, made at
+        the primary checkout's HEAD where it is missing."""
+        primary = self.ws / "main" / repo.partition("/")[2]
+        if not git("branch", "--list", setup.FEATURE, cwd=primary):
+            git("branch", setup.FEATURE, cwd=primary)
+        sha = git("rev-parse", f"refs/heads/{setup.FEATURE}", cwd=primary)
+        self.host.pull(repo, number, "alice", head=setup.FEATURE, title="adopt", sha=sha, **fields)
 
     def task_branch(self, repo, task, installed=True):
         """The task worktree of the adoption's task in repo's primary checkout; installed, holding the
@@ -1236,6 +1241,14 @@ class AdoptTestCase(WorkspaceTestCase):
 
     def pulls(self, repo):
         return list(self.host.pulls.get(repo, {}).values())
+
+    def close(self, name, number):
+        """The user's close of name's PR number unmerged, its head the feature branch pushed to origin."""
+        repo = f"alice/{name}"
+        sha = git("rev-parse", f"refs/heads/{setup.FEATURE}", cwd=self.github / "alice" / f"{name}.git")
+        self.host.pulls[repo][number]["head"]["sha"] = sha
+        self.host.commit(repo, sha, "2026-01-01T00:00:00Z")
+        self.host.edit(repo, number, state="closed")
 
 
 class AdoptTest(AdoptTestCase):
@@ -1734,7 +1747,7 @@ class FinishTest(AdoptTestCase):
 
     def test_epc_setup_apply_resumes_from_a_pr_the_user_reopened(self):
         self.landed("lib")
-        self.host.edit("alice/lib", 2, state="closed")
+        self.close("lib", 2)
         result = self.apply("--reviewed", "final")
         self.assertIn(f"reopen lib's PR {self.LIB}: gh pr reopen {self.LIB}, or tell the agent to end lib's adoption",
                       self.items(result, "user"))
@@ -1745,10 +1758,38 @@ class FinishTest(AdoptTestCase):
         self.assertIn("- [x] Final review: lib", self.issue()["body"])
         self.assertFalse(self.pulls("alice/lib")[0]["draft"])
 
+    def test_epc_setup_apply_with_a_pr_the_user_closed_unmerged_and_its_remote_branch_deleted_names_the_reopen_item_and_pushes_nothing(self):
+        self.landed("lib")
+        self.close("lib", 2)
+        bare = self.github / "alice" / "lib.git"
+        git("update-ref", "-d", "refs/heads/chore/epicycle", cwd=bare)
+        result = self.apply("--reviewed", "final")
+        self.assertIn(f"  lib (https://github.com/alice/lib.git): its PR {self.LIB} closed unmerged; the user's item: gh "
+                      f"pr reopen {self.LIB}, or on the user's word epc setup --apply --end lib\n", result.stdout)
+        self.assertIn(f"reopen lib's PR {self.LIB}: gh pr reopen {self.LIB}, or tell the agent to end lib's adoption",
+                      self.items(result, "user"))
+        self.assertNotIn("push", result.stdout)
+        self.assertEqual(git("branch", "--list", "chore/epicycle", cwd=bare), "")
+        self.assertEqual([pull["number"] for pull in self.pulls("alice/lib")], [2])
+
+    def test_epc_setup_apply_in_a_workspace_holding_origins_chore_epicycle_alone_reads_a_pr_the_user_closed_with_its_reopen_item_and_asks_for_no_deletion(self):
+        self.landed("lib")
+        self.close("lib", 2)
+        lib = self.ws / "main" / "lib"
+        git("worktree", "remove", "--force", self.ws / "chore-epicycle" / "lib", cwd=lib)
+        git("branch", "-q", "-D", "chore/epicycle", cwd=lib)
+        self.assertNotEqual(git("rev-parse", "--verify", "-q", "refs/remotes/origin/chore/epicycle", cwd=lib), "")
+        result = self.apply("--reviewed", "final")
+        self.assertIn(f"  lib (https://github.com/alice/lib.git): its PR {self.LIB} closed unmerged; the user's item: gh "
+                      f"pr reopen {self.LIB}, or on the user's word epc setup --apply --end lib\n", result.stdout)
+        self.assertIn(f"reopen lib's PR {self.LIB}: gh pr reopen {self.LIB}, or tell the agent to end lib's adoption",
+                      self.items(result, "user"))
+        self.assertNotIn("delete lib's remote branch", result.stdout)
+
     def ended(self):
         """lib and web landed, web's PR closed unmerged, then web's adoption ended."""
         self.landed("lib", "web")
-        self.host.edit("alice/web", 1, state="closed")
+        self.close("web", 1)
         return self.apply("--adopt", "lib,web", "--check", "lib=true", "--check", "web=true", "--end", "web")
 
     def test_epc_setup_apply_end_marks_the_repos_task_line_ended_removes_its_feature_worktree_and_local_branch_names_the_remote_branchs_deletion_as_the_users_item_and_prints_the_continuing_command_without_the_repo_and_its_check(self):
@@ -1805,6 +1846,37 @@ class FinishTest(AdoptTestCase):
                       result.stdout)
         self.assertEqual(self.issue(number=2)["state"], "open")
 
+    def test_epc_setup_plan_and_apply_for_a_repo_whose_origin_holds_chore_epicycle_name_the_users_deletion_item_and_open_no_issue(self):
+        self.landed("lib")
+        self.close("lib", 2)
+        self.apply("--end", "lib")
+        lib = self.ws / "main" / "lib"
+        self.assertEqual(git("branch", "--list", "-r", "origin/chore/epicycle", cwd=lib), "")
+        item = f"delete lib's remote branch chore/epicycle: git -C {lib} push --no-verify origin --delete chore/epicycle"
+        closing = "the user deletes the remote branch chore/epicycle of lib, run epc setup --apply --adopt lib"
+        out = self.setup("--plan", "--adopt", "lib").splitlines()
+        self.assertEqual(out[out.index("the plan:") + 1], f"  the user's item, before every step: {item}")
+        self.assertEqual(out[-1], f"Show the user this plan; once they confirm and {closing}")
+        before = snapshot(self.ws)
+        result = self.apply("--adopt", "lib")
+        self.assertIn("stopped before the adoption's issue: the origin of lib holds chore/epicycle, which no open "
+                      "adoption owns\n", result.stdout)
+        self.assertEqual(self.items(result, "user"), [item])
+        self.assertEqual(self.last(result), f"Next, once {closing}")
+        self.assertEqual(self.ran(result), [])
+        self.assertEqual(snapshot(self.ws), before)
+        self.assertEqual([entry["state"] for entry in self.host.issues["alice/lib"].values()
+                          if entry["title"] == setup.ISSUE_TITLE], ["closed"])
+        run("git", "push", "-q", "--no-verify", "origin", "--delete", "chore/epicycle", cwd=lib, env=self.env)
+        result = self.apply("--adopt", "lib")
+        self.assertIn("opened the adoption issue https://github.com/alice/lib/issues/3\n", result.stdout)
+        self.assertIn("pending: the task review of lib", result.stdout)
+        result = self.apply("--adopt", "lib", "--reviewed", "task")
+        self.assertIn("  lib (https://github.com/alice/lib.git): adoption under way: its draft PR "
+                      "https://github.com/alice/lib/pull/4\n", result.stdout)
+        self.assertEqual([(pull["number"], pull["state"], pull["draft"]) for pull in self.pulls("alice/lib")],
+                         [(2, "closed", True), (4, "open", True)])
+
     def test_epc_setup_apply_raises_no_item_whose_text_needs_attention_holds_checked_or_not(self):
         self.landed("lib")
         self.check_run("alice/lib", 2)
@@ -1848,7 +1920,7 @@ class FinishTest(AdoptTestCase):
 
     def test_epc_setup_apply_reviewed_final_of_some_repos_checks_a_line_of_theirs_alone_and_a_pr_reopened_later_stops_for_its_own_final_review(self):
         self.landed("lib", "web")
-        self.host.edit("alice/web", 1, state="closed")
+        self.close("web", 1)
         self.apply("--reviewed", "final")
         self.assertIn("- [x] Final review: lib\n- [ ] Final review: web\n", self.issue()["body"])
         self.assertFalse(self.pulls("alice/lib")[0]["draft"])
