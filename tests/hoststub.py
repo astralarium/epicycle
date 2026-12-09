@@ -5,7 +5,7 @@ host.env(), and with host.cli(folder) for a stub gh, whose gh repo create pushes
 under host.remotes. host.requests holds each GET's path, host.writes each PATCH's, POST's, PUT's
 and DELETE's (path, data);
 host.down() answers every request 503 until host.down(False); host.refuse(path, status) answers
-each POST and PATCH of path status until host.refuse(path, None); host.deny(path, status, message)
+each PATCH, POST, PUT and DELETE of path status until host.refuse(path, None); host.deny(path, status, message)
 answers each GET of path status and message until host.deny(path, None). host.now, an ISO 8601 UTC time,
 is the host's clock: each answer's Date and each write's stamp; None follows the real clock.
 host.dateless leaves the Date header out of each answer. host.issue_types(repo, *names) offers those issue
@@ -39,7 +39,7 @@ class Handler(BaseHTTPRequestHandler):
     called with its data, (status, answer); a PUT and a DELETE answer server.puts[path] and
     server.deletes[path] alike.
     server.after[path] runs once after the next GET of
-    path; server.down answers 503; server.refused[path] answers a POST or PATCH of path its status;
+    path; server.down answers 503; server.refused[path] answers each write of path its status;
     server.denied[path] a GET of path."""
 
     def date_time_string(self, timestamp=None):
@@ -93,53 +93,42 @@ class Handler(BaseHTTPRequestHandler):
             action()
 
     def do_PATCH(self):
-        path = self.path.partition("?")[0]
-        data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-        if self.unavailable():
-            return
-        self.server.writes.append((path, data))
-        if path in self.server.refused:
-            self.answer(self.server.refused[path], {"message": "refused"})
-            return
-        if path not in self.server.answers:
-            self.send_response(404)
-            self.end_headers()
-            return
-        self.server.patch(path, data)
-        self.answer(200, self.server.answers[path])
+        self.write(self.patched)
 
     def do_POST(self):
-        path = self.path.partition("?")[0]
-        data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-        if self.unavailable():
-            return
-        self.server.writes.append((path, data))
-        if path in self.server.refused:
-            self.answer(self.server.refused[path], {"message": "refused"})
-        elif path not in self.server.posts:
-            self.send_response(404)
-            self.end_headers()
-        else:
-            self.answer(*self.server.posts[path](data))
+        self.write(self.handled(self.server.posts))
 
     def do_DELETE(self):
-        self.write(self.server.deletes)
+        self.write(self.handled(self.server.deletes))
 
     def do_PUT(self):
-        self.write(self.server.puts)
+        self.write(self.handled(self.server.puts))
 
-    def write(self, handlers):
-        """Answers a write of the path handlers[path] called with its data; 404 for a path it lacks."""
+    def patched(self, path, data):
+        if path not in self.server.answers:
+            return None
+        self.server.patch(path, data)
+        return 200, self.server.answers[path]
+
+    @staticmethod
+    def handled(handlers):
+        return lambda path, data: handlers[path](data) if path in handlers else None
+
+    def write(self, handler):
+        """Answers a write of the path server.refused[path] where it is refused, else handler(path, data),
+        (status, answer); 404 where handler gives None."""
         path = self.path.partition("?")[0]
         data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         if self.unavailable():
             return
         self.server.writes.append((path, data))
-        if path not in handlers:
+        answered = (self.server.refused[path], {"message": "refused"}) if path in self.server.refused \
+            else handler(path, data)
+        if answered is None:
             self.send_response(404)
             self.end_headers()
         else:
-            self.answer(*handlers[path](data))
+            self.answer(*answered)
 
     def answer(self, status, data):
         body = json.dumps(data).encode()
@@ -202,7 +191,7 @@ class HostStub:
         self.server.down = down
 
     def refuse(self, path, status=500):
-        """Answers each POST and PATCH of path status; None answers them again."""
+        """Answers each PATCH, POST, PUT and DELETE of path status; None answers them again."""
         if status is None:
             self.server.refused.pop(path, None)
         else:

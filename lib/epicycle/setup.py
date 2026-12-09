@@ -30,6 +30,7 @@ there. It ends with the action items, the user's and the agent's, and the next s
 --end <repo> ends that repo's adoption.
 """
 
+import contextlib
 import json
 import os
 import re
@@ -130,6 +131,32 @@ RESUMES = {
 
 class Failure(Exception):
     """A refusal with its reason; the command exits 1."""
+
+
+class Unwritten(Exception):
+    """A host write the host refused: what went unwritten, the HostError, the fix of a 410."""
+
+    def __init__(self, what, error, gone=None):
+        super().__init__(what)
+        self.what, self.error, self.gone = what, error, gone
+
+
+@contextlib.contextmanager
+def writing(what, gone=None):
+    """Turns a HostError of the host write inside into Unwritten(what, error, gone)."""
+    try:
+        yield
+    except provider.HostError as error:
+        raise Unwritten(what, error, gone) from None
+
+
+def refused_line(error, rerun):
+    """The one line of an Unwritten or a HostError --apply met: what went unwritten, a 410's fix, the
+    rerun."""
+    if not isinstance(error, Unwritten):
+        return f"{error}; run {rerun}"
+    fix = f"{error.gone}, then " if error.gone and error.error.status == 410 else ""
+    return f"{error.what} went unwritten: {error.error}; {fix}run {rerun}"
 
 
 def front_end(env):
@@ -1164,8 +1191,9 @@ def dropped(answers, names):
     return replace(answers, **{name: {} if name in ("check", "checkout_setup") else None for name in names})
 
 
-def apply_command(answers):
-    return shlex.join(["epc", "setup", "--apply", *answers.flags()])
+def apply_command(answers, reviewed=None, end=None):
+    return shlex.join(["epc", "setup", "--apply", *answers.flags(), *(["--reviewed", reviewed] if reviewed else []),
+                       *(["--end", end] if end else [])])
 
 
 def sentence(text):
@@ -1433,11 +1461,14 @@ def open_adoption(state, working, session):
         name = provider.provider(working[0].url)[1]
         skeleton = (f"- Repos: {', '.join(names)}\n\n## {body.NEEDS_ATTENTION}\n\n## {tracking.TASKS}\n\n"
                     f"## {REVIEWS}\n")
-        issue = session.create_issue(name, ISSUE_TITLE, skeleton, ISSUE_TYPE)
+        with writing(f"the adoption issue of {name}", f"turn on Issues in {name}'s settings"):
+            issue = session.create_issue(name, ISSUE_TITLE, skeleton, ISSUE_TYPE)
         print(f"opened the adoption issue {web_url(issue)}", flush=True)
     else:
         issue = adoption.issue
-    if session.edit_body(issue.repo, issue.number, lambda text: adoption_body(text, issue.number, names, order)):
+    with writing(f"the Repos and Tasks of the adoption issue {web_url(issue)}"):
+        wrote = session.edit_body(issue.repo, issue.number, lambda text: adoption_body(text, issue.number, names, order))
+    if wrote:
         print(f"the adoption issue {web_url(issue)} adopts {', '.join(names)}", flush=True)
     adoption = Adoption.of(session.details(issue.repo, issue.number))
     for repo in working:
@@ -1542,7 +1573,9 @@ def tick(adoption, stop, repos, session):
                     [f"- [ ] {STOPS[stop]} review: {', '.join(rest)}"] if rest else [])
         return newline.join(lines)
 
-    if session.edit_body(issue.repo, issue.number, edit):
+    with writing(f"the check of the {stop} review of {', '.join(sorted(names))} on {web_url(issue)}"):
+        wrote = session.edit_body(issue.repo, issue.number, edit)
+    if wrote:
         print(f"checked the {stop} review of {', '.join(repo.name for repo in repos)} on {web_url(issue)}", flush=True)
 
 
@@ -1852,8 +1885,10 @@ def end_adoption(state, repos, answers, host, name):
                    check={held: given for held, given in answers.check.items() if held != name},
                    checkout_setup={held: given for held, given in answers.checkout_setup.items() if held != name})
     command, issue, session = apply_command(rest), adoption.issue, host.session
-    rerun = f"{apply_command(answers)} --end {shlex.quote(name)}"
-    if session.edit_body(issue.repo, issue.number, lambda text: ended_body(text, name)):
+    rerun = apply_command(answers, end=name)
+    with writing(f"{name}'s task line {ENDED} on {web_url(issue)}"):
+        wrote = session.edit_body(issue.repo, issue.number, lambda text: ended_body(text, name))
+    if wrote:
         print(f"marked {name}'s task line {ENDED} on {web_url(issue)}", flush=True)
     task = adoption.tasks.get(name, (None, ""))[0]
     held = [(layout.path(state.workspace, name, FEATURE, task), f"task/{FEATURE}/{task}")] if task else []
@@ -1867,10 +1902,8 @@ def end_adoption(state, repos, answers, host, name):
     out = [f"ended {name}'s adoption; {name} stays a guest"]
     left = [held for held in adoption.adopting if held != name]
     if not left:
-        try:
+        with writing(f"the closing of the adoption issue {web_url(issue)} as not planned"):
             session.close_issue(issue.repo, issue.number, "not_planned")
-        except provider.HostError as error:
-            raise Failure(f"the adoption issue {web_url(issue)} stayed open: {error}; run {rerun}") from None
         out.append(f"closed the adoption issue {web_url(issue)} as not planned")
     if remote_branch(repo):
         out += ["action items:", f"  the user: {delete_item(repo, repo.pull)}"]
@@ -1894,7 +1927,10 @@ def main(args, cwd=None, env=None):
         host = Host()
         try:
             if args.apply:
-                lines = apply_workspace(held, answers, host, args.reviewed, args.end)
+                try:
+                    lines = apply_workspace(held, answers, host, args.reviewed, args.end)
+                except (Unwritten, provider.HostError) as error:
+                    raise Failure(refused_line(error, apply_command(answers, end=args.end))) from None
             else:
                 state, repos = examine_workspace(held, host)
                 if args.plan:

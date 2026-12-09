@@ -1905,5 +1905,74 @@ class FinishTest(AdoptTestCase):
         self.assertTrue(self.last(result).startswith("Next, run epc watch --pr alice/lib#2; "), self.last(result))
 
 
+class RefusedWriteTest(AdoptTestCase):
+    def test_epc_setup_apply_with_the_issues_creation_refused_prints_one_line_naming_the_rerun_and_a_410_names_turning_on_issues(self):
+        self.adoptable("lib")
+        self.host.refuse("/repos/alice/lib/issues", 500)
+        result = self.apply("--adopt", "lib", ok=False)
+        self.assertRegex(result.stderr, r"\Aepc setup: the adoption issue of alice/lib went unwritten: 500 [^\n]*; "
+                                        r"run epc setup --apply --adopt lib\n\Z")
+        self.host.refuse("/repos/alice/lib/issues", 410)
+        result = self.apply("--adopt", "lib", ok=False)
+        self.assertRegex(result.stderr, r"\Aepc setup: the adoption issue of alice/lib went unwritten: 410 [^\n]*; "
+                                        r"turn on Issues in alice/lib's settings, then run epc setup --apply --adopt "
+                                        r"lib\n\Z")
+        self.assertNotIn("alice/lib", self.host.issues)
+        self.host.refuse("/repos/alice/lib/issues", None)
+        self.apply("--adopt", "lib")
+        self.assertEqual(self.issue()["title"], setup.ISSUE_TITLE)
+
+    def test_epc_setup_apply_with_the_reviews_tick_refused_prints_one_line_naming_the_rerun(self):
+        self.adoptable("lib")
+        self.apply("--adopt", "lib")
+        self.host.refuse("/repos/alice/lib/issues/1", 500)
+        result = self.apply("--adopt", "lib", "--reviewed", "task", ok=False)
+        self.assertRegex(result.stderr, r"\Aepc setup: the check of the task review of lib on "
+                                        r"https://github.com/alice/lib/issues/1 went unwritten: 500 [^\n]*; "
+                                        r"run epc setup --apply --adopt lib\n\Z")
+        self.assertEqual(self.pulls("alice/lib"), [])
+        self.host.refuse("/repos/alice/lib/issues/1", None)
+        result = self.apply("--adopt", "lib")
+        self.assertIn("pending: the task review of lib, its line", result.stdout)
+        self.assertEqual(self.pulls("alice/lib"), [])
+        self.apply("--adopt", "lib", "--reviewed", "task")
+        self.assertIn("- [x] Task review: lib\n", self.issue()["body"])
+
+    def test_epc_setup_apply_rerun_after_a_refused_task_review_tick_stops_for_the_review_of_a_branch_the_run_moved(self):
+        self.adoptable("lib")
+        self.adoptable("web")
+        self.apply("--adopt", "lib,web")
+        self.host.refuse("/repos/alice/lib/issues/1", 500)
+        result = self.apply("--adopt", "lib,web", "--check", "web=true", "--reviewed", "task", ok=False)
+        self.assertTrue(result.stderr.endswith("; run epc setup --apply --adopt lib,web --check web=true\n"),
+                        result.stderr)
+        self.host.refuse("/repos/alice/lib/issues/1", None)
+        result = self.apply("--adopt", "lib,web", "--check", "web=true")
+        self.assertIn("pending: the task review of lib, web, its line", result.stdout)
+        self.assertEqual((self.pulls("alice/lib"), self.pulls("alice/web")), ([], []))
+        self.assertIn("- [ ] Task review: lib, web\n", self.issue()["body"])
+
+    def test_epc_setup_apply_with_a_host_read_failing_prints_one_line_naming_the_rerun(self):
+        self.adoptable("lib")
+        self.apply("--adopt", "lib")
+        self.host.after_read("/repos/alice/lib/issues/1", lambda: self.host.deny("/repos/alice/lib/issues/1", 500))
+        result = self.apply("--adopt", "lib", ok=False)
+        self.assertRegex(result.stderr, r"\Aepc setup: 500 [^\n]*/repos/alice/lib/issues/1; "
+                                        r"run epc setup --apply --adopt lib\n\Z")
+
+    def test_epc_setup_apply_end_with_the_issues_edit_refused_prints_one_line_naming_the_rerun(self):
+        self.adoptable("lib")
+        self.adoptable("web")
+        self.apply("--adopt", "lib,web")
+        self.host.refuse("/repos/alice/lib/issues/1", 500)
+        result = self.apply("--end", "web", ok=False)
+        self.assertRegex(result.stderr, r"\Aepc setup: web's task line Ended on https://github.com/alice/lib/issues/1 "
+                                        r"went unwritten: 500 [^\n]*; run epc setup --apply --end web\n\Z")
+        self.assertTrue(self.task("web", "1.2").exists())
+        self.host.refuse("/repos/alice/lib/issues/1", None)
+        self.apply("--end", "web")
+        self.assertIn("1.2 Adopt web: Ended\n", self.issue()["body"])
+
+
 if __name__ == "__main__":
     unittest.main()
