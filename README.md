@@ -43,26 +43,26 @@ Workspace folder structure:
 
 `epc <command> -h` prints a command's usage.
 
-| Command | Does |
-|---|---|
-| `epc setup` | Walks a folder to a working workspace, step by step |
-| `epc init` | Builds an empty workspace |
-| `epc clone <url>…` | Builds a workspace holding the repos |
-| `epc convert` | Turns a checkout, or several, into a workspace |
-| `epc repo add <url>…` | Adds repos to the workspace |
-| `epc sync` | Brings the workspace up to date with its config and the host |
-| `epc install` | Installs the workflow in a checkout, or pins the workspace |
-| `epc update` | Moves the pin to a newer release and prints its notes |
-| `epc doctor` | Names what is missing or stale; writes nothing |
-| `epc host setup` | Applies the repository settings the kit expects (yours to run) |
-| `epc worktree add` | Starts a feature or task worktree |
-| `epc worktree squash` | Lands a task on its feature as one commit |
-| `epc worktree merge` | Merges a feature's base into it |
-| `epc worktree remove` | Removes a feature or task worktree |
-| `epc worktree list` | Lists the features and their state |
-| `epc watch` | Waits for a change by you or CI |
-| `epc pr view`, `epc issue view` | Prints an item with its comments |
-| `epc pr needs`, `epc issue needs` | Raises an item for you |
-| `epc pr ready` | Marks a PR ready to merge |
-| `epc epic refresh` | Rewrites an epic's lists |
-| `epc hook`, `epc guard` | The git hooks and the agent guard; called for you |
+| Command                           | Does                                             |
+| --------------------------------- | ------------------------------------------------ |
+| `epc setup`                       | Set up a folder as an epicycle workspace         |
+| `epc init`                        | Initialize an empty workspace                    |
+| `epc clone <url>…`                | Clone a git repo as a new workspace              |
+| `epc convert`                     | Convert a checkout, or several, into a workspace |
+| `epc repo add <url>…`             | Add repos to the workspace                       |
+| `epc sync`                        | Sync the workspace                               |
+| `epc install`                     | Install the epicycle workflow                    |
+| `epc update`                      | Update the epicycle workflow                     |
+| `epc doctor`                      | Check workflow setup                             |
+| `epc host setup`                  | Apply the repository settings on the git host    |
+| `epc worktree add`                | Start a feature or task worktree                 |
+| `epc worktree squash`             | Land a task onto the feature                     |
+| `epc worktree merge`              | Merge the base into the worktree                 |
+| `epc worktree remove`             | Remove a worktree                                |
+| `epc worktree list`               | List features and their state                    |
+| `epc watch`                       | Wait for changes on the git host                 |
+| `epc pr view`, `epc issue view`   | View PRs or issues                               |
+| `epc pr needs`, `epc issue needs` | Raise an item for the user                       |
+| `epc pr ready`                    | Mark a PR ready to merge                         |
+| `epc epic refresh`                | Update epic status                               |
+| `epc hook`, `epc guard`           | Git hooks and agent guard                        |
