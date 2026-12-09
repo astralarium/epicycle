@@ -1943,6 +1943,8 @@ class FinishTest(AdoptTestCase):
         out = self.setup("--plan", "--adopt", "lib").splitlines()
         self.assertEqual(out[out.index("the plan:") + 1], f"  the user's item, before every step: {item}")
         self.assertEqual(out[-1], f"Show the user this plan; once they confirm and {closing}")
+        self.assertIn("wait on its checks: epc watch --pr <n>", "\n".join(out))
+        self.assertNotIn("alice/lib#2", "\n".join(out))
         before = snapshot(self.ws)
         result = self.apply("--adopt", "lib")
         self.assertIn("stopped before the adoption's issue: the origin of lib holds chore/epicycle, which no open "
@@ -1994,6 +1996,76 @@ class FinishTest(AdoptTestCase):
         self.assertIn("; run epc setup --plan again once GitHub answers\n", plan)
         self.assertEqual(self.last(result), "Next, once GitHub answers, run epc setup --apply --adopt lib")
         self.assertEqual([pull["state"] for pull in self.pulls("alice/lib")], ["open"])
+
+    def failing_pulls(self):
+        """lib's PR list failing from the next run's second read on, after the adoption issue's."""
+        pulls = "/repos/alice/lib/pulls"
+        self.host.deny(pulls, None)
+        self.host.after_read(pulls, lambda: self.host.deny(pulls, 500, "down"))
+
+    def without_feature_branch(self, name):
+        """name's feature worktree and local feature branch removed; its origin keeps the branch."""
+        primary = self.ws / "main" / name
+        git("worktree", "remove", "--force", self.ws / "chore-epicycle" / name, cwd=primary)
+        git("branch", "-q", "-D", "chore/epicycle", cwd=primary)
+
+    def assert_waits_on_github(self, plan, result, plan_last):
+        """plan and result's output name no deletion item, read lib as unread, and close on GitHub."""
+        for out in (plan, result.stdout):
+            self.assertNotIn("delete lib's remote branch", out)
+            self.assertNotIn("no open adoption owns", out)
+            self.assertIn("  lib (https://github.com/alice/lib.git): its PRs are unread on GitHub: 500 ", out)
+        self.assertEqual(plan.splitlines()[-1], plan_last)
+        self.assertEqual(self.last(result), "Next, once GitHub answers, run epc setup --apply --adopt lib")
+        self.assertEqual(self.ran(result), [])
+
+    def test_epc_setup_plan_and_apply_for_an_open_adoptions_repo_whose_pr_read_fails_with_no_local_feature_branch_name_no_deletion_item(self):
+        self.landed("lib")
+        self.without_feature_branch("lib")
+        self.failing_pulls()
+        plan = self.setup("--plan", "--adopt", "lib")
+        self.failing_pulls()
+        result = self.apply("--adopt", "lib")
+        self.assert_waits_on_github(plan, result, "Next, once GitHub answers, run epc setup --apply --adopt lib")
+        self.assertEqual([pull["state"] for pull in self.pulls("alice/lib")], ["open"])
+
+    def test_epc_setup_plan_and_apply_for_a_repo_no_open_adoption_lists_whose_pr_read_fails_name_no_deletion_item(self):
+        self.landed("lib")
+        self.without_feature_branch("lib")
+        self.host.edit("alice/lib", 1, state="closed")
+        self.failing_pulls()
+        plan = self.setup("--plan", "--adopt", "lib")
+        self.failing_pulls()
+        result = self.apply("--adopt", "lib")
+        self.assert_waits_on_github(plan, result, "Show the user this plan; once they confirm, run epc setup --apply "
+                                                  "--adopt lib")
+        self.assertEqual(list(self.host.issues["alice/lib"]), [1, 2])
+        self.assertEqual([pull["state"] for pull in self.pulls("alice/lib")], ["open"])
+
+    def test_epc_setup_plan_and_apply_for_an_open_adoptions_repo_with_no_pr_whose_origin_holds_chore_epicycle_name_the_deletion_item(self):
+        self.landed("lib")
+        self.without_feature_branch("lib")
+        del self.host.pulls["alice/lib"][2]
+        lib = self.ws / "main" / "lib"
+        item = f"delete lib's remote branch chore/epicycle: git -C {lib} push --no-verify origin --delete chore/epicycle"
+        out = self.setup("--plan", "--adopt", "lib").splitlines()
+        self.assertEqual(out[out.index("the plan:") + 1], f"  the user's item, before every step: {item}")
+        result = self.apply("--adopt", "lib")
+        self.assertIn("stopped before lib's first step: the origin of lib holds chore/epicycle", result.stdout)
+        self.assertEqual(self.items(result, "user"), [item])
+        self.assertEqual(self.ran(result), [])
+
+    def test_epc_setup_apply_reviewed_task_for_a_repo_whose_pr_read_fails_names_the_unread_and_waits_on_github(self):
+        self.adoptable("lib")
+        self.apply("--adopt", "lib")
+        self.failing_pulls()
+        result = self.apply("--adopt", "lib", "--reviewed", "task")
+        self.assertIn("  lib (https://github.com/alice/lib.git): adoption under way: its task branch "
+                      "task/chore/epicycle/1.1; its PRs are unread on GitHub: 500 ", result.stdout)
+        self.assertEqual(self.last(result), "Next, once GitHub answers, run epc setup --apply --adopt lib")
+        self.assertEqual(self.ran(result), [])
+        self.assertIn("- [ ] Task review: lib", self.issue()["body"])
+        self.assertEqual(self.pulls("alice/lib"), [])
 
     def test_epc_setup_apply_raises_no_item_whose_text_needs_attention_holds_checked_or_not(self):
         self.landed("lib")

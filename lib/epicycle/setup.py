@@ -160,6 +160,24 @@ ASK, PLAN, APPLY = "ask", "plan", "apply"
 # Why the adoption issue went unread with gh logged out.
 LOGIN_WAIT = "waits for gh auth login"
 
+# The text setup reads of the lines of bin/epc's doctor, each beside the line it stands for.
+DOCTOR = {
+    "prefix": re.compile(r"epc doctor: "),  # report: each notice, problem and the result
+    "failed": re.compile(r"[0-9]+ failed"),  # report: the count of problems
+    "ok": re.compile(r" ok$"),  # report: the result where none failed
+    "sync": re.compile(r"epc sync"),  # unused_versions, moved_worktrees: epc sync deletes or repairs it
+    "install": re.compile(r"epc install at the workspace root"),  # workspace_pin_problems, the stale harness
+    "differs": re.compile(r"Settings >"),  # settings_lines: a setting differing from the kit's, its place
+    "unread": re.compile(r"settings (are )?unread"),  # repo_settings, unread_lines: settings left unread
+    "no check": re.compile(r"holds no check"),  # config.no_check: a repo without check.commit
+}
+# (command, the doctor line it fixes): the fixes --apply runs at the root.
+FIXES = (("epc sync", DOCTOR["sync"]), ("epc install", DOCTOR["install"]))
+
+# Why the user's merges come before the rest.
+WHY_MERGE = (f"The rest waits for the merges: a repo counts as adopted once {layout.CONFIG} is on its default branch, "
+             "where its shims, doctor's checks and the settings apply.")
+
 # (agent, front end) -> the step resuming this conversation in the workspace folder {ws}.
 RESUMES = {
     ("claude", "cli"): "exit, then `claude --continue` in {ws}",
@@ -356,15 +374,16 @@ class Host:
         return None, None
 
     def pull(self, url):
-        """The newest PR of the adoption feature in the GitHub repo at url; None without one."""
+        """(the newest PR of the adoption feature in the GitHub repo at url, why its PRs went unread),
+        each None where none holds."""
         host, name = provider.provider(url or "")
         if host is None or self.session is None:
-            return None
+            return None, None
         try:
             found = self.session.head_pulls(name, FEATURE)
-        except provider.HostError:
-            return None
-        return found[-1] if found else None
+        except provider.HostError as error:
+            return None, f"its PRs are unread on GitHub: {error}"
+        return (found[-1] if found else None), None
 
 
 def web_url(details):
@@ -464,6 +483,7 @@ class Repo:
     pull: object = None  # its adoption PR's provider.Details
     task: str = None  # its task number in the adoption issue
     workspace: object = None  # the layout.Workspace holding it, in a workspace
+    remote: bool = None  # whether its origin holds the adoption's feature branch; None until read
 
     @property
     def offered(self):
@@ -494,7 +514,7 @@ class Repo:
 
     def line(self):
         where = f" ({self.url})" if self.url else ""
-        state = self.progress() or self.skip or self.unread or "adoptable"
+        state = "; ".join(filter(None, (self.progress() or self.skip, self.unread))) or "adoptable"
         return f"{self.name}{where}: {state}"
 
 
@@ -649,21 +669,6 @@ def first_commit_paths(folder):
 # --- the workspace ------------------------------------------------------------------------------
 
 
-# The text setup reads of the lines of bin/epc's doctor, each beside the line it stands for.
-DOCTOR = {
-    "prefix": re.compile(r"epc doctor: "),  # report: each notice, problem and the result
-    "failed": re.compile(r"[0-9]+ failed"),  # report: the count of problems
-    "ok": re.compile(r" ok$"),  # report: the result where none failed
-    "sync": re.compile(r"epc sync"),  # unused_versions, moved_worktrees: epc sync deletes or repairs it
-    "install": re.compile(r"epc install at the workspace root"),  # workspace_pin_problems, the stale harness
-    "differs": re.compile(r"Settings >"),  # settings_lines: a setting differing from the kit's, its place
-    "unread": re.compile(r"settings (are )?unread"),  # repo_settings, unread_lines: settings left unread
-    "no check": re.compile(r"holds no check"),  # config.no_check: a repo without check.commit
-}
-# (command, the doctor line it fixes): the fixes --apply runs at the root.
-FIXES = (("epc sync", DOCTOR["sync"]), ("epc install", DOCTOR["install"]))
-
-
 @dataclass
 class Doctor:
     """The pinned release's epc doctor of the workspace, its lines less the epc doctor: prefix."""
@@ -784,9 +789,11 @@ def workspace_repo(state, name, url, host):
     if skip and skip.startswith("adopted"):
         repo.stage = MERGED
     if adoption is None or name not in adoption.adopting:
+        if repo.offered and repo.stage is None and remote_branch(repo):
+            read_pull(repo, host)
         return repo
     repo.task = adoption.tasks.get(name, (None, ""))[0]
-    repo.pull = host.pull(url)
+    read_pull(repo, host)
     if repo.pull is not None and repo.pull.state == "closed" and not owned(repo, repo.pull):
         repo.pull = None
     if repo.pull is not None:
@@ -796,6 +803,12 @@ def workspace_repo(state, name, url, host):
     elif repo.task and local and worktree.has_ref(primary, f"refs/heads/{repo.task_branch}"):
         repo.stage = TASK if holds(repo, f"refs/heads/{repo.task_branch}") else BRANCH
     return repo
+
+
+def read_pull(repo, host):
+    """Reads repo's adoption PR onto it, and why its PRs went unread."""
+    repo.pull, unread = host.pull(repo.url)
+    repo.unread = repo.unread or unread
 
 
 # --- reading the repos --------------------------------------------------------------------------
@@ -1216,7 +1229,8 @@ def remaining(state, repo, answers):
         steps.append(f"push {FEATURE} and open its draft PR into {branch}")
     if not reviewed("final"):
         steps.append("the final review")
-    steps.append(f"wait on its checks: epc watch --pr {repo.pull.reference if repo.pull else '<n>'}")
+    pull = repo.pull.reference if repo.stage in (DRAFT, READY, CLOSED) else "<n>"
+    steps.append(f"wait on its checks: epc watch --pr {pull}")
     steps += ["mark it ready: epc pr ready", "the user merges it"]
     return steps
 
@@ -1232,7 +1246,7 @@ def workspace_plan_lines(state, answers, repos, host, confirm=False):
     adopted = [repo for repo in repos if repo.name in answers.adopt]
     adopting = working(repos, answers.adopt)
     held = blocked(state, adopting)
-    steps = [f"the user's item, before every step: {delete_item(repo, host.pull(repo.url))}" for repo in held]
+    steps = [f"the user's item, before every step: {delete_item(repo, repo.pull)}" for repo in held]
     if state.update:
         steps.append(f"update the workspace's pin {state.workspace.version} to {state.update}, at {root}: epc update")
     if state.kind == NO_REPOS:
@@ -1447,7 +1461,7 @@ def apply_workspace(held, given, host, reviewed=None, end=None):
         return workspace_found_lines(state, repos) + [
             f"stopped before {before}: the origin of {names} holds {FEATURE}, which no open adoption owns",
             "action items:",
-            *[f"  the user: {delete_item(repo, host.pull(repo.url))}" for repo in deleting],
+            *[f"  the user: {delete_item(repo, repo.pull)}" for repo in deleting],
             closing(state, repos, full, host, APPLY, held=deleting)]
     rerun = apply_command(full)
     if state.update:
@@ -1458,7 +1472,7 @@ def apply_workspace(held, given, host, reviewed=None, end=None):
         run_epc(shlex.split(fix)[1:], state.folder, rerun)
     if fixes:
         state, repos = examine_workspace(held, host)
-    if state.unread is None and working(repos, full.adopt):
+    if not awaits_github(state, repos, full.adopt) and working(repos, full.adopt):
         waiting = adopt(state, repos, full, host, passing, rerun)
         state, repos = examine_workspace(held, host)
         if waiting:
@@ -1666,7 +1680,7 @@ def raise_no_check(state, repos, host, rerun):
     for repo in repos:
         if not repo.local or "check" in config_at(repo, f"refs/heads/{FEATURE}"):
             continue
-        pull = host.pull(repo.url)
+        pull = host.pull(repo.url)[0]
         if pull is None or pull.state not in ("open", "draft"):
             continue
         raise_item(state, pull, no_check_item(repo.name), host, rerun)
@@ -1739,11 +1753,6 @@ def land(state, adoption, building, host, passing, answers, rerun):
 
 
 # --- after the landing --------------------------------------------------------------------------
-
-
-# Why the user's merges come before the rest.
-WHY_MERGE = (f"The rest waits for the merges: a repo counts as adopted once {layout.CONFIG} is on its default branch, "
-             "where its shims, doctor's checks and the settings apply.")
 
 
 def base_failing_item(name, base):
@@ -1849,9 +1858,11 @@ def fix_lines(state, fixes):
 
 
 def remote_branch(repo):
-    """Whether origin of repo holds the adoption's feature branch."""
-    return bool(repo.local and workspace.read_git("ls-remote", "--heads", "origin", f"refs/heads/{FEATURE}",
-                                                  cwd=repo.primary))
+    """Whether origin of repo holds the adoption's feature branch, read once per Repo."""
+    if repo.remote is None:
+        repo.remote = bool(repo.local and workspace.read_git("ls-remote", "--heads", "origin", f"refs/heads/{FEATURE}",
+                                                             cwd=repo.primary))
+    return repo.remote
 
 
 def owned(repo, pull):
@@ -1868,10 +1879,15 @@ def owned(repo, pull):
 def blocked(state, repos):
     """The repos before their task branch whose origin holds the adoption's feature branch, which no
     open adoption owns: the user deletes it before the adoption starts there. None while the adoption
-    issue is unread, where that branch may be a running adoption's."""
+    issue is unread, and none whose PRs went unread, where that branch may be a running adoption's."""
     if state.unread is not None:
         return []
-    return [repo for repo in repos if repo.stage is None and remote_branch(repo)]
+    return [repo for repo in repos if repo.stage is None and repo.unread is None and remote_branch(repo)]
+
+
+def awaits_github(state, repos, names):
+    """Whether the adoption waits on GitHub: its issue went unread, or a repo of names with steps left."""
+    return state.unread is not None or any(repo.unread for repo in working(repos, names))
 
 
 def delete_item(repo, pull):
@@ -1891,7 +1907,7 @@ def item_lines(state, repos, answers, host, command):
         user += repo.texts("user")
         user += [f"answer the item on {repo.name}'s PR {web_url(repo.pull)}: {text}" for text in unchecked(repo)]
     ended = state.adoption.ended if state.adoption is not None else []
-    user += [delete_item(repo, host.pull(repo.url)) for repo in repos if repo.name in ended and remote_branch(repo)]
+    user += [delete_item(repo, repo.pull) for repo in repos if repo.name in ended and remote_branch(repo)]
     if not state.ready:
         user += [f"apply the kit's settings to {folder}, whose settings differ: epc host setup"
                  for folder in state.doctor.settings()]
@@ -1949,6 +1965,8 @@ def closing(state, repos, answers, host, mode, asked=(), waiting=(), fixes=(), h
         return confirm_line(answers)
     if on_github(state, answers, repos) and host.prerequisites():
         return f"Next, once the user logged in to GitHub with gh auth login, run {command}"
+    if awaits_github(state, repos, answers.adopt or ()):
+        return f"Next, once GitHub answers, run {command}"
     stop = adoption.pending(repos) if adoption is not None else None
     if stop is not None:
         return f"Next, once the {stop[0]} review's findings are settled, run {apply_command(answers, stop[0])}"
@@ -1963,8 +1981,6 @@ def closing(state, repos, answers, host, mode, asked=(), waiting=(), fixes=(), h
     waits = next((text for repo in repos for text in repo.texts("waits")), None)
     if waits:
         return f"Next, {waits}, run {command}"
-    if state.unread is not None:
-        return f"Next, once GitHub answers, run {command}"
     if state.doctor.items():
         return f"Next, act on the agent's items, then run {command}"
     if state.ready:
