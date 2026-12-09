@@ -1,8 +1,9 @@
 """A stub of GitHub's REST API on 127.0.0.1 for the tests of the provider seam.
 
 Usage: with HostStub() as host: host.issue("owner/repo", 7, "alice", ...); then run epc with
-host.env(), and with host.cli(folder) for a stub gh. host.requests holds each GET's path,
-host.writes each PATCH's, POST's, PUT's and DELETE's (path, data);
+host.env(), and with host.cli(folder) for a stub gh, whose gh repo create pushes to a bare repo
+under host.remotes. host.requests holds each GET's path, host.writes each PATCH's, POST's, PUT's
+and DELETE's (path, data);
 host.down() answers every request 503 until host.down(False); host.refuse(path, status) answers
 each POST and PATCH of path status until host.refuse(path, None); host.deny(path, status, message)
 answers each GET of path status and message until host.deny(path, None). host.now, an ISO 8601 UTC time,
@@ -173,6 +174,8 @@ class HostStub:
         self.server.posts["/graphql"] = self.graphql
         # Repos refusing a draft PR, as GitHub does a private repo on a free plan.
         self.no_drafts = set()
+        # The folder of the bare repos gh repo create makes, each the new repo's origin.
+        self.remotes = None
         # The login of the token, author of each PR the API makes; a login ending in [bot] is a bot's.
         self.login = "alice"
         self.now, self.dateless = None, False
@@ -246,11 +249,16 @@ class HostStub:
         """Writes folder/gh, a stub gh asking this stub; the PATH holding it."""
         gh = folder / "gh"
         gh.write_text(f"""#!{sys.executable}
-import json, os, sys, urllib.request
+import json, os, subprocess, sys, urllib.request
 request = urllib.request.Request(os.environ["EPICYCLE_GITHUB_API"] + "/stub/gh", method="POST",
                                  data=json.dumps(sys.argv[1:]).encode())
 with urllib.request.urlopen(request) as response:
     answer = json.load(response)
+for command in answer.get("run", ()):
+    done = subprocess.run(command, capture_output=True, text=True)
+    if done.returncode != 0:
+        sys.stderr.write(done.stderr)
+        sys.exit(1)
 sys.stdout.write(answer["stdout"])
 sys.stderr.write(answer["stderr"])
 sys.exit(answer["status"])
@@ -259,9 +267,13 @@ sys.exit(answer["status"])
         return f"{folder}:{os.environ.get('PATH', '')}"
 
     def gh(self, args):
-        """{status, stdout, stderr} of gh run with args: gh pr ready --undo <n> --repo <repo>
-        drafts the PR, refused where the repo refuses drafts; gh pr ready <n> --repo <repo> marks it
-        ready."""
+        """{status, stdout, stderr, run} of gh run with args, run holding the commands the stub gh
+        runs in its folder: gh pr ready --undo <n> --repo <repo> drafts the PR, refused where the repo
+        refuses drafts; gh pr ready <n> --repo <repo> marks it ready; gh repo create <owner>/<name>
+        --source <dir> --push --<visibility> makes the repo, origin of <dir>, pushing to a bare repo under
+        remotes."""
+        if args[:2] == ["repo", "create"]:
+            return self.create_repo(args[2:])
         if args[:3] == ["pr", "ready", "--undo"] and args[4:5] == ["--repo"]:
             repo, number = args[5], int(args[3])
             if repo in self.no_drafts:
@@ -275,6 +287,23 @@ sys.exit(answer["status"])
             return {"status": 0, "stdout": f"Pull request {repo}#{number} is marked as \"ready for review\"\n",
                     "stderr": ""}
         return {"status": 1, "stdout": "", "stderr": f"stub gh: unknown command: {' '.join(args)}\n"}
+
+    def create_repo(self, args):
+        """gh repo create <owner>/<name> --source <dir> --push --<visibility>: the repo, its
+        visibility given, origin of <dir>, its push URL the bare repo remotes/<owner>/<name>.git
+        holding <dir>'s branch; refused for a repo the stub holds."""
+        name, source = args[0], args[args.index("--source") + 1]
+        visibility = next(arg[2:] for arg in args if arg in ("--public", "--private", "--internal"))
+        if f"/repos/{name}" in self.answers:
+            return {"status": 1, "stdout": "", "stderr": "GraphQL: Name already exists on this account\n"}
+        self.repo(name, private=visibility != "public")
+        self.answers[f"/repos/{name}"]["visibility"] = visibility
+        bare = str(self.remotes / f"{name}.git")
+        return {"status": 0, "stdout": f"https://github.com/{name}\n", "stderr": "", "run": [
+            ["git", "init", "-q", "--bare", bare],
+            ["git", "-C", source, "remote", "add", "origin", f"https://github.com/{name}.git"],
+            ["git", "-C", source, "remote", "set-url", "--push", "origin", bare],
+            ["git", "-C", source, "push", "-q", "-u", "origin", "HEAD"]]}
 
     def assignees(self, repo, number, data, add):
         """POST and DELETE /repos/<repo>/issues/<n>/assignees: adds or removes data's logins."""
