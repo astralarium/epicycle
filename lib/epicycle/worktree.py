@@ -1,6 +1,6 @@
-"""`epc worktree add`, `remove` and `squash`: feature and task folders at the layout's paths, each
-checkout with its setup run after its creation and its teardown before its removal; a task lands
-on its feature branch as one commit.
+"""`epc worktree add`, `remove`, `squash` and `merge`: feature and task folders at the layout's
+paths, each checkout with its setup run after its creation and its teardown before its removal; a
+task lands on its feature branch as one commit, a base's new commits as one merge commit.
 
 A feature worktree sits at <ws>/<branch folder>/<repo> on its branch, created from its base after
 a fetch; its base and peer choice go to the branch's config. A task worktree sits at
@@ -12,7 +12,8 @@ task's adding the task; a peer's name opens with -, a task folder's with --, whi
 folder does. A feature goes once origin's default branch and its base hold its commits, a task
 once its feature branch holds them; each goes with its branch, its folder's peers and the
 folders it leaves empty. A squash builds and commits the task's one commit in the task worktree,
-then fast-forwards the feature worktree to it.
+then fast-forwards the feature worktree to it; a merge builds its merge commit alike, in the
+task worktree of the task `merge`.
 """
 
 import contextlib
@@ -22,7 +23,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import commit_message, config, hooks, launcher, layout, tracking, workspace
+from . import commit_message, config, hooks, launcher, layout, provider, tracking, workspace
 from .branches import default_base, has_ref, task_branch
 from .workspace import Failure, git
 
@@ -33,6 +34,8 @@ START_KEY = "epicycleStart"
 # Branch config key of a feature: the --peers choice its folder was made with; unset for every repo.
 PEERS_KEY = "epicyclePeers"
 NO_PEERS = "none"
+# The task of a merge of a feature's base into it.
+MERGE_TASK = "merge"
 # The folder beside a new worktree's place where git creates it under its worktree name.
 STAGE = ".epicycle-add"
 
@@ -449,39 +452,56 @@ def add(branch, repos=(), base=None, task=None, peers=None, cwd=None, title=None
         if base is not None or peers is not None:
             raise Failure("a task starts from its feature branch's head and its folder's repos; --base and --peers "
                           "name a feature's")
-        plans = [task_plan(ws, chosen[0], branch, task)]
-        peer_plans = task_peers(ws, branch, task, [repo for repo in ws.repos if repo != chosen[0]])
-    else:
-        check_folder(ws, branch)
-        if peers is not None:
-            peers = ",".join(peer_choice(ws, peers)) or NO_PEERS
-            check_choice(ws, branch, chosen, peers)
-        based = tracking.Based(ws, chosen, branch, base)
-        plans = [feature_plan(ws, repo, branch, base, based) for repo in chosen]
-        choice = peers if peers is not None else held_config(ws, branch, PEERS_KEY)
-        for plan in plans:
-            if choice is not None:
-                plan.config[PEERS_KEY] = choice
-            if is_peer(plan.target):
-                take_peer(plan)
-        peer_plans = feature_peers(ws, branch, [repo for repo in peer_repos(ws, choice) if repo not in chosen])
+        if task == MERGE_TASK:
+            raise Failure(f"the task {MERGE_TASK} is epc worktree merge's; name the task another way")
+        failed = add_task(ws, chosen[0], branch, task, title)
+        if failed:
+            raise Failure("; ".join(failed))
+        return 0
+    check_folder(ws, branch)
+    if peers is not None:
+        peers = ",".join(peer_choice(ws, peers)) or NO_PEERS
+        check_choice(ws, branch, chosen, peers)
+    based = tracking.Based(ws, chosen, branch, base)
+    plans = [feature_plan(ws, repo, branch, base, based) for repo in chosen]
+    choice = peers if peers is not None else held_config(ws, branch, PEERS_KEY)
+    for plan in plans:
+        if choice is not None:
+            plan.config[PEERS_KEY] = choice
+        if is_peer(plan.target):
+            take_peer(plan)
+    peer_plans = feature_peers(ws, branch, [repo for repo in peer_repos(ws, choice) if repo not in chosen])
+    check_places(plans, peer_plans)
+    failed = add_all(ws, plans + peer_plans)
+    if base is not None and (plans[0].target / ".git").exists():
+        based.write(plans[0].config[BASE_KEY])
+    if failed:
+        raise Failure("; ".join(failed))
+    return 0
+
+
+def check_places(plans, peer_plans):
+    """Refuses a worktree of plans whose target exists and a worktree name the repo holds."""
     taken = [str(plan.target) for plan in plans
              if not plan.held and (plan.target.exists() or plan.target.is_symlink())]
     if taken:
         raise Failure(f"{', '.join(taken)} exists")
     for plan in plans + peer_plans:
         check_name(plan.primary, plan.name, plan.branch)
-    line = None
-    if task is not None:
-        line = tracking.Start(ws, chosen[0], branch, task, title)
-    failed = add_all(ws, plans + peer_plans, branch if task is not None else None)
+
+
+def add_task(ws, repo, feature, task, title=None, track=True):
+    """Adds the task worktree of feature in repo with its folder's peers, then runs each one's
+    setup; track moves the task's line on the feature issue In progress, title titling a line it
+    lacks. Returns the failures."""
+    plans = [task_plan(ws, repo, feature, task)]
+    peer_plans = task_peers(ws, feature, task, [other for other in ws.repos if other != repo])
+    check_places(plans, peer_plans)
+    line = tracking.Start(ws, repo, feature, task, title) if track else None
+    failed = add_all(ws, plans + peer_plans, feature)
     if line is not None and (plans[0].target / ".git").exists():
         line.write()
-    if task is None and base is not None and (plans[0].target / ".git").exists():
-        based.write(plans[0].config[BASE_KEY])
-    if failed:
-        raise Failure("; ".join(failed))
-    return 0
+    return failed
 
 
 def folder_branch(primary, folder):
@@ -900,9 +920,9 @@ def hook_checks(checkout):
     return (checkout / layout.CONFIG).is_file() and hooks.is_shim(Path(path), "pre-commit")
 
 
-def run_check(ws, repo, checkout):
+def run_check(ws, repo, checkout, always=False):
     """Runs the check.commit of the checkout of repo at checkout where the commit's pre-commit
-    hook leaves it out; warns where it holds no check. A failing check raises Failure."""
+    hook leaves it out, or always; warns where it holds no check. A failing check raises Failure."""
     try:
         command = config.checkout_commands(ws, repo, checkout).check_commit
     except config.ConfigError as error:
@@ -910,7 +930,7 @@ def run_check(ws, repo, checkout):
     if command is None:
         print(f"epc: warning: {config.no_check(repo, checkout)}", file=sys.stderr)
         return
-    if hook_checks(checkout):
+    if not always and hook_checks(checkout):
         return
     print(f"epc: running the check `{command}` in {checkout}")
     sys.stdout.flush()
@@ -948,6 +968,39 @@ def is_detached(checkout):
     return run.returncode == 1
 
 
+def check_landing(primary, repo, feature, checkout, landing_at):
+    """Refuses a landing on feature of repo from the task worktree at checkout unless the feature
+    worktree at landing_at holds feature, and both are clean."""
+    check_feature_worktree(primary, repo, feature, landing_at)
+    if git("status", "--porcelain", cwd=checkout):
+        raise Failure(f"{checkout} holds uncommitted changes; commit or discard them")
+
+
+def check_feature_worktree(primary, repo, feature, landing_at):
+    """Refuses a feature worktree of repo at landing_at that is missing, off feature or unclean."""
+    held = checked_out(primary, feature)
+    if held is None and is_detached(landing_at):
+        raise Failure(f"{feature} of {repo} lands in its feature worktree {landing_at}, which is detached; put it on "
+                      f"its branch: git -C {landing_at} switch {feature}")
+    if held is None or os.path.realpath(held) != os.path.realpath(landing_at):
+        raise Failure(f"{feature} of {repo} lands in its feature worktree {landing_at}; add it: "
+                      f"epc worktree add {feature} --repo {repo}")
+    if git("status", "--porcelain", cwd=landing_at):
+        raise Failure(f"{landing_at} holds uncommitted changes; commit or discard them")
+
+
+def push(primary, feature, landing_at):
+    """Pushes feature from its worktree at landing_at where the repo of primary has an origin;
+    returns the failures."""
+    if not has_origin(primary):
+        return []
+    try:
+        shown("push", "-q", "-u", "origin", feature, cwd=landing_at, echo=True)
+    except Failure as error:
+        return [f"{error}; push it: git -C {landing_at} push -u origin {feature}"]
+    return []
+
+
 def squash(task, message, feature=None, cwd=None):
     """Lands task on its feature branch as one commit with the trailer Task: <task>: builds it in
     the task worktree, fast-forwards the feature worktree to it, pushes the feature branch, checks
@@ -955,6 +1008,8 @@ def squash(task, message, feature=None, cwd=None):
     task folder as remove does. A feature that moves during the build takes one rebuild onto its
     new head. A failed build puts the task worktree back on its branch, the feature branch
     unchanged. Prints each git command that changes a ref, the index or a worktree."""
+    if task == MERGE_TASK:
+        raise Failure(f"the task {MERGE_TASK} lands through epc worktree merge --continue <feature branch>")
     ws = load(cwd)
     feature = feature or feature_of(ws, cwd or Path.cwd())
     repo = task_repo(ws, feature, task)
@@ -967,16 +1022,7 @@ def squash(task, message, feature=None, cwd=None):
         raise Failure(f"the commit message fails its check: {'; '.join(errors)}")
     if not has_ref(primary, f"refs/heads/{branch}"):
         raise Failure(f"{repo} holds no branch {branch}")
-    held = checked_out(primary, feature)
-    if held is None and is_detached(landing_at):
-        raise Failure(f"{feature} of {repo} lands in its feature worktree {landing_at}, which is detached; put it on "
-                      f"its branch: git -C {landing_at} switch {feature}")
-    if held is None or os.path.realpath(held) != os.path.realpath(landing_at):
-        raise Failure(f"{feature} of {repo} lands in its feature worktree {landing_at}; add it: "
-                      f"epc worktree add {feature} --repo {repo}")
-    for at in (checkout, landing_at):
-        if git("status", "--porcelain", cwd=at):
-            raise Failure(f"{at} holds uncommitted changes; commit or discard them")
+    check_landing(primary, repo, feature, checkout, landing_at)
     if not git("diff", "--stat", task_start(primary, feature, branch), f"refs/heads/{branch}", cwd=primary):
         raise Failure(f"{branch} holds no changes to land")
     for rebuild in (False, True):
@@ -999,18 +1045,141 @@ def squash(task, message, feature=None, cwd=None):
                     from None
             print(f"epc: {feature} moved; building the task again onto its new head")
     print(f"epc: landed task {task} on {feature} as {commit[:12]}")
-    failed = []
-    if has_origin(primary):
-        try:
-            shown("push", "-q", "-u", "origin", feature, cwd=landing_at, echo=True)
-        except Failure as error:
-            failed.append(f"{error}; push it: git -C {landing_at} push -u origin {feature}")
+    failed = push(primary, feature, landing_at)
     if failed:
         print(f"epc: task {task}'s line waits for the push of {feature}; push it, then run epc sync")
     else:
         tracking.land(ws, repo, feature, task, commit, tracking.summary(message))
     try:
         remove_folders(ws, [feature], task, echo=True, landed=True)
+    except Failure as error:
+        failed.append(str(error))
+    if failed:
+        raise Failure("; ".join(failed))
+    return 0
+
+
+def pull_base(ws, repo, feature):
+    """The branch the open PR of feature in ws's repo, by a trusted author, targets; None for none
+    or a host failure, which warns."""
+    host, own = tracking.served(ws, repo)
+    if host is None:
+        return None
+    try:
+        session = provider.session_of(host)
+        pulls = [pull for pull in session.head_pulls(own, feature, "open") if session.trusted_open(pull)]
+    except provider.HostError as error:
+        print(f"epc: the PR of {feature} went unread: {error}; merging its held base", flush=True)
+        return None
+    return pulls[-1].base if pulls else None
+
+
+def merge_base_of(ws, repo, primary, feature, base):
+    """(the base's branch name, its ref) to merge into feature: base, else the branch the feature's
+    PR targets, else the base the branch holds, else origin's default branch."""
+    base = base or pull_base(ws, repo, feature) or branch_config(primary, feature, BASE_KEY)
+    return base_of(primary, repo, base) if base else default_base(primary, repo)
+
+
+def merge_message(base, feature):
+    """git's message of a merge of the branch base into feature."""
+    return f"Merge branch '{base}' into {feature}"
+
+
+def merge(feature, base=None, repos=(), resume=False, cwd=None):
+    """Takes base's new commits into feature: merges base with --no-ff in the task worktree of the
+    task merge, checks the merge and lands it as land_merge does. A conflict, or a failing check,
+    stops with the task worktree holding the merge; resume checks and lands the merge committed
+    there. The merge holds no line on the feature issue: its commit carries no Task trailer.
+    Refuses a missing or unclean feature worktree before the task's cut."""
+    ws = load(cwd)
+    if resume:
+        if base is not None or repos:
+            raise Failure("--continue lands the merge its task worktree holds; it takes the feature branch alone")
+        return land_merge(ws, task_repo(ws, feature, MERGE_TASK), feature, checked=False)
+    chosen = chosen_repos(ws, list(repos), cwd or Path.cwd())
+    if len(chosen) > 1:
+        raise Failure(f"a merge changes one repo; name one of {', '.join(chosen)}")
+    repo = chosen[0]
+    primary = layout.path(ws, repo)
+    branch = task_branch(feature, MERGE_TASK)
+    if has_ref(primary, f"refs/heads/{branch}"):
+        raise Failure(f"{repo} holds {branch}, a merge under way; land it: epc worktree merge --continue {feature}")
+    if not has_ref(primary, f"refs/heads/{feature}"):
+        raise Failure(f"{repo} holds no branch {feature}; add the feature first: "
+                      f"epc worktree add {feature} --repo {repo}")
+    if has_origin(primary):
+        git("fetch", "-q", "--prune", "origin", cwd=primary)
+    name, ref = merge_base_of(ws, repo, primary, feature, base)
+    if is_ancestor(primary, ref, f"refs/heads/{feature}"):
+        raise Failure(f"{feature} of {repo} holds {name} already; nothing to merge")
+    check_feature_worktree(primary, repo, feature, layout.path(ws, repo, feature))
+    failed = add_task(ws, repo, feature, MERGE_TASK, track=False)
+    checkout = layout.path(ws, repo, feature, MERGE_TASK)
+    if failed:
+        raise Failure("; ".join(failed))
+    git("config", f"branch.{branch}.{BASE_KEY}", name, cwd=primary)
+    then = f"commit it in {checkout}, then land it: epc worktree merge --continue {feature}"
+    message = merge_message(name, feature)
+    try:
+        shown("merge", "-q", "--no-ff", "--no-commit", "-m", message, ref, cwd=checkout, echo=True)
+    except Failure as error:
+        conflicts = git("diff", "--name-only", "--diff-filter=U", cwd=checkout).splitlines()
+        if not conflicts:
+            raise
+        raise Failure(f"merging {name} into {feature} conflicts in {', '.join(conflicts)}; resolve them, then "
+                      f"{then}") from None
+    try:
+        run_check(ws, repo, checkout)
+        shown("commit", "-q", "--no-edit", cwd=checkout, echo=True)
+    except Failure as error:
+        raise Failure(f"{error}; the merge stays: fix it, then {then}") from None
+    return land_merge(ws, repo, feature, checked=True)
+
+
+def land_merge(ws, repo, feature, checked):
+    """Lands the task branch of the merge on feature: fast-forwards the feature worktree to it,
+    pushes the feature branch and removes the task folder as remove does. Refuses unless the
+    branch holds one merge commit on feature whose second parent sits on the merged base, then
+    one whose check fails; checked: the merge's check already ran."""
+    primary = layout.path(ws, repo)
+    checkout, landing_at = layout.path(ws, repo, feature, MERGE_TASK), layout.path(ws, repo, feature)
+    branch = task_branch(feature, MERGE_TASK)
+    if in_progress(checkout, "MERGE_HEAD"):
+        raise Failure(f"{checkout} holds a merge under way; resolve it, then commit it: "
+                      f"git -C {checkout} commit --no-edit")
+    check_landing(primary, repo, feature, checkout, landing_at)
+    base = branch_config(primary, branch, BASE_KEY)
+    if base is None:
+        raise Failure(f"{branch} of {repo} names no merged base; remove it: epc worktree remove --task {MERGE_TASK} "
+                      f"{feature}")
+    ref = base_of(primary, repo, base)[1]
+    commits = git("rev-list", "--first-parent", f"refs/heads/{feature}..refs/heads/{branch}", cwd=primary).splitlines()
+    merged = commits[-1] if commits else None
+    parents = git("rev-list", "--parents", "-n", "1", merged, cwd=primary).split()[1:] if merged else []
+    feature_head = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
+    if len(parents) != 2 or parents[0] != feature_head or not is_ancestor(primary, parents[1], ref):
+        redo = [["reset", "-q", "--hard", feature], ["merge", "--no-ff", "-m", merge_message(base, feature), ref]]
+        raise Failure(f"{branch} holds no merge of {base} on the head of {feature}; merge again on its head: "
+                      + " && ".join(shlex.join(["git", "-C", str(checkout), *args]) for args in redo)
+                      + f", then land it: epc worktree merge --continue {feature}")
+    if len(commits) > 1:
+        raise Failure(f"{branch} holds {len(commits)} commits on {feature}, which takes the merge commit alone; fold "
+                      f"the rest into it: git -C {checkout} reset --soft {merged[:12]} && "
+                      f"git -C {checkout} commit --amend --no-edit")
+    commit = commits[0]
+    if not checked:
+        try:
+            run_check(ws, repo, checkout, always=True)
+        except Failure as error:
+            raise Failure(f"{error}; {feature} stays as it is: fix it in {checkout}, fold the fix into the merge: "
+                          f"git -C {checkout} add -A && git -C {checkout} commit --amend --no-edit, then land it: "
+                          f"epc worktree merge --continue {feature}") from None
+    shown("merge", "-q", "--ff-only", commit, cwd=landing_at, echo=True)
+    print(f"epc: landed the merge of {base} on {feature} as {commit[:12]}")
+    failed = push(primary, feature, landing_at)
+    try:
+        remove_folders(ws, [feature], MERGE_TASK, echo=True, landed=True)
     except Failure as error:
         failed.append(str(error))
     if failed:

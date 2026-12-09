@@ -72,6 +72,8 @@ class Rule(NamedTuple):
     names: Optional[Callable[[list, list, tuple], list]] = None
     # The pattern a blocked name matches in full.
     bad: Optional[re.Pattern] = None
+    # The fix a FAST_FORWARD rule names; default: work in a task worktree.
+    fix: str = "work in a task worktree"
 
 
 HELP = ("-h", "--help")
@@ -133,7 +135,8 @@ RULES = (
     Rule("git rebase", (), FAST_FORWARD, "rewrites the branch", unless=RESUME + HELP),
     Rule("git switch", (), FAST_FORWARD, "changes the checkout's branch", unless=HELP),
     Rule("git merge", (), FAST_FORWARD, "without --ff-only can make a merge commit",
-         unless=("--ff-only",) + RESUME + HELP),
+         unless=("--ff-only",) + RESUME + HELP,
+         fix="merge in a task worktree, or take a base into a feature: epc worktree merge <feature> [<base>]"),
     Rule("git pull", (), FAST_FORWARD, "without --ff-only can make a merge commit",
          unless=("--ff-only",) + DRY_RUN + HELP),
 )
@@ -597,7 +600,7 @@ def judge(words, here, stack, checkouts):
         kind = checkouts(target)
         if kind and (rule.where == EVERY or rule.where == RESOLVED and target is not None
                      or kind == FAST_FORWARD_CHECKOUT):
-            place = (" in the primary checkout, a feature worktree or a peer; work in a task worktree"
+            place = (f" in the primary checkout, a feature worktree or a peer; {rule.fix}"
                      if rule.where == FAST_FORWARD else "")
             return f"{named} {rule.reason}{place}", here, stack
     return None, here, stack

@@ -760,6 +760,9 @@ class RuleTest(unittest.TestCase):
         for cwd in self.checkouts():
             self.assert_blocked_naming("gh issue view 7 -c", cwd, "run epc issue view <n>")
 
+    def test_the_guards_refusal_of_git_merge_in_a_feature_worktree_names_epc_worktree_merge(self):
+        self.assert_blocked_naming("git merge main", FEATURE, "epc worktree merge <feature> [<base>]")
+
     def test_the_guard_blocks_an_agent_running_epc_host_setup(self):
         for cwd in self.checkouts():
             result = judged("epc host setup", cwd)

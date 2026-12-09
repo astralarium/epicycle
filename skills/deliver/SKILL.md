@@ -26,8 +26,7 @@ A result a subagent reports counts once you rerun it.
 - A change is a feature of one task. Adopting a repo new to the kit is a change: its task runs
   `epc install`, then `epc doctor`, in its task worktree, then `epc worktree squash`; the
   settings doctor names become one `epc issue needs` item proposing `epc host setup`.
-- Every feature has its issue, titled "`<branch>`: summary", before work starts; the issue
-  is its plan.
+- Every feature's issue, titled "`<branch>`: summary", is its plan, written before work starts.
 
 ## Plan
 
@@ -49,7 +48,8 @@ A result a subagent reports counts once you rerun it.
 ## Stacking
 
 A feature waiting on review or merge blocks nothing: the next feature stacks on its branch
-(`epc worktree add <branch> --base <parent>`). Wait only when all planned work is the user's.
+(`epc worktree add <branch> --base <parent>`). It takes the parent's new landings, or a moved
+`main`, through `epc worktree merge <branch>`. Wait only when all planned work is the user's.
 
 ## Task loop
 

@@ -13,10 +13,9 @@ epc clone [<name>=]<url>... [--dir <dir>]
   name with one URL. A rerun keeps the checkouts.
 
 epc convert [[<name>=]<path>...] [--dir <dir>] [--worktrees] [--dry-run]
-  Turns the checkout holding <path> (default: the current directory) into a workspace in
-  place, or gathers several checkouts into the workspace at <dir>. --worktrees moves linked
-  worktrees into the layout as features; --dry-run prints the plan, each refusal with its fix,
-  and changes nothing.
+  Turns the checkout holding <path> (default: here) into a workspace in place, or gathers
+  several checkouts into the workspace at <dir>. --worktrees moves linked worktrees into the
+  layout as features; --dry-run prints the plan, each refusal with its fix, and changes nothing.
 
 epc repo add [<name>=]<url>...
   Clones each repo into `main/<name>` and lists it in the workspace.
@@ -50,9 +49,11 @@ epc worktree add --task <task> <feature branch> [--repo <name>] [--title <title>
   adds the task worktree at `.tasks/<branch folder>/<task>/<repo>` on `task/<branch>/<task>`.
 
 epc worktree squash <task> [<feature branch>] -m <message>
-  Lands <task> on its feature branch as one checked commit of <message> and `Task: <task>`,
-  pushes the feature branch, checks the task on the feature issue, opens the feature's draft
-  PR and removes the task folder. A failure leaves the feature branch unchanged.
+epc worktree merge [--continue] <feature branch> [<base>] [--repo <name>]
+  Squash lands <task> as one checked commit of <message> and `Task: <task>`, checks its line on
+  the feature issue and opens the feature's draft PR; merge lands a checked merge of <base>
+  (default: the PR's base, else the feature's); on a conflict, commit the resolution, then run
+  --continue. Each pushes the branch and removes the task folder; a failure leaves it as is.
 
 epc worktree remove <branch>...
 epc worktree remove --task <task> <feature branch>
@@ -98,8 +99,7 @@ release, an annotated tag vMAJOR.MINOR.PATCH whose message holds the release not
 v1.2.3. Inside a workspace, epc runs the release it pins, from `.epicycle/<version>/`. The
 commands that change a workspace need git 2.39 or later.
 
-A checkout's `epicycle.json`, at its root (fields in brackets are optional; any other is
-refused):
+A checkout's `epicycle.json`, at its root (optional fields in brackets; any other is refused):
 
   version, commit   the pinned kit release; install writes them
   [check]           the project's check, run from the checkout root: a command, or commit (run
@@ -1145,6 +1145,11 @@ def main():
     sub = actions.add_parser("remove")
     sub.add_argument("branches", nargs="+", metavar="branch")
     sub.add_argument("--task")
+    sub = actions.add_parser("merge")
+    sub.add_argument("--continue", dest="resume", action="store_true")
+    sub.add_argument("branch")
+    sub.add_argument("base", nargs="?")
+    sub.add_argument("--repo", dest="repos", action="append", default=[], metavar="NAME")
     sub = actions.add_parser("squash")
     sub.add_argument("task")
     sub.add_argument("branch", nargs="?")
@@ -1194,6 +1199,8 @@ def main():
             return workspace.repo_add(args.urls)
         if args.command == "worktree" and args.action == "squash":
             return worktree.squash(args.task, args.message, args.branch)
+        if args.command == "worktree" and args.action == "merge":
+            return worktree.merge(args.branch, args.base, args.repos, args.resume)
         if args.command == "worktree" and args.action == "list":
             return listing.list_worktrees()
         if args.command == "worktree" and args.action == "remove":

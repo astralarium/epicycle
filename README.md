@@ -61,8 +61,9 @@ An epic's plan is its epic issue and the feature issues under it, in the epic's 
 
 ## What agents may do
 
-Agents may plan, edit and commit in task worktrees, run the checks, push feature branches, open
-and update PRs and issues, and assign you items.
+Agents may plan, edit and commit in task worktrees, take a base's new commits into a feature
+with `epc worktree merge`, run the checks, push feature branches, open and update PRs and issues,
+and assign you items.
 
 Agents may not merge a PR, push to `main`, force-push, rewrite pushed history, skip the hooks,
 use the shared stash, discard uncommitted work or run `epc host setup`. The git hooks and the

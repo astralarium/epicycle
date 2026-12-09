@@ -53,6 +53,10 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("A feature waiting on review or merge blocks nothing: the next feature stacks on its branch "
                       "(`epc worktree add <branch> --base <parent>`).", section(self.raw, "Stacking"))
 
+    def test_the_skill_takes_a_parents_new_landings_or_a_moved_main_through_epc_worktree_merge(self):
+        self.assertIn("It takes the parent's new landings, or a moved `main`, through `epc worktree merge <branch>`.",
+                      section(self.raw, "Stacking"))
+
     def test_the_skill_holds_its_sections_in_order(self):
         self.assertEqual(re.findall(r"(?m)^## (.+)$", self.raw), SECTIONS)
 
@@ -83,8 +87,8 @@ class DeliverTest(unittest.TestCase):
                     self.assertRegex(usage, r"(?<![\w-])%s(?![\w-])" % re.escape(option))
 
     def test_the_skill_gives_every_feature_an_issue_titled_for_its_branch_before_work_starts(self):
-        self.assertIn("Every feature has its issue, titled \"`<branch>`: summary\", before work starts; the issue is "
-                      "its plan.", section(self.raw, "Sizing"))
+        self.assertIn("Every feature's issue, titled \"`<branch>`: summary\", is its plan, written before work "
+                      "starts.", section(self.raw, "Sizing"))
         self.assertIn("A change is a feature of one task.", section(self.raw, "Sizing"))
 
     def test_the_skills_tasks_carry_their_spec_sections_and_acceptance_entries(self):
