@@ -1,5 +1,5 @@
 # Runs the kit's merge check, ./check --full, on the oldest and newest Python the kit supports and on
-# the oldest git, Debian 12's 2.39.
+# the oldest git, Debian 12's 2.39. The release workflow calls it on the main it tags.
 name: check
 
 on:
@@ -7,12 +7,14 @@ on:
   push:
     branches:
       - main
+  workflow_call:
 
 permissions: {}
 
-# A newer push to a pull request cancels its running check; each push to main runs to the end.
+# A newer push to a pull request cancels its running check; each push to main and each release runs
+# to the end.
 concurrency:
-  group: check-${{ github.event.pull_request.number || github.sha }}
+  group: check-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

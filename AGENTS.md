@@ -4,8 +4,8 @@ Shared agent workflow: skills, subagents, convention blocks, git hooks, the comm
 checker and the agent git guard. Projects pin a release of it; their workspace holds it in
 `.epicycle/<version>/`.
 
-- Layout, the consumer interface, consuming and updating: `README.md`.
-- Setup, the hooks and releases: `DEVELOPMENT.md`.
+- What a user needs: `README.md`; commands and config fields: the `bin/epc` header.
+- Setup, layout, the consumer interface, the hooks and releases: `DEVELOPMENT.md`.
 - The kit's workspace pins `main`: every command and each checkout's hooks run a working tree
   of the kit.
 - Skills: the kit's in `skills/`; its own `verify` skill in `docs/skills/verify/`.
@@ -80,7 +80,9 @@ Conventional commits: `type(scope): summary`.
 A feature is a branch `<type>/<slug>`, the type its commit type (`fix/block-compare`), reaching
 its base through a PR the user merges with a merge commit. A task is a branch
 `task/<feature branch>/<n>`, landing on its feature as one squashed commit with a `Task: <n>`
-trailer; task branches stay local. Commit each step whose check passes. Undo with `git revert`.
+trailer; task branches stay local. A base's new commits land on a feature through
+`epc worktree merge` as one merge commit. Commit each step whose check passes. Undo with
+`git revert`.
 Never merge to `main`, force-push, rewrite pushed history, or skip hooks.
 
 What holds these rules, through the hook shims `epc install` writes:
@@ -91,10 +93,11 @@ What holds these rules, through the hook shims `epc install` writes:
   remote's default branch. `git push --no-verify` is the user's override.
 - The agent guard blocks, in every checkout, skipping the hooks (`commit -n`,
   `commit --no-verify`, `push --no-verify`), every `git stash` except `list` and `show` (every
-  worktree shares the stash; commit work in progress on its branch), `gh pr merge`, a new branch
-  name without `/` (`branch`, `branch -m`, `branch -c`, `switch -c`, `switch --orphan`,
-  `checkout -b`, `checkout --orphan`, `worktree add -b`, `worktree add <path>` alone),
-  pushing a `task/*` branch and the host reads `epc` serves: `gh pr view --comments` and
+  worktree shares the stash; commit work in progress on its branch), `gh pr merge`,
+  `epc host setup` (repository settings are the user's), a new branch name without `/`
+  (`branch`, `branch -m`, `branch -c`, `switch -c`, `switch --orphan`, `checkout -b`,
+  `checkout --orphan`, `worktree add -b`, `worktree add <path>` alone), pushing a `task/*`
+  branch and the host reads `epc` serves: `gh pr view --comments` and
   `gh issue view --comments` (`epc pr view`, `epc issue view`), `gh pr checkout` and `gh co`
   (`epc worktree add <branch>`).
 - In the primary checkout, feature worktrees and peers, which move only by fast-forward, it also
@@ -102,7 +105,8 @@ What holds these rules, through the hook shims `epc install` writes:
   `--discard-changes`, `clean -f`), `commit`, `revert`, `cherry-pick`, `rebase`, `am`, `switch`,
   and `merge` or `pull` without `--ff-only`; resuming an operation (`--abort`, `--continue`, …)
   passes. Commit in a task worktree.
-- The remote's branch protection keeps `main`.
+- The remote's branch protection keeps `main`; the settings the kit expects: the kit's
+  `DEVELOPMENT.md`, Repository settings.
 
 ### The host
 

@@ -53,6 +53,11 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("A feature waiting on review or merge blocks nothing: the next feature stacks on its branch "
                       "(`epc worktree add <branch> --base <parent>`).", section(self.raw, "Stacking"))
 
+    def test_the_skill_takes_a_parents_new_landings_through_epc_worktree_merge_and_a_moved_main_through_the_parent(self):
+        self.assertIn("It takes the parent's new landings through `epc worktree merge <branch>`; a moved `main` reaches it "
+                      "through its parent: `epc worktree merge <parent>` first.",
+                      section(self.raw, "Stacking"))
+
     def test_the_skill_holds_its_sections_in_order(self):
         self.assertEqual(re.findall(r"(?m)^## (.+)$", self.raw), SECTIONS)
 
@@ -78,13 +83,13 @@ class DeliverTest(unittest.TestCase):
             with self.subTest(span=span):
                 status, usage = epc_help(*command)
                 self.assertEqual(status, 0)
-                self.assertTrue(usage.startswith(f"usage: epc {' '.join(command)}".rstrip()))
+                self.assertRegex(usage, r"(?m)^%s( |$)" % re.escape(" ".join(("epc", *command))))
                 for option in (w for w in words if w.startswith("-")):
                     self.assertRegex(usage, r"(?<![\w-])%s(?![\w-])" % re.escape(option))
 
     def test_the_skill_gives_every_feature_an_issue_titled_for_its_branch_before_work_starts(self):
-        self.assertIn("Every feature has its issue, titled \"`<branch>`: summary\", before work starts; the issue is "
-                      "its plan.", section(self.raw, "Sizing"))
+        self.assertIn("Every feature's issue, titled \"`<branch>`: summary\", is its plan, written before work "
+                      "starts.", section(self.raw, "Sizing"))
         self.assertIn("A change is a feature of one task.", section(self.raw, "Sizing"))
 
     def test_the_skills_tasks_carry_their_spec_sections_and_acceptance_entries(self):
@@ -98,6 +103,17 @@ class DeliverTest(unittest.TestCase):
                       "`AGENTS.md` names hold. Each screen the feature needs is accepted, where `AGENTS.md` names "
                       "accepted designs; else the design skill proposes it and its acceptance goes to the user as an "
                       "item.", section(self.raw, "Task loop"))
+
+    def test_the_deliver_skill_names_the_adopt_flow_its_settings_item_and_one_no_check_item_per_repo_within_its_line_limit(self):
+        self.assertIn("Adopting a repo new to the kit is a change: its task runs `epc install`, then `epc doctor`, "
+                      "in its task worktree, then `epc worktree squash`; the settings doctor names become one "
+                      "`epc issue needs` item proposing `epc host setup`.", section(self.raw, "Sizing"))
+        self.assertIn("`epc` warns at each checkout it adds where a repo holds no `check.commit`; on it, raise one "
+                      "`epc pr needs` item per repo once the first squash opens the draft PR, proposing a "
+                      "`check.commit`: the verify skill's check, where it gives one. Where neither gives a check, "
+                      "skip the base check; each task's check and `check.merge` are the tasks' tests.",
+                      section(self.raw, "Task loop"))
+        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
     def test_the_skill_lands_a_task_with_epc_worktree_squash(self):
         loop = section(self.raw, "Task loop")
@@ -133,8 +149,7 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_skill_runs_epc_pr_ready_after_check_merge_and_the_final_review_watches_a_pending_check_and_arms_the_watch_it_prints_once_it_marks_the_pr_ready(self):
         close = section(self.raw, "Close")
-        steps = ("1. `check.merge`, then the final review; after its last fix task, `check.merge` again on the "
-                 "head.", "3. `epc pr ready <n>`; where it names a pending check, `epc watch --pr <n>`, then "
+        steps = ("1. `check.merge`, then the final review; after its last fix task, `check.merge` on the head.", "3. `epc pr ready <n>`; where it refuses on a pending check, `epc watch --pr <n>`, then "
                  "`epc pr ready <n>` again. Once it marks the PR ready, arm the command it prints last.")
         self.assertLess(close.index(steps[0]), close.index(steps[1]))
         self.assertEqual(self.text.count("--pr"), 1)

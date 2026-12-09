@@ -77,9 +77,9 @@ def non_empty(value):
 
 # The pin `epc install` writes; `bin/epc` checks it.
 PIN = ("version", "commit")
-# The closed groups of shell commands, run from the checkout root: group -> key -> required.
-# check: commit runs on every commit; merge, before a merge, defaults to commit. A string
-# check names both. checkout: run around a checkout's life.
+# The closed groups of shell commands, run from the checkout root: group -> key -> required
+# within its group. check, optional: commit runs on every commit; merge, before a merge, defaults
+# to commit. A string check names both. checkout: run around a checkout's life.
 GROUPS = {
     "check": {"commit": True, "merge": False},
     "checkout": {"setup": False, "teardown": False, "prune": False},
@@ -104,13 +104,11 @@ def field_problems(label, value, required):
     return [] if non_empty(value) else [f"{label} must be a non-empty string"]
 
 
-def group_problems(data, prefix="", check_required=True):
+def group_problems(data, prefix=""):
     """Each way the check and checkout groups break their schema; labels open with prefix."""
     out = []
     check = data.get("check")
-    if check is None:
-        out += [f"{prefix}check.commit is required"] if check_required else []
-    elif not non_empty(check) and not isinstance(check, dict):
+    if check is not None and not non_empty(check) and not isinstance(check, dict):
         out.append(f"{prefix}check must be a command or an object holding commit and [merge]")
     checkout = data.get("checkout")
     if checkout is not None and not isinstance(checkout, dict):
@@ -135,15 +133,24 @@ def problems(data):
     return out + group_problems(data)
 
 
+def no_check(repo, root):
+    """The warning of the checkout of repo at root holding no check, naming where its check goes:
+    its own epicycle.json, else the workspace's entry for repo."""
+    home = f"its {CONFIG}" if (Path(root) / CONFIG).is_file() else f"the workspace's entry for {repo}"
+    return f"{repo} holds no check; declare check.commit in {home}"
+
+
 class Config:
+    """The commands of a checkout; check_commit and check_merge are None where it holds no check."""
+
     def __init__(self, data):
         found = problems(data)
         if found:
             raise ConfigError(f"{CONFIG}: " + "; ".join(found))
-        check = data["check"]
+        check = data.get("check") or {}
         check = {"commit": check} if isinstance(check, str) else check
-        self.check_commit = check["commit"]
-        self.check_merge = check.get("merge") or check["commit"]
+        self.check_commit = check.get("commit")
+        self.check_merge = check.get("merge") or self.check_commit
         self.checkout = dict(data.get("checkout") or {})
 
 
@@ -230,7 +237,7 @@ def repo_problems(name, entry):
         out += field_problems(f"repos.{name}.remotes.origin", remotes.get("origin"), True)
         out += [problem for remote, url in remotes.items() if remote != "origin"
                 for problem in field_problems(f"repos.{name}.remotes.{remote}", url, True)]
-    return out + group_problems(entry, f"repos.{name}.", check_required=False)
+    return out + group_problems(entry, f"repos.{name}.")
 
 
 def shared_problems(repos):
@@ -281,14 +288,12 @@ def load_workspace(root):
 
 def checkout_commands(workspace, repo, root):
     """The Config a checkout of repo at root runs: its own epicycle.json, else the workspace's
-    entry for repo; None where neither holds a check, as the repo serves as a peer alone."""
+    entry for repo."""
     if (Path(root) / CONFIG).is_file():
         return load(root)
     if repo not in workspace.repos:
         raise ConfigError(f"the workspace's {CONFIG} holds no repo {repo!r}")
     entry = workspace.repos[repo]
-    if "check" not in entry:
-        return None
     return Config({group: entry[group] for group in GROUPS if group in entry})
 
 

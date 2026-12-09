@@ -22,7 +22,7 @@ A workspace pin that names no release that runs is refused, naming `epc --kit <v
 
 `epc guard` reads the disk alone: the workspace's pinned tree in place, else outside a workspace
 the newest release the cache holds, else it passes (exit 0); it blocks (exit 2) wherever its kit
-fails to run. `--kit <version>` runs that release,
+fails to run; `epc guard -h` runs as any other command. `--kit <version>` runs that release,
 everywhere. A release a workspace pins runs from its version
 folder `<ws>/.epicycle/<version>/`, fetched at its first use and never rewritten; the newest
 release and `--kit` run from the cache, `<cache>/<commit>/`. A release is a tag
@@ -446,7 +446,7 @@ def main(argv=None):
     guarding = False
     try:
         version, arguments = split_kit(argv)
-        guarding = arguments[:1] == [GUARD]
+        guarding = arguments[:1] == [GUARD] and arguments[1:] not in (["-h"], ["--help"])
         if guarding and not version:
             tree = guard_tree(Path.cwd())
             return 0 if tree is None else run_guard(tree / COMMAND, arguments)

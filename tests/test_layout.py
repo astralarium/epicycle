@@ -315,7 +315,7 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(own.check_commit, "make app-check")
         entry = config.checkout_commands(ws, "lib", layout.path(ws, "lib"))
         self.assertEqual((entry.check_commit, entry.check_merge), ("make lib-check", "make lib-check"))
-        self.assertIsNone(config.checkout_commands(ws, "docs", layout.path(ws, "docs")))
+        self.assertIsNone(config.checkout_commands(ws, "docs", layout.path(ws, "docs")).check_commit)
 
     def test_a_workspace_config_with_an_unknown_field_or_an_unknown_check_or_checkout_key_is_refused_naming_it(self):
         cases = [

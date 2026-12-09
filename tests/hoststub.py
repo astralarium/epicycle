@@ -2,10 +2,10 @@
 
 Usage: with HostStub() as host: host.issue("owner/repo", 7, "alice", ...); then run epc with
 host.env(), and with host.cli(folder) for a stub gh. host.requests holds each GET's path,
-host.writes each PATCH's, POST's and DELETE's (path, data);
+host.writes each PATCH's, POST's, PUT's and DELETE's (path, data);
 host.down() answers every request 503 until host.down(False); host.refuse(path, status) answers
-each POST and PATCH of path status until host.refuse(path, None); host.deny(path, status) answers
-each GET of path status until host.deny(path, None). host.now, an ISO 8601 UTC time,
+each POST and PATCH of path status until host.refuse(path, None); host.deny(path, status, message)
+answers each GET of path status and message until host.deny(path, None). host.now, an ISO 8601 UTC time,
 is the host's clock: each answer's Date and each write's stamp; None follows the real clock.
 host.dateless leaves the Date header out of each answer.
 
@@ -34,7 +34,8 @@ class Handler(BaseHTTPRequestHandler):
     """Answers a GET with server.answers[path], a callable's called with the query: a list paged
     by per_page and page with a Link header, any other value whole; 404 for a path it lacks. A
     PATCH updates the answer at its path through server.patch; a POST answers server.posts[path]
-    called with its data, (status, answer); a DELETE answers server.deletes[path] alike.
+    called with its data, (status, answer); a PUT and a DELETE answer server.puts[path] and
+    server.deletes[path] alike.
     server.after[path] runs once after the next GET of
     path; server.down answers 503; server.refused[path] answers a POST or PATCH of path its status;
     server.denied[path] a GET of path."""
@@ -63,7 +64,7 @@ class Handler(BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         params = {key: values[0] for key, values in urllib.parse.parse_qs(query).items()}
         if path in self.server.denied:
-            self.answer(self.server.denied[path], {"message": "denied"})
+            self.answer(*self.server.denied[path])
             return
         if path not in self.server.answers:
             self.send_response(404)
@@ -120,16 +121,23 @@ class Handler(BaseHTTPRequestHandler):
             self.answer(*self.server.posts[path](data))
 
     def do_DELETE(self):
+        self.write(self.server.deletes)
+
+    def do_PUT(self):
+        self.write(self.server.puts)
+
+    def write(self, handlers):
+        """Answers a write of the path handlers[path] called with its data; 404 for a path it lacks."""
         path = self.path.partition("?")[0]
         data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         if self.unavailable():
             return
         self.server.writes.append((path, data))
-        if path not in self.server.deletes:
+        if path not in handlers:
             self.send_response(404)
             self.end_headers()
         else:
-            self.answer(*self.server.deletes[path](data))
+            self.answer(*handlers[path](data))
 
     def answer(self, status, data):
         body = json.dumps(data).encode()
@@ -155,7 +163,7 @@ class HostStub:
         self.server = Server(("127.0.0.1", 0), Handler)
         self.server.answers, self.server.requests, self.server.writes, self.server.after = {}, [], [], {}
         self.server.down, self.server.posts, self.server.refused, self.server.deletes = False, {}, {}, {}
-        self.server.denied = {}
+        self.server.denied, self.server.puts = {}, {}
         self.server.patch, self.server.stub = self.patch, self
         self.answers, self.requests, self.writes = self.server.answers, self.server.requests, self.server.writes
         self.milestones, self.issues, self.pulls = {}, {}, {}
@@ -194,12 +202,12 @@ class HostStub:
         else:
             self.server.refused[path] = status
 
-    def deny(self, path, status=403):
-        """Answers each GET of path status; None answers them again."""
+    def deny(self, path, status=403, message="denied"):
+        """Answers each GET of path status and message; None answers them again."""
         if status is None:
             self.server.denied.pop(path, None)
         else:
-            self.server.denied[path] = status
+            self.server.denied[path] = status, {"message": message}
 
     def patch(self, path, data):
         """Updates the entry at path with data, a milestone number taking that milestone, a PR's
@@ -421,11 +429,108 @@ sys.exit(answer["status"])
         statuses[:] = [status for status in statuses if status["context"] != context]
         statuses.append({"context": context, "state": state, "updated_at": time or self.now})
 
+    def required(self, repo, branch, ruleset=(), protection=(), protection_checks=()):
+        """The status checks branch requires: ruleset's contexts by a ruleset rule, protection's by
+        its branch protection's contexts, protection_checks' by its checks. Each answer's path holds
+        branch percent-encoded, a / included."""
+        quoted = urllib.parse.quote(branch, safe="")
+        self.answers[f"/repos/{repo}/rules/branches/{quoted}"] = [
+            {"type": "pull_request", "parameters": {}},
+            {"type": "required_status_checks",
+             "parameters": {"required_status_checks": [{"context": name} for name in ruleset]}}]
+        self.answers[f"/repos/{repo}/branches/{quoted}"] = {
+            "name": branch, "protected": bool(protection or protection_checks),
+            "protection": {"required_status_checks": {
+                "contexts": list(protection), "checks": [{"context": name, "app_id": None}
+                                                         for name in protection_checks]}}}
+
+    def settings(self, repo, branch="main", sha="f" * 40, merged=1, reported=(), rules=(), bypass=(),
+                 protection=None, **fields):
+        """repo's settings, the kit's where unnamed: fields override the repo answer's, None leaving
+        one out; branch, the default; merged numbers the PR last merged into it (None: none), its head
+        sha reporting the check runs reported, each required by ruleset 1; rules, further rule types of
+        ruleset 1, whose bypass list is bypass (None: left out of its answer); protection, overriding
+        fields of the branch's protection answer, False for an unprotected branch. A POST of a ruleset
+        creates it, its rules given on the default branch."""
+        answer = self.answers[f"/repos/{repo}"]
+        answer.update(default_branch=branch, allow_merge_commit=True, allow_squash_merge=False,
+                      allow_rebase_merge=False, allow_auto_merge=False, delete_branch_on_merge=True, has_issues=True)
+        self.server.posts[f"/repos/{repo}/rulesets"] = lambda data: self.create_ruleset(repo, data)
+        self.answers[f"/repos/{repo}/rulesets"] = lambda params: [
+            {field: entry[field] for field in ("id", "name", "source_type", "enforcement", "target") if field in entry}
+            for entry in self.rulesets(repo)
+            if params.get("includes_parents") != "false" or entry["source_type"] == "Repository"]
+        answer.update(fields)
+        for name in [name for name, value in answer.items() if value is None]:
+            del answer[name]
+        quoted = urllib.parse.quote(branch, safe="")
+        self.answers[f"/repos/{repo}/rules/branches/{quoted}"] = [
+            {"type": kind, "parameters": {}, "ruleset_id": 1} for kind in rules] + [
+            {"type": "required_status_checks", "ruleset_id": 1,
+             "parameters": {"required_status_checks": [{"context": name} for name in reported]}}]
+        self.answers[f"/repos/{repo}/rulesets/1"] = {"id": 1, "source_type": "Repository", **({} if bypass is None else {
+            "bypass_actors": [{"actor_type": actor, "bypass_mode": "always"} for actor in bypass]})}
+        self.answers[f"/repos/{repo}/branches/{quoted}"] = {"name": branch, "protected": True,
+                                                            "protection": {"required_status_checks": {"contexts": []}}}
+        if merged is not None:
+            self.pull(repo, merged, "alice", base=branch, head="feat/done", merged=True, sha=sha)
+        for name in reported:
+            self.check_run(repo, sha, name, time="2026-01-01T00:00:00Z")
+        path = f"/repos/{repo}/branches/{quoted}/protection"
+        self.deny(path, None)
+        if protection is False:
+            self.deny(path, 404, "Branch not protected")
+            return
+        self.answers[path] = {
+            "required_pull_request_reviews": {"required_approving_review_count": 0},
+            "allow_force_pushes": {"enabled": False}, "allow_deletions": {"enabled": False},
+            "enforce_admins": {"enabled": True}, **(protection or {})}
+        for name in [name for name, value in self.answers[path].items() if value is None]:
+            del self.answers[path][name]
+
+    def rulesets(self, repo):
+        """repo's ruleset answers, by id."""
+        prefix = f"/repos/{repo}/rulesets/"
+        return sorted((entry for path, entry in self.answers.items() if path.startswith(prefix)),
+                      key=lambda entry: entry["id"])
+
+    def org_ruleset(self, repo, name):
+        """A ruleset of repo's organization named name, giving no rule; its repo path refuses a PUT."""
+        number = 1 + max((entry["id"] for entry in self.rulesets(repo)), default=0)
+        self.answers[f"/repos/{repo}/rulesets/{number}"] = {
+            "id": number, "name": name, "source_type": "Organization", "enforcement": "active", "target": "branch",
+            "bypass_actors": [], "conditions": {}, "rules": []}
+
+    def create_ruleset(self, repo, data):
+        """POST /repos/<repo>/rulesets: a ruleset numbered after repo's, its rules given on the default
+        branch while it is active and includes it; 422 for a name another of the repo's own rulesets
+        holds, as GitHub answers."""
+        if any(entry.get("name") == data.get("name") for entry in self.rulesets(repo)
+               if entry["source_type"] == "Repository"):
+            return 422, {"message": "Validation Failed", "errors": ["Name must be unique"]}
+        number = 1 + max((entry["id"] for entry in self.rulesets(repo)), default=0)
+        self.server.puts[f"/repos/{repo}/rulesets/{number}"] = lambda data: self.update_ruleset(repo, number, data)
+        return self.update_ruleset(repo, number, data, 201)
+
+    def update_ruleset(self, repo, number, data, status=200):
+        """PUT /repos/<repo>/rulesets/<id>: replaces the ruleset, its rules given on the default branch
+        while it is an active branch ruleset including it."""
+        self.answers[f"/repos/{repo}/rulesets/{number}"] = dict(data, id=number, source_type="Repository")
+        branch = urllib.parse.quote(self.answers[f"/repos/{repo}"]["default_branch"], safe="")
+        path = f"/repos/{repo}/rules/branches/{branch}"
+        include = ((data.get("conditions") or {}).get("ref_name") or {}).get("include") or ()
+        given = data.get("enforcement") == "active" and data.get("target") == "branch" \
+            and ("~DEFAULT_BRANCH" in include or "~ALL" in include)
+        self.answers[path] = [rule for rule in self.answers[path] if rule.get("ruleset_id") != number] + [
+            {"type": rule["type"], "parameters": rule.get("parameters", {}), "ruleset_id": number}
+            for rule in data["rules"] if given]
+        return status, dict(data, id=number, source_type="Repository")
+
     def listed_pulls(self, repo, params):
-        """repo's PRs in the state (default open) and of the head (owner:branch) params name."""
+        """repo's PRs in the state (default open) and of the head (owner:branch) and base params name."""
         state = params.get("state", "open")
         return [entry for _, entry in sorted(self.pulls.get(repo, {}).items(), reverse=True)
-                if state in ("all", entry["state"])
+                if state in ("all", entry["state"]) and params.get("base", entry["base"]["ref"]) == entry["base"]["ref"]
                 and ("head" not in params or params["head"] == f"{entry['head']['repo']['full_name'].split('/')[0]}:"
                      f"{entry['head']['ref']}")]
 
@@ -438,9 +543,10 @@ sys.exit(answer["status"])
         self.answers[f"/repos/{repo}/issues/{number}/sub_issues"] = lambda params: [
             self.answers[f"/repos/{other}/issues/{n}"] for other, n in refs]
 
-    def repo(self, repo, private=False):
-        """A repo, its lists of PRs, issues and milestones answered, empty at first."""
-        self.answers[f"/repos/{repo}"] = {"full_name": repo, "private": private,
+    def repo(self, repo, private=False, default="main"):
+        """A repo, its default branch default, its lists of PRs, issues and milestones answered,
+        empty at first."""
+        self.answers[f"/repos/{repo}"] = {"full_name": repo, "private": private, "default_branch": default,
                                           "visibility": "private" if private else "public"}
         self.answers[f"/repos/{repo}/issues"] = lambda params: self.listed_issues(repo, params)
         self.answers[f"/repos/{repo}/pulls"] = lambda params: self.listed_pulls(repo, params)

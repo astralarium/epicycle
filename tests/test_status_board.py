@@ -50,24 +50,11 @@ class StatusBoardTest(unittest.TestCase):
                     self.assertRaisesRegex(provider.HostError, r"ran past 0\.2s"):
                 session.cli([str(gh), "pr", "ready", "1", "--repo", "owner/repo"])
 
-    def test_the_readme_names_the_two_saved_searches_to_watch(self):
-        readme = flat(ROOT / "README.md")
-        for search in ("`is:pr is:open draft:false`", "`is:open assignee:@me`"):
-            self.assertIn(search, readme)
-
-    def test_the_readme_notes_the_draft_title_prefix_of_hosts_without_draft_prs(self):
-        self.assertIn("On a host without draft PRs, a ready PR whose title opens with `Draft: ` is a draft.",
-                      flat(ROOT / "README.md"))
-
-    def test_the_readmes_status_board_gives_each_board_state_by_draft_and_assignment(self):
-        board = section(flat(ROOT / "README.md"), "Status board")
-        for state in ("a draft PR assigned to no one has agents working;",
-                      "a draft PR with an assignee has an item of yours pending",
-                      "a ready PR, assigned to no one, means merge now;",
-                      "an issue assigned to you holds an item due after a merge."):
+    def test_the_readmes_usage_gives_each_board_state_by_draft_and_assignment(self):
+        board = section(flat(ROOT / "README.md"), "Usage")
+        for state in ("Draft PR, unassigned: agents are working;", "Ready PR: ready to merge;",
+                      "PR or issue assigned to you: something needs attention."):
             self.assertIn(state, board)
-        self.assertIn("An epic's plan is its epic issue and the feature issues under it, in the epic's milestone.",
-                      board)
 
     def test_no_file_of_bin_lib_or_readme_names_action_needed(self):
         tracked = subprocess.run(["git", "ls-files", "-z", "bin", "lib", "README.md"], cwd=ROOT, capture_output=True,

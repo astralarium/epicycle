@@ -1,8 +1,8 @@
 """epc pr view and epc issue view: a PR or issue of the code host as text, the text of authors
 without write access left out unless asked for. epc pr needs and epc issue needs: an item for
 the user, a box under Needs you and an assignment, and the epc watch that waits on it. epc pr
-ready: a PR whose checks passed and whose Needs you holds no unchecked item, marked ready, and
-the epc watch that waits on it.
+ready: a PR whose checks passed, or are pending and required by its base branch, and whose Needs
+you holds no unchecked item, marked ready, and the epc watch that waits on it.
 
 Usage: epc pr view <item> [-R <owner>/<repo>] [--untrusted]
        epc issue view <item> [-R <owner>/<repo>] [--untrusted]
@@ -252,10 +252,11 @@ def put_ready(text):
 
 
 def ready(item, repo_option=None, cwd=".", out=sys.stdout):
-    """Marks the PR named item ready, where its head's checks passed and its Needs you holds no
-    unchecked item: a draft or DRAFT_PREFIX title is made ready, then a Needs you without a list
-    reads READY and the user is unassigned; then refreshes the lists of its epic. Once the PR is
-    ready, prints the epc watch that waits on it from before the writes, last, a later failure
+    """Marks the PR named item ready, where its head's checks passed, or none failed and each
+    pending one is a required check of its base branch, and its Needs you holds no unchecked
+    item: a draft or DRAFT_PREFIX title is made ready, then a Needs you without a list reads
+    READY and the user is unassigned; then refreshes the lists of its epic. Once the PR is ready,
+    prints the epc watch that waits on it from before the writes, last, a later failure
     included. The exit status."""
     host, repo, number = resolve(item, repo_option, cwd)
     begun = now()
@@ -277,12 +278,18 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
         failed = [run for run in checks.runs if run.result in provider.FAILED]
         if failed:
             held.append(f"checks failed: {provider.listed(failed)}")
-        if checks.verdict == "pending":
-            running = [run for run in checks.runs if run.result in provider.PENDING]
+        running = [run for run in checks.runs if run.result in provider.PENDING]
+        guarded = (checks.verdict == "pending" and running and not failed
+                   and {run.name for run in running} <= session.required_checks(repo, details.base))
+        if checks.verdict == "pending" and not guarded:
             held.append(f"checks pending: {provider.listed(running) if running else checks.described()}")
         if held:
             raise Failure(f"{details.reference} stays as it is: {'; '.join(held)}; rerun once these clear")
-        print(f"{details.reference} checks passed ({checks.described()})", file=out)
+        if guarded:
+            print(f"{details.reference} checks pending ({provider.listed(running)}), each required by "
+                  f"{details.base}: the host holds the merge until they pass", file=out)
+        else:
+            print(f"{details.reference} checks passed ({checks.described()})", file=out)
         unprefixed = session.ready(repo, number)
         print(f"{details.reference} ready" + (f", its title without {provider.DRAFT_PREFIX.strip()}"
                                               if unprefixed else ""), file=out)

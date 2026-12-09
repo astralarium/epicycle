@@ -354,9 +354,12 @@ class ConfigTest(unittest.TestCase):
             kit_config.Config(config(**changes))
         return str(raised.exception)
 
-    def test_a_config_without_check_commit_is_refused_naming_the_field(self):
-        self.assertIn("check.commit is required", self.refusal(check=None))
+    def test_a_check_object_without_commit_is_refused_naming_the_field(self):
         self.assertIn("check.commit is required", self.refusal(check={"merge": "true"}))
+
+    def test_a_config_without_check_holds_no_check_commit_or_check_merge(self):
+        loaded = kit_config.Config(config(check=None))
+        self.assertEqual((loaded.check_commit, loaded.check_merge), (None, None))
 
     def test_a_config_whose_check_is_a_string_takes_it_as_check_commit_and_check_merge(self):
         loaded = kit_config.Config(config(check="make test"))
@@ -440,6 +443,17 @@ class HookTest(unittest.TestCase):
         git("add", "app/more.txt", cwd=work)
         refused = self.commit(work, "feat: add more", ok=False, env=dict(self.env, KIT_TEST_CHECK_FAIL="1"))
         self.assertIn(f"pre-commit: the check `{CHECK}` failed (exit 1)", refused.stderr)
+        self.assertEqual(git("rev-list", "--count", "HEAD", cwd=work).stdout.strip(), "2")
+
+    def test_the_pre_commit_hook_in_a_repo_without_check_commit_warns_and_passes(self):
+        work = self.dir / "work"
+        work.mkdir()
+        consumer(work, config(check=None), self.env)
+        (work / "code.txt").write_text("code\n")
+        git("add", "code.txt", cwd=work)
+        result = self.commit(work, "feat: add code")
+        self.assertEqual(result.stderr, "pre-commit: warning: work holds no check; declare check.commit in its "
+                                        "epicycle.json\n")
         self.assertEqual(git("rev-list", "--count", "HEAD", cwd=work).stdout.strip(), "2")
 
     def test_pre_commit_runs_check_commit_without_the_hooks_git_variables_in_a_linked_worktree(self):

@@ -1,5 +1,5 @@
-"""The implementer and reviewer agents against their roles, the deliver skill's briefs and the
-conventions block."""
+"""The implementer and reviewer agents against their roles, the deliver skill's briefs, the
+conventions block and the verify block's check."""
 
 import re
 import sys
@@ -19,6 +19,7 @@ IMPLEMENTER = ROOT / "agents" / "implementer.md"
 REVIEWER = ROOT / "agents" / "reviewer.md"
 DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
 CONVENTIONS = ROOT / "blocks" / "conventions.md"
+VERIFY = ROOT / "blocks" / "verify.md"
 SHARED_RUN = 5
 
 IMPLEMENTER_DUTIES = {
@@ -95,6 +96,26 @@ class AgentsTest(unittest.TestCase):
             with self.subTest(duty=duty):
                 self.assertRegex(text, pattern)
         self.assertIn(flat(" ".join(REVIEWS_LINES)), text)
+
+    def test_the_implementer_the_reviewer_and_the_verify_block_name_the_workspace_entrys_check(self):
+        for path in (IMPLEMENTER, REVIEWER, VERIFY):
+            with self.subTest(path=path.name):
+                self.assertIn("the check is `check.commit` of the repo's `epicycle.json`, or, in a repo without its own "
+                              "`epicycle.json`, "
+                              "of the workspace's entry for the repo", flat(body(path)))
+
+    def test_the_implementer_the_reviewer_and_the_verify_block_state_the_no_check_case_as_neither_the_verify_skill_nor_check_commit_giving_a_check(self):
+        no_check = "Where neither the verify skill nor that `check.commit` gives a check, the repo has none"
+        expected = {
+            IMPLEMENTER: no_check + ": run the tests the task adds, and report the missing check under Open.",
+            REVIEWER: no_check + ": run the tests the range adds; the missing check is the user's item, raised by "
+                                 "the orchestrator.",
+            VERIFY: "Where neither this skill's Check per change kind nor that `check.commit` gives a check, the "
+                "repo has none, and the user gets an item proposing one.",
+        }
+        for path, sentence in expected.items():
+            with self.subTest(path=path.name):
+                self.assertIn(sentence, flat(body(path)))
 
     def test_the_implementer_agent_commits_on_the_task_branch_and_leaves_the_landing_to_the_orchestrator(self):
         text = flat(body(IMPLEMENTER))

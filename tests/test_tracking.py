@@ -599,6 +599,52 @@ class FeaturePullTest(HostCase):
         self.assertEqual(self.made()["number"], 31)
         self.assertEqual(self.made()["head"]["repo"]["full_name"], REPO)
 
+    def chained(self, base, w_state="closed", w_pull=(), draft_w=False, v_author="alice", v_pull=()):
+        """feat/x on base, pushed, holding a commit, its issue's Base line naming #17 of feat/w, in
+        w_state, merged through PR 21 with a Feature line, of w_pull's fields, its body included,
+        beside an open draft PR 22 of feat/w where draft_w; #17's Base line naming #16 of feat/v,
+        merged through PR 20 by v_author with no Feature line, of v_pull's fields; origin holding
+        base."""
+        self.workspace("repo")
+        if base != "main":
+            git("push", "-q", "origin", f"main:{base}", cwd=self.ws / "main" / "repo")
+        self.host.issue(REPO, 16, "alice", title="`feat/v`: an old fix", state="closed")
+        self.host.issue(REPO, 17, "alice", title="`feat/w`: a base", body="- Base: #16", state=w_state)
+        self.host.pull(REPO, 20, v_author, head="feat/v", merged=True, created="2026-01-03T00:00:00Z",
+                       **dict(v_pull))
+        self.host.pull(REPO, 21, "alice", head="feat/w", merged=True, **{"body": "- Feature: #17", **dict(w_pull)})
+        if draft_w:
+            self.host.pull(REPO, 22, "alice", head="feat/w", body="- Feature: #17", draft=True)
+        self.feature_issue(body="- Base: #17\n\n## Tasks\n\n- [ ] 1 First: Planned")
+        self.epc("worktree", "add", "feat/x", "--base", base)
+        self.commit(self.ws / "feat-x" / "repo", "feat: work")
+        git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat-x" / "repo")
+
+    def test_epc_sync_resolves_a_features_base_to_the_default_branch_when_its_bases_base_merged_through_a_pr_with_no_feature_line(self):
+        self.chained("main")
+        self.epc("sync")
+        self.assertEqual(self.made()["base"]["ref"], "main")
+
+    def test_a_merged_pr_from_a_forks_branch_of_the_same_name_does_not_count_as_the_bases_merge(self):
+        self.chained("feat/v", v_pull={"head_repo": "owner/repo-fork"})
+        self.epc("sync")
+        self.assertEqual(self.made()["base"]["ref"], "feat/v")
+
+    def test_a_base_whose_pr_with_no_feature_line_merged_into_a_side_branch_stays_the_base(self):
+        self.chained("feat/w", w_state="open", w_pull={"base": "side", "body": ""})
+        self.epc("sync")
+        self.assertEqual(self.made()["base"]["ref"], "feat/w")
+
+    def test_a_base_holding_a_trusted_open_pr_beside_its_merged_one_stays_the_base(self):
+        self.chained("feat/w", w_state="open", draft_w=True)
+        self.epc("sync")
+        self.assertEqual(self.made()["base"]["ref"], "feat/w")
+
+    def test_an_untrusted_authors_merged_pr_whose_feature_line_names_the_bases_issue_counts_as_the_bases_merge(self):
+        self.chained("main", v_author="mallory", v_pull={"body": "- Feature: #16"})
+        self.epc("sync")
+        self.assertEqual(self.made()["base"]["ref"], "main")
+
     def test_a_pr_in_a_public_repo_for_an_issue_in_a_private_one_holds_no_feature_line_with_a_note_and_a_later_landing_makes_no_second_pr(self):
         self.host.repo(REPO, private=True)
         self.workspace("repo", "lib")
@@ -703,6 +749,62 @@ class SettleTest(HostCase):
         self.assertEqual(self.base(41), "main")
         self.assertIn("owner/repo#41 retargeted from feat/x to main", run.stdout)
         self.assertFalse((self.ws / "feat-x").exists(), run.stdout)
+
+    def test_epc_sync_retargets_a_pr_whose_base_merged_through_a_pr_with_no_feature_line(self):
+        self.workspace("repo")
+        self.feature_issue(number=16, branch="feat/w")
+        self.feature_issue(number=17, body="- Base: #16")
+        self.host.pull(REPO, 41, "alice", head="feat/w", merged=True)
+        self.host.pull(REPO, 42, "alice", base="feat/w", head="feat/x", body="- Feature: #17")
+        run = self.epc("sync")
+        self.assertEqual(self.base(42), "main")
+        self.assertIn("owner/repo#42 retargeted from feat/w to main", run.stdout)
+
+    def test_epc_sync_retargets_through_two_merged_bases_rooted_on_a_branch_other_than_the_default(self):
+        self.workspace("repo")
+        self.host.issue(REPO, 16, "alice", title="`feat/w`: a base", state="closed")
+        self.feature_issue(number=17)
+        self.host.pull(REPO, 41, "alice", base="develop", head="feat/w", body="- Feature: #16", merged=True)
+        self.host.pull(REPO, 40, "alice", base="feat/w", head="feat/x", body="- Feature: #17", merged=True)
+        self.host.pull(REPO, 42, "alice", base="feat/x", head="feat/y", body="- Feature: #18")
+        self.epc("sync")
+        self.assertEqual(self.base(42), "develop")
+
+    def test_epc_sync_retargets_a_pr_whose_base_merged_with_no_feature_line_into_the_branch_its_stated_base_gave_way_to(self):
+        self.workspace("repo")
+        self.feature_issue(number=15, branch="feat/u")
+        self.host.issue(REPO, 16, "alice", title="`feat/v`: a base", body="- Base: #15", state="closed")
+        self.feature_issue(number=17, branch="feat/w", body="- Base: #16")
+        self.host.pull(REPO, 40, "alice", base="feat/u", head="feat/v", body="- Feature: #16", merged=True)
+        self.host.pull(REPO, 41, "alice", base="feat/u", head="feat/w", merged=True)
+        self.host.pull(REPO, 42, "alice", base="feat/w", head="feat/x", body="- Feature: #18")
+        run = self.epc("sync")
+        self.assertEqual(self.base(42), "feat/u")
+        self.assertIn("owner/repo#42 retargeted from feat/w to feat/u", run.stdout)
+
+    def test_epc_sync_retargets_a_pr_of_a_repo_without_a_primary_checkout_by_the_hosts_default_branch(self):
+        self.host.repo(LIB, default="trunk")
+        self.host.permission(LIB, "alice", "write")
+        self.workspace("repo", "lib")
+        subprocess.run(["rm", "-rf", str(self.ws / "main" / "lib" / ".git")], check=True)
+        self.feature_issue(number=16, branch="feat/w")
+        self.host.pull(LIB, 5, "alice", base="trunk", head="feat/w", merged=True)
+        self.host.pull(LIB, 6, "alice", base="feat/w", head="feat/x", body="- Feature: owner/repo#18")
+        run = self.epc("sync", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("holds no checkout of lib", run.stdout + run.stderr)
+        self.assertEqual(self.host.pulls[LIB][6]["base"]["ref"], "trunk")
+        self.assertIn("owner/lib#6 retargeted from feat/w to trunk", run.stdout)
+
+    def test_epc_sync_retargets_in_a_checkout_that_cannot_read_origins_default_branch(self):
+        self.stacked()
+        primary = self.ws / "main" / "repo"
+        git("remote", "set-head", "origin", "-d", cwd=primary)
+        git("remote", "set-url", "origin", str(self.ws / ".remotes" / "gone.git"), cwd=primary)
+        run = self.epc("sync", ok=False)
+        self.assertEqual(self.base(42), "main", run.stdout + run.stderr)
+        self.assertNotIn("cannot read the default branch", run.stderr)
+        self.assertIn("owner/repo#42 retargeted from feat/x to main", run.stdout)
 
     def test_epc_sync_retargets_through_two_merged_bases(self):
         self.stacked()

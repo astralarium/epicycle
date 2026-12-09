@@ -72,6 +72,8 @@ class Rule(NamedTuple):
     names: Optional[Callable[[list, list, tuple], list]] = None
     # The pattern a blocked name matches in full.
     bad: Optional[re.Pattern] = None
+    # The fix a FAST_FORWARD rule names; default: work in a task worktree.
+    fix: str = "work in a task worktree"
 
 
 HELP = ("-h", "--help")
@@ -87,6 +89,7 @@ TASK_BRANCH = re.compile(r"(refs/heads/)?task/.+")
 UNSLASHED_REASON = "names a branch without /; name it <type>/<slug>"
 CHECKOUT_REASON = ("switches this checkout to a pull request's branch; for a branch of the repo run "
                    "epc worktree add <branch>")
+MERGE_FIX = "merge in a task worktree, or take a base into a feature: epc worktree merge <feature> [<base>]"
 # Options of `git branch` other than creating one from its first argument: list, delete, move, copy,
 # upstream, describe; and force, which mostly resets an existing branch.
 BRANCH_MODES = ("-f", "--force", "-d", "-D", "--delete", "-m", "-M", "--move", "-c", "-C", "--copy",
@@ -111,6 +114,7 @@ RULES = (
          unless=("--json",)),
     Rule("gh pr checkout", (), EVERY, CHECKOUT_REASON, unless=HELP),
     Rule("gh co", (), EVERY, CHECKOUT_REASON, unless=HELP),
+    Rule("epc host", ("setup",), EVERY, "applies repository settings, which are the user's", unless=HELP),
     Rule("git branch", (), RESOLVED, UNSLASHED_REASON, unless=BRANCH_MODES, names=first_argument, bad=UNSLASHED),
     Rule("git branch", ("-m", "-M", "--move", "-c", "-C", "--copy"), RESOLVED, UNSLASHED_REASON,
          names=last_argument, bad=UNSLASHED),
@@ -132,9 +136,9 @@ RULES = (
     Rule("git rebase", (), FAST_FORWARD, "rewrites the branch", unless=RESUME + HELP),
     Rule("git switch", (), FAST_FORWARD, "changes the checkout's branch", unless=HELP),
     Rule("git merge", (), FAST_FORWARD, "without --ff-only can make a merge commit",
-         unless=("--ff-only",) + RESUME + HELP),
+         unless=("--ff-only",) + RESUME + HELP, fix=MERGE_FIX),
     Rule("git pull", (), FAST_FORWARD, "without --ff-only can make a merge commit",
-         unless=("--ff-only",) + DRY_RUN + HELP),
+         unless=("--ff-only",) + DRY_RUN + HELP, fix=MERGE_FIX),
 )
 
 
@@ -151,6 +155,7 @@ class Options(NamedTuple):
 GIT_OPTIONS = Options(short="Cc", long=frozenset({
     "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source"}))
 GH_OPTIONS = Options(short="R", long=frozenset({"--repo"}))
+EPC_OPTIONS = Options(long=frozenset({"--kit"}))
 GH_VIEW_OPTIONS = Options(short="Rqt", long=frozenset({"--repo", "--json", "--jq", "--template"}))
 SUBCOMMAND_OPTIONS = {
     "git commit": Options(short="mFCct", attached="Su", long=frozenset({
@@ -494,17 +499,18 @@ def shell_script(args):
 
 
 def invocation(name, args, here):
-    """(command, options, arguments, next word, target) of a git or gh command run in `here`, or
-    None.
+    """(command, options, arguments, next word, target) of a git, gh or epc command run in `here`,
+    or None.
 
     The command is `<name> <subcommand>`, or `<name> <subcommand> <action>` where
     SUBCOMMAND_OPTIONS names one (`git worktree add`); the options are (name, value) pairs; the next
     word is the one right after the command; the target is the directory it acts on, None when
     unknown.
     """
-    if name not in ("git", "gh"):
+    if name not in ("git", "gh", "epc"):
         return None
-    found, arguments = read_options(args, GIT_OPTIONS if name == "git" else GH_OPTIONS, first=True)
+    found, arguments = read_options(args, {"git": GIT_OPTIONS, "gh": GH_OPTIONS, "epc": EPC_OPTIONS}[name],
+                                    first=True)
     target = here
     for option, value in found:
         if name == "git" and option == "-C":
@@ -594,7 +600,7 @@ def judge(words, here, stack, checkouts):
         kind = checkouts(target)
         if kind and (rule.where == EVERY or rule.where == RESOLVED and target is not None
                      or kind == FAST_FORWARD_CHECKOUT):
-            place = (" in the primary checkout, a feature worktree or a peer; work in a task worktree"
+            place = (f" in the primary checkout, a feature worktree or a peer; {rule.fix}"
                      if rule.where == FAST_FORWARD else "")
             return f"{named} {rule.reason}{place}", here, stack
     return None, here, stack

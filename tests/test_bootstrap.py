@@ -169,6 +169,11 @@ class BootstrapTest(unittest.TestCase):
             with self.subTest(where=str(where.relative_to(ws))):
                 self.assertEqual(self.epc("worktree", "list", cwd=where), "v0.9.0 worktree list\n")
 
+    def test_epc_guard_h_outside_a_workspace_with_an_empty_cache_runs_the_newest_releases_help(self):
+        for option in ("-h", "--help"):
+            with self.subTest(option=option):
+                self.assertEqual(self.epc("guard", option, cwd=self.outside), f"v0.10.0 guard {option}\n")
+
     def test_the_epc_command_fetches_a_pinned_version_missing_from_the_workspace_into_its_version_folder_and_runs_it_again_without_the_network(self):
         ws = workspace(self.dir / "ws", "v0.9.0")
         self.assertEqual(self.versions(ws), [])
@@ -397,7 +402,6 @@ class PackageTest(unittest.TestCase):
         git("commit", "-qm", "feat: package", cwd=cls.source)
         git("tag", "-a", cls.tag, "-m", f"Release {cls.tag}", cwd=cls.source)
         workflow = WORKFLOW.read_text()
-        cls.trigger = re.search(r"tags:\s*\n\s*- \"([^\"]+)\"", workflow).group(1)
         cls.builds = re.findall(r"- run: python -m build(.*)", workflow)
         for arguments in cls.builds:
             run(sys.executable, "-m", "build", *arguments.split(), cwd=cls.source)
@@ -436,8 +440,7 @@ class PackageTest(unittest.TestCase):
             with self.subTest(cwd=cwd.name):
                 self.assertEqual(run(venv / "bin" / "epc", "doctor", "-v", cwd=cwd, env=env).stdout, expected)
 
-    def test_the_package_builds_at_the_version_of_the_tag_the_release_workflow_runs_for(self):
-        self.assertTrue(re.fullmatch(self.trigger.replace(".", r"\."), self.tag), self.trigger)
+    def test_the_package_builds_at_the_version_of_its_release_tag(self):
         self.assertEqual(len(self.builds), 1, self.builds)
         built = sorted(p.name for p in self.dists.iterdir())
         self.assertEqual(built, [f"epicycle-{self.VERSION}-py3-none-any.whl", f"epicycle-{self.VERSION}.tar.gz"])

@@ -23,18 +23,18 @@ A result a subagent reports counts once you rerun it.
 - An epic is features planned together: an increment, where `AGENTS.md` names increments,
   else work the user asks to plan as one.
 - A task is one implementer pass: one set of files or one vertical slice.
-- A change is a feature of one task.
-- Every feature has its issue, titled "`<branch>`: summary", before work starts; the issue
-  is its plan.
+- A change is a feature of one task. Adopting a repo new to the kit is a change: its task runs
+  `epc install`, then `epc doctor`, in its task worktree, then `epc worktree squash`; the
+  settings doctor names become one `epc issue needs` item proposing `epc host setup`.
+- Every feature's issue, titled "`<branch>`: summary", is its plan, written before work starts.
 
 ## Plan
 
 - A senior-tier subagent writes the epic issue and its feature issues, as sub-issues, from
   `templates/epic.md` and `templates/feature.md`, following the spec, increments and accepted
   designs `AGENTS.md` names. You write a change's feature issue.
-- The epic issue sits in the lead repo. Each repo the epic changes holds its milestone, the
-  description holding `Epic: <owner>/<repo>#<n>`; a public repo's milestone names no private
-  epic.
+- The epic issue sits in the lead repo. Each repo the epic changes holds its milestone, whose
+  description holds `Epic: <owner>/<repo>#<n>`; a public repo's milestone names no private epic.
 - A feature gives its branch, base and repos; each task one repo, goal, interface, files,
   acceptance tests named as sentences, check and Verified by, and the spec sections and
   acceptance entries, where `AGENTS.md` names them.
@@ -48,18 +48,22 @@ A result a subagent reports counts once you rerun it.
 ## Stacking
 
 A feature waiting on review or merge blocks nothing: the next feature stacks on its branch
-(`epc worktree add <branch> --base <parent>`). Wait only when every planned feature waits on
-the user.
+(`epc worktree add <branch> --base <parent>`). It takes the parent's new landings through
+`epc worktree merge <branch>`; a moved `main` reaches it through its parent:
+`epc worktree merge <parent>` first. Wait only when all planned work is the user's.
 
 ## Task loop
 
-Run `epc sync` at the start of each session. Worktrees: a feature's
-`epc worktree add <branch> [--base <ref>] [--repo <name>]`; a task's
-`epc worktree add --task <n> <branch> [--title <title>]`, the title for a fix task. Before a
-feature's first task, the base check passes in its worktree and the epic preconditions
-`AGENTS.md` names hold. Each screen the feature needs is accepted, where `AGENTS.md` names
-accepted designs; else the design skill proposes it and its acceptance goes to the user as an
-item. Tasks with disjoint files and no dependency run at once; the rest in plan order.
+Run `epc sync` at the start of each session. Before a feature's first task, the base check
+passes in its worktree and the epic preconditions `AGENTS.md` names hold. Each screen the
+feature needs is accepted, where `AGENTS.md` names accepted designs; else the design skill
+proposes it and its acceptance goes to the user as an item. `epc` warns at each checkout it adds
+where a repo holds no `check.commit`; on it, raise one `epc pr needs` item per repo once the
+first squash opens the draft PR, proposing a `check.commit`: the verify skill's check, where it
+gives one. Where neither gives a check, skip the base check; each task's check and `check.merge`
+are the tasks' tests. Independent tasks with disjoint files run at once; the rest in plan order.
+Worktrees: a feature's `epc worktree add <branch> [--base <ref>] [--repo <name>]`; a task's
+`epc worktree add --task <n> <branch> [--title <title>]`, the title for a fix task.
 
 1. **Implement.** A worker-tier `implementer` commits each checked step on the task branch.
 2. **Check.** Rerun the task's check on the branch head. Red: the same implementer gets the
@@ -85,14 +89,12 @@ Each route runs once per task:
 - **Dispute**: at the Late fix trigger the implementer disputes a finding; or a finding reopens;
   or a fix undoes an earlier one. A fresh senior-tier `reviewer` rules on the goal, the spec
   text and both positions; the implementer fixes what it upholds; that reviewer confirms once.
-- **Stuck check**: the same check failure twice, or a third red check. One senior-tier
-  `implementer` pass.
+- **Stuck check**: a repeated failure or a third red check. One senior-tier `implementer` pass.
 - **Re-plan**: the implementer needs files outside the task. Re-scope or split the task in
   the feature issue and restart it.
 
-A task still open after its route keeps its folder, branch and In progress line;
-`epc issue needs` on the feature issue puts the open finding to the user. Work continues on
-tasks independent of it.
+A task open after its route keeps its folder, branch and In progress line; `epc issue needs`
+on the feature issue puts the open finding to the user. Tasks independent of it go on.
 
 ## Final review
 
@@ -121,17 +123,15 @@ one, or a fifth iteration ends with one, those left go to the user as an item in
 ## The host
 
 Read issues and PRs through `epc issue view` and `epc pr view`; everything else is plain `gh`.
-Work on the repo's own branches. `epc` keeps the bookkeeping the conventions block lists; leave
-it to `epc`.
+Work on the repo's own branches. Leave the bookkeeping the conventions block lists to `epc`.
 
 ## Close
 
-1. `check.merge`, then the final review; after its last fix task, `check.merge` again on
-   the head.
+1. `check.merge`, then the final review; after its last fix task, `check.merge` on the head.
 2. Make the PR body final from `templates/pr.md`: read it (`epc pr view <n>`) right before
    the write (`gh pr edit <n> --body-file -`), keeping its Feature line and its checked
    boxes. Its Review section holds each ruling with its evidence.
-3. `epc pr ready <n>`; where it names a pending check, `epc watch --pr <n>`, then
+3. `epc pr ready <n>`; where it refuses on a pending check, `epc watch --pr <n>`, then
    `epc pr ready <n>` again. Once it marks the PR ready, arm the command it prints last.
 4. The user merges; then `epc sync`.
 

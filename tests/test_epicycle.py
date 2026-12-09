@@ -5,7 +5,7 @@ The fixture kit is a git repository tagged v0.9.0 and v0.10.0 (tests/fixtures/ki
 kit's bin/epc and lib/epicycle, so each release's installer is the one under test, then the
 kit-update overlay; as strings, v0.10.0 sorts first), served by a local bare
 remote holding the tags and by file:// archives. The tags are annotated with release notes as
-scripts/release writes them. Each consumer is the primary checkout of a one-repo workspace.
+the release workflow writes them. Each consumer is the primary checkout of a one-repo workspace.
 """
 
 import json
@@ -250,7 +250,8 @@ class EpicycleTest(KitTest):
         self.assertEqual(self.versions(path), ["v0.9.0"])
         for name in hooks.NAMES:
             self.assertEqual((path / ".git" / "hooks" / name).read_text(), hooks.shim(name))
-        self.assertEqual(git("status", "--porcelain", cwd=path), "M AGENTS.md")
+        self.assertEqual((path / "CLAUDE.md").read_text(), "@AGENTS.md\n")
+        self.assertEqual(git("status", "--porcelain", cwd=path), "M AGENTS.md\n?? CLAUDE.md")
 
     def test_a_fixture_commit_runs_its_hooks_with_no_epc_on_the_callers_path(self):
         path = self.consumer()
@@ -276,6 +277,17 @@ class EpicycleTest(KitTest):
         for held in (".epicycle", ".claude", ".agents", ".codex"):
             self.assertFalse(os.path.lexists(path / held), held)
         self.assertEqual(run("git", "config", "core.hooksPath", cwd=path, check=False).stdout, "")
+
+    def test_epc_install_in_a_repo_without_a_check_warns_and_installs(self):
+        path = self.consumer(install=False)
+        config = json.loads((path / "epicycle.json").read_text())
+        del config["check"]
+        (path / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
+        result = self.epc(path, "install", "v0.9.0")
+        self.assertIn(f"installed v0.9.0 ({KIT_FIRST[:12]})", result.stdout)
+        self.assertEqual(result.stderr, f"epc: warning: {path.name} holds no check; declare check.commit in its "
+                                        "epicycle.json\n")
+        self.assertEqual(self.pin(path), ("v0.9.0", KIT_FIRST))
 
     def test_epc_install_without_a_version_pins_the_workspaces_version_in_a_checkout_holding_no_pin(self):
         path = self.consumer(install=False, workspace_pin=("v0.10.0", None))
@@ -500,7 +512,8 @@ class EpicycleTest(KitTest):
         path = self.consumer()
         cases = {
             "{": "epicycle.json is not valid JSON",
-            '{"version": "v0.9.0"}': "epicycle.json: check.commit is required",
+            '{"version": "v0.9.0", "check": []}':
+                "epicycle.json: check must be a command or an object holding commit and [merge]",
             json.dumps({"check": "true", "skils": []}):
                 "epicycle.json: unknown field 'skils'; epicycle.json holds version, commit, check, checkout",
         }
@@ -640,7 +653,8 @@ class EpicycleTest(KitTest):
             f"epc doctor: main/consumer: AGENTS.md:{line + 4}: Workflow key Spec: a section of the project's own in AGENTS.md "
             "states it",
             f"epc doctor: main/consumer: AGENTS.md:{line + 5}: Workflow key Gates: the verify skill holds the check per change "
-            "kind, else check.commit of epicycle.json; check.merge of epicycle.json runs at each feature's end, "
+            "kind, else check.commit of the repo's epicycle.json, or, in a repo without its own epicycle.json, of the workspace's entry "
+            "for the repo; check.merge runs at each feature's end, "
             "before its PR is marked ready",
             f"epc doctor: main/consumer: AGENTS.md:{line + 6}: Workflow key Models: deliver and the conventions block state the "
             "model tier per role; delete it",
@@ -652,7 +666,7 @@ class EpicycleTest(KitTest):
         (path / "AGENTS.md").write_text(f"{agents}\n## Workflow\n\n- **Gates**: `true`.\n")
         result = self.epc(path, "doctor", ok=False)
         self.assertIn("Workflow key Gates: ", result.stderr)
-        self.assertIn("check.merge of epicycle.json runs at each feature's end, before its PR is marked ready",
+        self.assertIn("check.merge runs at each feature's end, before its PR is marked ready",
                       result.stderr)
 
     def test_epc_doctors_plan_home_names_the_epic_issue_and_its_feature_issues(self):
@@ -771,7 +785,7 @@ class DefaultVersionTest(KitTest):
             path = self.consumer(install=False, ws="unpinned")
             result = self.epc(path, "update", ok=False)
             self.assertEqual(result.stderr, "epc update: epicycle.json: version is required; epc install pins it\n"
-                                            "epicycle.json: commit is required; epc install pins it\n")
+                                            "epc update: epicycle.json: commit is required; epc install pins it\n")
             self.assertEqual(self.versions(path), [])
         with self.subTest(pin="a number"):
             path = self.consumer(ws="number")

@@ -1,6 +1,7 @@
 # Development
 
-Workflow and conventions: `AGENTS.md`. The consumer interface: `README.md`.
+What a user needs: `README.md`. Workflow and conventions: `AGENTS.md`. Commands and config
+fields: the `bin/epc` header.
 
 ## Setup
 
@@ -9,11 +10,17 @@ The kit runs on git 2.39 or later and Python 3.9 or later. Git 2.39 is the oldes
 stated here. `GIT_FLOOR` in `lib/epicycle/config.py` holds it: the commands that change a workspace refuse a
 git below it, and `epc doctor` names one.
 
-Once per machine, build the kit's workspace (`README.md`, Install):
+Once per machine, build the kit's workspace:
 
 ```sh
 pipx install epicycle
 epc clone https://github.com/astralarium/epicycle.git   # or, in a clone: epc convert
+```
+
+A cloud environment's setup script:
+
+```sh
+pipx install epicycle && epc convert .
 ```
 
 The workspace pins `main`: every command runs the working tree of the primary checkout,
@@ -22,19 +29,78 @@ The workspace pins `main`: every command runs the working tree of the primary ch
 After editing a block in `blocks/`, copy its text between its markers in `AGENTS.md` or the
 `verify` skill.
 
+## Layout
+
+| Path | Holds |
+|---|---|
+| `skills/`, `agents/` | skills and subagents; the workspace links them all, each agent also as a Codex agent in `.codex/agents/<name>.toml` |
+| `blocks/` | shared text a project keeps between `<!-- epicycle:<name> -->` markers: `conventions`, `verify`, `ui-workflow`, `ui-driver`, `workspace` |
+| `hooks/` | git hooks |
+| `bin/` | `epc` and the commit checker |
+| `lib/` | modules behind `bin/` |
+| `pyproject.toml`, `packaging/`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py` | the PyPI package `epicycle`, installing the `epc` command |
+
+## The consumer interface
+
+A workspace holds a project's repos and, in `.epicycle/<version>/`, each kit release they pin.
+A repo holds for the kit what follows; `epc install` writes the conventions block and
+`CLAUDE.md` where they are missing, and, in a task worktree, a missing config:
+
+| Item | Where |
+|---|---|
+| Conventions | `AGENTS.md`, the `conventions` block; a `CLAUDE.md` imports it with a line `@AGENTS.md` |
+| Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `conventions` block |
+| Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, if any | `AGENTS.md`, the project's own sections naming them; deliver and the agents follow what it names |
+| Kit config | `epicycle.json` (fields: the `bin/epc` header) |
+| The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.commit` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
+| UI driver, if any | a workflow skill opening with `ui-workflow` (then Driver, Launch and session, Limits) and a driver agent opening with `ui-driver` (then Tools, App notes); a Codex `.toml` agent holds its block in `developer_instructions` |
+
+Each block names the project sections that follow it. `epc update`, in one change on a branch,
+moves the pin and prints the release notes since it, the `BREAKING CHANGE:` footers naming the
+edits each consumer makes.
+
 ## Git hooks and agent guard
 
 | Hook | Refuses |
 |---|---|
-| `pre-commit` | a commit whose marked blocks differ from `blocks/`, or while `./check` fails (`epicycle.json` check.commit) |
+| `pre-commit` | a commit whose marked blocks differ from `blocks/`, or while `./check` fails (`epicycle.json` check.commit); a repo without check.commit passes with a warning |
 | `commit-msg` | a message outside the Git section of `AGENTS.md`; any well-formed scope passes |
 | `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch |
 
-`git push --no-verify`, the user's own override, skips `pre-push` and its Git LFS upload.
+`git push --no-verify`, the user's own override, skips `pre-push` and its Git LFS upload. Git LFS
+is on where a tracked `.gitattributes` sets `filter=lfs` on a non-comment line.
 
 The agent guard, `epc guard`, runs from the workspace's `.claude/settings.json` (Claude Code)
 and `.codex/hooks.json` (Codex: approve the hook with `/hooks`, again after a change to
-`.codex/hooks.json`).
+`.codex/hooks.json`). Another agent's pre-command hook calls it with
+`exec epc guard --cwd "$PWD" -- "$1"`, `$1` the command about to run. To see it at work, ask an
+agent to run `git stash drop 'stash@{9999}'`: the guard blocks it; unguarded, git reports that
+no such stash exists.
+
+## Repository settings
+
+The kit expects these settings of each repo on GitHub. `epc doctor` prints a line for each one
+that differs, with its fix, and one naming those its token cannot read; they leave its result
+as it is.
+
+| Setting | Why |
+|---|---|
+| Merge commits only: squash and rebase merging off | a feature's task commits and their `Task:` trailers stay in the history |
+| Auto-merge off | the user merges each PR |
+| Automatically delete head branches on | `epc sync` removes merged features; GitHub retargets a stacked PR to its merged base's base |
+| The default branch protected: a pull request before merging, force pushes and deletion blocked, admins included | every change reaches it through a PR the user merges |
+| Its CI checks required, by a ruleset or the branch protection | each check a PR gets, read from the head of the PR last merged into the default branch, passes before a merge |
+
+Each branch rule counts where a ruleset with an empty bypass list gives it (`pull_request`,
+`non_fast_forward`, `deletion`) or the branch protection gives it with admins included.
+Reading the merge methods, the branch protection and a ruleset's bypass list takes a token
+with admin access.
+
+A repo whose origin is a fork expects one setting: issues on, which a new fork starts with off.
+Its default branch mirrors upstream's and takes no merges: the settings above are upstream's.
+
+`epc host setup`, the user's command alone, prints each change and makes them once the user
+confirms. It creates or updates the repo's rulesets `default branch rules` and `required checks`.
 
 ## Tests
 
@@ -57,18 +123,21 @@ PATH="<build venv>/bin:$PATH" ./check --full
 
 ## Releases
 
-From a clean checkout, with the build venv of Tests on PATH, as the release runs
-`./check --full`:
+Once, before the first run: the GitHub environment `pypi` deploys from the branch `main`
+(Settings, Environments, `pypi`, Deployment branches and tags), as the release workflow
+publishes from a run on `main`.
+
+Run the `release` workflow (`.github/workflows/release.yml`) on `main`, from Actions or:
 
 ```sh
-PATH="<build venv>/bin:$PATH" scripts/release
+gh workflow run release            # add -f major=true for the next major (v1.0.0 from 0.x)
 ```
 
-It tags `origin/main` as the next `vMAJOR.MINOR.PATCH` and pushes the tag; the commits since
-the previous tag pick the bump (`v0.1.0` first). The tag message holds the `BREAKING CHANGE:`
-footers since the previous tag (`First release` for the first). `--major` cuts the next major
-(`v1.0.0` from 0.x). The bump rules and what it refuses: its header.
-
-The tag runs `.github/workflows/release.yml`, which builds the PyPI package `epicycle`
-(`pyproject.toml`) at the tag's version and publishes it through PyPI trusted publishing, from
-the GitHub environment `pypi`.
+It runs `./check --full` on `main` through the check workflow, tags `main` as the next
+`vMAJOR.MINOR.PATCH`, pushes the tag, and builds the PyPI package `epicycle` (`pyproject.toml`)
+at the tag's version and publishes it through PyPI trusted publishing, from the GitHub
+environment `pypi`. The commits since the previous tag pick the bump; the tag message holds
+their `BREAKING CHANGE:` footers. The bump rules and what it refuses: the header of
+`lib/epicycle/release.py`. A run failing after its tag is pushed resumes with "Re-run failed
+jobs". A new run refuses while `main`'s head carries that tag; once `main` moves, it releases the
+next version, and the failed version stays unpublished.

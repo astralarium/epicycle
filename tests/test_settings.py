@@ -1,0 +1,291 @@
+"""epc doctor's read of each repo's settings on its code host and epc host setup's changes,
+against a stub GitHub API on 127.0.0.1; the repo is test_epicycle's fixture consumer, the primary
+checkout of a one-repo workspace that passes epc doctor, its origin on GitHub."""
+
+import json
+import subprocess
+import unittest
+
+import test_epicycle
+from hoststub import HostStub
+from test_epicycle import EPC, KitTest
+
+REPO = "owner/consumer"
+SHA = "f" * 40
+PULL_REQUESTS = "Settings > General > Pull Requests"
+RULESETS = "Settings > Rules > Rulesets"
+
+
+def setUpModule():
+    test_epicycle.setUpModule()
+
+
+def tearDownModule():
+    test_epicycle.tearDownModule()
+
+
+class HostCase(KitTest):
+    """The workspace and the stub host serving its repo."""
+
+    def setUp(self):
+        super().setUp()
+        self.host = HostStub().__enter__()
+        self.addCleanup(self.host.__exit__)
+        self.host.repo(REPO)
+        self.ws = self.consumer().parent.parent
+        config = json.loads((self.ws / "epicycle.json").read_text())
+        config["repos"]["consumer"]["remotes"]["origin"] = f"https://github.com/{REPO}.git"
+        (self.ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
+        self.env = dict(self.env, **self.host.env())
+
+    def doctor(self):
+        """The lines epc doctor prints about the repo's settings, after checking it passed, printed
+        nothing on stderr and wrote nothing."""
+        run = self.epc(self.ws, "doctor")
+        self.assertEqual(self.host.writes, [])
+        self.assertEqual(run.stderr, "")
+        return [line for line in run.stdout.splitlines() if REPO in line]
+
+
+class SettingsTest(HostCase):
+
+    def test_epc_doctor_names_each_repository_setting_that_differs_from_the_kits_with_its_fix(self):
+        self.host.settings(REPO, reported=["test"], allow_merge_commit=False, allow_squash_merge=True,
+                           allow_rebase_merge=True, allow_auto_merge=True, delete_branch_on_merge=False,
+                           protection={"allow_force_pushes": {"enabled": True}, "allow_deletions": {"enabled": True},
+                                       "enforce_admins": {"enabled": False}})
+        self.host.check_run(REPO, SHA, "lint")
+        self.assertEqual(self.doctor(), [
+            f"epc doctor: main/consumer: {REPO} refuses merge commits; allow them in {PULL_REQUESTS}",
+            f"epc doctor: main/consumer: {REPO} allows squash merging; turn it off in {PULL_REQUESTS}",
+            f"epc doctor: main/consumer: {REPO} allows rebase merging; turn it off in {PULL_REQUESTS}",
+            f"epc doctor: main/consumer: {REPO} allows auto-merge; turn it off in {PULL_REQUESTS}",
+            f"epc doctor: main/consumer: {REPO} keeps head branches after a merge; turn on Automatically delete head "
+            f"branches in {PULL_REQUESTS}",
+            f"epc doctor: main/consumer: {REPO}'s main allows force pushes; block them in {RULESETS}",
+            f"epc doctor: main/consumer: {REPO}'s main allows its deletion; restrict deletions in {RULESETS}",
+            f"epc doctor: main/consumer: {REPO}'s main lets admins bypass its protection; turn on Do not allow "
+            "bypassing the above settings in Settings > Branches, or give the rules by a ruleset",
+            f"epc doctor: main/consumer: {REPO}'s main requires no check lint of those a merged PR's head reports; "
+            f"require them in a ruleset, {RULESETS}"])
+        self.host.settings(REPO, reported=["test"], protection=False)
+        self.assertEqual(self.doctor(), [
+            f"epc doctor: main/consumer: {REPO}'s main takes changes without a pull request; require one in {RULESETS}",
+            f"epc doctor: main/consumer: {REPO}'s main allows force pushes; block them in {RULESETS}",
+            f"epc doctor: main/consumer: {REPO}'s main allows its deletion; restrict deletions in {RULESETS}",
+            f"epc doctor: main/consumer: {REPO}'s main requires no check lint of those a merged PR's head reports; "
+            f"require them in a ruleset, {RULESETS}"])
+
+    def test_epc_doctor_names_a_ruleset_admins_can_bypass_as_a_setting_that_differs(self):
+        self.host.settings(REPO, reported=["test"], rules=["pull_request", "non_fast_forward", "deletion"],
+                           bypass=["RepositoryRole"], protection=False)
+        self.assertEqual(self.doctor(), [
+            f"epc doctor: main/consumer: {REPO}'s main lets its ruleset's bypass list skip the rules; empty the bypass "
+            f"list in {RULESETS}"])
+
+    def test_epc_doctor_names_a_rule_only_a_ruleset_admins_can_bypass_gives_beside_a_protection_including_admins(self):
+        self.host.settings(REPO, reported=["test"], rules=["pull_request"], bypass=["RepositoryRole"],
+                           protection={"required_pull_request_reviews": None})
+        self.assertEqual(self.doctor(), [
+            f"epc doctor: main/consumer: {REPO}'s main lets its ruleset's bypass list skip the rules; empty the bypass "
+            f"list in {RULESETS}"])
+
+    def test_epc_doctor_passes_a_ruleset_admins_can_bypass_beside_a_full_protection_including_admins(self):
+        self.host.settings(REPO, reported=["test"], rules=["pull_request", "non_fast_forward", "deletion"],
+                           bypass=["RepositoryRole"])
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_doctor_names_a_setting_it_cannot_read_as_unread(self):
+        self.host.settings(REPO, reported=["test"], allow_merge_commit=None, allow_squash_merge=None,
+                           allow_rebase_merge=None, allow_auto_merge=None, delete_branch_on_merge=None)
+        self.host.deny(f"/repos/{REPO}/branches/main/protection", 403, "Must have admin rights to Repository.")
+        self.host.deny(f"/repos/{REPO}/commits/{SHA}/check-runs", 403)
+        self.assertEqual(self.doctor(), [
+            f"epc doctor: main/consumer: {REPO}'s settings unread: merge commits, squash merging, rebase merging, "
+            "auto-merge, head branch deletion, pull request required, force pushes blocked, deletion restricted, "
+            "admins included: a token with admin access reads them; required checks: 403 Forbidden from "
+            f"{self.host.url}/repos/{REPO}/commits/{SHA}/check-runs?per_page=100"])
+        self.host.deny(f"/repos/{REPO}/commits/{SHA}/check-runs", None)
+        self.host.settings(REPO, reported=["test"], rules=["pull_request", "non_fast_forward", "deletion"],
+                           bypass=None, protection=False)
+        self.assertEqual(self.doctor(), [
+            f"epc doctor: main/consumer: {REPO}'s settings unread: admins included: a token with admin access reads "
+            "them"])
+        self.host.down()
+        self.assertEqual(self.doctor(), [
+            f"epc doctor: main/consumer: {REPO}'s settings are unread: 503 Service Unavailable from {self.host.url}"
+            f"/repos/{REPO}"])
+
+    def test_epc_doctor_names_the_required_checks_of_a_repo_with_no_merged_pr_as_unread(self):
+        self.host.settings(REPO, merged=None)
+        self.assertEqual(self.doctor(), [
+            f"epc doctor: main/consumer: {REPO}'s settings unread: required checks: no PR merged into main"])
+
+    def test_epc_doctor_prints_no_settings_line_for_a_repo_whose_settings_match(self):
+        self.host.settings(REPO, reported=["test"])
+        self.host.status(REPO, SHA, "test", "success")
+        self.assertEqual(self.doctor(), [])
+        self.host.settings(REPO, reported=["test"], rules=["pull_request", "non_fast_forward", "deletion"],
+                           protection=False)
+        self.assertEqual(self.doctor(), [])
+
+
+class HostSetupTest(HostCase):
+    GIVES = "a pull request, blocked force pushes and restricted deletion, its bypass list empty"
+    BRANCH_RULES = f"{REPO}'s main: create a ruleset requiring {GIVES}"
+    CHECKS = f"{REPO}'s main: create a ruleset requiring the checks lint, test"
+
+    def setup(self, *args, answer=None, ok=True):
+        """epc host setup run with args, answer typed at its prompt."""
+        run = subprocess.run([str(EPC), "host", "setup", *args], cwd=self.ws, env=self.env, capture_output=True,
+                             text=True, input=answer or "")
+        self.assertEqual(run.returncode == 0, ok, run.stdout + run.stderr)
+        return run
+
+    def differing(self, **fields):
+        """Settings that differ in two repo fields, the branch rules and a check, beside fields."""
+        self.host.settings(REPO, reported=["test"], allow_squash_merge=True, allow_auto_merge=True,
+                           protection=False, **fields)
+        self.host.check_run(REPO, SHA, "lint")
+
+    def test_epc_host_setup_dry_run_prints_each_change_and_writes_nothing(self):
+        self.differing()
+        run = self.setup("--dry-run")
+        self.assertEqual(run.stdout.splitlines(), [
+            f"epc host setup: {REPO}: turn squash merging off",
+            f"epc host setup: {REPO}: turn auto-merge off",
+            f"epc host setup: {self.BRANCH_RULES}",
+            f"epc host setup: {self.CHECKS}",
+            "epc host setup: 4 changes; --dry-run makes none"])
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_host_setup_names_an_unread_setting_and_finds_nothing_to_change_among_the_settings_read(self):
+        self.host.settings(REPO, reported=["test"], rules=["pull_request", "non_fast_forward", "deletion"],
+                           bypass=None, protection=False)
+        self.assertEqual(self.setup().stdout.splitlines(), [
+            f"epc host setup: {REPO}'s settings unread: admins included: a token with admin access reads them",
+            "epc host setup: nothing to change among the settings read"])
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_host_setup_applies_the_changes_once_confirmed(self):
+        self.differing()
+        self.assertEqual(self.setup(answer="n\n").stdout.splitlines()[-1], "epc host setup: none made")
+        self.assertEqual(self.host.writes, [])
+        run = self.setup(answer="y\n")
+        self.assertEqual(run.stdout.splitlines()[-4:], [
+            f"epc host setup: made: {REPO}: turn squash merging off",
+            f"epc host setup: made: {REPO}: turn auto-merge off",
+            f"epc host setup: made: {self.BRANCH_RULES}: ruleset 2",
+            f"epc host setup: made: {self.CHECKS}: ruleset 3"])
+        writes = self.host.writes
+        self.assertEqual(writes[0], (f"/repos/{REPO}", {"allow_squash_merge": False, "allow_auto_merge": False}))
+        self.assertEqual([(path, data["bypass_actors"], [rule["type"] for rule in data["rules"]])
+                          for path, data in writes[1:]],
+                         [(f"/repos/{REPO}/rulesets", [], ["pull_request", "non_fast_forward", "deletion"]),
+                          (f"/repos/{REPO}/rulesets", [], ["required_status_checks"])])
+        self.assertEqual(writes[2][1]["rules"][0]["parameters"]["required_status_checks"],
+                         [{"context": "lint"}, {"context": "test"}])
+        del writes[:]
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_host_setup_updates_its_checks_ruleset_once_a_new_check_appears(self):
+        self.differing()
+        self.setup(answer="y\n")
+        self.host.check_run(REPO, SHA, "build")
+        del self.host.writes[:]
+        run = self.setup(answer="y\n")
+        self.assertEqual(run.stdout.splitlines()[-1], f"epc host setup: made: {REPO}'s main: update ruleset 3, "
+                                                      "required checks, to require the checks build, lint, test: "
+                                                      "ruleset 3")
+        (path, data), = self.host.writes
+        self.assertEqual(path, f"/repos/{REPO}/rulesets/3")
+        self.assertEqual(data["rules"], [{"type": "required_status_checks", "parameters": {
+            "strict_required_status_checks_policy": False,
+            "required_status_checks": [{"context": "lint"}, {"context": "test"}, {"context": "build"}]}}])
+        self.assertEqual(data["conditions"], {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}})
+        del self.host.writes[:]
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_host_setup_empties_the_bypass_list_of_its_branch_rules_ruleset_and_keeps_its_rules(self):
+        self.differing()
+        self.setup(answer="y\n")
+        self.host.answers[f"/repos/{REPO}/rulesets/2"]["bypass_actors"] = [
+            {"actor_type": "RepositoryRole", "bypass_mode": "always"}]
+        del self.host.writes[:]
+        run = self.setup(answer="y\n")
+        self.assertEqual(run.stdout.splitlines()[-1], f"epc host setup: made: {REPO}'s main: update ruleset 2, "
+                                                      f"default branch rules, to require {self.GIVES}: ruleset 2")
+        (path, data), = self.host.writes
+        self.assertEqual((path, data["bypass_actors"], [rule["type"] for rule in data["rules"]]),
+                         (f"/repos/{REPO}/rulesets/2", [], ["pull_request", "non_fast_forward", "deletion"]))
+        del self.host.writes[:]
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_host_setup_enables_a_disabled_ruleset_of_the_kits_name_adds_the_default_branch_and_doctor_then_names_nothing(self):
+        self.differing()
+        self.host.create_ruleset(REPO, {
+            "name": "required checks", "target": "branch", "enforcement": "disabled", "bypass_actors": [],
+            "conditions": {"ref_name": {"include": ["refs/heads/release"], "exclude": []}},
+            "rules": [{"type": "required_status_checks", "parameters": {
+                "required_status_checks": [{"context": "test"}]}}]})
+        change = (f"{REPO}'s main: update ruleset 2, required checks, to require the checks lint, test; enable it; "
+                  "add the default branch to it")
+        self.assertIn(f"epc host setup: {change}", self.setup("--dry-run").stdout.splitlines())
+        run = self.setup(answer="y\n")
+        self.assertEqual(run.stdout.splitlines()[-1], f"epc host setup: made: {change}: ruleset 2")
+        path, data = self.host.writes[-1]
+        self.assertEqual(path, f"/repos/{REPO}/rulesets/2")
+        self.assertEqual((data["enforcement"], data["target"], data["conditions"]), (
+            "active", "branch", {"ref_name": {"include": ["refs/heads/release", "~DEFAULT_BRANCH"], "exclude": []}}))
+        self.assertEqual(data["rules"][0]["parameters"]["required_status_checks"],
+                         [{"context": "test"}, {"context": "lint"}])
+        del self.host.writes[:]
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_host_setup_leaves_an_organization_ruleset_of_the_kits_name_alone_and_creates_the_repos_own(self):
+        self.differing()
+        self.host.org_ruleset(REPO, "required checks")
+        run = self.setup(answer="y\n")
+        self.assertEqual(run.stdout.splitlines()[-1], f"epc host setup: made: {self.CHECKS}: ruleset 4")
+        self.assertEqual([path for path, _ in self.host.writes],
+                         [f"/repos/{REPO}", f"/repos/{REPO}/rulesets", f"/repos/{REPO}/rulesets"])
+        del self.host.writes[:]
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_host_setup_reports_a_change_the_host_refuses_and_makes_the_rest(self):
+        self.differing()
+        self.host.refuse(f"/repos/{REPO}", 403)
+        run = self.setup(answer="y\n", ok=False)
+        self.assertEqual(run.stderr.splitlines(), [
+            f"epc host setup: failed: {REPO}: turn {name} off: 403 Forbidden from {self.host.url}/repos/{REPO}"
+            for name in ("squash merging", "auto-merge")])
+        self.assertEqual(run.stdout.splitlines()[-2:], [f"epc host setup: made: {self.BRANCH_RULES}: ruleset 2",
+                                                        f"epc host setup: made: {self.CHECKS}: ruleset 3"])
+
+    def test_epc_doctor_names_a_fork_whose_issues_are_off(self):
+        self.differing(fork=True, has_issues=False)
+        self.assertEqual(self.doctor(), [
+            f"epc doctor: main/consumer: {REPO} is a fork with issues off; turn on Issues in Settings > General > "
+            "Features"])
+
+    def test_epc_doctor_names_none_of_a_forks_merge_protection_or_ruleset_settings(self):
+        self.differing(fork=True, allow_merge_commit=False, delete_branch_on_merge=False)
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_host_setup_turns_a_forks_issues_on_and_leaves_its_branch_rules_and_merge_settings(self):
+        self.differing(fork=True, has_issues=False)
+        run = self.setup(answer="y\n")
+        self.assertEqual(run.stdout.splitlines()[-1], f"epc host setup: made: {REPO}: turn issues on")
+        self.assertEqual(self.host.writes, [(f"/repos/{REPO}", {"has_issues": True})])
+        del self.host.writes[:]
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_host_setup_dry_run_on_a_fork_prints_the_issues_change_alone(self):
+        self.differing(fork=True, has_issues=False)
+        self.assertEqual(self.setup("--dry-run").stdout.splitlines(), [
+            f"epc host setup: {REPO}: turn issues on", "epc host setup: 1 change; --dry-run makes none"])
+        self.assertEqual(self.host.writes, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

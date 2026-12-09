@@ -162,6 +162,11 @@ BLOCKED_EVERYWHERE = [
     "git push origin +task/epic/01-data/1",
     "git push origin task/epic/01-data/1:epic/01-data",
     "git push origin refs/heads/task/epic/01-data/1",
+    # repository settings
+    "epc host setup",
+    "epc host setup --dry-run",
+    "epc --kit 0.2.0 host setup",
+    ".epicycle/main/bin/epc host setup",
 ]
 
 # Blocked in the primary checkout and a feature worktree; they pass in a task worktree.
@@ -377,6 +382,8 @@ ALLOWED = [
     "git push origin +epic/01-data",
     "git config pull.rebase true",
     "git config core.hooksPath /dev/null",
+    "epc host setup -h",
+    "epc doctor",
 ]
 
 # (want, checkout, command): 2 blocked, 0 allowed.
@@ -752,6 +759,17 @@ class RuleTest(unittest.TestCase):
     def test_the_guard_blocks_gh_issue_view_c_and_names_epc_issue_view(self):
         for cwd in self.checkouts():
             self.assert_blocked_naming("gh issue view 7 -c", cwd, "run epc issue view <n>")
+
+    def test_the_guards_refusal_of_git_merge_and_git_pull_in_a_feature_worktree_names_epc_worktree_merge(self):
+        for command in ("git merge main", "git pull origin main"):
+            self.assert_blocked_naming(command, FEATURE, "epc worktree merge <feature> [<base>]")
+
+    def test_the_guard_blocks_an_agent_running_epc_host_setup(self):
+        for cwd in self.checkouts():
+            result = judged("epc host setup", cwd)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stderr.strip(), "Blocked by epc guard: epc host setup applies repository "
+                                                    "settings, which are the user's (AGENTS.md, Git).")
 
     def test_the_guard_blocks_gh_pr_checkout_and_gh_co(self):
         for command in ("gh pr checkout 12", "gh co 12"):

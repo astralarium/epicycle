@@ -1,22 +1,18 @@
-"""scripts/release against a local bare remote, run with only git and python3 on PATH.
-
-The kit here is a throwaway checkout of the remote whose ./check fails once a file named `red`
-exists, so a commit pushed to the remote's main turns ./check red there alone; it fails a run
-without --full too. The stub ./check is in tests/fixtures/release.
-"""
+"""lib/epicycle/release.py in a throwaway repository, run with only git and python3 on PATH, and the
+shape of the release workflow, .github/workflows/release.yml, read with the standard library."""
 
 import os
+import re
 import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from test_epicycle import ENV, FIXTURES, ROOT, git, run
+from test_epicycle import ENV, ROOT, git, run
 from test_commit_message import FOOTER_CASES, bang_message
 
-RELEASE = ROOT / "scripts" / "release"
-STUBS = FIXTURES / "release"
+WORKFLOWS = ROOT / ".github" / "workflows"
 
 
 def setUpModule():
@@ -33,95 +29,49 @@ class ReleaseTest(unittest.TestCase):
         self.start()
 
     def start(self):
-        """A fresh remote, the kit's checkout of it, another clone pushing to it and a PATH of git and
-        python3 alone."""
+        """A fresh repository with one commit and a PATH of git and python3 alone."""
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
-        self.remote = self.dir / "remote.git"
-        seed = self.dir / "seed"
-        run("git", "init", "-q", "-b", "main", seed, cwd=self.dir)
-        shutil.copy2(STUBS / "check", seed / "check")
-        git("add", "-A", cwd=seed)
-        git("commit", "-qm", "feat: start", cwd=seed)
-        run("git", "clone", "-q", "--bare", seed, self.remote, cwd=self.dir)
-        self.kit = self.dir / "kit"
-        self.other = self.dir / "other"
-        for clone in (self.kit, self.other):
-            run("git", "clone", "-q", self.remote, clone, cwd=self.dir)
+        self.repo = self.dir / "repo"
+        run("git", "init", "-q", "-b", "main", self.repo, cwd=self.dir)
+        git("commit", "-q", "--allow-empty", "-m", "feat: start", cwd=self.repo)
         tools = self.dir / "bin"
         tools.mkdir()
         os.symlink(shutil.which("git", path=ENV["PATH"]), tools / "git")
         os.symlink(sys.executable, tools / "python3")
-        self.env = dict(ENV, PATH=str(tools))
+        self.env = dict(ENV, PATH=str(tools), PYTHONPATH=str(ROOT / "lib"))
 
-    def push(self, message, *files):
-        """A commit on the remote's main, made from another clone."""
-        for name in files:
-            (self.other / name).write_text(name + "\n")
-        git("add", "-A", cwd=self.other)
-        git("commit", "-q", "--allow-empty", "-m", message, cwd=self.other)
-        git("push", "-q", "origin", "main", cwd=self.other)
-        return git("rev-parse", "HEAD", cwd=self.other)
+    def commit(self, message):
+        git("commit", "-q", "--allow-empty", "-m", message, cwd=self.repo)
+        return git("rev-parse", "HEAD", cwd=self.repo)
 
     def release(self, *args):
-        return run(RELEASE, *args, cwd=self.kit, env=self.env, check=False)
+        return run("python3", "-B", "-m", "epicycle.release", *args, cwd=self.repo, env=self.env, check=False)
 
-    def released(self, *args):
+    def released(self, tag, *args):
         result = self.release(*args)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((result.returncode, result.stdout), (0, f"{tag}\n"), result.stderr)
         return result
 
     def tag(self, name):
-        """An annotated tag on the remote's main, made from another clone."""
-        git("tag", "-a", name, "-m", f"Release {name}", cwd=self.other)
-        git("push", "-q", "origin", f"refs/tags/{name}", cwd=self.other)
+        git("tag", "-a", name, "-m", f"Release {name}", cwd=self.repo)
 
-    def remote_tags(self):
-        return git("for-each-ref", "--sort=version:refname", "--format=%(refname:short)", "refs/tags",
-                   cwd=self.remote).split()
-
-    def tag_notes(self, tag):
-        return git("tag", "--list", "--format=%(contents)", tag, cwd=self.kit)
+    def tags(self):
+        return git("tag", "--list", "--sort=version:refname", cwd=self.repo).split()
 
     def assert_released(self, tag, commit, notes):
-        self.assertEqual(git("cat-file", "-t", tag, cwd=self.kit), "tag")
-        self.assertEqual(git("rev-parse", f"{tag}^{{commit}}", cwd=self.kit), commit)
-        self.assertEqual(self.tag_notes(tag), notes)
-        self.assertEqual(git("rev-parse", f"{tag}^{{commit}}", cwd=self.remote), commit)
-        self.assertEqual(git("cat-file", "-p", tag, cwd=self.remote).partition("\n\n")[2].strip(), notes)
+        self.assertEqual(git("cat-file", "-t", tag, cwd=self.repo), "tag")
+        self.assertEqual(git("rev-parse", f"{tag}^{{commit}}", cwd=self.repo), commit)
+        self.assertEqual(git("tag", "--list", "--format=%(contents)", tag, cwd=self.repo), notes)
 
-    def assert_refused(self, result, reason, tags):
+    def assert_refused(self, reason, tags):
+        result = self.release()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn(reason, result.stderr)
-        self.assertEqual(self.remote_tags(), tags)
-        self.assertEqual(git("tag", "--list", "--sort=version:refname", cwd=self.kit).split(), tags)
+        self.assertEqual(self.tags(), tags)
+        return result
 
-    def test_scripts_release_cuts_v0_1_0_as_the_first_release_and_v1_0_0_with_major(self):
-        self.push("feat!: an early change\n\nBREAKING CHANGE: an early change")
-        first = self.push("feat: more")
-        self.released()
-        self.assert_released("v0.1.0", first, "First release")
-        head = self.push("fix: settle")
-        self.released("--major")
-        self.assert_released("v1.0.0", head, "No breaking changes.")
-        self.assertEqual(self.remote_tags(), ["v0.1.0", "v1.0.0"])
-
-    def test_scripts_release_tags_origin_main_as_the_next_semantic_version_with_the_breaking_change_footers_as_its_message_and_creates_no_github_release(self):
-        self.assertIsNone(shutil.which("gh", path=self.env["PATH"]))
-        self.push("feat!: an early change\n\nBREAKING CHANGE: rename an early field")
-        self.released()
-        self.push("feat(blocks)!: rename a block\n\nBody.\n\nBREAKING CHANGE: rename the block marker\n"
-                  "  `<!-- epicycle:old -->` to `new` in AGENTS.md\n\nRefs: #1\n")
-        self.push("fix: a plain fix\n\nBody without a footer.\n")
-        head = self.push("feat!: drop a key\n\nBREAKING CHANGE: remove the Spec key from ## Workflow\n")
-        self.released()
-        self.assert_released("v0.2.0", head, "- rename the block marker `<!-- epicycle:old -->` to `new` in AGENTS.md\n"
-                                             "- remove the Spec key from ## Workflow")
-        self.assertNotEqual(git("rev-parse", "HEAD", cwd=self.kit), head)
-        self.assertEqual(git("for-each-ref", "--format=%(refname)", cwd=self.remote).split(),
-                         ["refs/heads/main", "refs/tags/v0.1.0", "refs/tags/v0.2.0"])
-
-    def test_scripts_release_bumps_the_major_for_a_breaking_change_the_minor_for_a_feat_and_the_patch_otherwise_and_the_minor_for_a_breaking_change_below_1_0(self):
-        self.released()
+    def test_the_next_version_follows_the_commits_since_the_previous_tag_a_breaking_change_bumps_the_minor_below_1_0_a_feat_the_minor_else_the_patch(self):
+        self.released("v0.1.0")
         steps = [
             ("v0.1.1", ["docs: a note", "fix: a fix"]),
             ("v0.2.0", ["fix: a fix", "feat: a feature", "chore: tidy"]),
@@ -134,128 +84,156 @@ class ReleaseTest(unittest.TestCase):
         for tag, messages in steps:
             with self.subTest(tag=tag):
                 if tag == "v1.0.1":
-                    self.push("chore: settle")
+                    self.commit("chore: settle")
                     self.tag("v1.0.0")
-                head = [self.push(message) for message in messages][-1]
-                self.released()
-                self.assertEqual(git("rev-parse", f"{tag}^{{commit}}", cwd=self.remote), head)
-        self.assertEqual(self.remote_tags(), ["v0.1.0", "v0.1.1", "v0.2.0", "v0.3.0", "v1.0.0", "v1.0.1",
-                                              "v1.1.0", "v2.0.0", "v3.0.0"])
+                head = [self.commit(message) for message in messages][-1]
+                self.released(tag)
+                self.assertEqual(git("rev-parse", f"{tag}^{{commit}}", cwd=self.repo), head)
+        self.assertEqual(self.tags(), ["v0.1.0", "v0.1.1", "v0.2.0", "v0.3.0", "v1.0.0", "v1.0.1",
+                                       "v1.1.0", "v2.0.0", "v3.0.0"])
 
-    def test_release_notes_read_each_footer_as_commit_msg_does(self):
-        self.released()
+    def test_the_tag_message_holds_the_breaking_change_footers_since_the_previous_tag(self):
+        self.commit("feat!: an early change\n\nBREAKING CHANGE: rename an early field")
+        self.released("v0.1.0")
+        self.commit("feat(blocks)!: rename a block\n\nBody.\n\nBREAKING CHANGE: rename the block marker\n"
+                    "  `<!-- epicycle:old -->` to `new` in AGENTS.md\n\nRefs: #1\n")
+        self.commit("fix: a plain fix\n\nBody without a footer.\n")
+        head = self.commit("feat!: drop a key\n\nBREAKING CHANGE: remove the Spec key from ## Workflow\n")
+        self.released("v0.2.0")
+        self.assert_released("v0.2.0", head, "- rename the block marker `<!-- epicycle:old -->` to `new` in AGENTS.md\n"
+                                             "- remove the Spec key from ## Workflow")
+
+    def test_the_first_release_is_v0_1_0_and_major_tags_the_next_major(self):
+        first = self.commit("feat!: an early change\n\nBREAKING CHANGE: an early change")
+        self.released("v0.1.0")
+        self.assert_released("v0.1.0", first, "First release")
+        head = self.commit("fix: settle")
+        self.released("v1.0.0", "--major")
+        self.assert_released("v1.0.0", head, "No breaking changes.")
+
+    def test_the_tag_message_reads_each_footer_as_commit_msg_does(self):
+        self.released("v0.1.0")
         minor = 1
         for case, paragraph, footers, refusal in FOOTER_CASES:
             if refusal:
                 continue
             with self.subTest(case=case):
                 minor += 1
-                head = self.push(bang_message(paragraph))
-                self.released()
+                head = self.commit(bang_message(paragraph))
+                self.released(f"v0.{minor}.0")
                 self.assert_released(f"v0.{minor}.0", head, "\n".join(f"- {f}" for f in footers))
 
-    def test_release_refuses_a_bang_commit_whose_footer_commit_msg_refuses(self):
+    def test_the_release_refuses_a_bang_commit_whose_footer_commit_msg_refuses(self):
         for case, paragraph, _, refusal in FOOTER_CASES:
             if not refusal:
                 continue
             with self.subTest(case=case):
                 self.start()
-                self.released()
-                self.push(bang_message(paragraph))
-                self.assert_refused(self.release(), refusal, ["v0.1.0"])
+                self.released("v0.1.0")
+                self.commit(bang_message(paragraph))
+                self.assert_refused(refusal, ["v0.1.0"])
 
-    def test_release_notes_keep_a_footer_line_opening_with_a_hash(self):
-        self.released()
-        head = self.push("feat!: drop a key\n\nBREAKING CHANGE: remove the Spec key from\n## Workflow in AGENTS.md\n")
-        self.released()
+    def test_the_tag_message_keeps_a_footer_line_opening_with_a_hash(self):
+        self.released("v0.1.0")
+        head = self.commit("feat!: drop a key\n\nBREAKING CHANGE: remove the Spec key from\n## Workflow in AGENTS.md\n")
+        self.released("v0.2.0")
         self.assert_released("v0.2.0", head, "- remove the Spec key from ## Workflow in AGENTS.md")
 
-    def test_release_notes_and_bump_leave_out_merge_commits(self):
-        self.released()
-        git("switch", "-q", "-c", "fix/change", cwd=self.other)
-        git("commit", "-q", "--allow-empty", "-m", "fix: change", cwd=self.other)
-        git("switch", "-q", "main", cwd=self.other)
+    def test_the_tag_message_and_bump_leave_out_merge_commits(self):
+        self.released("v0.1.0")
+        git("switch", "-q", "-c", "fix/change", cwd=self.repo)
+        self.commit("fix: change")
+        git("switch", "-q", "main", cwd=self.repo)
         git("merge", "-q", "--no-ff", "-m", "Merge branch fix/change\n\nBREAKING CHANGE: the pull request body",
-            "fix/change", cwd=self.other)
-        git("push", "-q", "origin", "main", cwd=self.other)
-        self.released()
-        self.assertEqual(self.tag_notes("v0.1.1"), "No breaking changes.")
+            "fix/change", cwd=self.repo)
+        self.released("v0.1.1")
+        self.assertEqual(git("tag", "--list", "--format=%(contents)", "v0.1.1", cwd=self.repo), "No breaking changes.")
 
-    def test_release_notes_say_no_breaking_changes_when_no_commit_has_a_footer(self):
-        self.released()
-        head = self.push("fix: a plain fix")
-        self.released()
+    def test_the_tag_message_says_no_breaking_changes_when_no_commit_has_a_footer(self):
+        self.released("v0.1.0")
+        head = self.commit("fix: a plain fix")
+        self.released("v0.1.1")
         self.assert_released("v0.1.1", head, "No breaking changes.")
 
-    def test_release_takes_v0_10_0_over_v0_9_0_as_the_previous_tag(self):
+    def test_the_release_takes_v0_10_0_over_v0_9_0_as_the_previous_tag(self):
         for tag in ("v0.2.0", "v0.9.0", "v0.10.0"):
-            self.push(f"feat: change {tag}")
+            self.commit(f"feat: change {tag}")
             self.tag(tag)
-        head = self.push("feat: next")
-        self.released()
+        head = self.commit("feat: next")
+        self.released("v0.11.0")
         self.assert_released("v0.11.0", head, "No breaking changes.")
 
-    def test_release_takes_the_previous_tag_from_the_remote_over_a_stale_local_one(self):
-        self.released()
-        self.push("feat: more")
-        git("tag", "-a", "v0.5.0", "-m", "Made by hand", cwd=self.kit)
-        head = self.push("feat: next")
-        self.released()
-        self.assert_released("v0.2.0", head, "No breaking changes.")
-        self.assertEqual(self.remote_tags(), ["v0.1.0", "v0.2.0"])
-
-    def test_release_refuses_a_local_tag_holding_the_next_name(self):
-        git("tag", "-a", "v0.1.0", "-m", "Deleted on the remote", cwd=self.kit)
-        result = self.release()
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("a local tag v0.1.0 exists, which origin lacks", result.stderr)
-        self.assertEqual(self.remote_tags(), [])
-
-    def test_release_refuses_a_local_tag_differing_from_the_remote_tag_of_its_name_and_names_it(self):
-        self.released()
-        git("tag", "--delete", "v0.1.0", cwd=self.kit)
-        git("tag", "-a", "v0.1.0", "-m", "Made by hand", cwd=self.kit)
-        self.push("feat: more")
-        result = self.release()
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("local tags differ from origin's of the same name: v0.1.0; "
-                      "delete them (git tag --delete v0.1.0)", result.stderr)
-        self.assertEqual(self.remote_tags(), ["v0.1.0"])
-
-    def test_release_refuses_an_origin_main_that_lacks_the_previous_tag(self):
-        self.push("feat: on main")
-        git("switch", "-q", "-c", "side", cwd=self.other)
-        git("commit", "-q", "--allow-empty", "-m", "feat: on a side branch", cwd=self.other)
+    def test_the_release_refuses_a_head_that_lacks_the_previous_tag(self):
+        git("switch", "-q", "-c", "side", cwd=self.repo)
+        self.commit("feat: on a side branch")
         self.tag("v0.1.0")
-        git("switch", "-q", "main", cwd=self.other)
-        self.push("feat: more on main")
-        result = self.release()
-        self.assert_refused(result, "lacks v0.1.0", ["v0.1.0"])
+        git("switch", "-q", "main", cwd=self.repo)
+        self.commit("feat: more on main")
+        result = self.assert_refused("lacks v0.1.0", ["v0.1.0"])
         self.assertIn("release a main that holds the previous release", result.stderr)
 
-    def test_release_refuses_a_dirty_tree(self):
-        self.push("feat: more")
-        (self.kit / "scratch.txt").write_text("work in progress\n")
-        self.assert_refused(self.release(), "the working tree has changes", [])
+    def test_the_release_refuses_a_head_already_released(self):
+        self.released("v0.1.0")
+        self.assert_refused("HEAD is still v0.1.0", ["v0.1.0"])
 
-    def test_release_refuses_when_the_fetch_leaves_origin_main_at_the_previous_tag(self):
-        self.released()
-        self.assert_refused(self.release(), "origin/main is still v0.1.0", ["v0.1.0"])
 
-    def test_release_refuses_a_red_check_on_origin_main(self):
-        self.push("feat: turn the check red", "red")
-        self.assertFalse((self.kit / "red").exists())
-        self.assert_refused(self.release(), "./check --full failed on origin/main", [])
-        self.assertEqual(git("worktree", "list", "--porcelain", cwd=self.kit).count("worktree "), 1)
+def section(text, key, indent=0):
+    """The lines nested under the line `key:` at indent spaces in text, a workflow file; None where
+    text lacks it."""
+    pad = " " * indent
+    match = re.search(rf"^{pad}{re.escape(key)}:[^\n]*\n((?:{pad}  .*\n|[ \t]*\n)*)", text, re.M)
+    return match and match.group(1)
 
-    def test_release_deletes_the_local_tag_when_its_push_fails_so_a_rerun_releases(self):
-        hook = self.remote / "hooks" / "pre-receive"
-        hook.write_text("#!/bin/sh\necho 'remote refuses' >&2\nexit 1\n")
-        os.chmod(hook, 0o755)
-        self.assert_refused(self.release(), "the push of v0.1.0 failed, so the local tag is deleted", [])
-        hook.unlink()
-        self.released()
-        self.assertEqual(self.remote_tags(), ["v0.1.0"])
+
+def keys(text, indent):
+    """The keys of the lines of text at indent spaces."""
+    return re.findall(rf"^{' ' * indent}([\w-]+):", text, re.M)
+
+
+class ReleaseWorkflowTest(unittest.TestCase):
+    def setUp(self):
+        self.text = (WORKFLOWS / "release.yml").read_text()
+        jobs = section(self.text, "jobs")
+        self.jobs = {name: section(jobs, name, 2) for name in keys(jobs, 2)}
+
+    def needs(self, job):
+        """The jobs job waits on, directly or through others."""
+        match = re.search(r"^    needs: \[?([\w, -]+?)\]?$", self.jobs[job], re.M)
+        direct = [name.strip() for name in match.group(1).split(",")] if match else []
+        return set(direct).union(*(self.needs(name) for name in direct))
+
+    def test_the_release_workflow_checks_main_before_it_tags(self):
+        self.assertEqual(keys(section(self.text, "on"), 2), ["workflow_dispatch"])
+        self.assertRegex(self.jobs["check"], r"(?m)^    uses: \./\.github/workflows/check\.yml$")
+        self.assertEqual(self.needs("check"), {"main"})
+        self.assertEqual([name for name, job in self.jobs.items() if re.search(r"-m epicycle\.release\b", job)], ["tag"])
+        self.assertIn("check", self.needs("tag"))
+        steps = section(self.jobs["tag"], "steps", 4)
+        checkout = re.match(r"      - uses: actions/checkout@.*\n((?:        .*\n)*)", steps)
+        self.assertRegex(checkout.group(1), r"(?m)^        with:\n          ref: \$\{\{ github\.sha \}\}(?: #.*)?$")
+        self.assertIn("tag", self.needs("publish"))
+
+    def test_the_release_workflow_fails_a_run_off_main(self):
+        guard = re.search(r"^      - env:\n          REF: \$\{\{ github\.ref \}\}\n        run: \|\n((?:          .*\n|[ \t]*\n)+)",
+                          self.jobs["main"], re.M)
+        script = "".join(line[10:] + "\n" for line in guard.group(1).splitlines())
+        for ref, status, said in (("refs/heads/main", 0, ""), ("refs/heads/feat/x", 1, "release: run on main")):
+            with self.subTest(ref=ref):
+                result = run("bash", "-ec", script, cwd=ROOT, env=dict(ENV, REF=ref), check=False)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertIn(said, result.stderr)
+
+    def test_the_check_workflow_runs_as_a_reusable_workflow_and_on_pull_requests_and_pushes_to_main(self):
+        on = section((WORKFLOWS / "check.yml").read_text(), "on")
+        self.assertEqual(set(keys(on, 2)), {"pull_request", "push", "workflow_call"})
+        self.assertEqual(section(on, "push", 2), "    branches:\n      - main\n")
+
+    def test_the_release_workflow_takes_a_major_input_for_the_major_flag(self):
+        major = section(section(self.text, "on"), "major", 6)
+        self.assertRegex(major, r"(?m)^        type: boolean$")
+        self.assertRegex(major, r"(?m)^        default: false$")
+        self.assertRegex(self.jobs["tag"], r"(?m)^          MAJOR: \$\{\{ inputs\.major \}\}$")
+        self.assertRegex(self.jobs["tag"], r"args=\(--major\)")
 
 
 if __name__ == "__main__":

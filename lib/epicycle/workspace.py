@@ -106,23 +106,23 @@ def write_config(root, repos, version, commit):
 
 
 def run_checkout(workspace, repo, root, key):
-    """Runs checkout.<key> of the checkout of repo at root, from root; a non-zero exit, or a config
-    the kit refuses, raises Failure naming the checkout."""
+    """Runs checkout.<key> of the checkout of repo at root, from root; returns the Config it read. A
+    non-zero exit, or a config the kit refuses, raises Failure naming the checkout."""
     try:
         commands = config.checkout_commands(workspace, repo, root)
     except config.ConfigError as error:
         raise Failure(f"cannot run checkout.{key} in {root}: {error}") from None
-    command = commands.checkout.get(key) if commands else None
-    if not command:
-        return
-    run = subprocess.run(command, shell=True, cwd=root, env=config.project_env())
-    if run.returncode != 0:
-        raise Failure(f"checkout.{key} exited {run.returncode} in {root}: {command}")
+    command = commands.checkout.get(key)
+    if command:
+        run = subprocess.run(command, shell=True, cwd=root, env=config.project_env())
+        if run.returncode != 0:
+            raise Failure(f"checkout.{key} exited {run.returncode} in {root}: {command}")
+    return commands
 
 
 def setup(workspace, repo, root):
-    """Runs the checkout.setup of the checkout of repo at root, from root."""
-    run_checkout(workspace, repo, root, "setup")
+    """Runs the checkout.setup of the checkout of repo at root, from root; returns its Config."""
+    return run_checkout(workspace, repo, root, "setup")
 
 
 def teardown(workspace, repo, root):
