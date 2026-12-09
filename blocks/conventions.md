@@ -88,7 +88,8 @@ What holds these rules, through the hook shims `epc install` writes:
   `--discard-changes`, `clean -f`), `commit`, `revert`, `cherry-pick`, `rebase`, `am`, `switch`,
   and `merge` or `pull` without `--ff-only`; resuming an operation (`--abort`, `--continue`, …)
   passes. Commit in a task worktree.
-- The remote's branch protection keeps `main`.
+- The remote's branch protection keeps `main`; the settings the kit expects: the kit's
+  `DEVELOPMENT.md`, Repository settings.
 
 ### The host
 

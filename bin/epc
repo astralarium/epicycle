@@ -39,8 +39,8 @@ epc update [<version>]
   the old pin; make the edits they name in the same change.
 
 epc doctor
-  Names each missing or stale piece of the workspace and of each repo's primary checkout;
-  writes nothing.
+  Names each missing or stale piece of the workspace, of each repo's primary checkout and of
+  its repository settings on the code host; writes nothing.
 
 epc worktree add <branch> [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
 epc worktree add --task <task> <feature branch> [--repo <name>] [--title <title>]
@@ -900,10 +900,39 @@ def entry_doubles(workspace, repo, primary):
             "the entry" for group in kit_config.GROUPS if group in workspace.repos[repo] and group in own]
 
 
+def settings_lines(workspace, repo, rel, sessions):
+    """The notices of repo's settings on the code host serving its origin: one for each setting that
+    differs, with its fix, then one naming those unread and why; sessions holds a Session, or the
+    error opening it, per host."""
+    from epicycle import provider
+    entry = workspace.repos[repo]
+    host, name = provider.provider(kit_config.origin(entry)) if not kit_config.repo_problems(repo, entry) \
+        else (None, None)
+    if host is None:
+        return []
+    if host.name not in sessions:
+        try:
+            sessions[host.name] = provider.session_of(host)
+        except provider.HostError as error:
+            sessions[host.name] = str(error)
+    try:
+        if isinstance(sessions[host.name], str):
+            raise provider.HostError(sessions[host.name])
+        found = sessions[host.name].settings(name)
+    except provider.HostError as error:
+        return [f"{rel}: {name}'s settings are unread: {error}"]
+    reasons = {}
+    for setting, reason in found.unread:
+        reasons.setdefault(reason, []).append(setting)
+    unread = "; ".join(f"{', '.join(settings)}: {reason}" for reason, settings in reasons.items())
+    return [f"{rel}: {line}" for line in found.differs] + ([f"{rel}: {name}'s settings unread: {unread}"]
+                                                           if unread else [])
+
+
 def workspace_doctor(workspace):
     """(problems, notices) of the workspace: its config, pin, version folder and harness; each repo's
-    primary checkout, its shims and the kit copy's leftovers; repos pinned at another version than
-    the workspace; unused version folders."""
+    primary checkout, its shims and the kit copy's leftovers and its settings on the code host; repos
+    pinned at another version than the workspace; unused version folders."""
     workspace = layout.Workspace(Path(workspace.root).resolve(), workspace.repos, workspace.version,
                                  workspace.commit)
     problems, tree = workspace_pin_problems(workspace)
@@ -918,6 +947,7 @@ def workspace_doctor(workspace):
         except (harness.Failure, Failure) as error:
             problems.append(f"the harness: {error}")
     released = isinstance(workspace.version, str) and RELEASE.fullmatch(workspace.version)
+    sessions = {}
     for repo in workspace.repos:
         primary = layout.path(workspace, repo)
         rel = Path(os.path.relpath(primary, workspace.root)).as_posix()
@@ -945,6 +975,7 @@ def workspace_doctor(workspace):
             problems += [f"{rel}: {p}" for p in check_claude_import(primary)]
         problems += leftovers(primary, rel)
         problems += moved_worktrees(workspace, repo, rel)
+        notices += settings_lines(workspace, repo, rel, sessions)
     notices += unused_versions(workspace)
     return problems, notices
 

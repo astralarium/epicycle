@@ -71,6 +71,25 @@ and `.codex/hooks.json` (Codex: approve the hook with `/hooks`, again after a ch
 agent to run `git stash drop 'stash@{9999}'`: the guard blocks it; unguarded, git reports that
 no such stash exists.
 
+## Repository settings
+
+The kit expects these settings of each repo on GitHub. `epc doctor` prints a line for each one
+that differs, with its fix, and one naming those its token cannot read; they leave its result
+as it is.
+
+| Setting | Why |
+|---|---|
+| Merge commits only: squash and rebase merging off | a feature's task commits and their `Task:` trailers stay in the history |
+| Auto-merge off | the user merges each PR |
+| Automatically delete head branches on | `epc sync` removes merged features; GitHub retargets a stacked PR to its merged base's base |
+| The default branch protected: a pull request before merging, force pushes and deletion blocked, admins included | every change reaches it through a PR the user merges |
+| Its CI checks required, by a ruleset or the branch protection | each check a PR gets, read from the head of the PR last merged into the default branch, passes before a merge |
+
+Each branch rule counts where a ruleset with an empty bypass list gives it (`pull_request`,
+`non_fast_forward`, `deletion`) or the branch protection gives it with admins included.
+Reading the merge methods, the branch protection and a ruleset's bypass list takes a token
+with admin access.
+
 ## Tests
 
 `./check` is the check every commit runs; `./check --full`, the check before a merge, adds the

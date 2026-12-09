@@ -4,8 +4,8 @@ Usage: with HostStub() as host: host.issue("owner/repo", 7, "alice", ...); then 
 host.env(), and with host.cli(folder) for a stub gh. host.requests holds each GET's path,
 host.writes each PATCH's, POST's and DELETE's (path, data);
 host.down() answers every request 503 until host.down(False); host.refuse(path, status) answers
-each POST and PATCH of path status until host.refuse(path, None); host.deny(path, status) answers
-each GET of path status until host.deny(path, None). host.now, an ISO 8601 UTC time,
+each POST and PATCH of path status until host.refuse(path, None); host.deny(path, status, message)
+answers each GET of path status and message until host.deny(path, None). host.now, an ISO 8601 UTC time,
 is the host's clock: each answer's Date and each write's stamp; None follows the real clock.
 host.dateless leaves the Date header out of each answer.
 
@@ -63,7 +63,7 @@ class Handler(BaseHTTPRequestHandler):
         path, _, query = self.path.partition("?")
         params = {key: values[0] for key, values in urllib.parse.parse_qs(query).items()}
         if path in self.server.denied:
-            self.answer(self.server.denied[path], {"message": "denied"})
+            self.answer(*self.server.denied[path])
             return
         if path not in self.server.answers:
             self.send_response(404)
@@ -194,12 +194,12 @@ class HostStub:
         else:
             self.server.refused[path] = status
 
-    def deny(self, path, status=403):
-        """Answers each GET of path status; None answers them again."""
+    def deny(self, path, status=403, message="denied"):
+        """Answers each GET of path status and message; None answers them again."""
         if status is None:
             self.server.denied.pop(path, None)
         else:
-            self.server.denied[path] = status
+            self.server.denied[path] = status, {"message": message}
 
     def patch(self, path, data):
         """Updates the entry at path with data, a milestone number taking that milestone, a PR's
@@ -436,11 +436,49 @@ sys.exit(answer["status"])
                 "contexts": list(protection), "checks": [{"context": name, "app_id": None}
                                                          for name in protection_checks]}}}
 
+    def settings(self, repo, branch="main", sha="f" * 40, merged=1, reported=(), rules=(), bypass=(),
+                 protection=None, **fields):
+        """repo's settings, the kit's where unnamed: fields override the repo answer's, None leaving
+        one out; branch, the default; merged numbers the PR last merged into it (None: none), its head
+        sha reporting the check runs reported, each required by ruleset 1; rules, further rule types of
+        ruleset 1, whose bypass list is bypass (None: left out of its answer); protection, overriding
+        fields of the branch's protection answer, False for an unprotected branch."""
+        answer = self.answers[f"/repos/{repo}"]
+        answer.update(default_branch=branch, allow_merge_commit=True, allow_squash_merge=False,
+                      allow_rebase_merge=False, allow_auto_merge=False, delete_branch_on_merge=True)
+        answer.update(fields)
+        for name in [name for name, value in answer.items() if value is None]:
+            del answer[name]
+        quoted = urllib.parse.quote(branch, safe="")
+        self.answers[f"/repos/{repo}/rules/branches/{quoted}"] = [
+            {"type": kind, "parameters": {}, "ruleset_id": 1} for kind in rules] + [
+            {"type": "required_status_checks", "ruleset_id": 1,
+             "parameters": {"required_status_checks": [{"context": name} for name in reported]}}]
+        self.answers[f"/repos/{repo}/rulesets/1"] = {"id": 1, **({} if bypass is None else {
+            "bypass_actors": [{"actor_type": actor, "bypass_mode": "always"} for actor in bypass]})}
+        self.answers[f"/repos/{repo}/branches/{quoted}"] = {"name": branch, "protected": True,
+                                                            "protection": {"required_status_checks": {"contexts": []}}}
+        if merged is not None:
+            self.pull(repo, merged, "alice", base=branch, head="feat/done", merged=True, sha=sha)
+        for name in reported:
+            self.check_run(repo, sha, name, time="2026-01-01T00:00:00Z")
+        path = f"/repos/{repo}/branches/{quoted}/protection"
+        self.deny(path, None)
+        if protection is False:
+            self.deny(path, 404, "Branch not protected")
+            return
+        self.answers[path] = {
+            "required_pull_request_reviews": {"required_approving_review_count": 0},
+            "allow_force_pushes": {"enabled": False}, "allow_deletions": {"enabled": False},
+            "enforce_admins": {"enabled": True}, **(protection or {})}
+        for name in [name for name, value in self.answers[path].items() if value is None]:
+            del self.answers[path][name]
+
     def listed_pulls(self, repo, params):
-        """repo's PRs in the state (default open) and of the head (owner:branch) params name."""
+        """repo's PRs in the state (default open) and of the head (owner:branch) and base params name."""
         state = params.get("state", "open")
         return [entry for _, entry in sorted(self.pulls.get(repo, {}).items(), reverse=True)
-                if state in ("all", entry["state"])
+                if state in ("all", entry["state"]) and params.get("base", entry["base"]["ref"]) == entry["base"]["ref"]
                 and ("head" not in params or params["head"] == f"{entry['head']['repo']['full_name'].split('/')[0]}:"
                      f"{entry['head']['ref']}")]
 

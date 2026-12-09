@@ -51,8 +51,8 @@ Run from the checkout root; `epicycle.json` names them.
   `KIT_TEST_JOBS` to the quota's cores.
 
 `epc doctor` checks the workspace and each repo's primary checkout: `epicycle.json`, the blocks,
-the verify skill, the `CLAUDE.md` import, the hook shims and the harness; a branch's change is
-verified by its pre-commit.
+the verify skill, the `CLAUDE.md` import, the hook shims, the harness and the repo's settings
+on the code host; a branch's change is verified by its pre-commit.
 
 ## Base check
 
