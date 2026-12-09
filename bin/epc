@@ -78,8 +78,8 @@ epc issue needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
   and ends with its epc watch; --done checks the item and unassigns the user once none is left.
 
 epc pr ready <item> [-R <owner>/<repo>]
-  Marks the PR ready to merge and ends with `<item> watch: <command>`, the epc watch waiting
-  on it; refuses while a check is pending or failed or an item under Needs you is unchecked.
+  Marks the PR ready to merge and ends with its epc watch; refuses while a check failed, one
+  outside the base branch's required checks is pending, or an item under Needs you is unchecked.
 
 epc epic refresh <item> [-R <owner>/<repo>]
   Rewrites the lists of the epic issue <item>: its features with their PRs and its

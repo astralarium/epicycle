@@ -131,7 +131,7 @@ Work on the repo's own branches. Leave the bookkeeping the conventions block lis
 2. Make the PR body final from `templates/pr.md`: read it (`epc pr view <n>`) right before
    the write (`gh pr edit <n> --body-file -`), keeping its Feature line and its checked
    boxes. Its Review section holds each ruling with its evidence.
-3. `epc pr ready <n>`; where it names a pending check, `epc watch --pr <n>`, then
+3. `epc pr ready <n>`; where it refuses on a pending check, `epc watch --pr <n>`, then
    `epc pr ready <n>` again. Once it marks the PR ready, arm the command it prints last.
 4. The user merges; then `epc sync`.
 

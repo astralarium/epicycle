@@ -545,6 +545,62 @@ class ReadyTest(WriteCase):
         self.assertIn("checks pending: build in_progress;", run.stderr)
         self.assertTrue(self.draft())
 
+    def test_epc_pr_ready_marks_the_pr_ready_with_pending_checks_the_base_branchs_rules_require(self):
+        self.host.pull(REPO, 8, "alice", draft=True, base="feat/x")
+        self.host.check_run(REPO, SHA, "build", status="in_progress")
+        self.host.check_run(REPO, SHA, "lint", status="queued")
+        self.host.status(REPO, SHA, "deploy", "pending")
+        self.host.check_run(REPO, SHA, "docs", time=T1)
+        self.host.required(REPO, "feat/x", ruleset=["build"], protection=["deploy"], protection_checks=["lint"])
+        run = self.ready(f"{REPO}#8")
+        self.assertFalse(self.draft())
+        self.assertEqual(run.stdout.splitlines()[:2], [
+            "owner/repo#8 checks pending (build in_progress, lint queued, deploy pending), each required by feat/x: "
+            "the host holds the merge until they pass", "owner/repo#8 ready"])
+        self.assertTrue(run.stdout.splitlines()[-1].startswith("owner/repo#8 watch: epc watch --pr 8 -R owner/repo"))
+
+    def test_epc_pr_ready_refuses_a_pending_check_the_base_branch_does_not_require(self):
+        self.host.pull(REPO, 8, "alice", draft=True)
+        self.host.check_run(REPO, SHA, "build", status="in_progress")
+        self.host.check_run(REPO, SHA, "lint", status="in_progress")
+        self.host.required(REPO, "main", ruleset=["build"])
+        run = self.ready(f"{REPO}#8", ok=False)
+        self.assertIn("checks pending: build in_progress, lint in_progress;", run.stderr)
+        self.assertTrue(self.draft())
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_pr_ready_refuses_pending_checks_where_the_base_branchs_rules_cannot_be_read(self):
+        self.host.pull(REPO, 8, "alice", draft=True)
+        self.host.check_run(REPO, SHA, "build", status="in_progress")
+        self.host.required(REPO, "main", ruleset=["build"], protection=["build"])
+        self.host.deny(f"/repos/{REPO}/rules/branches/main", 403)
+        self.host.deny(f"/repos/{REPO}/branches/main", 404)
+        run = self.ready(f"{REPO}#8", ok=False)
+        self.assertIn("checks pending: build in_progress;", run.stderr)
+        self.assertTrue(self.draft())
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_pr_ready_refuses_pending_checks_where_the_base_branchs_rules_answer_is_malformed(self):
+        self.host.pull(REPO, 8, "alice", draft=True)
+        self.host.check_run(REPO, SHA, "build", status="in_progress")
+        self.host.answers[f"/repos/{REPO}/rules/branches/main"] = [
+            {"type": "required_status_checks", "parameters": {"required_status_checks": ["build"]}}]
+        self.host.answers[f"/repos/{REPO}/branches/main"] = {"protection": {"required_status_checks": {
+            "contexts": "build"}}}
+        run = self.ready(f"{REPO}#8", ok=False)
+        self.assertIn("checks pending: build in_progress;", run.stderr)
+        self.assertTrue(self.draft())
+
+    def test_epc_pr_ready_refuses_a_failed_check_the_base_branch_requires_beside_a_required_pending_one(self):
+        self.host.pull(REPO, 8, "alice", draft=True)
+        self.host.check_run(REPO, SHA, "build", status="in_progress")
+        self.host.check_run(REPO, SHA, "lint", conclusion="failure", time=T1)
+        self.host.required(REPO, "main", ruleset=["build", "lint"])
+        run = self.ready(f"{REPO}#8", ok=False)
+        self.assertIn("checks failed: lint failure; checks pending: build in_progress;", run.stderr)
+        self.assertTrue(self.draft())
+        self.assertEqual(self.host.writes, [])
+
     def test_epc_pr_ready_refuses_a_pr_whose_check_was_cancelled(self):
         self.host.pull(REPO, 8, "alice", draft=True)
         self.host.check_run(REPO, SHA, "build", conclusion="cancelled", time=T1)

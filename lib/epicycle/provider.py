@@ -202,6 +202,38 @@ class GitHub:
     def workflows_url(self, repo, sha):
         return f"{self.api(repo)}/contents/.github/workflows?ref={sha}"
 
+    def rules_url(self, repo, branch):
+        """The rules of the repo's rulesets in force on branch."""
+        import urllib.parse
+        return f"{self.api(repo)}/rules/branches/{urllib.parse.quote(branch, safe='')}?per_page=100"
+
+    def branch_url(self, repo, branch):
+        """The branch with its classic branch protection."""
+        import urllib.parse
+        return f"{self.api(repo)}/branches/{urllib.parse.quote(branch, safe='')}"
+
+    def ruled_checks(self, rules):
+        """The status check contexts the rules of a rules list require; None for a malformed list."""
+        if not all(isinstance(rule, dict) for rule in rules):
+            return None
+        found = [(rule.get("parameters") or {}) for rule in rules if rule.get("type") == "required_status_checks"]
+        if not all(isinstance(parameters, dict) for parameters in found):
+            return None
+        return contexts(check for parameters in found for check in parameters.get("required_status_checks") or ())
+
+    def protected_checks(self, data):
+        """The status check contexts a branch answer's protection requires; None for a malformed
+        answer."""
+        protection = data.get("protection") or {} if isinstance(data, dict) else None
+        required = protection.get("required_status_checks") or {} if isinstance(protection, dict) else None
+        if not isinstance(required, dict) or not isinstance(required.get("contexts") or [], list):
+            return None
+        checks = contexts(required.get("checks") or ())
+        names = required.get("contexts") or []
+        if checks is None or not all(isinstance(name, str) for name in names):
+            return None
+        return checks | set(names)
+
     def refuses_drafts(self, detail):
         """Whether a failure's detail, an API answer or gh's output, is the host refusing a draft
         in the repo. gh's wording for draft_command is unconfirmed on a repo refusing drafts."""
@@ -399,6 +431,15 @@ class GitHub:
         return None if data.get("type") == "Bot" or found.endswith("[bot]") or not found else found
 
 
+def contexts(checks):
+    """The context of each required check object of checks; None where one is malformed."""
+    checks = list(checks) if not isinstance(checks, (str, dict)) else None
+    if checks is None or not all(isinstance(check, dict) and isinstance(check.get("context", ""), str)
+                                 for check in checks):
+        return None
+    return {check.get("context", "") for check in checks}
+
+
 def drafted(data):
     """Whether an API PR's title marks it a draft."""
     return (data.get("title") or "").startswith(DRAFT_PREFIX)
@@ -561,6 +602,22 @@ class Session:
         if self.now is not None and self.now < until:
             return Checks(pull.sha, (), "pending", workflows, "")
         return Checks(pull.sha, (), "passed", workflows, until)
+
+    def required_checks(self, repo, branch):
+        """The status check contexts branch requires before a merge, by its rulesets and its branch
+        protection; a read that fails gives none."""
+        required = set()
+        for url, read, parse in ((self.host.rules_url(repo, branch), self.pages, self.host.ruled_checks),
+                                 (self.host.branch_url(repo, branch), lambda url: self.get(url)[0],
+                                  self.host.protected_checks)):
+            try:
+                found = parse(read(url))
+                if found is None:
+                    raise HostError(f"{url}: malformed answer", 200)
+                required |= found
+            except HostError:
+                pass
+        return frozenset(required - {""})
 
     def head(self, repo, sha):
         """(the commit's time, its workflow files), each read once."""

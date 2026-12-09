@@ -421,6 +421,21 @@ sys.exit(answer["status"])
         statuses[:] = [status for status in statuses if status["context"] != context]
         statuses.append({"context": context, "state": state, "updated_at": time or self.now})
 
+    def required(self, repo, branch, ruleset=(), protection=(), protection_checks=()):
+        """The status checks branch requires: ruleset's contexts by a ruleset rule, protection's by
+        its branch protection's contexts, protection_checks' by its checks. Each answer's path holds
+        branch percent-encoded, a / included."""
+        quoted = urllib.parse.quote(branch, safe="")
+        self.answers[f"/repos/{repo}/rules/branches/{quoted}"] = [
+            {"type": "pull_request", "parameters": {}},
+            {"type": "required_status_checks",
+             "parameters": {"required_status_checks": [{"context": name} for name in ruleset]}}]
+        self.answers[f"/repos/{repo}/branches/{quoted}"] = {
+            "name": branch, "protected": bool(protection or protection_checks),
+            "protection": {"required_status_checks": {
+                "contexts": list(protection), "checks": [{"context": name, "app_id": None}
+                                                         for name in protection_checks]}}}
+
     def listed_pulls(self, repo, params):
         """repo's PRs in the state (default open) and of the head (owner:branch) params name."""
         state = params.get("state", "open")
