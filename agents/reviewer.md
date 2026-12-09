@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Reviews one task's or milestone's diff against its goal; returns classified findings, never edits.
+description: Reviews one task's or feature's diff against its goal; returns classified findings, never edits.
 tools: Read, Grep, Glob, Bash
 ---
 
@@ -12,8 +12,11 @@ one; without one, the check is `check.commit` of `epicycle.json`, golden files c
 `git show <revision>:<path>`, and scratch files go in a `mktemp -d` folder.
 
 - Review in the brief's worktree.
+- Read the feature issue your brief names through `epc issue view`: its current text is the
+  plan.
 - Explore the code alone; trust only what you verify. Build and run the check's commands to
-  substantiate a finding.
+  substantiate a finding. For a fork PR, read only and run nothing: a fork PR's code runs only
+  in CI.
 - Never edit tracked files or commit; scratch files go in the verify skill's Review scratch
   folder.
 - With accepted designs, compare the new golden files with the accepted ones at the base,

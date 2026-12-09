@@ -27,12 +27,13 @@ from test_layout import off_layout_worktrees
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures"
+GITCONFIG = FIXTURES / "gitconfig"
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import guard, harness  # noqa: E402
 
 ENV = {k: v for k, v in os.environ.items()
        if not k.startswith(("GIT_", "EPICYCLE_", "KIT_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
-ENV.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", XDG_CONFIG_HOME=os.devnull,
+ENV.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", XDG_CONFIG_HOME=os.devnull,
            GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.invalid",
            GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid")
 
@@ -87,6 +88,16 @@ BLOCKED_EVERYWHERE = [
     "git stash -q list",
     "gh pr merge 12 --squash",
     "gh -R owner/repo pr merge",
+    "gh pr view 12 --comments",
+    "gh pr view -c 12",
+    "gh issue view 7 --comments",
+    "gh -R owner/repo issue view 7 -c",
+    "gh pr checkout 12",
+    "gh pr checkout -b fix/x 12",
+    "gh co 12",
+    "gh pr -R o/r view 12 -c",
+    "gh issue -R o/r view 7 --comments",
+    "gh pr -R o/r checkout 12",
     # shell reading
     "(git commit -n)",
     "{ git commit -n; }",
@@ -233,6 +244,11 @@ ALLOWED = [
     "gh pr create --base main",
     'gh pr create --base main --title "pr merge"',
     "gh pr view 12",
+    "gh pr view 12 --json title",
+    "gh pr view 12 --comments --json comments",
+    "gh issue view 7",
+    "gh issue view 7 --json body -q .body",
+    "gh pr checkout --help",
     "git checkout -b epic/02-x main",
     "git checkout epic/02-x",
     "git checkout epic/02-x --",
@@ -723,6 +739,33 @@ class RuleTest(unittest.TestCase):
 
     def test_gh_pr_merge_is_blocked_in_every_checkout(self):
         self.assert_verdicts([(2, "gh pr merge 12", MAIN), (2, "gh pr merge 12", TASK)])
+
+    def assert_blocked_naming(self, command, cwd, named):
+        result = judged(command, cwd)
+        self.assertEqual(result.returncode, 2, command)
+        self.assertIn(named, result.stderr)
+
+    def test_the_guard_blocks_gh_pr_view_comments_and_names_epc_pr_view(self):
+        for cwd in self.checkouts():
+            self.assert_blocked_naming("gh pr view 12 --comments", cwd, "run epc pr view <n>")
+
+    def test_the_guard_blocks_gh_issue_view_c_and_names_epc_issue_view(self):
+        for cwd in self.checkouts():
+            self.assert_blocked_naming("gh issue view 7 -c", cwd, "run epc issue view <n>")
+
+    def test_the_guard_blocks_gh_pr_checkout_and_gh_co(self):
+        for command in ("gh pr checkout 12", "gh co 12"):
+            for cwd in self.checkouts():
+                self.assert_blocked_naming(command, cwd, "run epc worktree add <branch>")
+
+    def test_the_conventions_block_lists_the_three_blocked_commands(self):
+        block = (ROOT / "blocks" / "conventions.md").read_text()
+        for command in ("`gh pr view --comments`", "`gh issue view --comments`", "`gh pr checkout`"):
+            self.assertIn(command, block)
+
+    def test_the_guard_allows_gh_pr_view_12_and_gh_pr_view_12_json_title(self):
+        self.assert_verdicts([(0, command, cwd) for command in ("gh pr view 12", "gh pr view 12 --json title")
+                              for cwd in self.checkouts()])
 
     def test_cd_into_a_task_worktree_then_git_reset_hard_passes_git_c_the_primary_checkout_reset_hard_is_blocked_a_relative_cd_resolves_against_the_payloads_cwd(self):
         (MAIN / "docs").mkdir(exist_ok=True)

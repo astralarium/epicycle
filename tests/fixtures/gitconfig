@@ -1,0 +1,6 @@
+# The tests' global git config: detached auto-maintenance off, as it writes into a test's repos
+# after its command returns. A local receive-pack drops GIT_CONFIG_* variables and reads this file.
+[maintenance]
+	auto = false
+[receive]
+	autogc = false

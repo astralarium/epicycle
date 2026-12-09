@@ -1,29 +1,24 @@
 """`epc worktree list`: a workspace's checkouts at a glance.
 
-Prints the primary checkouts, then each feature folder, grouped by the plan doc its branch config
-names: its branch, and per repo the path, the last landed task (the newest `Task:` trailer of the
-commits ahead of the base), the commits ahead of its base and its open PR through the provider
-seam; then its peers and its open task folders, under the branch taking the folder where the
-feature has no folder of its own; then, under "checkouts in trouble", each layout folder no one
-branch takes, with the reason and its task folders, and each task worktree holding a branch in
-place of its task branch. A layout folder is one a local branch takes or a local task branch's
-feature branch names. Paths are relative to the workspace root; a worktree outside the layout
-stays out.
+Prints the primary checkouts, then each feature folder: its branch, and per repo the path, the
+last landed task (the newest `Task:` trailer of the first-parent commits ahead of the base), the
+commits ahead of its base and its open PR by a trusted author through the provider seam; then its
+peers and its open task folders, under the branch taking the folder where the feature has no folder
+of its own; then, under "checkouts in trouble", each layout folder no one branch takes, with the
+reason and its task folders, and each task worktree holding a branch in place of its task branch.
+A layout folder is one a local branch takes or a local task branch's feature branch names. Paths
+are relative to the workspace root; a worktree outside the layout stays out.
 """
 
 import contextlib
 import os
-from concurrent.futures import ThreadPoolExecutor
 
 from . import layout, sync, worktree
 from .workspace import Failure, git
 
 # FIELD separates a trailer from its summary, ENTRY the log entries; git()'s strip keeps both.
 FIELD, ENTRY = "\x00", "\x02"
-NO_PLAN = "no plan"
 TROUBLE = "checkouts in trouble"
-# Concurrent PR lookups.
-LOOKUPS = 8
 
 
 def base_ref(primary, repo, branch):
@@ -38,8 +33,10 @@ def base_ref(primary, repo, branch):
 
 
 def last_task(primary, base, branch):
-    """(task, summary) of the newest commit of base..branch carrying a Task trailer; None for none."""
-    log = git("log", "--no-show-signature", "--format=%(trailers:key=Task,valueonly,separator=%x2C)%x00%s%x02",
+    """(task, summary) of the newest first-parent commit of base..branch carrying a Task trailer, a
+    merged branch's commits being another feature's; None for none."""
+    log = git("log", "--first-parent", "--no-show-signature",
+              "--format=%(trailers:key=Task,valueonly,separator=%x2C)%x00%s%x02",
               f"{base}..refs/heads/{branch}", cwd=primary)
     for entry in log.split(ENTRY):
         task, _, summary = entry.strip("\n").partition(FIELD)
@@ -87,7 +84,7 @@ class Row:
 
     path    relative to the workspace root
     fields  each printed, separated by commas
-    lookup  (primary, branch) of a feature worktree whose PR joins its fields; None for none
+    lookup  (primary, repo, branch) of a feature worktree whose PR joins its fields; None for none
     """
 
     def __init__(self, path, fields, lookup=None):
@@ -141,7 +138,7 @@ def folder_rows(ws, branch, places, listed):
         primary = layout.path(ws, place.repo)
         entry = entry_of(listed.get(place.repo, ()), place.root)
         detached = ["detached"] if entry is not None and entry.branch is None else []
-        rows.append(Row(path, detached + feature_fields(primary, place.repo, branch), (primary, branch)))
+        rows.append(Row(path, detached + feature_fields(primary, place.repo, branch), (primary, place.repo, branch)))
     tasks = sorted((p for p in places if p.task is not None), key=lambda p: (task_order(p.task), order.index(p.repo)))
     for place in tasks:
         path = os.path.relpath(place.root, rel)
@@ -163,11 +160,17 @@ def pull_requests(rows):
     """Adds each feature row's open PR to its fields."""
     from . import provider
     asked = [row for row in rows if row.lookup]
-    with ThreadPoolExecutor(max_workers=LOOKUPS) as pool:
-        found = list(pool.map(lambda row: provider.pull_request(*row.lookup), asked))
-    for row, pull in zip(asked, found):
+    heads = []
+    for row in asked:
+        primary, repo, branch = row.lookup
+        base = None
+        with contextlib.suppress(Failure):
+            base = base_ref(primary, repo, branch)[0]
+        heads.append((primary, branch, base))
+    for row, pull in zip(asked, provider.open_pulls(heads)):
         if pull is not None:
-            row.fields.append(str(pull))
+            ready = "draft" if pull.state == "draft" else "ready"
+            row.fields.append(f"PR #{pull.number} {ready} into {pull.base}")
 
 
 def folder_feature(ws, folder, places):
@@ -191,7 +194,7 @@ def list_worktrees(cwd=None):
         if place.kind != "primary" and place.folder:
             held.setdefault(place.folder, []).append(place)
     resolved, named = sync.feature_folders(ws, listed), branch_folders(ws, primaries)
-    features, unresolved, apart = {}, [], []
+    features, unresolved, apart = [], [], []
     for folder in sorted(held):
         if folder in resolved:
             branch, reason = resolved[folder]
@@ -210,14 +213,11 @@ def list_worktrees(cwd=None):
         apart += [("  ", row) for row in aside]
         if not rows:
             continue
-        plan = worktree.held_config(ws, branch, worktree.PLAN_KEY) or NO_PLAN
-        features.setdefault(plan, []).append((branch, rows))
+        features.append((branch, rows))
     lines = [layout.PRIMARY] + [("  ", Row(os.path.relpath(os.path.realpath(layout.path(ws, repo)), rel),
                                           [primary_branch(listed[repo], ws, repo)])) for repo in primaries]
-    for plan in sorted(features, key=lambda plan: (plan == NO_PLAN, plan)):
-        lines.append(plan if plan == NO_PLAN else f"plan {plan}")
-        for branch, rows in sorted(features[plan], key=lambda found: found[0]):
-            lines += [f"  {branch}"] + [("    ", row) for row in rows]
+    for branch, rows in sorted(features, key=lambda found: found[0]):
+        lines += [branch] + [("  ", row) for row in rows]
     if unresolved or apart:
         lines += [TROUBLE] + unresolved + apart
     shown = [line for line in lines if not isinstance(line, str)]

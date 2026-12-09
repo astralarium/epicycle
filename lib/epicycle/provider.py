@@ -1,12 +1,15 @@
-"""The code host, reached through its CLI.
+"""The code host, reached through its REST API and its CLI.
 
 The seam rests on what GitHub, GitLab and Codeberg/Forgejo share: a PR or MR, its draft state,
-labels, issues and a CLI. GitHub through `gh` is the one provider.
+assignees, issues, comments, reviews, an author's permission and a CLI. GitHub is the one provider.
 
 Environment: EPICYCLE_GITHUB_API (the GitHub API's base URL; default https://api.github.com),
-GH_TOKEN (the GitHub token; default: `gh auth token`).
+GH_TOKEN (the GitHub token; default: `gh auth token`), EPICYCLE_USER (the user's login; default: the
+token's).
 """
 
+import datetime
+import functools
 import json
 import os
 import re
@@ -14,40 +17,119 @@ import shlex
 import subprocess
 from dataclasses import dataclass
 
-LABEL = "action-needed"
-LABEL_COLOR = "d93f0b"
-LABEL_DESCRIPTION = "An item of the user's is pending"
-# Seconds each call of the provider's CLI gets.
+# Seconds each call of the provider's CLI, and each API request, gets.
 TIMEOUT = 30
+# Concurrent requests of open_pulls.
+LOOKUPS = 8
+# The title prefix of a PR epc reads as a draft: a ready PR on a host refusing drafts.
+DRAFT_PREFIX = "Draft: "
+# Seconds a head with no checks and a workflow file stays pending, from the later of its commit
+# and the PR's creation or last reopening.
+QUIET = 600
+# Check results: pending while one runs; failed where one ends so.
+PENDING = ("queued", "in_progress", "waiting", "requested", "pending")
+FAILED = ("failure", "cancelled", "timed_out", "startup_failure", "action_required", "error")
+# The host's time format.
+STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
 
 @dataclass(frozen=True)
-class Item:
-    """A PR or issue as the watcher compares it: equal items hold equal content."""
+class Details:
+    """A PR or issue as epc pr view and epc issue view print it."""
 
+    repo: str  # owner/repo
+    number: int
     kind: str  # pr or issue
-    number: int
     state: str  # open, draft, closed or merged
-    labels: tuple
-    comments: int
-    updated: str
+    author: str
     title: str
+    body: str
+    assignees: tuple
+    milestone: str  # empty without one
+    base: str  # a PR's base branch; empty for an issue
+    head: str  # a PR's head branch; empty for an issue
+    fork: bool  # a PR whose head lives in another repo
+    sha: str = ""  # a PR's head commit; empty for an issue, or a PR read from the issues list
+    created: str = ""  # ISO 8601 UTC
 
-    def __str__(self):
-        return (f"{self.kind} #{self.number} {self.state} comments={self.comments} "
-                f"labels={','.join(self.labels)}: {self.title}")
+    @property
+    def reference(self):
+        return f"{self.repo}#{self.number}"
+
+    @property
+    def key(self):
+        return self.repo.lower(), self.number
 
 
 @dataclass(frozen=True)
-class PullRequest:
-    """A branch's open PR."""
-
+class Milestone:
     number: int
-    draft: bool
-    base: str
+    title: str
+    description: str
 
-    def __str__(self):
-        return f"PR #{self.number} {'draft' if self.draft else 'ready'} into {self.base}"
+
+@dataclass(frozen=True)
+class Part:
+    """A comment, review or inline review comment of an item."""
+
+    kind: str  # comment, review or review comment
+    author: str
+    time: str  # ISO 8601 UTC
+    body: str
+    note: str  # a review's verdict, a review comment's file and line; else empty
+
+
+@dataclass(frozen=True)
+class Event:
+    """A state, assignee or title change of an item."""
+
+    kind: str  # the host's event name: closed, reopened, merged, assigned, renamed, …
+    time: str  # ISO 8601 UTC
+    rename: tuple = ()  # a renamed event's (old title, new title)
+
+
+@dataclass(frozen=True)
+class Check:
+    """A check run or commit status of a head."""
+
+    name: str
+    result: str  # one of PENDING while it runs, then its conclusion
+    time: str  # when it finished; empty while pending
+
+
+@dataclass(frozen=True)
+class Checks:
+    """A PR head's checks as the Checks rule reads them."""
+
+    head: str
+    runs: tuple  # Check
+    verdict: str  # pending, failed or passed
+    workflows: tuple  # the workflow files of a head with no checks
+    finished: str  # when the last check finished, or a head with none passed; else empty
+
+    def described(self, shown=True):
+        """The checks as words: each job and its result, else the wait on the workflow files,
+        named where shown."""
+        if self.runs:
+            return listed(self.runs)
+        if not self.workflows:
+            return "none; the head holds no workflow file"
+        files = f"; workflows {', '.join(self.workflows)}" if shown else ""
+        return ("none yet" if self.verdict == "pending" else f"none in {QUIET // 60} minutes") + files
+
+
+def listed(runs):
+    """Each of runs, a Check, as its name and result."""
+    return ", ".join(f"{run.name} {run.result}" for run in runs)
+
+
+class HostError(Exception):
+    """A request the host failed or refused; status is the HTTP status, None without one; detail
+    the answer's body; headers the answer's headers."""
+
+    def __init__(self, message, status=None, detail="", headers=None):
+        super().__init__(message)
+        self.status, self.detail, self.headers = status, detail, headers or {}
 
 
 class GitHub:
@@ -57,42 +139,147 @@ class GitHub:
     # API statuses meaning the token or the repo is wrong; a rate-limited 403 is none of them.
     FATAL = (401, 403, 404, 410, 422)
 
+    # A PR's or issue's page: its repo and number.
+    ITEM_URL = re.compile(r"^https://github\.com/([^/]+/[^/]+)/(?:pull|issues)/([0-9]+)(?:[/?#].*)?$")
+    # Permissions granting write access: role names, then the legacy permission field.
+    WRITE_ROLES = ("admin", "maintain", "write")
+    # A review's state -> its verdict.
+    VERDICTS = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes requested", "COMMENTED": "comment",
+                "DISMISSED": "dismissed"}
+
     def repo(self, url):
         """The owner/repo of a GitHub origin URL, or None."""
         match = self.URL.match(url)
         return match.group(1) if match else None
 
-    def label_command(self, repo):
-        return ["gh", "label", "create", LABEL, "--force", "--repo", repo,
-                "--color", LABEL_COLOR, "--description", LABEL_DESCRIPTION]
+    def item_page(self, url):
+        """(owner/repo, number) of a PR's or issue's URL, or None."""
+        match = self.ITEM_URL.match(url)
+        return (match.group(1), int(match.group(2))) if match else None
 
-    def pr_command(self, repo, branch):
-        """Lists the open PR of branch as JSON."""
-        return ["gh", "pr", "list", "--repo", repo, "--head", branch, "--state", "open", "--limit", "1",
-                "--json", "number,isDraft,baseRefName"]
+    def draft_command(self, repo, number):
+        """Returns the open PR to draft."""
+        return ["gh", "pr", "ready", "--undo", str(number), "--repo", repo]
 
-    def pull_request(self, output):
-        """The PullRequest of pr_command's output; None where it lists none."""
-        data = json.loads(output)
-        if not data:
-            return None
-        return PullRequest(int(data[0]["number"]), bool(data[0].get("isDraft")), data[0].get("baseRefName", ""))
+    def ready_command(self, repo, number):
+        """Marks the draft PR ready."""
+        return ["gh", "pr", "ready", str(number), "--repo", repo]
 
     def issues_url(self, repo, since):
-        """The repo's PRs and issues updated at or after since (ISO 8601 UTC), newest first."""
-        return f"{self.api(repo)}/issues?state=all&sort=updated&direction=desc&per_page=100&since={since}"
-
-    def labelled_url(self, repo):
-        """The repo's open PRs and issues carrying LABEL."""
-        return f"{self.api(repo)}/issues?state=open&labels={LABEL}&per_page=100"
+        """The repo's PRs and issues updated at or after since (ISO 8601 UTC), oldest first."""
+        return f"{self.api(repo)}/issues?state=all&sort=updated&direction=asc&per_page=100&since={since}"
 
     def item_url(self, repo, number):
         """The PR or issue number, in the shape of an entry of the issues list."""
         return f"{self.api(repo)}/issues/{number}"
 
+    def assignees_url(self, repo, number):
+        return f"{self.api(repo)}/issues/{number}/assignees"
+
+    def user_url(self):
+        """The token's user."""
+        return os.environ.get("EPICYCLE_GITHUB_API", "https://api.github.com").rstrip("/") + "/user"
+
+    def pull_url(self, repo, number):
+        return f"{self.api(repo)}/pulls/{number}"
+
+    def pulls_url(self, repo):
+        return f"{self.api(repo)}/pulls"
+
+    def events_url(self, repo, number):
+        return f"{self.api(repo)}/issues/{number}/events?per_page=100"
+
+    def check_runs_url(self, repo, sha):
+        return f"{self.api(repo)}/commits/{sha}/check-runs?per_page=100"
+
+    def statuses_url(self, repo, sha):
+        """The commit's latest status of each context."""
+        return f"{self.api(repo)}/commits/{sha}/status?per_page=100"
+
+    def commit_url(self, repo, sha):
+        return f"{self.api(repo)}/commits/{sha}"
+
+    def workflows_url(self, repo, sha):
+        return f"{self.api(repo)}/contents/.github/workflows?ref={sha}"
+
+    def refuses_drafts(self, detail):
+        """Whether a failure's detail, an API answer or gh's output, is the host refusing a draft
+        in the repo. gh's wording for draft_command is unconfirmed on a repo refusing drafts."""
+        detail = detail.lower()
+        return "draft" in detail and "not supported" in detail
+
+    def parts_urls(self, repo, number, pr, since=None):
+        """kind -> the list of the item's parts of that kind; since (ISO 8601 UTC) narrows the
+        comments to those updated from then on."""
+        after = f"&since={since}" if since else ""
+        urls = {"comment": f"{self.api(repo)}/issues/{number}/comments?per_page=100{after}"}
+        if pr:
+            urls["review"] = f"{self.api(repo)}/pulls/{number}/reviews?per_page=100"
+            urls["review comment"] = f"{self.api(repo)}/pulls/{number}/comments?per_page=100{after}"
+        return urls
+
+    def permission_url(self, repo, login):
+        return f"{self.api(repo)}/collaborators/{login}/permission"
+
+    def sub_issues_url(self, repo, number):
+        return f"{self.api(repo)}/issues/{number}/sub_issues?per_page=100"
+
+    def milestones_url(self, repo, state):
+        """The repo's milestones; state: open, closed or all."""
+        return f"{self.api(repo)}/milestones?state={state}&per_page=100"
+
+    def open_issues_url(self, repo):
+        """The repo's open PRs and issues."""
+        return f"{self.api(repo)}/issues?state=open&per_page=100"
+
+    def milestone_issues_url(self, repo, number):
+        """The open PRs and issues of the repo's milestone number."""
+        return f"{self.api(repo)}/issues?milestone={number}&state=open&per_page=100"
+
+    def head_pulls_url(self, repo, branch, state="all"):
+        """The PRs in state (open, closed or all) whose head is branch of repo."""
+        import urllib.parse
+        head = urllib.parse.quote(f"{repo.split('/')[0]}:{branch}", safe="")
+        return f"{self.api(repo)}/pulls?state={state}&head={head}&per_page=100"
+
+    def open_pulls_url(self, repo):
+        return f"{self.api(repo)}/pulls?state=open&per_page=100"
+
+    def repo_url(self, repo):
+        return self.api(repo)
+
     def api(self, repo):
-        base = os.environ.get("EPICYCLE_GITHUB_API", "https://api.github.com").rstrip("/")
-        return f"{base}/repos/{repo}"
+        return f"{self.base()}/repos/{repo}"
+
+    def base(self):
+        return os.environ.get("EPICYCLE_GITHUB_API", "https://api.github.com").rstrip("/")
+
+    def body_history(self, repo, number, after=None):
+        """(the GraphQL URL, the query of the item's body and a page of its body edits, newest
+        first, after the cursor after)."""
+        owner, name = repo.split("/", 1)
+        fields = ("body userContentEdits(first: 100, after: $after) "
+                  "{ nodes { editedAt diff } pageInfo { hasNextPage endCursor } }")
+        query = ("query($owner: String!, $name: String!, $number: Int!, $after: String) "
+                 "{ repository(owner: $owner, name: $name) "
+                 f"{{ issueOrPullRequest(number: $number) {{ ... on Issue {{ {fields} }} "
+                 f"... on PullRequest {{ {fields} }} }} }} }}")
+        return f"{self.base()}/graphql", {"query": query, "variables": {
+            "owner": owner, "name": name, "number": number, "after": after}}
+
+    def history_page(self, data):
+        """(the body, the edits, the next page's cursor or None) of a body_history answer."""
+        item = ((data.get("data") or {}).get("repository") or {}).get("issueOrPullRequest") or {}
+        edits = item.get("userContentEdits") or {}
+        info = edits.get("pageInfo") or {}
+        return (item.get("body") or "", [edit for edit in edits.get("nodes") or () if edit],
+                info.get("endCursor") if info.get("hasNextPage") else None)
+
+    def graphql_error(self, url, errors):
+        """The HostError of a GraphQL answer's errors: a rate limit is retried as REST's is."""
+        if any(error.get("type") == "RATE_LIMITED" for error in errors):
+            return HostError(f"{url}: rate limited", 429)
+        return HostError(f"{url}: {errors[0].get('message', 'GraphQL error')}", 200)
 
     def token(self):
         """The API token, or None."""
@@ -116,24 +303,446 @@ class GitHub:
         limited = headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in headers
         return status in self.FATAL and not (status == 403 and limited)
 
-    def item(self, data):
-        """The Item of one entry of the issues list."""
+    def state(self, data):
+        """The state of one entry of the issues list: open, draft, closed or merged."""
         pull = data.get("pull_request")
         if pull is None:
-            state = data["state"]
-        elif pull.get("merged_at"):
-            state = "merged"
-        elif data["state"] == "open" and data.get("draft"):
+            return data["state"]
+        if pull.get("merged_at"):
+            return "merged"
+        if data["state"] == "open" and (data.get("draft") or drafted(data)):
+            return "draft"
+        return data["state"]
+
+    def details(self, repo, issue, pull):
+        """The Details of an issues entry and, for a PR, its pulls entry; a PR without its pulls
+        entry holds no base, head or fork."""
+        head = (pull or {}).get("head") or {}
+        fork = pull is not None and (head.get("repo") or {}).get("full_name", "").lower() != repo.lower()
+        milestone = issue.get("milestone") or {}
+        return Details(repo=repo, number=issue["number"], kind="issue" if "pull_request" not in issue else "pr",
+                       state=self.state(issue), author=login(issue.get("user")),
+                       title=issue.get("title") or "", body=issue.get("body") or "",
+                       assignees=tuple(login(user) for user in issue.get("assignees") or ()),
+                       milestone=milestone.get("title") or "",
+                       base=((pull or {}).get("base") or {}).get("ref", ""), head=head.get("ref", ""), fork=fork,
+                       sha=head.get("sha", ""), created=issue.get("created_at", ""))
+
+    def pull_details(self, repo, pull):
+        """The Details of a pulls entry."""
+        state = "merged" if pull.get("merged_at") else pull.get("state", "open")
+        if state == "open" and (pull.get("draft") or drafted(pull)):
             state = "draft"
-        else:
-            state = data["state"]
-        return Item(kind="issue" if pull is None else "pr", number=data["number"], state=state,
-                    labels=tuple(sorted(label["name"] for label in data.get("labels", ()))),
-                    comments=data.get("comments", 0), updated=data.get("updated_at", ""),
-                    title=data.get("title", ""))
+        head = pull.get("head") or {}
+        return Details(repo=repo, number=pull["number"], kind="pr", state=state, author=login(pull.get("user")),
+                       title=pull.get("title") or "", body=pull.get("body") or "",
+                       assignees=tuple(login(user) for user in pull.get("assignees") or ()),
+                       milestone=(pull.get("milestone") or {}).get("title") or "",
+                       base=(pull.get("base") or {}).get("ref", ""), head=head.get("ref", ""),
+                       fork=(head.get("repo") or {}).get("full_name", "").lower() != repo.lower(),
+                       sha=head.get("sha", ""), created=pull.get("created_at", ""))
+
+    def entry_repo(self, data):
+        """The owner/repo of an issues entry."""
+        return "/".join(data["repository_url"].rstrip("/").split("/")[-2:])
+
+    def milestone(self, data):
+        return Milestone(data["number"], data.get("title") or "", data.get("description") or "")
+
+    def public(self, data):
+        """Whether a repo answer is public; an internal repo is not."""
+        return (data.get("visibility") or ("private" if data.get("private") else "public")) == "public"
+
+    def part(self, kind, data):
+        """The Part of kind of one entry of its list; None for a review not yet submitted."""
+        if kind == "review":
+            if not data.get("submitted_at"):
+                return None
+            return Part(kind, login(data.get("user")), data["submitted_at"], data.get("body") or "",
+                        self.VERDICTS.get(data.get("state"), (data.get("state") or "").lower()))
+        note = ""
+        if kind == "review comment":
+            line = data.get("line") or data.get("original_line")
+            note = f"{data.get('path', '')}:{line}" if line else data.get("path", "")
+        return Part(kind, login(data.get("user")), data.get("created_at", ""), data.get("body") or "", note)
+
+    def writes(self, data):
+        """Whether a permission answer grants write access or more."""
+        return data.get("role_name") in self.WRITE_ROLES or data.get("permission") in self.WRITE_ROLES
+
+    def event(self, data):
+        rename = data.get("rename") or {}
+        return Event(data.get("event", ""), data.get("created_at", ""),
+                     (rename.get("from", ""), rename.get("to", "")) if rename else ())
+
+    def check_run(self, data):
+        if data.get("status") != "completed":
+            return Check(data.get("name", ""), data.get("status") or "queued", "")
+        return Check(data.get("name", ""), data.get("conclusion") or "neutral", data.get("completed_at") or "")
+
+    def status(self, data):
+        """The Check of a commit status."""
+        state = data.get("state", "pending")
+        return Check(data.get("context", ""), state, "" if state == "pending" else data.get("updated_at", ""))
+
+    def commit_time(self, data):
+        return ((data.get("commit") or {}).get("committer") or {}).get("date", "")
+
+    def workflow_files(self, data):
+        """The paths of the workflow files of a workflows folder listing."""
+        return tuple(sorted(entry["path"] for entry in data if isinstance(entry, dict) and entry.get("type") == "file"
+                            and entry.get("name", "").endswith((".yml", ".yaml"))))
+
+    def person(self, data):
+        """The login of a user answer; None for a bot."""
+        found = data.get("login") or ""
+        return None if data.get("type") == "Bot" or found.endswith("[bot]") or not found else found
+
+
+def drafted(data):
+    """Whether an API PR's title marks it a draft."""
+    return (data.get("title") or "").startswith(DRAFT_PREFIX)
+
+
+def login(user):
+    """The login of an API user object; ghost for a deleted account and a malformed one."""
+    found = user.get("login") if isinstance(user, dict) else None
+    return found if isinstance(found, str) and found else "ghost"
+
+
+# An item's name besides a URL: <n>, #<n> or <owner>/<repo>#<n>.
+NAME = re.compile(r"(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#|#)?([0-9]+)")
+
+
+def parse_name(text):
+    """(host, owner/repo, number) of an item's name; host and repo are None for a bare number,
+    host None for <owner>/<repo>#<n>. Raises ValueError for any other text."""
+    match = NAME.fullmatch(text.strip())
+    if match:
+        return None, match.group(1), int(match.group(2))
+    for host in PROVIDERS:
+        found = host.item_page(text.strip())
+        if found:
+            return (host, *found)
+    raise ValueError(f"{text!r} names no item: give <n>, #<n>, <owner>/<repo>#<n> or the item's URL")
+
+
+class Session:
+    """Calls of one host's API with one token; each author's permission and each repo's
+    visibility is asked once. now is the host's time at its last answer, started at its first;
+    None for an answer without a Date."""
+
+    def __init__(self, host, token):
+        self.host, self.headers, self.permissions, self.visibility = host, host.headers(token), {}, {}
+        self.now, self.started, self.heads = None, None, {}
+
+    def get(self, url, method="GET", data=None):
+        """The decoded answer and its next page's URL, or None; data goes as the JSON body."""
+        # Loaded at the first request: importers of this module stay off the network modules.
+        import urllib.error
+        import urllib.request
+        headers = dict(self.headers, **({"Content-Type": "application/json"} if data is not None else {}))
+        request = urllib.request.Request(url, headers=headers, method=method,
+                                         data=None if data is None else json.dumps(data).encode())
+        try:
+            with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+                self.clock(response.headers)
+                data = json.load(response)
+                link = re.search(r'<([^>]+)>;\s*rel="next"', response.headers.get("Link") or "")
+        except urllib.error.HTTPError as error:
+            try:
+                detail = error.read().decode(errors="replace")
+            except OSError:
+                detail = ""
+            error.close()
+            raise HostError(f"{error.code} {error.reason} from {url}", error.code, detail, error.headers) from error
+        except (OSError, ValueError) as error:
+            raise HostError(f"{url}: {error}") from error
+        return data, link.group(1) if link else None
+
+    def clock(self, headers):
+        """Sets now, and started at the first answer, from an answer's Date header."""
+        import email.utils
+        try:
+            moment = email.utils.parsedate_to_datetime(headers.get("Date") or "")
+        except (TypeError, ValueError):
+            moment = None
+        self.now = None if moment is None else moment.astimezone(datetime.timezone.utc).strftime(STAMP)
+        if self.started is None:
+            self.started = self.now
+
+    def cli(self, command):
+        """Runs the provider's CLI; raises HostError, its output the detail, where it fails."""
+        try:
+            run = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=TIMEOUT)
+        except OSError as error:
+            raise HostError(f"{command[0]} cannot run ({error.strerror})") from error
+        except subprocess.TimeoutExpired as error:
+            raise HostError(f"{command[0]} ran past {TIMEOUT}s") from error
+        if run.returncode != 0:
+            output = (run.stderr or run.stdout).strip()
+            last = output.splitlines()[-1] if output else f"exited {run.returncode}"
+            raise HostError(f"{shlex.join(command)}: {last}", detail=output)
+
+    def pages(self, url, key=None):
+        """Every entry of a paged list; key names the list inside each page's object."""
+        out = []
+        while url:
+            data, url = self.get(url)
+            out += data if key is None else data.get(key) or []
+        return out
+
+    def details(self, repo, number):
+        issue = self.get(self.host.item_url(repo, number))[0]
+        pull = self.get(self.host.pull_url(repo, number))[0] if "pull_request" in issue else None
+        return self.host.details(repo, issue, pull)
+
+    def pull(self, repo, number):
+        """The Details of a PR, read from its pulls entry alone."""
+        return self.host.pull_details(repo, self.get(self.host.pull_url(repo, number))[0])
+
+    def stamped(self, repo, since):
+        """([(Details, its stamp)] of the PRs and issues the host stamped at or after since, from
+        the issues list; the host's time at its first page)."""
+        data, url = self.get(self.host.issues_url(repo, since))
+        at = self.now
+        return [(self.host.details(repo, entry, None), entry.get("updated_at") or "")
+                for entry in data + (self.pages(url) if url else [])], at
+
+    def open_items(self, repo):
+        """The Details of the repo's open issues and PRs, each PR from its pulls entry."""
+        pulls = {pull.number: pull for pull in self.open_pulls(repo)}
+        issues = [self.host.details(repo, data, None) for data in self.pages(self.host.open_issues_url(repo))]
+        return [pulls.get(item.number, item) for item in issues if item.kind == "issue" or item.number in pulls]
+
+    def events(self, repo, number):
+        return [self.host.event(data) for data in self.pages(self.host.events_url(repo, number))]
+
+    def bodies_at(self, repo, number, *times):
+        """The item's body as it stood at each of times (ISO 8601 UTC), from its edit history: the
+        last edit's before the time, else the original, the earliest edit's where the body was
+        edited. Pages the edits, newest first, until one precedes every time."""
+        edits, after = [], None
+        while True:
+            url, query = self.host.body_history(repo, number, after)
+            data = self.get(url, "POST", query)[0]
+            if data.get("errors"):
+                raise self.host.graphql_error(url, data["errors"])
+            body, page, after = self.host.history_page(data)
+            edits += page
+            if after is None or any((edit.get("editedAt") or "") < min(times) for edit in page):
+                break
+        edits.sort(key=lambda edit: edit.get("editedAt") or "")
+        out = []
+        for time in times:
+            before = [edit for edit in edits if (edit.get("editedAt") or "") < time]
+            out.append((before[-1] if before else edits[0]).get("diff") or "" if edits else body)
+        return out
+
+    def checks(self, repo, pull):
+        """The Checks of the PR's head (Details with its sha), by the Checks rule at the host's
+        time: pending while a check runs, failed where one failed; with none, passed where the
+        head holds no workflow file, else pending for QUIET seconds."""
+        runs = tuple(self.host.check_run(data) for data in
+                     self.pages(self.host.check_runs_url(repo, pull.sha), "check_runs"))
+        runs += tuple(self.host.status(data) for data in
+                      self.get(self.host.statuses_url(repo, pull.sha))[0].get("statuses") or ())
+        if runs:
+            if any(run.result in PENDING for run in runs):
+                return Checks(pull.sha, runs, "pending", (), "")
+            verdict = "failed" if any(run.result in FAILED for run in runs) else "passed"
+            return Checks(pull.sha, runs, verdict, (), max(run.time for run in runs))
+        committed, workflows = self.head(repo, pull.sha)
+        if not workflows:
+            return Checks(pull.sha, (), "passed", (), "")
+        reopened = [event.time for event in self.events(repo, pull.number) if event.kind == "reopened"]
+        opened = datetime.datetime.strptime(max([committed, pull.created, *reopened]), STAMP)
+        until = (opened + datetime.timedelta(seconds=QUIET)).strftime(STAMP)
+        if self.now is not None and self.now < until:
+            return Checks(pull.sha, (), "pending", workflows, "")
+        return Checks(pull.sha, (), "passed", workflows, until)
+
+    def head(self, repo, sha):
+        """(the commit's time, its workflow files), each read once."""
+        key = (repo.lower(), sha)
+        if key not in self.heads:
+            try:
+                workflows = self.host.workflow_files(self.get(self.host.workflows_url(repo, sha))[0])
+            except HostError as error:
+                if error.status != 404:
+                    raise
+                workflows = ()
+            committed = self.host.commit_time(self.get(self.host.commit_url(repo, sha))[0]) if workflows else ""
+            self.heads[key] = committed, workflows
+        return self.heads[key]
+
+    def edit_body(self, repo, number, edit):
+        """Reads the item's body right before the write, writes edit(body) where it differs;
+        whether it wrote."""
+        issue = self.get(self.host.item_url(repo, number))[0]
+        body = issue.get("body") or ""
+        changed = edit(body)
+        if changed == body:
+            return False
+        self.get(self.host.item_url(repo, number), "PATCH", {"body": changed})
+        return True
+
+    def create_pull(self, repo, head, base, title, body):
+        """The Details of a new draft PR of head into base. A host refusing drafts gets a ready PR,
+        its title opening with DRAFT_PREFIX."""
+        data = {"head": head, "base": base, "title": title, "body": body, "draft": True}
+        try:
+            answer = self.get(self.host.pulls_url(repo), "POST", data)[0]
+        except HostError as error:
+            if not (error.status == 422 and self.host.refuses_drafts(error.detail)):
+                raise
+            answer = self.get(self.host.pulls_url(repo), "POST",
+                              dict(data, draft=False, title=DRAFT_PREFIX + title))[0]
+        return self.host.pull_details(repo, answer)
+
+    def to_draft(self, details):
+        """Returns the open PR to draft; a host refusing drafts gets DRAFT_PREFIX on its title.
+        Whether the title took the prefix."""
+        try:
+            self.cli(self.host.draft_command(details.repo, details.number))
+        except HostError as error:
+            if not self.host.refuses_drafts(error.detail):
+                raise
+            self.set_title(details.repo, details.number, DRAFT_PREFIX + details.title)
+            return True
+        return False
+
+    def ready(self, repo, number):
+        """Marks the PR ready, read right before: a draft through the CLI, a title opening with
+        DRAFT_PREFIX without it. Whether the title lost the prefix."""
+        data = self.get(self.host.pull_url(repo, number))[0]
+        if data.get("draft"):
+            self.cli(self.host.ready_command(repo, number))
+        if drafted(data):
+            self.set_title(repo, number, data["title"][len(DRAFT_PREFIX):])
+            return True
+        return False
+
+    def set_milestone(self, repo, number, milestone):
+        """Puts the PR or issue in the repo's milestone number."""
+        self.get(self.host.item_url(repo, number), "PATCH", {"milestone": milestone})
+
+    def set_title(self, repo, number, title):
+        self.get(self.host.item_url(repo, number), "PATCH", {"title": title})
+
+    def assign(self, repo, number, login):
+        self.get(self.host.assignees_url(repo, number), "POST", {"assignees": [login]})
+
+    def unassign(self, repo, number, login):
+        self.get(self.host.assignees_url(repo, number), "DELETE", {"assignees": [login]})
+
+    def set_base(self, repo, number, base):
+        """Points the PR's base at the branch base."""
+        self.get(self.host.pull_url(repo, number), "PATCH", {"base": base})
+
+    def close_issue(self, repo, number):
+        """Closes the issue as completed."""
+        self.get(self.host.item_url(repo, number), "PATCH", {"state": "closed", "state_reason": "completed"})
+
+    def sub_issues(self, repo, number):
+        """The Details of the issue's sub-issues in their order."""
+        return [self.host.details(self.host.entry_repo(data), data, None)
+                for data in self.pages(self.host.sub_issues_url(repo, number))]
+
+    def milestones(self, repo, state="all"):
+        return [self.host.milestone(data) for data in self.pages(self.host.milestones_url(repo, state))]
+
+    def milestone_issues(self, repo, number):
+        """The Details of the open issues, no PR, of the repo's milestone number."""
+        return [self.host.details(repo, data, None) for data in self.pages(self.host.milestone_issues_url(repo, number))
+                if "pull_request" not in data]
+
+    def open_issues(self, repo):
+        """The Details of the repo's open issues, no PR."""
+        return [self.host.details(repo, data, None) for data in self.pages(self.host.open_issues_url(repo))
+                if "pull_request" not in data]
+
+    def head_pulls(self, repo, branch, state="all"):
+        """The Details of the PRs in state (open, closed or all) whose head is branch of repo
+        itself, by number."""
+        found = (self.host.pull_details(repo, data)
+                 for data in self.pages(self.host.head_pulls_url(repo, branch, state)))
+        return sorted((pull for pull in found if not pull.fork and pull.head == branch), key=lambda pull: pull.number)
+
+    def open_pulls(self, repo):
+        """The Details of the repo's open PRs, forks' included."""
+        return [self.host.pull_details(repo, data) for data in self.pages(self.host.open_pulls_url(repo))]
+
+    def trusted_open(self, pull):
+        """Whether pull is open, a draft included, and opened by an author trusted in its repo."""
+        return pull.state in ("open", "draft") and self.trusted(pull.repo, pull.author)
+
+    def public(self, repo):
+        """Whether repo is public."""
+        if repo.lower() not in self.visibility:
+            self.visibility[repo.lower()] = self.host.public(self.get(self.host.repo_url(repo))[0])
+        return self.visibility[repo.lower()]
+
+    def parts(self, details, since=None):
+        """The item's comments, reviews and review comments in time order; since (ISO 8601 UTC)
+        keeps those dated from then on."""
+        found = [self.host.part(kind, data)
+                 for kind, url in self.host.parts_urls(details.repo, details.number, details.kind == "pr",
+                                                        since).items()
+                 for data in self.pages(url)]
+        if since:
+            found = [part for part in found if part is not None and part.time >= since]
+        return sorted((part for part in found if part is not None), key=lambda part: part.time)
+
+    def trusted(self, repo, author):
+        """Whether the host gives author write access or more in repo, or author is the token's own
+        login, a bot's included."""
+        key = (repo.lower(), author.lower())
+        if key not in self.permissions:
+            url = self.host.permission_url(repo, author)
+            try:
+                data = self.get(url)[0]
+            except HostError as error:
+                if error.status != 404:
+                    raise
+                data = {}
+            if not isinstance(data, dict):
+                raise HostError(f"{url}: malformed answer", 200)
+            self.permissions[key] = (self.host.writes(data)
+                                     or author.lower() == (self.token_user.get("login") or "").lower())
+        return self.permissions[key]
+
+    @functools.cached_property
+    def token_user(self):
+        """The user answer of the token; {} for a token with no login."""
+        url = self.host.user_url()
+        try:
+            data = self.get(url)[0]
+        except HostError as error:
+            if error.status not in (403, 404):
+                raise
+            return {}
+        if not isinstance(data, dict) or not isinstance(data.get("login") or "", str):
+            raise HostError(f"{url}: malformed answer", 200)
+        return data
+
+    @functools.cached_property
+    def user(self):
+        """The user's login: EPICYCLE_USER, else the token's; None for a bot's token and one with
+        no login."""
+        held = os.environ.get("EPICYCLE_USER", "").strip()
+        return held or self.host.person(self.token_user)
 
 
 PROVIDERS = (GitHub(),)
+
+
+def session_of(host):
+    """A Session of host with its token; raises HostError without one."""
+    token = host.token()
+    if token is None:
+        raise HostError(f"no {host.name} token; set GH_TOKEN or run gh auth login")
+    return Session(host, token)
 
 
 def origin_url(root):
@@ -150,45 +759,59 @@ def provider(url):
     return None, None
 
 
-def create_label(root):
-    """Creates LABEL on the checkout's origin; returns a line naming what happened or what to do."""
-    url = origin_url(root)
-    host, repo = provider(url)
-    if not url:
-        return f"create the label {LABEL} on the repo's code host once it has an origin"
-    if host is None:
-        return (f"create the label {LABEL} on the repo's code host: its origin, {url}, "
-                "is on a host epc has no provider for")
-    command = host.label_command(repo)
-    try:
-        run = subprocess.run(command, cwd=root, capture_output=True, text=True, stdin=subprocess.DEVNULL,
-                             timeout=TIMEOUT)
-    except OSError as error:
-        reason = f"{command[0]} cannot run ({error.strerror})"
-    except subprocess.TimeoutExpired:
-        reason = f"{command[0]} ran past {TIMEOUT}s"
-    else:
-        if run.returncode == 0:
-            return f"created the label {LABEL} on {host.name} ({repo})"
-        output = (run.stderr or run.stdout).strip().splitlines()
-        reason = output[-1] if output else f"{command[0]} exited {run.returncode}"
-    return f"create the label {LABEL} on {host.name}: {reason}; run {shlex.join(command)}"
+def open_pulls(heads):
+    """The Details of the open PR of each (checkout, branch, base) of heads on the code host of the
+    checkout's origin, by a trusted author: the one into base, else the newest; None without one, a
+    provider for its host, a token or an answer. One Session per host serves every lookup; threads
+    read the heads' open PRs, the calling thread their authors' trust, asking once for an author and
+    repo whose trust read fails."""
+    from concurrent.futures import ThreadPoolExecutor
+    found = [provider(origin_url(root)) for root, _, _ in heads]
+    sessions = {}
+    for host, _ in found:
+        if host is not None and host.name not in sessions:
+            try:
+                sessions[host.name] = session_of(host)
+            except HostError:
+                sessions[host.name] = None
 
+    def session(origin):
+        host, _ = origin
+        return sessions.get(host.name) if host is not None else None
 
-def pull_request(root, branch):
-    """The open PR of branch on the code host of the checkout's origin; None without one, a
-    provider for its host or a working CLI."""
-    host, repo = provider(origin_url(root))
-    if host is None:
-        return None
-    try:
-        run = subprocess.run(host.pr_command(repo, branch), cwd=root, capture_output=True, text=True,
-                             stdin=subprocess.DEVNULL, timeout=TIMEOUT)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if run.returncode != 0:
-        return None
-    try:
-        return host.pull_request(run.stdout)
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return None
+    def lookup(head, origin):
+        _, branch, _ = head
+        _, repo = origin
+        held = session(origin)
+        if held is None:
+            return None
+        try:
+            return held.head_pulls(repo, branch, "open")
+        except (HostError, KeyError, TypeError, AttributeError):
+            return None
+
+    # (host, repo, author) of each trust read that failed.
+    failed = set()
+
+    def pick(head, origin, pulls):
+        if pulls is None:
+            return None
+        _, _, base = head
+        host, _ = origin
+        held = session(origin)
+        kept = []
+        for pull in pulls:
+            key = (host.name, pull.repo.lower(), pull.author.lower())
+            if key in failed:
+                return None
+            try:
+                if held.trusted_open(pull):
+                    kept.append(pull)
+            except HostError:
+                failed.add(key)
+                return None
+        return next((pull for pull in kept if pull.base == base), kept[-1] if kept else None)
+
+    with ThreadPoolExecutor(max_workers=LOOKUPS) as pool:
+        read = list(pool.map(lookup, heads, found))
+    return [pick(head, origin, pulls) for head, origin, pulls in zip(heads, found, read)]

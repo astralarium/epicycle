@@ -11,12 +11,13 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 CHECKER = ROOT / "bin" / "check-commit-message"
 HOOK = ROOT / "hooks" / "commit-msg"
 
 ENV = {k: v for k, v in os.environ.items()
        if not k.startswith(("GIT_", "EPICYCLE_", "KIT_")) and k != "CLAUDE_PROJECT_DIR"}
-ENV.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+ENV.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1")
 
 CONFIG = {"version": "", "commit": "", "check": "true"}
 

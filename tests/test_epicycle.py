@@ -25,6 +25,7 @@ from test_layout import off_layout_worktrees
 ROOT = Path(__file__).resolve().parent.parent
 EPC = ROOT / "bin" / "epc"
 FIXTURES = ROOT / "tests" / "fixtures"
+GITCONFIG = FIXTURES / "gitconfig"
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
 
@@ -36,12 +37,9 @@ def isolated_env(environ):
     """environ for the tests: git's and epc's variables replaced, KIT_BIN first on PATH."""
     env = {k: v for k, v in environ.items()
            if not k.startswith(("GIT_", "EPICYCLE_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
-    env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
+    env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1",
                GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.invalid",
                GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid",
-               # Off: the detached auto-maintenance a commit starts, which packs objects and rewrites
-               # .git/objects while a test clones or snapshots the repo.
-               GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="false",
                PATH=os.pathsep.join((str(KIT_BIN), environ.get("PATH", os.defpath))))
     return env
 
@@ -642,11 +640,28 @@ class EpicycleTest(KitTest):
             f"epc doctor: main/consumer: AGENTS.md:{line + 4}: Workflow key Spec: a section of the project's own in AGENTS.md "
             "states it",
             f"epc doctor: main/consumer: AGENTS.md:{line + 5}: Workflow key Gates: the verify skill holds the check per change "
-            "kind, else check.commit of epicycle.json; check.merge of epicycle.json runs at each milestone and "
-            "before a PR is marked ready",
+            "kind, else check.commit of epicycle.json; check.merge of epicycle.json runs at each feature's end, "
+            "before its PR is marked ready",
             f"epc doctor: main/consumer: AGENTS.md:{line + 6}: Workflow key Models: deliver and the conventions block state the "
             "model tier per role; delete it",
             "epc doctor: 4 failed"])
+
+    def test_epc_doctors_gates_home_names_the_features_end(self):
+        path = self.consumer()
+        agents = (path / "AGENTS.md").read_text()
+        (path / "AGENTS.md").write_text(f"{agents}\n## Workflow\n\n- **Gates**: `true`.\n")
+        result = self.epc(path, "doctor", ok=False)
+        self.assertIn("Workflow key Gates: ", result.stderr)
+        self.assertIn("check.merge of epicycle.json runs at each feature's end, before its PR is marked ready",
+                      result.stderr)
+
+    def test_epc_doctors_plan_home_names_the_epic_issue_and_its_feature_issues(self):
+        path = self.consumer()
+        agents = (path / "AGENTS.md").read_text()
+        (path / "AGENTS.md").write_text(f"{agents}\n## Workflow\n\n- **Plan**: `plans/`.\n")
+        result = self.epc(path, "doctor", ok=False)
+        self.assertIn("Workflow key Plan: deliver states it: the epic issue and its feature issues; delete it",
+                      result.stderr)
 
     def test_epc_doctor_passes_on_an_agents_md_without_a_workflow_section(self):
         path = self.consumer()
@@ -800,16 +815,12 @@ class DefaultVersionTest(KitTest):
         self.assertEqual(git("status", "--porcelain", cwd=pinned), "")
 
 
-LABEL_COMMAND = ["gh", "label", "create", "action-needed", "--force", "--repo", "example/project",
-                 "--color", "d93f0b", "--description", "An item of the user's is pending"]
-
-
-class LabelTest(KitTest):
-    """The action-needed label epc install creates, against a stub gh on PATH."""
+class HostTest(KitTest):
+    """What epc install asks of the code host, against a stub gh on PATH."""
 
     def setUp(self):
         super().setUp()
-        # git and python3 alone on PATH; a test adds its gh.
+        # git, python3 and a gh logging each call alone on PATH.
         self.bin = self.dir / "bin"
         self.bin.mkdir()
         for name, target in (("git", shutil.which("git", path=ENV.get("PATH"))),
@@ -817,62 +828,15 @@ class LabelTest(KitTest):
             os.symlink(target, self.bin / name)
         self.env["PATH"] = str(self.bin)
         self.log = self.dir / "gh.log"
-
-    def stub_gh(self, status, output=""):
         gh = self.bin / "gh"
-        gh.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >> "{self.log}"\necho "{output}" >&2\nexit {status}\n')
+        gh.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{self.log}"\n')
         gh.chmod(0o755)
 
-    def assert_printed_command(self, stdout):
-        """The fallback command install prints parses as the label command."""
-        line = next(line for line in stdout.splitlines() if "; run " in line)
-        self.assertEqual(shlex.split(line.split("; run ", 1)[1]), LABEL_COMMAND)
-
-    def github_consumer(self):
+    def test_epc_install_runs_no_gh_label_command(self):
         path = self.consumer("consumer-two", install=False)
         git("remote", "add", "origin", "https://github.com/example/project.git", cwd=path)
-        return path
-
-    def test_epc_install_creates_the_action_needed_label_through_a_stub_gh_and_names_it_without_gh(self):
-        path = self.github_consumer()
-        self.stub_gh(0)
         result = self.epc(path, "install", "v0.9.0")
-        self.assertIn("epc: created the label action-needed on GitHub (example/project)\n", result.stdout)
-        self.assertEqual(self.log.read_text().splitlines(), LABEL_COMMAND[1:])
-
-        (self.bin / "gh").unlink()
-        result = self.epc(path, "install", "v0.9.0")
-        self.assertIn("epc: create the label action-needed on GitHub: gh cannot run", result.stdout)
-        self.assert_printed_command(result.stdout)
-
-    def test_epc_install_names_the_label_when_gh_fails_or_the_origin_is_on_no_known_provider(self):
-        path = self.github_consumer()
-        self.stub_gh(1, "HTTP 403: Resource not accessible")
-        result = self.epc(path, "install", "v0.9.0")
-        self.assertIn("create the label action-needed on GitHub: HTTP 403: Resource not accessible; run gh label",
-                      result.stdout)
-        self.assert_printed_command(result.stdout)
-
-        git("remote", "set-url", "origin", "https://example.invalid/project.git", cwd=path)
-        self.log.unlink()
-        result = self.epc(path, "install", "v0.9.0")
-        self.assertIn("epc: create the label action-needed on the repo's code host: its origin, "
-                      "https://example.invalid/project.git, is on a host epc has no provider for", result.stdout)
-        self.assertFalse(self.log.exists())
-
-    def test_epc_install_names_the_label_for_a_checkout_without_an_origin(self):
-        path = self.consumer("consumer-two", install=False)
-        self.stub_gh(0)
-        result = self.epc(path, "install", "v0.9.0")
-        self.assertIn("epc: create the label action-needed on the repo's code host once it has an origin\n",
-                      result.stdout)
-        self.assertFalse(self.log.exists())
-
-    def test_epc_update_leaves_the_label_to_install(self):
-        path = self.github_consumer()
-        self.epc(path, "install", "v0.9.0")
-        self.stub_gh(0)
-        self.epc(path, "update", "v0.10.0")
+        self.assertNotIn("label", result.stdout)
         self.assertFalse(self.log.exists())
 
 

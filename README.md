@@ -37,7 +37,7 @@ adds repos, `<name>=<url>` naming one; `epc sync` brings the disk to the workspa
 name, one repo or several: `main/<repo>` the primary, `<branch folder>/<repo>` a feature worktree,
 `.tasks/<branch folder>/<task>/<repo>` a task worktree. `epc worktree squash <task> -m <message>`
 lands a reviewed task on its feature branch as one commit; `epc worktree list` shows each feature
-with its last landed task, its commits ahead of its base and its PR, grouped by plan doc. The
+with its last landed task, its commits ahead of its base and its PR. The
 workspace's `epicycle.json` lists each repo with its remotes. Open editor and agent sessions in
 the workspace folder: its harness links the kit's skills and agents and runs the guard. Inside a
 workspace, `epc` runs the version it pins (`epc hook`: the checkout's); elsewhere, the newest
@@ -112,20 +112,24 @@ A release is an annotated tag `vMAJOR.MINOR.PATCH`; its message, the release not
 
 ## Status board
 
-The PRs show the state of all work: a draft has agents working; a draft labelled
-`action-needed` has an item of yours pending, at the top of its body; a ready PR means merge
-now. An issue labelled `action-needed` holds an item due after a merge. `epc install` creates
-the label. Watch two saved GitHub searches:
+The PRs and their assignees show the state of all work:
+
+- a draft PR assigned to no one has agents working;
+- a draft PR with an assignee has an item of yours pending, under "Needs you" in its body;
+- a ready PR, assigned to no one, means merge now;
+- an issue assigned to you holds an item due after a merge.
+
+On a host without draft PRs, a ready PR whose title opens with `Draft: ` is a draft. You are
+the login `EPICYCLE_USER` names, else the login of the host token. `epc pr needs` and
+`epc issue needs` list an item and assign you; `epc pr ready` marks a PR ready once its checks
+pass and every item is checked. Watch two saved GitHub searches:
 
 - `is:pr is:open draft:false`: PRs to merge;
-- `is:open label:action-needed`: PRs and issues waiting on you.
+- `is:open assignee:@me`: PRs and issues waiting on you.
 
-An epic's design doc, committed in its lead repo, holds its scope, tasks and decisions; its
-tracking lives on the provider. Its milestone links the design doc; each feature has an issue
-whose task list carries each task's status, and each open question an issue.
+An epic's plan is its epic issue and the feature issues under it, in the epic's milestone.
 
-Private and local notes live in the workspace folder's `.plans/`, outside every repo; no repo
-or feature folder takes the name `.plans`.
+Private and local notes live in the workspace folder's `.notes/`, outside every repo.
 
 ## Hooks and guard
 
@@ -141,11 +145,13 @@ against pushes made with the user's credentials, an agent's included. `pre-push`
 where the remote offers no ruleset.
 
 The guard stops agent commands the hooks cannot see: in every checkout, skipping the hooks,
-using the shared stash, merging a pull request, naming a new branch without `/` and pushing a
-task branch; in the primary checkout, feature worktrees and peers, which move only by
-fast-forward, discarding uncommitted work and every commit, rebase, `git switch` and merge but
-`--ff-only`. Agents commit in task worktrees. Codex runs it once you approve its hook with
-`/hooks`.
+using the shared stash, merging a pull request, naming a new branch without `/`, pushing a
+task branch and the host reads `epc` serves (`gh pr view --comments` and
+`gh issue view --comments`, read with `epc pr view` and `epc issue view`; `gh pr checkout`,
+for which `epc worktree add <branch>` makes a worktree); in the primary checkout, feature
+worktrees and peers, which move only by fast-forward, discarding uncommitted work and every
+commit, rebase, `git switch` and merge but `--ff-only`. Agents commit in task worktrees. Codex
+runs it once you approve its hook with `/hooks`.
 
 To see the guard at work, ask an agent to run `git stash drop 'stash@{9999}'`: the guard blocks
 it; unguarded, git reports that no such stash exists.

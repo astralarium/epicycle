@@ -13,6 +13,6 @@ repository. Sessions open here; run git and the project's commands inside a chec
 
 - The branch folder is the branch name with `/` as `-`.
 - The primary checkout stays on its default branch and only fast-forwards.
-- `.epicycle/` holds the kit's version folders; `.plans/` holds local notes, untracked.
+- `.epicycle/` holds the kit's version folders; `.notes/` holds local notes, untracked.
 - `epc` works the same from anywhere here; `epc guard` judges each command an agent runs.
 - Each repo's own `AGENTS.md` follows, imported from its primary checkout.

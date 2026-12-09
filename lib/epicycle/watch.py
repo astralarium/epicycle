@@ -1,49 +1,53 @@
-"""Waits for a change to a feature's PRs or the action-needed issues on the code host, prints one
-line per changed item and exits 0.
+"""Waits for a change the user or CI made to the PRs and issues on the code host, prints a line
+per change, then `since <time>`, and exits 0.
 
-At the start it reads the open action-needed issues, then the PRs: the issues set the scope,
-every issue when that read retried, and each read before the first retry sets its items' start
-state. After a retried start read, it reads the labelled issues again before the first poll and
-narrows the scope to them once that poll succeeds. It polls the repo's PRs and issues the host
-stamped (updated_at) at or after the window's start, a minute before the start or --since if
-earlier, sending the last ETag; a 304 costs no rate limit. An in-scope item in an answer counts
-as changed when it was updated at or after --since, or when its content differs from its start
-state: state, draft, labels, comment count, title or updated_at. The interval starts at 30 s
-and lengthens while nothing changes, to 5 min after an hour; there is no time limit. Network
-errors, server errors and rate limits are retried; a refused token or an unknown repo exits 1.
+A change: a state (merged, closed, reopened, ready, draft), the assignees, a box checked under
+Needs you, a comment, review or review comment by an author with write access, a PR's pending
+checks finished, a new item by an author with write access. A body edit alone is none.
 
-Usage: epc watch --pr [<repo>#]<n>... [--since <time>]   a bare <n> names a PR of the checkout
-holding the current directory, <repo>#<n> one of the workspace's repo <repo>; each repo named
-is polled, a line of several naming its repo; <time> is ISO 8601, UTC unless it names an offset
+The start reads each repo's open items (with --pr, the PRs named) and each open PR's checks. Each
+interval one request per repo lists the items the host stamped since the last lists; once every list
+is in, an item of the start is compared, as the list holds it, with its start state, any other read
+through its events and its body's edit history, and each is read for its comments and reviews; a
+stamped PR's checks are read again, and checks still pending each interval. Only what is dated
+before the earliest list's time counts: an item stamped later is read through its events and edit
+history up to then, and the rest waits for the next lists. A repo's start read may answer after the
+second of the first answer; the first lists then also read its start items' events dated from the
+next second on. --since moves the start back: for each item stamped from that time on, its
+comments, reviews and events dated from then on count, as does each Needs you box its body's edit
+history shows unchecked then and checked at the lists, and checks finished since. The last line's
+time is where a following `epc watch --since` resumes. The interval starts at 30 s and lengthens to
+5 min over an hour of quiet. Network errors, server errors and rate limits are retried; another
+host failure exits 1.
+
+Usage: epc watch [--pr <item>...] [-R <owner>/<repo>] [--since <time>]
+  without --pr: every repo of the workspace, else the checkout's, -R naming one repo alone;
+  <item> is <n>, #<n>, <owner>/<repo>#<n> or its URL; <time> is ISO 8601, UTC unless it names an
+  offset
 
 Environment: those of epicycle.provider.
 """
 
+import collections
 import datetime
-import http.client
-import json
-import re
 import sys
 import time
-import urllib.error
-import urllib.request
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 
-from epicycle import provider
+from epicycle import body, config, items, layout, provider
 
 START = 30
 CEILING = 300
 # Seconds without a change until the interval reaches CEILING.
 RAMP = 3600
-# Seconds one request gets.
-TIMEOUT = 20
-# Seconds the poll reaches back before the start: a local clock running ahead of the host's.
-MARGIN = 60
-# The host's time format.
-STAMP = "%Y-%m-%dT%H:%M:%SZ"
+# An issue event -> the state change it makes.
+STATE_EVENTS = {"closed": "closed", "reopened": "reopened", "merged": "merged", "ready_for_review": "ready",
+                "convert_to_draft": "draft"}
 
 
-class Refused(Exception):
-    """The host refused the request for good."""
+class Failure(Exception):
+    """A refusal or a host failure; the command exits 1."""
 
 
 def interval(idle):
@@ -57,168 +61,297 @@ def stamp(text):
     moment = datetime.datetime.fromisoformat(text.strip().replace("Z", "+00:00").replace("z", "+00:00"))
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=datetime.timezone.utc)
-    return moment.astimezone(datetime.timezone.utc).strftime(STAMP)
+    return moment.astimezone(datetime.timezone.utc).strftime(provider.STAMP)
 
 
-def fetch(host, url, headers, etag=None):
-    """The decoded answer and its ETag; None for the answer on a 304."""
-    request = urllib.request.Request(url, headers=headers)
-    if etag:
-        request.add_header("If-None-Match", etag)
-    try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-            return json.load(response), response.headers.get("ETag")
-    except urllib.error.HTTPError as error:
-        error.close()
-        if error.code == 304:
-            return None, etag
-        if host.refused(error.code, error.headers):
-            raise Refused(f"{error.code} {error.reason} from {url}") from error
-        raise
+def transition(before, after):
+    """The word of a state change: merged, closed, reopened, ready or draft."""
+    if after in ("merged", "closed"):
+        return after
+    if before in ("merged", "closed"):
+        return "reopened"
+    return "ready" if after == "open" else "draft"
 
 
-class Watched:
-    """A repo the watcher polls.
+def event_change(event, assignees):
+    """The change an event makes, or None; assignees: the words of an assignee change."""
+    if event.kind in STATE_EVENTS:
+        return STATE_EVENTS[event.kind]
+    if event.kind in ("assigned", "unassigned"):
+        return assignees
+    if event.kind == "renamed" and event.rename:
+        was, now = (title.startswith(provider.DRAFT_PREFIX) for title in event.rename)
+        if was != now:
+            return "draft" if now else "ready"
+    return None
 
-    host, repo, headers  its provider, its name there and the request headers
-    prs                  the numbers of its PRs in scope
-    issues               the labelled issues in scope; every_issue: every issue is
-    start                number -> the item's start state
+
+@dataclass
+class Target:
+    """A repo under watch."""
+
+    repo: str  # owner/repo
+    prs: object  # the numbers --pr names; None watches every item
+    start: dict = field(default_factory=dict)  # number -> Details at the start
+    latest: dict = field(default_factory=dict)  # number -> Details of each open PR as last read
+    checks: dict = field(default_factory=dict)  # number -> Checks of each open PR as last read
+    # The second after began where its start read answered later: the first poll reads its start
+    # items' events from then on, besides comparing them with their start state.
+    late: str = None
+
+    def scoped(self, details):
+        return self.prs is None or (details.kind == "pr" and details.number in self.prs)
+
+
+class Watch:
+    """The watch of targets through one Session.
+
+    given   --since, or None
+    began   the host's time at its first answer
+    since   given, else began: changes are dated from then on
+    window  the host's time the next lists start from: each change dated before it is examined
     """
 
-    def __init__(self, host, repo, headers, prs):
-        self.host, self.repo, self.headers, self.prs = host, repo, headers, set(prs)
-        self.issues, self.every_issue, self.start, self.etag, self.fresh = set(), False, {}, None, None
+    def __init__(self, session, given):
+        self.session, self.given, self.targets = session, given, []
+        self.began = self.since = self.window = None
 
-    def scoped(self, item):
-        if item.kind == "pr":
-            return item.number in self.prs
-        return self.every_issue or provider.LABEL in item.labels or item.number in self.issues
+    def host_time(self, moment):
+        """moment, the host's time at an answer; refuses an answer without one."""
+        if moment is None:
+            raise Failure("the host's answer holds no Date header; check EPICYCLE_GITHUB_API")
+        return moment
 
+    def trusted(self, details, login):
+        return self.session.trusted(details.repo, login)
 
-def watch(host, repo, headers, prs, window, **options):
-    """Polls repo's items updated at or after window until an item of prs, or an issue labelled
-    provider.LABEL, changes or is updated at or after since; returns the changed items. options go
-    to watch_repos."""
-    return [item for _, item in watch_repos([Watched(host, repo, headers, prs)], window, **options)]
+    def line(self, details, what):
+        """`<owner>/<repo>#<n> <kind> <state>: <what>`, an untrusted opener's login after the state."""
+        kind = "pr (fork)" if details.fork else details.kind
+        by = "" if self.trusted(details, details.author) else f" by {details.author}"
+        return f"{details.reference} {kind} {details.state}{by}: {what}"
 
+    def assigned(self, details):
+        """The words of an assignee change; the logins for a trusted opener's item alone."""
+        if not self.trusted(details, details.author):
+            return "assignees changed"
+        return f"assignees {', '.join(sorted(details.assignees)) or 'none'}"
 
-def watch_repos(watched, window, *, since=None, sleep=time.sleep, clock=time.monotonic, schedule=interval,
-                err=sys.stderr):
-    """Polls each Watched repo's items updated at or after window until an item of its prs, or an
-    issue labelled provider.LABEL, changes or is updated at or after since; returns (Watched, item)
-    of each changed item."""
-    began = clock()
-    errors = 0
-
-    def get(target, url, etag=None):
-        nonlocal errors
-        failing = False
-        while True:
-            try:
-                return fetch(target.host, url, target.headers, etag)
-            except (OSError, http.client.HTTPException, ValueError) as error:
-                if not failing:
-                    print(f"epc watch: retrying after {error}", file=err)
-                failing = True
-                errors += 1
-                sleep(schedule(clock() - began))
-
-    def read_labelled(target):
-        return [item for item in map(target.host.item, get(target, target.host.labelled_url(target.repo))[0])
-                if item.kind == "issue"]
-
-    for target in watched:
-        # A read at or after the first retry may postdate a change: its items keep no start state, so
-        # any in-scope answer holding them is a change.
-        before = errors
-        labelled = read_labelled(target)
-        target.issues = {item.number for item in labelled}
-        # The label may have left an issue while the list was failing: every issue is in scope.
-        target.every_issue = errors > before
-        target.start = {item.number: item for item in labelled} if errors == before else {}
-        for number in sorted(target.prs):
-            item = target.host.item(get(target, target.host.item_url(target.repo, number))[0])
-            if errors == before:
-                target.start[item.number] = item
-
-    def changed(target, item):
-        return (since is not None and item.updated >= since) or target.start.get(item.number) != item
-
-    while True:
-        found = []
-        for target in watched:
-            if target.every_issue:
-                # The poll after this read holds every issue whose label left before it.
-                target.fresh = {item.number for item in read_labelled(target)}
-            body, target.etag = get(target, target.host.issues_url(target.repo, window), target.etag)
-            if body is not None:
-                found += [(target, item) for item in map(target.host.item, body)
-                          if target.scoped(item) and changed(target, item)]
-            if target.every_issue:
-                target.issues, target.every_issue = target.fresh, False
-        if found:
-            return found
-        sleep(schedule(clock() - began))
-
-
-# A --pr value: [<repo>#]<n>.
-PR = re.compile(r"(?:([^#\s]+)#)?([0-9]+)")
-
-
-def origins(prs, checkout, workspace):
-    """origin URL -> the PR numbers of each repo the --pr values prs name: a bare number the
-    checkout's, at checkout; <repo># the workspace's repo, workspace a layout.Workspace."""
-    out = {}
-    for text in prs:
-        match = PR.fullmatch(text.strip())
-        if not match:
-            raise ValueError(f"--pr takes [<repo>#]<n>: {text!r}")
-        name, number = match.group(1), int(match.group(2))
-        if name is None:
-            if checkout is None:
-                raise ValueError(f"the bare number {number} names the PR of the checkout holding the current "
-                                 f"directory; run in a checkout, or name the repo: <repo>#{number}")
-            url = provider.origin_url(checkout)
-        elif workspace is None:
-            raise ValueError(f"{text} names a repo of a workspace; run in one")
-        elif name not in workspace.repos:
-            raise ValueError(f"the workspace holds no repo {name}; it holds {', '.join(workspace.repos) or 'none'}")
+    def snapshot(self, target):
+        """Reads target's start state."""
+        session = self.session
+        if target.prs is None:
+            found = session.open_items(target.repo)
         else:
-            url = workspace.repos[name].get("remotes", {}).get("origin", "")
-        out.setdefault(url, set()).add(number)
+            found = [session.details(target.repo, number) for number in sorted(target.prs)]
+            issue = next((details for details in found if details.kind != "pr"), None)
+            if issue is not None:
+                raise Failure(f"{issue.reference} is an issue; --pr takes PRs")
+        target.start = {details.number: details for details in found}
+        if self.began is None:
+            self.began = self.host_time(session.started)
+            self.since = self.given or self.began
+        if self.given is None and self.host_time(session.now) > self.began:
+            target.late = (datetime.datetime.strptime(self.began, provider.STAMP)
+                           + datetime.timedelta(seconds=1)).strftime(provider.STAMP)
+
+    def begin(self):
+        """Reads each open PR's start checks after the --since lists; the lines of the changes
+        dated from --since to those lists."""
+        session, lines = self.session, []
+        listed = [(target, *session.stamped(target.repo, self.given)) for target in self.targets] \
+            if self.given else []
+        upper = min(self.host_time(at) for _, _, at in listed) if listed else self.began
+        for target in self.targets:
+            for details in target.start.values():
+                if details.kind == "pr" and details.state in ("open", "draft"):
+                    target.latest[details.number] = details
+                    target.checks[details.number] = self.settle(
+                        details, session.checks(target.repo, details), None, upper, lines, self.given)
+        for target, stamped, _ in listed:
+            for details, _ in sorted(stamped, key=lambda pair: pair[0].number):
+                if target.scoped(details):
+                    lines += self.examine(target, self.completed(details), upper, events=True)
+        self.window = upper
+        return lines
+
+    def completed(self, details):
+        """An item of a list, a PR with its fork and head read from its pulls entry."""
+        if details.kind != "pr":
+            return details
+        pull = self.session.pull(details.repo, details.number)
+        return replace(details, fork=pull.fork, sha=pull.sha)
+
+    def examine(self, target, details, upper, events=False, lower=None):
+        """The lines of the changes of a stamped item, dated before upper: against its start state
+        unless events is set; through its events dated from lower (default since) on where it has
+        no start state, events is set or lower is given; then its comments and reviews. With events
+        or lower, the Needs you boxes its body held unchecked at lower and checked at upper."""
+        whats, session = [], self.session
+        opener = self.trusted(details, details.author)
+        before = None if events else target.start.get(details.number)
+        history = events or lower is not None
+        lower = lower or self.since
+        if before is not None:
+            if before.state != details.state:
+                whats.append(transition(before.state, details.state))
+            if sorted(before.assignees) != sorted(details.assignees):
+                whats.append(self.assigned(details))
+            if opener:
+                checked = body.boxes(before.body)[0] & body.boxes(details.body)[1]
+                whats += [f"checked {text}" for text in sorted(checked)]
+        if before is None or history:
+            if lower <= details.created < upper and opener:
+                whats.append(f"opened by {details.author}")
+            changes = [event_change(event, self.assigned(details))
+                       for event in session.events(details.repo, details.number) if lower <= event.time < upper]
+            whats += [what for what in changes if what and not (what == "closed" and "merged" in changes)]
+            if history and opener and details.created < lower:
+                then, now = (body.boxes(text) for text in
+                             session.bodies_at(details.repo, details.number, lower, upper))
+                whats += [f"checked {text}" for text in sorted(then[0] & now[1])]
+        whats += [f"{part.kind} by {part.author}" for part in session.parts(details, self.since)
+                  if part.time < upper and self.trusted(details, part.author)]
+        return [self.line(details, what) for what in dict.fromkeys(whats)]
+
+    def settle(self, details, checks, before, upper, lines, lower=None):
+        """checks as kept: a finish dated at or after upper kept pending, for the next lists.
+        Appends the line of checks that finished since before, or at or after lower."""
+        if checks.verdict == "pending" or checks.finished >= upper:
+            return replace(checks, verdict="pending")
+        if (before is not None and (before.verdict == "pending" or before.head != checks.head)) or (
+                lower is not None and checks.finished >= lower):
+            lines.append(self.checks_line(details, checks))
+        return checks
+
+    def checks_line(self, details, checks):
+        """The line of finished checks: each job's result, counts for an untrusted opener's PR."""
+        trusted = self.trusted(details, details.author)
+        if not checks.runs or trusted:
+            jobs = checks.described(shown=trusted)
+        else:
+            counts = collections.Counter(run.result for run in checks.runs)
+            jobs = ", ".join(f"{count} {result}" for result, count in sorted(counts.items()))
+        return self.line(details, f"checks {checks.verdict} ({jobs})")
+
+    def poll(self):
+        """Takes every repo's list of the items stamped since the last lists, then the lines of
+        their changes and of the checks pending before; updates the targets once every read
+        succeeds."""
+        session = self.session
+        listed = [(target, *session.stamped(target.repo, self.window)) for target in self.targets]
+        upper = min(self.host_time(at) for _, _, at in listed)
+        lines, kept = [], []
+        for target, stamped, _ in listed:
+            latest, checks = dict(target.latest), dict(target.checks)
+            numbers = {details.number for details, _ in stamped}
+            for details, stamp in sorted(stamped, key=lambda pair: pair[0].number):
+                if not target.scoped(details):
+                    continue
+                details = self.completed(details)
+                late = target.late if details.number in target.start else None
+                if stamp >= upper:
+                    # The list may hold a change dated after upper; the next lists hold the item.
+                    lines += self.examine(target, details, upper, events=True, lower=late)
+                    continue
+                lines += self.examine(target, details, upper, lower=late)
+                latest.pop(details.number, None)
+                before = checks.pop(details.number, None)
+                if details.kind == "pr" and details.state in ("open", "draft"):
+                    latest[details.number] = details
+                    checks[details.number] = self.settle(
+                        details, session.checks(target.repo, details), before, upper, lines)
+            for number, details in latest.items():
+                if checks[number].verdict == "pending" and number not in numbers:
+                    checks[number] = self.settle(details, session.checks(target.repo, details), checks[number],
+                                                 upper, lines)
+            kept.append((target, latest, checks))
+        for target, latest, checks in kept:
+            target.latest, target.checks, target.late = latest, checks, None
+        self.window = upper
+        return lines
+
+
+def targets_of(prs, repo_option, cwd, err):
+    """(host, Target) of each repo to watch; notes each repo skipped on err."""
+    if prs:
+        named = collections.OrderedDict()
+        for text in prs:
+            host, repo, number = items.resolve(text, repo_option, cwd)
+            named.setdefault((host, repo.lower()), (repo, set()))[1].add(number)
+        return [(host, Target(repo, numbers)) for (host, _), (repo, numbers) in named.items()]
+    if repo_option is not None:
+        if not items.REPO.fullmatch(repo_option):
+            raise Failure(f"-R takes <owner>/<repo>: {repo_option!r}")
+        return [(provider.PROVIDERS[0], Target(repo_option, None))]
+    held = layout.find_workspace(Path(cwd))
+    if held is not None:
+        try:
+            origins = [(name, config.origin(entry)) for name, entry in config.load_workspace(held).repos.items()]
+        except config.ConfigError as error:
+            raise Failure(str(error)) from None
+    else:
+        root = layout.checkout_root(Path(cwd))
+        if root is None:
+            raise Failure("watches the repos of a workspace or a checkout; run in one, or pass -R <owner>/<repo>")
+        origins = [(root.name, provider.origin_url(root))]
+    out = []
+    for name, url in origins:
+        host, repo = provider.provider(url)
+        if host is None:
+            print(f"epc watch: skipped {name}: its origin, {url or 'unset'}, is on a host epc has no provider for",
+                  file=err)
+        else:
+            out.append((host, Target(repo, None)))
     return out
 
 
-def main(prs, checkout=None, workspace=None, since=None, out=sys.stdout, err=sys.stderr, **options):
-    """Watches the PRs the --pr values prs name and the labelled issues of each of their repos (see
-    origins), counting each updated at or after since (the host's format) as changed; the exit
-    status. options go to watch_repos."""
+def main(prs=(), repo_option=None, since=None, cwd=".", out=sys.stdout, err=sys.stderr, sleep=time.sleep,
+         clock=time.monotonic, schedule=interval):
+    """Watches until a change, printing a line per change and the time a following watch resumes
+    from; since is in the host's format. The exit status."""
+    began, session = clock(), None
+
+    def attempt(action, *args):
+        """action(*args), retried through network errors, server errors and rate limits."""
+        noted = False
+        while True:
+            try:
+                return action(*args)
+            except provider.HostError as error:
+                if error.status == 200 or (error.status is not None
+                                           and session.host.refused(error.status, error.headers)):
+                    raise
+                if not noted:
+                    print(f"epc watch: retrying after {error}", file=err)
+                    noted = True
+                sleep(schedule(clock() - began))
+
     try:
-        named = origins(prs, checkout, workspace)
-    except ValueError as error:
+        found = targets_of(prs, repo_option, cwd, err)
+        if not found:
+            raise Failure("no repo left to watch; run in a workspace holding a GitHub repo, or pass -R <owner>/<repo>")
+        session = provider.session_of(found[0][0])
+        watch = Watch(session, since)
+        for _, target in found:
+            try:
+                attempt(watch.snapshot, target)
+            except provider.HostError as error:
+                if prs:
+                    raise
+                print(f"epc watch: skipped {target.repo}: {error}", file=err)
+                continue
+            watch.targets.append(target)
+        if not watch.targets:
+            raise Failure("no repo left to watch; check the token's access to the repos above")
+        lines = attempt(watch.begin)
+        while not lines:
+            sleep(schedule(clock() - began))
+            lines = attempt(watch.poll)
+    except (Failure, items.Failure, provider.HostError) as error:
         print(f"epc watch: {error}", file=err)
         return 1
-    watched = []
-    for url, numbers in named.items():
-        host, repo = provider.provider(url)
-        if host is None:
-            print(f"epc watch: the origin, {url or 'unset'}, is on a host epc has no watcher for; "
-                  "read the PRs and issues at the session's start", file=err)
-            return 1
-        token = host.token()
-        if token is None:
-            print(f"epc watch: no {host.name} token; set GH_TOKEN or run gh auth login", file=err)
-            return 1
-        watched.append(Watched(host, repo, host.headers(token), numbers))
-    window = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=MARGIN)).strftime(STAMP)
-    if since is not None:
-        window = min(window, since)
-    try:
-        changed = watch_repos(watched, window, since=since, err=err, **options)
-    except Refused as error:
-        print(f"epc watch: {error}", file=err)
-        return 1
-    for target, item in changed:
-        print(f"{target.repo} {item}" if len(watched) > 1 else item, file=out)
+    for line in lines:
+        print(line, file=out)
+    print(f"since {watch.window}", file=out)
     return 0

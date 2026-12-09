@@ -1,0 +1,288 @@
+"""epc epic refresh and the epics' lists of epc sync against a stub GitHub API on 127.0.0.1."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
+sys.path.insert(0, str(HERE))
+from hoststub import HostStub  # noqa: E402
+
+REPO, LIB = "owner/repo", "owner/lib"
+MARK = "<!-- epc-lists -->"
+EPIC = f"/repos/{REPO}/issues/33"
+
+
+def git(*args, cwd):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True,
+                   env=dict(os.environ, GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1"))
+
+
+class EpicTest(unittest.TestCase):
+    def setUp(self):
+        self.host = HostStub().__enter__()
+        self.addCleanup(self.host.__exit__)
+        self.scratch = Path(tempfile.mkdtemp(prefix="epicycle-"))
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(self.scratch)])
+        for repo in (REPO, LIB):
+            self.host.repo(repo)
+            self.host.permission(repo, "alice", "write")
+        (self.scratch / "epicycle.json").write_text(json.dumps({"repos": {
+            name: {"remotes": {"origin": f"https://github.com/owner/{name}.git"}} for name in ("repo", "lib")}}))
+        self.host.milestone(REPO, 1, "01 Kit", f"The kit.\r\nEpic: {REPO}#33")
+
+    def epc(self, *args, cwd=None, ok=True, token=True):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))}
+        env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", **self.host.env())
+        if not token:
+            del env["GH_TOKEN"]
+            stubs = self.scratch / "bin"
+            stubs.mkdir(exist_ok=True)
+            (stubs / "gh").write_text("#!/bin/sh\nexit 1\n")
+            (stubs / "gh").chmod(0o755)
+            env["PATH"] = f"{stubs}:{env['PATH']}"
+        run = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "epc"), *args], cwd=cwd or self.scratch,
+                             env=env, capture_output=True, text=True, timeout=60)
+        if ok:
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        return run
+
+    def refresh(self):
+        return self.epc("epic", "refresh", f"{REPO}#33").stdout
+
+    def epic(self, body="## Aim\n\nThe aim.", subs=()):
+        self.host.issue(REPO, 33, "alice", title="The epic", body=body, milestone="01 Kit")
+        self.host.sub_issues(REPO, 33, *subs)
+
+    def feature(self, number, branch, repo=REPO, **fields):
+        self.host.issue(repo, number, "alice", title=f"`{branch}`: a feature", **fields)
+        return repo, number
+
+    def body(self):
+        return self.host.answers[EPIC]["body"]
+
+    def lists(self):
+        text = self.body()
+        return text[text.index(MARK) + len(MARK) + 1:text.rindex(MARK) - 1].split("\n")
+
+    def test_epc_epic_refresh_lists_the_sub_issues_in_order_each_with_the_prs_whose_feature_line_names_it(self):
+        subs = self.feature(13, "feat/b"), self.feature(12, "feat/a", state="closed")
+        self.epic(subs=subs)
+        self.host.pull(REPO, 40, "alice", head="feat/a", body="- Feature: #12", merged=True)
+        self.host.pull(REPO, 41, "alice", head="feat/a", state="closed", body="- Feature: #99")
+        self.host.pull(REPO, 42, "alice", head="feat/b", body="- Feature: #13")
+        self.host.pull(REPO, 43, "alice", head="feat/b", head_repo="alice/repo")
+        self.refresh()
+        self.assertEqual(self.lists(), ["## Features", "", "1. #13", "   - #42", "2. #12", "   - #40", "",
+                                        "## Open items"])
+
+    def test_a_pr_already_listed_under_a_feature_stays_listed(self):
+        self.epic(body=f"{MARK}\n## Features\n\n1. #12\n   - #7\n{MARK}", subs=[self.feature(12, "feat/a")])
+        self.host.pull(REPO, 7, "alice", head="other", state="closed")
+        self.host.pull(REPO, 40, "alice", head="feat/a")
+        self.refresh()
+        self.assertEqual(self.lists()[:4], ["## Features", "", "1. #12", "   - #7"])
+        self.assertEqual(self.lists()[4], "   - #40")
+
+    def test_a_repo_is_of_the_epic_where_a_milestones_description_names_the_epic_whatever_the_milestones_title(self):
+        self.host.milestone(LIB, 4, "Anything", f"Epic: {REPO}#33")
+        self.host.milestone(REPO, 2, "Epic 33", "Epic: other/x#33")
+        self.epic()
+        self.host.issue(LIB, 5, "alice", milestone="Anything")
+        self.host.issue(REPO, 6, "alice", milestone="Epic 33")
+        self.refresh()
+        self.assertEqual(self.lists()[-1], "- owner/lib#5")
+        self.assertNotIn("- #6", self.lists())
+
+    def test_epc_epic_refresh_lists_the_milestones_other_open_issues_under_open_items(self):
+        self.epic(subs=[self.feature(12, "feat/a", milestone="01 Kit")])
+        self.host.issue(REPO, 21, "alice", milestone="01 Kit")
+        self.host.issue(REPO, 20, "alice", milestone="01 Kit")
+        self.host.issue(REPO, 22, "alice", milestone="01 Kit", state="closed")
+        self.host.pull(REPO, 23, "alice", milestone="01 Kit")
+        self.host.issue(REPO, 24, "alice")
+        self.refresh()
+        self.assertEqual(self.lists()[-4:], ["## Open items", "", "- #20", "- #21"])
+
+    def test_an_item_with_an_assignee_is_marked_needs_you(self):
+        self.epic(subs=[self.feature(12, "feat/a", assignees=["bob"])])
+        self.host.pull(REPO, 40, "alice", head="feat/a", assignees=["bob"])
+        self.host.issue(REPO, 20, "alice", milestone="01 Kit", assignees=["bob"])
+        self.host.issue(REPO, 21, "alice", milestone="01 Kit")
+        self.refresh()
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12 · needs you", "   - #40 · needs you", "",
+                                        "## Open items", "", "- #20 · needs you", "- #21"])
+
+    def test_an_entry_naming_a_branch_in_place_of_an_issue_keeps_its_ordinal_and_its_prs(self):
+        listed = f"{MARK}\n## Features\n\n1. #12\n2. `refactor/config`\n   - #9\n{MARK}"
+        self.epic(body=listed, subs=[self.feature(12, "feat/a"), self.feature(13, "feat/b")])
+        self.host.pull(REPO, 9, "alice", head="refactor/config", merged=True)
+        self.refresh()
+        self.assertEqual(self.lists()[:6], ["## Features", "", "1. #12", "2. `refactor/config`", "   - #9", "3. #13"])
+
+    def test_a_pr_in_another_repo_of_the_epic_is_listed_in_full_form(self):
+        self.epic(subs=[self.feature(12, "feat/a")])
+        self.host.pull(LIB, 3, "alice", head="feat/a")
+        self.refresh()
+        self.assertEqual(self.lists()[2:4], ["1. #12", "   - owner/lib#3"])
+
+    def test_a_public_epic_issue_omits_the_items_of_a_private_repo(self):
+        self.host.repo(LIB, private=True)
+        self.host.milestone(LIB, 4, "Kit", f"Epic: {REPO}#33")
+        self.epic(subs=[self.feature(12, "feat/a"), self.feature(7, "feat/b", repo=LIB)])
+        self.host.pull(LIB, 3, "alice", head="feat/a")
+        self.host.issue(LIB, 5, "alice", milestone="Kit")
+        out = self.refresh()
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "", "## Open items"])
+        self.assertNotIn("owner/lib", self.body())
+        self.assertIn("owner/lib#3 left out of owner/repo#33: an item of a private repo in a public issue", out)
+
+    def test_epc_epic_refresh_keeps_the_body_outside_its_markers(self):
+        self.epic(body=f"Intro.\r\n\r\n{MARK}\r\nstale\r\n{MARK}\r\n\r\n## Aim\r\n\r\nThe aim.",
+                  subs=[self.feature(12, "feat/a")])
+        self.refresh()
+        self.assertEqual(self.body(), f"Intro.\r\n\r\n{MARK}\r\n## Features\r\n\r\n1. #12\r\n\r\n## Open items\r\n"
+                                      f"{MARK}\r\n\r\n## Aim\r\n\r\nThe aim.")
+
+    def test_a_body_without_markers_gains_the_marked_lists_after_its_first_section(self):
+        self.epic(body="## Aim\n\nThe aim.\n\n## Delivers\n\nThe kit.", subs=[self.feature(12, "feat/a")])
+        self.refresh()
+        self.assertEqual(self.body(), f"## Aim\n\nThe aim.\n\n{MARK}\n## Features\n\n1. #12\n\n## Open items\n"
+                                      f"{MARK}\n\n## Delivers\n\nThe kit.")
+
+    def test_a_second_epc_epic_refresh_writes_nothing(self):
+        self.epic(subs=[self.feature(12, "feat/a")])
+        self.host.pull(REPO, 40, "alice", head="feat/a")
+        self.assertIn("owner/repo#33 refreshed", self.refresh())
+        self.assertIn("owner/repo#33 already current", self.refresh())
+        self.assertEqual(len(self.host.writes), 1)
+
+    def test_a_body_changed_on_the_host_between_the_read_and_the_write_keeps_that_change(self):
+        self.epic(subs=[self.feature(12, "feat/a")])
+        self.host.after_read(EPIC, lambda: self.host.answers[EPIC].update(body="## Aim\n\nA new aim."))
+        self.refresh()
+        self.assertEqual(self.body(), f"## Aim\n\nA new aim.\n\n{MARK}\n## Features\n\n1. #12\n\n## Open items\n{MARK}")
+
+    def test_two_entries_naming_branches_at_one_ordinal_both_stay(self):
+        listed = f"{MARK}\n## Features\n\n1. `a`\n   - #9\n1. `b`\n   - #10\n{MARK}"
+        self.epic(body=listed, subs=[self.feature(12, "feat/a")])
+        for number in (9, 10):
+            self.host.pull(REPO, number, "alice", head=f"x{number}", merged=True)
+        self.refresh()
+        self.assertEqual(self.lists()[2:7], ["1. `a`", "   - #9", "2. `b`", "   - #10", "3. #12"])
+
+    def test_an_entry_naming_a_sub_issue_then_text_is_read_as_that_sub_issue_keeping_the_text(self):
+        for head in ("#12: the config", "#12 the config"):
+            with self.subTest(head=head):
+                self.epic(body=f"{MARK}\n## Features\n\n1. {head}\n   - #7\n{MARK}",
+                          subs=[self.feature(12, "feat/a", assignees=["bob"])])
+                self.host.pull(REPO, 7, "alice", head="other", merged=True)
+                self.refresh()
+                self.assertEqual(self.lists()[2:5], [f"1. {head} · needs you", "   - #7", ""])
+
+    def test_an_entry_opening_with_an_items_url_and_a_fragment_stays_as_written(self):
+        head = "https://github.com/owner/repo/issues/13#issuecomment-1 see"
+        self.epic(body=f"{MARK}\n## Features\n\n1. {head}\n{MARK}", subs=[self.feature(12, "feat/a")])
+        self.refresh()
+        self.assertEqual(self.lists()[2:4], [f"1. {head}", "2. #12"])
+
+    def test_a_nested_bare_number_stays_text(self):
+        self.epic(body=f"{MARK}\n## Features\n\n1. #12\n   - 7\n{MARK}", subs=[self.feature(12, "feat/a")])
+        self.host.pull(REPO, 7, "alice", head="other", merged=True, assignees=["bob"])
+        self.refresh()
+        self.assertEqual(self.lists()[2:5], ["1. #12", "   - 7", ""])
+
+    def test_an_entry_opening_with_a_bare_number_stays_as_written_with_its_nested_lines(self):
+        self.epic(body=f"{MARK}\n## Features\n\n1. 2026 roadmap\n   - notes\n{MARK}", subs=[self.feature(12, "feat/a")])
+        out = self.refresh()
+        self.assertEqual(self.lists()[2:5], ["1. 2026 roadmap", "   - notes", "2. #12"])
+        self.assertNotIn("left out", out)
+
+    def test_a_listed_item_the_host_has_gone_keeps_its_line(self):
+        self.epic(body=f"{MARK}\n## Features\n\n1. #12\n   - #8\n   - gone/repo#4\n{MARK}",
+                  subs=[self.feature(12, "feat/a")])
+        self.refresh()
+        self.assertEqual(self.lists()[2:5], ["1. #12", "   - #8", "   - gone/repo#4"])
+
+    def test_an_entry_whose_issue_left_the_sub_issues_is_dropped_with_a_note(self):
+        self.epic(body=f"{MARK}\n## Features\n\n1. #11\n   - #7\n2. #12\n{MARK}", subs=[self.feature(12, "feat/a")])
+        self.host.issue(REPO, 11, "alice")
+        self.host.pull(REPO, 7, "alice", head="other", merged=True)
+        out = self.refresh()
+        self.assertEqual(self.lists()[2:3], ["1. #12"])
+        self.assertIn("owner/repo#11 left out of owner/repo#33: no longer a sub-issue", out)
+
+    def test_an_open_pr_of_a_features_branch_that_an_author_without_write_access_opened_is_left_unlisted(self):
+        self.epic(subs=[self.feature(12, "feat/a")])
+        self.host.pull(REPO, 7, "bob", head="feat/a")
+        self.refresh()
+        self.assertEqual(self.lists()[2:3], ["1. #12"])
+        self.assertNotIn("#7", self.body())
+
+    def test_epc_epic_refresh_writes_nothing_into_an_epic_issue_an_author_without_write_access_opened(self):
+        self.host.issue(REPO, 33, "bob", title="The epic", body="## Aim", milestone="01 Kit")
+        self.host.sub_issues(REPO, 33)
+        run = self.epc("epic", "refresh", f"{REPO}#33", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("owner/repo#33 issue open bob: opened by an author without write access; "
+                      "name an issue a writer opened as the epic", run.stderr)
+        self.assertEqual(self.body(), "## Aim")
+
+    def test_epc_epic_refresh_refuses_a_pr(self):
+        self.host.pull(REPO, 40, "alice")
+        run = self.epc("epic", "refresh", f"{REPO}#40", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("owner/repo#40 is a PR; an epic is an issue", run.stderr)
+
+    def primaries(self):
+        """A primary checkout of each repo, cloned from a local bare remote."""
+        for name in ("repo", "lib"):
+            remote = self.scratch / f"{name}.git"
+            git("init", "-q", "--bare", "-b", "main", str(remote), cwd=self.scratch)
+            source = self.scratch / f"{name}-source"
+            git("init", "-q", "-b", "main", str(source), cwd=self.scratch)
+            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "start",
+                cwd=source)
+            git("push", "-q", str(remote), "main", cwd=source)
+            git("clone", "-q", str(remote), str(self.scratch / "main" / name), cwd=self.scratch)
+
+    def test_epc_sync_refreshes_each_epic_an_open_milestone_names(self):
+        self.host.milestone(LIB, 4, "Kit", f"Epic: {REPO}#33")
+        self.host.milestone(LIB, 5, "Old", f"Epic: {REPO}#34", state="closed")
+        self.epic(subs=[self.feature(12, "feat/a")])
+        self.host.issue(REPO, 34, "alice", body="Untouched.")
+        self.host.sub_issues(REPO, 34)
+        self.primaries()
+        run = self.epc("sync")
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "", "## Open items"])
+        self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/34"]["body"], "Untouched.")
+        self.assertEqual(run.stdout.count("owner/repo#33 refreshed"), 1)
+
+    def test_epc_sync_names_the_fix_of_an_epic_an_author_without_write_access_opened_and_no_rerun(self):
+        self.host.issue(REPO, 33, "bob", title="The epic", body="## Aim", milestone="01 Kit")
+        self.host.sub_issues(REPO, 33)
+        self.primaries()
+        run = self.epc("sync", ok=False)
+        self.assertIn("owner/repo#33 issue open bob: opened by an author without write access; "
+                      "name an issue a writer opened as the epic\n", run.stderr)
+        self.assertNotIn("rerun epc epic refresh", run.stderr)
+        self.assertEqual(self.body(), "## Aim")
+
+    def test_epc_sync_without_a_token_warns_and_skips_the_epics_lists(self):
+        self.epic(body="Kept.", subs=[self.feature(12, "feat/a")])
+        self.primaries()
+        run = self.epc("sync", token=False)
+        self.assertIn("epc: skipped the host steps of GitHub: no GitHub token; set GH_TOKEN or run gh auth login",
+                      run.stdout)
+        self.assertEqual(self.body(), "Kept.")
+        self.assertEqual(self.host.requests, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

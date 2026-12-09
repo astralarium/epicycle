@@ -85,6 +85,8 @@ DRY_RUN = ("--dry-run",)
 UNSLASHED = re.compile(r"[^/$`]+")
 TASK_BRANCH = re.compile(r"(refs/heads/)?task/.+")
 UNSLASHED_REASON = "names a branch without /; name it <type>/<slug>"
+CHECKOUT_REASON = ("switches this checkout to a pull request's branch; for a branch of the repo run "
+                   "epc worktree add <branch>")
 # Options of `git branch` other than creating one from its first argument: list, delete, move, copy,
 # upstream, describe; and force, which mostly resets an existing branch.
 BRANCH_MODES = ("-f", "--force", "-d", "-D", "--delete", "-m", "-M", "--move", "-c", "-C", "--copy",
@@ -101,6 +103,14 @@ RULES = (
     Rule("git stash", (), EVERY, "uses the one stash list every worktree shares; commit work in progress on "
          "your branch", unless=HELP, allow=("list", "show")),
     Rule("gh pr", ("merge",), EVERY, "is the user's call"),
+    Rule("gh pr view", ("--comments", "-c"), EVERY,
+         "shows comments by authors without write access; run epc pr view <n>",
+         unless=("--json",)),
+    Rule("gh issue view", ("--comments", "-c"), EVERY,
+         "shows comments by authors without write access; run epc issue view <n>",
+         unless=("--json",)),
+    Rule("gh pr checkout", (), EVERY, CHECKOUT_REASON, unless=HELP),
+    Rule("gh co", (), EVERY, CHECKOUT_REASON, unless=HELP),
     Rule("git branch", (), RESOLVED, UNSLASHED_REASON, unless=BRANCH_MODES, names=first_argument, bad=UNSLASHED),
     Rule("git branch", ("-m", "-M", "--move", "-c", "-C", "--copy"), RESOLVED, UNSLASHED_REASON,
          names=last_argument, bad=UNSLASHED),
@@ -141,6 +151,7 @@ class Options(NamedTuple):
 GIT_OPTIONS = Options(short="Cc", long=frozenset({
     "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source"}))
 GH_OPTIONS = Options(short="R", long=frozenset({"--repo"}))
+GH_VIEW_OPTIONS = Options(short="Rqt", long=frozenset({"--repo", "--json", "--jq", "--template"}))
 SUBCOMMAND_OPTIONS = {
     "git commit": Options(short="mFCct", attached="Su", long=frozenset({
         "--message", "--file", "--author", "--date", "--template", "--reuse-message", "--reedit-message",
@@ -159,6 +170,9 @@ SUBCOMMAND_OPTIONS = {
     "git clean": Options(short="e", long=frozenset({"--exclude"})),
     "git stash": Options(short="m", long=frozenset({"--message", "--pathspec-from-file"})),
     "gh pr": GH_OPTIONS,
+    "gh pr view": GH_VIEW_OPTIONS,
+    "gh issue view": GH_VIEW_OPTIONS,
+    "gh pr checkout": Options(short="bR", long=frozenset({"--branch", "--repo"})),
 }
 
 OPERATOR_CHARS = ";<>|&"
@@ -500,8 +514,10 @@ def invocation(name, args, here):
     if not arguments:
         return None
     command, rest = f"{name} {arguments[0]}", arguments[1:]
-    if rest and f"{command} {rest[0]}" in SUBCOMMAND_OPTIONS:
-        command, rest = f"{command} {rest[0]}", rest[1:]
+    # gh takes its options ahead of the action too: `gh pr -R <repo> view`.
+    action = read_options(rest, GH_OPTIONS, first=True)[1] if name == "gh" else rest
+    if action and f"{command} {action[0]}" in SUBCOMMAND_OPTIONS:
+        command, rest = f"{command} {action[0]}", rest[:len(rest) - len(action)] + action[1:]
     found, arguments = read_options(rest, SUBCOMMAND_OPTIONS.get(command, Options()))
     return command, found, arguments, rest[0] if rest else None, target
 

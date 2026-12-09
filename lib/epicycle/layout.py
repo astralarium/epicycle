@@ -12,8 +12,6 @@ import os
 from pathlib import Path
 
 CONFIG = "epicycle.json"
-# A folder name the layout keeps for the workspace's local notes.
-RESERVED = ".plans"
 # The workspace pin running the kit's primary checkout in place.
 MAIN = "main"
 # The folder of the primary checkouts.
@@ -32,7 +30,7 @@ class LayoutError(Exception):
 def branch_folder(branch):
     """The folder of a branch: its name with / as -."""
     folder = branch.replace("/", "-")
-    if folder in ("", ".", "..", PRIMARY, RESERVED):
+    if folder in ("", ".", "..", PRIMARY):
         raise LayoutError(f"branch {branch!r} takes the folder {folder!r}, which the layout keeps")
     return folder
 
@@ -253,7 +251,7 @@ def place(workspace, directory):
     checkout = checkout_root(directory, top=root)
     rel = checkout.relative_to(root).parts if checkout else ()
     found, repo = kind(workspace, checkout, rel[0] == TASKS) if checkout else (None, None)
-    # .plans, .epicycle and the harness's folders hold no checkout of the layout's; a branch folder
+    # .notes, .epicycle and the harness's folders hold no checkout of the layout's; a branch folder
     # opens with no dot, as git refuses such a branch name.
     if checkout is None or (found is None and rel[0].startswith(".") and rel[0] != TASKS):
         if parts[:1] == (TASKS,):

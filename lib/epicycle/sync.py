@@ -3,16 +3,21 @@
 Brings the disk to the workspace's config: first clones each listed repo whose primary checkout
 is missing, with its shims and setup, and reports a checkout the config omits. In each repo
 with its primary checkout: repairs the linked worktrees at the layout's places, as after a move of
-the workspace; fetches origin and fast-forwards the primary checkout to its upstream. Then removes
-each feature folder whose branches all merged into origin's default branch or their base as origin
-holds it (a repo without an origin: its local branches), with its peers and landed task folders, as
-`epc worktree remove` does; a folder holding a branch at its start commit, one without a start
-commit, or one tracking no upstream in a repo with an origin, stays. Moves each clean peer of a
-feature folder left to origin's default branch and deletes each version folder no pin names. Then
-adds and fetches each listed remote a primary lacks, reporting a remote whose URL differs and one
-the config omits, changing neither; gives each feature and task folder made with the default peers
-the peers it lacks; and runs each repo's prune from its primary checkout.
-A failure is reported and the rest runs; a refused folder stays.
+the workspace; fetches origin and fast-forwards the primary checkout to its upstream. On GitHub:
+moves the feature issues' task lines forward, opens the PR of each pushed feature branch that has
+none, retargets each open PR whose base PR merged and closes each feature issue whose PRs merged
+(lib/epicycle/tracking.py), assigns the user to each open item whose Needs you holds an unchecked
+box and unassigns them where its list holds none (lib/epicycle/items.py), then refreshes the lists
+of each epic an open milestone names (lib/epicycle/epic.py). Then removes each feature folder whose
+branches all merged into origin's default branch or their base as origin holds it (a repo without
+an origin: its local branches), with its peers and landed task folders, as `epc worktree remove`
+does; a folder holding a branch at its start commit, one without a start commit, or one tracking
+no upstream in a repo with an origin, stays. Moves each clean peer of a feature folder left to
+origin's default branch and deletes each version folder no pin names. Then adds and fetches each
+listed remote a primary lacks, reporting a remote whose URL differs and one the config omits,
+changing neither; gives each feature and task folder made with the default peers the peers it
+lacks; and runs each repo's prune from its primary checkout. A failure is reported and the rest
+runs; a refused folder stays.
 """
 
 import shutil
@@ -20,7 +25,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import config, harness, hooks, launcher, layout, workspace, worktree
+from . import config, epic, harness, hooks, items, launcher, layout, provider, tracking, workspace, worktree
 from .workspace import Failure, git
 
 
@@ -273,6 +278,29 @@ def unlisted_checkouts(ws):
                   "repos, or move it out")
 
 
+def host_steps(ws, listed):
+    """For each provider serving a repo of ws: the feature issues' task lines, the features' PRs,
+    retargeting and closing, assignment, then the epics' lists; warns once for a provider without a token.
+    Returns the failures."""
+    features = {branch: task_names(ws, folder, branch, listed)
+                for folder, (branch, _) in feature_folders(ws, listed).items() if branch is not None}
+    failed = []
+    for host in provider.PROVIDERS:
+        repos = epic.workspace_repos(ws.root, host)
+        if not repos:
+            continue
+        try:
+            session = provider.session_of(host)
+        except provider.HostError as error:
+            print(f"epc: skipped the host steps of {host.name}: {error}")
+            continue
+        failed += tracking.sync_features(ws, session, repos, features)
+        sys.stdout.flush()
+        failed += items.sync_assignees(session, repos)
+        failed += epic.sync_host(session, repos, sys.stdout)
+    return failed
+
+
 def sync(cwd=None):
     """Syncs the workspace holding cwd; a failure exits 1 once the rest has run."""
     root = layout.find_workspace(Path(cwd or Path.cwd()))
@@ -288,6 +316,8 @@ def sync(cwd=None):
         failed += update_primary(primary)
     sys.stdout.flush()
     listed = {repo: worktree.worktrees(primary) for repo, primary in primaries.items()}
+    failed += host_steps(ws, listed)
+    sys.stdout.flush()
     # Folders fill_peers leaves: those kept as they are, and those whose removal ran, a failed one included.
     left = set()
     for folder, (branch, why) in feature_folders(ws, listed).items():

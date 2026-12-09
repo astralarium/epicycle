@@ -22,6 +22,7 @@ from test_epicycle import ENV, EPC, ROOT, git, git_reporting, run
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
+from hoststub import HostStub  # noqa: E402
 
 TEARDOWN = 'echo "teardown $(pwd -P)" >>"$KIT_TEST_LOG"'
 
@@ -200,31 +201,36 @@ class WorktreeAddTest(WorktreeTestCase):
         self.assertEqual(self.head("HEAD", task), self.head("HEAD", feature))
         self.assertTrue((ws / "main" / "app" / ".git" / "worktrees" / "feat-x-5.1").is_dir())
 
-    def test_epc_worktree_add_writes_the_features_base_start_commit_and_plan_doc_to_its_branch_config(self):
+    def test_epc_worktree_add_writes_the_features_base_and_start_commit_to_its_branch_config(self):
         ws = self.workspace("app")
         primary = ws / "main" / "app"
         tip = self.push_commit("app")
-        self.epc("worktree", "add", "feat/x", "--plan", "plans/01-x.md", cwd=ws)
+        self.epc("worktree", "add", "feat/x", cwd=ws)
         self.assertEqual(self.branch_config("branch.feat/x.epicycleStart", primary), tip)
         self.commit(ws / "feat-x" / "app")
         self.epc("worktree", "add", "feat/y", "--base", "feat/x", cwd=ws)
         self.epc("worktree", "add", "feat/z", "--base", "origin/main", cwd=ws)
         self.assertEqual(self.branch_config("branch.feat/x.epicycleBase", primary), "main")
-        self.assertEqual(self.branch_config("branch.feat/x.epicyclePlan", primary), "plans/01-x.md")
         self.assertEqual(self.branch_config("branch.feat/y.epicycleBase", primary), "feat/x")
-        self.assertEqual(self.branch_config("branch.feat/y.epicyclePlan", primary), "")
         self.assertEqual(self.branch_config("branch.feat/y.epicycleStart", primary), self.head("feat/x", primary))
         self.assertEqual(self.branch_config("branch.feat/z.epicycleBase", primary), "main")
         self.assertFalse((primary / ".git" / "config.worktree").exists())
         self.assertEqual(self.branch_config("extensions.worktreeConfig", primary), "")
 
-    def test_a_features_base_and_plan_survive_git_branch_m_and_go_with_git_branch_d(self):
+    def test_epc_worktree_add_refuses_plan(self):
+        ws = self.workspace("app")
+        result = self.epc("worktree", "add", "feat/x", "--plan", "plans/01-x.md", cwd=ws, check=False)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("unrecognized arguments: --plan plans/01-x.md", result.stderr)
+        self.assertFalse((ws / "feat-x").exists())
+        self.assertNotIn("feat/x", git("branch", "--list", cwd=ws / "main" / "app"))
+
+    def test_a_features_base_survives_git_branch_m_and_goes_with_git_branch_d(self):
         ws = self.workspace("app")
         primary = ws / "main" / "app"
-        self.epc("worktree", "add", "feat/x", "--plan", "plans/01-x.md", cwd=ws)
+        self.epc("worktree", "add", "feat/x", cwd=ws)
         git("branch", "-m", "feat/x", "feat/y", cwd=primary)
         self.assertEqual(self.branch_config("branch.feat/y.epicycleBase", primary), "main")
-        self.assertEqual(self.branch_config("branch.feat/y.epicyclePlan", primary), "plans/01-x.md")
         git("worktree", "remove", ws / "feat-x" / "app", cwd=primary)
         git("branch", "-D", "feat/y", cwd=primary)
         listed = run("git", "config", "--get-regexp", r"^branch\.", cwd=primary, env=self.env, check=False).stdout
@@ -277,28 +283,26 @@ class WorktreeAddTest(WorktreeTestCase):
                          f"epc worktree add: feat/x of lib is checked out in {ws / 'feat-y' / 'lib'}\n")
         self.assertFalse((ws / "feat-x").exists())
 
-    def test_epc_worktree_add_of_an_existing_branch_writes_its_plan_and_a_base_it_lacks_and_refuses_another_base(self):
+    def test_epc_worktree_add_of_an_existing_branch_writes_a_base_it_lacks_and_refuses_another_base(self):
         ws = self.workspace("app")
         primary = ws / "main" / "app"
         git("branch", "feat/x", cwd=primary)
-        self.epc("worktree", "add", "feat/x", "--base", "main", "--plan", "plans/01-x.md", cwd=ws)
+        self.epc("worktree", "add", "feat/x", "--base", "main", cwd=ws)
         self.assertEqual(self.branch_config("branch.feat/x.epicycleBase", primary), "main")
-        self.assertEqual(self.branch_config("branch.feat/x.epicyclePlan", primary), "plans/01-x.md")
         git("branch", "feat/y", cwd=primary)
         git("config", "branch.feat/y.epicycleBase", "feat/x", cwd=primary)
         self.assertEqual(self.refused("feat/y", "--base", "main", cwd=ws),
                          "epc worktree add: feat/y of app holds the base feat/x; it keeps it\n")
         self.assertFalse((ws / "feat-y").exists())
 
-    def test_a_later_epc_worktree_add_of_another_repo_takes_the_features_base_and_plan(self):
+    def test_a_later_epc_worktree_add_of_another_repo_takes_the_features_base(self):
         ws = self.workspace("app", "lib")
-        self.epc("worktree", "add", "feat/x", "--repo", "app", "--plan", "plans/01-x.md", cwd=ws)
+        self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
         self.epc("worktree", "add", "feat/y", "--repo", "app", "--base", "feat/x", cwd=ws)
         self.epc("worktree", "add", "feat/y", "--repo", "lib", cwd=ws)
         self.epc("worktree", "add", "feat/x", "--repo", "lib", cwd=ws)
         lib = ws / "main" / "lib"
         self.assertEqual(self.branch_config("branch.feat/x.epicycleBase", lib), "main")
-        self.assertEqual(self.branch_config("branch.feat/x.epicyclePlan", lib), "plans/01-x.md")
         # lib held no feat/x when feat/y joined it: its base is the default branch.
         self.assertEqual(self.branch_config("branch.feat/y.epicycleBase", lib), "main")
 
@@ -348,7 +352,7 @@ class WorktreeAddTest(WorktreeTestCase):
         made = run("git", "init", "-q", "--ref-format=reftable", self.dir / "probe", cwd=self.dir, check=False)
         if made.returncode != 0:
             self.skipTest(f"this git lacks the reftable ref format: {made.stderr.strip()}")
-        self.env.update(GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_1="init.defaultRefFormat", GIT_CONFIG_VALUE_1="reftable")
+        self.env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="init.defaultRefFormat", GIT_CONFIG_VALUE_0="reftable")
         ws = self.workspace("app")
         self.assertEqual(git("rev-parse", "--show-ref-format", cwd=ws / "main" / "app"), "reftable")
         self.epc("worktree", "add", "feat/x-1", cwd=ws)
@@ -597,7 +601,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.assertEqual(self.branches(ws), ["feat/x", "main"])
 
     def test_epc_worktree_remove_leaves_no_epicycle_key_of_the_features_branch_in_git_config(self):
-        ws, _ = self.feature("feat/x", "--plan", "plans/01-x.md")
+        ws, _ = self.feature("feat/x", "--base", "main")
         self.epc("worktree", "remove", "feat/x", cwd=ws)
         listed = run("git", "config", "--get-regexp", r"^branch\.", cwd=ws / "main" / "app", env=self.env,
                      check=False).stdout
@@ -940,10 +944,10 @@ class SquashTest(WorktreeTestCase):
 
 
 class WorktreeListTest(WorktreeTestCase):
-    def list(self, cwd=None, path=None):
-        """epc worktree list's stdout; path: the PATH it runs with."""
-        env = dict(self.env, PATH=path) if path else self.env
-        result = run(sys.executable, "-B", EPC, "worktree", "list", cwd=cwd or self.ws, env=env, check=False)
+    def list(self, cwd=None, env=None):
+        """epc worktree list's stdout; env: its environment (default: the test's)."""
+        result = run(sys.executable, "-B", EPC, "worktree", "list", cwd=cwd or self.ws, env=env or self.env,
+                     check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout
 
@@ -953,6 +957,16 @@ class WorktreeListTest(WorktreeTestCase):
         git("add", "-A", cwd=checkout)
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", f"feat: add {name}", "-m", f"Task: {task}",
             cwd=checkout)
+
+    def feature_paths(self, out):
+        """The paths of the rows under the features' headings."""
+        paths, heading = [], None
+        for line in out.splitlines():
+            if not line.startswith(" "):
+                heading = line
+            elif heading not in ("main", "checkouts in trouble"):
+                paths.append(line.split()[0])
+        return paths
 
     def row(self, out, path):
         """The fields printed after path."""
@@ -973,33 +987,156 @@ class WorktreeListTest(WorktreeTestCase):
         self.assertEqual(self.row(out, "feat-y/app"), "task 3: feat: add three.txt, 1 ahead of feat/x")
         self.assertEqual(self.row(out, "feat-z/app"), "no task landed, 0 ahead of main")
 
-    def test_epc_worktree_list_groups_the_features_by_the_plan_doc_their_branch_config_names(self):
-        ws = self.workspace("app")
-        for branch, plan in (("feat/b", "plans/02-b.md"), ("feat/a", "plans/01-a.md"), ("feat/d", None),
-                             ("feat/c", "plans/01-a.md")):
-            self.epc("worktree", "add", branch, *(("--plan", plan) if plan else ()), cwd=ws)
-        lines = [line.strip() for line in self.list().splitlines()]
-        order = ["main", "plan plans/01-a.md", "feat/a", "feat/c", "plan plans/02-b.md", "feat/b", "no plan", "feat/d"]
-        self.assertEqual([line for line in lines if line in order], order)
-
-    def test_epc_worktree_list_shows_a_features_pr_from_a_stub_gh_and_leaves_it_empty_without_gh(self):
+    def test_epc_worktree_list_names_the_features_own_last_task_after_a_merge_brings_in_anothers(self):
         ws, feature = self.feature()
+        self.landed(feature, "1", "one.txt")
+        git("checkout", "-q", "--detach", "main", cwd=feature)
+        (feature / "other.txt").write_text("other\n")
+        git("add", "-A", cwd=feature)
+        # The later commit date puts the merged-in commit first in a walk of every parent.
+        run("git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: add other.txt", "-m", "Task: 7",
+            cwd=feature, env=dict(self.env, GIT_COMMITTER_DATE="2090-01-01T00:00:00Z"))
+        other = git("rev-parse", "HEAD", cwd=feature)
+        git("checkout", "-q", "feat/x", cwd=feature)
+        git("-c", "core.hooksPath=/dev/null", "merge", "-q", "--no-ff", "-m", "Merge other", other, cwd=feature)
+        self.assertEqual(self.row(self.list(), "feat-x/app"), "task 1: feat: add one.txt, 3 ahead of main")
+
+    def test_epc_worktree_list_prints_each_feature_without_a_plan_group(self):
+        ws = self.workspace("app")
+        for branch in ("feat/b", "feat/a", "feat/c"):
+            self.epc("worktree", "add", branch, cwd=ws)
+        git("config", "branch.feat/a.epicyclePlan", "plans/01-a.md", cwd=ws / "main" / "app")
+        self.assertEqual(self.list().splitlines(), [
+            "main",
+            "  main/app    main",
+            "feat/a",
+            "  feat-a/app  no task landed, 0 ahead of main",
+            "feat/b",
+            "  feat-b/app  no task landed, 0 ahead of main",
+            "feat/c",
+            "  feat-c/app  no task landed, 0 ahead of main",
+        ])
+
+    def hosted(self, *others):
+        """A feature feat/x, and one of each branch of others, whose origin is example/app on a stub host;
+        the host and the list's env."""
+        ws, feature = self.feature()
+        for branch in others:
+            self.epc("worktree", "add", branch, cwd=ws)
         git("remote", "set-url", "origin", "https://github.com/example/app.git", cwd=ws / "main" / "app")
+        host = HostStub().__enter__()
+        self.addCleanup(host.__exit__)
+        host.repo("example/app")
+        return host, dict(self.env, **host.env())
+
+    def test_epc_worktree_list_shows_a_features_open_pr_from_the_host_and_leaves_out_its_closed_ones(self):
+        host, env = self.hosted()
+        host.pull("example/app", 3, "alice", head="feat/x", merged=True)
+        host.pull("example/app", 7, "alice", head="feat/x", draft=True)
+        host.pull("example/app", 8, "alice", head="feat/other")
+        self.assertEqual(self.row(self.list(env=env), "feat-x/app"),
+                         "no task landed, 0 ahead of main, PR #7 draft into main")
+        host.edit("example/app", 7, draft=False)
+        self.assertEqual(self.row(self.list(env=env), "feat-x/app"),
+                         "no task landed, 0 ahead of main, PR #7 ready into main")
+        host.edit("example/app", 7, state="closed")
+        self.assertEqual(self.row(self.list(env=env), "feat-x/app"), "no task landed, 0 ahead of main")
+
+    def test_epc_worktree_list_shows_the_open_pr_into_the_features_base_else_the_newest_reading_open_prs_alone(self):
+        host, env = self.hosted()
+        host.pull("example/app", 7, "alice", head="feat/x", base="feat/old")
+        host.pull("example/app", 8, "alice", head="feat/x", base="main")
+        host.pull("example/app", 9, "alice", head="feat/x", base="feat/older")
+        self.assertEqual(self.row(self.list(env=env), "feat-x/app"),
+                         "no task landed, 0 ahead of main, PR #8 ready into main")
+        self.assertTrue(all("state=open" in path for path in host.requests if "/pulls?" in path), host.requests)
+        host.edit("example/app", 8, state="closed")
+        self.assertEqual(self.row(self.list(env=env), "feat-x/app"),
+                         "no task landed, 0 ahead of main, PR #9 ready into feat/older")
+
+    def test_epc_worktree_list_leaves_out_an_open_pr_an_untrusted_author_opened(self):
+        host, env = self.hosted()
+        host.pull("example/app", 9, "bob", head="feat/x", base="feat/secret-base")
+        out = self.list(env=env)
+        self.assertEqual(self.row(out, "feat-x/app"), "no task landed, 0 ahead of main")
+        self.assertNotIn("feat/secret-base", out)
+
+    def test_epc_worktree_list_asks_the_host_once_for_an_authors_permission_across_features(self):
+        branches = ["feat/x", *(f"feat/{name}" for name in "abcdefg")]
+        host, env = self.hosted(*branches[1:])
+        for number, branch in enumerate(branches, 10):
+            host.pull("example/app", number, "alice", head=branch)
+        out = self.list(env=env)
+        for number, branch in enumerate(branches, 10):
+            self.assertIn(f"PR #{number} ready into main", self.row(out, branch.replace("/", "-") + "/app"))
+        self.assertEqual(host.permission_requests("example/app", "alice"), 1)
+        self.assertEqual(sum(path == "/user" for path in host.requests), 1, host.requests)
+
+    def test_epc_worktree_list_leaves_a_row_without_its_pr_when_the_host_answers_a_permission_read_malformed(self):
+        host, env = self.hosted()
+        host.pull("example/app", 7, "alice", head="feat/x")
+        for answer in ([], ["odd"], None):
+            with self.subTest(answer=answer):
+                host.answers["/repos/example/app/collaborators/alice/permission"] = answer
+                self.assertEqual(self.row(self.list(env=env), "feat-x/app"), "no task landed, 0 ahead of main")
+
+    def test_epc_worktree_list_leaves_rows_without_their_prs_and_reads_the_tokens_user_exactly_once_per_author_when_it_is_malformed(self):
+        host, env = self.hosted("feat/y", "feat/z")
+        host.pull("example/app", 7, "alice", head="feat/x")
+        host.pull("example/app", 8, "alice", head="feat/y")
+        host.pull("example/app", 9, "bob", head="feat/z")
+        for answer in ([], {"login": 7}, None):
+            with self.subTest(answer=answer):
+                host.answers["/user"] = answer
+                host.requests.clear()
+                out = self.list(env=env)
+                for row in ("feat-x/app", "feat-y/app", "feat-z/app"):
+                    self.assertEqual(self.row(out, row), "no task landed, 0 ahead of main")
+                self.assertEqual(host.requests.count("/user"), 2, host.requests)
+
+    def test_epc_worktree_list_shows_a_writers_pr_when_the_tokens_user_read_fails(self):
+        host, env = self.hosted()
+        host.pull("example/app", 7, "alice", head="feat/x")
+        host.permission("example/app", "alice", "write")
+        host.deny("/user", 500)
+        self.assertEqual(self.row(self.list(env=env), "feat-x/app"),
+                         "no task landed, 0 ahead of main, PR #7 ready into main")
+
+    def test_epc_worktree_list_leaves_out_an_open_pr_whose_authors_login_is_malformed(self):
+        host, env = self.hosted()
+        host.pull("example/app", 7, "alice", head="feat/x")
+        host.pulls["example/app"][7]["user"]["login"] = 7
+        self.assertEqual(self.row(self.list(env=env), "feat-x/app"), "no task landed, 0 ahead of main")
+
+    def test_epc_worktree_list_asks_the_host_once_for_an_authors_permission_across_features_when_the_host_refuses_it(self):
+        branches = ["feat/x", *(f"feat/{name}" for name in "abcdefg")]
+        host, env = self.hosted(*branches[1:])
+        for number, branch in enumerate(branches, 10):
+            host.pull("example/app", number, "alice", head=branch)
+        host.deny("/repos/example/app/collaborators/alice/permission")
+        out = self.list(env=env)
+        for branch in branches:
+            self.assertEqual(self.row(out, branch.replace("/", "-") + "/app"), "no task landed, 0 ahead of main")
+        self.assertEqual(host.permission_requests("example/app", "alice"), 1)
+
+    def test_epc_worktree_list_shows_a_pr_titled_draft_as_draft(self):
+        host, env = self.hosted()
+        host.pull("example/app", 7, "alice", head="feat/x", title="Draft: feat: add x")
+        self.assertEqual(self.row(self.list(env=env), "feat-x/app"),
+                         "no task landed, 0 ahead of main, PR #7 draft into main")
+
+    def test_epc_worktree_list_leaves_the_pr_out_where_the_host_is_down_or_no_token_reaches_it(self):
+        host, env = self.hosted()
+        host.pull("example/app", 7, "alice", head="feat/x")
+        host.down()
+        self.assertEqual(self.row(self.list(env=env), "feat-x/app"), "no task landed, 0 ahead of main")
+        host.down(False)
         path = self.dir / "path"
         path.mkdir()
         os.symlink(shutil.which("git", path=ENV.get("PATH")), path / "git")
-        log = self.dir / "gh.log"
-        (path / "gh").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >> "{log}"\n'
-                                 "echo '[{\"number\": 7, \"isDraft\": true, \"baseRefName\": \"main\"}]'\n")
-        (path / "gh").chmod(0o755)
-        out = self.list(path=str(path))
-        self.assertEqual(self.row(out, "feat-x/app"), "no task landed, 0 ahead of main, PR #7 draft into main")
-        self.assertEqual(log.read_text().splitlines(),
-                         ["pr", "list", "--repo", "example/app", "--head", "feat/x", "--state", "open", "--limit", "1",
-                          "--json", "number,isDraft,baseRefName"])
-
-        (path / "gh").unlink()
-        self.assertEqual(self.row(self.list(path=str(path)), "feat-x/app"), "no task landed, 0 ahead of main")
+        tokenless = {name: value for name, value in env.items() if name != "GH_TOKEN"}
+        self.assertEqual(self.row(self.list(env=dict(tokenless, PATH=str(path))), "feat-x/app"),
+                         "no task landed, 0 ahead of main")
 
     def test_epc_worktree_list_shows_each_repo_of_a_several_repo_feature_and_marks_its_peers(self):
         ws = self.workspace("app", "lib", "docs")
@@ -1014,7 +1151,7 @@ class WorktreeListTest(WorktreeTestCase):
             self.assertEqual(self.row(out, f".tasks/feat-x/2/{repo}"), "peer")
         for repo in ("app", "lib", "docs"):
             self.assertEqual(self.row(out, f"main/{repo}"), "main")
-        paths = [line.split()[0] for line in out.splitlines() if line.startswith("    ")]
+        paths = self.feature_paths(out)
         self.assertEqual(paths, ["feat-x/app", "feat-x/docs", "feat-x/lib", ".tasks/feat-x/2/app",
                                  ".tasks/feat-x/2/lib", ".tasks/feat-x/2/docs"])
 
@@ -1027,7 +1164,7 @@ class WorktreeListTest(WorktreeTestCase):
             git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", branch, target, cwd=primary)
         out = self.list()
         self.assertEqual(self.row(out, ".tasks/feat-x/1/app"), "task/feat/x/1, 1 ahead of feat/x")
-        self.assertIn("  feat/x\n", out)
+        self.assertIn("\nfeat/x\n", out)
         for name in ("elsewhere", "stray", "odd"):
             self.assertNotIn(name, out)
         self.assertEqual(out.splitlines()[-2], "checkouts in trouble")
@@ -1081,14 +1218,14 @@ class WorktreeListTest(WorktreeTestCase):
         git("branch", "feat/x", cwd=primary)
         self.epc("worktree", "add", "--task", "1", "feat/x", cwd=ws)
         out = self.list()
-        self.assertIn("  feat/x\n    .tasks/feat-x/1/app", out)
+        self.assertIn("\nfeat/x\n  .tasks/feat-x/1/app", out)
         self.assertEqual(self.row(out, ".tasks/feat-x/1/app"), "task/feat/x/1, 0 ahead of feat/x")
 
         self.epc("worktree", "add", "feat/y", cwd=ws)
         self.epc("worktree", "add", "--task", "2", "feat/y", cwd=ws)
         shutil.rmtree(ws / "feat-y")
         out = self.list()
-        self.assertIn("  feat/y\n    .tasks/feat-y/2/app", out)
+        self.assertIn("\nfeat/y\n  .tasks/feat-y/2/app", out)
 
         git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", "feat/other", ws / "feat-z" / "app",
             cwd=primary)
@@ -1133,19 +1270,19 @@ class WorktreeListTest(WorktreeTestCase):
         for task in ("10", "9", "5.10", "5.9"):
             self.epc("worktree", "add", "--task", task, "feat/x", cwd=ws)
         out = self.list()
-        paths = [line.split()[0] for line in out.splitlines() if line.startswith("    ")]
+        paths = self.feature_paths(out)
         self.assertEqual(paths, ["feat-x/app"] + [f".tasks/feat-x/{task}/app" for task in ("5.9", "5.10", "9", "10")])
         self.assertEqual(out.splitlines()[0], "main")
         rows = [line for line in out.splitlines() if line.startswith("  ") and len(line.split()) > 1]
         self.assertEqual({len(re.match(r"\s*\S+\s+", line).group()) for line in rows},
-                         {len("    .tasks/feat-x/5.10/app  ")})
+                         {len("  .tasks/feat-x/5.10/app  ")})
 
     def test_epc_worktree_list_lists_a_task_named_by_a_superscript_digit(self):
         ws, feature = self.feature()
         for task in ("\u00b2", "2"):
             self.epc("worktree", "add", "--task", task, "feat/x", cwd=ws)
         out = self.list()
-        paths = [line.split()[0] for line in out.splitlines() if line.startswith("    ")]
+        paths = self.feature_paths(out)
         self.assertEqual(paths, ["feat-x/app", ".tasks/feat-x/2/app", ".tasks/feat-x/\u00b2/app"])
         self.assertEqual(self.row(out, ".tasks/feat-x/\u00b2/app"), "task/feat/x/\u00b2, 0 ahead of feat/x")
 
@@ -1185,8 +1322,7 @@ class WorktreeListTest(WorktreeTestCase):
         self.epc("worktree", "add", "--task", "1", "feat/x", cwd=ws)
         git("switch", "-q", "feat/x", cwd=ws / ".tasks" / "feat-x" / "1" / "app")
         out = self.list()
-        self.assertNotIn("  feat/x\n", out)
-        self.assertNotIn("no plan", out.splitlines())
+        self.assertNotIn("feat/x", out.splitlines())
         self.assertEqual(self.row(out, ".tasks/feat-x/1/app"), "holds feat/x in place of task/feat/x/1")
 
 
@@ -1348,7 +1484,7 @@ class SyncTest(WorktreeTestCase):
         self.refill()
 
     def test_epc_sync_refills_a_peer_whose_folder_was_deleted_by_hand_where_git_links_worktrees_by_relative_paths(self):
-        self.env.update(GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_1="worktree.useRelativePaths", GIT_CONFIG_VALUE_1="true")
+        self.env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="worktree.useRelativePaths", GIT_CONFIG_VALUE_0="true")
         admin = self.refill()
         if Path((admin / "gitdir").read_text().strip()).is_absolute():
             self.skipTest("this git lacks relative worktree links")

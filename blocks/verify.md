@@ -2,9 +2,8 @@
 ## Contract
 
 - A change is verified when the check its kind runs passes on this machine.
-- Results a subagent reports count only after you rerun them.
 - This skill and `epicycle.json` are the one source for checks: `check.merge` runs at each
-  milestone and before a PR is marked ready.
+  feature's end, before its PR is marked ready.
 - Never re-record a golden file (snapshot reference, fixture output) to silence an
   unexplained failure.
 - User checks are listed for the user, never claimed.

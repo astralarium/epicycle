@@ -15,9 +15,8 @@ one; without one, the check is `check.commit` of `epicycle.json`.
   skill holding the `ui-workflow` block), if it holds one.
 - Write the acceptance tests with the code, each named by its sentence.
 - A spec gap or contradiction that decides an acceptance test: stop and report it.
-- Commit each checked step with the brief's trailer, if it gives one, staging the task's
-  files by path.
-- Merge only as the brief directs.
+- Commit each checked step on the task branch with the brief's trailer, if it gives one,
+  staging the task's files by path. Leave the landing to the orchestrator.
 - Run the check before returning.
 - Answer each finding by its ID: a blocking one *fixed* (what changed) or *disputed* with spec
   text, a test or a measurement; an advisory one *fixed* or *declined* with a reason. Change
