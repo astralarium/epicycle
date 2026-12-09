@@ -22,10 +22,11 @@ workspace, or a fresh session there.
 
 In a workspace, --apply runs the plan's epc update and doctor's fixes, then the adoption's steps, each
 for every repo before the next: the adoption issue, the feature worktrees, the task worktrees, the
-install and its commit, the checkout setup and the check, committed, the task review stop, which
---reviewed task passes, the landing, the final review stop, which --reviewed final passes, the wait on
-the PRs' checks, a failed check's stop or item, and epc pr ready; after a merge, epc sync and epc
-doctor. It ends with the action items, the user's and the agent's, and the next step's command.
+install and its commit, the checkout setup and the check, committed, the task review stop, the
+landing, the final review stop, the wait on the PRs' checks, a failed check's stop or item, and epc pr
+ready; after a merge, epc sync and epc doctor. --reviewed <stop> passes the repos waiting at that stop
+as the run begins, their reviewed branch unchanged since; a repo reaching it in the same run stops
+there. It ends with the action items, the user's and the agent's, and the next step's command.
 --end <repo> ends that repo's adoption.
 """
 
@@ -1311,6 +1312,7 @@ def apply_workspace(held, given, host, reviewed=None, end=None):
     state, repos = examine_workspace(held, host)
     answers = dropped(given, [name for name in BUILDING if not (name == "url" and state.kind == NO_REPOS)])
     refuse_unasked(state, answers)
+    passing = passed(state, repos, reviewed)
     if end is not None:
         if state.unread is not None:
             raise Failure(f"--end {end}: the adoption issue {state.unread}; run it again then")
@@ -1339,13 +1341,28 @@ def apply_workspace(held, given, host, reviewed=None, end=None):
     if fixes:
         state, repos = examine_workspace(held, host)
     if state.unread is None:
-        waiting = adopt(state, repos, full, host, reviewed, rerun)
+        waiting = adopt(state, repos, full, host, passing, rerun)
         state, repos = examine_workspace(held, host)
         if waiting:
             stop = ("task", [repo for repo in repos if repo.name in waiting])
             return workspace_found_lines(state, repos) + review_lines(state, *stop) + [
                 closing(state, repos, full, host, APPLY)]
-    return finish(held, state, repos, full, host, reviewed, rerun)
+    return finish(held, state, repos, full, host, passing, rerun)
+
+
+def passed(state, repos, reviewed):
+    """(stop, name -> the head of its reviewed branch) of the repos --reviewed passes: those waiting
+    at its stop as the run begins."""
+    stop = state.adoption.pending(repos) if reviewed and state.adoption is not None else None
+    if stop is None or stop[0] != reviewed:
+        return None, {}
+    return reviewed, {repo.name: reviewed_head(repo, reviewed) for repo in stop[1]}
+
+
+def reviewed_head(repo, stop):
+    """The head of the branch stop's review reads in repo: its task branch, or its feature branch."""
+    branch = repo.task_branch if stop == "task" else FEATURE
+    return workspace.read_git("rev-parse", "--verify", "-q", f"refs/heads/{branch}", cwd=repo.primary)
 
 
 # --- the adoption -------------------------------------------------------------------------------
@@ -1496,16 +1513,16 @@ def set_check(state, repo, answers, rerun):
     run_step(["git", "commit", "-q", "-m", CHECKED], path, rerun)
 
 
-def review_stop(adoption, at, reviewed, session):
-    """The names of the repos at, ready to land, waiting on the task review; none where it passes:
-    every repo's line checked, or --reviewed task checking each unchecked line naming one."""
-    waiting = [repo for repo in at if not adoption.reviewed("task", repo.name)]
-    if not waiting:
-        return []
-    if reviewed != "task":
-        return [repo.name for repo in waiting]
-    tick(adoption, "task", waiting, session)
-    return []
+def review_stop(adoption, stop, at, passing, session):
+    """The names of the repos at waiting on stop's review: those whose line stays unchecked, after
+    checking the lines of those passing (passed's result) whose reviewed branch kept its head."""
+    heads = passing[1] if passing[0] == stop else {}
+    unreviewed = [repo for repo in at if not adoption.reviewed(stop, repo.name)]
+    names = {repo.name for repo in unreviewed if repo.name in heads and heads[repo.name] == reviewed_head(repo, stop)}
+    ticked = [repo for repo in unreviewed if repo.name in names]
+    if ticked:
+        tick(adoption, stop, ticked, session)
+    return [repo.name for repo in unreviewed if repo.name not in names]
 
 
 def tick(adoption, stop, repos, session):
@@ -1552,24 +1569,22 @@ def raise_item(state, pull, text, host, rerun):
         run_epc(["pr", "needs", web_url(pull), text], state.folder, rerun)
 
 
-def adopt(state, repos, answers, host, reviewed, rerun):
+def adopt(state, repos, answers, host, passing, rerun):
     """Runs the adoption's steps up to the landing for each repo answers adopt, each step for every
     repo before the next: the issue, the feature worktrees, the task worktrees, the install and its
-    commit, the checkout setup and the check, the task review stop and the landing. The names of the
-    repos waiting on the task review; none once every repo landed."""
+    commit, the checkout setup and the check, the task review stop, which passes the repos passing,
+    and the landing of the rest. The names of the repos waiting on the task review."""
     working = [repo for repo in repos if repo.name in answers.adopt and repo.stage not in (MERGED, ADOPTED)]
     if not working:
         return []
     adoption = open_adoption(state, working, host.session)
     building = [repo for repo in working if repo.stage in (None, BRANCH, TASK)]
-    waiting = land(state, adoption, building, host, reviewed, answers, rerun) if building else []
-    if waiting:
-        return waiting
+    waiting = land(state, adoption, building, host, passing, answers, rerun) if building else []
     for repo in working:
         if repo.stage == LANDED:
             open_landed(state, repo, rerun)
     raise_no_check(state, working, host, rerun)
-    return []
+    return waiting
 
 
 def open_landed(state, repo, rerun):
@@ -1581,9 +1596,9 @@ def open_landed(state, repo, rerun):
                   tracking.summary(INSTALLED))
 
 
-def land(state, adoption, building, host, reviewed, answers, rerun):
-    """Runs the steps of the repos building from the feature worktrees to the landing; the names of
-    those waiting on the task review."""
+def land(state, adoption, building, host, passing, answers, rerun):
+    """Runs the steps of the repos building from the feature worktrees to the landing, landing each
+    the task review passed; the names of those waiting on it."""
     ws, root = state.workspace, state.folder
     missing = [repo.name for repo in building if not worktree.on_branch(ws, repo.name, FEATURE)]
     if missing:
@@ -1599,12 +1614,11 @@ def land(state, adoption, building, host, reviewed, answers, rerun):
             run_step(["git", "commit", "-q", "-m", INSTALLED], path, rerun)
     for repo in building:
         set_check(state, repo, answers, rerun)
-    waiting = review_stop(adoption, building, reviewed, host.session)
-    if waiting:
-        return waiting
+    waiting = review_stop(adoption, "task", building, passing, host.session)
     for repo in building:
-        run_epc(["worktree", "squash", repo.task, FEATURE, "-m", INSTALLED], root, rerun)
-    return []
+        if repo.name not in waiting:
+            run_epc(["worktree", "squash", repo.task, FEATURE, "-m", INSTALLED], root, rerun)
+    return waiting
 
 
 # --- after the landing --------------------------------------------------------------------------
@@ -1645,9 +1659,9 @@ def check_state(session, repo):
     return "failed", failed, [name for name in failed if name in broken]
 
 
-def finish(held, state, repos, answers, host, reviewed, rerun):
+def finish(held, state, repos, answers, host, passing, rerun):
     """Runs the adoption's steps after the landing: epc sync and epc doctor after a merge; the final
-    review stop, which --reviewed final passes; the wait on pending checks; a failed check's stop,
+    review stop, which passes the repos passing; the wait on pending checks; a failed check's stop,
     or its item where the base branch fails it too; epc pr ready. The lines closing the run."""
     if any(repo.stage == MERGED for repo in repos):
         run_epc(["sync"], state.folder, rerun)
@@ -1657,14 +1671,13 @@ def finish(held, state, repos, answers, host, reviewed, rerun):
     working = [repo for repo in repos if repo.name in answers.adopt and repo.stage not in (MERGED, ADOPTED)]
     drafts = [repo for repo in working if repo.stage == DRAFT]
     if adoption is not None and drafts and all(repo.stage in (DRAFT, READY, CLOSED) for repo in working):
-        unreviewed = [repo for repo in drafts if not adoption.reviewed("final", repo.name)]
-        if unreviewed and reviewed != "final":
-            stop = ("final", unreviewed)
+        waiting = review_stop(adoption, "final", drafts, passing, host.session)
+        if waiting:
+            state, repos = examine_workspace(held, host)
+            stop = ("final", [repo for repo in repos if repo.name in waiting])
             return workspace_found_lines(state, repos) + review_lines(state, *stop) + [
                 closing(state, repos, answers, host, APPLY)]
-        if unreviewed:
-            tick(adoption, "final", unreviewed, host.session)
-        passed = []
+        green = []
         for repo in drafts:
             try:
                 verdict, failed, broken = check_state(host.session, repo)
@@ -1673,14 +1686,14 @@ def finish(held, state, repos, answers, host, reviewed, rerun):
             if verdict == "pending":
                 waiting.append(repo)
             elif verdict == "passed":
-                passed.append(repo)
+                green.append(repo)
             elif len(broken) < len(failed):
                 fixes.append((repo, [name for name in failed if name not in broken]))
             else:
                 for name in broken:
                     raise_item(state, repo.pull, base_failing_item(name, repo.pull.base), host, rerun)
         if not waiting and not fixes:
-            for repo in passed:
+            for repo in green:
                 if not unchecked(repo):
                     run_epc(["pr", "ready", web_url(repo.pull)], state.folder, rerun)
         state, repos = examine_workspace(held, host)

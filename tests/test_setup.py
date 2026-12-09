@@ -1266,6 +1266,7 @@ class AdoptTest(AdoptTestCase):
     def test_epc_setup_apply_adopts_a_repo_on_main_and_a_repo_whose_default_branch_is_develop_and_which_holds_a_main_each_pr_into_its_own_default_branch(self):
         self.adoptable("lib")
         web = self.adoptable("web", default="develop")
+        self.apply("--adopt", "lib,web")
         self.apply("--adopt", "lib,web", "--reviewed", "task")
         self.assertEqual([(pull["base"]["ref"], pull["draft"]) for pull in self.pulls("alice/lib")], [("main", True)])
         self.assertEqual([(pull["base"]["ref"], pull["draft"]) for pull in self.pulls("alice/web")],
@@ -1281,6 +1282,7 @@ class AdoptTest(AdoptTestCase):
         self.assertIn("run: epc worktree add chore/epicycle --repo web", ran)
         self.assertEqual([line for line in ran if "worktree add chore" in line],
                          ["run: epc worktree add chore/epicycle --repo web"])
+        self.apply("--adopt", "lib,web", "--reviewed", "task")
         self.assertEqual([pull["base"]["ref"] for pull in self.pulls("alice/lib")], ["main"])
         self.assertEqual([pull["base"]["ref"] for pull in self.pulls("alice/web")], ["develop"])
 
@@ -1418,6 +1420,7 @@ class AdoptTest(AdoptTestCase):
 
     def test_epc_setup_apply_rerun_without_a_repos_check_adopts_it_with_the_committed_epicycle_json_and_raises_deliver_s_no_check_item_on_its_pr(self):
         self.failed_check()
+        self.apply("--adopt", "lib")
         self.apply("--adopt", "lib", "--reviewed", "task")
         pull = self.pulls("alice/lib")[0]
         self.assertIn(f"- [ ] {setup.no_check_item('lib')}", pull["body"])
@@ -1461,8 +1464,49 @@ class AdoptTest(AdoptTestCase):
         self.assertIn("run: epc worktree squash 1.1 chore/epicycle -m 'chore: adopt the epicycle workflow'",
                       self.ran(result))
 
+    def test_epc_setup_apply_reviewed_task_on_a_first_run_stops_at_the_task_review_and_lands_nothing(self):
+        self.adoptable("lib")
+        result = self.apply("--adopt", "lib", "--reviewed", "task")
+        self.assertIn("pending: the task review of lib, its line", result.stdout)
+        self.assertIn("- [ ] Task review: lib\n", self.issue()["body"])
+        self.assertFalse(any("squash" in line for line in self.ran(result)))
+        self.assertEqual(self.pulls("alice/lib"), [])
+        self.assertEqual(result.stdout.splitlines()[-1], "Next, once the task review's findings are settled, run epc "
+                                                         "setup --apply --adopt lib --reviewed task")
+
+    def test_epc_setup_apply_reviewed_task_lands_no_commit_the_same_run_added_to_the_waiting_task_branch(self):
+        self.adoptable("lib")
+        self.apply("--adopt", "lib")
+        result = self.apply("--adopt", "lib", "--check", "lib=true", "--reviewed", "task")
+        primary = self.ws / "main" / "lib"
+        self.assertEqual(self.subject("task/chore/epicycle/1.1", primary), "chore: set the repo's check")
+        self.assertIn("- [ ] Task review: lib\n", self.issue()["body"])
+        self.assertFalse(any("squash" in line for line in self.ran(result)))
+        self.assertEqual(self.pulls("alice/lib"), [])
+        self.assertIn("pending: the task review of lib, its line", result.stdout)
+        result = self.apply("--adopt", "lib", "--check", "lib=true", "--reviewed", "task")
+        self.assertIn("- [x] Task review: lib\n", self.issue()["body"])
+        self.assertEqual(len(self.pulls("alice/lib")), 1)
+
+    def test_epc_setup_apply_reviewed_task_with_a_repo_joining_at_the_stop_lands_the_waiting_repo_alone_and_stops_for_the_joining_repos_task_review(self):
+        self.adoptable("lib")
+        self.adoptable("web")
+        self.apply("--adopt", "lib")
+        result = self.apply("--adopt", "lib,web", "--reviewed", "task")
+        text = self.issue()["body"]
+        self.assertIn("- [x] Task review: lib\n", text)
+        self.assertIn("- [ ] Task review: web\n", text)
+        self.assertEqual([line for line in self.ran(result) if "squash" in line],
+                         ["run: epc worktree squash 1.1 chore/epicycle -m 'chore: adopt the epicycle workflow'"])
+        self.assertEqual(len(self.pulls("alice/lib")), 1)
+        self.assertEqual(self.pulls("alice/web"), [])
+        self.assertIn("pending: the task review of web, its line", result.stdout)
+        self.assertEqual(result.stdout.splitlines()[-1], "Next, once the task review's findings are settled, run epc "
+                                                         "setup --apply --adopt lib,web --reviewed task")
+
     def test_epc_setup_apply_rerun_after_a_landing_whose_pr_went_unopened_opens_the_pr_without_adding_the_task_again(self):
         self.adoptable("lib")
+        self.apply("--adopt", "lib")
         self.host.refuse("/repos/alice/lib/pulls", 500)
         self.apply("--adopt", "lib", "--reviewed", "task")
         self.assertEqual(self.pulls("alice/lib"), [])
@@ -1479,6 +1523,7 @@ class AdoptTest(AdoptTestCase):
     def test_a_repo_joining_the_adoption_later_takes_its_own_reviews_lines_and_an_earlier_checked_line_passes_no_stop_of_it(self):
         self.adoptable("lib")
         self.adoptable("web")
+        self.apply("--adopt", "lib")
         self.apply("--adopt", "lib", "--reviewed", "task")
         result = self.apply("--adopt", "lib,web")
         text = self.issue()["body"]
@@ -1509,6 +1554,7 @@ class AdoptTest(AdoptTestCase):
     def test_epc_setup_apply_adopts_no_repo_the_answers_leave_out(self):
         self.adoptable("lib")
         web = self.adoptable("web")
+        self.apply("--adopt", "lib")
         self.apply("--adopt", "lib", "--reviewed", "task")
         self.assertIn("- Repos: lib\n", self.issue()["body"])
         self.assertNotIn("web", self.issue()["body"])
@@ -1582,6 +1628,20 @@ class FinishTest(AdoptTestCase):
         self.assertEqual(len(self.pulls("alice/lib")), 1)
         self.assertIn("pending: the final review of lib, its line", result.stdout)
 
+    def test_epc_setup_apply_reviewed_final_marks_ready_no_pr_the_same_run_opened(self):
+        self.adoptable("lib")
+        self.apply("--adopt", "lib", "--check", "lib=true")
+        text = self.issue()["body"]
+        self.host.edit("alice/lib", 1, body=text.replace("- [ ] Task review", "- [x] Task review"))
+        result = self.apply("--reviewed", "final")
+        self.assertEqual(len(self.pulls("alice/lib")), 1)
+        self.assertTrue(self.pulls("alice/lib")[0]["draft"])
+        self.assertNotIn("pr ready", result.stdout)
+        self.assertIn("- [ ] Final review: lib\n", self.issue()["body"])
+        self.assertIn("pending: the final review of lib, its line", result.stdout)
+        self.assertEqual(self.last(result), "Next, once the final review's findings are settled, run epc setup --apply "
+                                            "--adopt lib --reviewed final")
+
     def test_epc_setup_apply_with_checks_pending_names_epc_watch_pr_with_the_prs_number(self):
         self.landed("lib")
         self.check_run("alice/lib", 2, status="in_progress")
@@ -1625,6 +1685,7 @@ class FinishTest(AdoptTestCase):
     def test_epc_setup_apply_reviewed_final_checks_final_review_on_the_issue_and_marks_each_pr_without_an_open_item_ready_once_its_checks_are_done(self):
         self.adoptable("lib")
         self.adoptable("web")
+        self.apply("--adopt", "lib,web", "--check", "lib=true")
         self.apply("--adopt", "lib,web", "--check", "lib=true", "--reviewed", "task")
         result = self.apply("--reviewed", "final")
         self.assertIn("- [x] Task review: lib, web\n- [x] Final review: lib, web", self.issue()["body"])
@@ -1636,6 +1697,7 @@ class FinishTest(AdoptTestCase):
     def test_epc_setup_apply_ends_with_the_users_items_and_the_agents_stating_why_they_wait_for_the_merge(self):
         self.adoptable("lib")
         self.adoptable("web")
+        self.apply("--adopt", "lib,web", "--check", "lib=true")
         self.apply("--adopt", "lib,web", "--check", "lib=true", "--reviewed", "task")
         result = self.apply("--reviewed", "final")
         command = "epc setup --apply --adopt lib,web"
