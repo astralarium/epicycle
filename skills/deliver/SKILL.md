@@ -23,9 +23,7 @@ A result a subagent reports counts once you rerun it.
 - An epic is features planned together: an increment, where `AGENTS.md` names increments,
   else work the user asks to plan as one.
 - A task is one implementer pass: one set of files or one vertical slice.
-- A change is a feature of one task. Adopting a repo new to the kit is a change: its task runs
-  `epc install`, then `epc doctor`, in its task worktree, then `epc worktree squash`; the
-  settings doctor names become one `epc issue needs` item proposing `epc host setup`.
+- A change is a feature of one task.
 - Every feature's issue, titled "`<branch>`: summary", is its plan, written before work starts.
 
 ## Plan

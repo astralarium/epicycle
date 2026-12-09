@@ -8,7 +8,8 @@ host.down() answers every request 503 until host.down(False); host.refuse(path, 
 each POST and PATCH of path status until host.refuse(path, None); host.deny(path, status, message)
 answers each GET of path status and message until host.deny(path, None). host.now, an ISO 8601 UTC time,
 is the host's clock: each answer's Date and each write's stamp; None follows the real clock.
-host.dateless leaves the Date header out of each answer.
+host.dateless leaves the Date header out of each answer. host.issue_types(repo, *names) offers those issue
+types, which a POST of an issue may name; host.issue_types(repo, *names, enabled=False) lists them disabled.
 
 Environment: none.
 """
@@ -168,6 +169,8 @@ class HostStub:
         self.server.patch, self.server.stub = self.patch, self
         self.answers, self.requests, self.writes = self.server.answers, self.server.requests, self.server.writes
         self.milestones, self.issues, self.pulls = {}, {}, {}
+        # repo -> the enabled issue types it offers; a repo absent offers none.
+        self.types = {}
         # (repo, number) -> the body edits, newest first, as GitHub's GraphQL userContentEdits,
         # edits_page to a page; rate_limited answers the next GraphQL queries RATE_LIMITED.
         self.edits, self.edits_page, self.rate_limited, self.graphql_queries = {}, 100, 0, 0
@@ -244,6 +247,23 @@ class HostStub:
         self.pull(repo, number, self.login, base=data["base"], head=data["head"], draft=bool(data.get("draft")),
                   title=data.get("title", ""), body=data.get("body", ""))
         return 201, self.pulls[repo][number]
+
+    def create_issue(self, repo, data):
+        """POST /repos/<repo>/issues: a new issue of the token's login, numbered after the repo's items,
+        its type the one data names; 422 for a type repo's enabled issue types lack."""
+        kind = data.get("type")
+        if kind is not None and kind not in self.types.get(repo, ()):
+            return 422, {"message": "Validation Failed", "errors": [{"message": f"type {kind} is not offered"}]}
+        number = max(self.issues.get(repo, {0: None})) + 1
+        self.issue(repo, number, self.login, title=data.get("title", ""), body=data.get("body", ""))
+        self.issues[repo][number]["type"] = {"name": kind} if kind else None
+        return 201, self.issues[repo][number]
+
+    def issue_types(self, repo, *names, enabled=True):
+        """The issue types repo offers, by name, each enabled where enabled."""
+        self.types[repo] = names if enabled else ()
+        self.answers[f"/repos/{repo}/issue-types"] = [{"id": index, "name": name, "is_enabled": enabled}
+                                                      for index, name in enumerate(names, 1)]
 
     def cli(self, folder):
         """Writes folder/gh, a stub gh asking this stub; the PATH holding it."""
@@ -582,6 +602,7 @@ sys.exit(answer["status"])
         self.answers[f"/repos/{repo}/issues"] = lambda params: self.listed_issues(repo, params)
         self.answers[f"/repos/{repo}/pulls"] = lambda params: self.listed_pulls(repo, params)
         self.server.posts[f"/repos/{repo}/pulls"] = lambda data: self.create_pull(repo, data)
+        self.server.posts[f"/repos/{repo}/issues"] = lambda data: self.create_issue(repo, data)
         self.answers[f"/repos/{repo}/milestones"] = lambda params: [
             entry for entry in self.milestones.get(repo, ()) if params.get("state", "open") in ("all", entry["state"])]
 

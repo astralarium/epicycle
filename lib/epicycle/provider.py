@@ -202,6 +202,22 @@ class GitHub:
     def assignees_url(self, repo, number):
         return f"{self.api(repo)}/issues/{number}/assignees"
 
+    def new_issue_url(self, repo):
+        return f"{self.api(repo)}/issues"
+
+    def issue_types_url(self, repo):
+        """The issue types repo offers; 404 for none."""
+        return f"{self.api(repo)}/issue-types"
+
+    def issue_data(self, title, body, kind):
+        """The answer creating an issue of title and body, of the issue type kind where given."""
+        return {"title": title, "body": body, **({"type": kind} if kind else {})}
+
+    def type_names(self, data):
+        """The names of the enabled types of an issue types answer."""
+        return [entry.get("name") for entry in data
+                if isinstance(entry, dict) and entry.get("name") and entry.get("is_enabled") is True]
+
     def user_url(self):
         """The token's user."""
         return os.environ.get("EPICYCLE_GITHUB_API", "https://api.github.com").rstrip("/") + "/user"
@@ -1092,6 +1108,29 @@ class Session:
     def set_base(self, repo, number, base):
         """Points the PR's base at the branch base."""
         self.get(self.host.pull_url(repo, number), "PATCH", {"base": base})
+
+    def issue_types(self, repo):
+        """The names of the issue types repo offers; none for a repo offering none."""
+        try:
+            data = self.get(self.host.issue_types_url(repo))[0]
+        except HostError as error:
+            if error.status not in (403, 404):
+                raise
+            return []
+        return self.host.type_names(data) if isinstance(data, list) else []
+
+    def create_issue(self, repo, title, body, kind=None):
+        """The Details of a new issue of repo, of the issue type kind where repo offers it; a type the
+        host refuses gives way to none."""
+        offered = kind is not None and kind in self.issue_types(repo)
+        url = self.host.new_issue_url(repo)
+        try:
+            data = self.get(url, "POST", self.host.issue_data(title, body, kind if offered else None))[0]
+        except HostError as error:
+            if not (offered and error.status == 422):
+                raise
+            data = self.get(url, "POST", self.host.issue_data(title, body, None))[0]
+        return self.host.details(repo, data, None)
 
     def close_issue(self, repo, number):
         """Closes the issue as completed."""

@@ -21,7 +21,7 @@ TEMPLATE_SECTIONS = {
     "pr.md": ["Needs attention", "Delivers", "Verification", "Review"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 150
+LENGTH = 148
 SPAN = re.compile(r"`([^`]*)`")
 
 
@@ -104,10 +104,9 @@ class DeliverTest(unittest.TestCase):
                       "accepted designs; else the design skill proposes it and its acceptance goes to the user as an "
                       "item.", section(self.raw, "Task loop"))
 
-    def test_the_deliver_skill_names_the_adopt_flow_its_settings_item_and_one_no_check_item_per_repo_within_its_line_limit(self):
-        self.assertIn("Adopting a repo new to the kit is a change: its task runs `epc install`, then `epc doctor`, "
-                      "in its task worktree, then `epc worktree squash`; the settings doctor names become one "
-                      "`epc issue needs` item proposing `epc host setup`.", section(self.raw, "Sizing"))
+    def test_the_deliver_skill_holds_no_adoption_flow_and_keeps_its_no_check_item_within_its_line_limit(self):
+        self.assertNotIn("adopt", self.raw.lower())
+        self.assertIn("- A change is a feature of one task. - Every feature's issue", section(self.raw, "Sizing"))
         self.assertIn("`epc` warns at each checkout it adds where a repo holds no `check.commit`; on it, raise one "
                       "`epc pr needs` item per repo once the first squash opens the draft PR, proposing a "
                       "`check.commit`: the verify skill's check, where it gives one. Where neither gives a check, "

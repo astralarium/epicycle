@@ -675,7 +675,7 @@ class ApplyTest(FolderTest):
         self.assertTrue(self.last(out).startswith(PLAN_CLOSING), out)
 
 
-class WorkspaceSetupTest(KitTest):
+class WorkspaceTestCase(KitTest):
     """A workspace pinning v0.9.0: the fixture consumer, adopted, and the guests each test adds, each
     origin on GitHub (the stub) unless named otherwise."""
 
@@ -769,6 +769,8 @@ class WorkspaceSetupTest(KitTest):
         env = {key: value for key, value in self.env.items() if key != "GH_TOKEN"}
         return dict(env, PATH=f"{test_epicycle.KIT_BIN}:{tools}")
 
+
+class WorkspaceSetupTest(WorkspaceTestCase):
     def test_epc_setup_in_a_task_worktree_examines_the_whole_workspace_and_names_its_folder(self):
         lib = self.guest("lib")
         task = self.ws / ".tasks" / "feat-docs" / "1" / "lib"
@@ -1026,6 +1028,346 @@ class WorkspaceSetupTest(KitTest):
                 self.setup(*mode)
                 self.assertEqual(snapshot(self.ws), before)
         self.assertEqual(self.host.writes, [])
+
+class AdoptTest(WorkspaceTestCase):
+    """epc setup --apply adopting guests: each origin on GitHub, its git URL reaching a bare repo under
+    github/, served by the stub."""
+
+    def setUp(self):
+        super().setUp()
+        self.github = self.dir / "github"
+        self.env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0=f"url.{self.github}/.insteadOf",
+                        GIT_CONFIG_VALUE_0="https://github.com/", GIT_ALLOW_PROTOCOL="file")
+        bare = self.github / "alice" / "consumer.git"
+        run("git", "clone", "-q", "--bare", self.primary, bare, cwd=self.dir)
+        run("git", "remote", "add", "origin", "https://github.com/alice/consumer.git", cwd=self.primary, env=self.env)
+        run("git", "fetch", "-q", "origin", cwd=self.primary, env=self.env)
+        run("git", "remote", "set-head", "origin", "main", cwd=self.primary, env=self.env)
+        run("git", "branch", "--set-upstream-to", "origin/main", cwd=self.primary, env=self.env)
+
+    def adoptable(self, name, default="main"):
+        """A guest name whose default branch is default, cloned from its bare repo under github/; a
+        default besides main holds a main too."""
+        source = self.dir / "sources" / name
+        run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
+        (source / "README.md").write_text(f"# {name}\n")
+        commit(source, "chore: start")
+        if default != "main":
+            git("switch", "-q", "-c", default, cwd=source)
+            (source / f"{default}.txt").write_text(f"{default}\n")
+            commit(source, f"chore: start {default}")
+        bare = self.github / "alice" / f"{name}.git"
+        run("git", "clone", "-q", "--bare", source, bare, cwd=self.dir)
+        git("symbolic-ref", "HEAD", f"refs/heads/{default}", cwd=bare)
+        url = f"https://github.com/alice/{name}.git"
+        run("git", "clone", "-q", url, self.ws / "main" / name, cwd=self.dir, env=self.env)
+        self.host.repo(f"alice/{name}", default=default)
+        data = self.config()
+        data["repos"][name] = {"remotes": {"origin": url}}
+        self.write_config(data)
+        self.harness(self.primary)
+        return self.ws / "main" / name
+
+    def apply(self, *args, cwd=None, env=None, ok=True):
+        result = self.run_setup("--apply", *args, cwd=cwd, env=env)
+        self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        return result
+
+    def ran(self, result):
+        return [line for line in result.stdout.splitlines() if line.startswith("run: ")]
+
+    def task(self, name, task):
+        return self.ws / ".tasks" / "chore-epicycle" / task / name
+
+    def issue(self, repo="alice/lib", number=1):
+        return self.host.issues[repo][number]
+
+    def created(self, repo="alice/lib", number=1):
+        """The body setup wrote first to the adoption issue."""
+        return next(data["body"] for path, data in self.host.writes
+                    if path == f"/repos/{repo}/issues/{number}" and "body" in data)
+
+    def subject(self, ref, checkout):
+        return git("log", "-1", "--format=%s", ref, cwd=checkout)
+
+    def pulls(self, repo):
+        return list(self.host.pulls.get(repo, {}).values())
+
+    def test_epc_setup_apply_opens_the_chore_epicycle_feature_issue_in_the_first_adopting_repo_its_repos_in_workspace_order_one_planned_task_per_repo_its_reviews_unchecked_and_no_base_line(self):
+        self.adoptable("lib")
+        self.adoptable("web")
+        self.apply("--adopt", "web,lib")
+        self.assertEqual(self.issue()["title"], "`chore/epicycle`: adopt the epicycle workflow")
+        self.assertEqual(self.created(), "- Repos: lib, web\n\n## Needs attention\n\n## Tasks\n\n"
+                                         "- [ ] 1.1 Adopt lib: Planned\n- [ ] 1.2 Adopt web: Planned\n\n## Reviews\n\n"
+                                         "- [ ] Task review: lib, web\n- [ ] Final review: lib, web\n")
+        self.assertNotIn("Base:", self.issue()["body"])
+        self.assertNotIn("alice/web", self.host.issues)
+
+    def test_epc_setup_apply_sets_the_feature_issue_type_where_the_host_offers_it_and_opens_the_issue_without_one_where_it_offers_none(self):
+        self.adoptable("lib")
+        self.host.issue_types("alice/lib", "Bug", "Feature", enabled=False)
+        self.apply("--adopt", "lib")
+        self.assertIsNone(self.issue()["type"])
+        posted = [data for path, data in self.host.writes if path == "/repos/alice/lib/issues"]
+        self.assertNotIn("type", posted[0])
+        self.host.edit("alice/lib", 1, state="closed")
+        self.host.issue_types("alice/lib", "Bug", "Feature")
+        self.apply("--adopt", "lib")
+        self.assertNotIn("/orgs/alice/issue-types", self.host.requests)
+        self.assertEqual(self.host.issues["alice/lib"][2]["type"], {"name": "Feature"})
+
+    def test_epc_setup_apply_adopts_a_repo_on_main_and_a_repo_whose_default_branch_is_develop_and_which_holds_a_main_each_pr_into_its_own_default_branch(self):
+        self.adoptable("lib")
+        web = self.adoptable("web", default="develop")
+        self.apply("--adopt", "lib,web", "--reviewed", "task")
+        self.assertEqual([(pull["base"]["ref"], pull["draft"]) for pull in self.pulls("alice/lib")], [("main", True)])
+        self.assertEqual([(pull["base"]["ref"], pull["draft"]) for pull in self.pulls("alice/web")],
+                         [("develop", True)])
+        self.assertTrue((self.ws / "chore-epicycle" / "web" / "develop.txt").is_file())
+        self.assertEqual(git("config", "branch.chore/epicycle.epicycleBase", cwd=web), "develop")
+
+    def test_epc_setup_apply_rerun_names_the_missing_repos_alone_in_the_feature_worktree_add_and_each_pr_still_targets_its_own_default_branch(self):
+        self.adoptable("lib")
+        self.adoptable("web", default="develop")
+        self.assertIn("run: epc worktree add chore/epicycle --repo lib", self.ran(self.apply("--adopt", "lib")))
+        ran = self.ran(self.apply("--adopt", "lib,web", "--reviewed", "task"))
+        self.assertIn("run: epc worktree add chore/epicycle --repo web", ran)
+        self.assertEqual([line for line in ran if "worktree add chore" in line],
+                         ["run: epc worktree add chore/epicycle --repo web"])
+        self.assertEqual([pull["base"]["ref"] for pull in self.pulls("alice/lib")], ["main"])
+        self.assertEqual([pull["base"]["ref"] for pull in self.pulls("alice/web")], ["develop"])
+
+    def test_epc_setup_apply_rerun_reuses_the_open_adoption_issue_and_resumes_from_its_branches(self):
+        self.adoptable("lib")
+        self.apply("--adopt", "lib")
+        head = git("rev-parse", "task/chore/epicycle/1.1", cwd=self.ws / "main" / "lib")
+        result = self.apply("--adopt", "lib")
+        self.assertEqual(self.ran(result), [])
+        self.assertEqual(list(self.host.issues["alice/lib"]), [1])
+        self.assertEqual(git("rev-parse", "task/chore/epicycle/1.1", cwd=self.ws / "main" / "lib"), head)
+        self.assertIn("pending: the task review of lib", result.stdout)
+
+    def test_epc_setup_apply_without_adopt_takes_the_open_adoption_issues_repos_line_as_the_adopt_set(self):
+        self.adoptable("lib")
+        self.adoptable("web")
+        self.apply("--adopt", "lib")
+        result = self.apply()
+        self.assertEqual(result.stdout.splitlines()[-1],
+                         "Once its findings are settled, run epc setup --apply --adopt lib --reviewed task")
+        self.apply("--reviewed", "task")
+        self.assertEqual(len(self.pulls("alice/lib")), 1)
+        self.assertEqual(self.pulls("alice/web"), [])
+
+    def test_epc_setup_apply_without_adopt_and_without_an_open_adoption_issue_prints_the_plan_and_stops(self):
+        self.adoptable("lib")
+        before = snapshot(self.ws)
+        result = self.apply()
+        self.assertEqual(self.ran(result), [])
+        self.assertTrue(result.stdout.splitlines()[-1].startswith(PLAN_CLOSING + "epc setup --apply --adopt lib"))
+        self.assertEqual(self.host.writes, [])
+        self.assertEqual(snapshot(self.ws), before)
+
+    def test_epc_setup_apply_prints_the_new_plan_and_stops_where_a_repo_the_adopt_set_names_is_now_unadoptable(self):
+        self.adoptable("lib")
+        self.adoptable("web")
+        self.adoption("alice/lib", 5, ["lib", "web"])
+        self.host.answers["/repos/alice/web"]["fork"] = True
+        before = snapshot(self.ws)
+        for args in ([], ["--adopt", "lib,web", "--check", "web=true"]):
+            with self.subTest(args=args):
+                result = self.apply(*args)
+                lines = result.stdout.splitlines()
+                self.assertEqual(lines[0], "the plan changed: web is now a guest and a fork; no adoption offer")
+                self.assertEqual(lines[-1], PLAN_CLOSING + "epc setup --apply --adopt lib")
+                self.assertEqual(self.ran(result), [])
+        self.assertEqual(snapshot(self.ws), before)
+
+    def test_epc_setup_apply_counts_a_repo_whose_default_branch_now_holds_epicycle_json_as_progress(self):
+        self.adoptable("lib")
+        self.adoptable("web")
+        self.adoption("alice/lib", 5, ["lib", "web"])
+        self.host.file("alice/web", "epicycle.json", "{}")
+        result = self.apply()
+        self.assertNotIn("the plan changed", result.stdout)
+        self.assertIn("run: epc worktree add chore/epicycle --repo lib", self.ran(result))
+        self.assertFalse(self.task("web", "5.2").exists())
+        self.assertIn("pending: the task review of lib, its line", result.stdout)
+
+    def test_epc_setup_apply_installs_in_every_repos_task_worktree_before_any_repos_check_runs(self):
+        self.adoptable("lib")
+        self.adoptable("web")
+        ran = self.ran(self.apply("--adopt", "lib,web", "--check", "lib=true", "--check", "web=true"))
+        steps = [line.split("  (in ")[0] for line in ran if line in ("run: epc install",) or "  (in " in line]
+        self.assertEqual(steps, ["run: epc install", "run: epc install", "run: true", "run: true"])
+
+    def test_epc_setup_apply_commits_the_installs_files_on_each_task_branch(self):
+        self.adoptable("lib")
+        self.adoptable("web")
+        self.apply("--adopt", "lib,web")
+        for name, task in (("lib", "1.1"), ("web", "1.2")):
+            with self.subTest(name=name):
+                primary = self.ws / "main" / name
+                branch = f"task/chore/epicycle/{task}"
+                self.assertEqual(self.subject(branch, primary), "chore: adopt the epicycle workflow")
+                files = git("show", "--name-only", "--format=", branch, cwd=primary).splitlines()
+                self.assertIn("epicycle.json", files)
+                self.assertIn("CLAUDE.md", files)
+                self.assertEqual(git("status", "--porcelain", cwd=self.task(name, task)), "")
+
+    def test_epc_setup_apply_runs_the_checkout_setup_then_the_check_in_the_task_worktree_then_commits_them_in_epicycle_json(self):
+        self.adoptable("lib")
+        log = self.dir / "steps.log"
+        setup_command, check = f"echo setup $(pwd -P) >>{log}", f"echo check $(pwd -P) >>{log}"
+        self.apply("--adopt", "lib", "--check", f"lib={check}", "--checkout-setup", f"lib={setup_command}")
+        task = self.task("lib", "1.1")
+        self.assertEqual(log.read_text().splitlines()[:2], [f"setup {task}", f"check {task}"])
+        primary = self.ws / "main" / "lib"
+        self.assertEqual(self.subject("task/chore/epicycle/1.1", primary), "chore: set the repo's check")
+        data = json.loads(git("show", "task/chore/epicycle/1.1:epicycle.json", cwd=primary))
+        self.assertEqual((data["check"], data["checkout"]["setup"]), (check, setup_command))
+        self.assertEqual(git("status", "--porcelain", cwd=task), "")
+
+    def failed_check(self):
+        """lib adopted with the check false, stopped at it."""
+        self.adoptable("lib")
+        return self.apply("--adopt", "lib", "--check", "lib=false", ok=False)
+
+    def test_epc_setup_apply_stops_at_a_failing_check_naming_the_task_worktree_and_the_primary_checkout_commits_nothing_of_it_and_leaves_the_task_worktree_clean(self):
+        result = self.failed_check()
+        task, primary = self.task("lib", "1.1"), self.ws / "main" / "lib"
+        self.assertEqual(result.stderr.splitlines()[-1] + "\n", f"epc setup: lib's check `false` failed in its task worktree {task}: fix the "
+                                        "repo's files or epicycle.json there, commit, then run epc setup --apply "
+                                        "--adopt lib --check lib=false; where it fails on main in its primary "
+                                        f"checkout {primary} too, drop the check: epc setup --apply --adopt lib\n")
+        self.assertEqual(self.subject("task/chore/epicycle/1.1", primary), "chore: adopt the epicycle workflow")
+        self.assertEqual(git("status", "--porcelain", cwd=task), "")
+        self.assertNotIn("check", json.loads((task / "epicycle.json").read_text()))
+
+    def test_epc_setup_apply_names_the_failing_answer_alone_to_drop_a_failing_checkout_setup_or_a_failing_check(self):
+        self.adoptable("lib")
+        for setup_command, check, dropped in (("false", "true", "--check lib=true"),
+                                              ("true", "false", "--checkout-setup lib=true")):
+            with self.subTest(check=check):
+                result = self.apply("--adopt", "lib", "--check", f"lib={check}", "--checkout-setup",
+                                    f"lib={setup_command}", ok=False)
+                kind = "checkout setup" if setup_command == "false" else "check"
+                self.assertTrue(result.stderr.endswith(f"drop the {kind}: epc setup --apply --adopt lib {dropped}\n"),
+                                result.stderr)
+
+    def test_epc_setup_apply_rerun_counts_the_check_step_done_where_the_agent_committed_to_epicycle_json_after_a_failed_check_keeping_it_over_the_check_answer(self):
+        self.failed_check()
+        task = self.task("lib", "1.1")
+        data = json.loads((task / "epicycle.json").read_text())
+        data["checkout"] = {"teardown": "true"}
+        (task / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
+        commit(task, "chore: tear down each checkout")
+        kept = (task / "epicycle.json").read_text()
+        result = self.apply("--adopt", "lib", "--check", "lib=false")
+        self.assertNotIn("run: false", result.stdout)
+        self.assertIn("pending: the task review of lib", result.stdout)
+        self.assertEqual((task / "epicycle.json").read_text(), kept)
+        self.assertNotIn("check", json.loads(kept))
+
+    def test_epc_setup_apply_rerun_without_a_repos_check_adopts_it_with_the_committed_epicycle_json_and_raises_deliver_s_no_check_item_on_its_pr(self):
+        self.failed_check()
+        self.apply("--adopt", "lib", "--reviewed", "task")
+        pull = self.pulls("alice/lib")[0]
+        self.assertIn(f"- [ ] {setup.no_check_item('lib')}", pull["body"])
+        primary = self.ws / "main" / "lib"
+        self.assertNotIn("check", json.loads(git("show", "chore/epicycle:epicycle.json", cwd=primary)))
+        result = self.apply("--adopt", "lib")
+        self.assertNotIn("run: epc pr needs", result.stdout)
+
+    def test_epc_setup_apply_stops_once_for_the_task_review_of_every_repos_task_branch_and_without_reviewed_task_stays_at_the_stop_and_lands_nothing(self):
+        self.adoptable("lib")
+        self.adoptable("web")
+        for run_number in (1, 2):
+            with self.subTest(run=run_number):
+                lines = self.apply("--adopt", "lib,web").stdout.splitlines()
+                self.assertEqual([line for line in lines if line.startswith("pending:")],
+                                 ["pending: the task review of lib, web, its line under Reviews of "
+                                  "https://github.com/alice/lib/issues/1"])
+                self.assertIn(f"  run a worker-tier reviewer on each repo's task branch: lib task/chore/epicycle/1.1 in "
+                              f"{self.task('lib', '1.1')}, web task/chore/epicycle/1.2 in {self.task('web', '1.2')}",
+                              lines)
+                self.assertEqual(lines[-1],
+                                 "Once its findings are settled, run epc setup --apply --adopt lib,web --reviewed task")
+                self.assertEqual(self.pulls("alice/lib") + self.pulls("alice/web"), [])
+                self.assertFalse(any("squash" in line for line in lines))
+
+    def test_epc_setup_apply_reviewed_task_checks_the_task_review_line_naming_the_repos_lands_each_task_and_opens_the_draft_prs(self):
+        self.adoptable("lib")
+        self.adoptable("web")
+        self.apply("--adopt", "lib,web")
+        result = self.apply("--adopt", "lib,web", "--reviewed", "task")
+        text = self.issue()["body"]
+        self.assertIn("- [x] Task review: lib, web\n- [ ] Final review: lib, web", text)
+        self.assertRegex(text, r"- \[x\] 1\.1 Adopt lib: [0-9a-f]{12}\n- \[x\] 1\.2 Adopt web: alice/web@[0-9a-f]{12}")
+        for name in ("lib", "web"):
+            with self.subTest(name=name):
+                pulls = self.pulls(f"alice/{name}")
+                self.assertEqual([(pull["head"]["ref"], pull["draft"]) for pull in pulls], [("chore/epicycle", True)])
+                self.assertIn("- Feature: ", pulls[0]["body"])
+                self.assertFalse(self.task(name, "1.1" if name == "lib" else "1.2").exists())
+        self.assertIn("run: epc worktree squash 1.1 chore/epicycle -m 'chore: adopt the epicycle workflow'",
+                      self.ran(result))
+
+    def test_epc_setup_apply_rerun_after_a_landing_whose_pr_went_unopened_opens_the_pr_without_adding_the_task_again(self):
+        self.adoptable("lib")
+        self.host.refuse("/repos/alice/lib/pulls", 500)
+        self.apply("--adopt", "lib", "--reviewed", "task")
+        self.assertEqual(self.pulls("alice/lib"), [])
+        self.assertIn("lib (https://github.com/alice/lib.git): adoption under way: its task landed on chore/epicycle, "
+                      "before its PR\n", self.setup())
+        self.host.refuse("/repos/alice/lib/pulls", None)
+        result = self.apply("--adopt", "lib")
+        self.assertEqual(self.ran(result)[0], "run: git push -q -u origin chore/epicycle")
+        self.assertFalse(any("worktree add" in line or "squash" in line for line in self.ran(result)))
+        self.assertEqual([(pull["head"]["ref"], pull["draft"]) for pull in self.pulls("alice/lib")],
+                         [("chore/epicycle", True)])
+        self.assertRegex(self.issue()["body"], r"- \[x\] 1\.1 Adopt lib: [0-9a-f]{12}")
+
+    def test_a_repo_joining_the_adoption_later_takes_its_own_reviews_lines_and_an_earlier_checked_line_passes_no_stop_of_it(self):
+        self.adoptable("lib")
+        self.adoptable("web")
+        self.apply("--adopt", "lib", "--reviewed", "task")
+        result = self.apply("--adopt", "lib,web")
+        text = self.issue()["body"]
+        self.assertIn("- [x] Task review: lib\n- [ ] Final review: lib\n- [ ] Task review: web\n"
+                      "- [ ] Final review: web", text)
+        self.assertIn("- [ ] 1.2 Adopt web: ", text)
+        self.assertIn("pending: the task review of web, its line", result.stdout)
+        self.assertEqual(self.pulls("alice/web"), [])
+
+    def test_epc_setup_apply_runs_epc_sync_and_the_workspaces_epc_install_where_doctor_names_them(self):
+        (self.ws / ".epicycle" / "v0.8.0").mkdir()
+        (self.ws / "AGENTS.md").write_text("# Workspace\n")
+        ran = self.ran(self.apply("--adopt", "none"))
+        self.assertEqual(ran, ["run: epc sync", "run: epc install"])
+        self.assertFalse((self.ws / ".epicycle" / "v0.8.0").exists())
+        self.assertIn("<!-- epicycle:workspace -->", (self.ws / "AGENTS.md").read_text())
+        self.assertNotIn("doctor's fix", self.setup("--plan"))
+
+    def test_epc_setup_apply_runs_the_plans_epc_update_at_the_root(self):
+        releases = launcher.Releases(self.env["EPICYCLE_REMOTE"], self.env["EPICYCLE_ARCHIVE"], self.dir / "cache")
+        newer = launcher.cached_release("v0.10.0", releases)
+        result = run(newer / "bin" / "epc", "setup", "--apply", "--adopt", "none", cwd=self.ws, env=self.env,
+                     check=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.ran(result)[0], "run: epc update")
+        self.assertEqual(self.config()["version"], "v0.10.0")
+
+    def test_epc_setup_apply_adopts_no_repo_the_answers_leave_out(self):
+        self.adoptable("lib")
+        web = self.adoptable("web")
+        self.apply("--adopt", "lib", "--reviewed", "task")
+        self.assertIn("- Repos: lib\n", self.issue()["body"])
+        self.assertNotIn("web", self.issue()["body"])
+        self.assertEqual(git("branch", "--list", "chore/epicycle", "task/*", cwd=web), "")
+        self.assertEqual(self.pulls("alice/web"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

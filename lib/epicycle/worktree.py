@@ -90,15 +90,31 @@ def branch_config(primary, branch, key):
     return run.stdout.strip() if run.returncode == 0 else None
 
 
-def held_config(ws, branch, key):
-    """The value of branch.<branch>.<key> in the first repo of ws whose primary holds it; None for none."""
+def held_configs(ws, branch, key):
+    """(primary, value) of branch.<branch>.<key> in each repo of ws whose primary holds it, in order."""
     for repo in ws.repos:
         primary = layout.path(ws, repo)
         if (primary / ".git").is_dir():
             value = branch_config(primary, branch, key)
             if value is not None:
-                return value
-    return None
+                yield primary, value
+
+
+def held_config(ws, branch, key):
+    """The value of branch.<branch>.<key> in the first repo of ws whose primary holds it; None for none."""
+    return next((value for _, value in held_configs(ws, branch, key)), None)
+
+
+def shared_base(ws, branch):
+    """The base of branch the first repo of ws holds besides its own default branch; None for none."""
+    return next((value for primary, value in held_configs(ws, branch, BASE_KEY)
+                 if value != hooks.default_branch("origin", cwd=primary)), None)
+
+
+def on_branch(ws, repo, branch):
+    """Whether repo's feature worktree of branch is in its place, on branch."""
+    held = checked_out(layout.path(ws, repo), branch)
+    return held is not None and os.path.realpath(held) == os.path.realpath(layout.path(ws, repo, branch))
 
 
 def checked_out(primary, branch):
@@ -276,10 +292,10 @@ def feature_plan(ws, repo, branch, base, based=None):
     """The Plan of repo's feature worktree on branch, after a fetch of origin. An existing local
     branch is taken as it is; its config takes the base the feature issue's Base line gives, else
     base where it holds none, refusing a different held base. A new branch starts from base, else
-    the issue's line's base, else the base another repo of ws holds for the branch where this repo
-    holds it too, else origin's default branch; its config takes that base and its start commit.
-    Refuses a new branch origin holds and a base differing from the issue's line. based: the
-    tracking.Based of the feature."""
+    the issue's line's base, else the base another repo of ws holds for the branch besides its own
+    default branch, where this repo holds it too, else origin's default branch; its config takes
+    that base and its start commit. Refuses a new branch origin holds and a base differing from the
+    issue's line. based: the tracking.Based of the feature."""
     primary = layout.path(ws, repo)
     check_branch(branch, primary)
     target = layout.path(ws, repo, branch)
@@ -302,7 +318,7 @@ def feature_plan(ws, repo, branch, base, based=None):
         return plan
     if has_ref(primary, f"refs/remotes/origin/{branch}"):
         raise Failure(f"the origin of {repo} holds a branch {branch}; name the feature another branch")
-    held = held_config(ws, branch, BASE_KEY) if base is None else None
+    held = shared_base(ws, branch) if base is None else None
     if base is not None:
         found = base_of(primary, repo, base)
     elif issue_base is not None:
@@ -435,7 +451,8 @@ def add_all(ws, plans, base=None):
 def add(branch, repos=(), base=None, task=None, peers=None, cwd=None, title=None):
     """Adds the feature worktree of branch in each repo of repos, or with task the task worktree of
     the feature branch, fills its folder with the peers of the other repos, then runs each one's
-    setup; a task's line on the feature issue goes In progress, title titling a line it lacks.
+    setup; a task's line on the feature issue goes In progress, title titling a line it lacks. A
+    repo whose feature worktree is on branch already, its held base the one base names, is skipped.
     peers: the --peers value, limiting the feature folder's peers. Every refusal comes before any
     worktree is added; a failing setup keeps its worktree and exits 1."""
     cwd = Path(cwd or Path.cwd())
@@ -459,6 +476,13 @@ def add(branch, repos=(), base=None, task=None, peers=None, cwd=None, title=None
             raise Failure("; ".join(failed))
         return 0
     check_folder(ws, branch)
+    for repo in [repo for repo in chosen if on_branch(ws, repo, branch) and (
+            base is None or base_of(layout.path(ws, repo), repo, base)[0]
+            == branch_config(layout.path(ws, repo), branch, BASE_KEY))]:
+        print(f"epc: {layout.path(ws, repo, branch)} is on {branch} already")
+        chosen.remove(repo)
+    if not chosen:
+        return 0
     if peers is not None:
         peers = ",".join(peer_choice(ws, peers)) or NO_PEERS
         check_choice(ws, branch, chosen, peers)

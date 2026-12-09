@@ -319,6 +319,39 @@ class WorktreeAddTest(WorktreeTestCase):
         # lib held no feat/x when feat/y joined it: its base is the default branch.
         self.assertEqual(self.branch_config("branch.feat/y.epicycleBase", lib), "main")
 
+    def test_epc_worktree_add_skips_a_repo_whose_feature_worktree_is_already_on_the_branch_unless_base_names_another(self):
+        ws = self.workspace("app", "lib")
+        self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
+        head = self.head("HEAD", ws / "feat-x" / "app")
+        result = self.epc("worktree", "add", "feat/x", "--repo", "app,lib", cwd=ws)
+        self.assertIn(f"epc: {ws / 'feat-x' / 'app'} is on feat/x already\n", result.stdout)
+        self.assertEqual(git("branch", "--show-current", cwd=ws / "feat-x" / "lib"), "feat/x")
+        self.assertEqual(self.head("HEAD", ws / "feat-x" / "app"), head)
+        for args in ((), ("--base", "main")):
+            with self.subTest(args=args):
+                result = self.epc("worktree", "add", "feat/x", "--repo", "app", *args, cwd=ws)
+                self.assertEqual(result.stdout, f"epc: {ws / 'feat-x' / 'app'} is on feat/x already\n")
+        git("branch", "feat/w", cwd=ws / "main" / "app")
+        self.assertEqual(self.refused("feat/x", "--repo", "app", "--base", "feat/w", cwd=ws),
+                         f"epc worktree add: feat/x of app is checked out in {ws / 'feat-x' / 'app'}\n")
+
+    def test_epc_worktree_add_takes_another_repos_held_base_only_where_it_differs_from_the_holding_repos_default_branch(self):
+        ws = self.workspace("app")
+        lib = self.remote("lib")
+        tip = self.push_commit("lib", "develop", "develop.txt")
+        run("git", "symbolic-ref", "HEAD", "refs/heads/develop", cwd=lib)
+        self.epc("repo", "add", lib, cwd=ws)
+        self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
+        self.epc("worktree", "add", "feat/x", "--repo", "lib", cwd=ws)
+        primary = ws / "main" / "lib"
+        self.assertEqual(self.branch_config("branch.feat/x.epicycleBase", primary), "develop")
+        self.assertEqual(self.head("feat/x", primary), tip)
+        self.push_commit("app", "feat/w")
+        self.epc("worktree", "add", "feat/y", "--repo", "app", "--base", "feat/w", cwd=ws)
+        git("branch", "feat/w", cwd=primary)
+        self.epc("worktree", "add", "feat/y", "--repo", "lib", cwd=ws)
+        self.assertEqual(self.branch_config("branch.feat/y.epicycleBase", primary), "feat/w")
+
     def test_epc_worktree_add_base_starts_from_origins_branch_of_that_name(self):
         ws = self.workspace("app")
         tip = self.push_commit("app")
