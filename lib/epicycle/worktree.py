@@ -832,14 +832,21 @@ def ending(ws, repo, feature, task, rerun):
 
 def end(ws, repo, feature, folders, rerun):
     """Runs the removals of folders, ending's result, each after its teardown, then deletes repo's
-    branch of each folder's task and its feature branch where they remain. A failing teardown keeps
-    its worktree, to be removed by rerun. Returns the failures."""
+    task branches of feature and its feature branch, each not checked out. A task folder's peers go
+    first; a failing teardown keeps its worktree, and a peer kept keeps its task folder's other
+    worktrees, so rerun finds the folder. Returns the failures."""
     failed = []
-    for folder, _, removals in folders:
-        failed += remove_all(ws, removals, rerun)
+    for folder, held, removals in folders:
+        if held is None:
+            failed += remove_all(ws, removals, rerun)
+        else:
+            kept = remove_all(ws, [removal for removal in removals if removal.peer], rerun)
+            failed += kept or remove_all(ws, [removal for removal in removals if not removal.peer], rerun)
         remove_empty(folder, ws.root)
     primary = layout.path(ws, repo)
-    for branch in [task_branch(feature, held) for _, held, _ in folders if held is not None] + [feature]:
+    tasks = git("for-each-ref", "--format=%(refname:lstrip=2)", f"refs/heads/{task_branch(feature, '')}",
+                cwd=primary).splitlines()
+    for branch in tasks + [feature]:
         if has_ref(primary, f"refs/heads/{branch}") and not checked_out(primary, branch):
             try:
                 shown("branch", "-q", "-D", branch, cwd=primary, echo=False)

@@ -2024,7 +2024,9 @@ def end_adoption(state, repos, answers, host, name):
         folders = worktree.ending(state.workspace, name, FEATURE, task, rerun) if repo.local else []
     except worktree.Failure as error:
         raise Failure(str(error)) from None
-    fixes = [held for _, held, _ in folders if held not in (None, task)]
+    listed = tracking.task_lines(body.lines_of(issue.body)[0])
+    fixes = [held for _, held, _ in folders
+             if held not in (None, task, worktree.MERGE_TASK) and held in listed]
     lines = f"{name}'s task line" + (f" and that of its fix task {fixes[0]}" if len(fixes) == 1 else
                                      f" and those of its fix tasks {', '.join(fixes)}" if fixes else "")
     with writing(f"{lines} {ENDED} on {web_url(issue)}"):

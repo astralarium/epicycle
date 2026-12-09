@@ -28,7 +28,7 @@ from test_epicycle import ENV, EPC, ROOT, KitTest, commit, git, git_reporting, r
 from epicycle import launcher  # noqa: E402  (test_epicycle puts lib on sys.path)
 
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import config, layout, provider, setup  # noqa: E402
+from epicycle import config, layout, provider, setup, worktree  # noqa: E402
 
 GITHUB_URL = "https://github.com/alice/app.git"
 CLOSING = "Ask the user all of them in one message, then run epc setup --plan <flags>."
@@ -1882,6 +1882,69 @@ class FinishTest(AdoptTestCase):
         self.assertFalse((self.ws / "chore-epicycle").exists())
         self.assertFalse((self.ws / ".tasks" / "chore-epicycle").exists())
         self.assertEqual(git("branch", "--list", "chore/epicycle", "task/*", cwd=lib), "")
+
+    def test_epc_setup_apply_end_rerun_after_a_fix_task_peers_teardown_failed_removes_that_folder(self):
+        self.landed("lib", "web")
+        self.check_run("alice/web", 1)
+        self.apply("--reviewed", "final")
+        run(EPC, "worktree", "add", "--task", "1.3", "chore/epicycle", "--repo", "web", "--title", "Fix web's checks",
+            cwd=self.ws, env=self.env)
+        fix = self.task("web", "1.3").parent
+        flag = self.dir / "teardown-fails"
+        flag.write_text("")
+        peer = fix / "lib" / "epicycle.json"
+        data = json.loads(peer.read_text())
+        data["checkout"] = {"teardown": f"test ! -e {flag}"}
+        peer.write_text(json.dumps(data))
+        self.close("web", 1)
+        result = self.apply("--end", "web", ok=False)
+        self.assertIn("then rerun epc setup --apply --end web", result.stderr)
+        self.assertTrue((fix / "web").exists())
+        self.assertTrue((fix / "lib").exists())
+        flag.unlink()
+        result = self.apply("--end", "web")
+        self.assertIn("ended web's adoption; web stays a guest", result.stdout)
+        self.assertFalse(fix.exists())
+        for name in ("web", "lib"):
+            self.assertNotIn(str(fix), git("worktree", "list", "--porcelain", cwd=self.ws / "main" / name))
+        self.assertEqual(git("branch", "--list", "chore/epicycle", "task/*", cwd=self.ws / "main" / "web"), "")
+
+    def test_epc_setup_apply_end_rerun_after_a_fix_task_branchs_deletion_failed_deletes_that_branch(self):
+        self.landed("lib", "web")
+        self.check_run("alice/web", 1)
+        self.apply("--reviewed", "final")
+        run(EPC, "worktree", "add", "--task", "1.3", "chore/epicycle", "--repo", "web", "--title", "Fix web's checks",
+            cwd=self.ws, env=self.env)
+        web = self.ws / "main" / "web"
+        lock = web / ".git" / "refs" / "heads" / "task" / "chore" / "epicycle" / "1.3.lock"
+        lock.write_text("")
+        self.close("web", 1)
+        self.apply("--end", "web", ok=False)
+        self.assertFalse(self.task("web", "1.3").parent.exists())
+        self.assertEqual(git("branch", "--list", "task/*", cwd=web), "task/chore/epicycle/1.3")
+        lock.unlink()
+        result = self.apply("--end", "web")
+        self.assertIn("ended web's adoption; web stays a guest", result.stdout)
+        self.assertEqual(git("branch", "--list", "chore/epicycle", "task/*", cwd=web), "")
+
+    def test_epc_setup_apply_end_names_only_the_fix_task_lines_it_marked_ended(self):
+        self.landed("lib", "web")
+        self.check_run("alice/web", 1)
+        self.apply("--reviewed", "final")
+        run(EPC, "worktree", "add", "--task", "1.3", "chore/epicycle", "--repo", "web", "--title", "Fix web's checks",
+            cwd=self.ws, env=self.env)
+        web = self.ws / "main" / "web"
+        for task in (worktree.MERGE_TASK, "1.4"):
+            git("worktree", "add", "-q", "-b", f"task/chore/epicycle/{task}", str(self.task("web", task)),
+                "chore/epicycle", cwd=web)
+        self.close("web", 1)
+        result = self.apply("--end", "web")
+        self.assertIn("marked web's task line and that of its fix task 1.3 Ended on "
+                      "https://github.com/alice/lib/issues/1\n", result.stdout)
+        self.assertNotIn("1.4", self.issue()["body"])
+        for task in ("1.3", worktree.MERGE_TASK, "1.4"):
+            self.assertFalse(self.task("web", task).parent.exists())
+        self.assertEqual(git("branch", "--list", "chore/epicycle", "task/*", cwd=web), "")
 
     def test_epc_setup_apply_end_refuses_a_fix_task_worktree_of_the_ended_repo_holding_another_branch(self):
         self.landed("lib", "web")
