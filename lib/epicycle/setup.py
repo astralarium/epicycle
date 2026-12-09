@@ -111,6 +111,9 @@ CLOSED = "closed"  # its PR, closed unmerged
 MERGED = "merged"  # its default branch holds epicycle.json on the host; its primary lacks it
 ADOPTED = "adopted"  # its primary checkout holds epicycle.json
 
+# setup's modes: plain, --plan, --apply.
+ASK, PLAN, APPLY = "ask", "plan", "apply"
+
 # Why the adoption issue went unread with gh logged out.
 LOGIN_WAIT = "waits for gh auth login"
 
@@ -752,6 +755,18 @@ def default_adopt(state, repos):
     return offered
 
 
+def outside_adoption(state, repos):
+    """The repos offered that the open adoption leaves out, Ended ones aside: each the adopt question
+    offers to join it."""
+    return [repo for repo in candidates(repos) if repo.name not in state.adoption.repos and repo.stage is None]
+
+
+def joining(state, repos, answers):
+    """Whether answers adopt a repo outside the open adoption, which nothing ran for yet."""
+    names = {repo.name for repo in outside_adoption(state, repos)}
+    return any(name in names for name in answers.adopt or ())
+
+
 def progressed(state, repos):
     """The repos whose default branch holds epicycle.json: an adoption's progress, with no step left."""
     return [repo.name for repo in repos if repo.stage in (MERGED, ADOPTED)]
@@ -777,10 +792,15 @@ def questions(state, repos, login):
                     ",".join(first_commit_paths(state.home)) or "none; required", "--commit <path>,..."))
     if state.kind == MIXED:
         out.append(("The workspace's folder, which the checkouts move into", DEFAULT_DIR, "--dir <dir>"))
-    offered = candidates(repos)
+    offered = candidates(repos) if state.adoption is None else outside_adoption(state, repos)
     default = ",".join(default_adopt(state, repos)) or "none"
     unread = [repo.name for repo in offered if repo.unread]
-    if state.kind in (EMPTY, NO_REPOS):
+    if state.adoption is not None:
+        if offered:
+            out.append((f"The repos to adopt the epicycle workflow in: the adoption's {default.replace(',', ', ')}, "
+                        f"and those of {', '.join(repo.name for repo in offered)} to join it", default,
+                        "--adopt <repo>,..."))
+    elif state.kind in (EMPTY, NO_REPOS):
         verb = "cloned" if state.kind == EMPTY else "added"
         out.append((f"Adopt the epicycle workflow in the {verb} repo, where setup finds it adoptable",
                     f"the {verb} repo where adoptable", "--adopt <repo>|none"))
@@ -793,6 +813,9 @@ def questions(state, repos, login):
                     "--adopt <repo>,...|none"))
     elif offered:
         out.append(("The repos to adopt the epicycle workflow in", default, "--adopt <repo>,...|none"))
+    if state.adoption is not None:
+        offered = [repo for repo in candidates(repos) if repo in offered or (
+            repo.name in state.adoption.adopting and repo.stage in (None, BRANCH))]
     for repo in offered:
         if not repo.local or repo.stage not in (None, BRANCH, TASK):
             continue
@@ -825,17 +848,22 @@ def ask(state, repos, host, answers):
     out = found_lines(state, repos)
     found = refusals(state, answers)
     if found:
-        return out + refusal_lines(found) + ["Fix each refusal, then run epc setup again."]
-    out.append("Questions:")
-    if host_steps(state, answers, repos):
-        out += [f"  Before --apply, the user runs: {step}" for step in host.prerequisites()]
+        return out + refusal_lines(found) + [closing(state, repos, answers, host, ASK)]
     asked = questions(state, repos, host.login())
-    for number, (text, default, flag) in enumerate(asked, 1):
-        out.append(f"  {number}. {text}. Default: {default}. Flag: {flag}")
-    if not asked:
-        out.append("  none")
-        return out + ["Run epc setup --plan."]
-    return out + ["Ask the user all of them in one message, then run epc setup --plan <flags>."]
+    line = closing(state, repos, answers, host, ASK, asked)
+    prerequisites = host.prerequisites() if host_steps(state, answers, repos) else []
+    return out + question_lines(asked, prerequisites, True) + [line]
+
+
+def question_lines(asked, prerequisites, block):
+    """The questions as one numbered block, the prerequisites opening it; with block, "none" stands
+    for no question."""
+    if not (asked or prerequisites or block):
+        return []
+    out = ["Questions:"] + [f"  Before --apply, the user runs: {step}" for step in prerequisites]
+    out += [f"  {number}. {text}. Default: {default}. Flag: {flag}" for number, (text, default, flag) in
+            enumerate(asked, 1)]
+    return out + ([] if asked else ["  none"])
 
 
 # --- the plan -----------------------------------------------------------------------------------
@@ -899,6 +927,12 @@ def resolved(state, answers, repos, host):
             raise Failure(f"--adopt {name}: no such repo here; name one of {', '.join(named) or 'none'}")
         if name not in offered and name not in progressed(state, repos):
             raise Failure(f"--adopt {name}: {named[name].skip}; drop it")
+    left = [name for name in state.adoption.adopting if name in offered and name not in out.adopt] if (
+        state.adoption is not None) else []
+    if left:
+        raise Failure(f"--adopt leaves out {', '.join(left)} of the open adoption {state.adoption.url}: name "
+                      f"{'it' if len(left) == 1 else 'them'}, or on the user's word end a repo's adoption: epc setup "
+                      "--apply --end <repo>")
     for flag, given in (("--check", out.check), ("--checkout-setup", out.checkout_setup)):
         for name in given:
             if name not in out.adopt:
@@ -952,12 +986,11 @@ def plan_lines(state, answers, repos, host, env):
         steps += state.plan.lines(refusals=False)
         if state.kind == NO_ORIGIN:
             steps.append(f"list {repos[0].name} in {root / layout.CONFIG}, its origin the new repo")
+    line = closing(state, repos, answers, host, PLAN)
     found = refusals(state, answers)
     if found:
-        return out + [f"  {step}" for step in steps] + refusal_lines(found) + [
-            "Fix each refusal, then run epc setup --plan again."]
-    command = shlex.join(["epc", "setup", "--apply", *answers.flags()])
-    steps.append(restart(env, root, state.folder, command))
+        return out + [f"  {step}" for step in steps] + refusal_lines(found) + [line]
+    steps.append(restart(env, root, state.folder, apply_command(answers)))
     adopted = [repo for repo in repos if repo.name in answers.adopt]
     if adopted:
         unread = [repo.name for repo in adopted if repo.unread]
@@ -973,8 +1006,7 @@ def plan_lines(state, answers, repos, host, env):
                          + (f"; checkout setup {setup}" if setup else ""))
     else:
         steps.append("adopt no repo")
-    return out + [f"  {step}" for step in steps] + [
-        f"Show the user this plan; once they confirm, run {command}"]
+    return out + [f"  {step}" for step in steps] + [line]
 
 
 # --- in a workspace -----------------------------------------------------------------------------
@@ -1003,8 +1035,8 @@ def workspace_found_lines(state, repos):
     return out
 
 
-def review_lines(state, stop, repos, command="epc setup --apply"):
-    """The pending review restated, closing with command passing it."""
+def review_lines(state, stop, repos):
+    """The pending review restated."""
     names = ", ".join(repo.name for repo in repos)
     if stop == "task":
         branches = ", ".join(f"{repo.name} {repo.task_branch} in "
@@ -1014,8 +1046,7 @@ def review_lines(state, stop, repos, command="epc setup --apply"):
         work = (f"run deliver's Final review of the feature {FEATURE} across its PRs: "
                 + ", ".join(web_url(repo.pull) for repo in repos))
     return [f"pending: the {STOPS[stop].lower()} review of {names}, its line under Reviews of {state.adoption.url}",
-            f"  {work}",
-            f"Once its findings are settled, run {command}" + ("" if "--reviewed" in command else f" --reviewed {stop}")]
+            f"  {work}"]
 
 
 def ask_workspace(state, repos, host, answers):
@@ -1023,23 +1054,16 @@ def ask_workspace(state, repos, host, answers):
     questions as one block, a ready workspace's offers ahead of them."""
     out = workspace_found_lines(state, repos)
     stop = state.adoption.pending(repos) if state.adoption is not None else None
+    asked = questions(state, repos, host.login()) if stop is None else []
+    line = closing(state, repos, answers, host, ASK, asked)
     if stop is not None:
-        return out + review_lines(state, *stop)
-    asked = questions(state, repos, host.login())
-    if state.ready:
-        out += ready_lines(state, repos, "through the questions below" if asked else None)
-        if not asked:
-            return out
-    out.append("Questions:")
-    if on_github(state, answers, repos):
-        out += [f"  Before --apply, the user runs: {step}" for step in host.prerequisites()]
-    for number, (text, default, flag) in enumerate(asked, 1):
-        out.append(f"  {number}. {text}. Default: {default}. Flag: {flag}")
-    then = "epc setup --apply" if state.adoption is not None else "epc setup --plan"
-    if not asked:
-        out.append("  none")
-        return out + [f"Next, run {then}." if state.adoption is not None else "Run epc setup --plan."]
-    return out + [f"Ask the user all of them in one message, then run {then} <flags>."]
+        out += review_lines(state, *stop)
+    else:
+        if state.ready:
+            out += ready_lines(state, repos, "through the questions below" if asked else None)
+        prerequisites = host.prerequisites() if on_github(state, answers, repos) else []
+        out += question_lines(asked, prerequisites, not state.ready and state.adoption is None)
+    return out + ([line] if line else [])
 
 
 def ready_lines(state, repos, adopting="through epc setup's questions"):
@@ -1072,7 +1096,10 @@ def remaining(state, repo, answers):
         steps.append(f"run epc install in its task worktree {layout.path(state.workspace, repo.name, FEATURE, repo.task)} "
                      "and commit its files")
     if repo.stage in (None, BRANCH, TASK):
-        check, setup = answers.check.get(repo.name), answers.checkout_setup.get(repo.name)
+        if repo.stage == TASK and checked(repo):
+            check, setup = committed(repo)
+        else:
+            check, setup = answers.check.get(repo.name), answers.checkout_setup.get(repo.name)
         steps.append((f"checkout setup {setup}, then " if setup else "")
                      + (f"check {check}, committed in {layout.CONFIG}" if check
                         else "no check; its PR takes deliver's no-check item"))
@@ -1124,12 +1151,8 @@ def workspace_plan_lines(state, answers, repos, host, confirm=False):
         steps.append("adopt no repo")
     steps += [f"skip {repo.name}: {repo.skip}" for repo in repos
               if repo.skip and repo.stage not in (ADOPTED, MERGED)]
-    command = shlex.join(["epc", "setup", "--apply", *answers.flags()])
-    if confirm or state.adoption is None:
-        closing = f"Show the user this plan; once they confirm, run {command}"
-    else:
-        closing = next_line(state, repos, answers, host, command) or f"Next, run {command}"
-    return out + [f"  {step}" for step in steps] + [closing]
+    line = confirm_line(answers) if confirm else closing(state, repos, answers, host, PLAN)
+    return out + [f"  {step}" for step in steps] + [line]
 
 
 # --- the building -----------------------------------------------------------------------------
@@ -1254,8 +1277,7 @@ def apply(state, given, host, env):
         return plan[:-1] + dir_question(state, answers) if state.kind == MIXED and answers.dir is None else plan
     found = refusals(state, full)
     if found:
-        return found_lines(state, repos) + refusal_lines(found) + [
-            f"Fix each refusal, then run {apply_command(full)}"]
+        return found_lines(state, repos) + refusal_lines(found) + [closing(state, repos, full, host, APPLY)]
     build(state, full, apply_command(full))
     root = workspace_root(state, full)
     return [f"built the workspace {root}", sentence(restart(env, root, folder, apply_command(full)))]
@@ -1320,10 +1342,9 @@ def apply_workspace(held, given, host, reviewed=None, end=None):
         waiting = adopt(state, repos, full, host, reviewed, rerun)
         state, repos = examine_workspace(held, host)
         if waiting:
-            return workspace_found_lines(state, repos) + review_lines(
-                state, "task", [repo for repo in repos if repo.name in waiting], rerun + " --reviewed task")
-    if not full.adopt:
-        return workspace_plan_lines(state, full, repos, host)
+            stop = ("task", [repo for repo in repos if repo.name in waiting])
+            return workspace_found_lines(state, repos) + review_lines(state, *stop) + [
+                closing(state, repos, full, host, APPLY)]
     return finish(held, state, repos, full, host, reviewed, rerun)
 
 
@@ -1420,6 +1441,15 @@ def config_at(repo, ref):
     except ValueError:
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def committed(repo):
+    """(check, checkout setup) of the epicycle.json on repo's task branch; None for each it lacks."""
+    data = config_at(repo, f"refs/heads/{repo.task_branch}")
+    check, checkout = data.get("check"), data.get("checkout")
+    check = check.get("commit") if isinstance(check, dict) else check
+    setup = checkout.get("setup") if isinstance(checkout, dict) else None
+    return (check if isinstance(check, str) else None), (setup if isinstance(setup, str) else None)
 
 
 def checked(repo):
@@ -1629,8 +1659,9 @@ def finish(held, state, repos, answers, host, reviewed, rerun):
     if adoption is not None and drafts and all(repo.stage in (DRAFT, READY, CLOSED) for repo in working):
         unreviewed = [repo for repo in drafts if not adoption.reviewed("final", repo.name)]
         if unreviewed and reviewed != "final":
-            return workspace_found_lines(state, repos) + review_lines(state, "final", unreviewed,
-                                                                      rerun + " --reviewed final")
+            stop = ("final", unreviewed)
+            return workspace_found_lines(state, repos) + review_lines(state, *stop) + [
+                closing(state, repos, answers, host, APPLY)]
         if unreviewed:
             tick(adoption, "final", unreviewed, host.session)
         passed = []
@@ -1660,8 +1691,8 @@ def finish(held, state, repos, answers, host, reviewed, rerun):
         out += ready_lines(state, repos)
     command = apply_command(answers)
     out += item_lines(state, repos, answers, host, command)
-    closing = next_line(state, repos, answers, host, command, waiting, fixes)
-    return out + ([closing] if closing else [])
+    line = closing(state, repos, answers, host, APPLY, waiting=waiting, fixes=fixes)
+    return out + ([line] if line else [])
 
 
 def fix_lines(state, fixes):
@@ -1735,11 +1766,33 @@ def item_lines(state, repos, answers, host, command):
             + ([WHY_MERGE] if unmerged else []))
 
 
-def next_line(state, repos, answers, host, command, waiting=(), fixes=()):
-    """The closing line naming the next step's command; None for a ready workspace."""
-    stop = state.adoption.pending(repos) if state.adoption is not None else None
+def confirm_line(answers):
+    """The line closing a plan for the user's confirmation."""
+    return f"Show the user this plan; once they confirm, run {apply_command(answers)}"
+
+
+def closing(state, repos, answers, host, mode, asked=(), waiting=(), fixes=()):
+    """The line closing the output of mode, ASK, PLAN or APPLY, read from the live state: a refusal's
+    fix; the questions asked, the adoption's repos alone taking --apply; the user's confirmation of a
+    plan with nothing yet run; else the next step's command, None for a ready workspace with nothing
+    left."""
+    command = apply_command(answers)
+    outside = state.kind not in (WORKSPACE, NO_REPOS)
+    adoption = state.adoption
+    if outside and refusals(state, answers):
+        return {ASK: "Fix each refusal, then run epc setup again.",
+                PLAN: "Fix each refusal, then run epc setup --plan again.",
+                APPLY: f"Fix each refusal, then run {command}"}[mode]
+    if asked:
+        then = "--apply" if adoption is not None and not outside_adoption(state, repos) else "--plan"
+        return f"Ask the user all of them in one message, then run epc setup {then} <flags>."
+    if mode == ASK and (outside or adoption is None):
+        return None if state.ready and not state.doctor.pending else "Run epc setup --plan."
+    if outside or (mode == PLAN and (adoption is None or joining(state, repos, answers))):
+        return confirm_line(answers)
     if on_github(state, answers, repos) and host.prerequisites():
         return f"Next, once the user logged in to GitHub with gh auth login, run {command}"
+    stop = adoption.pending(repos) if adoption is not None else None
     if stop is not None:
         return f"Next, once the {stop[0]} review's findings are settled, run {command} --reviewed {stop[0]}"
     if fixes:
@@ -1749,15 +1802,15 @@ def next_line(state, repos, answers, host, command, waiting=(), fixes=()):
     opened = [repo for repo in repos if repo.stage in (DRAFT, READY)]
     if opened:
         return (f"Next, run epc watch --pr {refs(opened)}; once the user answers an item or merges a PR, run "
-                f"{command}")
+                    f"{command}")
     if any(repo.stage == CLOSED for repo in repos):
         return f"Next, once the user reopens the PR or asks to end its adoption, run {command}"
-    if state.ready:
-        return None
     if state.unread is not None:
         return f"Next, once GitHub answers, run {command}"
     if state.doctor.items():
         return f"Next, act on the agent's items, then run {command}"
+    if state.ready:
+        return None
     return f"Next, run {command}"
 
 
