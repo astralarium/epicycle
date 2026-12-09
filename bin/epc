@@ -6,8 +6,7 @@ Usage: epc [--kit <version>] <command> [<arguments>]; epc <command> -h prints th
 paragraph; --kit runs that release.
 
 epc init [<dir>]
-  Builds an empty workspace at <dir> (default: the current directory), pinned at the newest
-  release.
+  Builds an empty workspace at <dir> (default: here), pinned at the newest release.
 
 epc clone [<name>=]<url>... [--dir <dir>]
   Builds a workspace at <dir> holding each repo at `main/<name>`; <dir> defaults to the repo's
@@ -23,9 +22,8 @@ epc repo add [<name>=]<url>...
   Clones each repo into `main/<name>` and lists it in the workspace.
 
 epc sync
-  Brings the workspace to its config and its host: clones missing repos, fast-forwards each
-  primary checkout, removes merged feature folders, and reconciles feature issues, PRs and
-  epic lists.
+  Brings the workspace to its config and host: clones missing repos, fast-forwards each primary
+  checkout, removes merged feature folders and reconciles feature issues, PRs and epic lists.
 
 epc install [<version>]
   In a checkout: pins <version> (default: the pin, else the workspace's), fills the marked
@@ -39,8 +37,10 @@ epc update [<version>]
   the old pin; make the edits they name in the same change.
 
 epc doctor
-  Names each missing or stale piece of the workspace, of each repo's primary checkout and of
-  its repository settings on the code host; writes nothing.
+epc host setup [--dry-run]
+  Doctor names each missing or stale piece of the workspace, of each repo's primary checkout
+  and of its repository settings on the code host; writes nothing. Host setup makes those
+  settings once the user confirms, --dry-run printing each change; the guard blocks agents.
 
 epc worktree add <branch> [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
 epc worktree add --task <task> <feature branch> [--repo <name>] [--title <title>]
@@ -900,16 +900,16 @@ def entry_doubles(workspace, repo, primary):
             "the entry" for group in kit_config.GROUPS if group in workspace.repos[repo] and group in own]
 
 
-def settings_lines(workspace, repo, rel, sessions):
-    """The notices of repo's settings on the code host serving its origin: one for each setting that
-    differs, with its fix, then one naming those unread and why; sessions holds a Session, or the
-    error opening it, per host."""
+def repo_settings(workspace, repo, sessions):
+    """(the Session of the code host serving repo's origin, the repo's name there, its Settings), or
+    None for an origin no host serves; sessions holds a Session, or the error opening it, per host.
+    Raises provider.HostError, naming the repo, where its settings fail to read."""
     from epicycle import provider
     entry = workspace.repos[repo]
     host, name = provider.provider(kit_config.origin(entry)) if not kit_config.repo_problems(repo, entry) \
         else (None, None)
     if host is None:
-        return []
+        return None
     if host.name not in sessions:
         try:
             sessions[host.name] = provider.session_of(host)
@@ -918,15 +918,86 @@ def settings_lines(workspace, repo, rel, sessions):
     try:
         if isinstance(sessions[host.name], str):
             raise provider.HostError(sessions[host.name])
-        found = sessions[host.name].settings(name)
+        return sessions[host.name], name, sessions[host.name].settings(name)
     except provider.HostError as error:
-        return [f"{rel}: {name}'s settings are unread: {error}"]
+        raise provider.HostError(f"{name}'s settings are unread: {error}") from None
+
+
+def unread_lines(name, found):
+    """The line naming the Settings found of the repo name its token cannot read, and why; none
+    where it reads them all."""
     reasons = {}
     for setting, reason in found.unread:
         reasons.setdefault(reason, []).append(setting)
     unread = "; ".join(f"{', '.join(settings)}: {reason}" for reason, settings in reasons.items())
-    return [f"{rel}: {line}" for line in found.differs] + ([f"{rel}: {name}'s settings unread: {unread}"]
-                                                           if unread else [])
+    return [f"{name}'s settings unread: {unread}"] if unread else []
+
+
+def settings_lines(workspace, repo, rel, sessions):
+    """The notices of repo's settings on the code host serving its origin: one for each setting that
+    differs, with its fix, then one naming those unread and why."""
+    from epicycle import provider
+    try:
+        read = repo_settings(workspace, repo, sessions)
+    except provider.HostError as error:
+        return [f"{rel}: {error}"]
+    if read is None:
+        return []
+    _, name, found = read
+    return [f"{rel}: {line}" for line in found.differs + tuple(unread_lines(name, found))]
+
+
+def host_setup(dry_run):
+    """Prints each change toward the kit's settings of each repo's code host and makes them once the
+    user confirms; dry_run prints them alone. 1 where a read or a change failed."""
+    from epicycle import provider
+    place = layout.locate(Path.cwd())
+    if place is None:
+        raise Failure(CONVERT)
+    workspace, sessions, planned, failed = place.workspace, {}, [], False
+    for repo in workspace.repos:
+        rel = Path(os.path.relpath(layout.path(workspace, repo), workspace.root)).as_posix()
+        try:
+            read = repo_settings(workspace, repo, sessions)
+        except provider.HostError as error:
+            print(f"epc host setup: {rel}: {error}", file=sys.stderr)
+            failed = True
+            continue
+        if read is None:
+            continue
+        session, name, found = read
+        for line in unread_lines(name, found):
+            print(f"epc host setup: {rel}: {line}")
+        for change in found.changes:
+            print(f"epc host setup: {change.line}")
+        if found.changes:
+            planned.append((session, name, found.changes))
+    count = sum(len(changes) for _, _, changes in planned)
+    if not count:
+        print("epc host setup: nothing to change")
+        return 1 if failed else 0
+    counted = f"{count} change" + "s" * (count > 1)
+    if dry_run:
+        print(f"epc host setup: {counted}; --dry-run makes none")
+        return 1 if failed else 0
+    print(f"epc host setup: make the {counted}? [y/N] ", end="", flush=True)
+    try:
+        answer = input()
+    except EOFError:
+        answer = ""
+    if not sys.stdin.isatty():
+        print()
+    if answer.strip().lower() not in ("y", "yes"):
+        print("epc host setup: none made")
+        return 1 if failed else 0
+    for session, name, changes in planned:
+        done, refused = session.apply(name, changes)
+        for line in done:
+            print(f"epc host setup: made: {line}")
+        for line in refused:
+            print(f"epc host setup: failed: {line}", file=sys.stderr)
+        failed = failed or bool(refused)
+    return 1 if failed else 0
 
 
 def workspace_doctor(workspace):
@@ -1056,6 +1127,8 @@ def main():
     for name in ("install", "update"):
         commands.add_parser(name).add_argument("version", nargs="?")
     commands.add_parser("doctor")
+    sub = commands.add_parser("host").add_subparsers(dest="action", required=True).add_parser("setup")
+    sub.add_argument("--dry-run", action="store_true")
     commands.add_parser("sync")
     commands.add_parser("init").add_argument("dir", nargs="?")
     sub = commands.add_parser("clone")
@@ -1153,6 +1226,8 @@ def main():
                 raise Failure(str(error)) from None
         if args.command == "doctor":
             return doctor()
+        if args.command == "host":
+            return host_setup(args.dry_run)
         if args.command == "sync":
             return sync.sync()
         return install(args, update=args.command == "update")

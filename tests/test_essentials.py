@@ -16,7 +16,7 @@ from epicycle import config  # noqa: E402
 # The header's length in lines as it stands; a change that grows the header fails here.
 HEADER_LENGTH = 118
 SECTIONS = ["What it is", "Install", "Start", "Daily use", "What agents may do", "Commands"]
-COMMANDS = ("init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "worktree add",
+COMMANDS = ("init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
             "worktree squash", "worktree remove", "worktree list", "watch", "pr view", "issue view", "pr needs",
             "issue needs", "pr ready", "epic refresh", "hook", "guard")
 SPAN = re.compile(r"`([^`]*)`")

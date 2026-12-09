@@ -23,8 +23,9 @@ A result a subagent reports counts once you rerun it.
 - An epic is features planned together: an increment, where `AGENTS.md` names increments,
   else work the user asks to plan as one.
 - A task is one implementer pass: one set of files or one vertical slice.
-- A change is a feature of one task. Adopting a repo new to the kit is a change: its task
-  runs `epc install` in its task worktree, then `epc worktree squash`.
+- A change is a feature of one task. Adopting a repo new to the kit is a change: its task runs
+  `epc install`, then `epc doctor`, in its task worktree, then `epc worktree squash`; the
+  settings doctor names become one `epc issue needs` item proposing `epc host setup`.
 - Every feature has its issue, titled "`<branch>`: summary", before work starts; the issue
   is its plan.
 
@@ -87,8 +88,7 @@ Each route runs once per task:
 - **Dispute**: at the Late fix trigger the implementer disputes a finding; or a finding reopens;
   or a fix undoes an earlier one. A fresh senior-tier `reviewer` rules on the goal, the spec
   text and both positions; the implementer fixes what it upholds; that reviewer confirms once.
-- **Stuck check**: the same check failure twice, or a third red check. One senior-tier
-  `implementer` pass.
+- **Stuck check**: a repeated failure or a third red check. One senior-tier `implementer` pass.
 - **Re-plan**: the implementer needs files outside the task. Re-scope or split the task in
   the feature issue and restart it.
 

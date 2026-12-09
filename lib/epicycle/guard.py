@@ -111,6 +111,7 @@ RULES = (
          unless=("--json",)),
     Rule("gh pr checkout", (), EVERY, CHECKOUT_REASON, unless=HELP),
     Rule("gh co", (), EVERY, CHECKOUT_REASON, unless=HELP),
+    Rule("epc host", ("setup",), EVERY, "changes the repository settings, which are the user's", unless=HELP),
     Rule("git branch", (), RESOLVED, UNSLASHED_REASON, unless=BRANCH_MODES, names=first_argument, bad=UNSLASHED),
     Rule("git branch", ("-m", "-M", "--move", "-c", "-C", "--copy"), RESOLVED, UNSLASHED_REASON,
          names=last_argument, bad=UNSLASHED),
@@ -151,6 +152,7 @@ class Options(NamedTuple):
 GIT_OPTIONS = Options(short="Cc", long=frozenset({
     "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source"}))
 GH_OPTIONS = Options(short="R", long=frozenset({"--repo"}))
+EPC_OPTIONS = Options(long=frozenset({"--kit"}))
 GH_VIEW_OPTIONS = Options(short="Rqt", long=frozenset({"--repo", "--json", "--jq", "--template"}))
 SUBCOMMAND_OPTIONS = {
     "git commit": Options(short="mFCct", attached="Su", long=frozenset({
@@ -494,17 +496,18 @@ def shell_script(args):
 
 
 def invocation(name, args, here):
-    """(command, options, arguments, next word, target) of a git or gh command run in `here`, or
-    None.
+    """(command, options, arguments, next word, target) of a git, gh or epc command run in `here`,
+    or None.
 
     The command is `<name> <subcommand>`, or `<name> <subcommand> <action>` where
     SUBCOMMAND_OPTIONS names one (`git worktree add`); the options are (name, value) pairs; the next
     word is the one right after the command; the target is the directory it acts on, None when
     unknown.
     """
-    if name not in ("git", "gh"):
+    if name not in ("git", "gh", "epc"):
         return None
-    found, arguments = read_options(args, GIT_OPTIONS if name == "git" else GH_OPTIONS, first=True)
+    found, arguments = read_options(args, {"git": GIT_OPTIONS, "gh": GH_OPTIONS, "epc": EPC_OPTIONS}[name],
+                                    first=True)
     target = here
     for option, value in found:
         if name == "git" and option == "-C":

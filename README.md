@@ -30,7 +30,8 @@ folder: it links the kit's skills and agents and runs the guard. Codex runs the 
 approve its hook with `/hooks`.
 
 A repo new to the kit: ask an agent to adopt it. It adds the kit's files through a task and
-opens the PR.
+opens the PR; where its repository settings differ from the kit's, it asks you to run
+`epc host setup`.
 
 A cloud environment's setup script:
 
@@ -64,9 +65,9 @@ Agents may plan, edit and commit in task worktrees, run the checks, push feature
 and update PRs and issues, and assign you items.
 
 Agents may not merge a PR, push to `main`, force-push, rewrite pushed history, skip the hooks,
-use the shared stash or discard uncommitted work. The git hooks and the agent guard hold these
-rules; protect `main` with a ruleset whose bypass list is empty. `git push --no-verify` is your
-override.
+use the shared stash, discard uncommitted work or run `epc host setup`. The git hooks and the
+agent guard hold these rules; protect `main` with a ruleset whose bypass list is empty.
+`git push --no-verify` is your override.
 
 ## Commands
 

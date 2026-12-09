@@ -124,6 +124,17 @@ class Settings:
 
     differs: tuple  # each setting that differs, as its line with its fix
     unread: tuple  # (name, why) of each setting the token cannot read
+    changes: tuple = ()  # each Change bringing a differing setting to the kit's
+
+
+@dataclass(frozen=True)
+class Change:
+    """A change of a repo's settings toward the kit's: repo fields or a new ruleset."""
+
+    line: str  # the change as epc host setup prints it
+    fields: dict  # the repo fields it sets by a PATCH of the repo; empty for a ruleset
+    ruleset: dict  # the ruleset it creates, or merges into the existing one; empty for repo fields
+    existing: int = None  # the id of the repo's ruleset of the kit's name, which it updates
 
 
 @dataclass(frozen=True)
@@ -235,6 +246,10 @@ class GitHub:
     # Where the settings live in the host's web UI.
     PULL_REQUESTS = "Settings > General > Pull Requests"
     RULESETS = "Settings > Rules > Rulesets"
+    # A fork's one setting, in REPO_SETTINGS' shape: its default branch mirrors upstream's.
+    FORK_SETTINGS = (
+        ("has_issues", True, "issues", "is a fork with issues off; turn on Issues in Settings > General > Features"),
+    )
     # The kit's settings in the repo answer: (field, value, name, the line where it differs).
     REPO_SETTINGS = (
         ("allow_merge_commit", True, "merge commits", f"refuses merge commits; allow them in {PULL_REQUESTS}"),
@@ -262,6 +277,97 @@ class GitHub:
     RULESET_BYPASS = f"lets its ruleset's bypass list skip the rules; empty the bypass list in {RULESETS}"
     # Why a setting the token cannot read is unread.
     ADMIN_READ = "a token with admin access reads them"
+    # The parameters of the ruleset rule pull_request the kit creates: a PR, no review required.
+    PULL_REQUEST = {"required_approving_review_count": 0, "dismiss_stale_reviews_on_push": False,
+                    "require_code_owner_review": False, "require_last_push_approval": False,
+                    "required_review_thread_resolution": False}
+
+    def rulesets_url(self, repo):
+        return f"{self.api(repo)}/rulesets"
+
+    # The names of the rulesets epc host setup creates.
+    BRANCH_RULESET = "default branch rules"
+    CHECKS_RULESET = "required checks"
+    # The fields of a ruleset a PUT replaces.
+    RULESET_FIELDS = ("name", "target", "enforcement", "bypass_actors", "conditions", "rules")
+
+    def ruleset(self, name, rules):
+        """A new ruleset of the default branch, its bypass list empty."""
+        return {"name": name, "target": "branch", "enforcement": "active", "bypass_actors": [],
+                "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}, "rules": rules}
+
+    def rulesets_list_url(self, repo):
+        """The repo's own rulesets, those of its organization left out."""
+        return f"{self.rulesets_url(repo)}?includes_parents=false&per_page=100"
+
+    def own_ruleset(self, entry):
+        """Whether a rulesets list entry is a ruleset of the repo itself."""
+        return isinstance(entry, dict) and isinstance(entry.get("id"), int) \
+            and entry.get("source_type", "Repository") == "Repository"
+
+    def includes_default(self, ruleset):
+        """Whether a ruleset answer's ref_name condition includes the default branch."""
+        include = ((ruleset.get("conditions") or {}).get("ref_name") or {}).get("include") or ()
+        return "~DEFAULT_BRANCH" in include or "~ALL" in include
+
+    def ruleset_fixes(self, ruleset):
+        """What making a ruleset answer apply to the default branch changes, as words."""
+        fixes = [] if ruleset.get("enforcement") == "active" else ["enable it"]
+        if ruleset.get("target", "branch") != "branch" \
+                or "conditions" in ruleset and not self.includes_default(ruleset):
+            fixes.append("add the default branch to it")
+        return fixes
+
+    def ruleset_change(self, repo, branch, wanted, named, gives):
+        """The Change creating the ruleset wanted, or updating the repo's ruleset of its name (named:
+        name -> its ruleset answer) to it; gives words what it requires."""
+        existing = named.get(wanted["name"])
+        if existing is None:
+            return Change(f"{repo}'s {branch}: create a ruleset requiring {gives}", {}, wanted)
+        fixes = "".join(f"; {fix}" for fix in self.ruleset_fixes(existing))
+        return Change(f"{repo}'s {branch}: update ruleset {existing['id']}, {wanted['name']}, to require {gives}"
+                      f"{fixes}", {}, wanted, existing["id"])
+
+    def merged_ruleset(self, existing, wanted):
+        """The ruleset answer existing with wanted's rules: a rule type it lacks added, required check
+        contexts joined; its other rules kept. It is made an active branch ruleset including the
+        default branch; the branch rules' ruleset gets an empty bypass list."""
+        merged = {field: existing[field] for field in self.RULESET_FIELDS if field in existing}
+        merged.update(enforcement="active", target="branch")
+        if not self.includes_default(existing):
+            conditions = dict(existing.get("conditions") or {})
+            ref_name = dict(conditions.get("ref_name") or {})
+            ref_name.update(include=[*(ref_name.get("include") or ()), "~DEFAULT_BRANCH"],
+                            exclude=ref_name.get("exclude") or [])
+            merged["conditions"] = dict(conditions, ref_name=ref_name)
+        rules = [dict(rule) for rule in existing.get("rules") or ()]
+        for rule in wanted["rules"]:
+            held = next((found for found in rules if found.get("type") == rule["type"]), None)
+            if held is None:
+                rules.append(rule)
+            elif rule["type"] == "required_status_checks":
+                parameters = dict(held.get("parameters") or {})
+                checks = list(parameters.get("required_status_checks") or ())
+                contexts = {check.get("context") for check in checks}
+                checks += [check for check in rule["parameters"]["required_status_checks"]
+                           if check["context"] not in contexts]
+                held["parameters"] = dict(parameters, required_status_checks=checks)
+        merged["rules"] = rules
+        if wanted["name"] == self.BRANCH_RULESET:
+            merged["bypass_actors"] = []
+        return merged
+
+    def repo_fields(self, repo, data, expected):
+        """(differs, unread, changes) of the repo answer data against expected, in REPO_SETTINGS'
+        shape."""
+        differs, unread, changes = [], [], []
+        for field, value, name, line in expected:
+            if not isinstance(data.get(field), bool):
+                unread.append((name, self.ADMIN_READ))
+            elif data[field] is not value:
+                differs.append(f"{repo} {line}")
+                changes.append(Change(f"{repo}: turn {name} {'on' if value else 'off'}", {field: value}, {}))
+        return differs, unread, changes
 
     def merged_pulls_url(self, repo, branch):
         """The closed PRs into branch, most recently updated first."""
@@ -303,22 +409,22 @@ class GitHub:
             return isinstance(found, dict)
         return isinstance(found, dict) and found.get("enabled") is value
 
-    def settings(self, repo, data, rulesets, protection, reported, required):
+    def settings(self, repo, data, rulesets, protection, reported, required, named=None):
         """The Settings of a repo answer data; of its default branch: BRANCH_RULES type -> whether
         each ruleset giving it holds a bypass list, True, False or an Unread (rulesets), the
         protection answer ({} unprotected), the checks a merged PR's head reports (reported) and
-        the required checks; each of the last four an Unread where unread."""
-        differs, unread = [], []
-        for field, value, name, line in self.REPO_SETTINGS:
-            if not isinstance(data.get(field), bool):
-                unread.append((name, self.ADMIN_READ))
-            elif data[field] is not value:
-                differs.append(f"{repo} {line}")
+        the required checks; each of the last four an Unread where unread; named, the repo's
+        own rulesets of the kit's names, name -> its ruleset answer. A fork's are FORK_SETTINGS alone."""
+        named = named or {}
+        if data.get("fork") is True:
+            return Settings(*map(tuple, self.repo_fields(repo, data, self.FORK_SETTINGS)))
+        differs, unread, changes = self.repo_fields(repo, data, self.REPO_SETTINGS)
         branch = data.get("default_branch")
         if not isinstance(branch, str) or not branch:
             unread += [(name, "the repo names no default branch")
                        for name in [rule[3] for rule in self.BRANCH_RULES] + [self.ADMINS, "required checks"]]
-            return Settings(tuple(differs), tuple(unread))
+            return Settings(tuple(differs), tuple(unread), tuple(changes))
+        ruled = len(differs)
 
         bypassed, admins_unread = [], []
 
@@ -348,6 +454,12 @@ class GitHub:
             bypassed += [fix for fix, source in ((self.PROTECTION_BYPASS, classic), (self.RULESET_BYPASS, given))
                          if source and fix not in bypassed]
         differs += [f"{repo}'s {branch} {fix}" for fix in bypassed]
+        if len(differs) > ruled:
+            changes.append(self.ruleset_change(
+                repo, branch, self.ruleset(self.BRANCH_RULESET, [
+                    {"type": "pull_request", "parameters": self.PULL_REQUEST}, {"type": "non_fast_forward"},
+                    {"type": "deletion"}]), named,
+                "a pull request, blocked force pushes and restricted deletion, its bypass list empty"))
         if admins_unread and not bypassed:
             unread.append((self.ADMINS, admins_unread[0]))
         held = next((read for read in (reported, required) if isinstance(read, Unread)), None)
@@ -356,7 +468,12 @@ class GitHub:
         elif reported - required:
             differs.append(f"{repo}'s {branch} requires no check {', '.join(sorted(reported - required))} of those "
                            f"a merged PR's head reports; require them in a ruleset, {self.RULESETS}")
-        return Settings(tuple(differs), tuple(unread))
+            changes.append(self.ruleset_change(
+                repo, branch, self.ruleset(self.CHECKS_RULESET, [{"type": "required_status_checks", "parameters": {
+                    "strict_required_status_checks_policy": False,
+                    "required_status_checks": [{"context": name} for name in sorted(reported)]}}]), named,
+                f"the checks {', '.join(sorted(reported))}"))
+        return Settings(tuple(differs), tuple(unread), tuple(changes))
 
     def ruled_checks(self, rules):
         """The status check contexts the rules of a rules list require; None for a malformed list."""
@@ -778,7 +895,7 @@ class Session:
         if not isinstance(data, dict):
             raise HostError(f"{url}: malformed answer", 200)
         branch = data.get("default_branch")
-        if not isinstance(branch, str) or not branch:
+        if data.get("fork") is True or not isinstance(branch, str) or not branch:
             return self.host.settings(repo, data, *[None] * 4)
         rules_url = self.host.rules_url(repo, branch)
         rules, _ = self.read(lambda: self.pages(rules_url), rules_url)
@@ -789,8 +906,55 @@ class Session:
             protection = Unread(f"{self.host.protection_url(repo, branch)}: malformed answer")
         required, failed = self.required_reads(repo, branch)
         reported, _ = self.read(lambda: self.merged_checks(repo, branch), self.host.merged_pulls_url(repo, branch))
+        named = self.named_rulesets(repo)
         return self.host.settings(repo, data, rulesets, protection, reported,
-                                  Unread(failed) if failed else required)
+                                  Unread(failed) if failed else required, named)
+
+    def named_rulesets(self, repo):
+        """The repo's own rulesets of the kit's names: name -> its ruleset answer, else its list entry
+        where that fails to read; none where the list fails to read."""
+        url = self.host.rulesets_list_url(repo)
+        listed, _ = self.read(lambda: self.pages(url), url)
+        names = (self.host.BRANCH_RULESET, self.host.CHECKS_RULESET)
+        named = {}
+        for entry in () if isinstance(listed, Unread) else listed:
+            if self.host.own_ruleset(entry) and entry.get("name") in names:
+                found, _ = self.read(lambda: self.get(self.host.ruleset_url(repo, entry["id"]))[0], url)
+                named[entry["name"]] = dict(entry, **found) if isinstance(found, dict) else entry
+        return named
+
+    def apply(self, repo, changes):
+        """Makes changes, the Changes of repo's Settings: the repo fields in one PATCH of the repo, each new
+        ruleset by a POST, each existing one by a PUT of it merged, read right before; a failed one
+        leaves the rest to run. (a line per change made, a ruleset's naming its id; a line per change
+        that failed, with its error)."""
+        done, failed = [], []
+        fields = [change for change in changes if change.fields]
+        if fields:
+            try:
+                self.get(self.host.repo_url(repo), "PATCH",
+                         {field: value for change in fields for field, value in change.fields.items()})
+                done += [change.line for change in fields]
+            except HostError as error:
+                failed += [f"{change.line}: {error}" for change in fields]
+        for change in changes:
+            if not change.ruleset:
+                continue
+            try:
+                if change.existing is None:
+                    answer = self.get(self.host.rulesets_url(repo), "POST", change.ruleset)[0]
+                else:
+                    url = self.host.ruleset_url(repo, change.existing)
+                    existing = self.get(url)[0]
+                    if not isinstance(existing, dict):
+                        raise HostError(f"{url}: malformed answer", 200)
+                    answer = self.get(url, "PUT", self.host.merged_ruleset(existing, change.ruleset))[0]
+            except HostError as error:
+                failed.append(f"{change.line}: {error}")
+                continue
+            number = answer.get("id") if isinstance(answer, dict) else None
+            done.append(f"{change.line}: ruleset {number}")
+        return done, failed
 
     def read(self, call, url, admin=False, unprotected=False):
         """(call's answer, None), or (an Unread, the Unread) where it fails: a 403 or 404 asks for admin
