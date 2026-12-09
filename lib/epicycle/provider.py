@@ -15,6 +15,7 @@ import os
 import re
 import shlex
 import subprocess
+import urllib.parse
 from dataclasses import dataclass
 
 # Seconds each call of the provider's CLI, and each API request, gets.
@@ -246,17 +247,14 @@ class GitHub:
 
     def rules_url(self, repo, branch):
         """The rules of the repo's rulesets in force on branch."""
-        import urllib.parse
         return f"{self.api(repo)}/rules/branches/{urllib.parse.quote(branch, safe='')}?per_page=100"
 
     def branch_url(self, repo, branch):
         """The branch with its classic branch protection."""
-        import urllib.parse
         return f"{self.api(repo)}/branches/{urllib.parse.quote(branch, safe='')}"
 
     def protection_url(self, repo, branch):
         """The branch's classic branch protection; admin access reads it."""
-        import urllib.parse
         return f"{self.api(repo)}/branches/{urllib.parse.quote(branch, safe='')}/protection"
 
     # Where the settings live in the host's web UI.
@@ -387,7 +385,6 @@ class GitHub:
 
     def merged_pulls_url(self, repo, branch):
         """The closed PRs into branch, most recently updated first."""
-        import urllib.parse
         return (f"{self.api(repo)}/pulls?state=closed&base={urllib.parse.quote(branch, safe='')}"
                 "&sort=updated&direction=desc&per_page=100")
 
@@ -533,7 +530,6 @@ class GitHub:
         return f"{self.api(repo)}/collaborators/{login}/permission"
 
     def contents_url(self, repo, path, ref):
-        import urllib.parse
         return f"{self.api(repo)}/contents/{urllib.parse.quote(path)}?ref={urllib.parse.quote(ref, safe='')}"
 
     def fork(self, data):
@@ -563,7 +559,6 @@ class GitHub:
 
     def head_pulls_url(self, repo, branch, state="all"):
         """The PRs in state (open, closed or all) whose head is branch of repo."""
-        import urllib.parse
         head = urllib.parse.quote(f"{repo.split('/')[0]}:{branch}", safe="")
         return f"{self.api(repo)}/pulls?state={state}&head={head}&per_page=100"
 

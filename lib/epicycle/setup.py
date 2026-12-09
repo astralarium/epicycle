@@ -28,6 +28,12 @@ ready; after a merge, epc sync and epc doctor. --reviewed <stop> passes the repo
 as the run begins, their reviewed branch unchanged since; a repo reaching it in the same run stops
 there. It ends with the action items, the user's and the agent's, and the next step's command.
 --end <repo> ends that repo's adoption.
+
+Usage: epc setup [--plan <answers> | --apply <answers> [--reviewed task|final] [--end <repo>]]
+
+Environment: those of epicycle.provider; PATH (gh and epc); CLAUDECODE, CLAUDE_CODE_ENTRYPOINT,
+CODEX_SESSION_ID and CODEX_THREAD_ID (the agent session, whose resume step the building's closing
+names).
 """
 
 import contextlib
@@ -40,7 +46,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.parse
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
 from . import body, config, launcher, layout, provider, tracking, workspace, worktree
@@ -56,6 +62,8 @@ KEPT_DOTFILES = (".gitignore", ".gitattributes")
 # The folder a folder of checkouts and other files converts into by default, inside it.
 DEFAULT_DIR = "workspace"
 GH_INSTALL = "https://cli.github.com"
+# (text, default, flag) of the question of a folder of checkouts and other files.
+DIR_QUESTION = ("The workspace's folder, which the checkouts move into", DEFAULT_DIR, "--dir <dir>")
 
 # The States outside a workspace.
 EMPTY = "a folder with no entry"
@@ -90,10 +98,6 @@ BUILDING = ("url", "create", "visibility", "commit", "dir")
 # The answers of the new repo, done once its origin is the repo --create names.
 CREATED = ("create", "visibility", "commit")
 
-# A convert refusal whose fix is the user's: it moves, renames or finishes the user's work, or
-# takes a value only the user knows.
-USER_FIX = re.compile(r"by hand|finish or abort|move it|rename|bring it back|deinit|<[a-z]")
-
 # The adoption feature's issue.
 ISSUE_TITLE = f"`{FEATURE}`: adopt the epicycle workflow"
 REPOS_LINE = re.compile(r"\s*[-*+]\s+Repos:\s*(.*)")
@@ -112,6 +116,34 @@ READY = "ready"  # its PR, ready for the user's merge
 CLOSED = "closed"  # its PR, closed unmerged
 MERGED = "merged"  # its default branch holds epicycle.json on the host; its primary lacks it
 ADOPTED = "adopted"  # its primary checkout holds epicycle.json
+
+
+@dataclass(frozen=True)
+class Stage:
+    """What setup prints of a repo at a stage of the adoption. Each text takes {name}, {url} (its
+    PR), {branch} (its task branch) and {end} (the command ending its adoption)."""
+
+    progress: tuple  # plain setup's state of the repo
+    left: tuple = ()  # the adoption steps left, where the stage alone decides them
+    user: tuple = ()  # the user's action items
+    agent: tuple = ()  # the agent's action items
+    waits: tuple = ()  # what the next step waits for
+
+
+STAGES = {
+    BRANCH: Stage(("adoption under way: its task branch {branch}, before the install's commit",)),
+    TASK: Stage(("adoption under way: its task branch {branch}",)),
+    LANDED: Stage((f"adoption under way: its task landed on {FEATURE}, before its PR",)),
+    DRAFT: Stage(("adoption under way: its draft PR {url}",)),
+    READY: Stage(("adoption under way: its PR {url}, ready for the user's merge",),
+                 left=("the user merges its PR {url}",), user=("merge {name}'s PR {url}",)),
+    CLOSED: Stage(("its PR {url} closed unmerged; the user's item: gh pr reopen {url}, or on the user's word {end}",),
+                  left=("its PR {url} closed unmerged: the user's gh pr reopen {url}, or on the user's word {end}",),
+                  user=("reopen {name}'s PR {url}: gh pr reopen {url}, or tell the agent to end {name}'s adoption",),
+                  agent=("on the user's word, end {name}'s adoption: {end}",),
+                  waits=("once the user reopens the PR or asks to end its adoption",)),
+    MERGED: Stage((f"its default branch holds {layout.CONFIG}; epc sync brings it to its primary checkout",)),
+}
 
 # setup's modes: plain, --plan, --apply.
 ASK, PLAN, APPLY = "ask", "plan", "apply"
@@ -190,8 +222,7 @@ class Answers:
 
     def given(self):
         """The names of the answers given."""
-        return [name for name in ("url", "create", "visibility", "commit", "dir", "adopt", "check", "checkout_setup")
-                if getattr(self, name) not in (None, {})]
+        return [found.name for found in fields(self) if getattr(self, found.name) not in (None, {})]
 
     def flags(self):
         """The flags spelling each answer held."""
@@ -366,10 +397,10 @@ class Adoption:
         """(stop, [Repo]) of the review --apply stops at, each repo adopting there that no checked
         line of it names; None where it stops at none: the task review once no repo adopting lacks
         its installed task branch, the final review once each has its PR."""
-        working = [repo for repo in repos if repo.name in self.adopting and repo.stage not in (MERGED, ADOPTED)]
+        adopting = working(repos, self.adopting)
         for stop, at, before in (("task", TASK, (None, BRANCH)), ("final", DRAFT, (None, BRANCH, TASK, LANDED))):
-            waiting = [repo for repo in working if repo.stage == at and not self.reviewed(stop, repo.name)]
-            if waiting and not any(repo.stage in before for repo in working):
+            waiting = [repo for repo in adopting if repo.stage == at and not self.reviewed(stop, repo.name)]
+            if waiting and not any(repo.stage in before for repo in adopting):
                 return stop, waiting
         return None
 
@@ -386,10 +417,15 @@ class Adoption:
 
     def next_task(self, taken=0):
         """The task number after its last under Tasks, and after taken more."""
-        lines = body.lines_of(self.issue.body)[0]
-        held = [int(task.rpartition(".")[2]) for task in tracking.task_lines(lines)
-                if task.startswith(f"{self.issue.number}.") and task.rpartition(".")[2].isdigit()]
-        return f"{self.issue.number}.{max(held, default=0) + 1 + taken}"
+        return following_task(self.issue.body, self.issue.number, taken)
+
+
+def following_task(text, number, taken=0):
+    """The task number after the last under Tasks of text, the body of the issue number, and after
+    taken more."""
+    held = [int(task.rpartition(".")[2]) for task in tracking.task_lines(body.lines_of(text)[0])
+            if task.startswith(f"{number}.") and task.rpartition(".")[2].isdigit()]
+    return f"{number}.{max(held, default=0) + 1 + taken}"
 
 
 @dataclass
@@ -414,18 +450,16 @@ class Repo:
     def task_branch(self):
         return f"task/{FEATURE}/{self.task}"
 
+    def texts(self, kind):
+        """The texts of kind, a field of Stage, of its stage, filled in; () at a stage without one."""
+        stage = STAGES.get(self.stage)
+        values = {"name": self.name, "url": web_url(self.pull) if self.pull else None, "branch": self.task_branch,
+                  "end": apply_command(Answers(), end=self.name)}
+        return tuple(text.format(**values) for text in (getattr(stage, kind) if stage else ()))
+
     def progress(self):
         """Its stage in the adoption, as plain setup names it; None before its task branch."""
-        url = web_url(self.pull) if self.pull else None
-        return {BRANCH: f"adoption under way: its task branch {self.task_branch}, before the install's commit",
-                TASK: f"adoption under way: its task branch {self.task_branch}",
-                LANDED: f"adoption under way: its task landed on {FEATURE}, before its PR",
-                DRAFT: f"adoption under way: its draft PR {url}",
-                READY: f"adoption under way: its PR {url}, ready for the user's merge",
-                CLOSED: f"its PR {url} closed unmerged; the user's item: gh pr reopen {url}, or on the user's word "
-                        f"epc setup --apply --end {self.name}",
-                MERGED: f"its default branch holds {layout.CONFIG}; epc sync brings it to its primary checkout",
-                }.get(self.stage)
+        return next(iter(self.texts("progress")), None)
 
     def line(self):
         where = f" ({self.url})" if self.url else ""
@@ -559,7 +593,7 @@ def in_place_plan(folder, name):
     root, moves, refusals = workspace.in_place(folder, name)
     plan = workspace.Plan(root, None, moves, refusals, in_place=True, worktrees=True, rerun="epc convert --worktrees")
     if name is not None:
-        plan.refusals = [refusal for refusal in plan.refusals if "has no origin" not in str(refusal)]
+        plan.refusals = [refusal for refusal in plan.refusals if not isinstance(refusal, workspace.OriginRefusal)]
     return plan
 
 
@@ -584,10 +618,19 @@ def first_commit_paths(folder):
 # --- the workspace ------------------------------------------------------------------------------
 
 
-# (command, the text of a doctor line it fixes): the fixes --apply runs at the root.
-FIXES = (("epc sync", "epc sync"), ("epc install", "epc install at the workspace root"))
-# A doctor line on a repo's settings on the host: epc host setup's, the user's.
-SETTINGS = re.compile(r"Settings >|settings (are )?unread")
+# The text setup reads of the lines of bin/epc's doctor, each beside the line it stands for.
+DOCTOR = {
+    "prefix": re.compile(r"epc doctor: "),  # report: each notice, problem and the result
+    "failed": re.compile(r"[0-9]+ failed"),  # report: the count of problems
+    "ok": re.compile(r" ok$"),  # report: the result where none failed
+    "sync": re.compile(r"epc sync"),  # unused_versions, moved_worktrees: epc sync deletes or repairs it
+    "install": re.compile(r"epc install at the workspace root"),  # workspace_pin_problems, the stale harness
+    "differs": re.compile(r"Settings >"),  # settings_lines: a setting differing from the kit's, its place
+    "unread": re.compile(r"settings (are )?unread"),  # repo_settings, unread_lines: settings left unread
+    "no check": re.compile(r"holds no check"),  # config.no_check: a repo without check.commit
+}
+# (command, the doctor line it fixes): the fixes --apply runs at the root.
+FIXES = (("epc sync", DOCTOR["sync"]), ("epc install", DOCTOR["install"]))
 
 
 @dataclass
@@ -605,24 +648,29 @@ class Doctor:
     def fixes(self):
         """The commands --apply runs at the root for the lines naming them."""
         lines = self.problems + self.notices
-        return [command for command, named in FIXES if any(named in line for line in lines)]
+        return [command for command, named in FIXES if any(named.search(line) for line in lines)]
 
     def fixed(self, line):
-        return any(named in line for _, named in FIXES)
+        return any(named.search(line) for _, named in FIXES)
 
     def adopts(self, line):
         """Whether line names a guest's missing check, which its adoption's --check answers."""
-        return line.split(":", 1)[0] in self.guests and "holds no check" in line
+        return line.split(":", 1)[0] in self.guests and bool(DOCTOR["no check"].search(line))
 
     def items(self):
         """The lines no fix covers, settings lines and guests' missing checks aside, each the agent's
         item."""
         return [line for line in self.problems + self.notices
-                if not self.fixed(line) and not SETTINGS.search(line) and not self.adopts(line)]
+                if not self.fixed(line) and not self.on_settings(line) and not self.adopts(line)]
+
+    @staticmethod
+    def on_settings(line):
+        """Whether line names a repo's settings on the host, which epc host setup applies: the user's."""
+        return bool(DOCTOR["differs"].search(line) or DOCTOR["unread"].search(line))
 
     def settings(self):
         """The repos (by the folder doctor names) whose settings on the host differ from the kit's."""
-        return list(dict.fromkeys(line.split(":", 1)[0] for line in self.notices if "Settings >" in line))
+        return list(dict.fromkeys(line.split(":", 1)[0] for line in self.notices if DOCTOR["differs"].search(line)))
 
     @property
     def pending(self):
@@ -640,14 +688,14 @@ def run_doctor(held):
     run = subprocess.run([str(tree / launcher.COMMAND), "doctor"], cwd=held.root, capture_output=True, text=True,
                          env=env, stdin=subprocess.DEVNULL)
 
-    prefix = "epc doctor: "
+    prefix = DOCTOR["prefix"]
     errors = [line for line in run.stderr.splitlines() if line.strip()]
-    if run.returncode != 0 and (not errors or any(not line.startswith(prefix) for line in errors)):
+    if run.returncode != 0 and (not errors or any(not prefix.match(line) for line in errors)):
         return Doctor([f"epc doctor exited {run.returncode}" + (f": {errors[-1]}" if errors else "")], [])
-    errors = [line for line in errors if line.startswith(prefix)]
-    problems = [line[len(prefix):] for line in errors if not re.fullmatch(r"[0-9]+ failed", line[len(prefix):])]
-    notices = [line.removeprefix(prefix) for line in run.stdout.splitlines()
-               if line.strip() and not line.endswith(" ok")]
+    problems = [line[prefix.match(line).end():] for line in errors if prefix.match(line)]
+    problems = [line for line in problems if not DOCTOR["failed"].fullmatch(line)]
+    notices = [line[prefix.match(line).end():] if prefix.match(line) else line for line in run.stdout.splitlines()
+               if line.strip() and not DOCTOR["ok"].search(line)]
     return Doctor(problems, notices)
 
 
@@ -711,13 +759,11 @@ def workspace_repo(state, name, url, host):
         repo.pull = None
     if repo.pull is not None:
         repo.stage = {"merged": MERGED, "closed": CLOSED, "draft": DRAFT}.get(repo.pull.state, READY)
-    elif local and workspace.read_git("cat-file", "-e", f"refs/heads/{FEATURE}:{layout.CONFIG}",
-                                      cwd=primary) is not None:
+    elif local and holds(repo, f"refs/heads/{FEATURE}"):
         repo.stage = LANDED
     elif repo.task and local and workspace.read_git("rev-parse", "--verify", "-q", f"refs/heads/{repo.task_branch}",
                                                      cwd=primary) is not None:
-        held = workspace.read_git("cat-file", "-e", f"refs/heads/{repo.task_branch}:{layout.CONFIG}", cwd=primary)
-        repo.stage = BRANCH if held is None else TASK
+        repo.stage = TASK if holds(repo, f"refs/heads/{repo.task_branch}") else BRANCH
     return repo
 
 
@@ -760,13 +806,13 @@ def refusals(state, answers):
     if state.kind == FILES and answers.url:
         target = workspace_root(state, answers)
         if (target.exists() or target.is_symlink()) and layout.find_workspace(target) != target:
-            out.append(workspace.Refusal(f"{target} exists", "move it aside, then run epc setup again"))
+            out.append(workspace.Refusal(f"{target} exists", "move it aside, then run epc setup again",
+                                         user=True))
     return out
 
 
 def refusal_lines(found):
-    return [f"refused: {refusal} (the {'user' if USER_FIX.search(str(refusal)) else 'agent'}'s fix)"
-            for refusal in found]
+    return [f"refused: {refusal} (the {'user' if refusal.user else 'agent'}'s fix)" for refusal in found]
 
 
 # --- the questions ------------------------------------------------------------------------------
@@ -816,12 +862,12 @@ def questions(state, repos, login):
     if state.kind in (FILES, NO_ORIGIN):
         out.append(("The new GitHub repo" + (" (for no --url)" if state.kind == FILES else ""),
                     f"{login or '<login>'}/{name}", "--create <owner>/<name>"))
-        out.append(("Its visibility", DEFAULT_VISIBILITY, "--visibility public|private|internal"))
+        out.append(("Its visibility", DEFAULT_VISIBILITY, f"--visibility {'|'.join(VISIBILITIES)}"))
     if state.kind == FILES or state.unborn:
         out.append(("The paths of its first commit",
                     ",".join(first_commit_paths(state.home)) or "none; required", "--commit <path>,..."))
     if state.kind == MIXED:
-        out.append(("The workspace's folder, which the checkouts move into", DEFAULT_DIR, "--dir <dir>"))
+        out.append(DIR_QUESTION)
     offered = candidates(repos) if state.adoption is None else outside_adoption(state, repos)
     default = ",".join(default_adopt(state, repos)) or "none"
     unread = [repo.name for repo in offered if repo.unread]
@@ -838,8 +884,8 @@ def questions(state, repos, login):
         out.append((f"The repos to adopt the epicycle workflow in once gh is logged in; setup reads "
                     f"{', '.join(unread)} as guests", default, "--adopt <repo>,...|none"))
     elif state.kind == FILES:
-        out.append((f"Adopt the epicycle workflow in the new repo, or with --url in the cloned repo where setup "
-                    f"finds it adoptable", f"{name}, or with --url the cloned repo where adoptable",
+        out.append(("Adopt the epicycle workflow in the new repo, or with --url in the cloned repo where setup "
+                    "finds it adoptable", f"{name}, or with --url the cloned repo where adoptable",
                     "--adopt <repo>,...|none"))
     elif offered:
         out.append(("The repos to adopt the epicycle workflow in", default, "--adopt <repo>,...|none"))
@@ -865,12 +911,14 @@ def found_lines(state, repos):
     return out
 
 
-def host_steps(state, answers, repos):
-    """Whether the plan reaches GitHub: a new repo, or adoption of a repo there."""
+def on_github(state, answers, repos):
+    """Whether the plan reaches GitHub: a new repo there, a repo to clone or add whose URL is unknown
+    or there, or a repo whose origin is there."""
     if state.kind == NO_ORIGIN or (state.kind == FILES and not answers.url):
         return True
-    return any(repo.offered and provider.provider(repo.url or "")[0] is not None for repo in repos) or (
-        state.kind == EMPTY)
+    if state.kind in (EMPTY, NO_REPOS) and answers.url is None:
+        return True
+    return any(provider.provider(repo.url or "")[0] is not None for repo in repos)
 
 
 def ask(state, repos, host, answers):
@@ -881,7 +929,7 @@ def ask(state, repos, host, answers):
         return out + refusal_lines(found) + [closing(state, repos, answers, host, ASK)]
     asked = questions(state, repos, host.login())
     line = closing(state, repos, answers, host, ASK, asked)
-    prerequisites = host.prerequisites() if host_steps(state, answers, repos) else []
+    prerequisites = host.prerequisites() if on_github(state, answers, repos) else []
     return out + question_lines(asked, prerequisites, True) + [line]
 
 
@@ -927,8 +975,7 @@ def refuse_unasked(state, answers):
 
 def resolved(state, answers, repos, host):
     """answers with each default filled in; refuses an answer naming a repo that takes none."""
-    out = Answers(**{name: getattr(answers, name) for name in ("url", "create", "visibility", "commit", "dir",
-                                                                "adopt", "check", "checkout_setup")})
+    out = replace(answers)
     if state.kind == EMPTY and not out.url:
         raise Failure(f"{state.folder} is {EMPTY}; name the repo to clone: --url <url>")
     takes = takes_of(state)
@@ -987,7 +1034,7 @@ def plan_lines(state, answers, repos, host, env):
     stands."""
     root = workspace_root(state, answers)
     out = found_lines(state, repos)
-    if host_steps(state, answers, repos):
+    if on_github(state, answers, repos):
         out += [f"before --apply, the user runs: {step}" for step in host.prerequisites()]
     out.append("the plan:")
     steps = []
@@ -1040,12 +1087,6 @@ def plan_lines(state, answers, repos, host, env):
 
 
 # --- in a workspace -----------------------------------------------------------------------------
-
-
-def on_github(state, answers, repos):
-    """Whether the workspace reaches GitHub: an origin there, or a repo yet to add."""
-    return any(provider.provider(repo.url or "")[0] is not None for repo in repos) or (
-        state.kind == NO_REPOS and (answers.url is None or provider.provider(answers.url)[0] is not None))
 
 
 def workspace_found_lines(state, repos):
@@ -1110,12 +1151,8 @@ def ready_lines(state, repos, adopting="through epc setup's questions"):
 
 def remaining(state, repo, answers):
     """The adoption steps repo has left, in order."""
-    url = web_url(repo.pull) if repo.pull else None
-    if repo.stage == READY:
-        return [f"the user merges its PR {url}"]
-    if repo.stage == CLOSED:
-        return [f"its PR {url} closed unmerged: the user's gh pr reopen {url}, or on the user's word "
-                f"epc setup --apply --end {repo.name}"]
+    if repo.texts("left"):
+        return list(repo.texts("left"))
     adoption = state.adoption
     reviewed = (lambda stop: adoption is not None and adoption.reviewed(stop, repo.name))
     branch = (workspace.default_branch(repo.primary) if repo.local else None) or "its default branch"
@@ -1154,8 +1191,8 @@ def workspace_plan_lines(state, answers, repos, host, confirm=False):
         out += [f"before --apply, the user runs: {step}" for step in host.prerequisites()]
     out.append("the plan:")
     adopted = [repo for repo in repos if repo.name in answers.adopt]
-    working = [repo for repo in adopted if repo.stage not in (MERGED, ADOPTED)]
-    held = blocked(working)
+    adopting = working(repos, answers.adopt)
+    held = blocked(adopting)
     steps = [f"the user's item, before every step: {delete_item(repo, host.pull(repo.url))}" for repo in held]
     if state.update:
         steps.append(f"update the workspace's pin {state.workspace.version} to {state.update}, at {root}: epc update")
@@ -1169,14 +1206,14 @@ def workspace_plan_lines(state, answers, repos, host, confirm=False):
             ": setup reads it then, resuming an adoption under way" if state.unread == LOGIN_WAIT
             else "; run epc setup --plan again once GitHub answers"))
     steps += [f"{repo.name}: {repo.progress()}" for repo in repos if repo.stage == MERGED]
-    if working:
-        unread = [repo.name for repo in working if repo.unread]
+    if adopting:
+        unread = [repo.name for repo in adopting if repo.unread]
         waits = f", once setup reads {', '.join(unread)} on GitHub" if unread else ""
         issue = (f"its issue {state.adoption.url}" if state.adoption is not None
-                 else f"opening its issue {ISSUE_TITLE} in {working[0].name}")
-        steps.append(f"adopt {', '.join(repo.name for repo in working)} in the feature {FEATURE}, {issue}{waits}; "
+                 else f"opening its issue {ISSUE_TITLE} in {adopting[0].name}")
+        steps.append(f"adopt {', '.join(repo.name for repo in adopting)} in the feature {FEATURE}, {issue}{waits}; "
                      "each step runs for every repo before the next")
-        steps += [f"{repo.name}: " + "; ".join(remaining(state, repo, answers)) for repo in working]
+        steps += [f"{repo.name}: " + "; ".join(remaining(state, repo, answers)) for repo in adopting]
     steps += [f"{repo.name}: {repo.skip}; no step remains" for repo in adopted if repo.stage == ADOPTED]
     if not adopted:
         steps.append("adopt no repo")
@@ -1280,9 +1317,8 @@ def missing_flag(state, given):
 def dir_question(state, answers):
     """The --dir question of a folder of checkouts and other files, pointing to --plan."""
     command = shlex.join(["epc", "setup", "--plan", *answers.flags()])
-    return ["Questions:",
-            f"  1. The workspace's folder, which the checkouts move into. Default: {DEFAULT_DIR}. Flag: --dir <dir>",
-            f"Ask the user the question, then run {command} --dir <dir> and show the user its plan."]
+    return question_lines([DIR_QUESTION], [], False) + [
+        f"Ask the user the question, then run {command} --dir <dir> and show the user its plan."]
 
 
 def apply(state, given, host, env):
@@ -1380,7 +1416,7 @@ def apply_workspace(held, given, host, reviewed=None, end=None):
         run_epc(shlex.split(fix)[1:], state.folder, rerun)
     if fixes:
         state, repos = examine_workspace(held, host)
-    if state.unread is None:
+    if state.unread is None and working(repos, full.adopt):
         waiting = adopt(state, repos, full, host, passing, rerun)
         state, repos = examine_workspace(held, host)
         if waiting:
@@ -1418,7 +1454,8 @@ REVIEWS = "Reviews"
 
 def no_check_item(name):
     """The text of deliver's no-check item on name's PR."""
-    return f"Propose {name}'s check: a check.commit in its {layout.CONFIG}, run from its root on every commit"
+    return (f"Propose {name}'s check: a check.commit in its {layout.CONFIG}, run from its root on every commit, "
+            f"which a fix task of {FEATURE} commits")
 
 
 def ordered(names, order):
@@ -1439,12 +1476,9 @@ def adoption_body(text, number, names, order):
     else:
         lines[at] = line
     text = newline.join(lines)
-    held = [int(task.rpartition(".")[2]) for task, _ in tasks.values()
-            if task.startswith(f"{number}.") and task.rpartition(".")[2].isdigit()]
     for name in names:
         if name not in tasks:
-            held.append(max(held, default=0) + 1)
-            text = tracking.put(text, f"{number}.{held[-1]}", tracking.PLANNED, "Planned", title=f"Adopt {name}")
+            text = tracking.put(text, following_task(text, number), tracking.PLANNED, "Planned", title=f"Adopt {name}")
     added = []
     for stop in ("Task", "Final"):
         missing = [name for name in names
@@ -1463,14 +1497,14 @@ def adoption_body(text, number, names, order):
     return newline.join(lines)
 
 
-def open_adoption(state, working, session):
-    """The Adoption of the open adoption issue, adopting working too: the issue opened in the first
-    of working's repos where none is open, of the Feature issue type where the host offers it."""
-    names = [repo.name for repo in working]
+def open_adoption(state, adopting, session):
+    """The Adoption of the open adoption issue, adopting those too: the issue opened in the first
+    of those repos where none is open, of the Feature issue type where the host offers it."""
+    names = [repo.name for repo in adopting]
     order = list(state.workspace.repos)
     adoption = state.adoption
     if adoption is None:
-        name = provider.provider(working[0].url)[1]
+        name = provider.provider(adopting[0].url)[1]
         skeleton = (f"- Repos: {', '.join(names)}\n\n## {body.NEEDS_ATTENTION}\n\n## {tracking.TASKS}\n\n"
                     f"## {REVIEWS}\n")
         with writing(f"the adoption issue of {name}", f"turn on Issues in {name}'s settings"):
@@ -1483,14 +1517,14 @@ def open_adoption(state, working, session):
     if wrote:
         print(f"the adoption issue {web_url(issue)} adopts {', '.join(names)}", flush=True)
     adoption = Adoption.of(session.details(issue.repo, issue.number))
-    for repo in working:
+    for repo in adopting:
         repo.task = adoption.tasks[repo.name][0]
     return adoption
 
 
-def task_holds(repo, ref, path=layout.CONFIG):
-    """Whether ref of repo's primary checkout holds path."""
-    return workspace.read_git("cat-file", "-e", f"{ref}:{path}", cwd=repo.primary) is not None
+def holds(repo, ref):
+    """Whether ref of repo's primary checkout holds epicycle.json."""
+    return workspace.read_git("cat-file", "-e", f"{ref}:{layout.CONFIG}", cwd=repo.primary) is not None
 
 
 def config_at(repo, ref):
@@ -1605,13 +1639,15 @@ def raise_no_check(state, repos, host, rerun):
 
 def raise_item(state, pull, text, host, rerun):
     """Raises text on pull with epc pr needs, where its Needs attention holds none of it, checked or
-    not."""
+    not; whether it raised it."""
     try:
         held = host.session.details(pull.repo, pull.number).body
     except provider.HostError as error:
         raise Failure(f"{web_url(pull)} went unread: {error}; run {rerun}") from None
-    if not any(text in found for found in set().union(*body.boxes(held))):
-        run_epc(["pr", "needs", web_url(pull), text], state.folder, rerun)
+    if any(text in found for found in set().union(*body.boxes(held))):
+        return False
+    run_epc(["pr", "needs", web_url(pull), text], state.folder, rerun)
+    return True
 
 
 def adopt(state, repos, answers, host, passing, rerun):
@@ -1619,17 +1655,20 @@ def adopt(state, repos, answers, host, passing, rerun):
     repo before the next: the issue, the feature worktrees, the task worktrees, the install and its
     commit, the checkout setup and the check, the task review stop, which passes the repos passing,
     and the landing of the rest. The names of the repos waiting on the task review."""
-    working = [repo for repo in repos if repo.name in answers.adopt and repo.stage not in (MERGED, ADOPTED)]
-    if not working:
-        return []
-    adoption = open_adoption(state, working, host.session)
-    building = [repo for repo in working if repo.stage in (None, BRANCH, TASK)]
+    adopting = working(repos, answers.adopt)
+    adoption = open_adoption(state, adopting, host.session)
+    building = [repo for repo in adopting if repo.stage in (None, BRANCH, TASK)]
     waiting = land(state, adoption, building, host, passing, answers, rerun) if building else []
-    for repo in working:
+    for repo in adopting:
         if repo.stage == LANDED:
             open_landed(state, repo, rerun)
-    raise_no_check(state, working, host, rerun)
+    raise_no_check(state, adopting, host, rerun)
     return waiting
+
+
+def working(repos, names):
+    """The repos of names whose adoption has steps left: their default branch lacks epicycle.json."""
+    return [repo for repo in repos if repo.name in names and repo.stage not in (MERGED, ADOPTED)]
 
 
 def open_landed(state, repo, rerun):
@@ -1652,7 +1691,7 @@ def land(state, adoption, building, host, passing, answers, rerun):
         if not (layout.path(ws, repo.name, FEATURE, repo.task) / ".git").exists():
             run_epc(["worktree", "add", "--task", repo.task, FEATURE, "--repo", repo.name], root, rerun)
     for repo in building:
-        if not task_holds(repo, f"refs/heads/{repo.task_branch}"):
+        if not holds(repo, f"refs/heads/{repo.task_branch}"):
             path = layout.path(ws, repo.name, FEATURE, repo.task)
             run_epc(["install"], path, rerun)
             run_step(["git", "add", "-A"], path, rerun)
@@ -1713,16 +1752,18 @@ def finish(held, state, repos, answers, host, passing, rerun):
         run_epc(["doctor"], state.folder, rerun, check=False)
         state, repos = examine_workspace(held, host)
     adoption, waiting, fixes = state.adoption, [], []
-    working = [repo for repo in repos if repo.name in answers.adopt and repo.stage not in (MERGED, ADOPTED)]
-    drafts = [repo for repo in working if repo.stage == DRAFT]
-    if adoption is not None and drafts and all(repo.stage in (DRAFT, READY, CLOSED) for repo in working):
+    adopting = working(repos, answers.adopt)
+    drafts = [repo for repo in adopting if repo.stage == DRAFT]
+    if adoption is not None and drafts and all(repo.stage in (DRAFT, READY, CLOSED) for repo in adopting):
         waiting = review_stop(adoption, "final", drafts, passing, host.session)
+        ticked = any(not adoption.reviewed("final", repo.name) and repo.name not in waiting for repo in drafts)
         if waiting:
-            state, repos = examine_workspace(held, host)
+            if ticked:
+                state, repos = examine_workspace(held, host)
             stop = ("final", [repo for repo in repos if repo.name in waiting])
             return workspace_found_lines(state, repos) + review_lines(state, *stop) + [
                 closing(state, repos, answers, host, APPLY)]
-        green = []
+        green, changed = [], ticked
         for repo in drafts:
             try:
                 verdict, failed, broken = check_state(host.session, repo)
@@ -1736,12 +1777,14 @@ def finish(held, state, repos, answers, host, passing, rerun):
                 fixes.append((repo, [name for name in failed if name not in broken]))
             else:
                 for name in broken:
-                    raise_item(state, repo.pull, base_failing_item(name, repo.pull.base), host, rerun)
+                    changed |= raise_item(state, repo.pull, base_failing_item(name, repo.pull.base), host, rerun)
         if not waiting and not fixes:
             for repo in green:
                 if not unchecked(repo):
                     run_epc(["pr", "ready", web_url(repo.pull)], state.folder, rerun)
-        state, repos = examine_workspace(held, host)
+                    changed = True
+        if changed:
+            state, repos = examine_workspace(held, host)
     out = workspace_found_lines(state, repos) + fix_lines(state, fixes)
     if waiting:
         out.append(f"waiting: the checks of {', '.join(web_url(repo.pull) for repo in waiting)} are pending")
@@ -1811,13 +1854,8 @@ def item_lines(state, repos, answers, host, command):
         user += [f"{step}, then the agent reruns {command}" for step in host.prerequisites()]
     opened = [repo for repo in repos if repo.stage in (DRAFT, READY)]
     for repo in repos:
-        url = web_url(repo.pull) if repo.pull else None
-        if repo.stage == READY:
-            user.append(f"merge {repo.name}'s PR {url}")
-        user += [f"answer the item on {repo.name}'s PR {url}: {text}" for text in unchecked(repo)]
-        if repo.stage == CLOSED:
-            user.append(f"reopen {repo.name}'s PR {url}: gh pr reopen {url}, or tell the agent to end {repo.name}'s "
-                        "adoption")
+        user += repo.texts("user")
+        user += [f"answer the item on {repo.name}'s PR {web_url(repo.pull)}: {text}" for text in unchecked(repo)]
     ended = state.adoption.ended if state.adoption is not None else []
     user += [delete_item(repo, host.pull(repo.url)) for repo in repos if repo.name in ended and remote_branch(repo)]
     if not state.ready:
@@ -1828,8 +1866,7 @@ def item_lines(state, repos, answers, host, command):
     if any(unchecked(repo) for repo in opened):
         agent.append(f"act on each item the user answers, then epc pr needs <item> --done <text>, then rerun {command} "
                      "to mark the PR ready")
-    agent += [f"on the user's word, end {repo.name}'s adoption: epc setup --apply --end {repo.name}"
-              for repo in repos if repo.stage == CLOSED]
+    agent += [text for repo in repos for text in repo.texts("agent")]
     agent += [f"from epc doctor: {item}" for item in state.doctor.items()]
     unmerged = [repo for repo in repos if repo.stage in (DRAFT, READY, CLOSED)]
     if unmerged:
@@ -1880,7 +1917,7 @@ def closing(state, repos, answers, host, mode, asked=(), waiting=(), fixes=(), h
         return f"Next, once the user logged in to GitHub with gh auth login, run {command}"
     stop = adoption.pending(repos) if adoption is not None else None
     if stop is not None:
-        return f"Next, once the {stop[0]} review's findings are settled, run {command} --reviewed {stop[0]}"
+        return f"Next, once the {stop[0]} review's findings are settled, run {apply_command(answers, stop[0])}"
     if fixes:
         return f"Next, fix the failed checks in the fix tasks above, then run {command}"
     if waiting:
@@ -1889,8 +1926,9 @@ def closing(state, repos, answers, host, mode, asked=(), waiting=(), fixes=(), h
     if opened:
         return (f"Next, run epc watch --pr {refs(opened)}; once the user answers an item or merges a PR, run "
                     f"{command}")
-    if any(repo.stage == CLOSED for repo in repos):
-        return f"Next, once the user reopens the PR or asks to end its adoption, run {command}"
+    waits = next((text for repo in repos for text in repo.texts("waits")), None)
+    if waits:
+        return f"Next, {waits}, run {command}"
     if state.unread is not None:
         return f"Next, once GitHub answers, run {command}"
     if state.doctor.items():
@@ -1912,9 +1950,9 @@ def ended_body(text, name):
 
 
 def end_adoption(state, repos, answers, host, name):
-    """Ends name's adoption: its task line reads Ended, its task and feature worktrees and local
-    branches are removed, the issue closes as not planned where name was its last repo. The lines
-    naming the deletion of its remote branch and the continuing command."""
+    """Ends name's adoption: its task line reads Ended, worktree.end removes its task and feature
+    worktrees, their peers and its local branches, the issue closes as not planned where name was its
+    last repo. The lines naming the deletion of its remote branch and the continuing command."""
     adoption = state.adoption
     if adoption is None or name not in adoption.repos:
         raise Failure(f"--end {name}: no open adoption issue adopts {name}; drop --end")
@@ -1926,19 +1964,18 @@ def end_adoption(state, repos, answers, host, name):
                    checkout_setup={held: given for held, given in answers.checkout_setup.items() if held != name})
     command, issue, session = apply_command(rest), adoption.issue, host.session
     rerun = apply_command(answers, end=name)
+    task = adoption.tasks.get(name, (None, ""))[0]
+    try:
+        folders = worktree.ending(state.workspace, name, FEATURE, task, rerun) if repo.local else []
+    except worktree.Failure as error:
+        raise Failure(str(error)) from None
     with writing(f"{name}'s task line {ENDED} on {web_url(issue)}"):
         wrote = session.edit_body(issue.repo, issue.number, lambda text: ended_body(text, name))
     if wrote:
         print(f"marked {name}'s task line {ENDED} on {web_url(issue)}", flush=True)
-    task = adoption.tasks.get(name, (None, ""))[0]
-    held = [(layout.path(state.workspace, name, FEATURE, task), f"task/{FEATURE}/{task}")] if task else []
-    for path, branch in held + [(layout.path(state.workspace, name, FEATURE), FEATURE)]:
-        if not repo.local:
-            break
-        if (path / ".git").exists():
-            run_step(["git", "worktree", "remove", "--force", str(path)], repo.primary, rerun)
-        if workspace.read_git("rev-parse", "--verify", "-q", f"refs/heads/{branch}", cwd=repo.primary) is not None:
-            run_step(["git", "branch", "-q", "-D", branch], repo.primary, rerun)
+    failed = worktree.end(state.workspace, name, FEATURE, task, folders, rerun) if repo.local else []
+    if failed:
+        raise Failure("; ".join(failed))
     if repo.local and workspace.read_git("rev-parse", "--verify", "-q", f"refs/remotes/origin/{FEATURE}",
                                          cwd=repo.primary) is not None:
         run_step(["git", "branch", "-q", "-d", "-r", f"origin/{FEATURE}"], repo.primary, rerun)

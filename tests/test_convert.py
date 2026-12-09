@@ -1295,6 +1295,29 @@ class ConvertTest(unittest.TestCase):
                       "then convert", stderr)
         self.assertEqual(snapshot(self.outside), before)
 
+    def test_each_convert_refusal_states_whose_fix_it_is_where_it_is_made(self):
+        app = self.checkout(self.remote(), self.outside / "app")
+        locked = self.worktree(app, "feat/locked", self.outside / "app-locked", "--lock")
+        rebasing = self.worktree(app, "feat/rebasing", self.outside / "app-rebasing")
+        (rebasing / "README.md").write_text("# rebasing\n")
+        git("commit", "-qam", "feat: rebasing", cwd=rebasing)
+        (app / "README.md").write_text("# main\n")
+        git("commit", "-qam", "feat: main", cwd=app)
+        self.assertEqual(run("git", "rebase", "-q", "main", cwd=rebasing, check=False).returncode, 1)
+        missing = self.worktree(app, "feat/missing", self.outside / "app-missing")
+        shutil.rmtree(missing)
+        lone = self.checkout(self.remote(name="lone"), self.outside / "lone")
+        git("remote", "remove", "origin", cwd=lone)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            root, moves, refusals = workspace.in_place(app)
+            plan = workspace.Plan(root, None, moves, refusals, in_place=True, worktrees=True)
+            origin = workspace.in_place(lone)[2]
+        self.assertEqual({refusal.reason: refusal.user for refusal in plan.refusals},
+                         {f"the worktree {locked} is locked (added with --lock)": False,
+                          f"the worktree {rebasing} is in the middle of a rebase": True,
+                          f"the worktree {missing} is missing": True})
+        self.assertEqual([(type(refusal), refusal.user) for refusal in origin], [(workspace.OriginRefusal, True)])
+
     def test_epc_convert_worktrees_refuses_a_branch_folder_that_is_another_checkout(self):
         app = self.checkout(self.remote(), self.outside / "app")
         self.checkout(self.remote(name="lib"), self.outside / "lib")

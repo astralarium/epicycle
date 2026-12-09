@@ -6,13 +6,19 @@ remotes, and runs epc setup against the GitHub stub (tests/hoststub.py), a stub 
 workspace pins the fixture kit's v0.9.0, served beside v0.10.0 (test_epicycle).
 """
 
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
 import json
 import shlex
 import shutil
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import test_epicycle
 from hoststub import HostStub
@@ -22,7 +28,7 @@ from test_epicycle import ENV, EPC, ROOT, KitTest, commit, git, git_reporting, r
 from epicycle import launcher  # noqa: E402  (test_epicycle puts lib on sys.path)
 
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import setup  # noqa: E402
+from epicycle import config, layout, provider, setup  # noqa: E402
 
 GITHUB_URL = "https://github.com/alice/app.git"
 CLOSING = "Ask the user all of them in one message, then run epc setup --plan <flags>."
@@ -1806,6 +1812,43 @@ class FinishTest(AdoptTestCase):
         self.assertEqual(self.last(result), "Next, run epc setup --apply --adopt lib --check lib=true")
         self.assertEqual(self.issue()["state"], "open")
 
+    def test_epc_setup_apply_end_runs_the_checkouts_teardown_and_removes_the_feature_folders_peers(self):
+        self.adoptable("lib")
+        log = self.dir / "teardown.log"
+        data = self.config()
+        data["repos"]["lib"]["checkout"] = {"teardown": f"pwd >> {log}"}
+        self.write_config(data)
+        self.apply("--adopt", "lib")
+        feature = self.ws / "chore-epicycle"
+        (feature / "lib" / "scratch.txt").write_text("uncommitted\n")
+        self.assertTrue((feature / "consumer" / ".git").exists())
+        self.assertTrue((self.task("consumer", "1.1") / ".git").exists())
+        self.apply("--end", "lib")
+        self.assertEqual([Path(line).resolve() for line in log.read_text().splitlines()],
+                         [self.task("lib", "1.1"), feature / "lib"])
+        self.assertFalse(feature.exists())
+        self.assertFalse((self.ws / ".tasks" / "chore-epicycle").exists())
+        listed = git("worktree", "list", "--porcelain", cwd=self.primary)
+        self.assertNotIn("chore-epicycle", listed)
+        self.assertEqual(git("branch", "--list", "chore/epicycle", "task/*", cwd=self.ws / "main" / "lib"), "")
+
+    def test_epc_setup_apply_end_refuses_a_task_folder_holding_another_branch_and_keeps_that_branch(self):
+        self.adoptable("lib")
+        self.apply("--adopt", "lib")
+        task = self.task("lib", "1.1")
+        git("switch", "-q", "-c", "feat/precious", cwd=task)
+        (task / "precious.txt").write_text("precious\n")
+        git("add", "precious.txt", cwd=task)
+        git("commit", "-q", "--no-verify", "-m", "feat: keep it", cwd=task)
+        head = git("rev-parse", "HEAD", cwd=task)
+        result = self.apply("--end", "lib", ok=False)
+        self.assertEqual(result.stderr, f"epc setup: {task} has feat/precious checked out in place of "
+                                        f"task/chore/epicycle/1.1; switch it back: git -C {task} switch "
+                                        "task/chore/epicycle/1.1, then run epc setup --apply --end lib\n")
+        self.assertEqual(git("rev-parse", "refs/heads/feat/precious", cwd=self.ws / "main" / "lib"), head)
+        self.assertTrue(task.exists())
+        self.assertNotIn("Ended", self.issue()["body"])
+
     def test_epc_setup_apply_end_of_a_repo_whose_pr_is_open_names_the_pr_its_remote_branchs_deletion_closes(self):
         self.landed("lib", "web")
         result = self.apply("--end", "web")
@@ -2045,6 +2088,50 @@ class RefusedWriteTest(AdoptTestCase):
         self.apply("--end", "web")
         self.assertIn("1.2 Adopt web: Ended\n", self.issue()["body"])
 
+
+class DoctorLineTest(unittest.TestCase):
+    def test_each_doctor_line_setup_reads_matches_its_pattern(self):
+        loader = importlib.machinery.SourceFileLoader("epc_script", str(EPC))
+        epc = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(epc)
+        github = provider.PROVIDERS[0]
+        root = Path(tempfile.mkdtemp(dir=TMP))
+        (root / "epicycle.json").write_text(json.dumps({"repos": {}}))
+        (root / ".epicycle" / "v0.1.0").mkdir(parents=True)
+        differs, unread, _ = github.repo_fields("alice/app", {"allow_merge_commit": False, "allow_squash_merge": 1},
+                                                github.REPO_SETTINGS[:2])
+        found = types.SimpleNamespace(differs=tuple(differs), unread=tuple(unread))
+        ws = layout.Workspace(root, {"app": {"remotes": {"origin": GITHUB_URL}}}, "v0.9.0", None)
+        with mock.patch.object(epc, "repo_settings", return_value=(None, "alice/app", found)):
+            settings = epc.settings_lines(ws, "app", "main/app", {})
+        with mock.patch.object(layout, "moved_worktrees", return_value=[(root / "feat-x" / "app", "/elsewhere")]):
+            moved = epc.moved_worktrees(ws, "app", "main/app")
+        stale = types.SimpleNamespace(stale=("CLAUDE.md, which differs",), notes=())
+        with mock.patch.object(epc, "workspace_pin_problems", return_value=([], root)), \
+                mock.patch.object(epc.harness, "Harness", return_value=mock.Mock(write=lambda: stale)):
+            harness = [line for line in epc.workspace_doctor(layout.Workspace(root, {}, "v0.9.0", None))[0]
+                       if line.startswith("the harness's")]
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            epc.report(["a problem"], ["a notice"], "v0.9.0")
+            epc.report([], [], "v0.9.0")
+        lines = {
+            "prefix": out.getvalue().splitlines() + err.getvalue().splitlines(),
+            "failed": [err.getvalue().splitlines()[-1].removeprefix("epc doctor: ")],
+            "ok": [out.getvalue().splitlines()[-1]],
+            "sync": epc.unused_versions(layout.Workspace(root, {}, "v0.9.0", None)) + moved,
+            "install": epc.workspace_pin_problems(layout.Workspace(root, {}, None, None))[0] + harness,
+            "differs": settings[:1],
+            "unread": settings[1:] + epc.settings_lines(ws, "app", "main/app", {github.name: "no token"}),
+            "no check": [f"main/app: {config.no_check('app', Path('main/app'))}"],
+        }
+        self.assertEqual(set(lines), set(setup.DOCTOR))
+        self.assertEqual((len(lines["sync"]), len(lines["install"])), (2, 2))
+        for name, found in lines.items():
+            with self.subTest(pattern=name):
+                self.assertTrue(found)
+                for line in found:
+                    self.assertTrue(setup.DOCTOR[name].search(line), line)
 
 if __name__ == "__main__":
     unittest.main()

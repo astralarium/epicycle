@@ -43,7 +43,13 @@ After editing a block in `blocks/`, copy its text between its markers in `AGENTS
 ## The consumer interface
 
 A workspace holds a project's repos and, in `.epicycle/<version>/`, each kit release they pin.
-A repo holds for the kit what follows; `epc install` writes the conventions block and
+A repo holding no `epicycle.json` is a guest: the workspace's entry for it holds its check and
+checkout commands. The workspace's `AGENTS.md`, which the harness writes, imports each repo's
+`AGENTS.md`, and the kit's `conventions` block where no repo's `AGENTS.md` holds it. `epc setup`
+adopts guests: its feature `chore/epicycle` runs `epc install` in a task per repo and opens each
+repo's PR.
+
+An adopted repo holds for the kit what follows; `epc install` writes the conventions block and
 `CLAUDE.md` where they are missing, and, in a task worktree, a missing config:
 
 | Item | Where |
@@ -79,9 +85,10 @@ no such stash exists.
 
 ## Repository settings
 
-The kit expects these settings of each repo on GitHub. `epc doctor` prints a line for each one
-that differs, with its fix, and one naming those its token cannot read; they leave its result
-as it is.
+The kit expects these settings of each repo on GitHub holding `epicycle.json`, and of every fork
+the one below. `epc doctor` and `epc host setup` cover those repos: doctor prints a line for each
+setting that differs, with its fix, and one naming those its token cannot read; they leave its
+result as it is.
 
 | Setting | Why |
 |---|---|
@@ -96,7 +103,8 @@ Each branch rule counts where a ruleset with an empty bypass list gives it (`pul
 Reading the merge methods, the branch protection and a ruleset's bypass list takes a token
 with admin access.
 
-A repo whose origin is a fork expects one setting: issues on, which a new fork starts with off.
+A repo whose origin is a fork, a guest included, expects one setting: issues on, which a new
+fork starts with off.
 Its default branch mirrors upstream's and takes no merges: the settings above are upstream's.
 
 `epc host setup`, the user's command alone, prints each change and makes them once the user
