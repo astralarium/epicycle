@@ -2,8 +2,8 @@
 """Builds a workspace around a project's checkouts, pins each to a kit release and keeps its
 worktrees, hooks and host bookkeeping.
 
-Usage: epc [--kit <version>] <command> [<arguments>]; epc <command> -h prints the command's
-paragraph; --kit runs that release.
+Usage: epc [--kit <version>] <command> [<arguments>]; epc lists the commands; epc <command> -h
+prints the command's summary and paragraph; --kit runs that release.
 
 epc init [<dir>]
   Builds an empty workspace at <dir> (default: here), pinned at the newest release.
@@ -128,14 +128,50 @@ sys.dont_write_bytecode = True  # runs leave no __pycache__ in lib/
 KIT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(KIT / "lib"))
 
+# Each row of the README's Commands table: its commands, as `epc <command> <arguments>` opens,
+# and their summary.
+SUMMARIES = (
+    (("setup",), "Set up a folder as an epicycle workspace"),
+    (("init",), "Initialize an empty workspace"),
+    (("clone <url>…",), "Clone git repos into a new workspace"),
+    (("convert",), "Convert a checkout, or several, into a workspace"),
+    (("repo add <url>…",), "Add repos to the workspace"),
+    (("sync",), "Sync the workspace"),
+    (("install",), "Install the epicycle workflow"),
+    (("update",), "Update the epicycle workflow"),
+    (("doctor",), "Check workflow setup"),
+    (("host setup",), "Apply the repository settings on the git host"),
+    (("worktree add",), "Start a feature or task worktree"),
+    (("worktree squash",), "Land a task onto the feature"),
+    (("worktree merge",), "Merge the base into the worktree"),
+    (("worktree remove",), "Remove a worktree"),
+    (("worktree list",), "List features and their state"),
+    (("watch",), "Wait for changes on the git host"),
+    (("pr view", "issue view"), "View PRs or issues"),
+    (("pr needs", "issue needs"), "Raise an item for the user"),
+    (("pr ready",), "Mark a PR ready to merge"),
+    (("epic refresh",), "Update epic status"),
+    (("hook", "guard"), "Run git hooks and agent guard"),
+)
+
+
+def command_list():
+    """A line per row of SUMMARIES: its commands, then its summary."""
+    rows = [(", ".join(f"epc {command}" for command in commands), summary) for commands, summary in SUMMARIES]
+    width = max(len(commands) for commands, _ in rows)
+    return "\n".join(f"{commands:<{width}}  {summary}" for commands, summary in rows)
+
+
 def command_help(words):
-    """The header's paragraphs whose usage lines open with `epc <words>`; the whole header for no
-    words."""
+    """The summary of `epc <words>`, then the header's paragraphs whose usage lines open with it;
+    the whole header for no words."""
     if not words:
         return __doc__.strip()
     usage = " ".join(("epc", *words))
-    return "\n\n".join(p for p in __doc__.strip().split("\n\n")
-                       if any(line == usage or line.startswith(usage + " ") for line in p.splitlines()))
+    summaries = [summary for commands, summary in SUMMARIES
+                 if any(command.split(" <")[0] == " ".join(words) for command in commands)]
+    return "\n\n".join([*summaries, *(p for p in __doc__.strip().split("\n\n")
+                                       if any(line == usage or line.startswith(usage + " ") for line in p.splitlines()))])
 
 
 def refuse(label, error):
@@ -143,6 +179,10 @@ def refuse(label, error):
     for line in filter(None, str(error).splitlines()):
         print(f"epc {label}: {line}", file=sys.stderr)
 
+
+if __name__ == "__main__" and not sys.argv[1:]:
+    print(command_list())
+    sys.exit(0)
 
 if __name__ == "__main__" and sys.argv[1:2] in (["guard"], ["hook"]) and sys.argv[2:] in (["-h"], ["--help"]):
     print(command_help(sys.argv[1:2]))
@@ -1105,7 +1145,7 @@ def since_time(text):
 
 
 class Help(argparse.Action):
-    """-h: prints the command's paragraph of the header and exits 0."""
+    """-h: prints the command's summary and paragraph of the header and exits 0."""
 
     def __init__(self, option_strings, dest, **kwargs):
         super().__init__(option_strings, dest, nargs=0, help=argparse.SUPPRESS)
@@ -1116,7 +1156,8 @@ class Help(argparse.Action):
 
 
 class Parser(argparse.ArgumentParser):
-    """A parser whose -h prints the command's paragraph of the header and whose error is one line."""
+    """A parser whose -h prints the command's summary and paragraph of the header and whose error is one
+    line."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **{**kwargs, "add_help": False})

@@ -1,5 +1,5 @@
-"""The essentials for use: the README's sections, the bin/epc header as each command's -h, and
-refusals of one line."""
+"""The essentials for use: the README's sections, the command summaries of bare epc and the README, the
+bin/epc header as each command's -h, and refusals of one line."""
 
 import re
 import subprocess
@@ -19,6 +19,9 @@ SECTIONS = ["Install", "Usage", "Commands"]
 COMMANDS = ("init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
             "worktree squash", "worktree merge", "worktree remove", "worktree list", "watch", "pr view", "issue view",
             "pr needs", "issue needs", "pr ready", "epic refresh", "hook", "guard")
+# The verbs a summary opens with, in the imperative.
+VERBS = {"Add", "Apply", "Check", "Clone", "Convert", "Initialize", "Install", "Land", "List", "Mark", "Merge", "Raise",
+         "Remove", "Run", "Set", "Start", "Sync", "Update", "View", "Wait"}
 SPAN = re.compile(r"`([^`]*)`")
 WORD = re.compile(r"[a-z]+")
 
@@ -46,6 +49,14 @@ def command(usage):
             break
         words.append(token)
     return " ".join(words)
+
+
+def readme_rows():
+    """(commands, summary) of each row of the README's Commands table, the commands as one text."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    table = readme[readme.index("## Commands"):]
+    return [(", ".join(SPAN.findall(cells[1])), cells[2].strip())
+            for cells in (line.split("|") for line in table.splitlines() if line.startswith("| `epc "))]
 
 
 def config_fields():
@@ -80,18 +91,49 @@ class EssentialsTest(KitTest):
                 for line in printed:
                     self.assertRegex(line, r"^epc %s: \S" % re.escape(label))
 
-    def test_each_epc_command_hook_and_guard_included_prints_its_paragraph_of_the_header_for_h_and_exits_zero(self):
+    def bare_epc(self):
+        result = subprocess.run([sys.executable, "-B", str(EPC)], cwd=self.dir, env=self.env, capture_output=True,
+                                text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return [tuple(re.split(r" {2,}", line)) for line in result.stdout.splitlines()]
+
+    def test_epc_with_no_command_prints_a_line_per_command_with_its_summary_and_exits_0(self):
+        lines = self.bare_epc()
+        listed = {command(usage) for commands, _ in lines for usage in commands.split(", ")}
+        self.assertLessEqual(set(COMMANDS), listed)
+        for line in lines:
+            with self.subTest(line=line):
+                self.assertEqual(len(line), 2)
+                self.assertRegex(line[0], r"^epc \w")
+                self.assertTrue(line[1])
+
+    def test_the_lines_bare_epc_prints_match_the_readmes_commands_table_row_for_row(self):
+        self.assertEqual(self.bare_epc(), readme_rows())
+
+    def test_each_summary_is_one_imperative_line(self):
+        for commands, summary in self.bare_epc():
+            with self.subTest(commands=commands):
+                self.assertRegex(summary, r"^[A-Z][^\n.]*[^.\s]$")
+                self.assertIn(summary.split()[0], VERBS)
+
+    def test_the_epc_clone_summary_reads_clone_git_repos_into_a_new_workspace(self):
+        summaries = {command(usage): summary for commands, summary in self.bare_epc() for usage in commands.split(", ")}
+        self.assertEqual(summaries["clone"], "Clone git repos into a new workspace")
+
+    def test_each_epc_commands_h_hook_and_guard_included_prints_its_summary_then_its_paragraph_of_the_header_and_exits_zero(
+            self):
         paragraphs = header().strip().split("\n\n")
-        for command in COMMANDS:
-            usage = f"epc {command}"
+        summaries = {command(usage): summary for commands, summary in self.bare_epc() for usage in commands.split(", ")}
+        for command_words in COMMANDS:
+            usage = f"epc {command_words}"
             paragraph, = [p for p in paragraphs if any(line == usage or line.startswith(usage + " ")
                                                        for line in p.splitlines())]
             for option in ("-h", "--help"):
-                with self.subTest(command=command, option=option):
-                    result = subprocess.run([sys.executable, "-B", str(EPC), *command.split(), option], cwd=self.dir,
-                                            env=self.env, capture_output=True, text=True, timeout=60)
+                with self.subTest(command=command_words, option=option):
+                    result = subprocess.run([sys.executable, "-B", str(EPC), *command_words.split(), option],
+                                            cwd=self.dir, env=self.env, capture_output=True, text=True, timeout=60)
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(result.stdout, paragraph + "\n")
+                    self.assertEqual(result.stdout, f"{summaries[command_words]}\n\n{paragraph}\n")
 
     def test_the_readme_holds_install_usage_and_commands(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")

@@ -47,7 +47,7 @@ Workspace folder structure:
 | --------------------------------- | ------------------------------------------------ |
 | `epc setup`                       | Set up a folder as an epicycle workspace         |
 | `epc init`                        | Initialize an empty workspace                    |
-| `epc clone <url>…`                | Clone a git repo as a new workspace              |
+| `epc clone <url>…`                | Clone git repos into a new workspace             |
 | `epc convert`                     | Convert a checkout, or several, into a workspace |
 | `epc repo add <url>…`             | Add repos to the workspace                       |
 | `epc sync`                        | Sync the workspace                               |
@@ -65,4 +65,4 @@ Workspace folder structure:
 | `epc pr needs`, `epc issue needs` | Raise an item for the user                       |
 | `epc pr ready`                    | Mark a PR ready to merge                         |
 | `epc epic refresh`                | Update epic status                               |
-| `epc hook`, `epc guard`           | Git hooks and agent guard                        |
+| `epc hook`, `epc guard`           | Run git hooks and agent guard                    |
