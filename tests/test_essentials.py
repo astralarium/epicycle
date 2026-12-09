@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 
 # The header's length in lines as it stands; a change that grows the header fails here.
-HEADER_LENGTH = 118
+HEADER_LENGTH = 115
 SECTIONS = ["Install", "Usage", "Commands"]
 COMMANDS = ("init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
             "worktree squash", "worktree merge", "worktree remove", "worktree list", "watch", "pr view", "issue view",
@@ -22,7 +22,13 @@ COMMANDS = ("init", "clone", "convert", "repo add", "sync", "install", "update",
 # The verbs a summary opens with, in the imperative.
 VERBS = {"Add", "Apply", "Check", "Clone", "Convert", "Initialize", "Install", "Land", "List", "Mark", "Merge", "Raise",
          "Remove", "Run", "Set", "Start", "Sync", "Update", "View", "Wait"}
+# The options parsed outside the parser of bin/epc: the launcher's and the guard's.
+OUTSIDE_OPTIONS = ("--kit", "--cwd")
+# Variables epc reads that git defines; the header leaves them to git.
+GIT_VARIABLES = {"GIT_CEILING_DIRECTORIES"}
 SPAN = re.compile(r"`([^`]*)`")
+OPTION = re.compile(r'add_argument\(("-[^"]*"(?:,\s*"-[^"]*")*)')
+VARIABLE = re.compile(r'environ(?:\.get\(|\[)"([A-Z_]+)"')
 WORD = re.compile(r"[a-z]+")
 
 
@@ -67,9 +73,50 @@ def config_fields():
     return fields
 
 
+def names(text, word):
+    """text names word as a whole token."""
+    return re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(word), text) is not None
+
+
+def field_table(opening):
+    """The fields of the header's config table in the paragraph opening with opening, each nested
+    field as a dotted path from the field above it."""
+    paragraph, = [p for p in header().split("\n\n") if p.startswith(opening)]
+    fields, parents = set(), {}
+    for line in paragraph.splitlines()[1:]:
+        indent = len(line) - len(line.lstrip())
+        for field in WORD.findall(re.split(r" {2,}", line.strip())[0]):
+            parents[indent] = field
+            fields.add(".".join([*(parents[level] for level in sorted(parents) if level < indent), field]))
+    return fields
+
+
 class EssentialsTest(KitTest):
-    def test_the_bin_epc_header_stays_at_or_below_its_length(self):
+    def test_the_bin_epc_header_stays_at_or_below_its_recorded_length(self):
         self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
+
+    def test_the_header_names_each_option_the_parser_takes(self):
+        source = EPC.read_text(encoding="utf-8")
+        spellings = [re.findall(r'"([^"]+)"', match) for match in OPTION.findall(source)]
+        self.assertIn(["--dry-run"], spellings)
+        for option in [*spellings, *([option] for option in OUTSIDE_OPTIONS)]:
+            with self.subTest(option=option):
+                self.assertTrue(any(names(header(), spelling) for spelling in option), option)
+
+    def test_the_header_names_each_config_field_of_a_checkout_and_of_the_workspace(self):
+        checkout = {*config.PIN, *config.GROUPS, *(f"{group}.{key}" for group, keys in config.GROUPS.items()
+                                                    for key in keys)}
+        workspace = {*config.WORKSPACE_FIELDS, *(f"repos.{field}" for field in config.REPO_FIELDS)}
+        self.assertEqual(field_table("A checkout's `epicycle.json`"), checkout)
+        self.assertEqual(field_table("The workspace's `epicycle.json`"), workspace)
+
+    def test_the_header_names_each_environment_variable_epc_reads(self):
+        sources = [EPC, *sorted((ROOT / "lib" / "epicycle").glob("*.py"))]
+        variables = {name for path in sources for name in VARIABLE.findall(path.read_text(encoding="utf-8"))}
+        self.assertIn("GH_TOKEN", variables)
+        for variable in sorted(variables - GIT_VARIABLES):
+            with self.subTest(variable=variable):
+                self.assertTrue(names(header(), variable))
 
     def test_each_refusal_epc_prints_is_one_line(self):
         checkout = self.consumer(install=False)

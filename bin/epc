@@ -1,122 +1,119 @@
 #!/usr/bin/env python3
-"""Builds a workspace around a project's checkouts, pins each to a kit release and keeps its
-worktrees, hooks and host bookkeeping.
+"""Build and keep a workspace of checkouts pinned to a kit release, with its worktrees and hooks.
 
-Usage: epc [--kit <version>] <command> [<arguments>]; epc lists the commands; epc <command> -h
-prints the command's summary and paragraph; --kit runs that release.
+Usage: epc [--kit <version>] <command> [<arguments>]
+  Bare epc lists the commands; epc <command> -h, its summary and paragraph; --kit runs that release.
 
 epc init [<dir>]
-  Builds an empty workspace at <dir> (default: here), pinned at the newest release.
+  Build an empty workspace in <dir> (default: here), pinned at the newest release.
 
 epc clone [<name>=]<url>... [--dir <dir>]
-  Builds a workspace at <dir> holding each repo at `main/<name>`; <dir> defaults to the repo's
-  name with one URL. A rerun keeps the checkouts.
+  Clone each repo to `main/<name>` in <dir> (default, for one URL: its name). A rerun keeps them.
 
 epc convert [[<name>=]<path>...] [--dir <dir>] [--worktrees] [--dry-run]
-  Turns the checkout holding <path> (default: here) into a workspace in place, or gathers
-  several checkouts into the workspace at <dir>. --worktrees moves linked worktrees into the
-  layout as features; --dry-run prints the plan, each refusal with its fix, and changes nothing.
+  Convert the checkout holding <path> (default: here) in place, or gather several into <dir>.
+  --worktrees moves linked worktrees in as features; --dry-run prints the plan, each refusal with
+  its fix.
 
 epc repo add [<name>=]<url>...
-  Clones each repo into `main/<name>` and lists it in the workspace.
+  Clone each repo to `main/<name>` and list it in the workspace.
 
 epc sync
-  Brings the workspace to its config and host: clones missing repos, fast-forwards each primary
-  checkout, removes merged feature folders and reconciles feature issues, PRs and epic lists.
+  Clone missing repos, fast-forward each primary checkout, remove merged feature folders, and
+  reconcile feature issues, PRs and epic lists.
 
 epc install [<version>]
-  In a checkout: pins <version> (default: the pin, else the workspace's), fills the marked
-  blocks, adds the conventions block to `AGENTS.md` and `@AGENTS.md` to `CLAUDE.md`, creating
-  each, and writes the hook shims; a task worktree of a repo new to the kit gains
-  `epicycle.json`. Outside any checkout: pins the workspace and writes its harness. What a
-  repo holds for the kit: the kit's `DEVELOPMENT.md`, The consumer interface.
+  In a checkout: pin <version> (default: the pin, else the workspace's), fill the marked blocks, add
+  the conventions block to `AGENTS.md` and `@AGENTS.md` to `CLAUDE.md`, creating each, write the
+  hook shims; a task worktree of a repo new to the kit gains `epicycle.json`. Elsewhere: pin the
+  workspace, write its harness. A repo's files: the kit's `DEVELOPMENT.md`, The consumer interface.
 
 epc update [<version>]
-  Moves the pin to <version> (default: the newest release) and prints the release notes since
-  the old pin; make the edits they name in the same change.
+  Move the pin to <version> (default: the newest release) and print the release notes since; make
+  their edits in the same change.
 
 epc doctor
 epc host setup [--dry-run]
-  Doctor names each missing or stale piece of the workspace, of each repo's primary checkout
-  and of an adopted repo's or fork's settings on the code host; writes nothing. Host setup makes
-  those settings once the user confirms, --dry-run printing each change; the guard blocks agents.
+  Doctor names each missing or stale piece of the workspace, the primary checkouts and the host
+  settings of adopted repos and forks; it writes nothing. Host setup applies those settings once
+  the user confirms; --dry-run prints each change. The guard blocks agents from it.
 
 epc worktree add <branch> [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
 epc worktree add --task <task> <feature branch> [--repo <name>] [--title <title>]
-  Adds the feature worktree of <branch> at `<branch folder>/<repo>`, a new branch starting at
-  <base> (default: the feature issue's Base line, else the base the branch holds in another
-  repo, else origin's default branch); every other repo joins the folder as a peer. --task
-  adds the task worktree at `.tasks/<branch folder>/<task>/<repo>` on `task/<branch>/<task>`.
+  Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers (default: all;
+  --peers names them). A new branch starts at --base (default: the feature issue's Base line, else
+  the branch's base in another repo, else origin's default branch). --task adds the task worktree
+  `.tasks/<branch folder>/<task>/<repo>` on `task/<branch>/<task>`; --title titles its line.
 
 epc worktree squash <task> [<feature branch>] -m <message>
 epc worktree merge [--continue] <feature branch> [<base>] [--repo <name>]
-  Squash lands <task> as one checked commit of <message> and `Task: <task>`, checks its line on
-  the feature issue and opens the feature's draft PR; merge lands a checked merge of <base>
-  (default: the PR's base, else the feature's); on a conflict, commit the resolution, then run
+  Squash lands <task> as one checked commit of <message> with `Task: <task>`, checks its line on the
+  feature issue and opens the feature's draft PR. Merge lands a checked merge of <base> (default:
+  the PR's base, else the feature's); on a conflict, commit the resolution and rerun with
   --continue. Each pushes the branch and removes the task folder; a failure leaves it as is.
 
 epc worktree remove <branch>...
 epc worktree remove --task <task> <feature branch>
-  Removes each feature folder, or the task folder, with its peers and branch; refuses
-  uncommitted work and unmerged commits.
+  Remove each feature folder, or the task folder, with its peers and branch. Refuses uncommitted
+  work and unmerged commits.
 
 epc worktree list
-  Prints each feature folder: its branch, last landed task, commits ahead of its base and open
-  PR by a trusted author; then the checkouts in trouble.
+  Print each feature folder's branch, last landed task, commits ahead of its base and open PR by a
+  trusted author; then the checkouts in trouble.
 
 epc watch [--pr <item>...] [-R <owner>/<repo>] [--since <time>]
-  Waits for a change the user or CI makes to the workspace's PRs and issues, or to the PRs
-  --pr names; prints a line per change, then `since <time>`, the next watch's --since.
+  Wait for the user's or CI's changes to the workspace's PRs and issues, or to the --pr PRs. Prints
+  a line per change, then `since <time>` for the next watch's --since.
 
 epc pr view <item> [-R <owner>/<repo>] [--untrusted]
 epc issue view <item> [-R <owner>/<repo>] [--untrusted]
-  Prints <item> with its comments and reviews; text by authors without write access is
-  counted, or with --untrusted printed fenced.
+  Print <item> with its comments and reviews. Text by authors without write access is counted;
+  --untrusted prints it fenced.
 
 epc pr needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
 epc issue needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
-  Lists <text> under Needs attention of <item> and assigns the user, a ready PR returning to draft,
-  and ends with its epc watch; --done checks the item and unassigns the user once none is left.
+  List <text> under Needs attention and assign the user; a ready PR returns to draft. --done checks
+  the item, unassigning the user once none is left. Ends with its epc watch.
 
 epc pr ready <item> [-R <owner>/<repo>]
-  Marks the PR ready to merge and ends with its epc watch; refuses while a check failed, one outside
-  the base branch's required checks is pending, or an item under Needs attention is unchecked.
+  Mark the PR ready to merge; ends with its epc watch. Refuses while a check failed, a check outside
+  the base's required checks is pending, or a Needs attention item is unchecked.
 
 epc epic refresh <item> [-R <owner>/<repo>]
-  Rewrites the lists of the epic issue <item>: its features with their PRs and its
-  milestones' other open issues.
+  Rewrite the epic's lists: its features with their PRs, its milestones' other open issues.
 
 epc hook <name> [<git's arguments>]
-  Runs the kit's git hook <name>; the repo's hook shims call it.
+  Run the kit's git hook <name>; the hook shims call it.
 
 epc guard < <PreToolUse payload>
 epc guard --cwd <dir> -- <command>
-  The agent guard, which an agent's pre-command hook calls: exits 0 to allow <command>, 2 with
-  the reason on stderr to block it; a target outside a workspace passes.
+  Judge an agent's command from its pre-command hook: exit 0 allows it, 2 blocks it with the
+  reason on stderr. A target outside a workspace passes.
 
-An <item> is <n>, #<n>, <owner>/<repo>#<n> or its URL; the host is GitHub. A <version> names a
-release, an annotated tag vMAJOR.MINOR.PATCH whose message holds the release notes; 1.2.3 names
-v1.2.3. Inside a workspace, epc runs the release it pins, from `.epicycle/<version>/`. The
-commands that change a workspace need git 2.39 or later.
+An <item> is <n>, #<n>, <owner>/<repo>#<n> or its URL, on GitHub. A <version> is a release, a tag
+vMAJOR.MINOR.PATCH annotated with its notes; 1.2.3 means v1.2.3. In a workspace, epc runs its
+pinned release from `.epicycle/<version>/`. Commands that change a workspace need git 2.39+.
 
-A checkout's `epicycle.json`, at its root (optional fields in brackets; any other is refused):
-
-  version, commit   the pinned kit release; install writes them
-  [check]           the project's check, run from the checkout root: a command, or commit (run
-                    on every commit) and [merge] (run before a merge; default: commit);
-                    without one, commits pass with a warning
-  [checkout]        commands run from a checkout's root: [setup] after its creation,
-                    [teardown] before its removal, [prune] sweeping leftovers of checkouts gone
+A checkout's `epicycle.json`, at its root ([optional]; other fields are refused):
+  version, commit    the pinned release; install writes them
+  [check]            a command run from the root, or the keys below; without one, commits warn
+    commit           run on every commit
+    [merge]          run before a merge; default: commit
+  [checkout]         commands run from a checkout's root:
+    [setup]          after its creation
+    [teardown]       before its removal
+    [prune]          sweeping leftovers of removed checkouts
 
 The workspace's `epicycle.json`, in its folder:
+  repos              repo name -> its entry:
+    remotes          remote name -> URL, origin required
+    [check]          as a checkout's, for a repo without `epicycle.json`
+    [checkout]       as a checkout's, for a repo without `epicycle.json`
+  [version, commit]  the workspace's pin; version main runs the kit's primary checkout in place
 
-  repos             repo name -> its remotes (remote name -> URL, origin required) and, for a
-                    repo holding no `epicycle.json`, its [check] and [checkout]
-  [version, commit] the workspace's pin; version main runs the kit's primary checkout in place
-
-Environment: EPICYCLE_REMOTE (the kit's git URL), EPICYCLE_ARCHIVE (archive URL with
-{commit}), EPICYCLE_CACHE (archive cache folder), GH_TOKEN (default: `gh auth token`),
-EPICYCLE_GITHUB_API (API base URL), EPICYCLE_USER (the user's login; default: the token's).
+Environment: EPICYCLE_REMOTE (kit git URL), EPICYCLE_ARCHIVE (archive URL with {commit}),
+EPICYCLE_CACHE (cache folder; default: ${XDG_CACHE_HOME:-~/.cache}/epicycle), GH_TOKEN (default:
+`gh auth token`), EPICYCLE_GITHUB_API (API base URL), EPICYCLE_USER (default: the token's login).
 """
 
 import os
