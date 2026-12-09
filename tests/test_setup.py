@@ -935,7 +935,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.feature_pull("alice/web", 7, draft=True)
         out = self.setup("--plan")
         self.assertIn("  lib: its default branch holds epicycle.json; epc sync brings it to its primary checkout\n", out)
-        self.assertIn("  web: wait on its checks: epc watch --pr 7; mark it ready: epc pr ready; the user merges it\n",
+        self.assertIn("  web: wait on its checks: epc watch --pr alice/web#7; mark it ready: epc pr ready; the user merges it\n",
                       out)
         self.assertIn("its issue https://github.com/alice/lib/issues/5;", out)
         self.assertTrue(out.splitlines()[-1].endswith("epc setup --apply --adopt lib,web"), out)
@@ -2112,14 +2112,14 @@ class RefusedWriteTest(AdoptTestCase):
         self.apply("--adopt", "lib")
         self.assertEqual(self.issue()["title"], setup.ISSUE_TITLE)
 
-    def test_epc_setup_apply_with_the_reviews_tick_refused_prints_one_line_naming_the_rerun(self):
+    def test_epc_setup_apply_with_the_reviews_tick_refused_prints_one_line_naming_the_rerun_with_reviewed(self):
         self.adoptable("lib")
         self.apply("--adopt", "lib")
         self.host.refuse("/repos/alice/lib/issues/1", 500)
         result = self.apply("--adopt", "lib", "--reviewed", "task", ok=False)
         self.assertRegex(result.stderr, r"\Aepc setup: the check of the task review of lib on "
                                         r"https://github.com/alice/lib/issues/1 went unwritten: 500 [^\n]*; "
-                                        r"run epc setup --apply --adopt lib\n\Z")
+                                        r"run epc setup --apply --adopt lib --reviewed task\n\Z")
         self.assertEqual(self.pulls("alice/lib"), [])
         self.host.refuse("/repos/alice/lib/issues/1", None)
         result = self.apply("--adopt", "lib")
@@ -2141,6 +2141,26 @@ class RefusedWriteTest(AdoptTestCase):
         self.assertIn("pending: the task review of lib, web, its line", result.stdout)
         self.assertEqual((self.pulls("alice/lib"), self.pulls("alice/web")), ([], []))
         self.assertIn("- [ ] Task review: lib, web\n", self.issue()["body"])
+
+    def test_epc_setup_apply_rerun_after_a_refused_task_review_tick_stops_for_the_review_of_a_repo_joining_in_the_run(self):
+        self.adoptable("lib")
+        self.adoptable("web")
+        self.apply("--adopt", "lib")
+        patch = self.host.server.patch
+
+        def refuse_after_joining(path, data):
+            patch(path, data)
+            if "- [ ] Task review: web" in data.get("body", ""):
+                self.host.refuse("/repos/alice/lib/issues/1", 500)
+
+        self.host.server.patch = refuse_after_joining
+        result = self.apply("--adopt", "lib,web", "--reviewed", "task", ok=False)
+        self.assertTrue(result.stderr.endswith("; run epc setup --apply --adopt lib,web\n"), result.stderr)
+        self.host.server.patch = patch
+        self.host.refuse("/repos/alice/lib/issues/1", None)
+        result = self.apply("--adopt", "lib,web")
+        self.assertIn("pending: the task review of lib, web, its line", result.stdout)
+        self.assertEqual((self.pulls("alice/lib"), self.pulls("alice/web")), ([], []))
 
     def test_epc_setup_apply_with_a_host_read_failing_prints_one_line_naming_the_rerun(self):
         self.adoptable("lib")
