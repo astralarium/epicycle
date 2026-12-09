@@ -1920,6 +1920,38 @@ class FinishTest(AdoptTestCase):
         self.assertEqual([(pull["number"], pull["state"], pull["draft"]) for pull in self.pulls("alice/lib")],
                          [(2, "closed", True), (4, "open", True)])
 
+    def unread_landed(self, env=None, deny=False):
+        """The output of --plan, then of --apply, for lib landed, its adoption issue then unread: env
+        logged out, or the issue list failing where deny."""
+        self.landed("lib")
+        if deny:
+            self.host.deny("/repos/alice/lib/issues", 500, "down")
+        return self.setup("--plan", "--adopt", "lib", env=env), self.apply("--adopt", "lib", env=env)
+
+    def test_epc_setup_plan_and_apply_for_a_landed_repo_with_gh_logged_out_name_no_deletion_item(self):
+        plan, result = self.unread_landed(self.logged_out())
+        for out in (plan, result.stdout):
+            self.assertNotIn("delete lib's remote branch", out)
+            self.assertNotIn("no open adoption owns", out)
+        self.assertEqual(plan.splitlines()[-1], "Show the user this plan; once they confirm, run epc setup --apply "
+                                                "--adopt lib")
+        self.assertIn("  the adoption issue waits for gh auth login: setup reads it then, resuming an adoption under "
+                      "way\n", plan)
+        self.assertEqual(self.last(result), "Next, once the user logged in to GitHub with gh auth login, run epc setup "
+                                            "--apply --adopt lib")
+        self.assertEqual([pull["state"] for pull in self.pulls("alice/lib")], ["open"])
+
+    def test_epc_setup_plan_and_apply_for_a_landed_repo_whose_issue_list_fails_name_no_deletion_item(self):
+        plan, result = self.unread_landed(deny=True)
+        for out in (plan, result.stdout):
+            self.assertNotIn("delete lib's remote branch", out)
+            self.assertNotIn("no open adoption owns", out)
+        self.assertEqual(plan.splitlines()[-1], "Show the user this plan; once they confirm, run epc setup --apply "
+                                                "--adopt lib")
+        self.assertIn("; run epc setup --plan again once GitHub answers\n", plan)
+        self.assertEqual(self.last(result), "Next, once GitHub answers, run epc setup --apply --adopt lib")
+        self.assertEqual([pull["state"] for pull in self.pulls("alice/lib")], ["open"])
+
     def test_epc_setup_apply_raises_no_item_whose_text_needs_attention_holds_checked_or_not(self):
         self.landed("lib")
         self.check_run("alice/lib", 2)

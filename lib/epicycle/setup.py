@@ -1192,7 +1192,7 @@ def workspace_plan_lines(state, answers, repos, host, confirm=False):
     out.append("the plan:")
     adopted = [repo for repo in repos if repo.name in answers.adopt]
     adopting = working(repos, answers.adopt)
-    held = blocked(adopting)
+    held = blocked(state, adopting)
     steps = [f"the user's item, before every step: {delete_item(repo, host.pull(repo.url))}" for repo in held]
     if state.update:
         steps.append(f"update the workspace's pin {state.workspace.version} to {state.update}, at {root}: epc update")
@@ -1398,7 +1398,7 @@ def apply_workspace(held, given, host, reviewed=None, end=None):
     if changes:
         return changes + workspace_plan_lines(state, resolved(state, answers, repos, host), repos, host, confirm=True)
     full = resolved(state, answers, repos, host)
-    deleting = blocked([repo for repo in repos if repo.name in full.adopt])
+    deleting = blocked(state, [repo for repo in repos if repo.name in full.adopt])
     if deleting:
         names = ", ".join(repo.name for repo in deleting)
         before = "the adoption's issue" if state.adoption is None else f"{names}'s first step"
@@ -1834,9 +1834,12 @@ def owned(repo, pull):
     return workspace.read_git("merge-base", "--is-ancestor", pull.sha, ref, cwd=repo.primary) is not None
 
 
-def blocked(repos):
+def blocked(state, repos):
     """The repos before their task branch whose origin holds the adoption's feature branch, which no
-    open adoption owns: the user deletes it before the adoption starts there."""
+    open adoption owns: the user deletes it before the adoption starts there. None while the adoption
+    issue is unread, where that branch may be a running adoption's."""
+    if state.unread is not None:
+        return []
     return [repo for repo in repos if repo.stage is None and remote_branch(repo)]
 
 
