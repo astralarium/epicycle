@@ -182,7 +182,7 @@ class EssentialsTest(KitTest):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout, f"{summaries[command_words]}\n\n{paragraph}\n")
 
-    def test_epc_setup_h_states_what_plan_apply_and_end_do_within_its_recorded_length(self):
+    def test_epc_setup_h_states_what_plan_apply_and_end_do_and_the_answers_json_within_its_recorded_length(self):
         result = subprocess.run([sys.executable, "-B", str(EPC), "setup", "-h"], cwd=self.dir, env=self.env,
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -190,7 +190,20 @@ class EssentialsTest(KitTest):
         for said in ("--plan prints each step --apply takes, ending with the --apply command",
                      "--apply runs each step still missing, a rerun resuming, up to each adopted repo's adoption task "
                      "committed, and ends with the action items and the deliver skill's next step",
-                     "--end <repo> ends that repo's adoption"):
+                     "--end <repo> ends that repo's adoption",
+                     '--plan and --apply read the answers as JSON on stdin: {"dir": <dir>, "move": {<entry>: <path>}, '
+                     '"repos": {<name>: {"url": <url>, "adopt": false | <epicycle.json keys>}}}'):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+        self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
+
+    def test_epc_host_setup_h_states_dry_run_and_yes_within_the_headers_recorded_length(self):
+        result = subprocess.run([sys.executable, "-B", str(EPC), "host", "setup", "-h"], cwd=self.dir, env=self.env,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = " ".join(result.stdout.split())
+        for said in ("epc host setup [--dry-run | --yes]", "--dry-run prints each change",
+                     "--yes makes them unasked"):
             with self.subTest(said=said):
                 self.assertIn(said, text)
         self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)

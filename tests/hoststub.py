@@ -216,7 +216,7 @@ class HostStub:
     def patch(self, path, data):
         """Updates the entry at path with data, a milestone number taking that milestone, a PR's
         base branch its base, and stamps it at now; an issues entry of a PR updates its pulls
-        entry too."""
+        entry too, a pulls entry its state on its issues entry."""
         if "/pulls/" in path and "base" in data:
             data = dict(data, base=dict(self.answers[path]["base"], ref=data["base"]))
         repo, _, rest = path.removeprefix("/repos/").rpartition("/issues/")
@@ -237,6 +237,9 @@ class HostStub:
         pull = self.pulls.get(repo, {}).get(int(rest)) if rest.isdigit() else None
         if pull is not None:
             pull.update({name: value for name, value in data.items() if name in pull})
+        repo, _, rest = path.removeprefix("/repos/").rpartition("/pulls/")
+        if "state" in data and rest.isdigit() and int(rest) in self.issues.get(repo, {}):
+            self.issues[repo][int(rest)]["state"] = data["state"]
 
     def create_pull(self, repo, data):
         """POST /repos/<repo>/pulls: a new PR of the token's login, numbered after the repo's items;
@@ -275,16 +278,11 @@ class HostStub:
         """Writes folder/gh, a stub gh asking this stub; the PATH holding it."""
         gh = folder / "gh"
         gh.write_text(f"""#!{sys.executable}
-import json, os, subprocess, sys, urllib.request
+import json, os, sys, urllib.request
 request = urllib.request.Request(os.environ["EPICYCLE_GITHUB_API"] + "/stub/gh", method="POST",
                                  data=json.dumps(sys.argv[1:]).encode())
 with urllib.request.urlopen(request) as response:
     answer = json.load(response)
-for command in answer.get("run", ()):
-    done = subprocess.run(command, capture_output=True, text=True)
-    if done.returncode != 0:
-        sys.stderr.write(done.stderr)
-        sys.exit(1)
 sys.stdout.write(answer["stdout"])
 sys.stderr.write(answer["stderr"])
 sys.exit(answer["status"])
@@ -293,9 +291,8 @@ sys.exit(answer["status"])
         return f"{folder}:{os.environ.get('PATH', '')}"
 
     def gh(self, args):
-        """{status, stdout, stderr, run} of gh run with args, run holding the commands the stub gh
-        runs in its folder: gh pr ready --undo <n> --repo <repo> drafts the PR, refused where the repo
-        refuses drafts; gh pr ready <n> --repo <repo> marks it ready."""
+        """{status, stdout, stderr} of gh run with args: gh pr ready --undo <n> --repo <repo> drafts
+        the PR, refused where the repo refuses drafts; gh pr ready <n> --repo <repo> marks it ready."""
         if args[:3] == ["pr", "ready", "--undo"] and args[4:5] == ["--repo"]:
             repo, number = args[5], int(args[3])
             if repo in self.no_drafts:

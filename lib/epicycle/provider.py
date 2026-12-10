@@ -1180,6 +1180,10 @@ class Session:
             return False
         return True
 
+    def close_pull(self, repo, number):
+        """Closes the PR unmerged."""
+        self.get(self.host.pull_url(repo, number), "PATCH", {"state": "closed"})
+
     def close_issue(self, repo, number, reason="completed"):
         """Closes the issue for reason: completed or not_planned."""
         self.get(self.host.item_url(repo, number), "PATCH", {"state": "closed", "state_reason": reason})

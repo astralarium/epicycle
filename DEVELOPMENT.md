@@ -107,8 +107,10 @@ A repo whose origin is a fork, a guest included, expects one setting: issues on,
 fork starts with off.
 Its default branch mirrors upstream's and takes no merges: the settings above are upstream's.
 
-`epc host setup`, the user's command alone, prints each change and makes them once the user
-confirms. It creates or updates the repo's rulesets `default branch rules` and `required checks`.
+`epc host setup` prints each change and makes them once the user confirms; `--yes` makes them
+unasked. An agent runs it on the user's word: `epc host setup --dry-run`, its changes shown to the
+user, then `epc host setup --yes` once the user confirms them. It creates or updates the repo's
+rulesets `default branch rules` and `required checks`.
 
 ## Tests
 

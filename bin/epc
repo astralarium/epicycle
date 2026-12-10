@@ -4,13 +4,13 @@
 Usage: epc [--kit <version>] <command> [<arguments>]
   Bare epc lists the commands; epc <command> -h, its summary and paragraph; --kit runs that release.
 
-epc setup [--plan <answers> | --apply <answers> [--end <repo>]]
-  Print the folder's state and setup's questions, each with its default and the flag of its answer.
-  --plan prints each step --apply takes, ending with the --apply command. Both write nothing; setup
-  runs the newest release. --apply runs each step still missing, a rerun resuming, up to each adopted
-  repo's adoption task committed, and ends with the action items and the deliver skill's next step.
-  --end <repo> ends that repo's adoption. <answers>: --url <url>, --dir <dir>, --adopt <repo>,…|none,
-  and the repeatable --check <repo>=<command> and --checkout-setup <repo>=<command>.
+epc setup [--plan | --apply | --end <repo>]
+  Print the folder's state and setup's questions, each with its default and JSON key. --plan prints
+  each step --apply takes, ending with the --apply command. Both write nothing; setup runs the newest
+  release. --apply runs each step still missing, a rerun resuming, up to each adopted repo's adoption
+  task committed, and ends with the action items and the deliver skill's next step. --end <repo> ends
+  that repo's adoption. --plan and --apply read the answers as JSON on stdin: {"dir": <dir>, "move":
+  {<entry>: <path>}, "repos": {<name>: {"url": <url>, "adopt": false | <epicycle.json keys>}}}.
 
 epc init [<dir>]
   Build an empty workspace in <dir> (default: here), pinned at the newest release.
@@ -41,10 +41,10 @@ epc update [<version>]
   their edits in the same change.
 
 epc doctor
-epc host setup [--dry-run]
+epc host setup [--dry-run | --yes]
   Doctor names each missing or stale piece of the workspace, the primary checkouts and the host
   settings of adopted repos and forks; it writes nothing. Host setup applies those settings once
-  the user confirms; --dry-run prints each change. The guard blocks agents from it.
+  confirmed; --dry-run prints each change, --yes makes them unasked.
 
 epc worktree add <branch> [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
 epc worktree add --task <task> <feature branch> [--repo <name>] [--title <title>]
@@ -1015,9 +1015,9 @@ def settings_lines(workspace, repo, rel, sessions):
     return [f"{rel}: {line}" for line in found.differs + tuple(unread_lines(name, found))]
 
 
-def host_setup(dry_run):
+def host_setup(dry_run, yes=False):
     """Prints each change toward the kit's settings of each repo's code host and makes them once the
-    user confirms; dry_run prints them alone. 1 where a read or a change failed."""
+    user confirms, or unasked where yes; dry_run prints them alone. 1 where a read or a change failed."""
     from epicycle import provider
     place = layout.locate(Path.cwd())
     if place is None:
@@ -1049,16 +1049,17 @@ def host_setup(dry_run):
     if dry_run:
         print(f"epc host setup: {counted}; --dry-run makes none")
         return 1 if failed else 0
-    print(f"epc host setup: make the {counted}? [y/N] ", end="", flush=True)
-    try:
-        answer = input()
-    except EOFError:
-        answer = ""
-    if not sys.stdin.isatty():
-        print()
-    if answer.strip().lower() not in ("y", "yes"):
-        print("epc host setup: none made")
-        return 1 if failed else 0
+    if not yes:
+        print(f"epc host setup: make the {counted}? [y/N] ", end="", flush=True)
+        try:
+            answer = input()
+        except EOFError:
+            answer = ""
+        if not sys.stdin.isatty():
+            print()
+        if answer.strip().lower() not in ("y", "yes"):
+            print("epc host setup: none made")
+            return 1 if failed else 0
     for session, name, changes in planned:
         done, refused = session.apply(name, changes)
         for line in done:
@@ -1208,18 +1209,15 @@ def main():
         commands.add_parser(name).add_argument("version", nargs="?")
     commands.add_parser("doctor")
     sub = commands.add_parser("host").add_subparsers(dest="action", required=True).add_parser("setup")
-    sub.add_argument("--dry-run", action="store_true")
+    mode = sub.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true")
+    mode.add_argument("--yes", action="store_true")
     commands.add_parser("sync")
     sub = commands.add_parser("setup")
     mode = sub.add_mutually_exclusive_group()
     mode.add_argument("--plan", action="store_true")
     mode.add_argument("--apply", action="store_true")
-    sub.add_argument("--end", metavar="REPO")
-    sub.add_argument("--url")
-    sub.add_argument("--dir")
-    sub.add_argument("--adopt", metavar="REPO,…|none")
-    sub.add_argument("--check", action="append", metavar="REPO=COMMAND")
-    sub.add_argument("--checkout-setup", action="append", metavar="REPO=COMMAND")
+    mode.add_argument("--end", metavar="REPO")
     commands.add_parser("init").add_argument("dir", nargs="?")
     sub = commands.add_parser("clone")
     sub.add_argument("urls", nargs="+", metavar="[NAME=]URL")
@@ -1341,7 +1339,7 @@ def main():
         if args.command == "doctor":
             return doctor()
         if args.command == "host":
-            return host_setup(args.dry_run)
+            return host_setup(args.dry_run, args.yes)
         if args.command == "sync":
             return sync.sync()
         return install(args, update=args.command == "update")
