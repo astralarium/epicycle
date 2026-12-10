@@ -276,7 +276,7 @@ WORKFLOW_HOMES = {
     "Spec": OWN_PROSE,
     "Increments": OWN_PROSE,
     "Epic preconditions": OWN_PROSE,
-    "Plan": "deliver states it: the epic issue and its feature issues; delete it",
+    "Plan": "the plan skill states it: the epic issue and its feature issues; delete it",
     "Commit format": "the conventions block states it; delete it",
     "Branches": "the conventions block states them: <type>/<slug>; delete it",
     "Worktree": "deliver names its epc worktree commands; delete it",
