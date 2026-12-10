@@ -1744,9 +1744,11 @@ class AdoptTest(AdoptTestCase):
     def test_epc_setup_apply_installs_in_every_repos_task_worktree_before_any_repos_check_runs(self):
         self.adoptable("lib")
         self.adoptable("web")
-        ran = self.ran(self.apply(adopting("lib,web", lib="true", web="true")))
-        steps = [line.split("  (in ")[0] for line in ran if line in ("run: epc install",) or "  (in " in line]
-        self.assertEqual(steps, ["run: epc install", "run: epc install", "run: true", "run: true"])
+        log = self.dir / "check.log"
+        installed = " && ".join(f"test -f {self.task(name, task)}/CLAUDE.md" for name, task in (("lib", "1.1"), ("web", "1.2")))
+        check = f"{{ {installed} && echo installed || echo missing; }} >>{log}"
+        self.apply(adopting("lib,web", lib=check, web=check))
+        self.assertEqual(log.read_text().splitlines(), ["installed", "installed"])
 
     def test_epc_setup_apply_commits_the_installs_files_on_each_task_branch(self):
         self.adoptable("lib")
@@ -1771,32 +1773,47 @@ class AdoptTest(AdoptTestCase):
         self.assertEqual(self.subject("task/chore/epicycle/1.1", self.ws / "main" / "lib"), setup.INSTALLED)
         self.assertEqual(self.issue()["title"], setup.ISSUE_TITLE)
 
-    def test_epc_setup_apply_runs_the_checkout_setup_then_the_check_in_the_task_worktree_then_commits_them_in_epicycle_json(self):
+    def test_epc_setup_apply_runs_each_adopted_repos_check_once_in_the_check_commits_hook(self):
+        self.adoptable("lib")
+        self.adoptable("web")
+        log = self.dir / "check.log"
+        check = f'echo "$(pwd -P) $(git diff --cached --name-only)" >>{log}'
+        self.apply(adopting("lib,web", lib=check, web=check))
+        self.assertEqual(log.read_text().splitlines(),
+                         [f"{self.task('lib', '1.1')} epicycle.json", f"{self.task('web', '1.2')} epicycle.json"])
+        for name, task in (("lib", "1.1"), ("web", "1.2")):
+            with self.subTest(name=name):
+                self.assertEqual(self.subject(f"task/chore/epicycle/{task}", self.ws / "main" / name), setup.CHECKED)
+
+    def test_epc_setup_apply_runs_the_checkout_setup_in_the_task_worktree_then_commits_epicycle_json_its_hook_running_the_check(self):
         self.adoptable("lib")
         log = self.dir / "steps.log"
-        setup_command, check = f"echo setup $(pwd -P) >>{log}", f"echo check $(pwd -P) >>{log}"
+        setup_command = f"echo setup $(pwd -P) >>{log}"
+        check = f'echo "check $(pwd -P) $(git diff --cached --name-only)" >>{log}'
         self.apply({"repos": {"lib": {"adopt": {"check": check, "checkout": {"setup": setup_command}}}}})
         task = self.task("lib", "1.1")
-        self.assertEqual(log.read_text().splitlines()[:2], [f"setup {task}", f"check {task}"])
+        self.assertEqual(log.read_text().splitlines(), [f"setup {task}", f"check {task} epicycle.json"])
         primary = self.ws / "main" / "lib"
-        self.assertEqual(self.subject("task/chore/epicycle/1.1", primary), "chore: set the repo's check")
+        self.assertEqual(self.subject("task/chore/epicycle/1.1", primary), setup.CHECKED)
         data = json.loads(git("show", "task/chore/epicycle/1.1:epicycle.json", cwd=primary))
         self.assertEqual((data["check"], data["checkout"]["setup"]), (check, setup_command))
         self.assertEqual(git("status", "--porcelain", cwd=task), "")
 
     def failed_check(self):
-        """lib adopted with the check false, stopped at it."""
+        """lib adopted with the check false, stopped at its check commit."""
         self.adoptable("lib")
         return self.apply(adopting("lib", lib="false"))
 
     def test_epc_setup_apply_stops_at_a_failing_checkout_setup_with_the_one_line_naming_the_command_its_exit_status_and_skip_setup_the_task_worktree_clean(self):
         self.adoptable("lib")
-        result = self.apply({"repos": {"lib": {"adopt": {"check": "true", "checkout": {"setup": "exit 3"}}}}})
+        log = self.dir / "check.log"
+        result = self.apply({"repos": {"lib": {"adopt": {"check": f"echo check >>{log}",
+                                                         "checkout": {"setup": "exit 3"}}}}})
         task, primary = self.task("lib", "1.1"), self.ws / "main" / "lib"
         self.assertEqual(self.last(result), "lib's checkout setup failed: `exit 3` exited 3. Fix the error or continue "
                                             'with "skip_setup": true')
         self.assertNotIn("epc setup:", result.stderr)
-        self.assertNotIn("run: true", result.stdout)
+        self.assertFalse(log.exists())
         self.assertEqual(self.subject("task/chore/epicycle/1.1", primary), "chore: adopt the epicycle workflow")
         self.assertEqual(git("status", "--porcelain", cwd=task), "")
 
@@ -1807,7 +1824,7 @@ class AdoptTest(AdoptTestCase):
         result = self.apply({"repos": {"lib": {"adopt": {"check": check, "checkout": {"setup": "exit 3"}},
                                                "skip_setup": True}}})
         self.assertNotIn("run: exit 3", result.stdout)
-        self.assertEqual(log.read_text().splitlines()[0], "check")
+        self.assertEqual(log.read_text().splitlines(), ["check"])
         primary = self.ws / "main" / "lib"
         self.assertEqual(self.subject("task/chore/epicycle/1.1", primary), "chore: set the repo's check")
         data = json.loads(git("show", "task/chore/epicycle/1.1:epicycle.json", cwd=primary))
@@ -1817,8 +1834,7 @@ class AdoptTest(AdoptTestCase):
         self.adoptable("lib")
         log = self.dir / "check.log"
         self.apply(adopting("lib", lib=f'echo "${{{config.IN_SETUP}-unset}}" >>{log}'))
-        self.assertGreaterEqual(len(log.read_text().splitlines()), 2)
-        self.assertEqual(set(log.read_text().splitlines()), {"unset"})
+        self.assertEqual(log.read_text().splitlines(), ["unset"])
 
     def test_epc_setup_plan_names_a_checkout_setup_skip_setup_commits_unrun(self):
         self.adoptable("lib")
@@ -1827,18 +1843,21 @@ class AdoptTest(AdoptTestCase):
         self.assertIn("lib: task worktree, epc install, checkout setup `make deps` saved unrun, check `true`; committed\n",
                       plan)
 
-    def test_epc_setup_apply_stops_at_a_failing_check_with_one_line_naming_the_task_worktree_and_dropping_check_from_the_repos_adopt(self):
+    def test_epc_setup_apply_stops_at_a_failing_check_commit_with_one_line_naming_the_commits_hook_the_task_worktree_and_dropping_check_from_the_repos_adopt(self):
         result = self.failed_check()
         task, primary = self.task("lib", "1.1"), self.ws / "main" / "lib"
-        self.assertEqual(self.last(result), f"lib's check failed: `false` exited 1 in its task worktree {task}. Fix it "
-                                            "there and commit, then rerun epc setup --apply with the same JSON on stdin; or drop check from "
+        self.assertEqual(self.last(result), f"lib: the commit's hook failed (the check or a block); its output is "
+                                            f"above. Fix it in the task worktree {task} and commit, then rerun epc "
+                                            "setup --apply with the same JSON on stdin; or drop check from "
                                             "repos.lib.adopt")
+        self.assertIn("the check `false` failed (exit 1)", result.stderr)
         self.assertNotIn("epc setup:", result.stderr)
+        self.assertEqual(git("diff", "--cached", "--name-only", cwd=task), "")
         self.assertEqual(self.subject("task/chore/epicycle/1.1", primary), "chore: adopt the epicycle workflow")
         self.assertEqual(git("status", "--porcelain", cwd=task), "")
         self.assertNotIn("check", json.loads((task / "epicycle.json").read_text()))
 
-    def test_epc_setup_apply_rerun_counts_the_check_step_done_where_the_agent_committed_to_epicycle_json_after_a_failed_check_keeping_it_over_the_check_answer(self):
+    def test_epc_setup_apply_rerun_counts_the_check_step_done_where_the_agent_committed_to_epicycle_json_after_a_failed_check_commit(self):
         self.failed_check()
         task = self.task("lib", "1.1")
         data = json.loads((task / "epicycle.json").read_text())
@@ -1847,7 +1866,9 @@ class AdoptTest(AdoptTestCase):
         commit(task, "chore: tear down each checkout")
         kept = (task / "epicycle.json").read_text()
         result = self.apply(adopting("lib", lib="false"))
-        self.assertNotIn("run: false", result.stdout)
+        primary = self.ws / "main" / "lib"
+        self.assertEqual(git("log", "--format=%s", "chore/epicycle..task/chore/epicycle/1.1", cwd=primary).splitlines(),
+                         ["chore: tear down each checkout", setup.INSTALLED])
         self.assertEqual(self.last(result), f"Next, {setup.REVIEW_DELIVER}")
         self.assertEqual((task / "epicycle.json").read_text(), kept)
         self.assertNotIn("check", json.loads(kept))

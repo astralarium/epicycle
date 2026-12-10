@@ -12,10 +12,10 @@ epc setup [--plan | --apply | --end <repo>]
   steps and command. Plain setup and --plan write nothing and stop on a missing prerequisite.
   --apply builds the workspace, adds and moves what the answers name, then names the session's
   restart; in the workspace it commits each adopted repo's task, then prints its action items and
-  next step; a rerun resumes. It stops in one line at a failing checkout setup or check, or origin's
-  chore/epicycle from a past adoption; it refuses empty stdin or stale answers, naming --plan, and,
-  like --end, a missing Python 3.9+ or gh login. --end <repo> ends that repo's adoption; it refuses
-  a repo outside an open adoption or whose PR merged.
+  next step; a rerun resumes. It stops in one line at a failing checkout setup or check commit, or
+  origin's chore/epicycle from a past adoption; it refuses empty stdin or stale answers, naming
+  --plan, and, like --end, a missing Python 3.9+ or gh login. --end <repo> ends that repo's
+  adoption; it refuses a repo outside an open adoption or whose PR merged.
 
 epc init [<dir>]
   Build an empty workspace in <dir> (default: here), pinned at the newest release.

@@ -207,8 +207,8 @@ class EssentialsTest(KitTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         text = " ".join(result.stdout.split())
         for said in ("skip_setup commits checkout.setup unrun",
-                     "It stops in one line at a failing checkout setup or check, or origin's chore/epicycle from a past "
-                     "adoption",
+                     "It stops in one line at a failing checkout setup or check commit, or origin's chore/epicycle from "
+                     "a past adoption",
                      "it refuses empty stdin or stale answers, naming --plan, and, like --end, a missing Python 3.9+ "
                      "or gh login",
                      "it refuses a repo outside an open adoption or whose PR merged"):

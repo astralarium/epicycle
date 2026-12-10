@@ -18,8 +18,8 @@ convert --worktrees, epc repo add per URL, the moves, then the step restarting t
 the workspace. In one: epc repo add, the moves, epc update, doctor's fixes, then the adoption: its
 issue, and per repo a task worktree on chore/epicycle holding epc install's files and its check,
 each committed. Setup ends there; the deliver skill reviews and lands each task. A failing checkout
-setup or check stops in one line. After a merge: epc sync. It closes with the action items and the
-next step.
+setup or check commit stops in one line. After a merge: epc sync. It closes with the action items
+and the next step.
 
 Each mode first checks Python 3.9 or later and gh, on PATH and logged in: plain setup and --plan
 list what is missing and stop; --apply and --end refuse, naming the first.
@@ -100,10 +100,10 @@ ISSUE_TYPE = "Feature"
 # The commit of the install's files; the commit of the check.
 INSTALLED = "chore: adopt the epicycle workflow"
 CHECKED = "chore: set the repo's check"
-# The stops at a failing checkout setup and a failing check in a task worktree.
+# The stops at a failing checkout setup and a failing check commit in a task worktree.
 SETUP_FAILED = '{name}\'s checkout setup failed: `{command}` exited {code}. Fix the error or continue with "skip_setup": true'
-CHECK_FAILED = ("{name}'s check failed: `{command}` exited {code} in its task worktree {path}. Fix it there and commit, "
-                "then rerun {again}; or drop check from repos.{name}.adopt")
+HOOK_FAILED = ("{name}: the commit's hook failed (the check or a block); its output is above. Fix it in the task "
+               "worktree {path} and commit, then rerun {again}; or drop check from repos.{name}.adopt")
 # The stop of a repo whose origin holds the feature branch of an earlier adoption.
 STALE_BRANCH = f"{{name}}: origin holds {FEATURE} from an earlier adoption; stopped before {{before}}"
 # The item the agent raises on the draft PR of a repo whose task holds no check.
@@ -1313,16 +1313,17 @@ def epc_argv():
     return [found] if found else [sys.executable, str(Path(__file__).resolve().parents[2] / launcher.COMMAND)]
 
 
-def run_step(argv, cwd, rerun, shown=None, quiet=False):
+def run_step(argv, cwd, rerun, shown=None, quiet=False, refuse=True):
     """Runs a building step in cwd, its output passed through, its command printed unless quiet; a
-    failure refuses, naming rerun."""
+    failure refuses, naming rerun, unless refuse is false; its exit status."""
     shown = shown or shlex.join(argv)
     if not quiet:
         print(f"run: {shown}", flush=True)
     env = {**config.project_env(), config.IN_SETUP: "1"}
     ran = subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL)
-    if ran.returncode != 0:
+    if ran.returncode != 0 and refuse:
         raise Failure(f"{shown} exited {ran.returncode}; fix what it names, then run {rerun}")
+    return ran.returncode
 
 
 def run_epc(args, cwd, rerun):
@@ -1553,30 +1554,33 @@ def merged(data, adopt):
 
 def set_check(repo, answers, rerun):
     """Merges repo's adopt object into the epicycle.json of its task worktree, runs the checkout
-    setup, unless skipped, then the check, there, and commits them; a failure restores the file and
-    stops."""
+    setup there, unless skipped, and commits the file, its pre-commit hook running the check; a
+    failure restores the file and stops."""
     adopt = answers.adopting(repo.name)
     if not adopt or checked(repo):
         return
     path = repo.task_worktree
     data = merged(json.loads((path / layout.CONFIG).read_text(encoding="utf-8")), adopt)
     (path / layout.CONFIG).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    command, setup = adopt_commands(data)
+    _, setup = adopt_commands(data)
     setup = None if answers.skips_setup(repo.name) else setup
-    for text, given in ((SETUP_FAILED, setup), (CHECK_FAILED, command)):
-        code = run_shell(given, path) if given else 0
-        if code:
-            workspace.git("checkout", "--", layout.CONFIG, cwd=path)
-            raise Stopped(text.format(name=repo.name, command=given, code=code, path=path, again=AGAIN))
-    # The commit's pre-commit hook runs the check once more, as every commit does.
-    commit(path, CHECKED, rerun, layout.CONFIG)
+    code = run_shell(setup, path) if setup else 0
+    if code:
+        workspace.git("checkout", "HEAD", "--", layout.CONFIG, cwd=path)
+        raise Stopped(SETUP_FAILED.format(name=repo.name, command=setup, code=code))
+    if commit(path, CHECKED, rerun, layout.CONFIG, refuse=False):
+        workspace.git("checkout", "HEAD", "--", layout.CONFIG, cwd=path)
+        raise Stopped(HOOK_FAILED.format(name=repo.name, path=path, again=AGAIN))
 
 
-def commit(path, message, rerun, *paths):
-    """Commits paths, else every change, in the task worktree path with message, through its hooks."""
+def commit(path, message, rerun, *paths, refuse=True):
+    """Commits paths, else every change, in the task worktree path with message, through its hooks;
+    a failing commit refuses, unless refuse is false; the commit's exit status."""
     run_step(["git", "add", *(["--", *paths] if paths else ["-A"])], path, rerun, quiet=True)
-    run_step(["git", "commit", "-q", "-m", message], path, rerun, quiet=True)
-    print(f"committed: {message}", flush=True)
+    code = run_step(["git", "commit", "-q", "-m", message], path, rerun, quiet=True, refuse=refuse)
+    if not code:
+        print(f"committed: {message}", flush=True)
+    return code
 
 
 def adopt(state, repos, answers, host, rerun):
