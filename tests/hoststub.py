@@ -204,7 +204,7 @@ class HostStub:
     def patch(self, path, data):
         """Updates the entry at path with data, a milestone number taking that milestone, a PR's
         base branch its base, and stamps it at now; an issues entry of a PR updates its pulls
-        entry too."""
+        entry too, a pulls entry its state on its issues entry."""
         if "/pulls/" in path and "base" in data:
             data = dict(data, base=dict(self.answers[path]["base"], ref=data["base"]))
         repo, _, rest = path.removeprefix("/repos/").rpartition("/issues/")
@@ -219,6 +219,9 @@ class HostStub:
         pull = self.pulls.get(repo, {}).get(int(rest)) if rest.isdigit() else None
         if pull is not None:
             pull.update({name: value for name, value in data.items() if name in pull})
+        repo, _, rest = path.removeprefix("/repos/").rpartition("/pulls/")
+        if "state" in data and rest.isdigit() and int(rest) in self.issues.get(repo, {}):
+            self.issues[repo][int(rest)]["state"] = data["state"]
 
     def create_pull(self, repo, data):
         """POST /repos/<repo>/pulls: a new PR of the token's login, numbered after the repo's items;

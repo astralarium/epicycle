@@ -2005,13 +2005,54 @@ class FinishTest(AdoptTestCase):
         self.assertTrue(task.exists())
         self.assertNotIn("Ended", self.issue()["body"])
 
-    def test_epc_setup_end_of_a_repo_whose_pr_is_open_names_the_pr_its_remote_branchs_deletion_closes(self):
+    def test_epc_setup_end_closes_the_repos_open_adoption_pr_and_marks_its_task_line_ended(self):
+        self.landed("lib", "web")
+        writes = len(self.host.writes)
+        result = self.end("web")
+        self.assertEqual(self.pulls("alice/web")[0]["state"], "closed")
+        self.assertIsNone(self.pulls("alice/web")[0]["merged_at"])
+        self.assertIn("- [x] 1.2 Adopt web: Ended\n", self.issue()["body"])
+        paths = [path for path, _ in self.host.writes[writes:]]
+        self.assertLess(paths.index("/repos/alice/web/pulls/1"), paths.index("/repos/alice/lib/issues/1"))
+        self.assertIn(f"closed web's PR {self.WEB}\n", result.stdout)
+        self.assertEqual(self.pulls("alice/lib")[0]["state"], "open")
+
+    def test_epc_setup_end_of_a_repo_whose_pr_is_closed_or_absent_closes_none(self):
+        for name in ("lib", "web", "app"):
+            self.adoptable(name)
+        self.apply(adopting("lib,web,app"))
+        self.squash("1.1")
+        self.squash("1.2")
+        self.close("web", 1)
+        writes = len(self.host.writes)
+        for name in ("web", "app"):
+            with self.subTest(repo=name):
+                result = self.end(name)
+                self.assertIn(f"ended {name}'s adoption; {name} stays a guest\n", result.stdout)
+                self.assertNotIn(f"closed {name}'s PR", result.stdout)
+        self.assertEqual([path for path, _ in self.host.writes[writes:] if "/pulls" in path], [])
+
+    def test_epc_setup_end_of_a_repo_at_its_task_commit_removes_its_worktrees_and_branches_and_names_no_branch_deletion(self):
+        self.adoptable("lib")
+        self.adoptable("web")
+        self.apply(adopting("lib,web"))
+        web = self.ws / "main" / "web"
+        self.assertNotEqual(git("branch", "--list", "task/*", cwd=web), "")
+        result = self.end("web")
+        self.assertFalse(self.task("web", "1.2").exists())
+        self.assertFalse((self.ws / "chore-epicycle" / "web").exists())
+        self.assertEqual(git("branch", "--list", "chore/epicycle", "task/*", cwd=web), "")
+        self.assertNotIn("delete", result.stdout)
+        self.assertNotIn("action items:", result.stdout)
+        self.assertEqual(self.pulls("alice/web"), [])
+
+    def test_epc_setup_end_prints_the_users_command_deleting_the_remote_branch_where_origin_holds_it(self):
         self.landed("lib", "web")
         result = self.end("web")
         web = self.ws / "main" / "web"
         self.assertEqual(self.items(result, "user"),
-                         [f"delete web's remote branch chore/epicycle, which closes its PR {self.WEB}: git -C {web} push "
-                          "--no-verify origin --delete chore/epicycle"])
+                         [f"delete web's remote branch chore/epicycle: git -C {web} push --no-verify origin --delete "
+                          "chore/epicycle"])
 
     def test_epc_setup_end_removes_the_ended_repos_fix_task_worktree_its_peers_and_its_branch_and_epc_sync_then_removes_the_merged_feature_folder(self):
         self.landed("lib", "web")
@@ -2339,6 +2380,50 @@ class RefusedWriteTest(AdoptTestCase):
         self.host.refuse("/repos/alice/lib/issues/1", None)
         self.end("web")
         self.assertIn("1.2 Adopt web: Ended\n", self.issue()["body"])
+
+
+    def test_epc_setup_end_with_the_prs_closing_refused_prints_one_line_naming_the_rerun_the_lines_unmarked(self):
+        self.landed_pair()
+        self.host.refuse("/repos/alice/web/pulls/1", 500)
+        result = self.end("web", ok=False)
+        self.assertRegex(result.stderr, r"\Aepc setup: the closing of web's PR https://github.com/alice/web/pull/1 "
+                                        r"went unwritten: 500 [^\n]*; run epc setup --end web\n\Z")
+        self.assertNotIn("Ended", self.issue()["body"])
+        self.assertEqual(self.host.pulls["alice/web"][1]["state"], "open")
+        self.assertTrue((self.ws / "chore-epicycle" / "web").exists())
+
+    def test_epc_setup_end_of_a_repo_whose_prs_went_unread_prints_one_line_naming_the_reason_and_the_rerun_and_writes_nothing(self):
+        self.landed_pair()
+        self.host.deny("/repos/alice/web/pulls", 500)
+        writes, before = len(self.host.writes), snapshot(self.ws)
+        result = self.end("web", ok=False)
+        self.assertRegex(result.stderr, r"\Aepc setup: --end web: web: its PRs are unread on GitHub: 500 [^\n]*; "
+                                        r"run epc setup --end web\n\Z")
+        self.assertEqual(self.host.writes[writes:], [])
+        self.assertEqual(snapshot(self.ws), before)
+
+    def landed_pair(self):
+        """lib and web adopted, each task landed, opening alice/lib#2 and alice/web#1."""
+        self.adoptable("lib")
+        self.adoptable("web")
+        self.apply(adopting("lib,web"))
+        self.squash("1.1")
+        self.squash("1.2")
+
+    def test_epc_setup_end_rerun_after_a_refused_step_completes_it(self):
+        self.landed_pair()
+        for path in ("/repos/alice/web/pulls/1", "/repos/alice/lib/issues/1"):
+            with self.subTest(refused=path):
+                self.host.refuse(path, 500)
+                self.end("web", ok=False)
+                self.host.refuse(path, None)
+        self.assertEqual(self.host.pulls["alice/web"][1]["state"], "closed")
+        self.assertNotIn("Ended", self.issue()["body"])
+        result = self.end("web")
+        self.assertIn("ended web's adoption; web stays a guest\n", result.stdout)
+        self.assertIn("1.2 Adopt web: Ended\n", self.issue()["body"])
+        self.assertFalse((self.ws / "chore-epicycle" / "web").exists())
+        self.assertEqual(git("branch", "--list", "chore/epicycle", "task/*", cwd=self.ws / "main" / "web"), "")
 
 
 class DoctorLineTest(unittest.TestCase):

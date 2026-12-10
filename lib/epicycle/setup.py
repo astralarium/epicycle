@@ -1284,7 +1284,7 @@ def workspace_plan_lines(state, answers, repos, host):
     adopted = [repo for repo in repos if repo.name in answers.adopt]
     adopting = working(repos, answers.adopt)
     held = blocked(state, adopting)
-    steps = [f"the user's item, before every step: {delete_item(repo, repo.pull)}" for repo in held]
+    steps = [f"the user's item, before every step: {delete_item(repo)}" for repo in held]
     if state.update:
         steps.append(f"update the workspace's pin {state.workspace.version} to {state.update}, at {root}: epc update")
     steps += add_steps(root, repos) + move_steps(state, answers)
@@ -1419,7 +1419,7 @@ def apply_workspace(held, given, host):
         return workspace_found_lines(state, repos) + [
             f"stopped before {before}: the origin of {names} holds {FEATURE}, which no open adoption owns",
             "action items:",
-            *[f"  the user: {delete_item(repo, repo.pull)}" for repo in deleting],
+            *[f"  the user: {delete_item(repo)}" for repo in deleting],
             closing(state, repos, answers, host, APPLY, held=deleting)]
     if state.update:
         run_epc(["update"], state.folder, AGAIN)
@@ -1665,10 +1665,9 @@ def awaits_github(state, repos, names):
     return state.unread is not None or any(repo.unread for repo in working(repos, names))
 
 
-def delete_item(repo, pull):
-    """The user's item deleting repo's remote feature branch, which closes pull where it is open."""
-    closes = f", which closes its PR {web_url(pull)}" if pull is not None and pull.state in ("open", "draft") else ""
-    return (f"delete {repo.name}'s remote branch {FEATURE}{closes}: git -C {shlex.quote(str(repo.primary))} push "
+def delete_item(repo):
+    """The user's item deleting repo's remote feature branch."""
+    return (f"delete {repo.name}'s remote branch {FEATURE}: git -C {shlex.quote(str(repo.primary))} push "
             f"--no-verify origin --delete {FEATURE}")
 
 
@@ -1682,7 +1681,7 @@ def item_lines(state, repos, answers, host):
     for repo in repos:
         user += repo.texts("user")
     ended = state.adoption.ended if state.adoption is not None else []
-    user += [delete_item(repo, repo.pull) for repo in repos if repo.name in ended and remote_branch(repo)]
+    user += [delete_item(repo) for repo in repos if repo.name in ended and remote_branch(repo)]
     user += state.doctor.user_items()
     agent = state.doctor.settings_items() + [f"from epc doctor: {item}" for item in state.doctor.items()]
     if not (user or agent):
@@ -1779,16 +1778,18 @@ def ended_body(text, name, tasks=()):
 
 
 def end_adoption(state, repos, host, name):
-    """Ends name's adoption: its task line and those of its open fix tasks read Ended, worktree.end
-    removes its task, fix task and feature worktrees, their peers and its local branches, the issue
-    closes as not planned where name was its last repo. The lines naming the deletion of its remote
-    branch and the continuing command."""
+    """Ends name's adoption: its open PR closes, its task line and those of its open fix tasks read
+    Ended, worktree.end removes its task, fix task and feature worktrees, their peers and its local
+    branches, the issue closes as not planned where name was its last repo. The lines naming the
+    deletion of its remote branch and the continuing command."""
     adoption = state.adoption
     if adoption is None or name not in adoption.repos:
         raise Failure(f"--end {name}: no open adoption issue adopts {name}; drop --end")
     repo = next((repo for repo in repos if repo.name == name), None)
     if repo is None:
         raise Failure(f"--end {name}: the workspace holds no repo {name}; drop --end")
+    if repo.unread:
+        raise Failure(f"--end {name}: {name}: {repo.unread}; run {end_command(name)}")
     issue, session = adoption.issue, host.session
     rerun = end_command(name)
     task = adoption.tasks.get(name, (None, ""))[0]
@@ -1796,6 +1797,11 @@ def end_adoption(state, repos, host, name):
         folders = worktree.ending(state.workspace, name, FEATURE, task, rerun) if repo.local else []
     except worktree.Failure as error:
         raise Failure(str(error)) from None
+    pull = repo.pull
+    if pull is not None and pull.state in ("open", "draft"):
+        with writing(f"the closing of {name}'s PR {web_url(pull)}"):
+            session.close_pull(pull.repo, pull.number)
+        print(f"closed {name}'s PR {web_url(pull)}", flush=True)
     listed = tracking.task_lines(body.lines_of(issue.body)[0])
     fixes = [held for _, held, _ in folders
              if held not in (None, task, worktree.MERGE_TASK) and held in listed]
@@ -1817,7 +1823,7 @@ def end_adoption(state, repos, host, name):
             session.close_issue(issue.repo, issue.number, "not_planned")
         out.append(f"closed the adoption issue {web_url(issue)} as not planned")
     if remote_branch(repo):
-        out += ["action items:", f"  the user: {delete_item(repo, repo.pull)}"]
+        out += ["action items:", f"  the user: {delete_item(repo)}"]
     if not left:
         return out + ["Next, epc setup asks the questions of a new adoption"]
     state.adoption = replace(adoption, tasks={**adoption.tasks, name: (task, ENDED)})
