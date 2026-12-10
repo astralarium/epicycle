@@ -5,12 +5,16 @@ Usage: epc [--kit <version>] <command> [<arguments>]
   Bare epc lists the commands; epc <command> -h, its summary and paragraph; --kit runs that release.
 
 epc setup [--plan | --apply | --end <repo>]
-  Check Python 3.9+ and gh's login, then print the folder's state and questions. --plan prints each
-  step --apply takes and the --apply command; both write nothing. --apply builds the workspace in
-  dir (default: here), adds and moves what the answers name, commits each adopted repo's adoption
-  task, then prints the action items and the next step; a rerun resumes. --end <repo> ends that
-  repo's adoption. --plan and --apply read JSON on stdin: {"dir": <dir>, "move": {<entry>: <path>},
-  "repos": {<name>: {"url": <url>, "adopt": false | <epicycle.json keys>, "skip_setup": true}}}.
+  Print the folder's state and the questions, each with its default and JSON key. --plan and --apply
+  read JSON on stdin: {"dir": <dir>, "move": {<entry>: <path>}, "repos": {<name>: {"url": <url>,
+  "adopt": false | <epicycle.json keys>, "skip_setup": true}}}; defaults: dir here, adopt {} where
+  the repo can, each entry stays; skip_setup commits checkout.setup unrun. --plan prints --apply's
+  steps and command; both write nothing. --apply builds the workspace, adds and moves what the
+  answers name, then names the session's restart; in the workspace it commits each adopted repo's
+  task, then prints its action items and next step; a rerun resumes. It stops in one line at a
+  failing checkout setup or check, or origin's chore/epicycle from a past adoption; it refuses empty
+  stdin or stale answers, naming --plan, and, like --end, a missing Python 3.9+ or gh login. --end
+  <repo> ends that repo's adoption; it refuses a repo outside an open adoption or whose PR merged.
 
 epc init [<dir>]
   Build an empty workspace in <dir> (default: here), pinned at the newest release.

@@ -16,8 +16,8 @@ Then open an agent session in a repo's clone, a folder of clones or an empty fol
 Use `epc setup` to set up this folder
 ```
 
-Setup makes that folder the workspace by default, adds the repos you name and adopts the epicycle workflow in
-those you pick.
+Setup makes that folder the workspace by default, adds the repos you name and adopts the
+epicycle workflow in those you pick.
 
 ## Usage
 
