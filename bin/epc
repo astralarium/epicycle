@@ -5,7 +5,7 @@ Usage: epc [--kit <version>] <command> [<arguments>]
   Bare epc lists the commands; epc <command> -h, its summary and paragraph; --kit runs that release.
 
 epc setup [--plan | --apply | --end <repo>]
-  Print the folder's state and questions, each with its default and JSON key; --plan prints each
+  Check Python 3.9+ and gh's login, then print the folder's state and questions. --plan prints each
   step --apply takes and the --apply command; both write nothing. --apply builds the workspace in
   dir (default: here), adds and moves what the answers name, commits each adopted repo's adoption
   task, then prints the action items and the next step; a rerun resumes. --end <repo> ends that
@@ -80,8 +80,9 @@ epc issue view <item> [-R <owner>/<repo>] [--untrusted]
 
 epc pr needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
 epc issue needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
-  List <text> under Needs attention and assign the user; a ready PR returns to draft. --done checks
-  the item, unassigning the user once none is left. Ends with its epc watch.
+  List <text> under Needs attention, each further line a sub-bullet, and assign the user; a ready
+  PR returns to draft. --done checks the item its first line names, unassigning the user at the
+  last. Ends with its epc watch.
 
 epc pr ready <item> [-R <owner>/<repo>]
   Mark the PR ready to merge, its issue In review; ends with its epc watch. Refuses on a failed
@@ -968,7 +969,7 @@ def entry_doubles(workspace, repo, primary):
 def repo_settings(workspace, repo, sessions):
     """(the Session of the code host serving repo's origin, the repo's name there, its Settings), or
     None for an origin no host serves; sessions holds a Session, or the error opening it, per host.
-    A guest, a repo whose primary checkout holds no epicycle.json, takes a fork's settings alone.
+    An unmanaged repo, one whose primary checkout holds no epicycle.json, takes a fork's settings alone.
     Raises provider.HostError, naming the repo, where its settings fail to read."""
     from epicycle import provider
     entry = workspace.repos[repo]
@@ -985,8 +986,8 @@ def repo_settings(workspace, repo, sessions):
         if isinstance(sessions[host.name], str):
             raise provider.HostError(sessions[host.name])
         session = sessions[host.name]
-        guest = not (layout.path(workspace, repo) / CONFIG).is_file()
-        return session, name, session.settings(name, guest)
+        unmanaged = not (layout.path(workspace, repo) / CONFIG).is_file()
+        return session, name, session.settings(name, unmanaged)
     except provider.HostError as error:
         raise provider.HostError(f"{name}'s settings are unread: {error}") from None
 

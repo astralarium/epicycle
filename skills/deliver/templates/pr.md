@@ -4,6 +4,7 @@
 ## Needs attention
 
 - [ ] <item>
+  - <detail>
 
 ## Delivers
 
