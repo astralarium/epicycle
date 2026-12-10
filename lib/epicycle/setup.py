@@ -129,20 +129,15 @@ NO_WRITE = f"{UNMANAGED}no write access"
 OFF_GITHUB = f"{UNMANAGED}origin off GitHub"
 NOT_FOUND = f"{UNMANAGED}not found on GitHub"
 NO_ORIGIN = "no origin"
-# Why a repo of each status takes no adoption, as a refusal names it.
-WHY = {FORK: "{name} is a fork", NO_WRITE: "the gh login holds no write access to {name}",
-       OFF_GITHUB: "{name}'s origin is off GitHub", NOT_FOUND: "{name} is not found on GitHub",
-       NO_ORIGIN: "{name} has no origin", SET_UP: "{name} has the epicycle workflow set up"}
 # The plan's line of a repo that takes no step, for its reason.
 SKIPPED = "{name}: {why}; skipped"
 # What plain setup prints of a workspace whose default plan holds no step and asks no question.
 NOTHING = "nothing to do"
 
 
-# A closed PR's text; the user's item reopening it; what the next step waits for.
+# A closed PR's text; the user's item reopening it.
 CLOSED_PR = "PR {url} closed unmerged"
 REOPEN_ITEM = "reopen {name}'s PR {url}: gh pr reopen {url}, or tell the agent to end {name}'s adoption"
-REOPEN_WAITS = "once the user reopens the PR or asks to end its adoption"
 
 # A repo's progress at each stage of the adoption, as plain setup names it, each text as Repo.filled takes it.
 PROGRESS = {
@@ -153,6 +148,11 @@ PROGRESS = {
     CLOSED: CLOSED_PR,
     MERGED: "merged, waiting for epc sync",
 }
+# Why a repo of each status takes no adoption, as a refusal names it.
+WHY = {FORK: "{name} is a fork", NO_WRITE: "the gh login holds no write access to {name}",
+       OFF_GITHUB: "{name}'s origin is off GitHub", NOT_FOUND: "{name} is not found on GitHub",
+       NO_ORIGIN: "{name} has no origin", SET_UP: "{name} has the epicycle workflow set up",
+       PROGRESS[MERGED]: "{name}: " + PROGRESS[MERGED]}
 # The plan's step of a repo at MERGED.
 SYNC_STEP = "merged; epc sync"
 
@@ -183,12 +183,13 @@ DOCTOR = {
 # (command, the doctor line it fixes): the fixes --apply runs at the root.
 FIXES = (("epc sync", DOCTOR["sync"]), ("epc install", DOCTOR["install"]))
 
-# (agent, front end) -> the step resuming this conversation in the workspace folder {ws}.
+# (agent, front end) -> (the step resuming this conversation in the workspace folder {ws}, whether it names {ws}).
 RESUMES = {
-    ("claude", "cli"): "exit, then `claude --continue` in {ws}",
-    ("claude", "vscode"): "reload the window, then reopen this conversation from the Claude Code panel's Session history",
-    ("claude", "desktop"): "reopen this conversation in the Code tab",
-    ("codex", None): "exit, then `codex resume --last` in {ws}",
+    ("claude", "cli"): ("exit and run `claude --continue` in {ws}", True),
+    ("claude", "vscode"): ("reload the window and reopen this conversation from the Claude Code panel's Session history",
+                           False),
+    ("claude", "desktop"): ("reopen this conversation in the Code tab", False),
+    ("codex", None): ("exit and run `codex resume --last` in {ws}", True),
 }
 
 
@@ -239,9 +240,10 @@ def front_end(env):
 
 
 def resume_step(env, ws):
-    """The step resuming this conversation in the workspace folder ws; None for an unknown agent."""
-    step = RESUMES.get(front_end(env))
-    return step and step.format(ws=ws)
+    """(the step resuming this conversation in the workspace folder ws, whether it names ws); None for
+    an unknown agent."""
+    found = RESUMES.get(front_end(env))
+    return found and (found[0].format(ws=ws), found[1])
 
 
 @dataclass
@@ -725,7 +727,7 @@ class Doctor:
 
     def user_items(self):
         """The user's items: epc host setup for each repo whose settings want admin access to read."""
-        return [f"{name}'s settings need an admin: run epc host setup with admin access" for name in self.unread()]
+        return [f"{name}'s settings unread without admin access: an admin runs epc host setup" for name in self.unread()]
 
     def settings_items(self):
         """The agent's items: epc host setup for each repo whose settings differ, on the user's word."""
@@ -1019,7 +1021,7 @@ def same_repo(url, origin):
 
 def why_unoffered(repo):
     """Why repo takes no adoption, as a sentence naming it."""
-    return WHY.get(repo.skip, "{name}: " + str(repo.skip)).format(name=repo.name)
+    return WHY[repo.skip].format(name=repo.name)
 
 
 def misfit(what, fix, mode):
@@ -1166,8 +1168,9 @@ def restart(env, root, folder):
     resume = resume_step(env, root) if root == folder else None
     if resume is None:
         return f"open a new agent session in {root} and run"
-    there = "there" if str(root) in resume else f"in {root}"
-    return f'{resume} and say "continue setup", or open a new session {there} and run'
+    step, named = resume
+    there = "there" if named else f"in {root}"
+    return f'{step}, then say "continue setup"; or open a new session {there} and run'
 
 
 def adoption_steps(state, repos, answers):
@@ -1272,9 +1275,8 @@ def workspace_plan_lines(state, answers, repos):
         steps.append(f"adoption issue: {state.unread}; rerun epc setup --plan once GitHub answers")
     steps += [f"{repo.name}: {SYNC_STEP}" for repo in repos if repo.stage == MERGED]
     steps += adoption_steps(state, repos, answers)
-    reason, needs = (None, []) if state.adoption is None else adoption_close(
-        state.adoption, repos, syncing=True, joining=answers.adopted)
-    closed = not needs and reason
+    closed = None if state.adoption is None else close_reason(adoption_close(
+        state.adoption, repos, syncing=True, joining=answers.adopted))
     if closed:
         steps.append(f"close the adoption issue {state.adoption.url} as {closed}")
     pending = bool(state.update or add_steps(root, repos) or moves_of(state, answers, PLAN)[0] or state.doctor.fixes()
@@ -1705,8 +1707,6 @@ def closing(state, repos, answers, mode, asked=(), held=()):
         if mode == PLAN and (adoption is None or joining(state, repos, answers)):
             return confirm_line(answers, held)
         return f"Next, once {deletion(held)}, run {command}"
-    if outside and mode == ASK:
-        return f"Next, run {command}"
     if outside or (mode == PLAN and (adoption is None or joining(state, repos, answers))):
         return confirm_line(answers)
     if awaits_github(state, repos, answers.adopted or ()):
@@ -1715,8 +1715,9 @@ def closing(state, repos, answers, mode, asked=(), held=()):
     if any(repo.stage in DELIVERS for repo in left) and not any(unbuilt(repo, answers) for repo in left) and not any(
             repo.stage == MERGED for repo in repos):
         return f"Next, {REVIEW_DELIVER if any(repo.stage == TASK for repo in left) else DELIVER}"
-    if any(repo.stage == CLOSED for repo in repos):
-        return f"Next, {REOPEN_WAITS}, run {command}"
+    closed = [repo.name for repo in repos if repo.stage == CLOSED]
+    if closed:
+        return f"Next, {reopen_waits(closed)}, run {command}"
     if state.doctor.items():
         return f"Next, act on the agent's items, then run {command}"
     if state.doctor.settings():
@@ -1734,6 +1735,14 @@ def settings_step(names):
     """The step applying the repository settings of the repos names."""
     owners = " and ".join(f"{name}'s" for name in names)
     return f"apply {owners} repository settings: epc host setup"
+
+
+def reopen_waits(names):
+    """What the next step waits for while the PRs of the repos names are closed unmerged."""
+    if len(names) == 1:
+        return f"once the user reopens {names[0]}'s PR or asks to end {names[0]}'s adoption"
+    pulls = " and ".join(f"{name}'s PR" for name in names)
+    return f"once the user reopens {pulls} or asks to end their adoptions"
 
 
 def settled(state, repos):
@@ -1791,11 +1800,18 @@ def held_items(state, repos, syncing=True, joining=()):
             for text in adoption_close(state.adoption, repos, syncing=syncing, joining=joining)[1]]
 
 
+def close_reason(close):
+    """The reason closing the adoption issue from close, adoption_close's result: its reason where no
+    item holds it open, else None."""
+    reason, needs = close
+    return None if needs else reason
+
+
 def close_adoption(adoption, close, session):
     """Closes the open adoption issue where close, adoption_close's result, holds a reason and no item;
     that reason, else None."""
-    reason, needs = close
-    if not reason or needs:
+    reason = close_reason(close)
+    if reason is None:
         return None
     issue = adoption.issue
     with writing(f"the closing of the adoption issue {web_url(issue)} as {reason}"):

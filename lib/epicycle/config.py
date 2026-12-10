@@ -60,8 +60,8 @@ def bare_args(cwd):
 
 
 def project_env():
-    """The environment for a project command run from a hook."""
-    return {k: v for k, v in os.environ.items() if k not in HOOK_GIT_VARIABLES}
+    """The environment for a project command run from a hook, outside epc setup."""
+    return {k: v for k, v in os.environ.items() if k not in HOOK_GIT_VARIABLES and k != IN_SETUP}
 
 
 def checkout_root(cwd=None):

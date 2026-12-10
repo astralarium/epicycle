@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 
 # The header's length in lines as it stands; a change that grows the header fails here.
-HEADER_LENGTH = 130
+HEADER_LENGTH = 131
 SECTIONS = ["Install", "Usage", "Commands"]
 COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
             "worktree squash", "worktree merge", "worktree remove", "worktree list", "watch", "pr view", "issue view",
@@ -188,7 +188,8 @@ class EssentialsTest(KitTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         text = " ".join(result.stdout.split())
         for said in ("the questions, each with its default and JSON key",
-                     "--plan prints --apply's steps and command; both write nothing",
+                     "--plan prints --apply's steps and command. Plain setup and --plan write nothing and stop on a missing "
+                     "prerequisite",
                      "--apply builds the workspace, adds and moves what the answers name, then names the session's "
                      "restart; in the workspace it commits each adopted repo's task, then prints its action items and "
                      "next step; a rerun resumes",

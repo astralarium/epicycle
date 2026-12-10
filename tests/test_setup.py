@@ -515,23 +515,24 @@ class SetupTest(FolderTest):
         self.assertEqual(self.host.writes, [])
 
     def test_epc_setup_names_the_resume_step_of_the_agent_and_front_end_running_it(self):
-        cases = {(("CLAUDECODE", "1"),): "exit, then `claude --continue` in /ws",
+        cases = {(("CLAUDECODE", "1"),): "exit and run `claude --continue` in /ws",
                  (("CLAUDECODE", "1"), ("CLAUDE_CODE_ENTRYPOINT", "claude-vscode")):
-                     "reload the window, then reopen this conversation from the Claude Code panel's Session history",
+                     "reload the window and reopen this conversation from the Claude Code panel's Session history",
                  (("CLAUDECODE", "1"), ("CLAUDE_CODE_ENTRYPOINT", "claude-desktop")):
                      "reopen this conversation in the Code tab",
-                 (("CLAUDECODE", "1"), ("CLAUDE_CODE_ENTRYPOINT", "sdk-py")): "exit, then `claude --continue` in /ws",
-                 (("CODEX_THREAD_ID", "t"),): "exit, then `codex resume --last` in /ws",
+                 (("CLAUDECODE", "1"), ("CLAUDE_CODE_ENTRYPOINT", "sdk-py")): "exit and run `claude --continue` in /ws",
+                 (("CODEX_THREAD_ID", "t"),): "exit and run `codex resume --last` in /ws",
                  (): None}
         for env, step in cases.items():
             with self.subTest(env=env):
-                self.assertEqual(setup.resume_step(dict(env), "/ws"), step)
+                resume = setup.resume_step(dict(env), "/ws")
+                self.assertEqual(resume and resume[0], step)
 
     def test_epc_setup_plan_in_a_folder_converted_in_place_closes_its_building_with_the_resume_step(self):
         app = self.checkout(self.outside / "app")
         env = {key: value for key, value in self.env.items() if not key.startswith(("CLAUDE", "CODEX"))}
         result = self.run_setup("--plan", cwd=app, env=dict(env, CODEX_SESSION_ID="s"), answers={})
-        self.assertIn(f"  exit, then `codex resume --last` in {app} and say \"continue setup\", or open a new session there "
+        self.assertIn(f"  exit and run `codex resume --last` in {app}, then say \"continue setup\"; or open a new session there "
                       "and run the command below\n", result.stdout)
 
 
@@ -645,7 +646,7 @@ class ApplyTest(FolderTest):
         self.assertEqual(self.ran(out), ["run: epc init", f"run: epc repo add {app}", f"run: epc repo add {lib}"])
         self.assertWorkspace(folder, "app", "lib")
         self.assertEqual(out.splitlines()[-4:], [
-            f"Next, exit, then `claude --continue` in {folder} and say \"continue setup\", or open a new session there "
+            f"Next, exit and run `claude --continue` in {folder}, then say \"continue setup\"; or open a new session there "
             "and run:", *command(answers).splitlines()])
 
     def test_epc_setup_apply_in_a_folder_of_files_builds_the_workspace_there_the_files_staying(self):
@@ -756,12 +757,12 @@ class ApplyTest(FolderTest):
 
     def test_epc_setup_apply_in_vs_code_closes_with_reloading_the_window_and_session_history(self):
         line, _ = self.resumed(dict(self.cli, CLAUDE_CODE_ENTRYPOINT="claude-vscode"))
-        self.assertIn("reload the window, then reopen this conversation from the Claude Code panel's Session history",
+        self.assertIn("reload the window and reopen this conversation from the Claude Code panel's Session history",
                       line)
 
     def test_epc_setup_apply_in_codex_closes_with_codex_resume_last_in_the_workspace(self):
         line, app = self.resumed(dict(self.env, CODEX_THREAD_ID="t"))
-        self.assertIn(f'exit, then `codex resume --last` in {app} and say "continue setup"', line)
+        self.assertIn(f'exit and run `codex resume --last` in {app}, then say "continue setup"', line)
 
     def test_epc_setup_prints_the_restart_step_once_and_names_the_workspace_once_in_it(self):
         folder = self.folder("project")
@@ -769,7 +770,7 @@ class ApplyTest(FolderTest):
         self.checkout(folder / "lib", "lib")
         out = self.apply({}, folder, env=self.cli)
         line = self.resume(out)
-        self.assertEqual(line, f'Next, exit, then `claude --continue` in {folder} and say "continue setup", or open a '
+        self.assertEqual(line, f'Next, exit and run `claude --continue` in {folder}, then say "continue setup"; or open a '
                                "new session there and run:")
         self.assertEqual(out.count("claude --continue"), 1, out)
         self.assertEqual(out.count("continue setup"), 1, out)
@@ -791,7 +792,7 @@ class ApplyTest(FolderTest):
                 app = self.checkout(self.outside / name, origin=GITHUB_URL)
                 out = self.apply(answers, app, env=env)
                 self.assertTrue(self.resume(out).startswith("Next, "), out)
-                self.assertIn(' and say "continue setup", or open a new session ', self.resume(out))
+                self.assertIn(', then say "continue setup"; or open a new session ', self.resume(out))
                 self.assertEqual(self.resume(out).count(str(app)), 1, out)
                 self.assertTrue(out.endswith(f" and run:\n{command(answers)}\n"), out)
 
@@ -1354,7 +1355,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
     def test_epc_setup_names_epc_host_setup_as_the_users_item_for_a_repo_whose_settings_are_unread_without_admin_access(self):
         for setting in ADMIN_READ:
             del self.host.answers["/repos/alice/consumer"][setting]
-        item = "consumer's settings need an admin: run epc host setup with admin access"
+        item = "consumer's settings unread without admin access: an admin runs epc host setup"
         out = self.setup()
         self.assertIn("  epc doctor: main/consumer: alice/consumer's settings unread: merge commits", out)
         self.assertNotIn(READY, out)
@@ -1403,7 +1404,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.unmanaged("lib")
         self.adoption("alice/lib", 5, ["lib"])
         for fields, last in (({"draft": True}, f"Next, {setup.DELIVER}"), ({}, f"Next, {setup.DELIVER}"),
-                             ({"state": "closed"}, "Next, once the user reopens the PR or asks to end its adoption, "
+                             ({"state": "closed"}, "Next, once the user reopens lib's PR or asks to end lib's adoption, "
                                                    "run epc setup --plan with the default answers as JSON on stdin")):
             with self.subTest(fields=fields):
                 self.feature_pull("alice/lib", 6, **fields)
@@ -1812,6 +1813,13 @@ class AdoptTest(AdoptTestCase):
         data = json.loads(git("show", "task/chore/epicycle/1.1:epicycle.json", cwd=primary))
         self.assertEqual((data["check"], data["checkout"]["setup"]), (check, "exit 3"))
 
+    def test_a_projects_check_run_by_the_check_commits_hook_under_epc_setup_apply_sees_no_epicycle_setup(self):
+        self.adoptable("lib")
+        log = self.dir / "check.log"
+        self.apply(adopting("lib", lib=f'echo "${{{config.IN_SETUP}-unset}}" >>{log}'))
+        self.assertGreaterEqual(len(log.read_text().splitlines()), 2)
+        self.assertEqual(set(log.read_text().splitlines()), {"unset"})
+
     def test_epc_setup_plan_names_a_checkout_setup_skip_setup_commits_unrun(self):
         self.adoptable("lib")
         plan = self.run_setup("--plan", answers={"repos": {"lib": {"adopt": {"check": "true", "checkout": {
@@ -2046,14 +2054,27 @@ class FinishTest(AdoptTestCase):
         out = self.setup()
         self.assertIn(f"  the user: reopen lib's PR {self.LIB}: gh pr reopen {self.LIB}, or tell the agent to end lib's "
                       "adoption\n", out)
-        self.assertTrue(out.endswith("Next, once the user reopens the PR or asks to end its adoption, run epc setup "
+
+    def test_epc_setups_closing_for_a_closed_adoption_pr_names_the_repo(self):
+        self.landed("lib")
+        self.close("lib", 2)
+        out = self.setup()
+        self.assertTrue(out.endswith("Next, once the user reopens lib's PR or asks to end lib's adoption, run epc setup "
                                      "--plan with the default answers as JSON on stdin\n"), out)
 
     def test_epc_setup_end_with_another_repos_pr_closed_closes_with_plain_epc_setup(self):
         self.landed("lib", "web")
         self.close("lib", 2)
         result = self.end("web")
-        self.assertEqual(self.last(result), "Next, once the user reopens the PR or asks to end its adoption, run epc setup")
+        self.assertEqual(self.last(result), "Next, once the user reopens lib's PR or asks to end lib's adoption, run epc setup")
+
+    def test_epc_setups_closing_for_two_closed_adoption_prs_names_each_repos_pr(self):
+        self.landed("lib", "web")
+        self.close("lib", 2)
+        self.close("web", 1)
+        self.assertTrue(self.setup().endswith("Next, once the user reopens lib's PR and web's PR or asks to end their "
+                                              "adoptions, run epc setup --plan with the default answers as JSON on "
+                                              "stdin\n"))
 
     def test_epc_setup_apply_names_the_reopen_of_a_pr_the_user_closed_and_hands_the_reopened_pr_to_the_deliver_skill(self):
         self.landed("lib")
@@ -2061,7 +2082,7 @@ class FinishTest(AdoptTestCase):
         result = self.apply(adopting("lib"))
         self.assertIn(f"reopen lib's PR {self.LIB}: gh pr reopen {self.LIB}, or tell the agent to end lib's adoption",
                       self.items(result, "user"))
-        self.assertEqual(self.last(result), f"Next, once the user reopens the PR or asks to end its adoption, run {AGAIN}")
+        self.assertEqual(self.last(result), f"Next, once the user reopens lib's PR or asks to end lib's adoption, run {AGAIN}")
         self.host.edit("alice/lib", 2, state="open")
         result = self.apply(adopting("lib"))
         self.assertEqual(self.items(result, "user"), [])
