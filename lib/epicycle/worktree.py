@@ -791,16 +791,16 @@ def ending(ws, repo, feature, rerun):
     listed = {name: worktrees(primary) for name, primary in primaries.items()}
     refusals = []
 
-    def held(name, folder_task):
-        """The Removal of name's worktree in the feature folder, or with folder_task its task folder."""
-        target = layout.path(ws, name, feature, folder_task)
+    def held(name, task):
+        """The Removal of name's worktree in the feature folder, or with task its task folder."""
+        target = layout.path(ws, name, feature, task)
         found = next((entry for entry in listed[name] if entry.path == os.path.realpath(target)), None)
         if found is None:
             return None
         if found.peer:
             return Removal(name, primaries[name], target, None, peer=True, force=True)
-        branch = feature if folder_task is None else task_branch(feature, folder_task)
-        if found.branch not in (None, branch) and (name == repo or folder_task is not None):
+        branch = feature if task is None else task_branch(feature, task)
+        if found.branch not in (None, branch) and (name == repo or task is not None):
             refusals.append(f"{target} has {found.branch} checked out in place of {branch}; switch it back: "
                             f"git -C {target} switch {branch}, then run {rerun}")
         return Removal(name, primaries[name], target, found.branch, force=True)
@@ -940,7 +940,7 @@ def task_repo_named(ws, task):
     """The repo the id task names, one of ws's with its primary checkout present."""
     match = TASK.fullmatch(task)
     if match is None:
-        raise Failure(f"the task {task} is outside the form {TASK_FORM}: task <k> of the repo's feature issue <n>")
+        raise Failure(f"the task {task} is outside the form {TASK_FORM}; write it like {next(iter(ws.repos), 'lib')}#1.1")
     if match["repo"] not in ws.repos:
         raise Failure(f"the task {task} names no repo of the workspace; it holds {', '.join(ws.repos) or 'none'}")
     return chosen_repos(ws, [match["repo"]], ws.root)[0]

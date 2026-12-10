@@ -1,7 +1,7 @@
 """Which PRs belong to a feature issue: a PR's `- Feature:` line and the items names refer to.
 
 A feature is one repo: a PR of the branch's head in the issue's repo by a trusted author belongs to
-the open feature while it is open, and where its `- Feature:` line names the issue.
+the open feature while it is open; a closed PR belongs where its `- Feature:` line names the issue.
 
 Usage: belongs(session, pull, issue); feature_named(pull); reference(text, repo); key(ref).
 

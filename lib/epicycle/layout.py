@@ -18,8 +18,10 @@ MAIN = "main"
 # The folder of the primary checkouts.
 PRIMARY = "main"
 TASKS = ".tasks"
+# A repo name, its folder: letters, digits, ., _ and -, opening with neither . nor -.
+REPO_PATTERN = r"[A-Za-z0-9_][A-Za-z0-9._-]*"
 # A task id: task k of the repo's feature issue n.
-TASK = re.compile(r"(?P<repo>[A-Za-z0-9_][A-Za-z0-9._-]*)#(?P<number>[0-9]+\.[0-9]+)")
+TASK = re.compile(rf"(?P<repo>{REPO_PATTERN})#(?P<number>[0-9]+\.[0-9]+)")
 TASK_FORM = "<repo>#<n>.<k>"
 # The workspace's folder of version folders, <ws>/.epicycle/<version>/.
 VERSIONS = ".epicycle"
@@ -42,6 +44,11 @@ def branch_folder(branch):
 def task_folder(task):
     """The folder name of task, also its branch's last part: its # as -."""
     return task.replace("#", "-")
+
+
+def task_issue(task):
+    """The issue number n of the task id task, <repo>#<n>.<k>."""
+    return int(TASK.fullmatch(task)["number"].partition(".")[0])
 
 
 def folder_task(folder):

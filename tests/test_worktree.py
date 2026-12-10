@@ -205,8 +205,8 @@ class WorktreeAddTest(WorktreeTestCase):
         for task in ("1", "app-1.1", "app#1", "#1.1"):
             with self.subTest(task=task):
                 self.assertEqual(self.refused("--task", task, "feat/x", cwd=ws),
-                                 f"epc worktree add: the task {task} is outside the form <repo>#<n>.<k>: task <k> of "
-                                 "the repo's feature issue <n>\n")
+                                 f"epc worktree add: the task {task} is outside the form <repo>#<n>.<k>; write it "
+                                 "like app#1.1\n")
         self.assertEqual(self.refused("--task", "web#1.1", "feat/x", cwd=ws),
                          "epc worktree add: the task web#1.1 names no repo of the workspace; it holds app\n")
         self.assertEqual(self.refused("--task", "app#1.1", "feat/x", "--repo", "app", cwd=ws),
@@ -1170,8 +1170,8 @@ class MergeTest(WorktreeTestCase):
 
     def test_epc_worktree_add_task_refuses_the_task_merge_as_outside_the_form_and_epc_worktree_squash_names_epc_worktree_merge(self):
         ws, feature = self.feature()
-        self.assertEqual("epc worktree add: the task merge is outside the form <repo>#<n>.<k>: task <k> of the repo's "
-                         "feature issue <n>\n", self.refused("--task", "merge", "feat/x", cwd=ws))
+        self.assertEqual("epc worktree add: the task merge is outside the form <repo>#<n>.<k>; write it like app#1.1\n",
+                         self.refused("--task", "merge", "feat/x", cwd=ws))
         self.assertFalse((ws / ".tasks").exists())
         self.assertIn("the task merge lands through epc worktree merge --continue <feature branch>",
                       self.refused("merge", "feat/x", "-m", "feat: land", cwd=ws, action="squash"))
@@ -1516,13 +1516,23 @@ class WorktreeListTest(WorktreeTestCase):
         self.assertEqual({len(re.match(r"\s*\S+\s+", line).group()) for line in rows},
                          {len("  .tasks/feat-x/app-5.10/app  ")})
 
-    def test_epc_worktree_list_reads_the_task_folder_my_lib_1_1_as_the_task_my_lib_1_1(self):
+    def test_epc_worktree_list_orders_the_task_folders_my_lib_9_1_before_my_lib_10_1(self):
         ws = self.workspace("my-lib")
         self.epc("worktree", "add", "feat/x", cwd=ws)
-        self.epc("worktree", "add", "--task", "my-lib#1.1", "feat/x", cwd=ws)
+        for task in ("my-lib#10.1", "my-lib#9.1"):
+            self.epc("worktree", "add", "--task", task, "feat/x", cwd=ws)
+        git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", "task/feat/x/stray",
+            ws / ".tasks" / "feat-x" / "stray" / "my-lib", "feat/x", cwd=ws / "main" / "my-lib")
         out = self.list()
-        self.assertEqual(self.row(out, ".tasks/feat-x/my-lib-1.1/my-lib"), "task/feat/x/my-lib-1.1, 0 ahead of feat/x")
+        self.assertEqual(self.feature_paths(out), ["feat-x/my-lib"] + [f".tasks/feat-x/{folder}/my-lib"
+                                                                       for folder in ("my-lib-9.1", "my-lib-10.1", "stray")])
+        self.assertEqual(self.row(out, ".tasks/feat-x/my-lib-9.1/my-lib"), "task/feat/x/my-lib-9.1, 0 ahead of feat/x")
         self.assertNotIn("checkouts in trouble", out)
+
+    def test_epc_worktree_list_shows_no_last_task_for_a_feature_whose_only_trailer_has_the_old_form(self):
+        ws, feature = self.feature()
+        self.landed(feature, "1.1", "one.txt")
+        self.assertEqual(self.row(self.list(), "feat-x/app"), "no task landed, 1 ahead of main")
 
     def test_epc_worktree_list_lists_a_task_named_by_a_superscript_digit(self):
         ws, feature = self.feature()

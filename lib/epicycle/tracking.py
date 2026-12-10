@@ -1,14 +1,15 @@
 """The feature issue of a branch in a repo, its task lines, its base and its PR.
 
-A feature is one repo's branch, issue and PR. Its issue is the open issue of that repo, opened by an
-author with write access, whose title opens with `<branch>`:; two refuse. A repo holding the branch
-without one is a change. The issue's `## Tasks` section holds a line per task, the status after the
-line's last `: `; a task <id> reads <repo>#<n>.<k>, <n> the issue's number:
+A feature is one repo's branch, issue and PR. Its issue is that repo's open issue by an author with
+write access, titled "`<branch>`: summary"; two such issues refuse. The issue's `## Tasks` section
+holds a line per task, the status after the line's last `: `; a task <id> reads <repo>#<n>.<k>, <n>
+the issue's number:
 
     - [ ] <id> <title>: Planned
     - [ ] <id> <title>: In progress (`task/<branch>/<repo>-<n>.<k>`)
     - [x] <id> <title>: <commit>    twelve hex digits
 
+A task naming another number gets no line.
 A line moves forward only: Planned (the status Planned, or none), In progress (any other unchecked
 status), done (checked).
 
@@ -213,10 +214,10 @@ class Start:
             return
         if issue is None:
             raise Failure(no_issue(branch, own))
-        number = int(TASK.fullmatch(task).group("number").partition(".")[0])
+        number = layout.task_issue(task)
         if number != issue.number:
-            raise Failure(f"the task {task} names issue #{number}; the feature issue of {branch} in {repo} is "
-                          f"{issue.reference}; name the task {repo}#{issue.number}.<k>")
+            raise Failure(f"the task {task} names issue #{number}; {branch}'s issue in {repo} is #{issue.number}: "
+                          f"name it {repo}#{issue.number}.{next_k(issue, repo)}")
         if task not in task_lines(body.lines_of(issue.body)[0]) and title is None:
             raise Failure(f"{issue.reference} lists no task {task} under ## {TASKS}; add its line, or pass "
                           "--title <title>")
@@ -249,7 +250,10 @@ def land(ws, repo, branch, task, commit, title):
         print(f"epc: {no_issue(branch, own)}, then run epc sync")
         return
     try:
-        write(session, issue, [(task, DONE, commit[:12], title)])
+        if of_issue(issue, task):
+            write(session, issue, [(task, DONE, commit[:12], title)])
+        else:
+            print(skipped(issue, task), flush=True)
     except provider.HostError as error:
         unwritten(issue, task, error)
     try:
@@ -642,6 +646,25 @@ def of_repo(task, repo):
     return match is not None and match.group("repo") == repo
 
 
+def of_issue(issue, task):
+    """Whether task's id names issue's number."""
+    return layout.task_issue(task) == issue.number
+
+
+def skipped(issue, task, repo=None):
+    """The line naming task, skipped for naming another issue than issue; repo: the repo of its open
+    task folder, which adds the fix."""
+    line = f"{issue.reference}: skipped task {task}, which names issue #{layout.task_issue(task)}"
+    return line if repo is None else f"{line}; remove it and add it as {repo}#{issue.number}.{next_k(issue, repo)}"
+
+
+def next_k(issue, repo):
+    """The k after the largest of the <repo>#<n>.<k> task lines of issue, n its number; 1 for none."""
+    prefix = f"{repo}#{issue.number}."
+    return 1 + max((int(task[len(prefix):]) for task in task_lines(body.lines_of(issue.body)[0])
+                    if task.startswith(prefix) and task[len(prefix):].isdecimal()), default=0)
+
+
 def sync_feature(issues, issue, ws, repo, branch, tasks, local):
     """sync_features' steps for issue, the feature of branch in ws's repo: its task lines, tasks the
     repo's open task folders, local whether the repo holds the branch; then its PR. Returns the
@@ -653,11 +676,19 @@ def sync_feature(issues, issue, ws, repo, branch, tasks, local):
     except (provider.HostError, Failure) as error:
         return [unwritten_lines.format(error)]
     try:
-        moves = [(task, STARTED, started(branch, task), None) for task in tasks]
-        if local:
-            moves += [(task, DONE, commit[:12], title)
-                      for task, commit, title in landings(primary, base_ref(primary, repo, base), branch)
-                      if of_repo(task, repo)]
+        moves = []
+        for task in tasks:
+            if of_issue(issue, task):
+                moves.append((task, STARTED, started(branch, task), None))
+            else:
+                print(skipped(issue, task, repo), flush=True)
+        for task, commit, title in landings(primary, base_ref(primary, repo, base), branch) if local else []:
+            if not of_repo(task, repo):
+                continue
+            if of_issue(issue, task):
+                moves.append((task, DONE, commit[:12], title))
+            else:
+                print(skipped(issue, task), flush=True)
         write(session, issue, moves)
     except (provider.HostError, Failure) as error:
         failed.append(unwritten_lines.format(error))

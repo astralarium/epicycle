@@ -219,8 +219,7 @@ WORKSPACE_FIELDS = ("repos", *PIN)
 # without its own config.
 REPO_FIELDS = ("remotes", *GROUPS)
 REPOS_SHAPE = "repos must be an object, repo name to its entry"
-# A repo name, its folder: letters, digits, ., _ and -, opening with neither . nor -.
-REPO_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
+REPO_NAME = re.compile(layout.REPO_PATTERN)
 REPO_NAME_RULE = "letters, digits, ., _ and -, opening with neither . nor -"
 
 

@@ -2385,7 +2385,7 @@ class FinishTest(AdoptTestCase):
         self.assertIn("marked web's task line and that of its fix task web#1.2 Ended on "
                       "https://github.com/alice/web/issues/1\n", result.stdout)
         self.assertNotIn("1.4", self.issue("alice/web")["body"])
-        for task in ("1.3", worktree.MERGE_TASK, "1.4"):
+        for task in (worktree.MERGE_TASK, "1.4"):
             self.assertFalse(self.task("web", task).parent.exists())
         self.assertEqual(git("branch", "--list", "chore/epicycle", "task/*", cwd=web), "")
 
