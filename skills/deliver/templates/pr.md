@@ -1,5 +1,5 @@
-- Feature: <#<n>; <owner>/<repo>#<n> across repos>
-- Epic: <#<n>: a change's line in place of the Feature line, where it belongs to an epic>
+- Feature: <epc's line: #<n>; <owner>/<repo>#<n> across repos>
+- Epic: <#<n>: a change's line, where it belongs to an epic>
 
 ## Needs attention
 

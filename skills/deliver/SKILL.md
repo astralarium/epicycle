@@ -25,7 +25,8 @@ current. A result a subagent reports counts once you, or your landing's hook, re
   else work the user asks to plan as one.
 - A task is one implementer pass: one set of files or one vertical slice.
 - A change is a feature of one task and opens no feature issue: its PR is its record, with an
-  `Epic: #<n>` line where it belongs to an epic. A second task opens its issue.
+  `Epic: #<n>` line where it belongs to an epic. A second task opens its issue: `epc plan post`
+  in an epic, else `gh issue create` titled as a feature's; task 1 stands, the next is `<n>.2`.
 - A feature's issue, titled "`<branch>`: summary", is its plan, written before work starts.
 
 ## Plan
@@ -130,8 +131,8 @@ Work on the repo's own branches. Leave the bookkeeping the conventions block lis
    or into the epic's Decisions, so briefs point at open issues and docs.
 2. `check.merge`, then the final review; after its last fix task, `check.merge` on the head.
 3. Make the PR body final from `templates/pr.md`: read it (`epc pr view <n>`) right before
-   the write (`gh pr edit <n> --body-file -`), keeping its Feature or Epic line and its
-   checked boxes. Its Review section holds each ruling with its evidence.
+   the write (`gh pr edit <n> --body-file -`), keeping its Epic line, `epc`'s Feature line and
+   its checked boxes. Its Review section holds each ruling with its evidence.
 4. `epc pr ready <n>`; where it refuses on a pending check, `epc watch --pr <n>`, then
    `epc pr ready <n>` again. Once it marks the PR ready, arm the command it prints last.
 5. The user merges; then `epc sync`.

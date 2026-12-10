@@ -2,9 +2,12 @@
 
 A PR of the branch's head in its own repo by a trusted author belongs to the open feature while it
 is open, and where its `- Feature:` line names the issue. Where that line is hidden (a private issue, a
-public repo), a merged PR, opened after the issue, belongs to it.
+public repo), a merged PR, opened after the issue, belongs to it. A change's PR, its branch's
+before the branch has an issue, is its open PR by a trusted author, or a closed or merged one whose
+head is still the branch's head: a reused branch name gets a new PR.
 
-Usage: belongs(session, pull, issue); feature_named(pull); reference(text, repo); key(ref).
+Usage: belongs(session, pull, issue); change_pull(session, pulls, head); feature_named(pull);
+       reference(text, repo); key(ref).
 
 Environment: those of epicycle.provider.
 """
@@ -52,3 +55,10 @@ def belongs(session, pull, issue):
         return key(named) == issue.key
     return (pull.state == "merged" and pull.created > issue.created and session.public(pull.repo)
             and not session.public(issue.repo))
+
+
+def change_pull(session, pulls, head):
+    """The change's PR among pulls, the PRs of its branch's head, head the branch's head commit;
+    None."""
+    return next((pull for pull in pulls if session.trusted(pull.repo, pull.author)
+                 and (pull.state in ("open", "draft") or pull.sha == head)), None)

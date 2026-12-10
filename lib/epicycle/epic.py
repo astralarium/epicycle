@@ -3,8 +3,9 @@
 
 Features: the epic's sub-issues in order, each with the PRs of its branch, the PRs it already
 lists staying; then the changes, features without an issue: each open PR of a writer whose body
-holds the line `Epic: #<n>` naming the epic. An entry naming a branch in place of an issue, or a
-change's PR, keeps its ordinal and its lines.
+holds the line `Epic: #<n>` naming the epic and that belongs to no sub-issue. An entry naming a
+branch in place of an issue, or a change's PR, keeps its ordinal and its lines; a change's PR
+belonging to a sub-issue is listed under it alone, its entry dropped with a note.
 Open items: the other open issues of the epic's milestones, those whose description holds the
 line `Epic: <owner>/<repo>#<n>`. A public epic lists no item of a private repo.
 
@@ -106,9 +107,10 @@ class Refresh:
             self.remember(pulls)
         self.remember(subs)
         listed = {epic.key, *self.subs}
-        self.changes = []
+        self.changes, self.claimed = [], {pull for pulls in self.pulls.values() for pull in pulls}
         for repo in repos:
-            changes = [pull for pull in session.open_pulls(repo) if names_epic(session, pull, epic)]
+            changes = [pull for pull in session.open_pulls(repo)
+                       if pull.key not in self.claimed and names_epic(session, pull, epic)]
             self.changes += [pull.key for pull in changes]
             self.remember(changes)
         self.open_items = []
@@ -185,7 +187,9 @@ class Refresh:
                 fixed.append((ordinal, head, lines))
             elif key(ref) not in listed:
                 listed[key(ref)] = match.group(2).rstrip(), lines
-                if key(ref) in self.subs:
+                if key(ref) in self.claimed:
+                    self.note(ref, "listed under its feature issue")
+                if key(ref) in self.subs or key(ref) in self.claimed:
                     continue
                 found = self.item(ref)
                 if found is not None and found.kind == "pr" and names_epic(self.session, found, self.epic):

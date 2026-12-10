@@ -136,6 +136,14 @@ class EpicTest(unittest.TestCase):
         self.refresh()
         self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. #40", "3. owner/lib#41", "", "## Open items"])
 
+    def test_epc_epic_refresh_lists_a_changes_pr_once_under_its_feature_issue_once_the_issue_opens(self):
+        listed = f"{MARK}\n## Features\n\n1. #12\n2. #40\n   - a note\n{MARK}"
+        self.epic(body=listed, subs=[self.feature(12, "feat/a"), self.feature(13, "fix/b")])
+        self.host.pull(REPO, 40, "alice", head="fix/b", body="- Epic: #33\n- Feature: #13\n\n## Needs attention")
+        out = self.refresh()
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. #13", "   - #40", "", "## Open items"])
+        self.assertIn("owner/repo#40 left out of owner/repo#33: listed under its feature issue", out)
+
     def test_a_listed_change_keeps_its_ordinal_once_merged(self):
         listed = f"{MARK}\n## Features\n\n1. #40\n2. #12\n{MARK}"
         self.epic(body=listed, subs=[self.feature(12, "feat/a")])

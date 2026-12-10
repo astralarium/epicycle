@@ -18,7 +18,7 @@ TEMPLATE_SECTIONS = {
     "pr.md": ["Needs attention", "Delivers", "Verification", "Decisions", "Review"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 151
+LENGTH = 152
 SPAN = re.compile(r"`([^`]*)`")
 
 
@@ -96,7 +96,7 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_deliver_skill_holds_no_adoption_flow_and_keeps_its_no_check_item_within_its_line_limit(self):
         self.assertNotIn("adopt", self.raw.lower())
-        self.assertIn("an epic. A second task opens its issue. - A feature's issue", section(self.raw, "Sizing"))
+        self.assertIn("the next is `<n>.2`. - A feature's issue", section(self.raw, "Sizing"))
         self.assertIn("`epc` warns at each checkout it adds where a repo holds no `check.commit`; on it, raise one "
                       "`epc pr needs` item per repo once the first squash opens the draft PR, proposing a "
                       "`check.commit`: the verify skill's check, where it gives one. Where neither gives a check, "
@@ -145,7 +145,7 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_skill_writes_the_final_pr_body_from_a_fresh_read_keeping_the_feature_or_epic_line_and_the_checked_boxes(self):
         self.assertIn("read it (`epc pr view <n>`) right before the write (`gh pr edit <n> --body-file -`), keeping "
-                      "its Feature or Epic line and its checked boxes.", section(self.raw, "Close"))
+                      "its Epic line, `epc`'s Feature line and its checked boxes.", section(self.raw, "Close"))
 
     def test_the_skill_keeps_the_reads_of_resuming_for_a_harness_without_background_commands(self):
         self.assertIn("A harness without background commands, or a watch exiting 1, keeps the reads of Resuming.",
@@ -178,12 +178,16 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_pr_template_writes_the_feature_line_as_the_short_reference_and_the_full_form_across_repos(self):
         first = (TEMPLATES / "pr.md").read_text().splitlines()[0]
-        self.assertEqual("- Feature: <#<n>; <owner>/<repo>#<n> across repos>", first)
+        self.assertEqual("- Feature: <epc's line: #<n>; <owner>/<repo>#<n> across repos>", first)
 
     def test_the_deliver_skill_has_a_change_open_no_feature_issue(self):
         sizing = section(self.raw, "Sizing")
         self.assertIn("A change is a feature of one task and opens no feature issue: its PR is its record, with an "
-                      "`Epic: #<n>` line where it belongs to an epic. A second task opens its issue.", sizing)
+                      "`Epic: #<n>` line where it belongs to an epic.", sizing)
+
+    def test_the_deliver_skill_says_how_a_change_opens_its_issue_and_numbers_its_next_task(self):
+        self.assertIn("A second task opens its issue: `epc plan post` in an epic, else `gh issue create` titled as a "
+                      "feature's; task 1 stands, the next is `<n>.2`.", section(self.raw, "Sizing"))
 
     def test_the_deliver_skill_briefs_a_change_with_its_goal_and_acceptance_tests_and_reviews_it_against_its_brief(self):
         loop = section(self.raw, "Task loop")
@@ -202,7 +206,7 @@ class DeliverTest(unittest.TestCase):
     def test_the_pr_template_holds_a_changes_epic_line_and_decisions(self):
         text = (TEMPLATES / "pr.md").read_text(encoding="utf-8")
         self.assertEqual(text.splitlines()[1],
-                         "- Epic: <#<n>: a change's line in place of the Feature line, where it belongs to an epic>")
+                         "- Epic: <#<n>: a change's line, where it belongs to an epic>")
         self.assertIn("\n## Decisions\n\n- **<decision>.** <outcome; a change's Decisions", text)
 
     def test_the_pr_template_holds_needs_attention(self):
