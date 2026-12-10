@@ -771,11 +771,13 @@ class RuleTest(unittest.TestCase):
             self.assertEqual(result.stderr.strip(), "Blocked by epc guard: epc host setup applies repository "
                                                     "settings, which are the user's (AGENTS.md, Git).")
 
-    def test_the_guard_passes_epc_setup_in_each_mode(self):
+    def test_the_guard_passes_epc_setup_in_each_mode_a_heredoc_of_json_included(self):
+        answers = '{"repos": {"app": {"adopt": {"check": "make test && git status"}}}}'
         self.assert_verdicts([(0, command, cwd) for cwd in (*self.checkouts(), WS, PLAIN)
-                              for command in ("epc setup", "epc setup --plan --adopt none",
-                                              "epc setup --apply --adopt app --check app=true",
-                                              "epc setup --apply", "epc setup --apply --end lib")])
+                              for command in ("epc setup", "epc setup --plan <<'EOF'\n{}\nEOF",
+                                              f"epc setup --plan <<'EOF'\n{answers}\nEOF",
+                                              f"epc setup --apply <<'EOF'\n{answers}\nEOF",
+                                              f"echo '{answers}' | epc setup --apply", "epc setup --end lib")])
 
     def test_the_guard_blocks_gh_pr_checkout_and_gh_co(self):
         for command in ("gh pr checkout 12", "gh co 12"):
