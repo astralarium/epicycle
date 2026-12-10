@@ -2072,8 +2072,8 @@ class FinishTest(AdoptTestCase):
         self.landed("lib", "web")
         self.close("lib", 2)
         self.close("web", 1)
-        self.assertTrue(self.setup().endswith("Next, once the user reopens lib's PR and web's PR or asks to end their "
-                                              "adoptions, run epc setup --plan with the default answers as JSON on "
+        self.assertTrue(self.setup().endswith("Next, once the user reopens or asks to end each of lib's and web's "
+                                              "adoption PRs, run epc setup --plan with the default answers as JSON on "
                                               "stdin\n"))
 
     def test_epc_setup_apply_names_the_reopen_of_a_pr_the_user_closed_and_hands_the_reopened_pr_to_the_deliver_skill(self):
@@ -2548,6 +2548,29 @@ class FinishTest(AdoptTestCase):
                       out)
         result = self.apply({"repos": {"web": {"adopt": False}}})
         self.assertIn(f"closed the adoption issue {url} as completed\n", result.stdout)
+
+    def test_epc_setup_apply_leaves_the_adoption_issue_open_while_a_repo_its_answers_add_goes_unread_on_github_as_its_plan_says(self):
+        url = "https://github.com/alice/lib/issues/1"
+        self.landed("lib", "web")
+        self.merge("lib", 2)
+        self.end("web")
+        self.adoptable("app")
+        self.host.deny("/repos/alice/app", 500)
+        answers = {"repos": {"lib": {"adopt": {}}, "web": {"adopt": False}, "app": {"adopt": {}}}}
+        out = self.plan(answers)
+        self.assertIn("  lib: merged; epc sync\n", out)
+        self.assertIn("adopt app on chore/epicycle, once setup reads app", out)
+        self.assertNotIn("close the adoption issue", out)
+        result = self.apply(answers)
+        self.assertNotIn("closed the adoption issue", result.stdout)
+        self.assertEqual(self.issue()["state"], "open")
+        self.host.deny("/repos/alice/app", None)
+        result = self.apply(answers)
+        self.assertNotIn("closed the adoption issue", result.stdout)
+        self.assertEqual(self.issue()["state"], "open")
+        self.assertEqual([number for number, entry in self.host.issues["alice/lib"].items()
+                          if entry["title"] == setup.ISSUE_TITLE], [1])
+        self.assertIn("app", self.issue()["body"].splitlines()[0])
 
     def test_epc_setup_plan_names_the_adoption_issues_close_as_not_planned_once_its_needs_attention_item_is_checked(self):
         url = "https://github.com/alice/lib/issues/1"

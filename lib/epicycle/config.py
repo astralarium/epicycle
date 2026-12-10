@@ -60,7 +60,7 @@ def bare_args(cwd):
 
 
 def project_env():
-    """The environment for a project command run from a hook, outside epc setup."""
+    """The environment for a subprocess: the hook's git variables and EPICYCLE_SETUP dropped."""
     return {k: v for k, v in os.environ.items() if k not in HOOK_GIT_VARIABLES and k != IN_SETUP}
 
 
@@ -141,7 +141,7 @@ def no_check(repo, root):
     return f"{repo} holds no check; declare check.commit in {home}"
 
 
-# Set to 1 in the environment of the commands epc setup runs; mutes the no-check warning.
+# Set to 1 for the epc and git commands epc setup runs; mutes the no-check warning.
 IN_SETUP = "EPICYCLE_SETUP"
 
 
