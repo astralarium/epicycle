@@ -191,15 +191,22 @@ class Misdirected(items.Failure):
     access opened. The message ends in its one fix."""
 
 
-def refresh(session, repo, number, repos, out=sys.stdout):
-    """Rewrites the lists of the epic issue repo#number; repos: those whose PRs and milestones
-    count. Prints a line saying whether it wrote."""
+def epic_issue(session, repo, number):
+    """The Details of the epic repo#number; refuses a PR and an issue an author without write access
+    opened."""
     epic = session.details(repo, number)
     if epic.kind != "issue":
         raise Misdirected(f"{epic.reference} is a PR; an epic is an issue; name an issue as the epic")
     if not session.trusted(repo, epic.author):
         raise Misdirected(f"{epic.reference} {epic.kind} {epic.state} {epic.author}: opened by an author "
                           "without write access; name an issue a writer opened as the epic")
+    return epic
+
+
+def refresh(session, repo, number, repos, out=sys.stdout):
+    """Rewrites the lists of the epic issue repo#number; repos: those whose PRs and milestones
+    count. Prints a line saying whether it wrote."""
+    epic = epic_issue(session, repo, number)
     lists = Refresh(session, epic, [repo, *(other for other in repos if other.lower() != repo.lower())])
     written = session.edit_body(repo, number, lists.edit)
     for note in lists.notes:

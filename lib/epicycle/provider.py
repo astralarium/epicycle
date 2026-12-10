@@ -52,6 +52,7 @@ class Details:
     fork: bool  # a PR whose head lives in another repo
     sha: str = ""  # a PR's head commit; empty for an issue, or a PR read from the issues list
     created: str = ""  # ISO 8601 UTC
+    id: int = 0  # an issue's id on the host, which its sub-issue calls take; 0 for a PR read from its pulls entry
 
     @property
     def reference(self):
@@ -210,9 +211,11 @@ class GitHub:
         """The issue types repo offers; 404 for none."""
         return f"{self.api(repo)}/issue-types"
 
-    def issue_data(self, title, body, kind):
-        """The answer creating an issue of title and body, of the issue type kind where given."""
-        return {"title": title, "body": body, **({"type": kind} if kind else {})}
+    def issue_data(self, title, body, kind, milestone=None):
+        """The answer creating an issue of title and body, of the issue type kind and in the milestone
+        number milestone where given."""
+        return {"title": title, "body": body, **({"type": kind} if kind else {}),
+                **({"milestone": milestone} if milestone is not None else {})}
 
     def type_names(self, data):
         """The names of the enabled types of an issue types answer."""
@@ -542,8 +545,23 @@ class GitHub:
         return isinstance(permissions, dict) and any(permissions.get(role) is True
                                                      for role in ("admin", "maintain", "push"))
 
+    def sub_issues_base(self, repo, number):
+        """The issue's sub-issues; a POST adds one last."""
+        return f"{self.item_url(repo, number)}/sub_issues"
+
     def sub_issues_url(self, repo, number):
-        return f"{self.api(repo)}/issues/{number}/sub_issues?per_page=100"
+        return f"{self.sub_issues_base(repo, number)}?per_page=100"
+
+    def sub_issue_priority_url(self, repo, number):
+        """A PATCH moves a sub-issue ahead of another."""
+        return f"{self.sub_issues_base(repo, number)}/priority"
+
+    def remove_sub_issue_url(self, repo, number):
+        """A DELETE removes a sub-issue."""
+        return f"{self.item_url(repo, number)}/sub_issue"
+
+    def comments_url(self, repo, number):
+        return f"{self.api(repo)}/issues/{number}/comments"
 
     def milestones_url(self, repo, state):
         """The repo's milestones; state: open, closed or all."""
@@ -646,7 +664,7 @@ class GitHub:
                        assignees=tuple(login(user) for user in issue.get("assignees") or ()),
                        milestone=milestone.get("title") or "",
                        base=((pull or {}).get("base") or {}).get("ref", ""), head=head.get("ref", ""), fork=fork,
-                       sha=head.get("sha", ""), created=issue.get("created_at", ""))
+                       sha=head.get("sha", ""), created=issue.get("created_at", ""), id=issue.get("id") or 0)
 
     def pull_details(self, repo, pull):
         """The Details of a pulls entry."""
@@ -1114,18 +1132,33 @@ class Session:
             return []
         return self.host.type_names(data) if isinstance(data, list) else []
 
-    def create_issue(self, repo, title, body, kind=None):
-        """The Details of a new issue of repo, of the issue type kind where repo offers it; a type the
-        host refuses gives way to none."""
+    def create_issue(self, repo, title, body, kind=None, milestone=None):
+        """The Details of a new issue of repo, of the issue type kind where repo offers it, in the
+        milestone number milestone where given; a type the host refuses gives way to none."""
         offered = kind is not None and kind in self.issue_types(repo)
         url = self.host.new_issue_url(repo)
         try:
-            data = self.get(url, "POST", self.host.issue_data(title, body, kind if offered else None))[0]
+            data = self.get(url, "POST", self.host.issue_data(title, body, kind if offered else None, milestone))[0]
         except HostError as error:
             if not (offered and error.status == 422):
                 raise
-            data = self.get(url, "POST", self.host.issue_data(title, body, None))[0]
+            data = self.get(url, "POST", self.host.issue_data(title, body, None, milestone))[0]
         return self.host.details(repo, data, None)
+
+    def comment(self, repo, number, text):
+        self.get(self.host.comments_url(repo, number), "POST", {"body": text})
+
+    def add_sub_issue(self, repo, number, sub, before=None):
+        """Makes sub, an issue's Details, the last sub-issue of repo#number, or the one ahead of
+        before where given."""
+        self.get(self.host.sub_issues_base(repo, number), "POST", {"sub_issue_id": sub.id})
+        if before is not None:
+            self.get(self.host.sub_issue_priority_url(repo, number), "PATCH",
+                     {"sub_issue_id": sub.id, "before_id": before.id})
+
+    def remove_sub_issue(self, repo, number, sub):
+        """Removes sub, an issue's Details, from the sub-issues of repo#number."""
+        self.get(self.host.remove_sub_issue_url(repo, number), "DELETE", {"sub_issue_id": sub.id})
 
     def close_issue(self, repo, number, reason="completed"):
         """Closes the issue for reason: completed or not_planned."""

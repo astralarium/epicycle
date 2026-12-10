@@ -9,6 +9,8 @@ answers each GET of path status and message until host.deny(path, None). host.no
 is the host's clock: each answer's Date and each write's stamp; None follows the real clock.
 host.dateless leaves the Date header out of each answer. host.issue_types(repo, *names) offers those issue
 types, which a POST of an issue may name; host.issue_types(repo, *names, enabled=False) lists them disabled.
+host.sub_issues(repo, number, *refs) sets an issue's sub-issues, which a POST adds to, a PATCH of their
+priority reorders and a DELETE removes from; host.subs[(repo, number)] holds them.
 
 Environment: none.
 """
@@ -34,7 +36,8 @@ def user(login):
 class Handler(BaseHTTPRequestHandler):
     """Answers a GET with server.answers[path], a callable's called with the query: a list paged
     by per_page and page with a Link header, any other value whole; 404 for a path it lacks. A
-    PATCH updates the answer at its path through server.patch; a POST answers server.posts[path]
+    PATCH answers server.patches[path] called with its data, else updates the answer at its path through
+    server.patch; a POST answers server.posts[path]
     called with its data, (status, answer); a PUT and a DELETE answer server.puts[path] and
     server.deletes[path] alike.
     server.after[path] runs once after the next GET of
@@ -92,7 +95,8 @@ class Handler(BaseHTTPRequestHandler):
             action()
 
     def do_PATCH(self):
-        self.write(self.patched)
+        patches = self.handled(self.server.patches)
+        self.write(lambda path, data: patches(path, data) if path in self.server.patches else self.patched(path, data))
 
     def do_POST(self):
         self.write(self.handled(self.server.posts))
@@ -153,10 +157,12 @@ class HostStub:
         self.server = Server(("127.0.0.1", 0), Handler)
         self.server.answers, self.server.requests, self.server.writes, self.server.after = {}, [], [], {}
         self.server.down, self.server.posts, self.server.refused, self.server.deletes = False, {}, {}, {}
-        self.server.denied, self.server.puts = {}, {}
+        self.server.denied, self.server.puts, self.server.patches = {}, {}, {}
         self.server.patch, self.server.stub = self.patch, self
         self.answers, self.requests, self.writes = self.server.answers, self.server.requests, self.server.writes
         self.milestones, self.issues, self.pulls = {}, {}, {}
+        # (repo, number) -> its id on the host; (repo, number) -> its sub-issues, each (repo, number).
+        self.ids, self.subs = {}, {}
         # repo -> the enabled issue types it offers; a repo absent offers none.
         self.types = {}
         # (repo, number) -> the body edits, newest first, as GitHub's GraphQL userContentEdits,
@@ -241,7 +247,9 @@ class HostStub:
         if kind is not None and kind not in self.types.get(repo, ()):
             return 422, {"message": "Validation Failed", "errors": [{"message": f"type {kind} is not offered"}]}
         number = max(self.issues.get(repo, {0: None})) + 1
-        self.issue(repo, number, self.login, title=data.get("title", ""), body=data.get("body", ""))
+        milestone = next((m["title"] for m in self.milestones.get(repo, ()) if m["number"] == data.get("milestone")),
+                         None)
+        self.issue(repo, number, self.login, title=data.get("title", ""), body=data.get("body", ""), milestone=milestone)
         self.issues[repo][number]["type"] = {"name": kind} if kind else None
         return 201, self.issues[repo][number]
 
@@ -314,9 +322,16 @@ sys.exit(answer["status"])
             "number": number, "title": title, "body": body, "state": state, "user": user(author),
             "assignees": [user(login) for login in assignees], "labels": [], "comments": 0,
             "milestone": {"title": milestone, "number": number_of} if milestone else None,
-            "created_at": created, "updated_at": created, "repository_url": f"{self.url}/repos/{repo}"}
+            "created_at": created, "updated_at": created, "repository_url": f"{self.url}/repos/{repo}",
+            "id": self.ids.setdefault((repo, number), 1000 + len(self.ids))}
         self.issues.setdefault(repo, {})[number] = entry
-        self.answers.setdefault(f"/repos/{repo}/issues/{number}/comments", [])
+        comments = f"/repos/{repo}/issues/{number}/comments"
+        self.answers.setdefault(comments, [])
+        self.server.posts[comments] = lambda data: self.post_comment(repo, number, data)
+        self.server.posts[f"/repos/{repo}/issues/{number}/sub_issues"] = lambda data: self.add_sub(repo, number, data)
+        self.server.patches[f"/repos/{repo}/issues/{number}/sub_issues/priority"] = \
+            lambda data: self.move_sub(repo, number, data)
+        self.server.deletes[f"/repos/{repo}/issues/{number}/sub_issue"] = lambda data: self.remove_sub(repo, number, data)
         self.answers.setdefault(f"/repos/{repo}/issues/{number}/events", [])
         assignees = f"/repos/{repo}/issues/{number}/assignees"
         self.server.posts[assignees] = lambda data: self.assignees(repo, number, data, True)
@@ -556,8 +571,50 @@ sys.exit(answer["status"])
 
     def sub_issues(self, repo, number, *refs):
         """The sub-issues of repo#number: refs, each (owner/repo, number), in order."""
+        self.subs[(repo, number)] = list(refs)
         self.answers[f"/repos/{repo}/issues/{number}/sub_issues"] = lambda params: [
-            self.answers[f"/repos/{other}/issues/{n}"] for other, n in refs]
+            self.answers[f"/repos/{other}/issues/{n}"] for other, n in self.subs[(repo, number)]]
+
+    def sub_ref(self, data):
+        """The (repo, number) of the issue whose id data's sub_issue_id names; None for none."""
+        return next((ref for ref, held in self.ids.items() if held == data.get("sub_issue_id")), None)
+
+    def add_sub(self, repo, number, data):
+        """POST /repos/<repo>/issues/<n>/sub_issues: adds the issue sub_issue_id names last; 422 for an
+        unknown id or one already listed."""
+        ref = self.sub_ref(data)
+        if ref is None or ref in self.subs.get((repo, number), ()):
+            return 422, {"message": "Validation Failed"}
+        if (repo, number) not in self.subs:
+            self.sub_issues(repo, number)
+        self.subs[(repo, number)].append(ref)
+        return 201, self.issues[repo][number]
+
+    def move_sub(self, repo, number, data):
+        """PATCH /repos/<repo>/issues/<n>/sub_issues/priority: moves the sub-issue sub_issue_id names
+        ahead of before_id's, or after after_id's; 422 for an id it lacks."""
+        subs = self.subs.get((repo, number), [])
+        ref = self.sub_ref(data)
+        anchor = self.sub_ref({"sub_issue_id": data.get("before_id", data.get("after_id"))})
+        if ref not in subs or anchor not in subs:
+            return 422, {"message": "Validation Failed"}
+        subs.remove(ref)
+        subs.insert(subs.index(anchor) + ("after_id" in data), ref)
+        return 200, self.issues[repo][number]
+
+    def remove_sub(self, repo, number, data):
+        """DELETE /repos/<repo>/issues/<n>/sub_issue: removes the sub-issue sub_issue_id names; 404 for
+        one it lacks."""
+        ref = self.sub_ref(data)
+        if ref not in self.subs.get((repo, number), ()):
+            return 404, {"message": "Not Found"}
+        self.subs[(repo, number)].remove(ref)
+        return 200, self.issues[repo][number]
+
+    def post_comment(self, repo, number, data):
+        """POST /repos/<repo>/issues/<n>/comments: a comment of the token's login, at now."""
+        self.comment(repo, number, self.login, data["body"], self.now or "2026-01-01T00:00:00Z")
+        return 201, self.answers[f"/repos/{repo}/issues/{number}/comments"][-1]
 
     def repo(self, repo, private=False, default="main", fork=False, push=True):
         """A repo, its default branch default, a fork where fork, the token's user writing to it where

@@ -777,6 +777,11 @@ class RuleTest(unittest.TestCase):
                                               "epc setup --apply --adopt app --check app=true",
                                               "epc setup --apply", "epc setup --apply --end lib")])
 
+    def test_the_guard_passes_epc_plan_post(self):
+        self.assert_verdicts([(0, command, cwd) for cwd in (*self.checkouts(), WS, PLAIN)
+                              for command in ("epc plan post 33 a.md b.md",
+                                              "epc plan post owner/repo#33 --before 12 --close 9 --close 10 a.md")])
+
     def test_the_guard_blocks_gh_pr_checkout_and_gh_co(self):
         for command in ("gh pr checkout 12", "gh co 12"):
             for cwd in self.checkouts():
