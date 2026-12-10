@@ -13,14 +13,14 @@ A line moves forward only: Planned (the status Planned, or none), In progress (a
 status), done (checked).
 
 A repo whose branch has no PR of the feature gains a draft PR into the feature's base, its body the
-Feature line and `## Needs attention`. A change, a feature of one task (task 1), has no issue: its
-first landing opens its PR (membership.change_pull), titled by the landed commit, and writes no
-task line; a second task, or task 1 again once it landed, needs the issue. Once the issue opens,
-the change's open PR gains its Feature line, or, where that line is hidden, the issue gains the PR's
-`- Change:` line. A base gives way (merged_base) where its feature merged: a feature's base to that
-feature's base, an open PR's base to the merged PR's base. An open feature issue closes once a PR of
-it merged in each repo holding its branch or such a PR, none is open and `## Needs attention` holds
-no unchecked item.
+Feature line, unless that line is hidden, and `## Needs attention`. A change, a feature of one task
+(task 1), has no issue: its first landing opens its PR (membership.change_pull), titled by the
+landed commit, and writes no task line; a second task, or task 1 again once it landed, needs the
+issue. Once the issue opens, the change's open PR, or epc's own, gains its Feature line, or, where
+that line is hidden, the issue gains the PR's `- Change:` line. A base gives way (merged_base) where
+its feature merged: a feature's base to that feature's base, an open PR's base to the merged PR's
+base. An open feature issue closes once a PR of it merged in each repo holding its branch or such a
+PR, none is open and `## Needs attention` holds no unchecked item.
 
 Statuses, best effort and silent: a feature issue turns In progress at its first task, its epic
 In progress with it (epic.start); closing it as merged sets its status Done.
@@ -521,9 +521,9 @@ def open_pull(issues, issue, ws, repo, branch, base, head, title=None, make=True
     """The feature's draft PR of branch, head its head commit, into base in ws's repo, made where
     make and no PR of the repo belongs to issue; None for one that belongs, for the change's PR
     (membership.change_pull) and for an untrusted author's open PR of branch into base, which it
-    names. An open change's PR gains issue's Feature line, or, where that line is hidden, issue gains
-    the PR's Change line; it belongs. Prints the PR made. issue None: a change's PR, titled by title,
-    made where the branch has none."""
+    names. An open change's PR, epc's own included, gains issue's Feature line, or, where that line is
+    hidden, issue gains the PR's Change line, whenever the PR opened; it belongs. Prints the PR made.
+    issue None: a change's PR, titled by title, made where the branch has none."""
     session, own = issues.session, served(ws, repo)[1]
     pulls = session.head_pulls(own, branch)
     hidden = issue is not None and session.public(own) and not session.public(issue.repo)

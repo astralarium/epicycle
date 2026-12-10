@@ -19,7 +19,7 @@ from . import body, provider
 
 # A PR body's line naming its feature issue.
 FEATURE_LINE = re.compile(r"\s*-\s+Feature:\s*(\S+).*")
-# A feature issue's line naming its change's PR, one opened before the issue.
+# A feature issue's line naming a PR whose Feature line is hidden, epc's own included.
 CHANGE_LINE = re.compile(r"\s*-\s+Change:\s*(\S+).*")
 
 
