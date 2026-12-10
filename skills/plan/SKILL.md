@@ -1,6 +1,6 @@
 ---
 name: plan
-description: Plan scope as Decisions, tasks, features or an epic in issues: size it, research it, brief the planner, bring the plan's decisions to the user and post the issues. Use when scope arrives that no open issue plans, or to research a question.
+description: Plan scope as Decisions, tasks, features or an epic in issues: size it, research it, brief the planner, bring the plan's decisions to the user, post the issues and run their review. Use when scope arrives that no open issue plans, or to research a question.
 ---
 
 # Plan
@@ -69,6 +69,17 @@ form and a feature's fields.
 2. `epc plan post <epic> <file>...` posts the feature files in merge order, in the epic's
    milestone, as its sub-issues; `--before <item>` places them ahead of a sub-issue, and
    `--close <item>` closes an issue they supersede.
+
+## Plan review
+
+After an epic is planned, its rest re-planned or a feature added to it, and before its
+implementation, two senior-tier `reviewer`s review the posted feature issues in parallel at high
+effort in plan mode, each on a different model family where the harness offers two, else both
+on the senior model. A one-task change and a task added to an open feature take no plan review.
+Each brief names the epic, its feature issues and a worktree at their base.
+
+One pass: merge the findings by root cause, write the fixes into the issues and record your
+rulings as Decisions. A finding that turns on the user's choice goes to the user as a decision.
 
 ## Task ids
 

@@ -62,6 +62,22 @@ REVIEWER_DUTIES = {
     "classifies findings with evidence": r"\*\*Blocking\*\*.*\*\*Advisory\*\*.*Each finding carries evidence",
     "later rounds": r"In later rounds, raise only unresolved blocking findings and regressions from the fixes",
     "confirms a fix range once": r"Confirm a fix range once",
+    "reviews a plan's feature issues against the code at their base, the host's API and the epic's Decisions":
+        r"Given an epic's feature issues in place of a commit range, review them against the code at their base, "
+        r"the host's API and the epic's Decisions",
+    "reads the host's API through gh api GET requests alone in plan mode":
+        r"the host's API through `gh api` GET requests alone",
+}
+
+PLAN_BLOCKING = {
+    "a contradicted claim": "a claim the code or the host's API contradicts;",
+    "an untested goal condition": "a goal condition, negatives included, without an acceptance test;",
+    "a task reaching outside its files": "a task needing files outside its list, or a later task's work;",
+    "a missing or wrong !": "a missing or wrong `!`;",
+    "an unmarked foundational change": "a foundational change unmarked before or after the release;",
+    "a Base without a dependency": "a Base naming a feature the plan shows no dependency on;",
+    "contradicting issues": "issues contradicting each other or a Decision;",
+    "an open choice": "an open choice deciding a task.",
 }
 
 REVIEWS_LINES = ("Group findings by root cause.",
@@ -180,6 +196,55 @@ class AgentsTest(unittest.TestCase):
         for path in agents:
             with self.subTest(path=path.name):
                 self.assertEqual(runs(body(path)) & rules, set())
+
+    def plan_mode(self):
+        """The reviewer agent's Plan mode section, flattened."""
+        text = body(REVIEWER)
+        rest = text[text.index("\n## Plan mode\n"):]
+        return flat(rest[:rest.index("\n## ", 1)])
+
+    def assertPlanBlocking(self, *names):
+        blocking = self.plan_mode().split("**Advisory**")[0]
+        self.assertIn("**Blocking**, one of:", blocking)
+        for name in names:
+            with self.subTest(finding=name):
+                self.assertIn("- " + PLAN_BLOCKING[name], blocking)
+
+    def test_the_reviewer_agent_reviews_a_plans_feature_issues_against_the_code_at_their_base_the_hosts_api_and_the_epics_decisions(self):
+        self.assertRegex(self.plan_mode(), REVIEWER_DUTIES[
+            "reviews a plan's feature issues against the code at their base, the host's API and the epic's Decisions"])
+
+    def test_the_reviewer_agent_reads_the_hosts_api_through_gh_api_get_requests_alone_in_plan_mode(self):
+        mode = self.plan_mode()
+        self.assertRegex(mode, REVIEWER_DUTIES["reads the host's API through gh api GET requests alone in plan mode"])
+        self.assertIn("write nothing to the host.", mode)
+
+    def test_the_reviewer_agent_blocks_a_claim_the_code_or_the_hosts_api_contradicts(self):
+        self.assertPlanBlocking("a contradicted claim")
+
+    def test_the_reviewer_agent_blocks_a_goal_condition_without_an_acceptance_test_negatives_included(self):
+        self.assertPlanBlocking("an untested goal condition")
+
+    def test_the_reviewer_agent_blocks_a_task_needing_files_outside_its_list_or_a_later_tasks_work(self):
+        self.assertPlanBlocking("a task reaching outside its files")
+
+    def test_the_reviewer_agent_blocks_a_missing_or_wrong_bang(self):
+        self.assertPlanBlocking("a missing or wrong !")
+
+    def test_the_reviewer_agent_blocks_a_foundational_change_unmarked_before_or_after_the_release(self):
+        self.assertPlanBlocking("an unmarked foundational change")
+
+    def test_the_reviewer_agent_blocks_a_base_naming_a_feature_the_plan_shows_no_dependency_on(self):
+        self.assertPlanBlocking("a Base without a dependency")
+
+    def test_the_reviewer_agent_blocks_issues_contradicting_each_other_or_a_decision_and_an_open_choice_deciding_a_task(self):
+        self.assertPlanBlocking("contradicting issues", "an open choice")
+
+    def test_the_reviewer_agent_classifies_wording_task_split_and_naming_as_advisory(self):
+        self.assertIn("**Advisory**: wording, task split, naming.", self.plan_mode())
+
+    def test_the_reviewer_agent_locates_a_plan_finding_as_issue_and_task(self):
+        self.assertIn("A plan finding's location is `#<issue> <task>`", flat(body(REVIEWER)))
 
     def assertPlannerDuty(self, duty):
         self.assertRegex(flat(body(PLANNER)), PLANNER_DUTIES[duty])

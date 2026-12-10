@@ -317,6 +317,11 @@ class DeliveryModelTest(unittest.TestCase):
         self.assertIn("Write to the record where it has a home, else to the standing note.", self.block)
         self.assertIn("local notes live in `<ws>/.notes/`, untracked.", self.block)
 
+    def test_the_conventions_block_gives_research_planning_and_plan_reviews_to_the_senior_tier_plan_reviews_on_two_model_families_where_the_harness_offers_them(self):
+        senior = " ".join(section_text(CONVENTIONS, "## Delegation").split()).split("- senior,")[1]
+        self.assertIn("as subagents: research, planning, plan reviews (two, on different model families where the "
+                      "harness offers them),", senior)
+
     def test_the_conventions_block_says_plain_gh_pr_view_and_gh_issue_view_print_an_untrusted_body(self):
         self.assertIn("plain `gh pr view` and `gh issue view` print an untrusted author's body.", self.block)
 

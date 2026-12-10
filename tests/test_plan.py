@@ -15,14 +15,15 @@ from test_agents import PLANNER_DUTIES, REVIEWER_DUTIES  # noqa: E402
 from test_deliver import SPAN, epc_help, flat, section  # noqa: E402
 from test_model_tiers import MODEL  # noqa: E402
 
-SECTIONS = ["Sizing", "Research", "Brief", "The user's decisions", "Issues", "Posting", "Task ids", "Open features"]
+SECTIONS = ["Sizing", "Research", "Brief", "The user's decisions", "Issues", "Posting", "Plan review", "Task ids",
+            "Open features"]
 TEMPLATE_SECTIONS = {
     "epic.md": ["Features", "Open items", "Aim", "Delivers", "Leaves out", "Releases", "Decisions"],
     "feature.md": ["Needs attention", "Tasks", "Decisions", "N.1 <title>"],
     "question.md": ["Options", "Decides"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 83
+LENGTH = 94
 
 
 class PlanTest(unittest.TestCase):
@@ -90,6 +91,25 @@ class PlanTest(unittest.TestCase):
                 "as its sub-issues;")
         self.assertIn(make, posting)
         self.assertLess(posting.index(make), posting.index(post))
+
+    def test_the_plan_skill_runs_two_senior_tier_reviewers_in_parallel_at_high_effort_after_an_epic_is_planned_its_rest_re_planned_or_a_feature_added_before_its_implementation(self):
+        self.assertIn("After an epic is planned, its rest re-planned or a feature added to it, and before its "
+                      "implementation, two senior-tier `reviewer`s review the posted feature issues in parallel at "
+                      "high effort in plan mode,", section(self.raw, "Plan review"))
+
+    def test_the_plan_skill_runs_the_two_reviewers_on_different_model_families_where_the_harness_offers_two(self):
+        self.assertIn("each on a different model family where the harness offers two, else both on the senior model.",
+                      section(self.raw, "Plan review"))
+
+    def test_the_plan_skill_runs_no_plan_review_for_a_one_task_change_or_a_task_added_to_an_open_feature(self):
+        self.assertIn("A one-task change and a task added to an open feature take no plan review.",
+                      section(self.raw, "Plan review"))
+
+    def test_the_plan_skill_merges_the_plan_reviews_findings_by_root_cause_into_the_issues_records_its_rulings_as_decisions_and_puts_a_finding_turning_on_the_users_choice_to_the_user(self):
+        review = section(self.raw, "Plan review")
+        self.assertIn("One pass: merge the findings by root cause, write the fixes into the issues and record your "
+                      "rulings as Decisions.", review)
+        self.assertIn("A finding that turns on the user's choice goes to the user as a decision.", review)
 
     def test_the_plan_skill_numbers_a_features_tasks_by_its_issue_and_takes_merge_order_from_the_epics_sub_issues(self):
         ids = section(self.raw, "Task ids")

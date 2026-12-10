@@ -9,7 +9,7 @@ MODEL = re.compile(r"\b(opus|sonnet|haiku|fable|gemini|llama|mistral|codestral|d
                    r"|\b(claude|gpt|o[134]|codex)-[\w.]", re.IGNORECASE)
 FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
-ROLES = ("Plan an epic", "Implement a task", "Review a task", "Final review", "Review a final-review fix",
+ROLES = ("Plan an epic", "Review a plan", "Implement a task", "Review a task", "Final review", "Review a final-review fix",
          "Rule a dispute", "Stuck check")
 
 
@@ -40,6 +40,7 @@ class ModelTiersTest(unittest.TestCase):
     def test_no_kit_skill_agent_block_or_doc_names_a_model(self):
         files = kit_texts()
         self.assertIn(ROOT / "agents" / "implementer.md", files)
+        self.assertIn(ROOT / "skills" / "plan" / "SKILL.md", files)
         for path in files:
             with self.subTest(path=str(path.relative_to(ROOT))):
                 self.assertIsNone(MODEL.search(path.read_text(encoding="utf-8")))

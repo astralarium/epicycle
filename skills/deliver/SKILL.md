@@ -11,6 +11,7 @@ A result a subagent reports counts once you rerun it.
 | Role                      | Agent                        | Tier              |
 | ------------------------- | ---------------------------- | ----------------- |
 | Plan an epic              | `planner`                    | senior            |
+| Review a plan             | `reviewer`                   | senior            |
 | Implement a task          | `implementer`                | worker            |
 | Review a task             | `reviewer`                   | worker            |
 | Final review              | `reviewer`, one of each tier | senior and worker |
@@ -52,8 +53,7 @@ Worktrees: a feature's `epc worktree add <branch> [--base <ref>] [--repo <name>]
 `epc worktree add --task <n> <branch> [--title <title>]`, the title for a fix task.
 
 1. **Implement.** A worker-tier `implementer` commits each checked step on the task branch.
-2. **Check.** Rerun the task's check on the branch head. Red: the same implementer gets the
-   failure verbatim.
+2. **Check.** Rerun the task's check on its head; the same implementer gets a failure verbatim.
 3. **Review.** A fresh worker-tier `reviewer` reviews the task branch's range against the
    current feature issue.
 4. **Settle.** The implementer answers each blocking finding; the same reviewer confirms,

@@ -132,8 +132,9 @@ Pick the model tier by role; the orchestrator picks the real models at launch:
 
 - worker, the session's default model: the orchestrator, implementation, review rounds,
   sweeps, lookups;
-- senior, the most capable model available, as subagents: planning an epic, final reviews and
-  their fixes' reviews, dispute rulings, a stuck check after two failed worker attempts.
+- senior, the most capable model available, as subagents: research, planning, plan reviews (two,
+  on different model families where the harness offers them), final reviews and their fixes'
+  reviews, dispute rulings, a stuck check after two failed worker attempts.
 <!-- epicycle:conventions -->
 
 ## Names

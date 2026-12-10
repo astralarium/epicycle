@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
 TEMPLATES = ROOT / "skills" / "deliver" / "templates"
 sys.path.insert(0, str(ROOT / "tests"))
-from test_model_tiers import MODEL  # noqa: E402
+from test_model_tiers import MODEL, role_table  # noqa: E402
 
 SECTIONS = ["Sizing", "Plan", "Stacking", "Task loop", "Stop rules", "Final review", "The user's items", "The host",
             "Close", "Resuming", "Notes"]
@@ -234,6 +234,10 @@ class DeliverTest(unittest.TestCase):
                 "into the epic's Decisions, so briefs point at open issues and docs.")
         self.assertIn(step, close)
         self.assertLess(close.index(step), close.index("2. `check.merge`"))
+
+    def test_the_role_table_gives_the_plan_review_to_senior_tier_reviewers_within_delivers_line_limit(self):
+        self.assertIn(["Review a plan", "`reviewer`", "senior"], role_table(self.raw))
+        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
     def test_the_skills_length_stays_at_or_below_the_length_the_test_records(self):
         self.assertLessEqual(len(self.raw.splitlines()), LENGTH)

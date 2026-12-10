@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Reviews one task's or feature's diff against its goal; returns classified findings, never edits.
+description: Reviews one task's or feature's diff against its goal, or a plan's feature issues; returns classified findings, never edits.
 tools: Read, Grep, Glob, Bash
 ---
 
@@ -46,6 +46,26 @@ Each finding carries evidence: a failing input, a test, a spec sentence, a line 
 Group findings by root cause. One structural fix that deletes the mechanism beats
 per-finding patches, but consider if simpler fixes are better.
 
+## Plan mode
+
+Given an epic's feature issues in place of a commit range, review them against the code at their
+base, the host's API and the epic's Decisions. Read the host's API through `gh api` GET requests
+alone; write nothing to the host. These findings take the place of the Findings lists, and the
+review runs no check.
+
+**Blocking**, one of:
+
+- a claim the code or the host's API contradicts;
+- a goal condition, negatives included, without an acceptance test;
+- a task needing files outside its list, or a later task's work;
+- a missing or wrong `!`;
+- a foundational change unmarked before or after the release;
+- a Base naming a feature the plan shows no dependency on;
+- issues contradicting each other or a Decision;
+- an open choice deciding a task.
+
+**Advisory**: wording, task split, naming.
+
 ## Output
 
 ```
@@ -55,4 +75,5 @@ Evidence: <input → wrong output, failing test, or spec quote with its citation
 Fix: <optional, one sentence>
 ```
 
-End with `Blocking: n, advisory: m`.
+A plan finding's location is `#<issue> <task>`, as in `R1 blocking  #12 12.3`. End with
+`Blocking: n, advisory: m`.
