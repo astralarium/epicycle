@@ -2,22 +2,25 @@
 
 A PR of the branch's head in its own repo by a trusted author belongs to the open feature while it
 is open, and where its `- Feature:` line names the issue. Where that line is hidden (a private issue, a
-public repo), a merged PR, opened after the issue, belongs to it. A change's PR, its branch's
+public repo), a merged PR opened no earlier than the issue, or one the issue's `- Change:` line names, belongs
+to it. A change's PR, its branch's
 before the branch has an issue, is its open PR by a trusted author, or a closed or merged one whose
 head is still the branch's head: a reused branch name gets a new PR.
 
 Usage: belongs(session, pull, issue); change_pull(session, pulls, head); feature_named(pull);
-       reference(text, repo); key(ref).
+       recorded(pull, issue); names_change(text, repo, pull); reference(text, repo); key(ref).
 
 Environment: those of epicycle.provider.
 """
 
 import re
 
-from . import provider
+from . import body, provider
 
 # A PR body's line naming its feature issue.
 FEATURE_LINE = re.compile(r"\s*-\s+Feature:\s*(\S+).*")
+# A feature issue's line naming its change's PR, one opened before the issue.
+CHANGE_LINE = re.compile(r"\s*-\s+Change:\s*(\S+).*")
 
 
 def reference(text, repo):
@@ -42,10 +45,26 @@ def feature_named(pull):
     return None
 
 
+def names_change(text, repo, pull):
+    """Whether a Change line of text, an issue body of repo, names pull."""
+    lines = body.lines_of(text)[0]
+    for index in body.unfenced(lines):
+        match = CHANGE_LINE.fullmatch(lines[index])
+        ref = match and reference(match.group(1), repo)
+        if ref and key(ref) == pull.key:
+            return True
+    return False
+
+
+def recorded(pull, issue):
+    """Whether pull opened no earlier than issue or a Change line of issue names it."""
+    return pull.created >= issue.created or names_change(issue.body, issue.repo, pull)
+
+
 def belongs(session, pull, issue):
     """Whether the PR of the head of issue's branch, by a trusted author, belongs to issue: open
-    while issue is; its Feature line naming issue; or merged after issue opened where the line is
-    hidden."""
+    while issue is; its Feature line naming issue; or, where the line is hidden, merged and
+    recorded."""
     if pull.state in ("open", "draft"):
         return issue.state == "open" and session.trusted_open(pull)
     if not session.trusted(pull.repo, pull.author):
@@ -53,8 +72,8 @@ def belongs(session, pull, issue):
     named = feature_named(pull)
     if named is not None:
         return key(named) == issue.key
-    return (pull.state == "merged" and pull.created > issue.created and session.public(pull.repo)
-            and not session.public(issue.repo))
+    return (pull.state == "merged" and session.public(pull.repo) and not session.public(issue.repo)
+            and recorded(pull, issue))
 
 
 def change_pull(session, pulls, head):

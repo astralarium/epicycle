@@ -801,6 +801,51 @@ class FeaturePullTest(HostCase):
         self.assertEqual(list(self.pulls(LIB)), [30])
         self.assertEqual(self.host.pulls[LIB][30]["body"], "A change.")
 
+    def test_a_feature_issue_in_a_private_repo_closes_once_the_open_change_pr_in_a_public_repo_that_predates_it_merges(self):
+        self.host.repo(REPO, private=True)
+        self.workspace("repo", "lib")
+        self.epc("worktree", "add", "feat/x", "--repo", "lib")
+        head = self.commit(self.ws / "feat-x" / "lib", "feat: first\n\nTask: 1")
+        git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat-x" / "lib")
+        made = "2025-12-01T00:00:00Z"
+        self.host.pull(LIB, 30, "alice", head="feat/x", sha=head, body="A change.", created=made)
+        self.feature_issue(body="## Tasks\n\n- [ ] 2 Second: Planned")
+        run = self.epc("sync")
+        self.assertEqual(self.host.pulls[LIB][30]["body"], "A change.")
+        self.assertTrue(self.body().startswith("- Change: owner/lib#30\n\n## Tasks"), self.body())
+        self.assertIn("owner/repo#18 Change: owner/lib#30", run.stdout)
+        self.assertEqual(self.host.answers[ISSUE]["state"], "open")
+        self.host.pull(LIB, 30, "alice", head="feat/x", sha=head, merged=True, body="A change.", created=made)
+        run = self.epc("sync")
+        self.assertEqual(self.host.answers[ISSUE]["state"], "closed")
+        self.assertIn("owner/repo#18 closed: its PRs merged", run.stdout)
+
+    def test_epc_sync_after_a_change_merges_names_no_issue_to_open_for_it(self):
+        head = self.pushed_change()
+        git("push", "-q", "origin", "feat/x:main", cwd=self.ws / "feat-x" / "repo")
+        self.host.pull(REPO, 30, "alice", head="feat/x", merged=True, sha=head)
+        run = self.epc("sync")
+        self.assertNotIn("feature issue", run.stdout + run.stderr)
+        self.assertFalse((self.ws / "feat-x").exists(), run.stdout)
+
+    def test_epc_worktree_add_task_1_on_a_change_whose_task_1_landed_is_refused(self):
+        self.workspace("repo")
+        self.land()
+        run = self.epc("worktree", "add", "--task", "1", "feat/x", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn('feat/x is a change whose task 1 landed; its next task needs the feature issue: open one '
+                      'titled "`feat/x`: <summary>"', run.stderr)
+        self.assertFalse((self.ws / ".tasks" / "feat-x" / "1").exists())
+
+    def test_epc_worktree_add_task_1_in_another_repo_of_a_change_whose_task_1_landed_is_refused(self):
+        self.workspace("repo", "lib")
+        self.land(repo="lib")
+        self.epc("worktree", "add", "feat/x", "--repo", "repo")
+        run = self.epc("worktree", "add", "--task", "1", "feat/x", "--repo", "repo", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("feat/x is a change whose task 1 landed", run.stderr)
+        self.assertFalse((self.ws / ".tasks" / "feat-x" / "1").exists())
+
     def test_epc_sync_opens_a_features_pr_in_a_repo_whose_base_reads_beside_one_whose_base_is_unreadable(self):
         self.workspace("repo", "lib")
         self.feature_issue()
