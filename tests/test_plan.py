@@ -169,6 +169,11 @@ class PlanTest(unittest.TestCase):
         self.assertIn("\n## N.1 <title>\n", text)
         self.assertIn("- **Spec**: <spec sections and acceptance entries>", text)
 
+    def test_the_feature_templates_interface_field_holds_a_foundational_changes_mark_before_or_after_the_release(self):
+        text = (TEMPLATES / "feature.md").read_text(encoding="utf-8")
+        self.assertIn("- **Interface**: <what consumers see change>; <a foundational change: before or after the next "
+                      "release>\n", text)
+
     def test_each_templates_headings_are_exactly_its_sections_and_the_skill_holding_it_names_it(self):
         self.assertEqual(sorted(p.name for p in TEMPLATES.iterdir()), sorted(TEMPLATE_SECTIONS))
         for name, sections in TEMPLATE_SECTIONS.items():

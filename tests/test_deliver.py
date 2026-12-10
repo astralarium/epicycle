@@ -18,7 +18,7 @@ TEMPLATE_SECTIONS = {
     "pr.md": ["Needs attention", "Delivers", "Verification", "Decisions", "Review"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 152
+LENGTH = 153
 SPAN = re.compile(r"`([^`]*)`")
 
 
@@ -252,9 +252,14 @@ class DeliverTest(unittest.TestCase):
                       "current ground truth.", section(self.raw, "The user's items"))
 
     def test_the_deliver_skill_puts_every_question_for_the_user_as_an_item_taking_a_sensible_default_and_going_on_with_work_that_depends_on_no_answer(self):
-        self.assertIn("Every question for the user is an item on the feature's PR or issue, the user in the session "
-                      "or not. With a sensible default, take it and raise the item to confirm; work that depends on "
-                      "no answer goes on.", section(self.raw, "The user's items"))
+        self.assertIn("Every question for the user is an item on the feature's PR or issue once one exists, the user "
+                      "in the session or not; before, the plan skill's The user's decisions holds. With a sensible "
+                      "default, take it and raise the item to confirm; work that depends on no answer goes on.",
+                      section(self.raw, "The user's items"))
+
+    def test_the_deliver_skill_sends_a_design_question_at_a_second_review_round_back_to_the_planner(self):
+        self.assertIn("A task whose review reaches a second round on a design question goes back to the planner, as "
+                      "the plan skill's Sizing says.", section(self.raw, "Plan"))
 
     def test_the_deliver_skill_moves_each_lasting_decision_into_the_repos_docs_or_the_epics_decisions_at_close(self):
         close = section(self.raw, "Close")

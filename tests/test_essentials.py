@@ -197,6 +197,18 @@ class EssentialsTest(KitTest):
                 self.assertIn(said, text)
         self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
 
+    def test_epc_h_names_the_status_writes_of_sync_pr_ready_and_epic_refresh_within_its_recorded_length(self):
+        for words, said in (("sync", "reconcile feature issues, their statuses, PRs and epic lists"),
+                            ("pr ready", "Mark the PR ready to merge, its issue In review"),
+                            ("epic refresh", "and its status: In progress at a first task, Backlog features Todo; "
+                                             "Done, closing it, once all merged")):
+            with self.subTest(command=words):
+                result = subprocess.run([sys.executable, "-B", str(EPC), *words.split(), "-h"], cwd=self.dir,
+                                        env=self.env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(said, " ".join(result.stdout.split()))
+        self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
+
     def test_epc_host_setup_h_states_dry_run_and_yes_within_the_headers_recorded_length(self):
         result = subprocess.run([sys.executable, "-B", str(EPC), "host", "setup", "-h"], cwd=self.dir, env=self.env,
                                 capture_output=True, text=True, timeout=60)

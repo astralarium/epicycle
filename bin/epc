@@ -20,15 +20,14 @@ epc clone [<name>=]<url>... [--dir <dir>]
 
 epc convert [[<name>=]<path>...] [--dir <dir>] [--worktrees] [--dry-run]
   Convert the checkout holding <path> (default: here) in place, or gather several into <dir>.
-  --worktrees moves linked worktrees in as features; --dry-run prints the plan, each refusal with
-  its fix.
+  --worktrees moves linked worktrees in as features; --dry-run prints the plan and each refusal.
 
 epc repo add [<name>=]<url>...
   Clone each repo to `main/<name>` and list it in the workspace.
 
 epc sync
   Clone missing repos, fast-forward each primary checkout, remove merged feature folders, and
-  reconcile feature issues, PRs and epic lists.
+  reconcile feature issues, their statuses, PRs and epic lists.
 
 epc install [<version>]
   In a checkout: pin <version> (default: the pin, else the workspace's), fill the marked blocks, add
@@ -85,8 +84,8 @@ epc issue needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
   the item, unassigning the user once none is left. Ends with its epc watch.
 
 epc pr ready <item> [-R <owner>/<repo>]
-  Mark the PR ready to merge; ends with its epc watch. Refuses while a check failed, a check outside
-  the base's required checks is pending, or a Needs attention item is unchecked.
+  Mark the PR ready to merge, its issue In review; ends with its epc watch. Refuses on a failed
+  check, a pending check outside the base's required checks, or an unchecked Needs attention item.
 
 epc plan post <epic> [--before <item>] [--close <item>]... <file>...
   Post each file, its title line, a blank line and its body, as an issue of the epic's repo, in
@@ -95,7 +94,8 @@ epc plan post <epic> [--before <item>] [--close <item>]... <file>...
   branch #<n>. Each --close item closes as not planned. Rerun the same files to finish a failed post.
 
 epc epic refresh <item> [-R <owner>/<repo>]
-  Rewrite the epic's lists: its features with their PRs, its milestones' other open issues.
+  Rewrite the epic's lists, its features with their PRs and its milestones' other open issues, and
+  its status: In progress at a first task, Backlog features Todo; Done, closing it, once all merged.
 
 epc hook <name> [<git's arguments>]
   Run the kit's git hook <name>; the hook shims call it.

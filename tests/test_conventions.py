@@ -294,8 +294,16 @@ class DeliveryModelTest(unittest.TestCase):
 
     def test_the_conventions_block_lists_what_epc_does_for_agents(self):
         self.assertIn("`epc` keeps the bookkeeping; leave it to `epc`: the feature issue's task lines, the feature's "
-                      "draft PR, the epic's lists, retargeting a PR whose base merged, closing a feature issue once "
-                      "all its PRs have merged.", self.block)
+                      "draft PR, the epic's lists, the issues' statuses, posting the feature issues (`epc plan post`), "
+                      "retargeting a PR whose base merged, closing a feature issue once all its PRs have merged.",
+                      self.block)
+
+    def test_the_conventions_block_names_the_issues_statuses_and_epc_plan_post_among_epcs_bookkeeping(self):
+        bookkeeping = self.block[self.block.index("`epc` keeps the bookkeeping"):]
+        bookkeeping = bookkeeping[:bookkeeping.index(".")]
+        for named in ("the issues' statuses", "`epc plan post`"):
+            with self.subTest(named=named):
+                self.assertIn(named, bookkeeping)
 
     def test_the_conventions_block_names_epc_pr_view_epc_issue_view_epc_pr_needs_epc_pr_ready_and_epc_watch(self):
         host = " ".join(section_text(CONVENTIONS, "### The host").split())

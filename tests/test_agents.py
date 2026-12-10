@@ -76,7 +76,8 @@ PLAN_BLOCKING = {
     "an untested goal condition": "a goal condition, negatives included, without an acceptance test;",
     "a task reaching outside its files": "a task needing files outside its list, or a later task's work;",
     "a missing or wrong !": "a missing or wrong `!`;",
-    "an unmarked foundational change": "a foundational change unmarked before or after the release;",
+    "an unmarked foundational change":
+        "a foundational change unmarked before or after the next release in its task's Interface field;",
     "a Base without a dependency": "a Base naming a feature the plan shows no dependency on;",
     "contradicting issues": "issues contradicting each other or a Decision;",
     "an open choice": "an open choice deciding a task.",
@@ -110,6 +111,9 @@ PLANNER_DUTIES = {
         r"- A body stands alone: it names no plan file or plan section\.",
     "numbers a feature's tasks N.1 and on": r"A feature file numbers its tasks `N\.1`, `N\.2` and on",
     "names a sibling feature in Base by its branch": r"A Base naming a sibling feature names it by its branch",
+    "writes a foundational change's release mark into its task's Interface field":
+        r"A task carrying a foundational change holds its mark, before or after the next release, in its "
+        r"Interface field",
 }
 
 
@@ -247,6 +251,10 @@ class AgentsTest(unittest.TestCase):
 
     def test_the_reviewer_agent_blocks_a_foundational_change_unmarked_before_or_after_the_release(self):
         self.assertPlanBlocking("an unmarked foundational change")
+
+    def test_the_reviewers_plan_mode_reads_the_release_marks_from_the_feature_issues(self):
+        self.assertPlanBlocking("an unmarked foundational change")
+        self.assertPlannerDuty("writes a foundational change's release mark into its task's Interface field")
 
     def test_the_reviewer_agent_blocks_a_base_naming_a_feature_the_plan_shows_no_dependency_on(self):
         self.assertPlanBlocking("a Base without a dependency")

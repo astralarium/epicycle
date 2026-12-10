@@ -32,7 +32,8 @@ current. A result a subagent reports counts once you, or your landing's hook, re
 ## Plan
 
 The plan skill plans: sizing, research, the planner's brief, the issues and their posting. A
-plan change during a task is a re-plan.
+plan change during a task is a re-plan. A task whose review reaches a second round on a design
+question goes back to the planner, as the plan skill's Sizing says.
 
 ## Stacking
 
@@ -116,9 +117,9 @@ user as an item in the PR.
   of options, the recommendation first, each unfamiliar term explained in one line inside its
   option. Each answer and ruling becomes a Decision on the narrowest issue it governs, stated as
   current ground truth.
-- Every question for the user is an item on the feature's PR or issue, the user in the session
-  or not. With a sensible default, take it and raise the item to confirm; work that depends on
-  no answer goes on.
+- Every question for the user is an item on the feature's PR or issue once one exists, the user
+  in the session or not; before, the plan skill's The user's decisions holds. With a sensible
+  default, take it and raise the item to confirm; work that depends on no answer goes on.
 
 ## The host
 

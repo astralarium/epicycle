@@ -59,7 +59,7 @@ review runs no check.
 - a goal condition, negatives included, without an acceptance test;
 - a task needing files outside its list, or a later task's work;
 - a missing or wrong `!`;
-- a foundational change unmarked before or after the release;
+- a foundational change unmarked before or after the next release in its task's Interface field;
 - a Base naming a feature the plan shows no dependency on;
 - issues contradicting each other or a Decision;
 - an open choice deciding a task.

@@ -38,6 +38,8 @@ the folder the brief names: the title line, a blank line, the body.
 
 - A body stands alone: it names no plan file or plan section.
 - A feature file numbers its tasks `N.1`, `N.2` and on.
+- A task carrying a foundational change holds its mark, before or after the next release, in its
+  Interface field.
 - A Base naming a sibling feature names it by its branch.
 
 ## Return
