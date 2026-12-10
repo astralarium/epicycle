@@ -60,7 +60,7 @@ def bare_args(cwd):
 
 
 def project_env():
-    """The environment for a subprocess: the hook's git variables and EPICYCLE_SETUP dropped."""
+    """The environment for a subprocess: os.environ less the hook's git variables and EPICYCLE_SETUP."""
     return {k: v for k, v in os.environ.items() if k not in HOOK_GIT_VARIABLES and k != IN_SETUP}
 
 

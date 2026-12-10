@@ -915,7 +915,7 @@ def outside_adoption(state, repos):
     return [repo for repo in candidates(repos) if repo.name not in state.adoption.repos and repo.stage is None]
 
 
-def joining(state, repos, answers):
+def joins_adoption(state, repos, answers):
     """Whether answers adopt a repo outside the open adoption, which nothing ran for yet."""
     names = {repo.name for repo in outside_adoption(state, repos)}
     return any(name in names for name in answers.adopted or ())
@@ -1663,7 +1663,7 @@ def item_lines(state, repos, joining):
     """The action items in a workspace: the user's (a closed PR's reopening, an ended repo's remote
     branch's deletion, settings wanting admin access to read, the adoption issue's Needs attention
     items holding it open), then the agent's (settings that differ, doctor's lines no step covers);
-    joining: the repos the answers add."""
+    joining: the repos the answers adopt."""
     if state.doctor is None:
         return []
     user = [repo.filled(REOPEN_ITEM) for repo in repos if repo.stage == CLOSED]
@@ -1705,10 +1705,10 @@ def closing(state, repos, answers, mode, asked=(), held=()):
     if asked:
         return ASK_LINE
     if held:
-        if mode == PLAN and (adoption is None or joining(state, repos, answers)):
+        if mode == PLAN and (adoption is None or joins_adoption(state, repos, answers)):
             return confirm_line(answers, held)
         return f"Next, once {deletion(held)}, run {command}"
-    if outside or (mode == PLAN and (adoption is None or joining(state, repos, answers))):
+    if outside or (mode == PLAN and (adoption is None or joins_adoption(state, repos, answers))):
         return confirm_line(answers)
     if awaits_github(state, repos, answers.adopted or ()):
         return f"Next, once GitHub answers, run {command}"
@@ -1776,12 +1776,12 @@ NOT_PLANNED = "not planned"
 def adoption_close(adoption, repos, ending=None, syncing=False, joining=()):
     """The adoption issue's close: (reason, the texts of its unchecked Needs attention items).
 
-    The issue closes once each repo it holds and each of joining, besides ending, is ended or adopted
-    and synced; until then the result is (None, []). The reason is completed where a repo is adopted,
-    not planned where none is.
+    The issue closes once every repo it holds or joining names, ending aside, is ended or adopted and
+    synced; until then the result is (None, []). The reason is completed where a repo is adopted, not
+    planned where none is.
 
     ending: the repo --end ends. syncing: a merged repo counts as synced, as after --apply's epc sync.
-    joining: the repos the answers add to the issue."""
+    joining: the repos the answers adopt."""
     names = [name for name in dict.fromkeys([*adoption.adopting, *joining]) if name != ending]
     held = [repo for repo in repos if repo.name in names]
     done = (ADOPTED, MERGED) if syncing else (ADOPTED,)
@@ -1812,7 +1812,8 @@ def close_reason(close):
 
 
 def close_adoption(adoption, reason, session):
-    """Closes the open adoption issue as reason, from close_reason, and returns it; None closes nothing."""
+    """Closes the adoption issue as reason, from close_reason, and returns reason; a None reason closes
+    nothing."""
     if reason is None:
         return None
     issue = adoption.issue
@@ -1824,8 +1825,9 @@ def close_adoption(adoption, reason, session):
 def end_adoption(state, repos, host, name):
     """Ends name's adoption: its open PR closes, its task line and those of its open fix tasks read
     Ended, worktree.end removes its task, fix task and feature worktrees, their peers and its local
-    branches, the issue closes as adoption_close decides. The lines naming the deletion of its remote
-    branch and the continuing command."""
+    branches, the issue closes as adoption_close decides. Returns the output lines: the ending, the
+    issue's close, the user's items (its remote branch's deletion, the Needs attention items holding
+    the issue open) and the closing line."""
     adoption = state.adoption
     if adoption is None or name not in adoption.repos:
         raise Failure(f"--end {name}: no open adoption issue adopts {name}; drop --end")

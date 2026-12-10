@@ -2570,7 +2570,7 @@ class FinishTest(AdoptTestCase):
         self.assertEqual(self.issue()["state"], "open")
         self.assertEqual([number for number, entry in self.host.issues["alice/lib"].items()
                           if entry["title"] == setup.ISSUE_TITLE], [1])
-        self.assertIn("app", self.issue()["body"].splitlines()[0])
+        self.assertEqual(self.issue()["body"].splitlines()[0], "- Repos: lib, web, app")
 
     def test_epc_setup_plan_names_the_adoption_issues_close_as_not_planned_once_its_needs_attention_item_is_checked(self):
         url = "https://github.com/alice/lib/issues/1"
