@@ -1180,6 +1180,16 @@ class Session:
             return False
         return True
 
+    def reopen(self, issue, status):
+        """Reopens issue, then sets its status to status, of STATUSES. Best effort for the status:
+        a refused write passes. Whether the status wrote."""
+        self.get(self.host.item_url(issue.repo, issue.number), "PATCH", {"state": "open", "state_reason": "reopened"})
+        try:
+            self.get(self.host.item_url(issue.repo, issue.number), "PATCH", {"status": status})
+        except HostError:
+            return False
+        return True
+
     def close_pull(self, repo, number):
         """Closes the PR unmerged."""
         self.get(self.host.pull_url(repo, number), "PATCH", {"state": "closed"})

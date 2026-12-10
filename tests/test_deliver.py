@@ -231,7 +231,8 @@ class DeliverTest(unittest.TestCase):
     def test_the_skill_names_the_standing_notes_file(self):
         self.assertIn("The standing note is `<ws>/.notes/<epic>.md`, `<epic>` the milestone's title in lower case "
                       "with `-` for each space.", section(self.raw, "Notes"))
-        self.assertIn("The epic's close checks its standing note is empty, then deletes it.", section(self.raw, "Close"))
+        self.assertIn("5. The user merges; then `epc sync`. Its line `<epic> closed: its features merged` closes the "
+                      "epic: check the standing note is empty, then delete it.", section(self.raw, "Close"))
 
     def test_the_skill_names_no_label_and_no_milestone_review(self):
         self.assertNotRegex(self.text, r"(?i)\blabel")

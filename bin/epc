@@ -27,7 +27,7 @@ epc repo add [<name>=]<url>...
 
 epc sync
   Clone missing repos, fast-forward each primary checkout, remove merged feature folders, and
-  reconcile feature issues, their statuses, PRs and epic lists.
+  reconcile feature issues, their statuses, PRs and epic lists, each epic's status, close and reopen.
 
 epc install [<version>]
   In a checkout: pin <version> (default: the pin, else the workspace's), fill the marked blocks, add

@@ -388,6 +388,50 @@ class EpicTest(unittest.TestCase):
         self.assertNotIn("closed: its features merged", self.refresh())
         self.assertNotIn(EPIC, [path for path, data in self.host.writes if "state" in data])
 
+    def closed_then_added(self, *numbers_statuses):
+        """The epic closed with #12 merged, then a sub-issue added per (number, status)."""
+        self.statused((12, "Done"))
+        self.refresh()
+        added = [self.feature(number, f"feat/{number}") for number, _ in numbers_statuses]
+        self.host.sub_issues(REPO, 33, self.feature(12, "feat/12", state="closed"), *added)
+        self.host.set_status(REPO, 12, "Done")
+        for number, held in numbers_statuses:
+            self.host.set_status(REPO, number, held)
+
+    def test_a_feature_added_to_a_closed_epic_reopens_it_in_progress(self):
+        self.closed_then_added((14, "In progress"))
+        self.assertIn("owner/repo#33 reopened: a feature of it is open\n", self.refresh())
+        self.assertEqual(self.host.answers[EPIC]["state"], "open")
+        self.assertEqual(self.statuses(33, 12, 14), ["In progress", "Done", "In progress"])
+
+    def test_the_new_feature_of_a_reopened_epic_turns_todo(self):
+        self.closed_then_added((14, "Backlog"))
+        self.assertIn("owner/repo#33 reopened: a feature of it is open\n", self.refresh())
+        self.assertEqual(self.statuses(33, 14), ["In progress", "Todo"])
+
+    def test_a_closed_epic_holding_an_open_change_reopens_in_progress(self):
+        self.closed_then_added()
+        self.host.pull(REPO, 40, "alice", head="fix/y", body="Epic: #33\n\n## Needs attention")
+        self.assertIn("owner/repo#33 reopened: a feature of it is open\n", self.refresh())
+        self.assertEqual(self.host.answers[EPIC]["state"], "open")
+        self.assertEqual(self.statuses(33), ["In progress"])
+
+    def test_an_epic_closed_as_not_planned_stays_closed_with_a_feature_open(self):
+        self.closed_then_added((14, "In progress"))
+        self.host.set_status(REPO, 33, "Not planned")
+        self.assertNotIn("reopened", self.refresh())
+        self.assertEqual(self.host.answers[EPIC]["state"], "closed")
+        self.assertEqual(self.statuses(33), ["Not planned"])
+
+    def test_a_refused_status_write_still_reopens_a_closed_epic_and_retries_the_status_at_the_next_refresh(self):
+        self.closed_then_added((14, "In progress"))
+        self.host.set_status(REPO, 33, "Done", refused=True)
+        self.assertIn("owner/repo#33 reopened: a feature of it is open\n", self.refresh())
+        self.assertEqual((self.host.answers[EPIC]["state"], self.statuses(33)), ("open", ["Done"]))
+        self.host.set_status(REPO, 33, "Done")
+        self.assertNotIn("reopened", self.refresh())
+        self.assertEqual((self.host.answers[EPIC]["state"], self.statuses(33)), ("open", ["In progress"]))
+
     def test_an_epic_stops_short_of_done_while_a_feature_is_unmerged(self):
         self.statused((12, "Done"), (13, "In review"))
         self.refresh()

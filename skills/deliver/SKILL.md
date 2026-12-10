@@ -126,16 +126,16 @@ Work on the repo's own branches. Leave the bookkeeping the conventions block lis
 ## Close
 
 1. Each of the feature's Decisions that outlives it moves into the repo's docs, through a task,
-   or into the epic's Decisions, so briefs point at open issues and docs.
+   or into the epic's Decisions, so briefs point at open issues and docs. An edit of the feature
+   issue's body keeps `epc`'s Change line.
 2. `check.merge`, then the final review; after its last fix task, `check.merge` on the head.
 3. Make the PR body final from `templates/pr.md`: read it (`epc pr view <n>`) right before
    the write (`gh pr edit <n> --body-file -`), keeping its Epic line, `epc`'s Feature line and
    its checked boxes. Its Review section holds each ruling with its evidence.
 4. `epc pr ready <n>`; where it refuses on a pending check, `epc watch --pr <n>`, then
    `epc pr ready <n>` again. Once it marks the PR ready, arm the command it prints last.
-5. The user merges; then `epc sync`.
-
-The epic's close checks its standing note is empty, then deletes it.
+5. The user merges; then `epc sync`. Its line `<epic> closed: its features merged` closes the
+   epic: check the standing note is empty, then delete it.
 
 ## Resuming
 

@@ -12,7 +12,7 @@ line `Epic: <owner>/<repo>#<n>`. A public epic lists no item of a private repo.
 
 Statuses, best effort: an epic turns In progress once a feature started, its Backlog features
 then Todo; once every feature merged and no change is open, the epic issue closes as completed,
-which the host shows as Done.
+which the host shows as Done; a Done epic holding an open feature reopens In progress.
 
 Usage: epc epic refresh <item> [-R <owner>/<repo>]
        sync_host(session, repos, out) refreshes each epic an open milestone of repos names.
@@ -80,20 +80,30 @@ def names_epic(session, pull, epic):
     return epic.key in map(key, pull_lines(session, pull))
 
 
-def start(session, epic, subs):
-    """Moves the epic, an issue's Details, to In progress, then its sub-issues subs at Backlog to
-    Todo; best effort."""
-    if session.advance(epic, "In progress") or epic.status == "In progress":
+def start(session, epic, subs, out=sys.stdout):
+    """Moves the epic, an issue's Details, to In progress, reopening a Done one and printing the
+    reopen, then its sub-issues subs at Backlog to Todo. Best effort: a refused reopen retries at
+    the next refresh."""
+    if epic.status == "Done":
+        try:
+            started = session.reopen(epic, "In progress")
+        except provider.HostError:
+            return
+        if epic.state == "closed":
+            print(f"{epic.reference} reopened: a feature of it is open", file=out)
+    else:
+        started = session.advance(epic, "In progress") or epic.status == "In progress"
+    if started:
         for sub in subs:
             if sub.status == "Backlog":
                 session.advance(sub, "Todo")
 
 
 def advance(session, epic, subs, changes, out=sys.stdout):
-    """Moves the epic's status forward by its sub-issues subs and its open changes: closed as
-    completed, which the host shows as Done, once each sub-issue ended and one merged, no change
-    open, printing the close; else In progress once one started or a change is open. Best effort:
-    a refused close retries at the next refresh."""
+    """Moves the epic's status by its sub-issues subs and its open changes: closed as completed,
+    which the host shows as Done, once each sub-issue ended and one merged, no change open,
+    printing the close; else In progress once one started or a change is open, a Done epic
+    reopening (epic.start). Best effort: a refused close retries at the next refresh."""
     if not epic.status:
         return
     if subs and not changes and all(sub.status in ENDED for sub in subs) and any(sub.status == "Done" for sub in subs):
@@ -104,7 +114,7 @@ def advance(session, epic, subs, changes, out=sys.stdout):
                 return
             print(f"{epic.reference} closed: its features merged", file=out)
     elif changes or any(sub.status in STARTED for sub in subs):
-        start(session, epic, subs)
+        start(session, epic, subs, out)
 
 
 def feature_pulls(session, issue, repos):

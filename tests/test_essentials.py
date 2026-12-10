@@ -199,7 +199,8 @@ class EssentialsTest(KitTest):
         self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
 
     def test_epc_h_names_the_status_writes_of_sync_pr_ready_and_epic_refresh_within_its_recorded_length(self):
-        for words, said in (("sync", "reconcile feature issues, their statuses, PRs and epic lists"),
+        for words, said in (("sync", "reconcile feature issues, their statuses, PRs and epic lists, "
+                                     "each epic's status, close and reopen"),
                             ("pr ready", "Mark the PR ready to merge, its issue In review"),
                             ("epic refresh", "and its status: In progress at a first task, Backlog features Todo; "
                                              "Done, closing it, once all merged")):
