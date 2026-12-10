@@ -182,17 +182,18 @@ class EssentialsTest(KitTest):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout, f"{summaries[command_words]}\n\n{paragraph}\n")
 
-    def test_epc_setup_h_states_what_plan_apply_and_end_do_and_the_answers_json_within_its_recorded_length(self):
+    def test_epc_setup_h_states_the_jsons_keys_and_what_plan_apply_and_end_do_within_its_recorded_length(self):
         result = subprocess.run([sys.executable, "-B", str(EPC), "setup", "-h"], cwd=self.dir, env=self.env,
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         text = " ".join(result.stdout.split())
-        for said in ("--plan prints each step --apply takes, ending with the --apply command",
-                     "--apply runs each step still missing, a rerun resuming, up to each adopted repo's adoption task "
-                     "committed, and ends with the action items and the deliver skill's next step",
+        for said in ("--plan prints each step --apply takes and the --apply command; both write nothing",
+                     "--apply builds the workspace in dir (default: here), adds and moves what the answers name, commits "
+                     "each adopted repo's adoption task, then prints the action items and the next step; a rerun "
+                     "resumes",
                      "--end <repo> ends that repo's adoption",
-                     '--plan and --apply read the answers as JSON on stdin: {"dir": <dir>, "move": {<entry>: <path>}, '
-                     '"repos": {<name>: {"url": <url>, "adopt": false | <epicycle.json keys>}}}'):
+                     '--plan and --apply read JSON on stdin: {"dir": <dir>, "move": {<entry>: <path>}, "repos": '
+                     '{<name>: {"url": <url>, "adopt": false | <epicycle.json keys>, "skip_setup": true}}}'):
             with self.subTest(said=said):
                 self.assertIn(said, text)
         self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
@@ -223,7 +224,7 @@ class EssentialsTest(KitTest):
     def test_the_readme_holds_install_usage_and_commands(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertEqual(re.findall(r"(?m)^## (.+)$", readme), SECTIONS)
-        for text in ("pipx install epicycle", "Use `epc setup` to set up this repo", "epc <command> -h"):
+        for text in ("pipx install epicycle", "Use `epc setup` to set up this folder", "epc <command> -h"):
             with self.subTest(text=text):
                 self.assertIn(text, readme)
 

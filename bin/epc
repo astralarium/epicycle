@@ -5,12 +5,12 @@ Usage: epc [--kit <version>] <command> [<arguments>]
   Bare epc lists the commands; epc <command> -h, its summary and paragraph; --kit runs that release.
 
 epc setup [--plan | --apply | --end <repo>]
-  Print the folder's state and setup's questions, each with its default and JSON key. --plan prints
-  each step --apply takes, ending with the --apply command. Both write nothing; setup runs the newest
-  release. --apply runs each step still missing, a rerun resuming, up to each adopted repo's adoption
-  task committed, and ends with the action items and the deliver skill's next step. --end <repo> ends
-  that repo's adoption. --plan and --apply read the answers as JSON on stdin: {"dir": <dir>, "move":
-  {<entry>: <path>}, "repos": {<name>: {"url": <url>, "adopt": false | <epicycle.json keys>}}}.
+  Print the folder's state and questions, each with its default and JSON key; --plan prints each
+  step --apply takes and the --apply command; both write nothing. --apply builds the workspace in
+  dir (default: here), adds and moves what the answers name, commits each adopted repo's adoption
+  task, then prints the action items and the next step; a rerun resumes. --end <repo> ends that
+  repo's adoption. --plan and --apply read JSON on stdin: {"dir": <dir>, "move": {<entry>: <path>},
+  "repos": {<name>: {"url": <url>, "adopt": false | <epicycle.json keys>, "skip_setup": true}}}.
 
 epc init [<dir>]
   Build an empty workspace in <dir> (default: here), pinned at the newest release.
