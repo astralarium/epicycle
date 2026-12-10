@@ -2504,19 +2504,105 @@ class FinishTest(AdoptTestCase):
         self.assertEqual((self.issue()["state"], self.issue()["state_reason"]), ("closed", "completed"))
         self.assertIn("closed the adoption issue https://github.com/alice/lib/issues/1 as completed\n", result.stdout)
 
-    def test_epc_setup_leaves_the_adoption_issue_open_while_it_holds_an_unchecked_needs_attention_item(self):
+    def test_epc_setup_end_of_a_repo_while_another_merged_and_awaits_epc_sync_leaves_the_adoption_issue_open_and_the_next_apply_closes_it_after_a_sync_naming_no_feature_issue(self):
         self.landed("lib", "web")
         self.merge("lib", 2)
-        self.apply(adopting("lib,web"))
-        text = self.issue()["body"].replace("## Needs attention\n", "## Needs attention\n\n- [ ] Decide the check\n")
-        self.assertIn("- [ ] Decide the check\n", text)
-        self.host.edit("alice/lib", 1, body=text)
         result = self.end("web")
         self.assertEqual(self.issue()["state"], "open")
         self.assertNotIn("closed the adoption issue", result.stdout)
+        self.assertEqual(self.last(result), "Next, run epc setup")
+        result = self.apply({"repos": {"web": {"adopt": False}}})
+        self.assertEqual(self.ran(result), ["run: epc sync"])
+        self.assertNotIn("no feature issue", result.stdout + result.stderr)
+        self.assertEqual((self.issue()["state"], self.issue()["state_reason"]), ("closed", "completed"))
+        self.assertIn("closed the adoption issue https://github.com/alice/lib/issues/1 as completed\n", result.stdout)
+
+    def test_epc_setup_plan_names_the_adoption_issues_close_where_apply_makes_it(self):
+        url = "https://github.com/alice/lib/issues/1"
+        self.landed("lib", "web")
+        self.merge("lib", 2)
+        self.end("web")
+        out = self.plan({"repos": {"web": {"adopt": False}}})
+        self.assertIn(f"the plan:\n  lib: merged; epc sync\n  close the adoption issue {url} as completed\n{PLAN_CLOSING}\n",
+                      out)
+        result = self.apply({"repos": {"web": {"adopt": False}}})
+        self.assertIn(f"closed the adoption issue {url} as completed\n", result.stdout)
+
+    def test_epc_setup_plan_names_the_adoption_issues_close_as_not_planned_once_its_needs_attention_item_is_checked(self):
+        url = "https://github.com/alice/lib/issues/1"
+        self.landed("lib")
+        self.add_need("Decide the check")
+        self.end("lib")
+        self.assertEqual(self.issue()["state"], "open")
+        self.host.edit("alice/lib", 1, body=self.issue()["body"].replace("- [ ] Decide", "- [x] Decide"))
+        out = self.plan({"repos": {"lib": {"adopt": False}}})
+        self.assertIn(f"\n  close the adoption issue {url} as not planned\n{PLAN_CLOSING}\n", out)
+        result = self.apply({"repos": {"lib": {"adopt": False}}})
+        self.assertEqual((self.issue()["state"], self.issue()["state_reason"]), ("closed", "not_planned"))
+        self.assertIn(f"closed the adoption issue {url} as not planned\n", result.stdout)
+
+    def test_epc_setup_plan_names_no_close_of_the_adoption_issue_while_the_answers_add_a_repo_to_it(self):
+        self.landed("lib", "web")
+        self.merge("lib", 2)
+        self.end("web")
+        self.adoptable("app")
+        answers = {"repos": {"lib": {"adopt": {}}, "web": {"adopt": False}, "app": {"adopt": {}}}}
+        self.assertNotIn("close the adoption issue", self.plan(answers))
+        result = self.apply(answers)
+        self.assertNotIn("closed the adoption issue", result.stdout)
+        self.assertEqual(self.issue()["state"], "open")
+
+    def test_epc_setup_and_its_plan_list_a_needs_attention_item_holding_the_adoption_issue_open_while_a_merged_repo_awaits_epc_sync(self):
+        item = ('check the adoption issue\'s Needs attention item "Decide the check": '
+                "https://github.com/alice/lib/issues/1")
+        self.landed("lib", "web")
+        self.merge("lib", 2)
+        self.end("web")
+        self.add_need("Decide the check")
+        answers = {"repos": {"web": {"adopt": False}}}
+        out = self.setup()
+        self.assertIn(f"\n  the user: {item}\n", out)
+        self.assertEqual(out.splitlines()[-1], "Next, run epc setup --plan with the default answers as JSON on stdin")
+        out = self.plan(answers)
+        self.assertIn(f"\n  the user's item: {item}\n", out)
+        self.assertNotIn("close the adoption issue", out)
+        self.assertIn("\n  lib: merged; epc sync\n", out)
+        result = self.apply(answers)
+        self.assertEqual(self.ran(result), ["run: epc sync"])
+        self.assertEqual(self.items(result, "user")[-1], item)
+        self.assertEqual(self.issue()["state"], "open")
+
+    def add_need(self, text):
+        """The adoption issue's Needs attention holding text unchecked."""
+        body = self.issue()["body"].replace("## Needs attention\n", f"## Needs attention\n\n- [ ] {text}\n")
+        self.assertIn(f"- [ ] {text}\n", body)
+        self.host.edit("alice/lib", 1, body=body)
+
+    def test_with_only_an_unchecked_needs_attention_item_holding_the_adoption_issue_open_plain_setup_plan_apply_and_end_name_the_item_and_the_issues_url_in_their_closing(self):
+        url = "https://github.com/alice/lib/issues/1"
+        item = f'check the adoption issue\'s Needs attention item "Decide the check": {url}'
+        waits = f"Next, once the adoption issue's Needs attention items are checked ({url}), run"
+        self.landed("lib", "web")
+        self.merge("lib", 2)
+        self.apply(adopting("lib,web"))
+        self.host.answers["/repos/alice/lib"].update(ADMIN_READ)
+        self.add_need("Decide the check")
+        result = self.end("web")
+        self.assertEqual(self.issue()["state"], "open")
+        self.assertNotIn("closed the adoption issue", result.stdout)
+        self.assertIn(item, self.items(result, "user"))
+        self.assertEqual(self.last(result), f"{waits} epc setup")
+        out = self.setup()
+        self.assertIn(f"\n  the user: {item}\n", out)
+        self.assertEqual(out.splitlines()[-1], f"{waits} epc setup --plan with the default answers as JSON on stdin")
+        out = self.plan(adopting("lib"))
+        self.assertIn(f"\n  the user's item: {item}\n", out)
+        self.assertIn(f"\n{waits} the epc setup --apply command below\nepc setup --apply <<'EOF'\n", out)
         result = self.apply(adopting("lib"))
         self.assertEqual(self.issue()["state"], "open")
         self.assertNotIn("closed the adoption issue", result.stdout)
+        self.assertIn(item, self.items(result, "user"))
+        self.assertEqual(self.last(result), f"{waits} {AGAIN}")
 
     def test_epc_setup_after_one_repo_merged_and_the_other_ended_prints_nothing_to_do(self):
         self.landed("lib", "web")

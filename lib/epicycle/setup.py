@@ -25,7 +25,10 @@ Each mode first checks Python 3.9 or later and gh, on PATH and logged in: plain 
 list what is missing and stop; --apply and --end refuse, naming the first.
 
 --end <repo> ends that repo's adoption: closes its PR, marks its lines Ended, removes its worktrees
-and local branches, and closes the issue where it was the last repo.
+and local branches. It refuses a repo whose PR merged.
+
+--apply and --end close the adoption issue once each repo it holds is ended or adopted and synced,
+and its Needs attention holds no unchecked item: completed where one merged, else not planned.
 
 Usage: epc setup [--plan | --apply | --end <repo>], the answers as JSON on stdin
 
@@ -1261,15 +1264,21 @@ def workspace_plan_lines(state, answers, repos):
         steps.append(f"epc update: pin {state.update}, from {state.workspace.version}")
     steps += add_steps(root, repos) + move_steps(state, answers)
     steps += [f"{fix} (doctor's fix)" for fix in state.doctor.fixes()]
-    steps += [f"the user's item: {item}" for item in state.doctor.user_items()]
+    steps += [f"the user's item: {item}"
+              for item in state.doctor.user_items() + held_items(state, repos, joining=answers.adopted)]
     steps += [f"the agent's item: {item}" for item in state.doctor.settings_items()]
     steps += [f"the agent's item from epc doctor: {item}" for item in state.doctor.items()]
     if state.unread:
         steps.append(f"adoption issue: {state.unread}; rerun epc setup --plan once GitHub answers")
     steps += [f"{repo.name}: {SYNC_STEP}" for repo in repos if repo.stage == MERGED]
     steps += adoption_steps(state, repos, answers)
+    reason, needs = (None, []) if state.adoption is None else adoption_close(
+        state.adoption, repos, syncing=True, joining=answers.adopted)
+    closed = not needs and reason
+    if closed:
+        steps.append(f"close the adoption issue {state.adoption.url} as {closed}")
     pending = bool(state.update or add_steps(root, repos) or moves_of(state, answers, PLAN)[0] or state.doctor.fixes()
-                   or any(repo.stage == MERGED for repo in repos)
+                   or any(repo.stage == MERGED for repo in repos) or closed
                    or any(unbuilt(repo, answers) for repo in adopting))
     return out + [f"  {step}" for step in steps] + plan_closing(state, repos, answers, held, pending)
 
@@ -1404,9 +1413,10 @@ def apply_workspace(held, given, host):
     if any(repo.stage == MERGED for repo in repos):
         run_epc(["sync"], state.folder, AGAIN)
         state, repos = examine_workspace(held, host)
-    closed = state.adoption is not None and close_adoption(state.adoption, repos, host.session)
+    closed = state.adoption is not None and close_adoption(state.adoption, adoption_close(state.adoption, repos),
+                                                           host.session)
     if closed:
-        print(closed, flush=True)
+        print(f"closed the adoption issue {state.adoption.url} as {closed}", flush=True)
         state, repos = examine_workspace(held, host)
     out = found_lines(state, repos) + elsewhere
     out += no_check_lines(state, repos) + item_lines(state, repos)
@@ -1649,14 +1659,14 @@ def delete_item(repo, verb="delete"):
 
 def item_lines(state, repos):
     """The action items in a workspace: the user's (a closed PR's reopening, an ended repo's remote
-    branch's deletion, settings wanting admin access to read), then the agent's (settings that differ,
-    doctor's lines no step covers)."""
+    branch's deletion, settings wanting admin access to read, the adoption issue's Needs attention
+    items holding it open), then the agent's (settings that differ, doctor's lines no step covers)."""
     if state.doctor is None:
         return []
     user = [repo.filled(REOPEN_ITEM) for repo in repos if repo.stage == CLOSED]
     ended = state.adoption.ended if state.adoption is not None else []
     user += [delete_item(repo) for repo in repos if repo.name in ended and remote_branch(repo)]
-    user += state.doctor.user_items()
+    user += state.doctor.user_items() + held_items(state, repos)
     agent = state.doctor.settings_items() + [f"from epc doctor: {item}" for item in state.doctor.items()]
     if not (user or agent):
         return []
@@ -1679,8 +1689,9 @@ def closing(state, repos, answers, mode, asked=(), held=()):
     """The line closing the output of mode, ASK, PLAN, APPLY or END, read from the live state: a refusal's
     fix; the questions asked, the adoption's repos alone taking --apply; the rerun once the user deletes
     the remote branch of the repos held; the user's confirmation of a plan with nothing yet run; the
-    deliver skill's step once each adoption repo is past setup's part; else the next step's command,
-    None for a settled workspace with nothing left. A plan's command holds its JSON."""
+    deliver skill's step once each adoption repo is past setup's part; the wait on the Needs attention
+    items holding the adoption issue open; else the next step's command, None for a settled workspace
+    with nothing left. A plan's command holds its JSON."""
     command = {ASK: ASK_COMMAND, PLAN: PLAN_COMMAND, END: "epc setup"}.get(mode, AGAIN)
     outside = state.kind != WORKSPACE
     adoption = state.adoption
@@ -1712,6 +1723,8 @@ def closing(state, repos, answers, mode, asked=(), held=()):
         return f"Next, on the user's word, {settings_step(state.doctor.settings())}"
     if state.doctor.unread():
         return f"Next, once the user acts on their items, run {command}"
+    if held_items(state, repos, syncing=False, joining=answers.adopted or ()):
+        return f"Next, once the adoption issue's Needs attention items are checked ({adoption.url}), run {command}"
     if settled(state, repos):
         return None
     return f"Next, run {command}"
@@ -1750,19 +1763,44 @@ def ended_body(text, name, tasks=()):
 NOT_PLANNED = "not planned"
 
 
-def close_adoption(adoption, repos, session, ending=None):
-    """Closes the open adoption issue once no repo of it besides ending has steps left and its Needs
-    attention holds no unchecked item: completed where one merged, not planned where none did. The
-    line naming the closing; None where it stays open."""
-    names = [name for name in adoption.adopting if name != ending]
+def adoption_close(adoption, repos, ending=None, syncing=False, joining=()):
+    """The adoption issue's close once each repo it holds and each of joining, besides ending, is ended
+    or adopted and synced: (its reason, completed where a repo is adopted, not planned where none is;
+    the texts of the unchecked Needs attention items holding it open). (None, []) while a repo has steps
+    left. syncing counts a merged repo synced, as after --apply's epc sync; joining names the repos the
+    answers add to the issue."""
+    names = [name for name in dict.fromkeys([*adoption.adopting, *joining]) if name != ending]
     held = [repo for repo in repos if repo.name in names]
-    issue = adoption.issue
-    if len(held) < len(names) or working(held, names) or body.pending(issue.body):
+    done = (ADOPTED, MERGED) if syncing else (ADOPTED,)
+    if len(held) < len(names) or any(repo.stage not in done for repo in held):
+        return None, []
+    found = body.needs(body.lines_of(adoption.issue.body)[0]) or []
+    return ("completed" if held else NOT_PLANNED), [text for _, checked, text in found if not checked]
+
+
+def need_item(adoption, text):
+    """The user's item checking the adoption issue's Needs attention item text."""
+    return f"check the adoption issue's Needs attention item \"{text}\": {adoption.url}"
+
+
+def held_items(state, repos, syncing=True, joining=()):
+    """The user's items of the unchecked Needs attention items holding the adoption issue open."""
+    if state.adoption is None:
+        return []
+    return [need_item(state.adoption, text)
+            for text in adoption_close(state.adoption, repos, syncing=syncing, joining=joining)[1]]
+
+
+def close_adoption(adoption, close, session):
+    """Closes the open adoption issue where close, adoption_close's result, holds a reason and no item;
+    that reason, else None."""
+    reason, needs = close
+    if not reason or needs:
         return None
-    reason = "completed" if held else NOT_PLANNED
+    issue = adoption.issue
     with writing(f"the closing of the adoption issue {web_url(issue)} as {reason}"):
         session.close_issue(issue.repo, issue.number, reason.replace(" ", "_"))
-    return f"closed the adoption issue {web_url(issue)} as {reason}"
+    return reason
 
 
 def end_adoption(state, repos, host, name):
@@ -1808,17 +1846,20 @@ def end_adoption(state, repos, host, name):
     if repo.local and worktree.has_ref(repo.primary, f"refs/remotes/origin/{FEATURE}"):
         run_step(["git", "branch", "-q", "-d", "-r", f"origin/{FEATURE}"], repo.primary, rerun, quiet=True)
     out = [f"ended {name}'s adoption; {name} stays unmanaged"]
-    closed = close_adoption(adoption, repos, session, name)
+    close = adoption_close(adoption, repos, name)
+    closed = close_adoption(adoption, close, session)
     if closed:
-        out.append(closed)
-    if remote_branch(repo):
-        out += ["action items:", f"  the user: {delete_item(repo)}"]
-    if closed:
-        return out + ["Next, run epc setup to start a new adoption" if closed.endswith(NOT_PLANNED)
-                      else "Next, run epc setup"]
+        out.append(f"closed the adoption issue {adoption.url} as {closed}")
     state.adoption = replace(adoption, tasks={**adoption.tasks, name: (task, ENDED)})
+    left = [held for held in repos if held.name != name]
+    items = ([delete_item(repo)] if remote_branch(repo) else []) + [need_item(adoption, text) for text in close[1]]
+    if items:
+        out += ["action items:", *[f"  the user: {item}" for item in items]]
+    if closed:
+        return out + ["Next, run epc setup to start a new adoption" if closed == NOT_PLANNED
+                      else "Next, run epc setup"]
     rest = Answers(repos={held: {"adopt": {}} for held in adoption.adopting if held != name})
-    return out + [closing(state, [held for held in repos if held.name != name], rest, END)]
+    return out + [closing(state, left, rest, END)]
 
 
 # --- the command --------------------------------------------------------------------------------
