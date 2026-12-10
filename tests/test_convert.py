@@ -937,7 +937,7 @@ class ConvertTest(unittest.TestCase):
         self.assertIn(f"epc: refused: the worktree {beside} is locked (on a drive); unlock it: "
                       f"git -C {lib} worktree unlock {beside}; then convert\n", out)
         self.assertIn("epc: update paths to the old checkouts in scripts, aliases and editor settings\n", out)
-        self.assertIn(f"epc: open sessions at {folder}\n", out)
+        self.assertNotIn("open sessions", out)
         self.assertEqual(result.stderr, "epc convert: the dry run changed nothing; 1 refused, each named above with "
                                         "its fix\n")
         self.assertEqual(snapshot(self.outside), before)
@@ -945,7 +945,6 @@ class ConvertTest(unittest.TestCase):
         before = snapshot(self.outside)
         out = self.convert("--dry-run", cwd=app, env=dict(self.env, EPICYCLE_REMOTE=str(self.dir / "absent.git"))).stdout
         self.assertIn(f"epc: move {app} to {app / 'main' / 'app'}\n", out)
-        self.assertIn(f"epc: open sessions at {app}\n", out)
         self.assertTrue(out.endswith("epc: a dry run: changed nothing\n"), out)
         self.assertEqual(snapshot(self.outside), before)
         self.assertFalse((self.dir / "cache").exists())
