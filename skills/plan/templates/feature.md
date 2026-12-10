@@ -2,15 +2,19 @@
 - Base: #<n> or <branch>
 - Repos: <repo>, <repo> (merge order)
 
+## Needs attention
+
+Nothing: agents are working.
+
 ## Tasks
 
-- [ ] <n> <title>: Planned
+- [ ] N.1 <title>: Planned
 
 ## Decisions
 
 - **<decision>.** <outcome>
 
-## <n> <title>
+## N.1 <title>
 
 - **Repo**: <repo>
 - **Goal**: <what the task achieves>

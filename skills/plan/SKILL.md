@@ -1,0 +1,83 @@
+---
+name: plan
+description: Plan scope as Decisions, tasks, features or an epic in issues: size it, research it, brief the planner, bring the plan's decisions to the user and post the issues. Use when scope arrives that no open issue plans, or to research a question.
+---
+
+# Plan
+
+You orchestrate planning; a senior-tier `planner` researches and writes the plan and its issue
+files. Plans follow the spec, increments and accepted designs `AGENTS.md` names.
+
+## Sizing
+
+Each piece of scope is one of:
+
+- a Decision only;
+- a task in an open feature;
+- a new feature;
+- an epic.
+
+You write a Decision, a task in an open feature and a one-task change where the task's rule is
+settled. A task introducing a rule with conditions goes to the planner, however small, as do a
+new feature and an epic. A task whose review reaches a second round on a design question, a
+code slip aside, goes back to the planner.
+
+## Research
+
+Research is planning's first step, and it also runs on its own. Brief the planner with the
+question and a research report file in local notes. Its findings stay in local notes; only
+what the user decides becomes a Decision.
+
+## Brief
+
+The planner's brief names:
+
+- the scope and the epic, its Decisions and its base branch;
+- the spec sections, increments and accepted designs `AGENTS.md` names;
+- the research report, where one exists;
+- the plan file, in the session scratchpad.
+
+## The user's decisions
+
+Before any issue opens, bring the user the plan's foundational changes and open questions, each
+decision in the form deliver's The user's items gives. Adopt a low-stakes recommendation
+yourself and say so. Then resume the planner with the answers, or brief a fresh one with the
+plan file and the answers, to write the issue files to a folder in the session scratchpad. That
+brief gives the path of this skill's `templates/` folder and the rules of Issues: each title's
+form and a feature's fields.
+
+## Issues
+
+- The epic issue, from `templates/epic.md`, sits in the lead repo. Each repo the epic changes
+  holds its milestone, whose description holds `Epic: <owner>/<repo>#<n>`; a public repo's
+  milestone names no private epic.
+- A feature issue, from `templates/feature.md`, is titled "`<branch>`: summary" and gives its
+  base and repos; each task one repo, goal, interface, files, acceptance tests named as
+  sentences, check and Verified by, and the spec sections and acceptance entries, where
+  `AGENTS.md` names them.
+- A feature across repos keeps its issue in the lead repo, naming the repos in merge order;
+  it has one branch name and a PR per repo.
+- Issue types Epic and Feature where the host offers them; else the epic's title opens with
+  `Epic <nn>:`.
+- An open question is an issue in the milestone, from `templates/question.md`.
+- A decision lives in the narrowest issue it governs.
+
+## Posting
+
+1. Make a new epic's issue from the planner's epic file, and its milestone in each repo the epic
+   changes, with `gh`.
+2. `epc plan post <epic> <file>...` posts the feature files in merge order, in the epic's
+   milestone, as its sub-issues; `--before <item>` places them ahead of a sub-issue, and
+   `--close <item>` closes an issue they supersede.
+
+## Task ids
+
+A feature's tasks are numbered by its issue: issue `<n>` holds tasks `<n>.1`, `<n>.2` and on.
+Merge order is the epic's sub-issue order, so inserting a feature renumbers nothing. A feature
+numbered otherwise keeps its numbers.
+
+## Open features
+
+A task added to an open feature is a new numbered task section and a Planned task line in its
+issue. Work folds into an open task where it fits; a Planned task a later one covers goes, its
+line and section with it.

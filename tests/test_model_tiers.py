@@ -62,6 +62,10 @@ class ModelTiersTest(unittest.TestCase):
                 self.assertIn(tier, ("worker", "senior", "senior and worker"))
         self.assertEqual(dict((r[0], r[2]) for r in rows)["Final review"], "senior and worker")
 
+    def test_the_role_table_gives_planning_to_the_senior_tier_planner(self):
+        rows = role_table(DELIVER.read_text(encoding="utf-8"))
+        self.assertEqual(rows[0], ["Plan an epic", "`planner`", "senior"])
+
 
 if __name__ == "__main__":
     unittest.main()

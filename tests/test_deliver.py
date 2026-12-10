@@ -15,13 +15,10 @@ from test_model_tiers import MODEL  # noqa: E402
 SECTIONS = ["Sizing", "Plan", "Stacking", "Task loop", "Stop rules", "Final review", "The user's items", "The host",
             "Close", "Resuming", "Notes"]
 TEMPLATE_SECTIONS = {
-    "epic.md": ["Features", "Open items", "Aim", "Delivers", "Leaves out", "Releases", "Decisions"],
-    "feature.md": ["Tasks", "Decisions", "<n> <title>"],
-    "question.md": ["Options", "Decides"],
     "pr.md": ["Needs attention", "Delivers", "Verification", "Review"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 148
+LENGTH = 145
 SPAN = re.compile(r"`([^`]*)`")
 
 
@@ -92,12 +89,6 @@ class DeliverTest(unittest.TestCase):
                       "starts.", section(self.raw, "Sizing"))
         self.assertIn("A change is a feature of one task.", section(self.raw, "Sizing"))
 
-    def test_the_skills_tasks_carry_their_spec_sections_and_acceptance_entries(self):
-        self.assertIn("and the spec sections and acceptance entries, where `AGENTS.md` names them.",
-                      section(self.raw, "Plan"))
-        self.assertIn("- **Spec**: <spec sections and acceptance entries>",
-                      (TEMPLATES / "feature.md").read_text(encoding="utf-8"))
-
     def test_the_skill_runs_the_base_check_the_epic_preconditions_and_the_design_gate_before_a_features_first_task(self):
         self.assertIn("Before a feature's first task, the base check passes in its worktree and the epic preconditions "
                       "`AGENTS.md` names hold. Each screen the feature needs is accepted, where `AGENTS.md` names "
@@ -148,7 +139,7 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_skill_runs_epc_pr_ready_after_check_merge_and_the_final_review_watches_a_pending_check_and_arms_the_watch_it_prints_once_it_marks_the_pr_ready(self):
         close = section(self.raw, "Close")
-        steps = ("1. `check.merge`, then the final review; after its last fix task, `check.merge` on the head.", "3. `epc pr ready <n>`; where it refuses on a pending check, `epc watch --pr <n>`, then "
+        steps = ("2. `check.merge`, then the final review; after its last fix task, `check.merge` on the head.", "4. `epc pr ready <n>`; where it refuses on a pending check, `epc watch --pr <n>`, then "
                  "`epc pr ready <n>` again. Once it marks the PR ready, arm the command it prints last.")
         self.assertLess(close.index(steps[0]), close.index(steps[1]))
         self.assertEqual(self.text.count("--pr"), 1)
@@ -206,10 +197,6 @@ class DeliverTest(unittest.TestCase):
                       "with `-` for each space.", section(self.raw, "Notes"))
         self.assertIn("The epic's close checks its standing note is empty, then deletes it.", section(self.raw, "Close"))
 
-    def test_the_skill_names_issue_types_with_a_title_convention_where_the_host_has_none(self):
-        self.assertIn("Issue types Epic and Feature where the host offers them; else the epic's title opens with "
-                      "`Epic <nn>:`.", section(self.raw, "Plan"))
-
     def test_the_skill_names_no_label_and_no_milestone_review(self):
         self.assertNotRegex(self.text, r"(?i)\blabel")
         self.assertNotRegex(self.text, r"(?i)milestone review|milestone and final review|at each milestone")
@@ -221,6 +208,32 @@ class DeliverTest(unittest.TestCase):
                 text = (TEMPLATES / name).read_text(encoding="utf-8")
                 self.assertEqual(re.findall(r"(?m)^#+ (.+)$", text), sections)
                 self.assertIn(f"`templates/{name}`", self.raw)
+
+    def test_the_deliver_skill_points_its_plan_section_at_the_plan_skill_within_its_line_limit(self):
+        plan = section(self.raw, "Plan")
+        self.assertIn("The plan skill plans: sizing, research, the planner's brief, the issues and their posting.",
+                      plan)
+        self.assertIn("A plan change during a task is a re-plan.", plan)
+        self.assertNotIn("templates/", plan)
+        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
+
+    def test_the_deliver_skill_puts_a_decision_to_the_user_as_options_with_the_recommendation_first_each_unfamiliar_term_explained_inside_its_option_and_records_the_answer_as_a_decision(self):
+        self.assertIn("A decision put to the user, in planning or on a design question mid-session, is a short table "
+                      "of options, the recommendation first, each unfamiliar term explained in one line inside its "
+                      "option. Each answer and ruling becomes a Decision on the narrowest issue it governs, stated as "
+                      "current ground truth.", section(self.raw, "The user's items"))
+
+    def test_the_deliver_skill_puts_every_question_for_the_user_as_an_item_taking_a_sensible_default_and_going_on_with_work_that_depends_on_no_answer(self):
+        self.assertIn("Every question for the user is an item on the feature's PR or issue, the user in the session "
+                      "or not. With a sensible default, take it and raise the item to confirm; work that depends on "
+                      "no answer goes on.", section(self.raw, "The user's items"))
+
+    def test_the_deliver_skill_moves_each_lasting_decision_into_the_repos_docs_or_the_epics_decisions_at_close(self):
+        close = section(self.raw, "Close")
+        step = ("1. Each of the feature's Decisions that outlives it moves into the repo's docs, through a task, or "
+                "into the epic's Decisions, so briefs point at open issues and docs.")
+        self.assertIn(step, close)
+        self.assertLess(close.index(step), close.index("2. `check.merge`"))
 
     def test_the_skills_length_stays_at_or_below_the_length_the_test_records(self):
         self.assertLessEqual(len(self.raw.splitlines()), LENGTH)

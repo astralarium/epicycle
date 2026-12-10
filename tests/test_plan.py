@@ -1,0 +1,162 @@
+"""The plan skill and its templates."""
+
+import re
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PLAN = ROOT / "skills" / "plan" / "SKILL.md"
+TEMPLATES = ROOT / "skills" / "plan" / "templates"
+sys.path.insert(0, str(ROOT / "tests"))
+sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import body as issue_body, tracking  # noqa: E402
+from test_agents import PLANNER_DUTIES, REVIEWER_DUTIES  # noqa: E402
+from test_deliver import SPAN, epc_help, flat, section  # noqa: E402
+from test_model_tiers import MODEL  # noqa: E402
+
+SECTIONS = ["Sizing", "Research", "Brief", "The user's decisions", "Issues", "Posting", "Task ids", "Open features"]
+TEMPLATE_SECTIONS = {
+    "epic.md": ["Features", "Open items", "Aim", "Delivers", "Leaves out", "Releases", "Decisions"],
+    "feature.md": ["Needs attention", "Tasks", "Decisions", "N.1 <title>"],
+    "question.md": ["Options", "Decides"],
+}
+# The skill's length as it stands; a change that grows the skill fails here.
+LENGTH = 83
+
+
+class PlanTest(unittest.TestCase):
+    def setUp(self):
+        self.raw = PLAN.read_text(encoding="utf-8")
+        self.text = flat(self.raw)
+
+    def test_the_plan_skill_holds_its_sections_in_order(self):
+        self.assertEqual(re.findall(r"(?m)^## (.+)$", self.raw), SECTIONS)
+
+    def test_the_plan_skills_length_stays_at_or_below_the_length_its_test_records(self):
+        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
+
+    def test_the_plan_skill_sizes_each_piece_of_scope_as_a_decision_a_task_in_an_open_feature_a_new_feature_or_an_epic(self):
+        self.assertIn("Each piece of scope is one of: - a Decision only; - a task in an open feature; - a new feature; "
+                      "- an epic.", section(self.raw, "Sizing"))
+
+    def test_the_plan_skill_gives_a_task_introducing_a_rule_with_conditions_to_the_planner_and_a_settled_task_to_the_orchestrator(self):
+        sizing = section(self.raw, "Sizing")
+        self.assertIn("You write a Decision, a task in an open feature and a one-task change where the task's rule is "
+                      "settled.", sizing)
+        self.assertIn("A task introducing a rule with conditions goes to the planner, however small, as do a new "
+                      "feature and an epic.", sizing)
+
+    def test_the_plan_skill_sends_a_task_whose_review_reaches_a_second_round_on_a_design_question_back_to_the_planner(self):
+        self.assertIn("A task whose review reaches a second round on a design question, a code slip aside, goes back "
+                      "to the planner.", section(self.raw, "Sizing"))
+
+    def test_the_plan_skill_runs_research_as_its_first_step_and_on_its_own(self):
+        self.assertIn("Research is planning's first step, and it also runs on its own.", section(self.raw, "Research"))
+        self.assertLess(SECTIONS.index("Research"), SECTIONS.index("Brief"))
+
+    def test_the_plan_skill_keeps_research_findings_in_local_notes_and_records_only_the_users_decisions_as_decisions(self):
+        research = section(self.raw, "Research")
+        self.assertIn("a research report file in local notes.", research)
+        self.assertIn("Its findings stay in local notes; only what the user decides becomes a Decision.", research)
+
+    def test_the_plan_skill_briefs_the_planner_with_the_scope_and_a_plan_file_in_the_session_scratchpad(self):
+        brief = section(self.raw, "Brief")
+        for part in ("the scope and the epic, its Decisions and its base branch;",
+                     "the spec sections, increments and accepted designs `AGENTS.md` names;",
+                     "the research report, where one exists;", "the plan file, in the session scratchpad."):
+            with self.subTest(part=part):
+                self.assertIn(part, brief)
+
+    def test_the_plan_skill_puts_the_foundational_changes_and_the_open_questions_to_the_user_before_any_issue_opens(self):
+        decisions = section(self.raw, "The user's decisions")
+        self.assertIn("Before any issue opens, bring the user the plan's foundational changes and open questions, each "
+                      "decision in the form deliver's The user's items gives.", decisions)
+        self.assertLess(SECTIONS.index("The user's decisions"), SECTIONS.index("Posting"))
+
+    def test_the_plan_skill_briefs_the_planner_writing_the_issue_files_with_the_templates_path_and_the_issue_rules(self):
+        self.assertIn("to write the issue files to a folder in the session scratchpad. That brief gives the path of "
+                      "this skill's `templates/` folder and the rules of Issues: each title's form and a feature's "
+                      "fields.", section(self.raw, "The user's decisions"))
+
+    def test_the_plan_skill_has_the_orchestrator_adopt_a_low_stakes_recommendation_and_say_so(self):
+        self.assertIn("Adopt a low-stakes recommendation yourself and say so.", section(self.raw, "The user's decisions"))
+
+    def test_the_plan_skill_has_the_orchestrator_make_a_new_epics_issue_and_milestones_with_gh_then_post_the_feature_files_with_epc_plan_post(self):
+        posting = section(self.raw, "Posting")
+        make = ("1. Make a new epic's issue from the planner's epic file, and its milestone in each repo the epic "
+                "changes, with `gh`.")
+        post = ("2. `epc plan post <epic> <file>...` posts the feature files in merge order, in the epic's milestone, "
+                "as its sub-issues;")
+        self.assertIn(make, posting)
+        self.assertLess(posting.index(make), posting.index(post))
+
+    def test_the_plan_skill_numbers_a_features_tasks_by_its_issue_and_takes_merge_order_from_the_epics_sub_issues(self):
+        ids = section(self.raw, "Task ids")
+        self.assertIn("A feature's tasks are numbered by its issue: issue `<n>` holds tasks `<n>.1`, `<n>.2` and on.",
+                      ids)
+        self.assertIn("Merge order is the epic's sub-issue order, so inserting a feature renumbers nothing.", ids)
+
+    def test_the_plan_skill_adds_a_task_to_an_open_feature_as_a_numbered_task_section_and_a_planned_task_line_and_drops_a_planned_task_a_later_one_covers(self):
+        open_features = section(self.raw, "Open features")
+        self.assertIn("A task added to an open feature is a new numbered task section and a Planned task line in its "
+                      "issue.", open_features)
+        self.assertIn("a Planned task a later one covers goes, its line and section with it.", open_features)
+
+    def test_the_plan_skill_states_the_issue_rules(self):
+        issues = section(self.raw, "Issues")
+        for rule in ("The epic issue, from `templates/epic.md`, sits in the lead repo.",
+                     "whose description holds `Epic: <owner>/<repo>#<n>`; a public repo's milestone names no private "
+                     "epic.",
+                     "and the spec sections and acceptance entries, where `AGENTS.md` names them.",
+                     "A feature across repos keeps its issue in the lead repo, naming the repos in merge order;",
+                     "Issue types Epic and Feature where the host offers them; else the epic's title opens with "
+                     "`Epic <nn>:`.",
+                     "An open question is an issue in the milestone, from `templates/question.md`.",
+                     "A decision lives in the narrowest issue it governs."):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, issues)
+
+    def test_the_plan_skill_states_no_duty_the_planner_or_reviewer_agent_states(self):
+        for pattern in list(PLANNER_DUTIES.values()) + list(REVIEWER_DUTIES.values()):
+            with self.subTest(duty=pattern):
+                self.assertNotRegex(self.text, pattern)
+
+    def test_the_plan_skill_names_no_model(self):
+        self.assertIsNone(MODEL.search(self.raw))
+
+    def test_each_epc_command_and_option_the_plan_skill_names_is_one_epc_accepts(self):
+        spans = [s for s in SPAN.findall(self.raw) if s.startswith("epc ")]
+        self.assertTrue(spans)
+        for span in spans:
+            words = span.split()[1:]
+            command = [w for w in words[:2] if re.fullmatch(r"[a-z]+", w)]
+            with self.subTest(span=span):
+                status, usage = epc_help(*command)
+                self.assertEqual(status, 0)
+                self.assertRegex(usage, r"(?m)^%s( |$)" % re.escape(" ".join(("epc", *command))))
+        for option in ("--before", "--close"):
+            with self.subTest(option=option):
+                self.assertIn(f"`{option} <item>`", self.raw)
+                self.assertIn(option, epc_help("plan", "post")[1])
+
+    def test_the_feature_template_holds_needs_attention_ahead_of_tasks_and_numbers_its_tasks_n_1_and_on(self):
+        text = (TEMPLATES / "feature.md").read_text(encoding="utf-8")
+        self.assertLess(text.index("\n## Needs attention\n"), text.index("\n## Tasks\n"))
+        self.assertIn("\n## Needs attention\n\n%s\n" % tracking.IDLE, text)
+        self.assertIsNone(issue_body.pending(text))
+        self.assertIn("\n- [ ] N.1 <title>: Planned\n", text)
+        self.assertIn("\n## N.1 <title>\n", text)
+        self.assertIn("- **Spec**: <spec sections and acceptance entries>", text)
+
+    def test_each_templates_headings_are_exactly_its_sections_and_the_skill_holding_it_names_it(self):
+        self.assertEqual(sorted(p.name for p in TEMPLATES.iterdir()), sorted(TEMPLATE_SECTIONS))
+        for name, sections in TEMPLATE_SECTIONS.items():
+            with self.subTest(template=name):
+                text = (TEMPLATES / name).read_text(encoding="utf-8")
+                self.assertEqual(re.findall(r"(?m)^#+ (.+)$", text), sections)
+                self.assertIn(f"`templates/{name}`", self.raw)
+
+
+if __name__ == "__main__":
+    unittest.main()

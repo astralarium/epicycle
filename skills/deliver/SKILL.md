@@ -10,7 +10,7 @@ A result a subagent reports counts once you rerun it.
 
 | Role                      | Agent                        | Tier              |
 | ------------------------- | ---------------------------- | ----------------- |
-| Plan an epic              | general-purpose subagent     | senior            |
+| Plan an epic              | `planner`                    | senior            |
 | Implement a task          | `implementer`                | worker            |
 | Review a task             | `reviewer`                   | worker            |
 | Final review              | `reviewer`, one of each tier | senior and worker |
@@ -28,20 +28,8 @@ A result a subagent reports counts once you rerun it.
 
 ## Plan
 
-- A senior-tier subagent writes the epic issue and its feature issues, as sub-issues, from
-  `templates/epic.md` and `templates/feature.md`, following the spec, increments and accepted
-  designs `AGENTS.md` names. You write a change's feature issue.
-- The epic issue sits in the lead repo. Each repo the epic changes holds its milestone, whose
-  description holds `Epic: <owner>/<repo>#<n>`; a public repo's milestone names no private epic.
-- A feature gives its branch, base and repos; each task one repo, goal, interface, files,
-  acceptance tests named as sentences, check and Verified by, and the spec sections and
-  acceptance entries, where `AGENTS.md` names them.
-- A feature across repos keeps its issue in the lead repo, naming the repos in merge order;
-  it has one branch name and a PR per repo.
-- Issue types Epic and Feature where the host offers them; else the epic's title opens with
-  `Epic <nn>:`.
-- An open question is an issue in the milestone, from `templates/question.md`.
-- A decision lives in the narrowest issue it governs. A plan change during a task is a re-plan.
+The plan skill plans: sizing, research, the planner's brief, the issues and their posting. A
+plan change during a task is a re-plan.
 
 ## Stacking
 
@@ -117,6 +105,13 @@ one, or a fifth iteration ends with one, those left go to the user as an item in
   prints last. At each exit, act on the changed items and re-arm from the watch's last line,
   `since <time>`, until the item is done. Your own writes it reports need no action.
 - A harness without background commands, or a watch exiting 1, keeps the reads of Resuming.
+- A decision put to the user, in planning or on a design question mid-session, is a short table
+  of options, the recommendation first, each unfamiliar term explained in one line inside its
+  option. Each answer and ruling becomes a Decision on the narrowest issue it governs, stated as
+  current ground truth.
+- Every question for the user is an item on the feature's PR or issue, the user in the session
+  or not. With a sensible default, take it and raise the item to confirm; work that depends on
+  no answer goes on.
 
 ## The host
 
@@ -125,13 +120,15 @@ Work on the repo's own branches. Leave the bookkeeping the conventions block lis
 
 ## Close
 
-1. `check.merge`, then the final review; after its last fix task, `check.merge` on the head.
-2. Make the PR body final from `templates/pr.md`: read it (`epc pr view <n>`) right before
+1. Each of the feature's Decisions that outlives it moves into the repo's docs, through a task,
+   or into the epic's Decisions, so briefs point at open issues and docs.
+2. `check.merge`, then the final review; after its last fix task, `check.merge` on the head.
+3. Make the PR body final from `templates/pr.md`: read it (`epc pr view <n>`) right before
    the write (`gh pr edit <n> --body-file -`), keeping its Feature line and its checked
    boxes. Its Review section holds each ruling with its evidence.
-3. `epc pr ready <n>`; where it refuses on a pending check, `epc watch --pr <n>`, then
+4. `epc pr ready <n>`; where it refuses on a pending check, `epc watch --pr <n>`, then
    `epc pr ready <n>` again. Once it marks the PR ready, arm the command it prints last.
-4. The user merges; then `epc sync`.
+5. The user merges; then `epc sync`.
 
 The epic's close checks its standing note is empty, then deletes it.
 
