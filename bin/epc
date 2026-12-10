@@ -91,8 +91,8 @@ epc pr ready <item> [-R <owner>/<repo>]
 epc plan post <epic> [--before <item>] [--close <item>]... <file>...
   Post each file, its title line, a blank line and its body, as an issue of the epic's repo, in
   order: in the milestone naming the epic, typed Feature where offered, the epic's last sub-issue
-  or ahead of --before. Task ids N.<k> take the issue's number, a later Base line naming its branch
-  #<n>. Each --close item closes as not planned, naming the posted issues. Ends with epic refresh.
+  or ahead of --before, with its Epic line. Task ids N.<k> take its number, a later Base naming its
+  branch #<n>. Each --close item closes as not planned. Rerun the same files to finish a failed post.
 
 epc epic refresh <item> [-R <owner>/<repo>]
   Rewrite the epic's lists: its features with their PRs, its milestones' other open issues.

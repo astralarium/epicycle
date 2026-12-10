@@ -2,15 +2,19 @@
 
 A file is its title line, a blank line, then its body. Each issue goes in the milestone whose
 description names the epic, typed Feature where the repo offers it, the epic's last sub-issue or
-ahead of --before. Its body's task ids N.<k> take its number; a later file's Base line naming its
-branch takes `#<n>`. Each --close item closes as not planned, naming the posted issues, and leaves
-the epic's sub-issues. It ends with epc epic refresh of the epic.
+ahead of --before. Its body gains the line `- Epic: #<n>`, and its task ids N.<k> outside code
+spans and fenced blocks take its number; a later file's Base line naming its branch takes `#<n>`.
+An open issue of the milestone holding a file's title and body is that file posted before: a rerun
+completes it.
+Each --close item closes as not planned, naming the plan's issues, and leaves the epic's
+sub-issues. It ends with epc epic refresh of the epic.
 
 Usage: epc plan post <epic> [--before <item>] [--close <item>]... <file>...
 
 Environment: those of epicycle.provider.
 """
 
+import itertools
 import re
 import shlex
 import sys
@@ -24,6 +28,9 @@ from epicycle.tracking import BASE_LINE, title_branch
 ISSUE_TYPE = "Feature"
 # A task id of a feature file, N.<k>; its N takes the issue's number.
 TASK_ID = re.compile(r"(?<![\w.])N\.(?=[0-9])")
+# A feature's Epic line.
+EPIC_LINE = re.compile(r"\s*(?:-\s+)?Epic:.*")
+BACKTICKS = re.compile(r"`+")
 
 
 @dataclass
@@ -74,6 +81,43 @@ def rebased(text, posted):
     return "\n".join(lines)
 
 
+def outside_spans(line, edit):
+    """line with edit applied to each part outside its code spans."""
+    runs = list(BACKTICKS.finditer(line))
+    out, done, at = [], 0, 0
+    while at < len(runs):
+        opening = runs[at]
+        closing = next((run for run in runs[at + 1:] if len(run.group()) == len(opening.group())), None)
+        if closing is None:
+            at += 1
+            continue
+        out += [edit(line[done:opening.start()]), line[opening.start():closing.end()]]
+        done = closing.end()
+        at = runs.index(closing) + 1
+    return "".join(out) + edit(line[done:])
+
+
+def filled(text, number):
+    """text with its task ids N.<k> outside code spans and fenced blocks numbered number.<k>."""
+    lines = text.split("\n")
+    for index in body.unfenced(lines):
+        lines[index] = outside_spans(lines[index], lambda part: TASK_ID.sub(f"{number}.", part))
+    return "\n".join(lines)
+
+
+def with_epic(text, number):
+    """text with the Epic line `- Epic: #<number>` in place of its own ahead of its first heading,
+    else as its first line."""
+    lines = text.split("\n")
+    line = f"- Epic: #{number}"
+    head = list(itertools.takewhile(lambda index: not body.HEADING.match(lines[index]), body.unfenced(lines)))
+    index = next((index for index in head if EPIC_LINE.fullmatch(lines[index])), None)
+    if index is None:
+        return "\n".join([line, *lines])
+    lines[index] = line
+    return "\n".join(lines)
+
+
 def item_ref(text, repo):
     """(owner/repo, number) of an item's name; a bare number is of repo."""
     try:
@@ -84,22 +128,32 @@ def item_ref(text, repo):
 
 
 def milestone_of(session, repo, ref):
-    """The number of repo's open milestone whose description names the epic ref."""
+    """repo's open milestone whose description names the epic ref."""
     found = [milestone for milestone in session.milestones(repo, "open")
              if key(ref) in map(key, epic.epics_named(milestone.description))]
     if not found:
         raise items.Failure(f"no open milestone of {repo} names {ref[0]}#{ref[1]}; open one whose description "
                             f"holds the line Epic: {ref[0]}#{ref[1]}")
-    return found[0].number
+    return found[0]
 
 
 def named(ref):
     return f"{ref[0]}#{ref[1]}"
 
 
+@dataclass
+class Checked:
+    """What a post reads before any write."""
+
+    milestone: int  # the number of the milestone naming the epic
+    ahead: object  # the --before sub-issue's Details; None without --before
+    closing: list  # the --close items' Details
+    subs: list  # the epic's sub-issues' Details
+    earlier: dict  # branch -> the Details of its file posted before
+
+
 def checked(session, repo, number, plans, before, closes):
-    """(the milestone number, the --before sub-issue or None, the --close items, the epic's
-    sub-issues) of a post, read before any write; refuses a post the host or the plans rule out."""
+    """The Checked of a post; refuses a post the host or the plans rule out."""
     epic.epic_issue(session, repo, number)
     milestone = milestone_of(session, repo, (repo, number))
     subs = session.sub_issues(repo, number)
@@ -118,57 +172,77 @@ def checked(session, repo, number, plans, before, closes):
         if twin is not None:
             raise items.Failure(f"{plan.path} and {twin.path} each name {plan.branch}; drop one")
     closed = {item.key for item in closing}
+    held = {}
     for issue in session.open_issues(repo):
-        branch = title_branch(issue.title)
-        held = [plan.path for plan in plans if plan.branch == branch]
-        if held and issue.key not in closed and session.trusted(issue.repo, issue.author):
-            raise items.Failure(f"{held[0]}: {branch} has the open feature issue {issue.reference}; "
-                                "close it with --close, or drop the file")
-    return milestone, ahead, closing, subs
+        if issue.key not in closed and session.trusted(issue.repo, issue.author):
+            held.setdefault(title_branch(issue.title), []).append(issue)
+    earlier, branches = {}, {}
+    for plan in plans:
+        for issue in held.get(plan.branch, ()):
+            if posted_before(issue, plan, milestone, number, branches):
+                earlier[plan.branch] = issue
+                branches[plan.branch] = issue.number
+            else:
+                raise items.Failure(f"{plan.path}: {plan.branch} has the open feature issue {issue.reference}; "
+                                    "close it with --close, or drop the file")
+    return Checked(milestone.number, ahead, closing, subs, earlier)
+
+
+def posted_before(issue, plan, milestone, number, branches):
+    """Whether issue is plan posted before in milestone of the epic number: its title, and its body
+    as posted with branches (branch -> issue number) posted ahead of it."""
+    if issue.title != plan.title or issue.milestone != milestone.title:
+        return False
+    expected = with_epic(rebased(plan.body, branches), number)
+    return filled(issue.body.replace("\r\n", "\n"), issue.number).rstrip() == filled(expected, issue.number).rstrip()
 
 
 def post(session, repo, number, plans, before, closes, repos, out=sys.stdout):
     """Posts plans as issues of repo, the epic repo#number's sub-issues, ahead of before's (a
-    reference) where given; closes closes' items; refreshes the epic. A failed step stops the post,
-    naming each step left undone."""
-    milestone, ahead, closing, subs = checked(session, repo, number, plans, before, closes)
+    reference) where given, completing a plan's issue posted before; closes closes' items;
+    refreshes the epic. A failed step stops the post, naming each step left undone and the rerun
+    completing it."""
+    found = checked(session, repo, number, plans, before, closes)
     epic_name = f"{repo}#{number}"
     place = f"its place among {epic_name}'s sub-issues"
+    placed = {sub.key for sub in found.subs}
     posted, branches = [], {}
     # reference -> its steps still to do, in order.
     todo = {}
     failing = ""
     try:
         for plan in plans:
-            failing = f"posting {plan.path}"
-            text = rebased(plan.body, branches)
-            issue = session.create_issue(repo, plan.title, text, ISSUE_TYPE, milestone)
+            issue = found.earlier.get(plan.branch)
+            if issue is None:
+                failing = f"posting {plan.path}"
+                text = with_epic(rebased(plan.body, branches), number)
+                issue = session.create_issue(repo, plan.title, text, ISSUE_TYPE, found.milestone)
             posted.append(issue)
             branches[plan.branch] = issue.number
-            filled = TASK_ID.sub(f"{issue.number}.", text)
-            steps = todo[issue.reference] = [*(["its task ids"] if filled != text else []), place]
-            if filled != text:
-                failing = f"{issue.reference}: {steps[0]}"
-                session.edit_body(repo, issue.number, lambda _: filled)
-                steps.pop(0)
+            steps = todo[issue.reference] = ["its task ids", *([place] if issue.key not in placed else [])]
             failing = f"{issue.reference}: {steps[0]}"
-            session.add_sub_issue(repo, number, issue, ahead)
+            session.edit_body(repo, issue.number, lambda held: filled(held, issue.number))
             steps.pop(0)
+            if steps:
+                failing = f"{issue.reference}: {steps[0]}"
+                session.add_sub_issue(repo, number, issue, found.ahead)
+                steps.pop(0)
             print(f"{issue.reference} posted: {plan.title}", file=out)
         names = ", ".join(f"#{issue.number}" for issue in posted)
-        for item in closing:
-            todo[item.reference] = ["the comment naming the posted issues", "its close as not planned",
-                                    *([f"its removal from {epic_name}'s sub-issues"]
-                                      if item.key in {sub.key for sub in subs} else [])]
+        for item in found.closing:
+            todo[item.reference] = [*(["the comment naming the posted issues", "its close as not planned"]
+                                      if item.state != "closed" else []),
+                                    *([f"its removal from {epic_name}'s sub-issues"] if item.key in placed else [])]
         todo[epic_name] = ["its lists: epc epic refresh " + epic_name]
-        for item in closing:
+        for item in found.closing:
             steps = todo[item.reference]
-            failing = f"{item.reference}: {steps[0]}"
-            session.comment(item.repo, item.number, f"Superseded by {names}.")
-            steps.pop(0)
-            failing = f"{item.reference}: {steps[0]}"
-            session.close_issue(item.repo, item.number, "not_planned")
-            steps.pop(0)
+            if item.state != "closed":
+                failing = f"{item.reference}: {steps[0]}"
+                session.comment(item.repo, item.number, f"Superseded by {names}.")
+                steps.pop(0)
+                failing = f"{item.reference}: {steps[0]}"
+                session.close_issue(item.repo, item.number, "not_planned")
+                steps.pop(0)
             if steps:
                 failing = f"{item.reference}: {steps[0]}"
                 session.remove_sub_issue(repo, number, item)
@@ -180,11 +254,13 @@ def post(session, repo, number, plans, before, closes, repos, out=sys.stdout):
         parts = [f"{reference} lacks {', '.join(steps)}" for reference, steps in todo.items() if steps]
         left = [plan.path for plan in plans[len(posted):]]
         if left:
-            rerun = ["epc", "plan", "post", epic_name, *(["--before", named(before)] if before else []),
-                     *(arg for item in closing for arg in ("--close", item.reference)), *map(shlex.quote, left)]
-            parts.append(f"files left {', '.join(left)}: {' '.join(rerun)}")
+            parts.append(f"files left {', '.join(left)}")
+        rerun = ["epc", "plan", "post", epic_name, *(["--before", named(before)] if before else []),
+                 *(arg for item in found.closing for arg in ("--close", item.reference)),
+                 *(shlex.quote(plan.path) for plan in plans)]
         done = ", ".join(issue.reference for issue in posted) or "none"
-        raise items.Failure(f"{failing} failed: {error}; posted {done}; still to do: {'; '.join(parts)}") from None
+        raise items.Failure(f"{failing} failed: {error}; posted {done}; still to do: {'; '.join(parts)}; "
+                            f"rerun {' '.join(rerun)}") from None
 
 
 def main(text, before, closes, files, cwd=".", out=sys.stdout):
