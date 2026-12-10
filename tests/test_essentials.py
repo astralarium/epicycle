@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 
 # The header's length in lines as it stands; a change that grows the header fails here.
-HEADER_LENGTH = 132
+HEADER_LENGTH = 137
 SECTIONS = ["Install", "Usage", "Commands"]
 COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
             "worktree squash", "worktree merge", "worktree remove", "worktree list", "watch", "pr view", "issue view",
@@ -187,13 +187,16 @@ class EssentialsTest(KitTest):
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         text = " ".join(result.stdout.split())
-        for said in ("--plan prints each step --apply takes and the --apply command; both write nothing",
-                     "--apply builds the workspace in dir (default: here), adds and moves what the answers name, commits "
-                     "each adopted repo's adoption task, then prints the action items and the next step; a rerun "
-                     "resumes",
+        for said in ("the questions, each with its default and JSON key",
+                     "--plan prints --apply's steps and command. Plain setup and --plan write nothing and stop on a missing "
+                     "prerequisite",
+                     "--apply builds the workspace, adds and moves what the answers name, then names the session's "
+                     "restart; in the workspace it commits each adopted repo's task, then prints its action items and "
+                     "next step; a rerun resumes",
                      "--end <repo> ends that repo's adoption",
                      '--plan and --apply read JSON on stdin: {"dir": <dir>, "move": {<entry>: <path>}, "repos": '
-                     '{<name>: {"url": <url>, "adopt": false | <epicycle.json keys>, "skip_setup": true}}}'):
+                     '{<name>: {"url": <url>, "adopt": false | <epicycle.json keys>, "skip_setup": true}}}',
+                     "defaults: dir here, adopt {} where the repo can, each entry stays"):
             with self.subTest(said=said):
                 self.assertIn(said, text)
         self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
@@ -210,6 +213,20 @@ class EssentialsTest(KitTest):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(said, " ".join(result.stdout.split()))
         self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
+
+    def test_epc_setup_h_names_skip_setups_effect_and_the_refusals_of_apply_and_end(self):
+        result = subprocess.run([sys.executable, "-B", str(EPC), "setup", "-h"], cwd=self.dir, env=self.env,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = " ".join(result.stdout.split())
+        for said in ("skip_setup commits checkout.setup unrun",
+                     "It stops in one line at a failing checkout setup or check, or origin's chore/epicycle from a past "
+                     "adoption",
+                     "it refuses empty stdin or stale answers, naming --plan, and, like --end, a missing Python 3.9+ "
+                     "or gh login",
+                     "it refuses a repo outside an open adoption or whose PR merged"):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
 
     def test_epc_host_setup_h_states_dry_run_and_yes_within_the_headers_recorded_length(self):
         result = subprocess.run([sys.executable, "-B", str(EPC), "host", "setup", "-h"], cwd=self.dir, env=self.env,
@@ -246,6 +263,26 @@ class EssentialsTest(KitTest):
             with self.subTest(field=field):
                 self.assertNotRegex(readme, r'"%s"\s*:' % re.escape(field))
         self.assertNotRegex(readme, r"\b(check|checkout)\.\w")
+
+
+class UnmanagedTermTest(unittest.TestCase):
+    """The kit's name for a repo whose default branch holds no epicycle.json."""
+
+    def test_no_file_of_bin_lib_skills_blocks_agents_tests_or_the_docs_names_a_guest(self):
+        word = "gu" + "est"
+        files = [path for folder in ("bin", "lib", "skills", "blocks", "agents", "tests", "docs")
+                 for path in (ROOT / folder).rglob("*") if path.is_file() and "__pycache__" not in path.parts]
+        files += sorted(ROOT.glob("*.md"))
+        # This test's own name states the sentence it checks.
+        named = [str(path.relative_to(ROOT)) for path in files
+                 if word in str(path.relative_to(ROOT)).lower()
+                 or word in path.read_text(encoding="utf-8", errors="replace").replace(self._testMethodName, "").lower()]
+        self.assertEqual(named, [])
+
+    def test_development_md_states_an_unmanaged_repo_and_what_the_workspaces_entry_holds_for_it(self):
+        text = " ".join((ROOT / "DEVELOPMENT.md").read_text(encoding="utf-8").split())
+        self.assertIn("A repo holding no `epicycle.json` is unmanaged: the workspace's entry for it holds its check "
+                      "and checkout commands.", text)
 
 
 if __name__ == "__main__":

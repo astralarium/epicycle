@@ -1779,7 +1779,6 @@ class Plan:
             return out
         out.append(f"each repo's own agent settings ({REPO_ONLY}) load only in sessions opened in that repo; move "
                    f"what the workspace needs to {self.root}")
-        out.append(f"open sessions at {self.root}")
         return out
 
     def lines(self, refusals=True):

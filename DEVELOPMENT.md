@@ -5,10 +5,10 @@ fields: the `bin/epc` header.
 
 ## Setup
 
-The kit runs on git 2.39 or later and Python 3.9 or later. Git 2.39 is the oldest the kit tests, Debian 12's;
-`git merge-tree --write-tree` needs 2.38. The floor rises only for a git feature the kit needs, its reason
-stated here. `GIT_FLOOR` in `lib/epicycle/config.py` holds it: the commands that change a workspace refuse a
-git below it, and `epc doctor` names one.
+The kit runs on git 2.39 or later and Python 3.9 or later. Git 2.39 is the oldest the kit tests,
+Debian 12's; `git merge-tree --write-tree` needs 2.38. The floor rises only for a git feature
+the kit needs, its reason stated here. `GIT_FLOOR` in `lib/epicycle/config.py` holds it: the
+commands that change a workspace refuse a git below it, and `epc doctor` names one.
 
 Once per machine, build the kit's workspace:
 
@@ -42,13 +42,13 @@ After editing a block in `blocks/`, copy its text between its markers in `AGENTS
 
 ## The consumer interface
 
-A workspace holds a project's repos and, in `.epicycle/<version>/`, each kit release they pin.
-A repo holding no `epicycle.json` is unmanaged: the workspace's entry for it holds its check and
+A workspace holds a project's repos and, in `.epicycle/<version>/`, each kit release they pin. A
+repo holding no `epicycle.json` is unmanaged: the workspace's entry for it holds its check and
 checkout commands. The workspace's `AGENTS.md`, which the harness writes, imports each repo's
 `AGENTS.md`, and the kit's `conventions` block where no repo's `AGENTS.md` holds it. `epc setup`
-makes the current folder the workspace by default and adopts the repos the user picks: per repo, it commits an
-adoption task on the feature `chore/epicycle` holding `epc install`'s files and the repo's check;
-the deliver skill takes the feature from there.
+makes the current folder the workspace by default and adopts the repos the user picks: per repo,
+it commits an adoption task on the feature `chore/epicycle` holding `epc install`'s files and
+the repo's check; the deliver skill takes the feature from there.
 
 An adopted repo holds for the kit what follows; `epc install` writes the conventions block and
 `CLAUDE.md` where they are missing, and, in a task worktree, a missing config:
