@@ -292,6 +292,11 @@ class DeliveryModelTest(unittest.TestCase):
                       "assignee holds an item for the user, a ready PR is ready to merge, and an issue assigned to "
                       "the user is an item due after the merge.", self.block)
 
+    def test_the_conventions_block_names_a_task_by_its_repo_and_its_branch_and_trailer_by_that_id(self):
+        self.assertIn("A task `<repo>#<n>.<k>`, task `<k>` of the repo's feature issue `<n>`, is a branch "
+                      "`task/<feature branch>/<repo>-<n>.<k>`, landing on its feature as one squashed commit with a "
+                      "`Task: <repo>#<n>.<k>` trailer", self.block)
+
     def test_the_conventions_block_lists_what_epc_does_for_agents(self):
         self.assertIn("`epc` keeps the bookkeeping; leave it to `epc`: the feature issue's task lines, the feature's "
                       "draft PR, the epic's lists, retargeting a PR whose base merged, closing a feature issue once "

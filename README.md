@@ -35,11 +35,11 @@ Workspace folder structure:
 
 ```
 <workspace>/
-  epicycle.json                    workspace config
-  main/<repo>/                     each repo's main checkout
-  <feature>/<repo>/                feature branch worktrees
-  .tasks/<feature>/<task>/<repo>/  task worktrees
-  .notes/                          local notes, untracked
+  epicycle.json                            workspace config
+  main/<repo>/                             each repo's main checkout
+  <feature>/<repo>/                        feature branch worktrees
+  .tasks/<feature>/<repo>-<n>.<k>/<repo>/  task worktrees
+  .notes/                                  local notes, untracked
 ```
 
 ## Commands

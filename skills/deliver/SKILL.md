@@ -61,7 +61,7 @@ first squash opens the draft PR, proposing a `check.commit`: the verify skill's 
 gives one. Where neither gives a check, skip the base check; each task's check and `check.merge`
 are the tasks' tests. Independent tasks with disjoint files run at once; the rest in plan order.
 Worktrees: a feature's `epc worktree add <branch> [--base <ref>] [--repo <name>]`; a task's
-`epc worktree add --task <n> <branch> [--title <title>]`, the title for a fix task.
+`epc worktree add --task <repo>#<n>.<k> <branch> [--title <title>]`, the title for a fix task.
 
 1. **Implement.** A worker-tier `implementer` commits each checked step on the task branch.
 2. **Check.** Rerun the task's check on the branch head. Red: the same implementer gets the
@@ -75,8 +75,8 @@ Worktrees: a feature's `epc worktree add <branch> [--base <ref>] [--repo <name>]
    feature branch unchanged: the implementer merges the feature branch into the task branch
    and fixes it there, the reviewer confirms once, and the squash reruns.
 
-Briefs name the feature issue and the task, and point at files; a fix brief adds the
-findings by ID. A review brief sets goal and scope and lets the reviewer explore.
+Briefs name the task, `<repo>#<n>.<k>`, and its repo's issue, and point at files; a fix brief
+adds the findings by ID. A review brief sets goal and scope and lets the reviewer explore.
 
 ## Stop rules
 

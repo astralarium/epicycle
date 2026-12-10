@@ -78,9 +78,10 @@ Conventional commits: `type(scope): summary`.
 - Headers git writes itself pass: merges, reverts, `fixup!`, `squash!`, `amend!`.
 
 A feature is a branch `<type>/<slug>`, the type its commit type (`fix/block-compare`), reaching
-its base through a PR the user merges with a merge commit. A task is a branch
-`task/<feature branch>/<n>`, landing on its feature as one squashed commit with a `Task: <n>`
-trailer; task branches stay local. A base's new commits land on a feature through
+its base through a PR the user merges with a merge commit. A task `<repo>#<n>.<k>`, task `<k>`
+of the repo's feature issue `<n>`, is a branch `task/<feature branch>/<repo>-<n>.<k>`, landing on
+its feature as one squashed commit with a `Task: <repo>#<n>.<k>` trailer; task branches stay
+local. A base's new commits land on a feature through
 `epc worktree merge` as one merge commit. Commit each step whose check passes. Undo with
 `git revert`.
 Never merge to `main`, force-push, rewrite pushed history, or skip hooks.

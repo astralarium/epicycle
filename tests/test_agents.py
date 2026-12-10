@@ -129,10 +129,10 @@ class AgentsTest(unittest.TestCase):
     def test_the_reviewer_agent_runs_nothing_of_a_fork_pr(self):
         self.assertRegex(flat(body(REVIEWER)), REVIEWER_DUTIES["runs nothing of a fork PR"])
 
-    def test_the_skills_briefs_name_the_feature_issue_and_the_task_and_state_no_duty_an_agent_file_states(self):
+    def test_the_skills_briefs_name_the_task_and_its_repos_issue_and_state_no_duty_an_agent_file_states(self):
         text = flat(body(DELIVER))
-        self.assertIn("Briefs name the feature issue and the task, and point at files; a fix brief adds the findings "
-                      "by ID.", text)
+        self.assertIn("Briefs name the task, `<repo>#<n>.<k>`, and its repo's issue, and point at files; a fix brief "
+                      "adds the findings by ID.", text)
         for pattern in list(IMPLEMENTER_DUTIES.values()) + list(REVIEWER_DUTIES.values()):
             with self.subTest(duty=pattern):
                 self.assertNotRegex(text, pattern)

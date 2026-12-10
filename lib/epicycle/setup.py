@@ -461,7 +461,7 @@ def web_url(details):
 
 
 def parsed(text):
-    """(the Repos line's repos, repo -> (task number, status) of each task line) of an adoption
+    """(the Repos line's repos, repo -> (task id, status) of each task line) of an adoption
     issue's body."""
     repos, tasks = [], {}
     lines = body.lines_of(text)[0]
@@ -480,7 +480,7 @@ class Adoption:
 
     issue: object  # its provider.Details
     repos: list  # its Repos line
-    tasks: dict  # repo -> (task number, status) of its line under Tasks
+    tasks: dict  # repo -> (task id, status) of its line under Tasks
 
     @classmethod
     def of(cls, issue):
@@ -501,11 +501,12 @@ class Adoption:
         return [repo for repo in self.repos if repo not in self.adopting]
 
 
-def following_task(text, number):
-    """The task number after the last under Tasks of text, the body of the issue number."""
+def following_task(text, number, name):
+    """The task id of name after the last task under Tasks of text, the body of the issue number:
+    <name>#<number>.<k>."""
     held = [int(task.rpartition(".")[2]) for task in tracking.task_lines(body.lines_of(text)[0])
-            if task.startswith(f"{number}.") and task.rpartition(".")[2].isdigit()]
-    return f"{number}.{max(held, default=0) + 1}"
+            if task.rpartition("#")[2].startswith(f"{number}.") and task.rpartition(".")[2].isdigit()]
+    return f"{name}#{number}.{max(held, default=0) + 1}"
 
 
 @dataclass
@@ -520,7 +521,7 @@ class Repo:
     primary: Path = None  # its primary checkout, in a workspace
     stage: str = None  # its progress in the adoption, in a workspace
     pull: object = None  # its adoption PR's provider.Details
-    task: str = None  # its task number in the adoption issue
+    task: str = None  # its task id in the adoption issue
     workspace: object = None  # the layout.Workspace holding it, in a workspace
     remote: bool = None  # whether its origin holds the adoption's feature branch; None until read
     added: bool = False  # given a url, the workspace yet to add it
@@ -531,7 +532,7 @@ class Repo:
 
     @property
     def task_branch(self):
-        return f"task/{FEATURE}/{self.task}"
+        return worktree.task_branch(FEATURE, self.task) if self.task else None
 
     @property
     def task_worktree(self):
@@ -1463,7 +1464,7 @@ def ordered(names, order):
 
 def adoption_body(text, number, names, order):
     """text, the body of the adoption issue number, adopting names too: each on its Repos line, in
-    order; a Planned task line <number>.<k> for each lacking one."""
+    order; a Planned task line <name>#<number>.<k> for each lacking one."""
     repos, tasks = parsed(text)
     lines, newline = body.lines_of(text)
     line = f"- Repos: {', '.join(ordered(repos + names, order))}"
@@ -1475,7 +1476,8 @@ def adoption_body(text, number, names, order):
     text = newline.join(lines)
     for name in names:
         if name not in tasks:
-            text = tracking.put(text, following_task(text, number), tracking.PLANNED, "Planned", title=f"Adopt {name}")
+            text = tracking.put(text, following_task(text, number, name), tracking.PLANNED, "Planned",
+                                title=f"Adopt {name}")
     return text
 
 
@@ -1596,7 +1598,7 @@ def adopt(state, repos, answers, host, rerun):
         run_epc(["worktree", "add", FEATURE, "--repo", ",".join(missing)], root, rerun)
     for repo in built:
         if not (repo.task_worktree / ".git").exists():
-            run_epc(["worktree", "add", "--task", repo.task, FEATURE, "--repo", repo.name], root, rerun)
+            run_epc(["worktree", "add", "--task", repo.task, FEATURE], root, rerun)
     for repo in built:
         if not holds(repo, f"refs/heads/{repo.task_branch}"):
             path = repo.task_worktree

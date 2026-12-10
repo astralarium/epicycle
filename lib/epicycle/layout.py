@@ -1,7 +1,7 @@
 """Where a workspace's checkouts sit: a checkout's path, and a directory's place in the layout.
 
 Each checkout sits under its repo's name, one repo or several: <ws>/main/<repo>,
-<ws>/<branch folder>/<repo>, <ws>/.tasks/<branch folder>/<task>/<repo>.
+<ws>/<branch folder>/<repo>, <ws>/.tasks/<branch folder>/<repo>-<n>.<k>/<repo>.
 
 Reads the filesystem alone and runs no git. Reads of the workspace's epicycle.json the fields
 it needs alone, leniently: lib/epicycle/config.py holds its schema.
@@ -9,6 +9,7 @@ it needs alone, leniently: lib/epicycle/config.py holds its schema.
 
 import json
 import os
+import re
 from pathlib import Path
 
 CONFIG = "epicycle.json"
@@ -17,6 +18,9 @@ MAIN = "main"
 # The folder of the primary checkouts.
 PRIMARY = "main"
 TASKS = ".tasks"
+# A task id: task k of the repo's feature issue n.
+TASK = re.compile(r"(?P<repo>[A-Za-z0-9_][A-Za-z0-9._-]*)#(?P<number>[0-9]+\.[0-9]+)")
+TASK_FORM = "<repo>#<n>.<k>"
 # The workspace's folder of version folders, <ws>/.epicycle/<version>/.
 VERSIONS = ".epicycle"
 # The lock reason of a peer: `git worktree add --detach --lock --reason "epicycle peer"`.
@@ -33,6 +37,18 @@ def branch_folder(branch):
     if folder in ("", ".", "..", PRIMARY):
         raise LayoutError(f"branch {branch!r} takes the folder {folder!r}, which the layout keeps")
     return folder
+
+
+def task_folder(task):
+    """The folder name of task, also its branch's last part: its # as -."""
+    return task.replace("#", "-")
+
+
+def folder_task(folder):
+    """The task id of a task folder's name: its last - as #; None for a name outside the form."""
+    repo, dash, number = folder.rpartition("-")
+    task = f"{repo}#{number}"
+    return task if dash and TASK.fullmatch(task) else None
 
 
 class Workspace:
@@ -97,7 +113,7 @@ def path(workspace, repo, branch=None, task=None):
     else:
         if task in ("", ".", "..") or "/" in task:
             raise LayoutError(f"task {task!r} names no folder")
-        folder = workspace.root / TASKS / branch_folder(branch) / task
+        folder = workspace.root / TASKS / branch_folder(branch) / task_folder(task)
     return folder / repo
 
 

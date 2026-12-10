@@ -52,12 +52,12 @@ epc host setup [--dry-run | --yes]
   confirmed; --dry-run prints each change, --yes makes them unasked.
 
 epc worktree add <branch> [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
-epc worktree add --task <task> <feature branch> [--repo <name>] [--title <title>]
+epc worktree add --task <task> <feature branch> [--title <title>]
   Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers (default: all;
   --peers names them). A new branch starts at --base (default: the feature issue's Base line, else
   the branch's base in another repo where it differs from that repo's default branch, else origin's
-  default branch). --task adds the task worktree `.tasks/<branch folder>/<task>/<repo>` on
-  `task/<branch>/<task>`; --title titles its line.
+  default branch). --task adds the task worktree `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on
+  `task/<branch>/<repo>-<n>.<k>`; --title titles its line.
 
 epc worktree squash <task> [<feature branch>] -m <message>
 epc worktree merge [--continue] <feature branch> [<base>] [--repo <name>]
@@ -105,9 +105,10 @@ epc guard --cwd <dir> -- <command>
   Judge an agent's command from its pre-command hook: exit 0 allows it, 2 blocks it with the
   reason on stderr. A target outside a workspace passes.
 
-An <item> is <n>, #<n>, <owner>/<repo>#<n> or its URL, on GitHub. A <version> is a release, a tag
-vMAJOR.MINOR.PATCH annotated with its notes; 1.2.3 means v1.2.3. In a workspace, epc runs its
-pinned release from `.epicycle/<version>/`. Commands that change a workspace need git 2.39+.
+An <item> is <n>, #<n>, <owner>/<repo>#<n> or its URL, on GitHub. A <task> is `<repo>#<n>.<k>`:
+task `<k>` of the repo's feature issue `<n>`. A <version> is a release, a tag vMAJOR.MINOR.PATCH
+annotated with its notes; 1.2.3 means v1.2.3. In a workspace, epc runs its pinned release from
+`.epicycle/<version>/`. Commands that change a workspace need git 2.39+.
 
 A checkout's `epicycle.json`, at its root ([optional]; other fields are refused):
   version, commit    the pinned release; install writes them

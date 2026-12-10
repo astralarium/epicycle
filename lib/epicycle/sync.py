@@ -136,10 +136,11 @@ def feature_folders(ws, listed):
 
 
 def task_names(ws, folder, branch, listed):
-    """The task folders of the feature branch, on disk or listed by git."""
+    """The task of each task folder of the feature branch, on disk or listed by git: its task id, or
+    for a folder outside the form its name."""
     names = {task.name for task in layout.subfolders(ws.root / layout.TASKS / folder)}
     names |= {path.parent.name for path in worktree.open_tasks(ws, branch, listed)}
-    return sorted(names)
+    return sorted(worktree.folder_task(name) or name for name in names)
 
 
 def folder_removals(ws, branch, listed):

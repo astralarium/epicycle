@@ -2,12 +2,12 @@
 
 A feature's issue is the open issue of a repo of the workspace, opened by an author with write
 access, whose title opens with `<branch>`:. Its `## Tasks` section holds a line per task, the
-status after the line's last `: `:
+status after the line's last `: `; a task <id> reads <repo>#<n>.<k>:
 
-    - [ ] <n> <title>: Planned
-    - [ ] <n> <title>: In progress (`task/<branch>/<n>`)
-    - [x] <n> <title>: <commit>    twelve hex digits; <owner>/<repo>@<commit> for a commit of
-                                   another repo, Done for a private repo's in a public issue
+    - [ ] <id> <title>: Planned
+    - [ ] <id> <title>: In progress (`task/<branch>/<repo>-<n>.<k>`)
+    - [x] <id> <title>: <commit>    twelve hex digits; <owner>/<repo>@<commit> for a commit of
+                                    another repo, Done for a private repo's in a public issue
 
 A line moves forward only: Planned (the status Planned, or none), In progress (any other unchecked
 status), done (checked).
@@ -32,6 +32,7 @@ import sys
 
 from . import body, config, epic, items, layout, membership, provider
 from .branches import default_base, has_ref, task_branch
+from .layout import TASK
 from .workspace import Failure, git
 
 TASKS = "Tasks"
@@ -505,8 +506,9 @@ def ahead(primary, base, ref):
 
 
 def landings(primary, base, branch):
-    """(task, commit, summary) of each Task trailer of base..branch in the repo of primary, oldest
-    first; first parents alone, a merged branch's commits being another feature's."""
+    """(task, commit, summary) of each Task trailer of base..branch in the repo of primary of the
+    task id's form, oldest first; first parents alone, a merged branch's commits being another
+    feature's."""
     log = git("log", "--reverse", "--first-parent", "--no-show-signature",
               "--format=%H%x00%(trailers:key=Task,valueonly,separator=%x2C)%x00%s%x02",
               f"{base}..refs/heads/{branch}", cwd=primary)
@@ -514,7 +516,7 @@ def landings(primary, base, branch):
     for entry in log.split("\x02"):
         commit, _, rest = entry.strip("\n").partition("\x00")
         tasks, _, subject = rest.partition("\x00")
-        out += [(task.strip(), commit, summary(subject)) for task in tasks.split(",") if task.strip()]
+        out += [(task.strip(), commit, summary(subject)) for task in tasks.split(",") if TASK.fullmatch(task.strip())]
     return out
 
 

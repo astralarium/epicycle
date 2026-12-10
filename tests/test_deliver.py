@@ -16,7 +16,7 @@ SECTIONS = ["Sizing", "Plan", "Stacking", "Task loop", "Stop rules", "Final revi
             "Close", "Resuming", "Notes"]
 TEMPLATE_SECTIONS = {
     "epic.md": ["Features", "Open items", "Aim", "Delivers", "Leaves out", "Releases", "Decisions"],
-    "feature.md": ["Tasks", "Decisions", "<n> <title>"],
+    "feature.md": ["Tasks", "Decisions", "<repo>#N.1 <title>"],
     "question.md": ["Options", "Decides"],
     "pr.md": ["Needs attention", "Delivers", "Verification", "Review"],
 }
@@ -113,6 +113,16 @@ class DeliverTest(unittest.TestCase):
                       "skip the base check; each task's check and `check.merge` are the tasks' tests.",
                       section(self.raw, "Task loop"))
         self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
+
+    def test_the_skill_adds_a_task_worktree_by_its_id_and_briefs_name_the_task_and_its_repos_issue(self):
+        loop = section(self.raw, "Task loop")
+        self.assertIn("`epc worktree add --task <repo>#<n>.<k> <branch> [--title <title>]`", loop)
+        self.assertIn("Briefs name the task, `<repo>#<n>.<k>`, and its repo's issue", loop)
+
+    def test_the_feature_template_names_each_task_by_its_repo_and_holds_no_repo_field(self):
+        template = (TEMPLATES / "feature.md").read_text(encoding="utf-8")
+        self.assertIn("- [ ] <repo>#N.1 <title>: Planned", template)
+        self.assertNotIn("**Repo**", template)
 
     def test_the_skill_lands_a_task_with_epc_worktree_squash(self):
         loop = section(self.raw, "Task loop")
