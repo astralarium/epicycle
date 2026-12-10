@@ -9,7 +9,8 @@ description: The kit's two checks and the check per change kind. Use to verify a
 
 ## Contract
 
-- A change is verified when the check its kind runs passes on this machine.
+- A change is verified when the check its kind runs passes on this machine. Where that check is
+  `check.commit` and the pre-commit hook runs it, a commit runs it.
 - This skill, `epicycle.json` and the workspace's entry for the repo are the sources for checks:
   `check.merge` runs at each feature's end, before its PR is marked ready.
 - Never re-record a golden file (snapshot reference, fixture output) to silence an

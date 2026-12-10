@@ -5,8 +5,8 @@ description: Deliver code as features planned in issues, each task implemented, 
 
 # Deliver
 
-You orchestrate: plan, brief subagents, rerun their checks, land tasks, keep the issues current.
-A result a subagent reports counts once you rerun it.
+You orchestrate: plan, brief subagents, read their checks' runs, land tasks, keep the issues
+current. A result a subagent reports counts once you, or your landing's hook, rerun it.
 
 | Role                      | Agent                        | Tier              |
 | ------------------------- | ---------------------------- | ----------------- |
@@ -53,8 +53,9 @@ are the tasks' tests. Independent tasks with disjoint files run at once; the res
 Worktrees: a feature's `epc worktree add <branch> [--base <ref>] [--repo <name>]`; a task's
 `epc worktree add --task <n> <branch> [--title <title>]`, the title for a fix task.
 
-1. **Implement.** A worker-tier `implementer` commits each checked step on the task branch.
-2. **Check.** Rerun the task's check on its head; the same implementer gets a failure verbatim.
+1. **Implement.** A worker-tier `implementer` commits each step on the task branch; where the
+   pre-commit hook runs `check.commit`, each commit, the landing's included, runs the check.
+2. **Check.** Rerun any other check on the task's head; the implementer gets a failure verbatim.
 3. **Review.** A fresh worker-tier `reviewer` reviews the task branch's range against the
    current feature issue; a change, against its brief.
 4. **Settle.** The implementer answers each blocking finding; the same reviewer confirms,

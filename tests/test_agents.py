@@ -36,11 +36,13 @@ IMPLEMENTER_DUTIES = {
     "uses the UI workflow skill, if any": r"UI work uses the project's UI workflow skill .*, if it holds one",
     "writes acceptance tests named by their sentences":
         r"Write the acceptance tests with the code, each named by its sentence",
-    "commits checked steps on the task branch with the trailer, by path":
-        r"Commit each checked step on the task branch with the brief's trailer, if it gives one, staging the "
+    "commits steps on the task branch with the trailer, by path":
+        r"Commit each step on the task branch with the brief's trailer, if it gives one, staging the "
         r"task's files by path",
+    "commits to run its check":
+        r"Commit to run the check where the pre-commit hook runs it; run any other check before the commit\.",
     "leaves the landing to the orchestrator": r"Leave the landing to the orchestrator",
-    "runs the check before returning": r"Run the check before returning",
+    "returns with each step committed and checked": r"Return with each step committed and its check passed",
     "reports a deciding spec gap": r"spec gap or contradiction that decides an acceptance test: stop and report it",
     "answers blocking findings":
         r"blocking one \*fixed\* .* or \*disputed\* with spec text, a test or a measurement",
@@ -170,9 +172,18 @@ class AgentsTest(unittest.TestCase):
 
     def test_the_implementer_agent_commits_on_the_task_branch_and_leaves_the_landing_to_the_orchestrator(self):
         text = flat(body(IMPLEMENTER))
-        self.assertRegex(text, IMPLEMENTER_DUTIES["commits checked steps on the task branch with the trailer, by path"])
+        self.assertRegex(text, IMPLEMENTER_DUTIES["commits steps on the task branch with the trailer, by path"])
         self.assertRegex(text, IMPLEMENTER_DUTIES["leaves the landing to the orchestrator"])
         self.assertNotRegex(text, r"\b[Mm]erge\b")
+
+    def test_the_implementer_agent_commits_to_run_its_check(self):
+        text = flat(body(IMPLEMENTER))
+        self.assertRegex(text, IMPLEMENTER_DUTIES["commits to run its check"])
+        self.assertNotIn("Run the check before returning", text)
+
+    def test_the_verify_block_has_a_commit_run_the_check_where_the_pre_commit_hook_runs_check_commit(self):
+        self.assertIn("Where that check is `check.commit` and the pre-commit hook runs it, a commit runs it.",
+                      flat(body(VERIFY)))
 
     def test_the_reviewer_agent_reads_the_current_feature_issue_through_epc_issue_view(self):
         self.assertRegex(flat(body(REVIEWER)), REVIEWER_DUTIES["reads the current feature issue through epc issue view"])

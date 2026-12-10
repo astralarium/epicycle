@@ -18,9 +18,10 @@ report the missing check under Open.
   skill holding the `ui-workflow` block), if it holds one.
 - Write the acceptance tests with the code, each named by its sentence.
 - A spec gap or contradiction that decides an acceptance test: stop and report it.
-- Commit each checked step on the task branch with the brief's trailer, if it gives one,
-  staging the task's files by path. Leave the landing to the orchestrator.
-- Run the check before returning.
+- Commit each step on the task branch with the brief's trailer, if it gives one, staging the
+  task's files by path. Commit to run the check where the pre-commit hook runs it; run any
+  other check before the commit. Leave the landing to the orchestrator.
+- Return with each step committed and its check passed.
 - Answer each finding by its ID: a blocking one *fixed* (what changed) or *disputed* with spec
   text, a test or a measurement; an advisory one *fixed* or *declined* with a reason. Change
   only what the findings require.

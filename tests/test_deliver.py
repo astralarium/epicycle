@@ -18,7 +18,7 @@ TEMPLATE_SECTIONS = {
     "pr.md": ["Needs attention", "Delivers", "Verification", "Decisions", "Review"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 150
+LENGTH = 151
 SPAN = re.compile(r"`([^`]*)`")
 
 
@@ -262,6 +262,15 @@ class DeliverTest(unittest.TestCase):
     def test_the_role_table_gives_the_plan_review_to_senior_tier_reviewers_within_delivers_line_limit(self):
         self.assertIn(["Review a plan", "`reviewer`", "senior"], role_table(self.raw))
         self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
+
+    def test_the_deliver_skill_has_a_tasks_check_run_by_the_commits_pre_commit_hook_where_it_runs_check_commit(self):
+        loop = section(self.raw, "Task loop")
+        self.assertIn("1. **Implement.** A worker-tier `implementer` commits each step on the task branch; where the "
+                      "pre-commit hook runs `check.commit`, each commit, the landing's included, runs the check.",
+                      loop)
+        self.assertIn("2. **Check.** Rerun any other check on the task's head; the implementer gets a failure "
+                      "verbatim.", loop)
+        self.assertNotIn("Rerun the task's check on its head", loop)
 
     def test_the_skills_length_stays_at_or_below_the_length_the_test_records(self):
         self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
