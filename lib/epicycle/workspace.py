@@ -1178,8 +1178,7 @@ def moved_path(path, moves):
 
 
 # What the workspace root leaves unloaded of a repo's own agent setup, which stays in its checkout.
-REPO_ONLY = (".claude/settings.json, .claude/settings.local.json, .claude/commands, .claude/rules, "
-             ".mcp.json and CLAUDE.md text beyond @AGENTS.md")
+REPO_ONLY = ".claude/, .mcp.json, CLAUDE.md"
 
 
 def stage_version(root, version, commit, releases):
@@ -1662,14 +1661,13 @@ class Plan:
     peers      branch -> the repos whose peers the feature folder a stray fills takes
     updates    what the user updates by hand after the moves
     pinned     the local_pin of a new workspace
-    in_place   the workspace takes the folder of the checkout it converts
     relay      the folder is the workspace already
     """
 
-    def __init__(self, root, workspace, moves, refusals, in_place=False, worktrees=False,
+    def __init__(self, root, workspace, moves, refusals, worktrees=False,
                  rerun="epc convert --worktrees", relay=False):
         self.root, self.workspace, self.moves, self.refusals = root, workspace, moves, list(refusals)
-        self.in_place, self.relay = in_place, relay
+        self.relay = relay
         held = workspace.repos if workspace else {}
         self.new = [move for move in moves if move.name not in held]
         self.refusals += move_refusals(self.new, "convert")
@@ -1771,8 +1769,7 @@ class Plan:
         moving = [move for move in self.new if move.moves]
         out = []
         if moving or self.strays:
-            out.append("update by hand the absolute paths naming the old checkout paths in scripts and aliases, and "
-                       "editor settings naming the old repo root")
+            out.append("update paths to the old checkouts in scripts, aliases and editor settings")
         for move in moving:
             for name, url, named in relative_remotes(move.source, self.remotes.get(move.name, {})):
                 out.append(f"the remote {name} of {move.name} names {url}, relative to {move.source}; point it at "
@@ -1780,13 +1777,9 @@ class Plan:
                            f"{shlex.quote(str(named))}")
         if not moving:
             return out
-        out.append(f"a session at {self.root} loads the workspace's harness; each repo's own {REPO_ONLY} stay in its "
-                   "checkout under main and load in a session opened there alone: move what the workspace needs to "
-                   "its root")
-        if self.in_place:
-            out.append(f"open sessions at {self.root}; they keep their path, and with it their memory")
-        else:
-            out.append(f"open sessions at {self.root}, the workspace")
+        out.append(f"each repo's own agent settings ({REPO_ONLY}) load only in sessions opened in that repo; move "
+                   f"what the workspace needs to {self.root}")
+        out.append(f"open sessions at {self.root}")
         return out
 
     def lines(self, refusals=True):
@@ -1942,7 +1935,7 @@ def convert(paths=(), directory=None, dry_run=False, worktrees=False, cwd=None, 
             plan = relay(held, target, worktrees, rerun)
         else:
             root, moves, refusals = in_place(target, specs[0].name)
-            plan = Plan(root, None, moves, refusals, in_place=True, worktrees=worktrees, rerun=rerun)
+            plan = Plan(root, None, moves, refusals, worktrees=worktrees, rerun=rerun)
     else:
         plan = Plan(*joined(specs, directory, cwd), worktrees=worktrees, rerun=rerun)
     if dry_run:

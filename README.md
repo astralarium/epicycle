@@ -10,11 +10,14 @@ Requirements: git 2.39+, Python 3.9+, pipx, gh.
 pipx install epicycle
 ```
 
-Then, open an agent session in a repo with the following prompt:
+Then open an agent session in a repo's clone, a folder of clones or an empty folder, and prompt:
 
 ```
-Use `epc setup` to set up this repo
+Use `epc setup` to set up this folder
 ```
+
+Setup makes that folder the workspace by default, adds the repos you name and adopts the epicycle workflow in
+those you pick.
 
 ## Usage
 

@@ -215,7 +215,7 @@ class SetupTest(FolderTest):
         self.checkout(folder / "lib", "lib", origin="https://example.invalid/lib.git")
         out = self.plan(cwd=folder)
         self.assertIn("  convert in place: epc convert --worktrees\n", out)
-        self.assertIn("  app: no check; its PR takes deliver's no-check item\n", out)
+        self.assertIn("  app: task worktree, epc install; committed; no check: the agent proposes one on its PR\n", out)
         self.assertEqual(closed_with(out), {"repos": {"app": {"adopt": {}}, "lib": {"adopt": False}}})
 
     def test_epc_setup_plan_closes_with_show_the_user_this_plan_and_the_epc_setup_apply_command_whose_heredoc_holds_the_json(self):
@@ -224,7 +224,7 @@ class SetupTest(FolderTest):
         answers = {"repos": {"app": {"adopt": {"check": "make test"}}}}
         lines = self.plan(answers, cwd=app).splitlines()
         self.assertEqual(lines[-4:], [PLAN_CLOSING, *command(answers).splitlines()])
-        self.assertIn("  app: check make test", lines)
+        self.assertIn("  app: task worktree, epc install, check `make test`; committed", lines)
 
     def test_epc_setup_plan_refuses_in_one_line_each_answer_that_fits_no_part_of_the_state(self):
         self.host.repo("alice/app")
@@ -235,7 +235,7 @@ class SetupTest(FolderTest):
         cases = [
             (clone, {"repos": {}, "plans": 1}, "unknown key plans; the answers hold dir, move and repos"),
             (clone, {"repos": {"app": {"adopt": {}, "check": "x"}}},
-             "unknown key repos.app.check; a repo's answers hold url and adopt"),
+             "unknown key repos.app.check; a repo's answers hold url, adopt, skip_setup"),
             (clone, {"repos": {"web": {"adopt": {}}}}, "repos.web: no repo web here; name one of app, or give its url"),
             (fork, {"repos": {"fork": {"adopt": {}}}},
              "repos.fork.adopt: unmanaged: a fork; set it false"),
@@ -244,11 +244,11 @@ class SetupTest(FolderTest):
             (clone, {"repos": {"app": {"adopt": {"check": {"merge": "make"}}}}},
              "repos.app.adopt: check.commit is required"),
             (clone, {"repos": {"app": {"adopt": True}}},
-             "repos.app.adopt must be false or an object of epicycle.json's keys"),
+             "repos.app.adopt is neither false nor an object; set it false or to epicycle.json's keys"),
             (clone, {"dir": "ws"}, f"dir: {clone} is a lone clone, which takes no dir; drop it"),
             (empty, {"repos": {"app": {"url": GITHUB_URL, "adopt": {"check": "make test"}}}},
-             "repos.app.adopt: app is yet to clone and takes no keys now; adopt it with {}; deliver's no-check item "
-             "sets its check later"),
+             "repos.app.adopt: app is yet to clone and takes no keys now; adopt it with {}; the agent proposes "
+             "its check on its PR"),
         ]
         for folder, answers, refusal in cases:
             with self.subTest(answers=answers):
@@ -277,14 +277,13 @@ class SetupTest(FolderTest):
         out = self.plan({"repos": {"app": {"url": GITHUB_URL}, "lib": {"url": lib}}}, cwd=folder)
         self.assertIn(f"  {folder} becomes the workspace: epc init\n", out)
         for name, url in (("app", GITHUB_URL), ("lib", lib)):
-            self.assertIn(f"  add {url} to the workspace at {folder / 'main' / name}: epc repo add {url}\n", out)
+            self.assertIn(f"  epc repo add {url}\n", out)
         self.assertIn(f"  {folder} becomes the workspace: epc init\n", self.plan({}, cwd=folder))
 
     def test_epc_setup_plan_names_the_repo_to_clone_as_its_json_name_where_it_differs_from_the_urls(self):
         folder = self.folder("empty")
         out = self.plan(url_answers(GITHUB_URL, name="site"), cwd=folder)
-        self.assertIn(f"  add {GITHUB_URL} to the workspace at {folder / 'main' / 'site'}: epc repo add "
-                      f"site={GITHUB_URL}\n", out)
+        self.assertIn(f"  epc repo add site={GITHUB_URL}\n", out)
 
     def test_epc_setup_plan_reads_a_url_not_yet_cloned_on_the_host_and_offers_no_adoption_for_a_fork_a_repo_whose_default_branch_holds_epicycle_json_or_a_repo_the_user_cannot_write_to(self):
         self.host.repo("alice/app")
@@ -319,7 +318,7 @@ class SetupTest(FolderTest):
         self.assertEqual([line.rpartition("Key: ")[2] for line in questions],
                          ["repos.<name>.url", "repos.<name>.adopt", "move.README.md", "dir"])
         self.assertIn("Default: none.", questions[0])
-        self.assertIn("Default: adopt, {} (where setup finds it adoptable).", questions[1])
+        self.assertIn("Default: adopt, {} where the repo can adopt.", questions[1])
         self.assertNotIn("create", out)
         self.assertIn(f"  {folder} becomes the workspace: epc init\n", self.plan({}, cwd=folder))
 
@@ -408,8 +407,7 @@ class SetupTest(FolderTest):
         out = self.plan({"dir": "ws"}, cwd=folder)
         self.assertIn("  convert: epc convert --worktrees app --dir ws\n", out)
         self.assertIn(f"  move {folder / 'app'} to {folder / 'ws' / 'main' / 'app'}\n", out)
-        self.assertIn(f"  open a new agent session at {folder / 'ws'} and run: the epc setup --apply command below\n",
-                      out)
+        self.assertIn(f"  open a new agent session at {folder / 'ws'} and run the command below\n", out)
         self.assertEqual(closed_with(out), {"dir": "ws", "repos": {"app": {"adopt": False}}})
 
     def test_epc_setup_plan_in_a_lone_clone_prints_the_convert_plan_its_linked_worktrees_moves_included(self):
@@ -531,9 +529,38 @@ class SetupTest(FolderTest):
         app = self.checkout(self.outside / "app")
         env = {key: value for key, value in self.env.items() if not key.startswith(("CLAUDE", "CODEX"))}
         result = self.run_setup("--plan", cwd=app, env=dict(env, CODEX_SESSION_ID="s"), answers={})
-        self.assertIn(f"  restart the session in the workspace: exit, then `codex resume --last` in {app}; then say: "
-                      f"continue setup. A fresh session at {app} runs instead: the epc setup --apply command below\n",
-                      result.stdout)
+        self.assertIn(f"  restart the session in {app}: exit, then `codex resume --last` in {app}, then say \"continue "
+                      "setup\"; or open a new session there and run the command below\n", result.stdout)
+
+
+class RefusalTest(unittest.TestCase):
+    def test_each_refusal_of_epc_setup_is_one_line_naming_its_fix(self):
+        cases = [
+            ("{", "pass one object, as epc setup prints it"),
+            ("[1]", "pass one, as epc setup prints it"),
+            ({"plans": 1}, "the answers hold dir, move and repos"),
+            ({"dir": ""}, "set it to the workspace's folder"),
+            ({"move": []}, "map each entry's name to its path in the workspace"),
+            ({"move": {"a/b": "x"}}, "name an entry of the folder"),
+            ({"move": {"a": "/x"}}, "give a path relative to its folder"),
+            ({"repos": []}, "map each repo's name to its answers"),
+            ({"repos": {"-x": {}}}, f"a name takes {config.REPO_NAME_RULE}"),
+            ({"repos": {"a": 1}}, "give it url, adopt, skip_setup"),
+            ({"repos": {"a": {"settings": 1}}}, "a repo's answers hold url, adopt, skip_setup"),
+            ({"repos": {"a": {"url": ""}}}, "give the repo's URL"),
+            ({"repos": {"a": {"adopt": 1}}}, "set it false or to epicycle.json's keys"),
+            ({"repos": {"a": {"adopt": {"version": "1.0.0"}}}}, "drop it"),
+            ({"repos": {"a": {"adopt": {"tests": "make"}}}}, "epicycle.json holds version, commit, check, checkout"),
+            ({"repos": {"a": {"skip_setup": False}}}, "set it true or drop it"),
+        ]
+        for answers, fix in cases:
+            with self.subTest(answers=answers):
+                text = answers if isinstance(answers, str) else json.dumps(answers)
+                with self.assertRaises(setup.Failure) as raised:
+                    setup.answers_of(text)
+                message = str(raised.exception)
+                self.assertEqual(len(message.splitlines()), 1, message)
+                self.assertTrue(message.endswith(f"; {fix}"), message)
 
 
 class FrontEndTest(unittest.TestCase):
@@ -616,8 +643,8 @@ class ApplyTest(FolderTest):
         self.assertEqual(self.ran(out), ["run: epc init", f"run: epc repo add {app}", f"run: epc repo add {lib}"])
         self.assertWorkspace(folder, "app", "lib")
         self.assertEqual(out.splitlines()[-3:], [
-            f"Restart the session in the workspace: exit, then `claude --continue` in {folder}; then say: continue "
-            f"setup. A fresh session at {folder} runs instead: epc setup --apply <<'EOF'",
+            f"Restart the session in {folder}: exit, then `claude --continue` in {folder}, then say \"continue "
+            "setup\"; or open a new session there and run epc setup --apply <<'EOF'",
             *command(answers).splitlines()[1:]])
 
     def test_epc_setup_apply_in_a_folder_of_files_builds_the_workspace_there_the_files_staying(self):
@@ -637,7 +664,7 @@ class ApplyTest(FolderTest):
         self.assertWorkspace(folder, "app", "lib")
         for entry in ("notes.txt", ".env", "docs"):
             self.assertTrue((folder / entry).exists(), entry)
-        self.assertIn(f"A fresh session at {folder} runs instead: epc setup --apply <<'EOF'", self.resume(out))
+        self.assertIn("; or open a new session there and run epc setup --apply <<'EOF'", self.resume(out))
 
     def test_epc_doctor_passes_in_the_workspace_built_around_an_entry_that_stayed(self):
         files = self.folder("proj", **{"README.md": "# proj\n"})
@@ -668,7 +695,7 @@ class ApplyTest(FolderTest):
         self.assertEqual(self.ran(out), ["run: epc init ws", f"run: epc repo add {url}"])
         self.assertWorkspace(files / "ws", "app")
         self.assertTrue((files / "ws" / "README.md").is_file())
-        self.assertTrue(out.endswith(f"Open a new agent session at {files / 'ws'} and run: {command(answers)}\n"), out)
+        self.assertTrue(out.endswith(f"Open a new agent session at {files / 'ws'} and run {command(answers)}\n"), out)
         self.assertNotIn("claude --continue", out)
         out = self.apply(answers, files / "ws")
         self.assertEqual(out.splitlines()[0], f"found: {files / 'ws'}, a workspace")
@@ -681,7 +708,7 @@ class ApplyTest(FolderTest):
         before = snapshot(folder)
         out = self.apply(answers, folder)
         self.assertEqual(self.ran(out), [])
-        self.assertEqual(out.splitlines()[0], f"found: {folder / 'ws'}, the workspace built")
+        self.assertEqual(out.splitlines()[0], f"found: {folder / 'ws'}, a workspace")
         self.assertEqual(out.splitlines()[-3:], first.splitlines()[-3:])
         self.assertEqual(snapshot(folder), before)
 
@@ -710,8 +737,7 @@ class ApplyTest(FolderTest):
         self.assertEqual(snapshot(ws), before)
         out = self.apply({"move": {"notes.txt": "docs/notes.txt", "gone.txt": "docs/gone.txt"}}, ws)
         self.assertTrue((ws / "docs" / "notes.txt").is_file())
-        self.assertIn(f"skipped move.gone.txt: {ws} holds no gone.txt; run epc setup --apply in the folder holding "
-                      "it\n", out)
+        self.assertIn(f"move.gone.txt: {ws} holds no gone.txt; skipped\n", out)
 
     def test_epc_setup_apply_converts_a_folder_of_checkouts_in_place_and_adds_a_url_beside_them(self):
         folder = self.folder("project")
@@ -733,7 +759,7 @@ class ApplyTest(FolderTest):
 
     def test_epc_setup_apply_in_codex_closes_with_codex_resume_last_in_the_workspace(self):
         line, app = self.resumed(dict(self.env, CODEX_THREAD_ID="t"))
-        self.assertIn(f"exit, then `codex resume --last` in {app}; then say: continue setup.", line)
+        self.assertIn(f'exit, then `codex resume --last` in {app}, then say "continue setup"', line)
 
     def test_epc_setup_apply_under_an_unknown_agent_closes_with_restarting_the_agent_session_in_the_workspace_and_continuing_this_conversation(self):
         line, app = self.resumed(self.env)
@@ -749,8 +775,8 @@ class ApplyTest(FolderTest):
             with self.subTest(front_end=name):
                 app = self.checkout(self.outside / name, origin=GITHUB_URL)
                 out = self.apply(answers, app, env=env)
-                self.assertTrue(self.resume(out).startswith("Restart the session in the workspace: "), out)
-                self.assertTrue(out.endswith(f"; then say: continue setup. A fresh session at {app} runs instead: "
+                self.assertTrue(self.resume(out).startswith(f"Restart the session in {app}: "), out)
+                self.assertTrue(out.endswith(f', then say "continue setup"; or open a new session there and run '
                                              f"{command(answers)}\n"), out)
 
     def test_epc_setup_apply_converts_a_lone_clone_in_place_moving_its_linked_worktrees_into_the_layout(self):
@@ -767,9 +793,9 @@ class ApplyTest(FolderTest):
         run("git", "clone", "-q", "--bare", self.remote("core"), bare, cwd=self.dir)
         out = self.apply({}, bare)
         self.assertWorkspace(bare, "core")
-        self.assertEqual(self.resume(out), f"Restart the session in the workspace: restart your agent session in {bare} "
-                                           f"and continue this conversation; then say: continue setup. A fresh session "
-                                           f"at {bare} runs instead: epc setup --apply <<'EOF'")
+        self.assertEqual(self.resume(out), f"Restart the session in {bare}: restart your agent session in {bare} and "
+                                           'continue this conversation, then say "continue setup"; or open a new session '
+                                           "there and run epc setup --apply <<'EOF'")
         primary = bare / "main" / "core"
         self.assertEqual(git("rev-parse", "--is-bare-repository", cwd=primary), "false")
         self.assertTrue((primary / "README.md").is_file())
@@ -822,7 +848,7 @@ class ApplyTest(FolderTest):
         self.assertWorkspace(folder / "ws", "app")
         out = self.apply(answers, folder)
         self.assertEqual(self.ran(out), [])
-        self.assertEqual(out.splitlines()[0], f"found: {folder / 'ws'}, the workspace built")
+        self.assertEqual(out.splitlines()[0], f"found: {folder / 'ws'}, a workspace")
         out = self.apply(answers, folder / "ws")
         self.assertEqual(out.splitlines()[0], f"found: {folder / 'ws'}, a workspace")
         self.assertIn(f"\n{READY}\n", out)
@@ -834,7 +860,7 @@ class ApplyTest(FolderTest):
         out = self.apply(answers, folder, env=self.cli)
         self.assertWorkspace(folder / "ws", "app")
         self.assertTrue((folder / "notes.txt").is_file())
-        self.assertTrue(out.endswith(f"Open a new agent session at {folder / 'ws'} and run: {command(answers)}\n"), out)
+        self.assertTrue(out.endswith(f"Open a new agent session at {folder / 'ws'} and run {command(answers)}\n"), out)
         self.assertNotIn("claude --continue", out)
 
     def test_epc_setup_apply_converts_nothing_where_a_refusal_stands_and_prints_each_with_its_fix(self):
@@ -1014,8 +1040,8 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.task_branch("lib", "5.1")
         self.feature_pull("alice/web", 7, draft=True)
         out = self.setup()
-        self.assertIn("  lib (https://github.com/alice/lib.git): its task branch task/chore/epicycle/5.1\n", out)
-        self.assertIn("  web (https://github.com/alice/web.git): its PR https://github.com/alice/web/pull/7 open\n", out)
+        self.assertIn("  lib (https://github.com/alice/lib.git): task branch task/chore/epicycle/5.1\n", out)
+        self.assertIn("  web (https://github.com/alice/web.git): PR https://github.com/alice/web/pull/7 open\n", out)
 
     def test_epc_setup_with_each_adoption_task_committed_asks_no_question_and_names_the_deliver_skills_step(self):
         self.guest("lib")
@@ -1026,20 +1052,19 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         out = self.setup()
         self.assertNotIn("Questions:", out)
         self.assertEqual(self.questions(out), [])
-        self.assertIn("  lib (https://github.com/alice/lib.git): its task branch "
-                      "task/chore/epicycle/5.1\n", out)
+        self.assertIn("  lib (https://github.com/alice/lib.git): task branch task/chore/epicycle/5.1\n", out)
         self.assertEqual(out.splitlines()[-1], f"Next, {setup.DELIVER}")
-        self.assertIn("review each adoption task, then land it", setup.DELIVER)
+        self.assertIn("run the deliver skill on chore/epicycle", setup.DELIVER)
 
     def test_epc_setup_at_a_task_branch_without_the_installs_commit_names_the_step_left_and_no_review(self):
         self.guest("lib")
         self.adoption("alice/lib", 5, ["lib"])
-        task = self.task_branch("lib", "5.1", installed=False)
+        self.task_branch("lib", "5.1", installed=False)
         out = self.setup()
-        self.assertIn("  lib (https://github.com/alice/lib.git): its task branch "
-                      "task/chore/epicycle/5.1, before the install's commit\n", out)
+        self.assertIn("  lib (https://github.com/alice/lib.git): task branch task/chore/epicycle/5.1, epc install "
+                      "pending\n", out)
         self.assertNotIn("pending:", out)
-        self.assertIn(f"  lib: run epc install in its task worktree {task} and commit its files; no check; ", self.plan())
+        self.assertIn("  lib: epc install; committed; no check: ", self.plan())
 
     def test_epc_setup_plan_in_a_workspace_refuses_a_url_differing_from_the_repos_origin(self):
         self.guest("lib")
@@ -1050,7 +1075,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         for url in ("https://github.com/alice/lib.git", "git@github.com:alice/lib.git", "https://github.com/Alice/lib"):
             with self.subTest(url=url):
                 answers["repos"]["lib"]["url"] = url
-                self.assertIn("  adopt lib in the feature chore/epicycle", self.plan(answers))
+                self.assertIn("  adopt lib on chore/epicycle", self.plan(answers))
         data = self.config()
         data["repos"]["lib"]["remotes"] = {}
         self.write_config(data)
@@ -1069,16 +1094,15 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.assertNotIn("adopt.check", out)
         self.host.repo("alice/app")
         out = self.setup("--plan", cwd=ws, answers=url_answers("https://github.com/alice/app.git"))
-        self.assertIn(f"  add https://github.com/alice/app.git to the workspace at {ws / 'main' / 'app'}: epc repo add "
-                      "https://github.com/alice/app.git\n", out)
+        self.assertIn("  epc repo add https://github.com/alice/app.git\n", out)
 
     def test_epc_setup_opens_its_block_with_installing_gh_and_gh_auth_login_where_an_origin_is_on_github_and_names_neither_where_none_is(self):
         self.guest("lib")
         lines = self.setup(env=self.without_gh()).splitlines()
         start = lines.index("Questions:")
         self.assertEqual(lines[start + 1],
-                         "  Before --apply, the user runs: install gh (https://cli.github.com), then log in: gh auth login")
-        self.assertIn("before --apply, the user runs: install gh (https://cli.github.com), then log in: gh auth login",
+                         "  Before --apply, the user runs: install gh (https://cli.github.com), then gh auth login")
+        self.assertIn("before --apply, the user runs: install gh (https://cli.github.com), then gh auth login",
                       self.plan(env=self.without_gh()))
         self.origin("consumer", "https://example.invalid/consumer.git")
         self.origin("lib", "https://example.invalid/lib.git")
@@ -1092,9 +1116,9 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.guest("lib")
         self.guest("web")
         out = self.setup(env=self.logged_out())
-        self.assertIn("  Before --apply, the user runs: log in to GitHub: gh auth login\n", out)
-        self.assertIn("1. Adopt the epicycle workflow in lib once gh is logged in; setup reads it as a guest until "
-                      "then. Default: adopt, {}. Key: repos.lib.adopt", self.questions(out))
+        self.assertIn("  Before --apply, the user runs: gh auth login\n", out)
+        self.assertIn("1. Adopt the epicycle workflow in lib (read once gh is logged in). Default: adopt, {}. Key: "
+                      "repos.lib.adopt", self.questions(out))
 
     def test_epc_setup_asks_per_adoptable_repo_whether_to_adopt_it_defaulting_to_adopt(self):
         for name in ("lib", "web"):
@@ -1119,8 +1143,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         answers = {"repos": {"lib": {"adopt": {"check": "make test", "checkout": {"setup": "make deps"}}},
                              "web": {"adopt": False}}}
         out = self.plan(answers)
-        self.assertIn("lib: add its task worktree, run epc install there and commit its files; checkout setup make "
-                      "deps, then check make test, committed in epicycle.json; ", out)
+        self.assertIn("lib: task worktree, epc install, checkout setup `make deps`, check `make test`; committed\n", out)
         self.assertEqual(closed_with(out), {"repos": {"consumer": {"adopt": False}, **answers["repos"]}})
 
     def test_epc_setup_lists_a_fork_a_repo_without_write_access_a_repo_off_github_and_a_repo_github_does_not_find_as_unmanaged_with_its_reason(self):
@@ -1137,9 +1160,13 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         for name, reason in reasons.items():
             with self.subTest(name=name):
                 self.assertRegex(out, rf"\n  {name} \(\S+\): {reason}\n")
-                self.assertIn(f"  skip {name}: {reason}\n", plan)
+                self.assertIn(f"  {name}: {reason.removeprefix('unmanaged: ')}; skipped\n", plan)
                 result = self.run_setup("--plan", answers={"repos": {name: {"adopt": {}}}})
                 self.assertEqual(result.stderr, f"epc setup: repos.{name}.adopt: {reason}; set it false\n")
+
+    def test_epc_setup_names_a_skipped_repo_in_one_line_with_its_reason(self):
+        self.guest("lib", url="https://github.com/bob/lib.git")
+        self.assertIn("\n  lib: not found on GitHub; skipped\n", self.plan())
 
     def test_epc_setup_plan_holds_epc_update_at_the_root_where_the_workspaces_pin_predates_setups_release(self):
         releases = launcher.Releases(self.env["EPICYCLE_REMOTE"], self.env["EPICYCLE_ARCHIVE"], self.dir / "cache")
@@ -1149,7 +1176,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
             with self.subTest(tree=tree):
                 result = feed(tree / "bin" / "epc", "setup", "--plan", cwd=self.ws, env=self.env, answers={})
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(f"  update the workspace's pin v0.9.0 to v0.10.0, at {self.ws}: epc update\n"
+                self.assertEqual("  epc update: pin v0.10.0, from v0.9.0\n"
                                  in result.stdout, update, result.stdout)
 
     def test_epc_setup_plan_names_the_issue_the_adoption_opens_each_repos_steps_and_the_doctor_fixes_apply_runs(self):
@@ -1157,12 +1184,10 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         (self.ws / ".epicycle" / "v0.8.0").mkdir()
         (self.ws / "AGENTS.md").write_text("# Workspace\n")
         out = self.plan()
-        self.assertIn(f"  doctor's fix, at {self.ws}: epc sync\n", out)
-        self.assertIn(f"  doctor's fix, at {self.ws}: epc install\n", out)
-        self.assertIn("  adopt lib in the feature chore/epicycle, opening its issue `chore/epicycle`: adopt the epicycle "
-                      "workflow in lib; each step runs for every repo before the next\n", out)
-        self.assertIn("  lib: add its task worktree, run epc install there and commit its files; no check; its PR takes "
-                      "deliver's no-check item; then the deliver skill reviews and lands its task\n", out)
+        self.assertIn("  epc sync (doctor's fix)\n", out)
+        self.assertIn("  epc install (doctor's fix)\n", out)
+        self.assertIn("  open the adoption issue in alice/lib\n  adopt lib on chore/epicycle\n", out)
+        self.assertIn("  lib: task worktree, epc install; committed; no check: the agent proposes one on its PR\n", out)
 
     def test_epc_setup_plan_names_each_repos_remaining_adoption_steps_where_one_repos_pr_merged_and_anothers_is_open(self):
         self.guest("lib")
@@ -1172,16 +1197,16 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.host.file("alice/lib", "epicycle.json", "{}")
         self.feature_pull("alice/web", 7, draft=True)
         out = self.plan()
-        self.assertIn("  lib: its default branch holds epicycle.json; epc sync brings it to its primary checkout\n", out)
-        self.assertIn("  web: its PR https://github.com/alice/web/pull/7 is open; the next step is the deliver skill's\n",
-                      out)
-        self.assertIn("its issue https://github.com/alice/lib/issues/5;", out)
+        self.assertIn("  lib: merged; epc sync\n", out)
+        self.assertIn("  web: PR https://github.com/alice/web/pull/7 open; next: the deliver skill\n", out)
+        self.assertIn("  adoption issue https://github.com/alice/lib/issues/5: adopting lib, web\n", out)
         self.assertEqual(closed_with(out), {"repos": {"consumer": {"adopt": False}, "lib": {"adopt": {}},
                                                       "web": {"adopt": {}}}})
         answers = {"repos": {"lib": {"adopt": {"check": "make test"}}, "web": {"adopt": {}}}}
         again = self.plan(answers)
         self.assertEqual(again.splitlines()[:-3], out.splitlines()[:-3])
-        self.assertEqual(out.splitlines()[-5:-3], ["Next, run the epc setup --apply command below", PLAN_CLOSING])
+        self.assertEqual(out.splitlines()[-4], PLAN_CLOSING)
+        self.assertNotIn("\nNext, ", out)
         self.assertEqual(closed_with(again), {"repos": {"consumer": {"adopt": False}, **answers["repos"]}})
 
     def test_epc_setup_plan_takes_a_merged_or_adopted_repo_adopted_with_no_step_left_once_the_issue_closed(self):
@@ -1192,9 +1217,9 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.host.edit("alice/lib", 5, state="closed")
         answers = {"repos": {"lib": {"adopt": {"check": "make test"}}, "consumer": {"adopt": {}}}}
         out = self.plan(answers)
-        self.assertIn("  lib: its default branch holds epicycle.json; epc sync brings it to its primary checkout\n", out)
-        self.assertIn("  consumer: epicycle workflow set up; no step remains\n", out)
-        self.assertNotIn("opening its issue", out)
+        self.assertIn("  lib: merged; epc sync\n", out)
+        self.assertIn("  consumer: epicycle workflow set up; no step\n", out)
+        self.assertNotIn("open the adoption issue", out)
         self.assertEqual(closed_with(out), answers)
 
     def test_epc_setup_names_a_pr_closed_unmerged_and_gh_pr_reopen_with_its_url_as_the_users_item(self):
@@ -1202,10 +1227,9 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.adoption("alice/lib", 5, ["lib"])
         self.feature_pull("alice/lib", 6, state="closed")
         url = "https://github.com/alice/lib/pull/6"
-        self.assertIn(f"  lib (https://github.com/alice/lib.git): its PR {url} closed unmerged; the user's item: gh pr "
-                      f"reopen {url}, or on the user's word epc setup --end lib\n", self.setup())
-        self.assertIn(f"  lib: its PR {url} closed unmerged: the user's gh pr reopen {url}, or on the user's word "
-                      "epc setup --end lib\n", self.plan())
+        self.assertIn(f"  lib (https://github.com/alice/lib.git): PR {url} closed unmerged\n", self.setup())
+        self.assertIn(f"  lib: PR {url} closed unmerged; the user reopens it (gh pr reopen {url}) or ends its adoption "
+                      "(epc setup --end lib)\n", self.plan())
 
     def test_epc_setup_in_a_workspace_with_no_step_and_no_question_prints_nothing_to_do(self):
         out = self.setup()
@@ -1215,8 +1239,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.assertEqual(self.setup("--apply", answers={}).splitlines()[-1], READY)
         self.adoption("alice/consumer", 5, ["consumer"])
         out = self.setup()
-        self.assertIn("  the adoption: its issue https://github.com/alice/consumer/issues/5 is open, adopting "
-                      "consumer\n", out)
+        self.assertIn("  adoption issue https://github.com/alice/consumer/issues/5: adopting consumer\n", out)
         self.assertNotIn(READY, out)
         self.host.edit("alice/consumer", 5, state="closed")
         self.assertEqual(self.setup().splitlines()[-1], READY)
@@ -1228,13 +1251,12 @@ class WorkspaceSetupTest(WorkspaceTestCase):
     def test_epc_setup_with_the_adoption_issue_unread_counts_no_workspace_ready(self):
         self.guest("lib")
         out = self.setup(env=self.logged_out())
-        self.assertIn("  the adoption: its issue waits for gh auth login\n", out)
+        self.assertIn("  adoption issue: unread until gh auth login\n", out)
         self.assertNotIn(READY, out)
-        self.assertIn("  the adoption issue waits for gh auth login: setup reads it then, resuming an adoption under "
-                      "way\n", self.plan(env=self.logged_out()))
+        self.assertEqual(self.plan(env=self.logged_out()).count("adoption issue: unread until gh auth login"), 1)
         self.host.deny("/repos/alice/consumer/issues", 500, "down")
         out = self.setup()
-        self.assertRegex(out, r"\n  the adoption: its issue is unread: 500 .*\n")
+        self.assertRegex(out, r"\n  adoption issue: unread: 500 .*\n")
         self.assertNotIn(READY, out)
 
     def test_epc_setup_relays_a_doctor_run_that_fails_as_one_problem_with_its_last_line(self):
@@ -1260,8 +1282,8 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         (self.primary / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
         line = "main/consumer: consumer holds no check; declare check.commit in its epicycle.json"
         plan = self.plan()
-        self.assertIn(f"  doctor's fix, at {self.ws}: epc sync\n", plan)
-        self.assertIn(f"  doctor's fix, at {self.ws}: epc install\n", plan)
+        self.assertIn("  epc sync (doctor's fix)\n", plan)
+        self.assertIn("  epc install (doctor's fix)\n", plan)
         self.assertIn(f"  the agent's item from epc doctor: {line}\n", plan)
         self.assertNotIn("the agent's item from epc doctor: the harness", plan)
         out = self.setup()
@@ -1305,7 +1327,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
     def test_epc_setup_plan_refuses_a_settings_key_as_unknown(self):
         for answers, line in (({"settings": True}, "unknown key settings; the answers hold dir, move and repos"),
                               ({"repos": {"consumer": {"settings": True}}},
-                               "unknown key repos.consumer.settings; a repo's answers hold url and adopt")):
+                               "unknown key repos.consumer.settings; a repo's answers hold url, adopt, skip_setup")):
             with self.subTest(answers=answers):
                 result = self.run_setup("--plan", answers=answers)
                 self.assertEqual(result.returncode, 1)
@@ -1351,10 +1373,10 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.assertEqual(self.questions(out), [
             "1. Adopt the epicycle workflow in web, joining the open adoption https://github.com/alice/lib/issues/5. "
             "Default: unmanaged, false. Key: repos.web.adopt",
-            "2. web's check, where adopted: a command run from its root on every commit; propose one from the repo's "
-            "CI, scripts and docs. Default: none. Key: repos.web.adopt.check.commit",
-            "3. web's checkout setup, where adopted: a command run in each new checkout; propose one from the repo's "
-            "docs. Default: none. Key: repos.web.adopt.checkout.setup"])
+            "2. web's check: a command run from its root on every commit; propose one from its CI, scripts and docs. "
+            "Default: none. Key: repos.web.adopt.check.commit",
+            "3. web's checkout setup: a command run in each new checkout; propose one from its docs. Default: none. "
+            "Key: repos.web.adopt.checkout.setup"])
         self.assertEqual(out.splitlines()[-1], CLOSING)
         self.assertEqual(out.splitlines()[-2], 'Default answers: {"repos": {"consumer": {"adopt": false}, "lib": '
                                                '{"adopt": {}}, "web": {"adopt": false}}}')
@@ -1412,12 +1434,8 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         for answers in ({}, {"repos": {"lib": {"adopt": committed}}}, {"repos": {"lib": {"adopt": same}}}):
             with self.subTest(answers=answers):
                 out = self.plan(answers)
-                self.assertIn("  lib: checkout setup make deps, then check make test, committed in epicycle.json; then "
-                              "the deliver skill reviews and lands its task\n", out)
-                self.assertEqual(closed_with(out)["repos"], {"consumer": {"adopt": False},
-                                                             "lib": answers["repos"]["lib"] if answers
-                                                                    else {"adopt": {}},
-                                                             "web": {"adopt": False}})
+                self.assertIn("  lib: checkout setup `make deps`, check `make test`; committed\n", out)
+                self.assertEqual(out.splitlines()[-1], f"Next, {setup.DELIVER}")
 
     def test_epc_setup_plan_refuses_in_one_line_naming_the_committed_check_adopt_keys_the_task_branchs_commit_overrides(self):
         self.guest("lib")
@@ -1450,10 +1468,10 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.task_branch("lib", "5.1", installed=False)
         out = self.setup()
         self.assertEqual(self.questions(out), [
-            "1. lib's check, where adopted: a command run from its root on every commit; propose one from the repo's "
-            "CI, scripts and docs. Default: none. Key: repos.lib.adopt.check.commit",
-            "2. lib's checkout setup, where adopted: a command run in each new checkout; propose one from the repo's "
-            "docs. Default: none. Key: repos.lib.adopt.checkout.setup"])
+            "1. lib's check: a command run from its root on every commit; propose one from its CI, scripts and docs. "
+            "Default: none. Key: repos.lib.adopt.check.commit",
+            "2. lib's checkout setup: a command run in each new checkout; propose one from its docs. Default: none. "
+            "Key: repos.lib.adopt.checkout.setup"])
         self.assertEqual(out.splitlines()[-1], CLOSING)
 
 
@@ -1695,6 +1713,15 @@ class AdoptTest(AdoptTestCase):
                 self.assertIn("CLAUDE.md", files)
                 self.assertEqual(git("status", "--porcelain", cwd=self.task(name, task)), "")
 
+    def test_epc_setup_apply_adopts_a_repo_beside_a_repo_github_does_not_find(self):
+        self.adoptable("lib")
+        gone = self.guest("gone", url="https://github.com/bob/gone.git")
+        run("git", "clone", "-q", "--bare", gone, self.github / "bob" / "gone.git", cwd=self.dir)
+        result = self.apply({"repos": {"lib": {"adopt": {}}, "gone": {"adopt": False}}})
+        self.assertNotIn("adoption issue: unread", result.stdout)
+        self.assertEqual(self.subject("task/chore/epicycle/1.1", self.ws / "main" / "lib"), setup.INSTALLED)
+        self.assertEqual(self.issue()["title"], setup.ISSUE_TITLE)
+
     def test_epc_setup_apply_runs_the_checkout_setup_then_the_check_in_the_task_worktree_then_commits_them_in_epicycle_json(self):
         self.adoptable("lib")
         log = self.dir / "steps.log"
@@ -1711,26 +1738,49 @@ class AdoptTest(AdoptTestCase):
     def failed_check(self):
         """lib adopted with the check false, stopped at it."""
         self.adoptable("lib")
-        return self.apply(adopting("lib", lib="false"), ok=False)
+        return self.apply(adopting("lib", lib="false"))
 
-    def test_epc_setup_apply_stops_at_a_failing_check_naming_the_task_worktree_and_the_primary_checkout_commits_nothing_of_it_and_leaves_the_task_worktree_clean(self):
+    def test_epc_setup_apply_stops_at_a_failing_checkout_setup_with_the_one_line_naming_the_command_its_exit_status_and_skip_setup_the_task_worktree_clean(self):
+        self.adoptable("lib")
+        result = self.apply({"repos": {"lib": {"adopt": {"check": "true", "checkout": {"setup": "exit 3"}}}}})
+        task, primary = self.task("lib", "1.1"), self.ws / "main" / "lib"
+        self.assertEqual(self.last(result), "lib's checkout setup failed: `exit 3` exited 3. Fix the error or continue "
+                                            'with "skip_setup": true')
+        self.assertNotIn("epc setup:", result.stderr)
+        self.assertNotIn("run: true", result.stdout)
+        self.assertEqual(self.subject("task/chore/epicycle/1.1", primary), "chore: adopt the epicycle workflow")
+        self.assertEqual(git("status", "--porcelain", cwd=task), "")
+
+    def test_epc_setup_apply_with_skip_setup_commits_the_checkout_setup_unrun_and_runs_the_check(self):
+        self.adoptable("lib")
+        log = self.dir / "check.log"
+        check = f"echo check >>{log}"
+        result = self.apply({"repos": {"lib": {"adopt": {"check": check, "checkout": {"setup": "exit 3"}},
+                                               "skip_setup": True}}})
+        self.assertNotIn("run: exit 3", result.stdout)
+        self.assertEqual(log.read_text().splitlines()[0], "check")
+        primary = self.ws / "main" / "lib"
+        self.assertEqual(self.subject("task/chore/epicycle/1.1", primary), "chore: set the repo's check")
+        data = json.loads(git("show", "task/chore/epicycle/1.1:epicycle.json", cwd=primary))
+        self.assertEqual((data["check"], data["checkout"]["setup"]), (check, "exit 3"))
+
+    def test_epc_setup_plan_names_a_checkout_setup_skip_setup_commits_unrun(self):
+        self.adoptable("lib")
+        plan = self.run_setup("--plan", answers={"repos": {"lib": {"adopt": {"check": "true", "checkout": {
+            "setup": "make deps"}}, "skip_setup": True}}}).stdout
+        self.assertIn("lib: task worktree, epc install, checkout setup `make deps` saved unrun, check `true`; committed\n",
+                      plan)
+
+    def test_epc_setup_apply_stops_at_a_failing_check_with_one_line_naming_the_task_worktree_and_dropping_check_from_the_repos_adopt(self):
         result = self.failed_check()
         task, primary = self.task("lib", "1.1"), self.ws / "main" / "lib"
-        self.assertEqual(result.stderr.splitlines()[-1], f"epc setup: lib's check `false` failed in its task worktree "
-                                                         f"{task}: fix the repo's files or epicycle.json there, commit, "
-                                                         f"then run {AGAIN}; where it fails on main in its primary "
-                                                         f"checkout {primary} too, drop check from repos.lib.adopt")
+        self.assertEqual(self.last(result), f"lib's check failed: `false` exited 1 in its task worktree {task}. Fix it "
+                                            "there and commit, then rerun epc setup --apply with the same JSON on stdin; or drop check from "
+                                            "repos.lib.adopt")
+        self.assertNotIn("epc setup:", result.stderr)
         self.assertEqual(self.subject("task/chore/epicycle/1.1", primary), "chore: adopt the epicycle workflow")
         self.assertEqual(git("status", "--porcelain", cwd=task), "")
         self.assertNotIn("check", json.loads((task / "epicycle.json").read_text()))
-
-    def test_epc_setup_apply_names_the_failing_answer_alone_to_drop_a_failing_checkout_setup_or_a_failing_check(self):
-        self.adoptable("lib")
-        for setup_command, check, dropped in (("false", "true", "checkout.setup"), ("true", "false", "check")):
-            with self.subTest(check=check):
-                result = self.apply({"repos": {"lib": {"adopt": {"check": check, "checkout": {"setup": setup_command}}}}},
-                                    ok=False)
-                self.assertTrue(result.stderr.endswith(f"drop {dropped} from repos.lib.adopt\n"), result.stderr)
 
     def test_epc_setup_apply_rerun_counts_the_check_step_done_where_the_agent_committed_to_epicycle_json_after_a_failed_check_keeping_it_over_the_check_answer(self):
         self.failed_check()
@@ -1746,15 +1796,14 @@ class AdoptTest(AdoptTestCase):
         self.assertEqual((task / "epicycle.json").read_text(), kept)
         self.assertNotIn("check", json.loads(kept))
 
-    def test_epc_setup_apply_names_the_no_check_item_in_its_closing_for_a_repo_whose_task_holds_no_check_and_writes_none_to_the_host(self):
+    def test_epc_setup_apply_names_for_a_repo_whose_task_holds_no_check_the_item_propose_the_repos_check_commit_used_to_verify_each_commit_to_raise_once_its_draft_pr_opens(self):
         self.adoptable("lib")
         self.adoptable("web")
         result = self.apply(adopting("lib,web", lib="true"))
         item = "Propose web's check.commit, used to verify each commit"
         self.assertEqual(setup.no_check_item("web"), item)
-        self.assertIn(f"web's task holds no check; once its draft PR opens, the agent raises the item: {item}",
-                      result.stdout.splitlines())
-        self.assertNotIn("lib's task holds no check", result.stdout)
+        self.assertIn(f"web: no check; on its draft PR, raise: {item}", result.stdout.splitlines())
+        self.assertNotIn("lib: no check", result.stdout)
         self.assertNotIn("epc pr needs", result.stdout)
         self.assertFalse(any(item in json.dumps(data) for _, data in self.host.writes))
 
@@ -1770,7 +1819,6 @@ class AdoptTest(AdoptTestCase):
                                  ["chore: set the repo's check", "chore: adopt the epicycle workflow"])
                 self.assertEqual(json.loads(git("show", f"{branch}:epicycle.json", cwd=primary))["check"], "true")
         self.assertEqual(self.last(result), f"Next, {setup.DELIVER}")
-        self.assertIn("review each adoption task, then land it", self.last(result))
 
     def test_epc_setup_apply_lands_no_task_pushes_no_branch_and_opens_no_pr(self):
         self.adoptable("lib")
@@ -1816,8 +1864,8 @@ class AdoptTest(AdoptTestCase):
         result = self.apply(adopting("lib"))
         self.assertEqual(self.subject("task/chore/epicycle/1.1", lib), "chore: adopt the epicycle workflow")
         self.assertNotIn("check", json.loads(git("show", "task/chore/epicycle/1.1:epicycle.json", cwd=lib)))
-        self.assertIn("lib's task holds no check; once its draft PR opens, the agent raises the item: Propose lib's "
-                      "check.commit, used to verify each commit", result.stdout.splitlines())
+        self.assertIn("lib: no check; on its draft PR, raise: Propose lib's check.commit, used to verify each commit",
+                      result.stdout.splitlines())
 
 
 class FinishTest(AdoptTestCase):
@@ -1860,9 +1908,8 @@ class FinishTest(AdoptTestCase):
         self.host.refuse("/repos/alice/web/pulls", None)
         self.check_run("alice/lib", 2, status="in_progress")
         out = self.setup()
-        self.assertIn(f"  lib (https://github.com/alice/lib.git): its PR {self.LIB} open\n", out)
-        self.assertIn("  web (https://github.com/alice/web.git): its task landed on chore/epicycle, "
-                      "before its PR\n", out)
+        self.assertIn(f"  lib (https://github.com/alice/lib.git): PR {self.LIB} open\n", out)
+        self.assertIn("  web (https://github.com/alice/web.git): task landed on chore/epicycle, PR pending\n", out)
         before, requests, writes = snapshot(self.ws), len(self.host.requests), len(self.host.writes)
         result = self.apply(adopting("lib,web"))
         self.assertEqual(self.ran(result), [])
@@ -1887,20 +1934,20 @@ class FinishTest(AdoptTestCase):
             f"  the user: {item}" for item in self.items(result, "user")]])
         result = self.apply(adopting("lib", lib="true"), env=self.logged_out())
         self.assertEqual(self.items(result, "user"), [
-            "log in to GitHub: gh auth login, then the agent reruns epc setup --apply with the same JSON on stdin"])
+            "gh auth login, then the agent reruns epc setup --apply with the same JSON on stdin"])
         self.assertEqual(self.items(result, "agent"), [])
 
     def test_epc_setup_apply_lists_gh_auth_login_among_the_users_items_with_the_rerun_after_it_where_gh_holds_no_login(self):
         self.adoptable("lib")
         result = self.apply(adopting("lib"), env=self.logged_out())
-        self.assertIn("log in to GitHub: gh auth login, then the agent reruns epc setup --apply with the same JSON on stdin",
+        self.assertIn("gh auth login, then the agent reruns epc setup --apply with the same JSON on stdin",
                       self.items(result, "user"))
-        self.assertEqual(self.last(result), f"Next, once the user logged in to GitHub with gh auth login, run {AGAIN}")
+        self.assertEqual(self.last(result), f"Next, after gh auth login, run {AGAIN}")
         self.assertEqual([path for path, _ in self.host.writes if path != "/stub/gh"], [])
 
     def test_epc_setup_apply_rerun_after_a_failed_step_commits_the_adoption_task_with_the_one_open_issue(self):
         self.adoptable("lib")
-        self.apply(adopting("lib", lib="false"), ok=False)
+        self.apply(adopting("lib", lib="false"))
         result = self.apply(adopting("lib", lib="true"))
         self.assertEqual(self.subject("task/chore/epicycle/1.1", self.ws / "main" / "lib"), "chore: set the repo's check")
         self.assertEqual(self.last(result), f"Next, {setup.DELIVER}")
@@ -1926,8 +1973,7 @@ class FinishTest(AdoptTestCase):
         bare = self.github / "alice" / "lib.git"
         git("update-ref", "-d", "refs/heads/chore/epicycle", cwd=bare)
         result = self.apply(adopting("lib"))
-        self.assertIn(f"  lib (https://github.com/alice/lib.git): its PR {self.LIB} closed unmerged; the user's item: gh "
-                      f"pr reopen {self.LIB}, or on the user's word epc setup --end lib\n", result.stdout)
+        self.assertIn(f"  lib (https://github.com/alice/lib.git): PR {self.LIB} closed unmerged\n", result.stdout)
         self.assertIn(f"reopen lib's PR {self.LIB}: gh pr reopen {self.LIB}, or tell the agent to end lib's adoption",
                       self.items(result, "user"))
         self.assertNotIn("push", result.stdout)
@@ -1942,8 +1988,7 @@ class FinishTest(AdoptTestCase):
         git("branch", "-q", "-D", "chore/epicycle", cwd=lib)
         self.assertNotEqual(git("rev-parse", "--verify", "-q", "refs/remotes/origin/chore/epicycle", cwd=lib), "")
         result = self.apply(adopting("lib"))
-        self.assertIn(f"  lib (https://github.com/alice/lib.git): its PR {self.LIB} closed unmerged; the user's item: gh "
-                      f"pr reopen {self.LIB}, or on the user's word epc setup --end lib\n", result.stdout)
+        self.assertIn(f"  lib (https://github.com/alice/lib.git): PR {self.LIB} closed unmerged\n", result.stdout)
         self.assertIn(f"reopen lib's PR {self.LIB}: gh pr reopen {self.LIB}, or tell the agent to end lib's adoption",
                       self.items(result, "user"))
         self.assertNotIn("delete lib's remote branch", result.stdout)
@@ -2203,12 +2248,13 @@ class FinishTest(AdoptTestCase):
         out = self.plan(adopting("lib")).splitlines()
         self.assertEqual(out[out.index("the plan:") + 1], f"  the user's item, before every step: {item}")
         self.assertEqual(out[-4], f"Show the user this plan; once they confirm and {deletion}, run:")
-        self.assertIn("then the deliver skill reviews and lands its task", "\n".join(out))
+        self.assertIn("  lib: task worktree, epc install; committed; no check: the agent proposes one on its PR",
+                      out)
         self.assertNotIn("alice/lib#2", "\n".join(out))
         before = snapshot(self.ws)
         result = self.apply(adopting("lib"))
-        self.assertIn("stopped before the adoption's issue: the origin of lib holds chore/epicycle, which no open "
-                      "adoption owns\n", result.stdout)
+        self.assertIn("lib: origin holds chore/epicycle from an earlier adoption; stopped before the adoption issue\n",
+                      result.stdout)
         self.assertEqual(self.items(result, "user"), [item])
         self.assertEqual(self.last(result), f"Next, once {deletion}, run {AGAIN}")
         self.assertEqual(self.ran(result), [])
@@ -2221,8 +2267,8 @@ class FinishTest(AdoptTestCase):
         self.assertEqual(self.last(result), f"Next, {setup.DELIVER}")
         self.squash("3.1")
         result = self.apply(adopting("lib"))
-        self.assertIn("  lib (https://github.com/alice/lib.git): its PR "
-                      "https://github.com/alice/lib/pull/4 open\n", result.stdout)
+        self.assertIn("  lib (https://github.com/alice/lib.git): PR https://github.com/alice/lib/pull/4 open\n",
+                      result.stdout)
         self.assertEqual([(pull["number"], pull["state"], pull["draft"]) for pull in self.pulls("alice/lib")],
                          [(2, "closed", True), (4, "open", True)])
 
@@ -2238,20 +2284,19 @@ class FinishTest(AdoptTestCase):
         plan, result = self.unread_landed(self.logged_out())
         for out in (plan, result.stdout):
             self.assertNotIn("delete lib's remote branch", out)
-            self.assertNotIn("no open adoption owns", out)
+            self.assertNotIn("from an earlier adoption", out)
         self.assertEqual(plan.splitlines()[-4], PLAN_CLOSING)
-        self.assertIn("  the adoption issue waits for gh auth login: setup reads it then, resuming an adoption under "
-                      "way\n", plan)
-        self.assertEqual(self.last(result), f"Next, once the user logged in to GitHub with gh auth login, run {AGAIN}")
+        self.assertIn("  adoption issue: unread until gh auth login\n", plan)
+        self.assertEqual(self.last(result), f"Next, after gh auth login, run {AGAIN}")
         self.assertEqual([pull["state"] for pull in self.pulls("alice/lib")], ["open"])
 
     def test_epc_setup_plan_and_apply_for_a_landed_repo_whose_issue_list_fails_name_no_deletion_item(self):
         plan, result = self.unread_landed(deny=True)
         for out in (plan, result.stdout):
             self.assertNotIn("delete lib's remote branch", out)
-            self.assertNotIn("no open adoption owns", out)
+            self.assertNotIn("from an earlier adoption", out)
         self.assertEqual(plan.splitlines()[-4], PLAN_CLOSING)
-        self.assertIn("; run epc setup --plan again once GitHub answers\n", plan)
+        self.assertIn("; rerun epc setup --plan once GitHub answers\n", plan)
         self.assertEqual(self.last(result), "Next, once GitHub answers, run epc setup --apply with the same JSON on stdin")
         self.assertEqual([pull["state"] for pull in self.pulls("alice/lib")], ["open"])
 
@@ -2271,7 +2316,7 @@ class FinishTest(AdoptTestCase):
         """plan and result's output name no deletion item, read lib as unread, and close on GitHub."""
         for out in (plan, result.stdout):
             self.assertNotIn("delete lib's remote branch", out)
-            self.assertNotIn("no open adoption owns", out)
+            self.assertNotIn("from an earlier adoption", out)
             self.assertIn("  lib (https://github.com/alice/lib.git): its PRs are unread on GitHub: 500 ", out)
         self.assertIn(plan_last, plan.splitlines())
         self.assertEqual(plan.splitlines()[-4], PLAN_CLOSING)
@@ -2285,7 +2330,7 @@ class FinishTest(AdoptTestCase):
         plan = self.plan(adopting("lib"))
         self.failing_pulls()
         result = self.apply(adopting("lib"))
-        self.assert_waits_on_github(plan, result, "Next, once GitHub answers, run the epc setup --apply command below")
+        self.assert_waits_on_github(plan, result, PLAN_CLOSING)
         self.assertEqual([pull["state"] for pull in self.pulls("alice/lib")], ["open"])
 
     def test_epc_setup_plan_and_apply_for_a_repo_no_open_adoption_lists_whose_pr_read_fails_name_no_deletion_item(self):
@@ -2309,7 +2354,8 @@ class FinishTest(AdoptTestCase):
         out = self.plan(adopting("lib")).splitlines()
         self.assertEqual(out[out.index("the plan:") + 1], f"  the user's item, before every step: {item}")
         result = self.apply(adopting("lib"))
-        self.assertIn("stopped before lib's first step: the origin of lib holds chore/epicycle", result.stdout)
+        self.assertIn("lib: origin holds chore/epicycle from an earlier adoption; stopped before its first step\n",
+                      result.stdout)
         self.assertEqual(self.items(result, "user"), [item])
         self.assertEqual(self.ran(result), [])
 
@@ -2318,7 +2364,7 @@ class FinishTest(AdoptTestCase):
         self.apply(adopting("lib"))
         self.failing_pulls()
         result = self.apply(adopting("lib"))
-        self.assertIn("  lib (https://github.com/alice/lib.git): its task branch "
+        self.assertIn("  lib (https://github.com/alice/lib.git): task branch "
                       "task/chore/epicycle/1.1; its PRs are unread on GitHub: 500 ", result.stdout)
         self.assertEqual(self.last(result), "Next, once GitHub answers, run epc setup --apply with the same JSON on stdin")
         self.assertEqual(self.ran(result), [])
@@ -2332,7 +2378,12 @@ class FinishTest(AdoptTestCase):
         self.assertEqual(self.issue()["state"], "open")
         self.assertEqual(self.last(result), f"Next, {setup.DELIVER}")
 
-    def test_epc_setup_closes_a_plan_with_nothing_yet_run_with_the_confirm_line_and_once_each_task_is_committed_with_the_deliver_skills_step(self):
+    def test_epc_setup_plan_names_a_committed_task_without_a_check_and_the_agents_proposal(self):
+        self.adoptable("lib")
+        self.apply(adopting("lib"))
+        self.assertIn("\n  lib: task committed; no check: the agent proposes one on its PR\n", self.plan(adopting("lib")))
+
+    def test_epc_setup_closes_a_plan_with_nothing_yet_run_with_the_confirm_line_and_once_each_task_is_committed_with_the_deliver_skills_step_alone(self):
         self.adoptable("lib")
         self.assertEqual(self.plan(adopting("lib")).splitlines()[-4], PLAN_CLOSING)
         self.apply(adopting("lib", lib="true"))
@@ -2340,8 +2391,8 @@ class FinishTest(AdoptTestCase):
             with self.subTest(args=args):
                 out = self.setup(*args, answers=answers)
                 self.assertEqual(self.questions(out), [])
-                self.assertIn(f"Next, {setup.DELIVER}", out.splitlines())
-                self.assertEqual(out.splitlines()[-4] == PLAN_CLOSING, bool(args))
+                self.assertEqual(out.splitlines()[-1], f"Next, {setup.DELIVER}")
+                self.assertNotIn(PLAN_CLOSING, out)
 
 class RefusedWriteTest(AdoptTestCase):
     def test_epc_setup_apply_with_the_issues_creation_refused_prints_one_line_naming_the_rerun_and_a_410_names_turning_on_issues(self):
@@ -2397,7 +2448,7 @@ class RefusedWriteTest(AdoptTestCase):
         self.host.deny("/repos/alice/web/pulls", 500)
         writes, before = len(self.host.writes), snapshot(self.ws)
         result = self.end("web", ok=False)
-        self.assertRegex(result.stderr, r"\Aepc setup: --end web: web: its PRs are unread on GitHub: 500 [^\n]*; "
+        self.assertRegex(result.stderr, r"\Aepc setup: --end web: its PRs are unread on GitHub: 500 [^\n]*; "
                                         r"run epc setup --end web\n\Z")
         self.assertEqual(self.host.writes[writes:], [])
         self.assertEqual(snapshot(self.ws), before)
