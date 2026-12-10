@@ -182,8 +182,9 @@ class SetupTest(FolderTest):
             with self.subTest(line=line):
                 self.assertRegex(line, r"^  [0-9]+\. .+\. Default: .+\. Key: [a-z]")
         self.assertEqual([line.rpartition("Key: ")[2] for line in block],
-                         ["dir", "repos.app.adopt", "repos.app.adopt.check.commit", "repos.app.adopt.checkout.setup"])
-        self.assertEqual(lines[-2], 'Default answers: {"dir": "workspace", "repos": {"app": {"adopt": {}}}}')
+                         ["repos.<name>.url", "repos.<name>.adopt", "repos.app.adopt", "repos.app.adopt.check.commit",
+                          "repos.app.adopt.checkout.setup", "move.notes.txt", "dir"])
+        self.assertEqual(lines[-2], 'Default answers: {"repos": {"app": {"adopt": {}}}}')
 
     def test_epc_setup_plan_and_apply_with_a_terminal_stdin_refuse_naming_the_heredoc(self):
         folder = self.folder("empty")
@@ -207,9 +208,9 @@ class SetupTest(FolderTest):
         self.checkout(folder / "app", origin=GITHUB_URL)
         self.checkout(folder / "lib", "lib", origin="https://example.invalid/lib.git")
         out = self.plan(cwd=folder)
-        self.assertIn("  convert: epc convert --worktrees app lib --dir workspace\n", out)
+        self.assertIn("  convert in place: epc convert --worktrees\n", out)
         self.assertIn("  app: no check; its PR takes deliver's no-check item\n", out)
-        self.assertEqual(closed_with(out), {"dir": "workspace", "repos": {"app": {"adopt": {}}, "lib": {"adopt": False}}})
+        self.assertEqual(closed_with(out), {"repos": {"app": {"adopt": {}}, "lib": {"adopt": False}}})
 
     def test_epc_setup_plan_closes_with_show_the_user_this_plan_and_the_epc_setup_apply_command_whose_heredoc_holds_the_json(self):
         self.host.repo("alice/app")
@@ -226,7 +227,7 @@ class SetupTest(FolderTest):
         fork = self.checkout(self.outside / "fork", "fork", origin="https://github.com/alice/fork.git")
         empty = self.folder("empty")
         cases = [
-            (clone, {"repos": {}, "plans": 1}, "unknown key plans; the answers hold dir and repos"),
+            (clone, {"repos": {}, "plans": 1}, "unknown key plans; the answers hold dir, move and repos"),
             (clone, {"repos": {"app": {"adopt": {}, "check": "x"}}},
              "unknown key repos.app.check; a repo's answers hold url and adopt"),
             (clone, {"repos": {"web": {"adopt": {}}}}, "repos.web: no repo web here; name one of app, or give its url"),
@@ -261,31 +262,23 @@ class SetupTest(FolderTest):
         self.assertEqual(self.refused("--plan", cwd=folder), no_answers("plan"))
         self.assertEqual(self.refused("--apply", cwd=folder), no_answers("apply"))
 
-    def test_epc_setup_in_a_folder_with_no_entry_asks_for_the_url_and_epc_setup_plan_names_epc_clone_with_dir_dot(self):
+    def test_epc_setup_in_a_folder_with_no_entry_asks_for_the_urls_and_epc_setup_plan_names_epc_init_there_and_epc_repo_add_per_url(self):
         folder = self.folder("empty")
         questions = self.questions(self.setup(cwd=folder))
-        self.assertTrue(questions[0].startswith("1. The URL of the repo to clone into this folder."), questions)
-        self.assertTrue(questions[0].endswith("Key: repos.<name>.url"), questions)
-        out = self.plan(url_answers(GITHUB_URL), cwd=folder)
-        self.assertIn(f"  clone {GITHUB_URL} to {folder / 'main' / 'app'}; {folder} becomes the workspace: "
-                      f"epc clone {GITHUB_URL} --dir .\n", out)
-        self.assertEqual(self.refused("--plan", cwd=folder, answers={}),
-                         f"epc setup: {folder} is a folder with no entry; name the repo to clone: repos.<name>.url\n")
+        self.assertEqual(questions[0], "1. The URL of each repo to clone into the workspace, by its name. "
+                                       "Default: none. Key: repos.<name>.url")
+        lib = "https://github.com/alice/lib.git"
+        out = self.plan({"repos": {"app": {"url": GITHUB_URL}, "lib": {"url": lib}}}, cwd=folder)
+        self.assertIn(f"  {folder} becomes the workspace: epc init\n", out)
+        for name, url in (("app", GITHUB_URL), ("lib", lib)):
+            self.assertIn(f"  add {url} to the workspace at {folder / 'main' / name}: epc repo add {url}\n", out)
+        self.assertIn(f"  {folder} becomes the workspace: epc init\n", self.plan({}, cwd=folder))
 
     def test_epc_setup_plan_names_the_repo_to_clone_as_its_json_name_where_it_differs_from_the_urls(self):
         folder = self.folder("empty")
         out = self.plan(url_answers(GITHUB_URL, name="site"), cwd=folder)
-        self.assertIn(f"  clone {GITHUB_URL} to {folder / 'main' / 'site'}; {folder} becomes the workspace: "
-                      f"epc clone site={GITHUB_URL} --dir .\n", out)
-
-    def test_epc_setup_plan_in_a_folder_of_dotfiles_alone_names_epc_clone_into_the_repos_name(self):
-        folder = self.folder("dots", **{".env": "x\n", ".editorconfig": "root = true\n"})
-        self.assertIn("Default: none; required. Key: repos.<name>.url", self.setup(cwd=folder))
-        out = self.plan(url_answers(GITHUB_URL), cwd=folder)
-        self.assertIn(f"  clone {GITHUB_URL} to {folder / 'app' / 'main' / 'app'}; {folder / 'app'} becomes the "
-                      f"workspace: epc clone {GITHUB_URL}\n", out)
-        self.assertIn(f"  open a new agent session at {folder / 'app'} and run: the epc setup --apply command below\n",
-                      out)
+        self.assertIn(f"  add {GITHUB_URL} to the workspace at {folder / 'main' / 'site'}: epc repo add "
+                      f"site={GITHUB_URL}\n", out)
 
     def test_epc_setup_plan_reads_a_url_not_yet_cloned_on_the_host_and_offers_no_adoption_for_a_fork_a_repo_whose_default_branch_holds_epicycle_json_or_a_repo_the_user_cannot_write_to(self):
         self.host.repo("alice/app")
@@ -316,14 +309,58 @@ class SetupTest(FolderTest):
 
     def test_epc_setup_in_a_folder_of_files_without_a_checkout_asks_for_the_url_and_offers_no_new_repo(self):
         folder = self.folder("proj", **{"README.md": "# proj\n"})
-        questions = self.questions(self.setup(cwd=folder))
+        out = self.setup(cwd=folder)
+        questions = self.questions(out)
         self.assertEqual([line.rpartition("Key: ")[2] for line in questions],
-                         ["repos.<name>.url", "repos.<name>.adopt"])
-        self.assertIn("Default: none; required.", questions[0])
+                         ["repos.<name>.url", "repos.<name>.adopt", "move.README.md", "dir"])
+        self.assertIn("Default: none.", questions[0])
         self.assertIn("Default: adopt, {} (where setup finds it adoptable).", questions[1])
-        self.assertEqual(self.refused("--plan", cwd=folder, answers={}),
-                         f"epc setup: {folder} is a folder of files and no checkout; name the repo to clone: "
-                         "repos.<name>.url\n")
+        self.assertNotIn("create", out)
+        self.assertIn(f"  {folder} becomes the workspace: epc init\n", self.plan({}, cwd=folder))
+
+    def test_epc_setup_lists_each_entry_beside_the_checkouts_dotfiles_left_out_and_asks_its_move_with_the_default_that_it_stays(self):
+        folder = self.folder("project", **{"notes.txt": "x\n", ".env": "x\n", "AGENTS.md": "x\n"})
+        (folder / "docs").mkdir()
+        self.checkout(folder / "app")
+        out = self.setup(cwd=folder)
+        self.assertNotIn("AGENTS.md", out)
+        self.assertIn("  entries beside the checkouts: docs, notes.txt\n", out)
+        moves = [line for line in self.questions(out) if "Key: move." in line]
+        self.assertEqual([line.partition(". ")[2] for line in moves], [
+            f"Where to move {entry}, a path in the workspace, or leave it where it is. Default: it stays. "
+            f"Key: move.{entry}" for entry in ("docs", "notes.txt")])
+        self.assertNotIn(".env", out)
+        self.assertNotIn("move", closed_with(self.plan(cwd=folder)))
+
+    def test_epc_setup_plan_refuses_a_move_whose_entry_is_missing_or_whose_target_exists_in_one_line(self):
+        folder = self.folder("project", **{"notes.txt": "x\n", "todo.txt": "x\n", "AGENTS.md": "x\n",
+                                           "CLAUDE.md": "@AGENTS.md\n"})
+        self.checkout(folder / "app")
+        (folder / "docs").mkdir()
+        held = "that setup moves; name one of docs, notes.txt, todo.txt"
+        cases = [({"gone.txt": "docs/gone.txt"}, f"move.gone.txt: {folder} holds no entry gone.txt {held}"),
+                 ({"gone.txt": "todo.txt"}, f"move.gone.txt: {folder} holds no entry gone.txt {held}"),
+                 ({"AGENTS.md": "docs/AGENTS.md", "CLAUDE.md": "docs/CLAUDE.md"},
+                  f"move.AGENTS.md: {folder} holds no entry AGENTS.md {held}"),
+                 ({"notes.txt": "todo.txt"}, f"move.notes.txt: {folder / 'todo.txt'} exists; name a free path"),
+                 ({"notes.txt": "main/notes.txt"},
+                  f"move.notes.txt: {folder / 'main' / 'notes.txt'} lies in the workspace's own; name a free path"),
+                 ({"notes.txt": "AGENTS.md"},
+                  f"move.notes.txt: {folder / 'AGENTS.md'} lies in the workspace's own; name a free path"),
+                 ({"docs": "docs/old"}, f"move.docs: {folder / 'docs' / 'old'} lies in the moved entry docs; name a "
+                                        "free path"),
+                 ({"notes.txt": "todo.txt/notes.txt"},
+                  f"move.notes.txt: {folder / 'todo.txt'} is no folder; name a free path"),
+                 ({"notes.txt": "."}, "move.notes.txt: . names the workspace's folder; name a path inside it"),
+                 ({"notes.txt": "x", "todo.txt": "x"}, "move.notes.txt and move.todo.txt name one path; name a free "
+                                                        "path for each"),
+                 ({"notes.txt": "x", "todo.txt": "x/todo.txt"},
+                  "move.notes.txt and move.todo.txt name one path; name a free path for each")]
+        for move, refusal in cases:
+            with self.subTest(move=move):
+                self.assertEqual(self.refused("--plan", cwd=folder, answers={"move": move}), f"epc setup: {refusal}\n")
+        out = self.plan({"move": {"notes.txt": "docs/notes.txt"}}, cwd=folder)
+        self.assertIn(f"  move {folder / 'notes.txt'} to {folder / 'docs' / 'notes.txt'}\n", out)
 
     def test_epc_setup_refuses_create_visibility_and_commit_as_unknown_options(self):
         folder = self.folder("proj", **{"README.md": "# proj\n"})
@@ -352,17 +389,17 @@ class SetupTest(FolderTest):
         self.checkout(folder / "lib", "lib")
         dry = run(EPC, "convert", "--worktrees", "--dry-run", cwd=folder, env=self.env).stdout.splitlines()
         out = self.plan(cwd=folder)
-        self.assertIn(f"found: {folder}, a folder of checkouts and dotfiles alone\n", out)
+        self.assertIn(f"found: {folder}, a folder of checkouts\n", out)
         self.assertIn("  convert in place: epc convert --worktrees\n", out)
         for line in dry[:-1]:
             with self.subTest(line=line):
                 self.assertIn(f"  {line.removeprefix('epc: ')}\n", out)
 
-    def test_epc_setup_in_a_folder_of_checkouts_and_other_files_asks_for_the_workspaces_folder_and_epc_setup_plan_names_dir(self):
+    def test_epc_setup_in_a_folder_of_checkouts_asks_for_the_workspaces_folder_defaulting_to_it_and_epc_setup_plan_names_dir(self):
         folder = self.folder("project", **{"notes.txt": "x\n"})
         self.checkout(folder / "app")
         questions = self.questions(self.setup(cwd=folder))
-        self.assertTrue(questions[0].endswith("Default: workspace. Key: dir"), questions)
+        self.assertTrue(questions[-1].endswith(f"Default: this folder, {folder}. Key: dir"), questions)
         out = self.plan({"dir": "ws"}, cwd=folder)
         self.assertIn("  convert: epc convert --worktrees app --dir ws\n", out)
         self.assertIn(f"  move {folder / 'app'} to {folder / 'ws' / 'main' / 'app'}\n", out)
@@ -543,38 +580,128 @@ class ApplyTest(FolderTest):
         for name in repos:
             self.assertTrue((root / "main" / name / ".git").is_dir(), name)
 
-    def test_epc_setup_apply_in_claude_codes_cli_clones_into_a_folder_with_no_entry_and_closes_with_claude_continue_in_the_folder_and_say_continue_setup(self):
+    def doctor_passes(self, root):
+        result = run(EPC, "doctor", cwd=root, env=self.env, check=False)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_epc_setup_apply_in_a_folder_with_no_entry_and_no_url_builds_an_empty_workspace_there(self):
         folder = self.folder("empty")
-        url = str(self.remote())
-        answers = url_answers(url)
+        out = self.apply({}, folder)
+        self.assertEqual(self.ran(out), ["run: epc init"])
+        self.assertWorkspace(folder)
+
+    def test_epc_setup_apply_in_a_folder_with_no_entry_adds_each_of_two_urls_to_the_workspace_built_there(self):
+        folder = self.folder("empty")
+        app, lib = str(self.remote()), str(self.remote("lib"))
+        answers = {"repos": {"app": {"url": app}, "lib": {"url": lib}}}
         out = self.apply(answers, folder, env=self.cli)
-        self.assertIn(f"run: epc clone {url} --dir .\n", out)
-        self.assertWorkspace(folder, "app")
+        self.assertEqual(self.ran(out), ["run: epc init", f"run: epc repo add {app}", f"run: epc repo add {lib}"])
+        self.assertWorkspace(folder, "app", "lib")
         self.assertEqual(out.splitlines()[-3:], [
             f"Restart the session in the workspace: exit, then `claude --continue` in {folder}; then say: continue "
             f"setup. A fresh session at {folder} runs instead: epc setup --apply <<'EOF'",
             *command(answers).splitlines()[1:]])
 
-    def test_epc_setup_apply_in_a_folder_of_dotfiles_alone_clones_into_the_repos_name_and_closes_with_the_fresh_session_line_alone_naming_that_folder_and_the_full_epc_setup_apply_command(self):
-        folder = self.folder("dots", **{".env": "x\n"})
-        url = str(self.remote())
-        answers = url_answers(url)
-        out = self.apply(answers, folder, env=self.cli)
-        self.assertWorkspace(folder / "app", "app")
-        self.assertTrue(out.endswith(f"Open a new agent session at {folder / 'app'} and run: {command(answers)}\n"),
-                        out)
-        self.assertNotIn("Restart", out)
-        self.assertNotIn("claude --continue", out)
+    def test_epc_setup_apply_in_a_folder_of_files_builds_the_workspace_there_the_files_staying(self):
+        folder = self.folder("proj", **{"README.md": "# proj\n", ".env": "x\n"})
+        self.apply({}, folder)
+        self.assertWorkspace(folder)
+        self.assertEqual((folder / "README.md").read_text(), "# proj\n")
+        self.assertTrue((folder / ".env").is_file())
 
-    def test_epc_setup_apply_rerun_after_the_clone_into_the_repos_name_skips_the_clone_and_names_the_fresh_session(self):
-        folder = self.folder("dots", **{".env": "x\n"})
-        answers = url_answers(str(self.remote()))
+    def test_epc_setup_apply_converts_a_folder_of_checkouts_and_other_files_in_place_the_other_entries_staying(self):
+        folder = self.folder("project", **{"notes.txt": "x\n", ".env": "x\n"})
+        (folder / "docs").mkdir()
+        self.checkout(folder / "app")
+        self.checkout(folder / "lib", "lib")
+        out = self.apply({}, folder)
+        self.assertEqual(self.ran(out), ["run: epc convert --worktrees"])
+        self.assertWorkspace(folder, "app", "lib")
+        for entry in ("notes.txt", ".env", "docs"):
+            self.assertTrue((folder / entry).exists(), entry)
+        self.assertIn(f"A fresh session at {folder} runs instead: epc setup --apply <<'EOF'", self.resume(out))
+
+    def test_epc_doctor_passes_in_the_workspace_built_around_an_entry_that_stayed(self):
+        files = self.folder("proj", **{"README.md": "# proj\n"})
+        self.apply({}, files)
+        checkouts = self.folder("project", **{"notes.txt": "x\n"})
+        self.checkout(checkouts / "app")
+        self.apply({}, checkouts)
+        for root in (files, checkouts):
+            with self.subTest(root=root.name):
+                self.doctor_passes(root)
+
+    def test_epc_setup_apply_moves_an_entry_move_names_to_its_path_once_the_checkouts_are_in_place(self):
+        folder = self.folder("project", **{"notes.txt": "x\n", "todo.txt": "y\n"})
+        self.checkout(folder / "app")
+        answers = {"move": {"notes.txt": "docs/notes.txt"}}
+        out = self.apply(answers, folder)
+        self.assertLess(out.index("run: epc convert --worktrees"), out.index("moved "))
+        self.assertIn(f"moved {folder / 'notes.txt'} to {folder / 'docs' / 'notes.txt'}\n", out)
+        self.assertEqual((folder / "docs" / "notes.txt").read_text(), "x\n")
+        self.assertFalse((folder / "notes.txt").exists())
+        self.assertTrue((folder / "todo.txt").is_file())
+
+    def test_epc_setup_apply_with_dir_builds_the_workspace_there_and_closes_with_the_fresh_session_line_naming_it_and_the_full_command(self):
+        files = self.folder("proj", **{"README.md": "# proj\n"})
+        url = str(self.remote())
+        answers = {"dir": "ws", "move": {"README.md": "README.md"}, "repos": {"app": {"url": url}}}
+        out = self.apply(answers, files, env=self.cli)
+        self.assertEqual(self.ran(out), ["run: epc init ws", f"run: epc repo add {url}"])
+        self.assertWorkspace(files / "ws", "app")
+        self.assertTrue((files / "ws" / "README.md").is_file())
+        self.assertTrue(out.endswith(f"Open a new agent session at {files / 'ws'} and run: {command(answers)}\n"), out)
+        self.assertNotIn("claude --continue", out)
+        out = self.apply(answers, files / "ws")
+        self.assertEqual(out.splitlines()[0], f"found: {files / 'ws'}, a workspace")
+        self.assertEqual(self.ran(out), [])
+
+    def test_epc_setup_apply_rerun_after_building_in_dir_skips_the_building_and_names_the_fresh_session(self):
+        folder = self.folder("proj", **{"README.md": "# proj\n"})
+        answers = {"dir": "ws", "repos": {"app": {"url": str(self.remote())}}}
         first = self.apply(answers, folder)
         before = snapshot(folder)
         out = self.apply(answers, folder)
         self.assertEqual(self.ran(out), [])
+        self.assertEqual(out.splitlines()[0], f"found: {folder / 'ws'}, the workspace built")
         self.assertEqual(out.splitlines()[-3:], first.splitlines()[-3:])
         self.assertEqual(snapshot(folder), before)
+
+    def test_epc_setup_plan_refuses_dir_for_a_lone_clone_and_inside_a_workspace_in_one_line(self):
+        clone = self.checkout(self.outside / "app")
+        ws = self.folder("ws")
+        run(EPC, "init", cwd=ws, env=self.env)
+        for folder, kind in ((clone, "a lone clone"), (ws, "a workspace")):
+            with self.subTest(kind=kind):
+                self.assertEqual(self.refused("--plan", cwd=folder, answers={"dir": "elsewhere"}),
+                                 f"epc setup: dir: {folder} is {kind}, which takes no dir; drop it\n")
+
+    def test_epc_setup_plan_and_apply_in_a_workspace_refuse_moving_its_own_entries_and_branch_folders_in_one_line(self):
+        ws = self.folder("ws")
+        run(EPC, "init", cwd=ws, env=self.env)
+        self.apply(url_answers(str(self.remote())), ws)
+        (ws / "feat-x" / "app" / ".git").mkdir(parents=True)
+        (ws / "notes.txt").write_text("x\n")
+        before = snapshot(ws)
+        for entry in ("main", "feat-x", "AGENTS.md", ".epicycle"):
+            for mode in ("--plan", "--apply"):
+                with self.subTest(entry=entry, mode=mode):
+                    fix = "name one of notes.txt" if mode == "--plan" else "run epc setup --plan"
+                    self.assertEqual(self.refused(mode, cwd=ws, answers={"move": {entry: "old"}}),
+                                     f"epc setup: move.{entry}: {ws} holds no entry {entry} that setup moves; {fix}\n")
+        self.assertEqual(snapshot(ws), before)
+        out = self.apply({"move": {"notes.txt": "docs/notes.txt", "gone.txt": "docs/gone.txt"}}, ws)
+        self.assertTrue((ws / "docs" / "notes.txt").is_file())
+        self.assertIn(f"skipped move.gone.txt: {ws} holds no gone.txt; run epc setup --apply in the folder holding "
+                      "it\n", out)
+
+    def test_epc_setup_apply_converts_a_folder_of_checkouts_in_place_and_adds_a_url_beside_them(self):
+        folder = self.folder("project")
+        self.checkout(folder / "app")
+        url = str(self.remote("lib"))
+        out = self.apply({"repos": {"lib": {"url": url}}}, folder)
+        self.assertEqual(self.ran(out), ["run: epc convert --worktrees", f"run: epc repo add {url}"])
+        self.assertWorkspace(folder, "app", "lib")
 
     def resumed(self, env):
         """The resume line of --apply converting a lone clone in place under env, and its folder."""
@@ -607,15 +734,6 @@ class ApplyTest(FolderTest):
                 self.assertTrue(self.resume(out).startswith("Restart the session in the workspace: "), out)
                 self.assertTrue(out.endswith(f"; then say: continue setup. A fresh session at {app} runs instead: "
                                              f"{command(answers)}\n"), out)
-
-    def test_epc_setup_apply_converts_a_folder_of_checkouts_and_dotfiles_alone_in_place_the_folder_staying_the_workspace_root(self):
-        folder = self.folder("project", **{".env": "x\n"})
-        self.checkout(folder / "app")
-        self.checkout(folder / "lib", "lib")
-        out = self.apply({}, folder)
-        self.assertWorkspace(folder, "app", "lib")
-        self.assertTrue((folder / ".env").is_file())
-        self.assertIn(f"A fresh session at {folder} runs instead: epc setup --apply <<'EOF'", self.resume(out))
 
     def test_epc_setup_apply_converts_a_lone_clone_in_place_moving_its_linked_worktrees_into_the_layout(self):
         app = self.checkout(self.outside / "app")
@@ -691,19 +809,6 @@ class ApplyTest(FolderTest):
         self.assertEqual(out.splitlines()[0], f"found: {folder / 'ws'}, a workspace")
         self.assertIn(f"\n{READY}\n", out)
 
-    def test_epc_setup_apply_refuses_naming_epc_setup_plan_and_changes_nothing_where_the_folder_the_plan_converts_in_place_now_holds_other_files(self):
-        folder = self.folder("project", **{".env": "x\n"})
-        self.checkout(folder / "app")
-        self.checkout(folder / "lib", "lib")
-        answers = closed_with(self.plan(cwd=folder))
-        self.assertNotIn("dir", answers)
-        (folder / "notes.txt").write_text("x\n")
-        before = snapshot(self.outside)
-        self.assertEqual(self.refused("--apply", cwd=folder, answers=answers),
-                         f"epc setup: {folder} is a folder of checkouts and other files, which takes dir; run epc "
-                         "setup --plan\n")
-        self.assertEqual(snapshot(self.outside), before)
-
     def test_epc_setup_apply_converts_a_folder_of_checkouts_and_other_files_into_dir_and_closes_with_the_fresh_session_line_alone_naming_dir_and_the_full_epc_setup_apply_command(self):
         folder = self.folder("project", **{"notes.txt": "x\n"})
         self.checkout(folder / "app")
@@ -725,24 +830,31 @@ class ApplyTest(FolderTest):
         self.assertEqual(self.last(out), f"Fix each refusal, then run {AGAIN}")
         self.assertEqual(snapshot(self.outside), before)
 
-    def test_epc_setup_apply_rerun_after_the_conversion_skips_the_building_step_and_continues_in_the_workspace(self):
-        folder = self.checkout(self.outside / "app")
-        self.apply({}, folder)
-        before = snapshot(folder)
-        out = self.apply({}, folder)
-        self.assertEqual(out.splitlines()[0], f"found: {folder}, a workspace")
-        self.assertEqual(self.ran(out), [])
-        self.assertIn(f"\n{READY}\n", out)
-        self.assertNotIn(PLAN_CLOSING, out)
-        self.assertEqual(snapshot(folder), before)
+    def test_epc_setup_apply_rerun_after_the_building_skips_it_and_continues_in_the_workspace(self):
+        clone = self.checkout(self.outside / "app")
+        files = self.folder("proj", **{"notes.txt": "x\n"})
+        answers = {"move": {"notes.txt": "docs/notes.txt"}, "repos": {"lib": {"url": str(self.remote("lib"))}}}
+        for folder, given in ((clone, {}), (files, answers)):
+            with self.subTest(folder=folder.name):
+                self.apply(given, folder)
+                before = snapshot(folder)
+                out = self.apply(given, folder)
+                self.assertEqual(out.splitlines()[0], f"found: {folder}, a workspace")
+                self.assertEqual(self.ran(out), [])
+                self.assertIn(f"\n{READY}\n", out)
+                self.assertNotIn(PLAN_CLOSING, out)
+                self.assertEqual(snapshot(folder), before)
 
-    def test_epc_setup_apply_in_a_workspace_without_repos_adds_the_repo(self):
+    def test_epc_setup_apply_in_a_workspace_adds_each_repos_entry_with_a_url_the_workspace_lacks(self):
         ws = self.folder("ws")
         run(EPC, "init", cwd=ws, env=self.env)
-        url = str(self.remote())
-        out = self.apply(url_answers(url), ws)
-        self.assertIn(f"run: epc repo add {url}\n", out)
-        self.assertWorkspace(ws, "app")
+        app = str(self.remote())
+        self.apply(url_answers(app), ws)
+        lib, web = str(self.remote("lib")), str(self.remote("web"))
+        answers = {"repos": {"app": {"url": app}, "lib": {"url": lib}, "web": {"url": web}}}
+        out = self.apply(answers, ws)
+        self.assertEqual(self.ran(out), [f"run: epc repo add {lib}", f"run: epc repo add {web}"])
+        self.assertWorkspace(ws, "app", "lib", "web")
         self.assertIn(f"found: {ws}, a workspace\n", out)
         self.assertEqual(self.last(out), READY)
 
@@ -912,10 +1024,10 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         ws.mkdir()
         (ws / "epicycle.json").write_text(json.dumps({"repos": {}}) + "\n")
         out = self.setup(cwd=ws)
-        self.assertIn(f"found: {ws}, a workspace without repos\n", out)
+        self.assertIn(f"found: {ws}, a workspace\n", out)
         questions = self.questions(out)
-        self.assertEqual(questions[0], "1. The URL of the repo to add to this workspace. Default: none; required. "
-                                       "Key: repos.<name>.url")
+        self.assertEqual(questions[0], "1. The URL of each repo to clone into the workspace, by its name. "
+                                       "Default: none. Key: repos.<name>.url")
         self.assertNotIn("adopt.check", out)
         self.host.repo("alice/app")
         out = self.setup("--plan", cwd=ws, answers=url_answers("https://github.com/alice/app.git"))

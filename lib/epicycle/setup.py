@@ -1,34 +1,36 @@
 """`epc setup`: reads a folder and the code host, then prints setup's questions or its plan, or
 with --apply builds the workspace.
 
-The answers are one JSON object on stdin of --plan and --apply: dir, the workspace's folder; and
+The answers are one JSON object on stdin of --plan and --apply: dir, the workspace's folder, default
+the current folder; move, each entry beside the checkouts to its path in the workspace; and
 repos.<name>, each repo the workspace takes, with url, its URL where it is yet to clone, and adopt,
 false for an unmanaged repo or an object of the keys the adoption commits in its epicycle.json.
 
-Outside a workspace the folder's State decides the questions and the plan: an empty folder clones
-into itself; a folder without a checkout clones into <name>; checkouts convert in place, or into dir
-beside other files; a checkout without origin takes convert's origin refusal; a linked worktree points
-to its primary checkout. Plain setup prints the State, then one block of numbered questions, each with
-its default and its JSON key, then the default answers. --plan fills each default, refuses an answer
-that fits no part of the state, and prints every step --apply takes, closing with the --apply command,
-its heredoc holding the full JSON.
+Outside a workspace the folder's State decides the questions and the plan: a folder without a
+checkout takes epc init, in place or in dir; checkouts convert in place, or into dir; a lone clone or a
+bare repo converts in place; a checkout without origin takes convert's origin refusal; a linked
+worktree points to its primary checkout. Each repo given a url takes epc repo add, and each entry move
+names moves once the checkouts are in place. Plain setup prints the State, then one block of numbered
+questions, each with its default and its JSON key, then the default answers. --plan fills each
+default, refuses an answer that fits no part of the state, and prints every step --apply takes,
+closing with the --apply command, its heredoc holding the full JSON.
 
 In a workspace, from any checkout in it, setup reads the whole workspace: each repo's adoption
 offer and its progress in the adoption feature, the open adoption issue, the pinned release's
 epc doctor, relayed, and the workspace's pin against the newest release. A ready workspace prints
 its offers.
 
---apply re-reads the folder and runs each step still missing: the clone or the conversion; in a
-workspace without repos, epc repo add. It refuses an answer the live state fits no longer, naming
---plan. The building closes with the step resuming this conversation in the workspace, or a fresh
-session there.
+--apply re-reads the folder and runs each step still missing: epc init or the conversion, epc repo
+add, the moves. It refuses an answer the live state fits no longer, naming --plan. The building closes
+with the step resuming this conversation in the workspace, or a fresh session there.
 
-In a workspace, --apply runs the plan's epc update and doctor's fixes, then the adoption's steps for
-the repos the JSON adopts, each for every repo before the next: the adoption issue, the feature
-worktrees, the task worktrees, the install and its commit, the adopt object merged into
-epicycle.json, the checkout setup and the check, committed; after a merge, epc sync. Setup's part ends
-at each adoption task's commit: it ends with the action items, the user's and the agent's, and the
-next step, the deliver skill's on the adoption feature. --end <repo> ends that repo's adoption.
+In a workspace, --apply adds each repo given a url the workspace lacks, then runs the plan's epc
+update and doctor's fixes, then the adoption's steps for the repos the JSON adopts, each for every
+repo before the next: the adoption issue, the feature worktrees, the task worktrees, the install and
+its commit, the adopt object merged into epicycle.json, the checkout setup and the check, committed;
+after a merge, epc sync. Setup's part ends at each adoption task's commit: it ends with the action
+items, the user's and the agent's, and the next step, the deliver skill's on the adoption feature.
+--end <repo> ends that repo's adoption.
 
 Usage: epc setup [--plan | --apply | --end <repo>], the answers as JSON on stdin
 
@@ -52,39 +54,34 @@ from . import body, config, launcher, layout, provider, tracking, workspace, wor
 
 # The feature adopting the repos.
 FEATURE = "chore/epicycle"
-# The folder a folder of checkouts and other files converts into by default, inside it.
-DEFAULT_DIR = "workspace"
 GH_INSTALL = "https://cli.github.com"
-# (text, default, key) of the question of a folder of checkouts and other files.
-DIR_QUESTION = ("The workspace's folder, which the checkouts move into", DEFAULT_DIR, "dir")
 
 # The States outside a workspace.
 EMPTY = "a folder with no entry"
 FILES = "a folder of files and no checkout"
-CHECKOUTS = "a folder of checkouts and dotfiles alone"
-MIXED = "a folder of checkouts and other files"
+CHECKOUTS = "a folder of checkouts"
 CLONE = "a lone clone"
 BARE = "a bare repo"
 LINKED = "a linked worktree outside a workspace"
-# The States in a workspace.
+# The State in a workspace.
 WORKSPACE = "a workspace"
-NO_REPOS = "a workspace without repos"
 
-# The answers each State takes: dir, a repo's url, its adopt.
+# The answers each State takes: dir, move, a repo's url, its adopt.
 TAKES = {
-    EMPTY: ("url", "adopt"),
-    FILES: ("url", "adopt"),
-    CHECKOUTS: ("adopt",),
-    MIXED: ("dir", "adopt"),
-    CLONE: ("adopt",),
-    BARE: ("adopt",),
+    EMPTY: ("dir", "move", "url", "adopt"),
+    FILES: ("dir", "move", "url", "adopt"),
+    CHECKOUTS: ("dir", "move", "url", "adopt"),
+    CLONE: ("url", "adopt"),
+    BARE: ("url", "adopt"),
     LINKED: (),
-    WORKSPACE: ("adopt",),
-    NO_REPOS: ("url", "adopt"),
+    WORKSPACE: ("move", "url", "adopt"),
 }
+# The workspace's own entries at its root, the harness's included, which no move takes or targets.
+OWN = (layout.PRIMARY, layout.TASKS, layout.VERSIONS, layout.CONFIG, "AGENTS.md", "CLAUDE.md", ".claude", ".codex",
+       ".agents", ".ignore", ".gitignore", ".vscode")
 
 # The keys of the answers' JSON, and of each repo's entry in its repos.
-ANSWER_KEYS = ("dir", "repos")
+ANSWER_KEYS = ("dir", "move", "repos")
 REPO_KEYS = ("url", "adopt")
 # The opening of a plan's closing confirmation.
 CONFIRM = "Show the user this plan; once"
@@ -240,6 +237,7 @@ class Answers:
 
     dir: str = None  # the workspace's folder; None where the JSON names none
     repos: dict = field(default_factory=dict)  # name -> {"url": <url>, "adopt": false | <part of epicycle.json>}
+    move: dict = field(default_factory=dict)  # entry beside the checkouts -> its path in the workspace
 
     @property
     def adopt(self):
@@ -256,18 +254,10 @@ class Answers:
         """name -> url of each repo given one."""
         return {name: entry["url"] for name, entry in self.repos.items() if entry.get("url")}
 
-    @property
-    def url(self):
-        """The first url given; None for none."""
-        return next(iter(self.urls.values()), None)
-
-    @property
-    def url_name(self):
-        return next(iter(self.urls), None)
-
     def data(self):
         """The answers as their JSON object."""
-        return {**({} if self.dir is None else {"dir": self.dir}), "repos": self.repos}
+        return {**({} if self.dir is None else {"dir": self.dir}), **({"move": self.move} if self.move else {}),
+                "repos": self.repos}
 
     def json(self):
         return json.dumps(self.data())
@@ -293,10 +283,18 @@ def answers_of(text):
         raise Failure("the answers on stdin are no JSON object; pass one, as epc setup prints it")
     for key in data:
         if key not in ANSWER_KEYS:
-            raise Failure(f"unknown key {key}; the answers hold dir and repos")
+            raise Failure(f"unknown key {key}; the answers hold dir, move and repos")
     folder = data.get("dir")
     if folder is not None and not config.non_empty(folder):
         raise Failure("dir must be a folder's path")
+    moves = data.get("move", {})
+    if not isinstance(moves, dict):
+        raise Failure("move must be an object, each entry's name to its path in the workspace")
+    for entry, target in moves.items():
+        if not entry or "/" in entry or entry in (".", ".."):
+            raise Failure(f"move.{entry}: name an entry of the folder")
+        if not config.non_empty(target) or Path(target).is_absolute() or ".." in Path(target).parts:
+            raise Failure(f"move.{entry} must be a path inside the workspace, relative to its folder")
     repos = data.get("repos", {})
     if not isinstance(repos, dict):
         raise Failure("repos must be an object, each repo's name to its answers")
@@ -316,7 +314,7 @@ def answers_of(text):
         found = adopt_problems(adopt) if isinstance(adopt, dict) else []
         if found:
             raise Failure(f"repos.{name}.adopt: " + "; ".join(found))
-    return Answers(folder, {name: dict(entry) for name, entry in repos.items()})
+    return Answers(folder, {name: dict(entry) for name, entry in repos.items()}, dict(moves))
 
 
 def read_answers(mode):
@@ -488,6 +486,7 @@ class Repo:
     task: str = None  # its task number in the adoption issue
     workspace: object = None  # the layout.Workspace holding it, in a workspace
     remote: bool = None  # whether its origin holds the adoption's feature branch; None until read
+    added: bool = False  # given a url, the workspace yet to add it
 
     @property
     def offered(self):
@@ -535,7 +534,7 @@ class State:
     repos    the repos the workspace holds once built
     convert  the epc convert command the plan runs
     primary  a linked worktree's primary checkout
-    others   the folder's entries beside its checkouts, bare repos and dotfiles
+    others   the folder's entries beside its checkouts and bare repos, dotfiles and the workspace's own aside
     top      the checkout's top, where folder sits in a checkout
 
     In a workspace, folder is its root, and:
@@ -589,6 +588,13 @@ def linked_primary(top):
     return common.parent if common.name == ".git" else None
 
 
+def target_dir(folder, answers):
+    """The dir answers name, where it is a folder other than folder; else None."""
+    if answers.dir is None or (folder / answers.dir).resolve() == folder.resolve():
+        return None
+    return answers.dir
+
+
 def examine(folder, answers):
     """The State of folder, outside a workspace; its plan built from answers where it converts."""
     top = layout.checkout_root(folder)
@@ -605,19 +611,19 @@ def examine(folder, answers):
     held = workspace.held_checkouts(folder)
     bares = bare_folders(folder)
     if not held and not bares:
-        return State(FILES, folder, others=[name for name in names if not name.startswith(".")])
+        return State(FILES, folder, others=[name for name in names if not name.startswith(".") and name not in OWN])
     kept = checkout_folders(folder, held + bares)
-    others = [name for name in names if not name.startswith(".") and name not in kept]
-    if not others:
-        return State(CHECKOUTS, folder, plan=in_place_plan(folder))
+    others = [name for name in names if not name.startswith(".") and name not in kept and name not in OWN]
+    target = target_dir(folder, answers)
+    if target is None:
+        return State(CHECKOUTS, folder, plan=in_place_plan(folder), others=others)
     paths = [os.path.relpath(found, folder) for found in held]
-    target = answers.dir or DEFAULT_DIR
     command = shlex.join(["epc", "convert", "--worktrees", *paths, "--dir", target])
     specs = [workspace.spec(path, url=False) for path in paths]
     plan = workspace.Plan(*workspace.joined(specs, target, folder), worktrees=True, rerun=command)
     plan.refusals = list({str(refusal): refusal for refusal in
                           [*workspace.bare_in_folder(folder), *plan.refusals]}.values())
-    return State(MIXED, folder, plan=plan, convert=command, others=others)
+    return State(CHECKOUTS, folder, plan=plan, convert=command, others=others)
 
 
 def bare_folders(folder):
@@ -738,8 +744,8 @@ def examine_workspace(root, host):
     running = running_release()
     pinned = launcher.release_key(held.version)
     update = running if pinned and running and pinned < launcher.release_key(running) else None
-    state = State(WORKSPACE if held.repos else NO_REPOS, Path(root), workspace=held, adoption=adoption,
-                  unread=unread, doctor=run_doctor(held), update=update)
+    state = State(WORKSPACE, Path(root), workspace=held, adoption=adoption, unread=unread, doctor=run_doctor(held),
+                  update=update)
     repos = [workspace_repo(state, name, origins[name], host) for name in held.repos]
     state.doctor.guests = [os.path.relpath(repo.primary, state.folder) for repo in repos if repo.stage != ADOPTED]
     return state, repos
@@ -785,39 +791,36 @@ def read_pull(repo, host):
 
 
 def read_repos(state, answers, host):
-    """The Repos of the workspace state builds: the clone of the url given, or each checkout the plan
-    converts, each with its adoption offer."""
-    if state.kind in (EMPTY, FILES, NO_REPOS) and answers.url:
-        skip, unread = host.offer(answers.url)
-        return [Repo(answers.url_name, answers.url, False, skip, unread)]
-    if state.plan is None:
-        return []
+    """The Repos of the workspace state builds: each checkout the plan converts, then each repo given a
+    url that it lacks, each with its adoption offer."""
     out = []
-    for move in state.plan.moves:
+    for move in state.plan.moves if state.plan is not None else ():
         url = state.plan.remotes.get(move.name, {}).get("origin")
         skip, unread = host.offer(url)
         out.append(Repo(move.name, url, True, skip, unread))
-    return out
+    return out + url_repos(out, answers, host)
+
+
+def url_repos(repos, answers, host):
+    """A Repo for each repo answers give a url that repos lack: the workspace adds it."""
+    held = {repo.name for repo in repos}
+    return [Repo(name, url, False, *host.offer(url), added=True) for name, url in answers.urls.items()
+            if name not in held]
 
 
 def workspace_root(state, answers):
     """The folder of the workspace the plan builds; None where it is unknown."""
-    if state.kind in (EMPTY, WORKSPACE, NO_REPOS):
+    if state.kind == WORKSPACE:
         return state.folder
-    if state.kind == FILES and answers.url:
-        return state.folder / answers.url_name
+    if state.kind in (EMPTY, FILES, CHECKOUTS):
+        target = target_dir(state.folder, answers)
+        return state.folder if target is None else Path(os.path.normpath(state.folder / target))
     return state.plan.root if state.plan is not None else None
 
 
-def refusals(state, answers):
-    """The convert refusals standing, and the clone's."""
-    out = list(state.plan.refusals) if state.plan is not None else []
-    if state.kind == FILES and answers.url:
-        target = workspace_root(state, answers)
-        if (target.exists() or target.is_symlink()) and layout.find_workspace(target) != target:
-            out.append(workspace.Refusal(f"{target} exists", "move it aside, then run epc setup again",
-                                         user=True))
-    return out
+def refusals(state):
+    """The convert refusals standing."""
+    return list(state.plan.refusals) if state.plan is not None else []
 
 
 def refusal_lines(found):
@@ -869,22 +872,18 @@ def adopt_question(state, repo):
     return f"Adopt the epicycle workflow in {repo.name}, or leave it unmanaged", "adopt, {}", key
 
 
+def asks_url(state):
+    """Whether setup asks for the URLs of repos to clone: outside a workspace, or in one without repos."""
+    return state.kind != WORKSPACE or not state.workspace.repos
+
+
 def questions(state, repos):
     """(text, default, JSON key) of each question state calls for."""
     out = []
-    url = ("none; required", "repos.<name>.url")
-    if state.kind == EMPTY:
-        out.append(("The URL of the repo to clone into this folder", *url))
-    if state.kind == NO_REPOS:
-        out.append(("The URL of the repo to add to this workspace", *url))
-    if state.kind == FILES:
-        out.append(("The URL of the repo to clone into a new folder here", *url))
-    if state.kind == MIXED:
-        out.append(DIR_QUESTION)
-    if state.kind in (EMPTY, FILES, NO_REPOS):
-        verb = "added" if state.kind == NO_REPOS else "cloned"
-        out.append((f"Adopt the epicycle workflow in the {verb} repo, or leave it unmanaged", "adopt, {} (where "
-                    "setup finds it adoptable)", "repos.<name>.adopt"))
+    if asks_url(state):
+        out.append(("The URL of each repo to clone into the workspace, by its name", "none", "repos.<name>.url"))
+        out.append(("Adopt the epicycle workflow in each repo cloned from a URL, or leave it unmanaged",
+                    "adopt, {} (where setup finds it adoptable)", "repos.<name>.adopt"))
     asked = candidates(repos) if state.adoption is None else outside_adoption(state, repos)
     offered = asked if state.adoption is None else [repo for repo in candidates(repos) if repo in asked or (
         repo.name in state.adoption.adopting and repo.stage in (None, BRANCH))]
@@ -897,22 +896,27 @@ def questions(state, repos):
                     "from the repo's CI, scripts and docs", "none", f"repos.{repo.name}.adopt.check.commit"))
         out.append((f"{repo.name}'s checkout setup, where adopted: a command run in each new checkout; propose one "
                     "from the repo's docs", "none", f"repos.{repo.name}.adopt.checkout.setup"))
+    if "move" in TAKES[state.kind]:
+        out += [(f"Where to move {entry}, a path in the workspace, or leave it where it is", "it stays",
+                 f"move.{entry}") for entry in state.others]
+    if "dir" in TAKES[state.kind]:
+        out.append(("The workspace's folder", f"this folder, {state.folder}", "dir"))
     return out
 
 
 def found_lines(state, repos):
     """The state as found."""
     out = [f"found: {state.folder}, {state.kind}"]
-    if state.others and state.kind == MIXED:
-        out.append(f"  other entries: {', '.join(state.others)}")
+    if state.others:
+        out.append(f"  entries beside the checkouts: {', '.join(state.others)}")
     out += [f"  {repo.line()}" for repo in repos if repo.url]
     return out
 
 
 def on_github(state, answers, repos):
-    """Whether the plan reaches GitHub: a repo to clone or add whose URL is unknown or there, or a
-    repo whose origin is there."""
-    if state.kind in (EMPTY, FILES, NO_REPOS) and answers.url is None:
+    """Whether the plan reaches GitHub: a folder without repos whose URLs are unknown, or a repo whose
+    origin is there."""
+    if asks_url(state) and state.plan is None and not answers.urls:
         return True
     return any(provider.provider(repo.url or "")[0] is not None for repo in repos)
 
@@ -920,7 +924,7 @@ def on_github(state, answers, repos):
 def ask(state, repos, host):
     """The lines of plain setup: the state, then the questions as one block and the default answers."""
     out = found_lines(state, repos)
-    found = refusals(state, Answers())
+    found = refusals(state)
     if found:
         return out + refusal_lines(found) + [closing(state, repos, Answers(), host, ASK)]
     asked = questions(state, repos)
@@ -941,11 +945,8 @@ def question_lines(asked, prerequisites, block):
 
 
 def default_lines(state, repos):
-    """The default answers as JSON, a repo yet to clone named <name> with its url <url>."""
-    answers = defaults(state, repos, Answers())
-    if state.kind in (EMPTY, FILES, NO_REPOS):
-        answers.repos = {"<name>": {"url": "<url>", "adopt": {}}}
-    return [f"Default answers: {answers.json()}"]
+    """The default answers as JSON."""
+    return [f"Default answers: {defaults(state, repos, Answers()).json()}"]
 
 
 # --- the plan -----------------------------------------------------------------------------------
@@ -970,28 +971,21 @@ def misfit(what, fix, mode):
 def check_answers(state, answers, repos, mode):
     """Refuses, in one line, an answer that fits no part of the state."""
     folder, kind, takes = state.folder, state.kind, TAKES[state.kind]
-    if answers.dir is not None and "dir" not in takes:
-        raise misfit(f"dir: {folder} is {kind}, which takes no dir", "drop it", mode)
-    if answers.dir is None and "dir" in takes and mode == APPLY:
-        raise misfit(f"{folder} is {kind}, which takes dir", "", mode)
+    for key in ("dir", "move"):
+        if getattr(answers, key) and key not in takes:
+            raise misfit(f"{key}: {folder} is {kind}, which takes no {key}", "drop it", mode)
+    moves_of(state, answers, mode)
     named = {repo.name: repo for repo in repos}
-    urls = answers.urls
-    if "url" in takes:
-        if not urls:
-            raise misfit(f"{folder} is {kind}", f"name the repo to {'add' if kind == NO_REPOS else 'clone'}: "
-                                                "repos.<name>.url", mode)
-        if len(urls) > 1:
-            raise misfit(f"{folder} is {kind}, which takes one repo's url", "drop the others", mode)
-    else:
-        for name, url in urls.items():
-            if name not in named or kind != WORKSPACE:
-                raise misfit(f"repos.{name}.url: {folder} is {kind}, which takes no url", "drop it", mode)
-            if not same_repo(url, named[name].url):
-                held = f"'s origin here is {named[name].url}" if named[name].url else " here has no origin"
-                raise misfit(f"repos.{name}.url: {name}{held}", "drop the url", mode)
+    here = [name for name, repo in named.items() if not repo.added]
+    for name, url in answers.urls.items():
+        if "url" not in takes:
+            raise misfit(f"repos.{name}.url: {folder} is {kind}, which takes no url", "drop it", mode)
+        if name in here and not same_repo(url, named[name].url):
+            held = f"'s origin here is {named[name].url}" if named[name].url else " here has no origin"
+            raise misfit(f"repos.{name}.url: {name}{held}", "drop the url", mode)
     for name in answers.repos:
         if name not in named:
-            raise misfit(f"repos.{name}: no repo {name} here", f"name one of {', '.join(named) or 'none'}, or give "
+            raise misfit(f"repos.{name}: no repo {name} here", f"name one of {', '.join(here) or 'none'}, or give "
                                                                 "its url", mode)
     offered = {repo.name for repo in candidates(repos)}
     adoption = state.adoption
@@ -1024,6 +1018,61 @@ def check_answers(state, answers, repos, mode):
                              f"{layout.CONFIG}, which stands", "adopt it with {}", mode)
 
 
+def movable(state):
+    """The entries a move takes: outside a workspace, those beside the checkouts; in one, each root
+    entry outside the workspace's own and the branch folders, dotfiles aside."""
+    if state.kind != WORKSPACE:
+        return state.others
+    repos = state.workspace.repos
+    return [name for name in entries(state.folder) if not name.startswith(".") and name not in OWN
+            and not any((state.folder / name / repo / ".git").exists() for repo in repos)]
+
+
+def moves_of(state, answers, mode):
+    """(each move left as (entry, source, place), a line for each move left elsewhere) of answers'
+    moves; refuses, in one line, a move that fits no part of the state, before any move runs. In a
+    built workspace, a move whose entry is gone and whose place exists is done."""
+    folder, root = state.folder, workspace_root(state, answers)
+    built = layout.find_workspace(root) == root.resolve()
+    entries_held, out, elsewhere, places = movable(state), [], [], {}
+    for entry, target in answers.move.items():
+        norm = os.path.normpath(target)
+        parts = Path(norm).parts
+        source, place = folder / entry, root / norm
+        if norm == "." or not parts:
+            raise misfit(f"move.{entry}: {target} names the workspace's folder", "name a path inside it", mode)
+        if place == source:
+            continue
+        if built and not (source.exists() or source.is_symlink()):
+            if place.exists() or place.is_symlink():
+                continue
+            if state.kind == WORKSPACE:
+                elsewhere.append(f"move.{entry}: {folder} holds no {entry}; run epc setup --apply in the folder "
+                                 "holding it")
+                continue
+        if entry not in entries_held:
+            raise misfit(f"move.{entry}: {folder} holds no entry {entry} that setup moves",
+                         f"name one of {', '.join(entries_held) or 'none'}", mode)
+        if parts[0] in OWN:
+            raise misfit(f"move.{entry}: {place} lies in the workspace's own", "name a free path", mode)
+        if root == folder and parts[0] in answers.move:
+            raise misfit(f"move.{entry}: {place} lies in the moved entry {parts[0]}", "name a free path", mode)
+        if source in place.parents:
+            raise misfit(f"move.{entry}: {place} lies in {entry}", "name a free path", mode)
+        if place.exists() or place.is_symlink():
+            raise misfit(f"move.{entry}: {place} exists", "name a free path", mode)
+        blocking = next((held for held in reversed(list(place.parents)[:len(parts) - 1])
+                         if (held.exists() or held.is_symlink()) and not held.is_dir()), None)
+        if blocking is not None:
+            raise misfit(f"move.{entry}: {blocking} is no folder", "name a free path", mode)
+        for other, held in places.items():
+            if held == norm or Path(norm).is_relative_to(held) or Path(held).is_relative_to(norm):
+                raise misfit(f"move.{other} and move.{entry} name one path", "name a free path for each", mode)
+        places[entry] = norm
+        out.append((entry, source, place))
+    return out, elsewhere
+
+
 def defaults(state, repos, answers):
     """answers with each default filled in: dir, and the adopt of each repo the workspace takes."""
     adopting = default_adopt(state, repos)
@@ -1032,8 +1081,7 @@ def defaults(state, repos, answers):
     out.update((name, dict(entry)) for name, entry in given.items() if name not in out)
     for name, entry in out.items():
         entry.setdefault("adopt", {} if name in adopting else False)
-    folder = DEFAULT_DIR if answers.dir is None and "dir" in TAKES[state.kind] else answers.dir
-    return Answers(folder, out)
+    return Answers(answers.dir, out, dict(answers.move))
 
 
 def resolved(state, answers, repos):
@@ -1077,18 +1125,17 @@ def plan_lines(state, answers, repos, host, env):
         out += [f"before --apply, the user runs: {step}" for step in host.prerequisites()]
     out.append("the plan:")
     steps = []
-    if state.kind == EMPTY:
-        steps.append(f"clone {answers.url} to {root / layout.PRIMARY / repos[0].name}; {root} becomes the "
-                     "workspace: epc clone " + shlex.join([clone_arg(answers), "--dir", "."]))
-    elif state.kind == FILES and answers.url:
-        steps.append(f"clone {answers.url} to {root / layout.PRIMARY / repos[0].name}; {root} becomes the "
-                     "workspace: epc clone " + shlex.quote(clone_arg(answers)))
-    if state.plan is not None:
-        steps.append(f"convert{' in place' if state.kind != MIXED else ''}: {state.convert}")
+    if state.plan is None:
+        steps.append(f"{root} becomes the workspace: " + shlex.join(["epc", "init", *filter(None, [
+            target_dir(state.folder, answers)])]))
+    else:
+        steps.append(f"convert{'' if target_dir(state.folder, answers) else ' in place'}: {state.convert}")
         steps += state.plan.lines(refusals=False)
-    found = refusals(state, answers)
+    found = refusals(state)
     if found:
         return out + [f"  {step}" for step in steps] + refusal_lines(found) + [closing(state, repos, answers, host, PLAN)]
+    steps += add_steps(root, repos)
+    steps += move_steps(state, answers)
     steps.append(restart(env, root, state.folder, "the epc setup --apply command below"))
     adopted = [repo for repo in repos if repo.name in answers.adopt]
     if adopted:
@@ -1103,6 +1150,18 @@ def plan_lines(state, answers, repos, host, env):
     else:
         steps.append("adopt no repo")
     return out + [f"  {step}" for step in steps] + plan_closing(state, repos, answers, host)
+
+
+def move_steps(state, answers):
+    """The plan's step of each move left, and a line for each left elsewhere."""
+    moves, elsewhere = moves_of(state, answers, PLAN)
+    return [f"move {source} to {place}" for _, source, place in moves] + elsewhere
+
+
+def add_steps(root, repos):
+    """The steps adding each repo given a url to the workspace at root."""
+    return [f"add {repo.url} to the workspace at {root / layout.PRIMARY / repo.name}: epc repo add "
+            + shlex.quote(clone_arg(repo.name, repo.url)) for repo in repos if repo.added]
 
 
 # --- in a workspace -----------------------------------------------------------------------------
@@ -1191,9 +1250,7 @@ def workspace_plan_lines(state, answers, repos, host):
     steps = [f"the user's item, before every step: {delete_item(repo, repo.pull)}" for repo in held]
     if state.update:
         steps.append(f"update the workspace's pin {state.workspace.version} to {state.update}, at {root}: epc update")
-    if state.kind == NO_REPOS:
-        steps.append(f"add {answers.url} to the workspace at {root / layout.PRIMARY / repos[0].name}: epc repo add "
-                     + shlex.quote(clone_arg(answers)))
+    steps += add_steps(root, repos) + move_steps(state, answers)
     steps += [f"doctor's fix, at {root}: {fix}" for fix in state.doctor.fixes()]
     steps += [f"the agent's item from epc doctor: {item}" for item in state.doctor.items()]
     if state.unread:
@@ -1226,9 +1283,8 @@ def end_command(name):
     return f"epc setup --end {name}"
 
 
-def clone_arg(answers):
+def clone_arg(name, url):
     """The [<name>=]<url> of the repo to clone, naming it where git names it otherwise."""
-    name, url = answers.url_name, answers.url
     try:
         same = workspace.repo_name(url) == name
     except workspace.Failure:
@@ -1262,46 +1318,59 @@ def run_epc(args, cwd, rerun):
 
 
 def build(state, answers, rerun):
-    """Runs the plan's building steps: the clone, or the conversion."""
-    folder = state.folder
-    if state.kind == EMPTY:
-        return run_epc(["clone", clone_arg(answers), "--dir", "."], folder, rerun)
-    if state.kind == FILES and answers.url:
-        return run_epc(["clone", clone_arg(answers)], folder, rerun)
-    if state.kind == MIXED:
+    """Runs the plan's building step: epc init, or the conversion."""
+    folder, target = state.folder, target_dir(state.folder, answers)
+    if state.plan is None:
+        return run_epc(["init", *filter(None, [target])], folder, rerun)
+    if target is not None:
         return run_epc(shlex.split(state.convert)[1:], folder, rerun)
     os.chdir(state.home.parent)  # setup's own folder moves with the checkout
     return run_epc(["convert", "--worktrees"], state.home, rerun)
 
 
+def add_and_move(root, answers, moves, rerun):
+    """Adds each repo answers give a url that the workspace at root lacks, then makes moves, each
+    (entry, source, place) moves_of checked."""
+    held = layout.read_workspace(root).repos
+    for name, url in answers.urls.items():
+        if name not in held:
+            run_epc(["repo", "add", clone_arg(name, url)], root, rerun)
+    for _, source, place in moves:
+        place.parent.mkdir(parents=True, exist_ok=True)
+        source.rename(place)
+        print(f"moved {source} to {place}", flush=True)
+
+
 def apply(state, given, host, env):
-    """The lines of --apply outside a workspace, building it."""
-    folder = state.folder
-    built = folder / given.dir if given.dir else workspace_root(state, given) if state.kind == FILES and given.url \
-        else None
-    if built is not None and layout.find_workspace(built) == built.resolve():
-        return [f"found: {built.resolve()}, the workspace built",
-                sentence(restart(env, built.resolve(), folder, apply_command(given)))]
+    """The lines of --apply outside a workspace, building it: epc init or the conversion, epc repo add,
+    the moves."""
+    folder, root = state.folder, workspace_root(state, given)
+    if root is not None and layout.find_workspace(root) == root.resolve():
+        add_and_move(root, given, moves_of(state, given, APPLY)[0], AGAIN)
+        return [f"found: {root.resolve()}, the workspace built",
+                sentence(restart(env, root.resolve(), folder, apply_command(given)))]
     repos = read_repos(state, given, host)
     check_answers(state, given, repos, APPLY)
-    found = refusals(state, given)
+    found = refusals(state)
     if found:
         return found_lines(state, repos) + refusal_lines(found) + [closing(state, repos, given, host, APPLY)]
+    moves = moves_of(state, given, APPLY)[0]
     build(state, given, AGAIN)
-    root = workspace_root(state, given)
+    add_and_move(root, given, moves, AGAIN)
     return [f"built the workspace {root}", sentence(restart(env, root, folder, apply_command(given)))]
 
 
 def apply_workspace(held, given, host):
-    """The lines of --apply in a workspace: epc repo add where it holds no repos; then the plan's epc
-    update, doctor's fixes and the steps of each repo the answers adopt, up to each task's commit;
-    then the action items."""
+    """The lines of --apply in a workspace: epc repo add for each repo given a url it lacks, the moves
+    left of the building; then the plan's epc update, doctor's fixes and the steps of each repo the
+    answers adopt, up to each task's commit; then the action items."""
     state, repos = examine_workspace(held, host)
     answers = replace(given, dir=None)
-    if state.kind == NO_REPOS:
-        repos = read_repos(state, answers, host)
-        check_answers(state, answers, repos, APPLY)
-        run_epc(["repo", "add", clone_arg(answers)], state.folder, AGAIN)
+    check_answers(state, answers, repos + url_repos(repos, answers, host), APPLY)
+    moves, elsewhere = moves_of(state, answers, APPLY)
+    add_and_move(state.folder, answers, moves, AGAIN)
+    answers = replace(answers, move={})
+    if answers.urls or moves:
         state, repos = examine_workspace(held, host)
     check_answers(state, answers, repos, APPLY)
     deleting = blocked(state, [repo for repo in repos if repo.name in answers.adopt])
@@ -1327,7 +1396,7 @@ def apply_workspace(held, given, host):
     if any(repo.stage == MERGED for repo in repos):
         run_epc(["sync"], state.folder, AGAIN)
         state, repos = examine_workspace(held, host)
-    out = workspace_found_lines(state, repos)
+    out = workspace_found_lines(state, repos) + [f"skipped {line}" for line in elsewhere]
     if state.ready:
         out += ready_lines(state, repos)
     out += no_check_lines(state, repos) + item_lines(state, repos, answers, host)
@@ -1602,9 +1671,9 @@ def closing(state, repos, answers, host, mode, asked=(), held=()):
     deliver skill's step once each adoption repo is past setup's part; else the next step's command,
     None for a ready workspace with nothing left. A plan's command holds its JSON."""
     command = {ASK: "epc setup --plan", PLAN: "the epc setup --apply command below"}.get(mode, AGAIN)
-    outside = state.kind not in (WORKSPACE, NO_REPOS)
+    outside = state.kind != WORKSPACE
     adoption = state.adoption
-    if outside and refusals(state, answers):
+    if outside and refusals(state):
         return {ASK: "Fix each refusal, then run epc setup again.",
                 PLAN: "Fix each refusal, then run epc setup --plan again.",
                 APPLY: f"Fix each refusal, then run {command}"}[mode]
@@ -1724,8 +1793,8 @@ def main(args, cwd=None, env=None):
                     raise Failure(refused_line(error, AGAIN)) from None
             else:
                 state, repos = examine_workspace(held, host)
-                if args.plan and state.kind == NO_REPOS:
-                    repos = read_repos(state, answers, host)
+                if args.plan:
+                    repos += url_repos(repos, answers, host)
                 if not args.plan:
                     lines = ask_workspace(state, repos, host)
                 else:

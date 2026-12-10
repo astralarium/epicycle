@@ -191,8 +191,8 @@ class EssentialsTest(KitTest):
                      "--apply runs each step still missing, a rerun resuming, up to each adopted repo's adoption task "
                      "committed, and ends with the action items and the deliver skill's next step",
                      "--end <repo> ends that repo's adoption",
-                     '--plan and --apply read the answers as JSON on stdin: {"dir": <dir>, "repos": {<name>: {"url": '
-                     '<url>, "adopt": false | <epicycle.json keys>}}}'):
+                     '--plan and --apply read the answers as JSON on stdin: {"dir": <dir>, "move": {<entry>: <path>}, '
+                     '"repos": {<name>: {"url": <url>, "adopt": false | <epicycle.json keys>}}}'):
             with self.subTest(said=said):
                 self.assertIn(said, text)
         self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
