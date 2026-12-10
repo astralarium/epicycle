@@ -189,10 +189,15 @@ class DeliverTest(unittest.TestCase):
                       "`Epic: #<n>` line where it belongs to an epic,", sizing)
 
     def test_the_deliver_skill_and_the_pr_template_give_the_epic_lines_form_across_repos(self):
-        self.assertIn("with an `Epic: #<n>` line where it belongs to an epic, `Epic: <owner>/<repo>#<n>` in a repo "
-                      "other than the epic's.", section(self.raw, "Sizing"))
+        self.assertIn("with an `Epic: #<n>` line where it belongs to an epic, `Epic: <owner>/<repo>#<n>` across "
+                      "repos;", section(self.raw, "Sizing"))
+        self.assertIn("<owner>/<repo>#<n> across repos;", (TEMPLATES / "pr.md").read_text(encoding="utf-8").splitlines()[1])
+
+    def test_the_deliver_skill_and_the_pr_template_give_a_public_change_of_a_private_epic_no_epic_line(self):
+        self.assertIn("across repos; a public PR names no private epic.", section(self.raw, "Sizing"))
         self.assertEqual((TEMPLATES / "pr.md").read_text(encoding="utf-8").splitlines()[1],
-                         "- Epic: <a change's line, where it belongs to an epic: #<n>; <owner>/<repo>#<n> across repos>")
+                         "- Epic: <a change's line, where it belongs to an epic: #<n>; <owner>/<repo>#<n> across repos; "
+                         "none in a public repo of a private epic>")
 
     def test_the_deliver_skill_says_how_a_change_opens_its_issue_and_numbers_its_next_task(self):
         self.assertIn("A second task opens its issue: `epc plan post` in an epic, else `gh issue create` titled as a "
@@ -237,7 +242,8 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("The standing note is `<ws>/.notes/<epic>.md`, `<epic>` the milestone's title in lower case "
                       "with `-` for each space.", section(self.raw, "Notes"))
         self.assertIn("5. The user merges; then `epc sync`. Its line `<epic> closed: its features merged` closes the "
-                      "epic: check the standing note is empty, then delete it.", section(self.raw, "Close"))
+                      "epic: check the standing note is empty, then delete it; a reopened epic starts a new one.",
+                      section(self.raw, "Close"))
 
     def test_the_skill_names_no_label_and_no_milestone_review(self):
         self.assertNotRegex(self.text, r"(?i)\blabel")

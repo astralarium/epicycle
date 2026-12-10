@@ -1,5 +1,5 @@
 - Feature: <epc's line: #<n>; <owner>/<repo>#<n> across repos>
-- Epic: <a change's line, where it belongs to an epic: #<n>; <owner>/<repo>#<n> across repos>
+- Epic: <a change's line, where it belongs to an epic: #<n>; <owner>/<repo>#<n> across repos; none in a public repo of a private epic>
 
 ## Needs attention
 

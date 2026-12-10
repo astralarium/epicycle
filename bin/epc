@@ -26,8 +26,8 @@ epc repo add [<name>=]<url>...
   Clone each repo to `main/<name>` and list it in the workspace.
 
 epc sync
-  Clone missing repos, fast-forward each primary checkout, remove merged feature folders, and
-  reconcile feature issues, their statuses, PRs and epic lists, each epic's status, close and reopen.
+  Clone missing repos, fast-forward each primary checkout, remove merged feature folders, update
+  feature issues, PRs and statuses, and each epic's lists and status, closing or reopening it.
 
 epc install [<version>]
   In a checkout: pin <version> (default: the pin, else the workspace's), fill the marked blocks, add

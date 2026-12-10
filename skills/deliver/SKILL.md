@@ -23,8 +23,8 @@ current. A result a subagent reports counts once you, or your landing's hook, re
 
 The plan skill sizes scope. A change is a feature of one task and opens no feature issue: its PR
 is its record, with an `Epic: #<n>` line where it belongs to an epic, `Epic: <owner>/<repo>#<n>`
-in a repo other than the epic's. A second task opens its issue: `epc plan post` in an epic, else
-`gh issue create` titled as a feature's; task 1 stands, the next is `<n>.2`.
+across repos; a public PR names no private epic. A second task opens its issue: `epc plan post`
+in an epic, else `gh issue create` titled as a feature's; task 1 stands, the next is `<n>.2`.
 
 ## Plan
 
@@ -135,7 +135,7 @@ Work on the repo's own branches. Leave the bookkeeping the conventions block lis
 4. `epc pr ready <n>`; where it refuses on a pending check, `epc watch --pr <n>`, then
    `epc pr ready <n>` again. Once it marks the PR ready, arm the command it prints last.
 5. The user merges; then `epc sync`. Its line `<epic> closed: its features merged` closes the
-   epic: check the standing note is empty, then delete it.
+   epic: check the standing note is empty, then delete it; a reopened epic starts a new one.
 
 ## Resuming
 

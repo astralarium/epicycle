@@ -150,6 +150,24 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. owner/lib#40", "", "## Open items"])
         self.assertEqual(self.host.status_name(REPO, 33), "In progress")
 
+    def test_a_public_prs_epic_line_naming_a_private_repos_epic_leaves_it_off_the_epics_lists(self):
+        self.host.repo(REPO, private=True)
+        self.statused((12, "Done"))
+        self.host.pull(LIB, 40, "alice", head="fix/b", body=f"- Epic: {REPO}#33\n\n## Needs attention\n\nNothing.")
+        out = self.refresh()
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "", "## Open items"])
+        self.assertIn("owner/repo#33 closed: its features merged\n", out)
+        self.epc("pr", "ready", f"{LIB}#40", gh=True)
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "", "## Open items"])
+        self.assertEqual(self.host.answers[EPIC]["state"], "closed")
+
+    def test_a_public_pr_whose_epic_line_names_a_missing_repo_leaves_the_epics_refresh_working(self):
+        self.epic(subs=[self.feature(12, "feat/a")])
+        self.host.pull(LIB, 41, "alice", head="fix/b", body="- Epic: owner/gone#5")
+        self.host.pull(LIB, 42, "alice", head="fix/c", body=f"- Epic: {REPO}#33")
+        self.refresh()
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. owner/lib#42", "", "## Open items"])
+
     def test_a_prs_epic_line_naming_an_issue_that_is_no_epic_changes_that_issue_in_no_way(self):
         self.epic(subs=[self.feature(12, "feat/a")])
         self.host.issue(LIB, 33, "alice", title="A bug", body="The bug.")

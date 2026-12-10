@@ -334,9 +334,9 @@ def merged_base(issues, repo, primary, branch, issue, seen=frozenset()):
     while a trusted PR of branch is open or where no such PR merged. The PR: of the repo's own
     branch, a writer's push; its Feature line naming the issue, or, with no line, opened no earlier
     than the issue or named by the issue's Change line (membership.recorded), and merged into the
-    default branch or a base of the issue's base_chain. A PR made
-    before the kit wrote the line counts for an issue open or named by a Base line: a PR on a base
-    whose issue closed keeps its base. seen: the issue keys whose chains are being read."""
+    default branch or a base of the issue's base_chain. A PR made before the kit wrote the line
+    counts for an issue open or named by a Base line: a PR on a base whose issue closed keeps its
+    base. seen: the issue keys whose chains are being read."""
     session = issues.session
     pulls = session.head_pulls(repo, branch)
     if any(map(session.trusted_open, pulls)):

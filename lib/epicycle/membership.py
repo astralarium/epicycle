@@ -1,11 +1,11 @@
 """Which PRs belong to a feature issue: a PR's `- Feature:` line and the items names refer to.
 
 A PR of the branch's head in its own repo by a trusted author belongs to the open feature while it
-is open, and where its `- Feature:` line names the issue. Where that line is hidden (a private issue, a
-public repo), a merged PR opened no earlier than the issue, or one the issue's `- Change:` line names, belongs
-to it. A change's PR, its branch's
-before the branch has an issue, is its open PR by a trusted author, or a closed or merged one whose
-head is still the branch's head: a reused branch name gets a new PR.
+is open, and where its `- Feature:` line names the issue. Where that line is hidden (a private
+issue, a public repo), a merged PR opened no earlier than the issue, or one the issue's `- Change:`
+line names, belongs to it. A change's PR, its branch's before the branch has an issue, is its open
+PR by a trusted author, or a closed or merged one whose head is still the branch's head: a reused
+branch name gets a new PR.
 
 Usage: belongs(session, pull, issue); change_pull(session, pulls, head); feature_named(pull);
        recorded(pull, issue); names_change(text, repo, pull); reference(text, repo); key(ref).

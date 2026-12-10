@@ -3,10 +3,10 @@
 
 Features: the epic's sub-issues in order, each with the PRs of its branch, the PRs it already
 lists staying; then the changes, features without an issue: each open PR of a writer whose body
-holds the line `Epic: #<n>`, `Epic: <owner>/<repo>#<n>` in another repo, naming the epic and that
-belongs to no sub-issue. An entry naming a branch in place of an issue, or a change's PR, keeps
-its ordinal and its lines; a change's PR belonging to a sub-issue is listed under it alone, its
-entry dropped with a note.
+holds the line `Epic: #<n>`, `Epic: <owner>/<repo>#<n>` in another repo, naming the epic and
+that belongs to no sub-issue, a public PR naming no private epic. An entry naming a branch in
+place of an issue, or a change's PR, keeps its ordinal and its lines; a change's PR belonging to
+a sub-issue is listed under it alone, its entry dropped with a note.
 Open items: the other open issues of the epic's milestones, those whose description holds the
 line `Epic: <owner>/<repo>#<n>`. A public epic lists no item of a private repo.
 
@@ -55,11 +55,24 @@ def epics_named(description):
 
 def pull_lines(session, pull):
     """The (owner/repo, number) each line `Epic:` of pull's body names, pull a writer's PR of its
-    repo's own branch; else none."""
+    repo's own branch; else none. A public PR's line naming a private repo's issue counts for none."""
     if pull.kind != "pr" or pull.fork or not session.trusted(pull.repo, pull.author):
         return []
     found = (PULL_EPIC_LINE.fullmatch(line) for line in pull.body.replace("\r\n", "\n").split("\n"))
-    return [ref for ref in (reference(match.group(1), pull.repo) for match in found if match) if ref]
+    refs = [ref for ref in (reference(match.group(1), pull.repo) for match in found if match) if ref]
+    if any(ref[0].lower() != pull.repo.lower() for ref in refs) and session.public(pull.repo):
+        refs = [ref for ref in refs if ref[0].lower() == pull.repo.lower() or public(session, ref[0])]
+    return refs
+
+
+def public(session, repo):
+    """Whether repo is public; one the host has gone or never had is not."""
+    try:
+        return session.public(repo)
+    except provider.HostError as error:
+        if error.status not in GONE:
+            raise
+        return False
 
 
 def pull_epics(session, pull):
