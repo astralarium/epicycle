@@ -126,6 +126,41 @@ class EpicTest(unittest.TestCase):
         self.refresh()
         self.assertEqual(self.lists()[:6], ["## Features", "", "1. #12", "2. `refactor/config`", "   - #9", "3. #13"])
 
+    def test_epc_epic_refresh_lists_a_pr_whose_body_holds_the_epics_line_among_its_features(self):
+        self.epic(subs=[self.feature(12, "feat/a")])
+        self.host.pull(REPO, 40, "alice", head="fix/b", body="- Epic: #33\n\n## Needs attention")
+        self.host.pull(LIB, 41, "alice", head="fix/c", body=f"Epic: {REPO}#33")
+        self.host.pull(REPO, 42, "alice", head="fix/d", body="- Epic: #34")
+        self.host.pull(REPO, 43, "bob", head="fix/e", body="- Epic: #33")
+        self.host.pull(REPO, 44, "alice", head="fix/f", head_repo="alice/repo", body="- Epic: #33")
+        self.refresh()
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. #40", "3. owner/lib#41", "", "## Open items"])
+
+    def test_a_listed_change_keeps_its_ordinal_once_merged(self):
+        listed = f"{MARK}\n## Features\n\n1. #40\n2. #12\n{MARK}"
+        self.epic(body=listed, subs=[self.feature(12, "feat/a")])
+        self.host.pull(REPO, 40, "alice", head="fix/b", body="- Epic: #33", merged=True)
+        self.refresh()
+        self.assertEqual(self.lists(), ["## Features", "", "1. #40", "2. #12", "", "## Open items"])
+
+    def test_a_listed_pr_whose_body_names_no_epic_line_of_it_is_dropped_with_a_note(self):
+        listed = f"{MARK}\n## Features\n\n1. #12\n2. #40\n{MARK}"
+        self.epic(body=listed, subs=[self.feature(12, "feat/a")])
+        self.host.pull(REPO, 40, "alice", head="fix/b", body="A change.")
+        out = self.refresh()
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "", "## Open items"])
+        self.assertIn("owner/repo#40 left out of owner/repo#33: a PR naming no Epic line of it", out)
+
+    def test_a_listed_pr_of_a_fork_or_an_author_without_write_access_is_dropped_with_a_note_naming_why(self):
+        listed = f"{MARK}\n## Features\n\n1. #12\n2. #40\n3. #41\n{MARK}"
+        self.epic(body=listed, subs=[self.feature(12, "feat/a")])
+        self.host.pull(REPO, 40, "alice", head="fix/b", head_repo="alice/repo", body="- Epic: #33")
+        self.host.pull(REPO, 41, "bob", head="fix/c", body="- Epic: #33")
+        out = self.refresh()
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "", "## Open items"])
+        self.assertIn("owner/repo#40 left out of owner/repo#33: a fork's PR", out)
+        self.assertIn("owner/repo#41 left out of owner/repo#33: a PR by an author without write access", out)
+
     def test_a_pr_in_another_repo_of_the_epic_is_listed_in_full_form(self):
         self.epic(subs=[self.feature(12, "feat/a")])
         self.host.pull(LIB, 3, "alice", head="feat/a")

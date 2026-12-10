@@ -1,4 +1,5 @@
 - Feature: <#<n>; <owner>/<repo>#<n> across repos>
+- Epic: <#<n>: a change's line in place of the Feature line, where it belongs to an epic>
 
 ## Needs attention
 
@@ -6,11 +7,15 @@
 
 ## Delivers
 
-- <what the feature delivers>
+- <what the feature delivers; a change's goal>
 
 ## Verification
 
 - `<command>`: <result>
+
+## Decisions
+
+- **<decision>.** <outcome; a change's Decisions, a feature's staying on its issue>
 
 ## Review
 

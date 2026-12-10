@@ -2,7 +2,9 @@
 `<!-- epc-lists -->` lines, keeping the rest of its body.
 
 Features: the epic's sub-issues in order, each with the PRs of its branch, the PRs it already
-lists staying; an entry naming a branch in place of an issue keeps its ordinal and its lines.
+lists staying; then the changes, features without an issue: each open PR of a writer whose body
+holds the line `Epic: #<n>` naming the epic. An entry naming a branch in place of an issue, or a
+change's PR, keeps its ordinal and its lines.
 Open items: the other open issues of the epic's milestones, those whose description holds the
 line `Epic: <owner>/<repo>#<n>`. A public epic lists no item of a private repo.
 
@@ -21,6 +23,8 @@ from epicycle.membership import belongs, key, reference
 
 MARKER = "<!-- epc-lists -->"
 EPIC_LINE = re.compile(r"\s*Epic:\s*(\S+)\s*")
+# A change's PR body line naming its epic.
+PULL_EPIC_LINE = re.compile(r"\s*(?:-\s+)?Epic:\s*(\S+).*")
 # A feature issue's title: `<branch>`: summary.
 FEATURE_TITLE = re.compile(r"`([^`]+)`:")
 ENTRY = re.compile(r"([0-9]+)\.\s+(.*)")
@@ -38,6 +42,16 @@ def epics_named(description):
     found = (EPIC_LINE.fullmatch(line) for line in description.replace("\r\n", "\n").split("\n"))
     refs = (reference(match.group(1), None) for match in found if match)
     return [ref for ref in refs if ref and ref[0]]
+
+
+def names_epic(session, pull, epic):
+    """Whether pull is a change of epic: a writer's PR of its repo's own branch whose body holds a
+    line `Epic:` naming epic."""
+    if pull.kind != "pr" or pull.fork or not session.trusted(pull.repo, pull.author):
+        return False
+    found = (PULL_EPIC_LINE.fullmatch(line) for line in pull.body.replace("\r\n", "\n").split("\n"))
+    return any(key(ref) == epic.key for ref in (reference(match.group(1), pull.repo) for match in found if match)
+               if ref)
 
 
 def feature_pulls(session, issue, repos):
@@ -65,6 +79,11 @@ class Refresh:
             self.remember(pulls)
         self.remember(subs)
         listed = {epic.key, *self.subs}
+        self.changes = []
+        for repo in repos:
+            changes = [pull for pull in session.open_pulls(repo) if names_epic(session, pull, epic)]
+            self.changes += [pull.key for pull in changes]
+            self.remember(changes)
         self.open_items = []
         for repo in repos:
             for milestone in session.milestones(repo):
@@ -139,9 +158,21 @@ class Refresh:
                 fixed.append((ordinal, head, lines))
             elif key(ref) not in listed:
                 listed[key(ref)] = match.group(2).rstrip(), lines
-                if key(ref) not in self.subs:
+                if key(ref) in self.subs:
+                    continue
+                found = self.item(ref)
+                if found is not None and found.kind == "pr" and names_epic(self.session, found, self.epic):
+                    fixed.append((ordinal, head, lines))
+                elif found is not None and found.kind == "pr" and found.fork:
+                    self.note(ref, "a fork's PR")
+                elif found is not None and found.kind == "pr" and not self.session.trusted(found.repo, found.author):
+                    self.note(ref, "a PR by an author without write access")
+                elif found is not None and found.kind == "pr":
+                    self.note(ref, "a PR naming no Epic line of it")
+                else:
                     self.note(ref, "no longer a sub-issue")
-        queue = [ref for ref in self.subs if self.shown(ref)]
+        queue = [ref for ref in self.subs + [change for change in self.changes if change not in listed]
+                 if self.shown(ref)]
         out, ordinal = [], 0
         while queue or fixed:
             ordinal += 1
@@ -154,7 +185,7 @@ class Refresh:
             else:
                 ref = queue.pop(0)
                 rest, lines = listed.get(ref, ("", []))
-                out += [f"{ordinal}. {self.line(ref, rest)}", *self.nested(lines, width, self.pulls[ref])]
+                out += [f"{ordinal}. {self.line(ref, rest)}", *self.nested(lines, width, self.pulls.get(ref, ()))]
         return out
 
     def edit(self, text):

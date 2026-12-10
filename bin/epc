@@ -56,10 +56,10 @@ epc worktree add --task <task> <feature branch> [--repo <name>] [--title <title>
 
 epc worktree squash <task> [<feature branch>] -m <message>
 epc worktree merge [--continue] <feature branch> [<base>] [--repo <name>]
-  Squash lands <task> as one checked commit of <message> with `Task: <task>`, checks its line on the
-  feature issue and opens the feature's draft PR. Merge lands a checked merge of <base> (default:
-  the PR's base, else the feature's); on a conflict, commit the resolution and rerun with
-  --continue. Each pushes the branch and removes the task folder; a failure leaves it as is.
+  Squash lands <task> as one checked commit of <message> with `Task: <task>`, checks its issue line,
+  opens the draft PR; a change, a branch without an issue, takes task 1 alone. Merge lands a checked
+  merge of <base> (default: the PR's base, else the feature's); on a conflict, commit the resolution
+  and rerun with --continue. Each pushes the branch and removes the task folder; a failure keeps it.
 
 epc worktree remove <branch>...
 epc worktree remove --task <task> <feature branch>

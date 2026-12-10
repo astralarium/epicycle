@@ -149,14 +149,22 @@ class TrackingTest(HostCase):
         self.assertEqual(self.body(), "## Tasks\n\n- [ ] 1 First: In progress (`task/feat/x/1`)")
         self.assertIn("owner/repo#18 task 1: In progress (`task/feat/x/1`)", run.stdout)
 
-    def test_epc_worktree_add_task_refuses_a_feature_with_no_issue_and_makes_no_worktree(self):
+    def test_epc_worktree_add_refuses_a_second_task_on_a_branch_without_a_feature_issue_naming_the_issue_to_open(self):
         self.workspace("repo")
         self.host.issue(REPO, 18, "alice", title="`feat/other`: another")
         self.epc("worktree", "add", "feat/x")
-        run = self.epc("worktree", "add", "--task", "1", "feat/x", ok=False)
+        run = self.epc("worktree", "add", "--task", "2", "feat/x", ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertIn('feat/x has no feature issue; open one titled "`feat/x`: <summary>"', run.stderr)
+        self.assertIn('feat/x is a change, one task without a feature issue; task 2 needs the issue: open one titled '
+                      '"`feat/x`: <summary>"', run.stderr)
         self.assertFalse((self.ws / ".tasks").exists())
+
+    def test_epc_worktree_add_task_1_on_a_branch_without_a_feature_issue_adds_the_worktree_and_writes_no_issue(self):
+        self.workspace("repo")
+        self.epc("worktree", "add", "feat/x")
+        self.epc("worktree", "add", "--task", "1", "feat/x")
+        self.assertTrue((self.ws / ".tasks" / "feat-x" / "1" / "repo" / ".git").exists())
+        self.assertEqual(self.host.writes, [])
 
     def test_epc_worktree_add_task_refuses_a_task_with_no_line_and_names_title(self):
         self.workspace("repo")
@@ -670,6 +678,82 @@ class FeaturePullTest(HostCase):
         self.host.writes.clear()
         self.land("2")
         self.made()
+
+    def test_epc_worktree_squash_lands_the_first_task_of_a_branch_without_a_feature_issue_and_opens_its_pr(self):
+        self.workspace("repo")
+        run = self.land()
+        self.assertEqual(git("log", "-1", "--format=%B", "refs/heads/feat/x", cwd=self.ws / "main" / "repo"),
+                         "feat: add task 1\n\nTask: 1")
+        pull = self.made()
+        self.assertEqual(pull["title"], "feat: add task 1")
+        self.assertEqual(pull["body"], "## Needs attention\n\nNothing: agents are working.")
+        self.assertEqual((pull["head"]["ref"], pull["base"]["ref"]), ("feat/x", "main"))
+        self.assertIn("owner/repo#1 opened: draft PR of feat/x into main", run.stdout)
+        self.assertNotIn("feature issue", run.stdout)
+        self.assertEqual([path for path, _ in self.host.writes if "/issues" in path], [])
+
+    def test_epc_worktree_squash_of_a_change_leaves_its_open_pr_as_it_is_and_makes_no_second(self):
+        self.workspace("repo")
+        self.host.pull(REPO, 30, "alice", head="feat/x", body="- Epic: #33")
+        self.land()
+        self.assertEqual(list(self.pulls()), [30])
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_sync_names_no_missing_feature_issue_for_a_branch_of_one_task(self):
+        self.workspace("repo")
+        self.task()
+        self.host.down()
+        self.epc("worktree", "squash", "1", "feat/x", "-m", "fix: mend the parser")
+        self.host.down(False)
+        run = self.epc("sync")
+        self.assertNotIn("feature issue", run.stdout + run.stderr)
+        self.assertEqual(self.made()["title"], "feat: mend the parser")
+        self.epc("sync")
+        self.made()
+
+    def pushed_change(self):
+        """feat/x without a feature issue, holding task 1's landing pushed to origin."""
+        self.workspace("repo")
+        self.epc("worktree", "add", "feat/x")
+        self.commit(self.ws / "feat-x" / "repo", "feat: first\n\nTask: 1")
+        git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat-x" / "repo")
+
+    def test_epc_sync_leaves_a_closed_change_pr_alone_and_opens_no_second(self):
+        self.pushed_change()
+        self.host.pull(REPO, 30, "alice", head="feat/x", state="closed")
+        self.epc("sync")
+        self.assertEqual(list(self.pulls()), [30])
+        self.assertEqual([path for path, _ in self.host.writes if "/pulls" in path], [])
+
+    def test_epc_sync_leaves_a_merged_change_pr_alone_and_opens_no_second(self):
+        self.pushed_change()
+        self.host.pull(REPO, 30, "alice", head="feat/x", merged=True)
+        self.epc("sync")
+        self.assertEqual(list(self.pulls()), [30])
+        self.assertEqual([path for path, _ in self.host.writes if "/pulls" in path], [])
+
+    def test_epc_sync_names_the_missing_feature_issue_of_a_pushed_branch_without_one_holding_no_task_and_opens_no_pr(self):
+        self.workspace("repo")
+        self.epc("worktree", "add", "feat/x")
+        self.commit(self.ws / "feat-x" / "repo", "feat: work")
+        git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat-x" / "repo")
+        run = self.epc("sync")
+        self.assertIn('epc: feat/x has no feature issue; open one titled "`feat/x`: <summary>" to track its tasks',
+                      run.stdout)
+        self.assertEqual(self.pulls(), {})
+
+    def test_epc_worktree_squash_h_names_a_change_taking_task_1_alone(self):
+        run = self.epc("worktree", "squash", "-h")
+        self.assertIn("a change, a branch without an issue, takes task 1 alone.", " ".join(run.stdout.split()))
+
+    def test_epc_sync_names_the_missing_feature_issue_of_a_branch_without_one_holding_two_tasks(self):
+        self.workspace("repo")
+        self.epc("worktree", "add", "feat/x")
+        self.commit(self.ws / "feat-x" / "repo", "feat: first\n\nTask: 1", name="1.txt")
+        self.commit(self.ws / "feat-x" / "repo", "feat: second\n\nTask: 2", name="2.txt")
+        run = self.epc("sync")
+        self.assertIn('epc: feat/x has no feature issue; open one titled "`feat/x`: <summary>" to track its tasks',
+                      run.stdout)
 
     def test_epc_sync_opens_the_pr_of_a_pushed_feature_branch_that_has_none(self):
         self.workspace("repo")
