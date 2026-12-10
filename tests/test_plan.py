@@ -23,7 +23,7 @@ TEMPLATE_SECTIONS = {
     "question.md": ["Options", "Decides"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 94
+LENGTH = 98
 
 
 class PlanTest(unittest.TestCase):
@@ -136,6 +136,10 @@ class PlanTest(unittest.TestCase):
                      "A decision lives in the narrowest issue it governs."):
             with self.subTest(rule=rule):
                 self.assertIn(rule, issues)
+
+    def test_the_plan_skill_gives_a_feature_an_issue_titled_for_its_branch_as_its_plan_before_work_starts(self):
+        self.assertIn("A feature issue, from `templates/feature.md`, is its plan, written before work starts. It is "
+                      "titled \"`<branch>`: summary\"", section(self.raw, "Issues"))
 
     def test_the_plan_skill_states_no_duty_the_planner_or_reviewer_agent_states(self):
         for pattern in list(PLANNER_DUTIES.values()) + list(REVIEWER_DUTIES.values()):

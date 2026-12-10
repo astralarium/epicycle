@@ -18,7 +18,7 @@ TEMPLATE_SECTIONS = {
     "pr.md": ["Needs attention", "Delivers", "Verification", "Decisions", "Review"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 153
+LENGTH = 150
 SPAN = re.compile(r"`([^`]*)`")
 
 
@@ -84,9 +84,12 @@ class DeliverTest(unittest.TestCase):
                 for option in (w for w in words if w.startswith("-")):
                     self.assertRegex(usage, r"(?<![\w-])%s(?![\w-])" % re.escape(option))
 
-    def test_the_skill_gives_a_feature_an_issue_titled_for_its_branch_before_work_starts(self):
-        self.assertIn("A feature's issue, titled \"`<branch>`: summary\", is its plan, written before work "
-                      "starts.", section(self.raw, "Sizing"))
+    def test_the_deliver_skill_leaves_the_size_kinds_to_the_plan_skill_keeping_its_change_rule(self):
+        sizing = section(self.raw, "Sizing")
+        self.assertTrue(sizing.startswith("The plan skill sizes scope. A change is a feature of one task"), sizing)
+        for kind in ("An epic is", "A task is", "A feature's issue"):
+            with self.subTest(kind=kind):
+                self.assertNotIn(kind, sizing)
 
     def test_the_skill_runs_the_base_check_the_epic_preconditions_and_the_design_gate_before_a_features_first_task(self):
         self.assertIn("Before a feature's first task, the base check passes in its worktree and the epic preconditions "
@@ -96,7 +99,7 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_deliver_skill_holds_no_adoption_flow_and_keeps_its_no_check_item_within_its_line_limit(self):
         self.assertNotIn("adopt", self.raw.lower())
-        self.assertIn("the next is `<n>.2`. - A feature's issue", section(self.raw, "Sizing"))
+        self.assertTrue(section(self.raw, "Sizing").endswith("task 1 stands, the next is `<n>.2`."))
         self.assertIn("`epc` warns at each checkout it adds where a repo holds no `check.commit`; on it, raise one "
                       "`epc pr needs` item per repo once the first squash opens the draft PR, proposing a "
                       "`check.commit`: the verify skill's check, where it gives one. Where neither gives a check, "
@@ -183,7 +186,13 @@ class DeliverTest(unittest.TestCase):
     def test_the_deliver_skill_has_a_change_open_no_feature_issue(self):
         sizing = section(self.raw, "Sizing")
         self.assertIn("A change is a feature of one task and opens no feature issue: its PR is its record, with an "
-                      "`Epic: #<n>` line where it belongs to an epic.", sizing)
+                      "`Epic: #<n>` line where it belongs to an epic,", sizing)
+
+    def test_the_deliver_skill_and_the_pr_template_give_the_epic_lines_form_across_repos(self):
+        self.assertIn("with an `Epic: #<n>` line where it belongs to an epic, `Epic: <owner>/<repo>#<n>` in a repo "
+                      "other than the epic's.", section(self.raw, "Sizing"))
+        self.assertEqual((TEMPLATES / "pr.md").read_text(encoding="utf-8").splitlines()[1],
+                         "- Epic: <a change's line, where it belongs to an epic: #<n>; <owner>/<repo>#<n> across repos>")
 
     def test_the_deliver_skill_says_how_a_change_opens_its_issue_and_numbers_its_next_task(self):
         self.assertIn("A second task opens its issue: `epc plan post` in an epic, else `gh issue create` titled as a "
@@ -205,8 +214,7 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_pr_template_holds_a_changes_epic_line_and_decisions(self):
         text = (TEMPLATES / "pr.md").read_text(encoding="utf-8")
-        self.assertEqual(text.splitlines()[1],
-                         "- Epic: <#<n>: a change's line, where it belongs to an epic>")
+        self.assertTrue(text.splitlines()[1].startswith("- Epic: <a change's line, where it belongs to an epic:"))
         self.assertIn("\n## Decisions\n\n- **<decision>.** <outcome; a change's Decisions", text)
 
     def test_the_pr_template_holds_needs_attention(self):

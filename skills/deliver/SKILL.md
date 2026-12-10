@@ -21,13 +21,10 @@ current. A result a subagent reports counts once you, or your landing's hook, re
 
 ## Sizing
 
-- An epic is features planned together: an increment, where `AGENTS.md` names increments,
-  else work the user asks to plan as one.
-- A task is one implementer pass: one set of files or one vertical slice.
-- A change is a feature of one task and opens no feature issue: its PR is its record, with an
-  `Epic: #<n>` line where it belongs to an epic. A second task opens its issue: `epc plan post`
-  in an epic, else `gh issue create` titled as a feature's; task 1 stands, the next is `<n>.2`.
-- A feature's issue, titled "`<branch>`: summary", is its plan, written before work starts.
+The plan skill sizes scope. A change is a feature of one task and opens no feature issue: its PR
+is its record, with an `Epic: #<n>` line where it belongs to an epic, `Epic: <owner>/<repo>#<n>`
+in a repo other than the epic's. A second task opens its issue: `epc plan post` in an epic, else
+`gh issue create` titled as a feature's; task 1 stands, the next is `<n>.2`.
 
 ## Plan
 

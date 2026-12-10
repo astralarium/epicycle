@@ -41,6 +41,8 @@ the folder the brief names: the title line, a blank line, the body.
 - A task carrying a foundational change holds its mark, before or after the next release, in its
   Interface field.
 - A Base naming a sibling feature names it by its branch.
+- Each of the user's answers is a Decision on the narrowest issue it governs, stated as current
+  ground truth.
 
 ## Return
 

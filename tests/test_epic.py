@@ -37,9 +37,13 @@ class EpicTest(unittest.TestCase):
             name: {"remotes": {"origin": f"https://github.com/owner/{name}.git"}} for name in ("repo", "lib")}}))
         self.host.milestone(REPO, 1, "01 Kit", f"The kit.\r\nEpic: {REPO}#33")
 
-    def epc(self, *args, cwd=None, ok=True, token=True):
+    def epc(self, *args, cwd=None, ok=True, token=True, gh=False):
+        """bin/epc against the stub host; gh: the stub's gh first on PATH."""
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))}
         env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", **self.host.env())
+        if gh:
+            (self.scratch / "bin").mkdir(exist_ok=True)
+            env["PATH"] = self.host.cli(self.scratch / "bin")
         if not token:
             del env["GH_TOKEN"]
             stubs = self.scratch / "bin"
@@ -135,6 +139,26 @@ class EpicTest(unittest.TestCase):
         self.host.pull(REPO, 44, "alice", head="fix/f", head_repo="alice/repo", body="- Epic: #33")
         self.refresh()
         self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. #40", "3. owner/lib#41", "", "## Open items"])
+
+    def test_a_change_in_another_repo_whose_epic_line_names_owner_repo_n_is_in_the_epics_lists(self):
+        self.epic(subs=[self.feature(12, "feat/a")])
+        self.host.set_status(REPO, 33)
+        self.host.pull(LIB, 40, "alice", head="fix/b", draft=True,
+                       body=f"- Epic: {REPO}#33\n\n## Needs attention\n\nNothing.")
+        out = self.epc("pr", "ready", f"{LIB}#40", gh=True).stdout
+        self.assertIn("owner/repo#33 refreshed", out)
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. owner/lib#40", "", "## Open items"])
+        self.assertEqual(self.host.status_name(REPO, 33), "In progress")
+
+    def test_a_prs_epic_line_naming_an_issue_that_is_no_epic_changes_that_issue_in_no_way(self):
+        self.epic(subs=[self.feature(12, "feat/a")])
+        self.host.issue(LIB, 33, "alice", title="A bug", body="The bug.")
+        self.host.set_status(LIB, 33)
+        self.host.pull(LIB, 40, "alice", head="fix/b", draft=True, body="- Epic: #33\n\n## Needs attention\n\nNothing.")
+        self.epc("pr", "ready", f"{LIB}#40", gh=True)
+        self.assertEqual([path for path, data in self.host.writes if path.startswith(f"/repos/{LIB}/issues/33")], [])
+        self.assertEqual(self.host.answers[f"/repos/{LIB}/issues/33"]["body"], "The bug.")
+        self.assertEqual(self.host.status_name(LIB, 33), "Backlog")
 
     def test_epc_epic_refresh_lists_a_changes_pr_once_under_its_feature_issue_once_the_issue_opens(self):
         listed = f"{MARK}\n## Features\n\n1. #12\n2. #40\n   - a note\n{MARK}"

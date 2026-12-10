@@ -3,9 +3,10 @@
 
 Features: the epic's sub-issues in order, each with the PRs of its branch, the PRs it already
 lists staying; then the changes, features without an issue: each open PR of a writer whose body
-holds the line `Epic: #<n>` naming the epic and that belongs to no sub-issue. An entry naming a
-branch in place of an issue, or a change's PR, keeps its ordinal and its lines; a change's PR
-belonging to a sub-issue is listed under it alone, its entry dropped with a note.
+holds the line `Epic: #<n>`, `Epic: <owner>/<repo>#<n>` in another repo, naming the epic and that
+belongs to no sub-issue. An entry naming a branch in place of an issue, or a change's PR, keeps
+its ordinal and its lines; a change's PR belonging to a sub-issue is listed under it alone, its
+entry dropped with a note.
 Open items: the other open issues of the epic's milestones, those whose description holds the
 line `Epic: <owner>/<repo>#<n>`. A public epic lists no item of a private repo.
 
@@ -52,18 +53,31 @@ def epics_named(description):
     return [ref for ref in refs if ref and ref[0]]
 
 
-def pull_epics(session, pull):
-    """The (owner/repo, number) of each epic a line `Epic:` of pull's body names, pull a writer's PR
-    of its repo's own branch; else none."""
+def pull_lines(session, pull):
+    """The (owner/repo, number) each line `Epic:` of pull's body names, pull a writer's PR of its
+    repo's own branch; else none."""
     if pull.kind != "pr" or pull.fork or not session.trusted(pull.repo, pull.author):
         return []
     found = (PULL_EPIC_LINE.fullmatch(line) for line in pull.body.replace("\r\n", "\n").split("\n"))
     return [ref for ref in (reference(match.group(1), pull.repo) for match in found if match) if ref]
 
 
+def pull_epics(session, pull):
+    """The epics pull_lines names that an open milestone of the epic's repo or of pull's repo names."""
+    refs = pull_lines(session, pull)
+    if not refs:
+        return []
+    repos = {repo.lower(): repo for repo in [pull.repo, *(ref[0] for ref in refs)]}
+    named = set()
+    for repo in repos.values():
+        for milestone in session.milestones(repo, "open"):
+            named.update(map(key, epics_named(milestone.description)))
+    return [ref for ref in refs if key(ref) in named]
+
+
 def names_epic(session, pull, epic):
-    """Whether pull is a change of epic: pull_epics names epic."""
-    return epic.key in map(key, pull_epics(session, pull))
+    """Whether pull is a change of epic: a line of pull_lines names it."""
+    return epic.key in map(key, pull_lines(session, pull))
 
 
 def start(session, epic, subs):

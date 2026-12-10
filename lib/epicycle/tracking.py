@@ -506,8 +506,8 @@ class Based:
 
 
 def epic_of(session, item):
-    """The epic, (owner/repo, number), the open milestone holding item names, else the first a PR's
-    Epic line names (epic.pull_epics); None."""
+    """The epic, (owner/repo, number), the open milestone holding item names, else the first epic a
+    PR's Epic line names (epic.pull_epics); None."""
     named = []
     if item.milestone:
         milestone = next((held for held in session.milestones(item.repo, "open") if held.title == item.milestone),
