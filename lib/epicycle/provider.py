@@ -912,14 +912,14 @@ class Session:
                 failed = failed or str(error)
         return frozenset(required - {""}), failed
 
-    def settings(self, repo, guest=False):
-        """The Settings of repo against the kit's; reads only. A guest, a repo yet to adopt the kit,
-        takes a fork's settings alone. Raises HostError where the repo itself fails to read."""
+    def settings(self, repo, unmanaged=False):
+        """The Settings of repo against the kit's; reads only. An unmanaged repo, one yet to adopt the
+        kit, takes a fork's settings alone. Raises HostError where the repo itself fails to read."""
         url = self.host.repo_url(repo)
         data = self.get(url)[0]
         if not isinstance(data, dict):
             raise HostError(f"{url}: malformed answer", 200)
-        if guest and data.get("fork") is not True:
+        if unmanaged and data.get("fork") is not True:
             return Settings((), ())
         branch = data.get("default_branch")
         if data.get("fork") is True or not isinstance(branch, str) or not branch:

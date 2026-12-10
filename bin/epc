@@ -961,7 +961,7 @@ def entry_doubles(workspace, repo, primary):
 def repo_settings(workspace, repo, sessions):
     """(the Session of the code host serving repo's origin, the repo's name there, its Settings), or
     None for an origin no host serves; sessions holds a Session, or the error opening it, per host.
-    A guest, a repo whose primary checkout holds no epicycle.json, takes a fork's settings alone.
+    An unmanaged repo, one whose primary checkout holds no epicycle.json, takes a fork's settings alone.
     Raises provider.HostError, naming the repo, where its settings fail to read."""
     from epicycle import provider
     entry = workspace.repos[repo]
@@ -978,8 +978,8 @@ def repo_settings(workspace, repo, sessions):
         if isinstance(sessions[host.name], str):
             raise provider.HostError(sessions[host.name])
         session = sessions[host.name]
-        guest = not (layout.path(workspace, repo) / CONFIG).is_file()
-        return session, name, session.settings(name, guest)
+        unmanaged = not (layout.path(workspace, repo) / CONFIG).is_file()
+        return session, name, session.settings(name, unmanaged)
     except provider.HostError as error:
         raise provider.HostError(f"{name}'s settings are unread: {error}") from None
 

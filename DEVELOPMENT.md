@@ -43,7 +43,7 @@ After editing a block in `blocks/`, copy its text between its markers in `AGENTS
 ## The consumer interface
 
 A workspace holds a project's repos and, in `.epicycle/<version>/`, each kit release they pin.
-A repo holding no `epicycle.json` is a guest: the workspace's entry for it holds its check and
+A repo holding no `epicycle.json` is unmanaged: the workspace's entry for it holds its check and
 checkout commands. The workspace's `AGENTS.md`, which the harness writes, imports each repo's
 `AGENTS.md`, and the kit's `conventions` block where no repo's `AGENTS.md` holds it. `epc setup`
 makes the current folder the workspace by default and adopts the repos the user picks: per repo, it commits an
@@ -104,8 +104,8 @@ Each branch rule counts where a ruleset with an empty bypass list gives it (`pul
 Reading the merge methods, the branch protection and a ruleset's bypass list takes a token
 with admin access.
 
-A repo whose origin is a fork, a guest included, expects one setting: issues on, which a new
-fork starts with off.
+A repo whose origin is a fork, an unmanaged one included, expects one setting: issues on, which
+a new fork starts with off.
 Its default branch mirrors upstream's and takes no merges: the settings above are upstream's.
 
 `epc host setup` prints each change and makes them once the user confirms; `--yes` makes them

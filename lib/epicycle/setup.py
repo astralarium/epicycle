@@ -667,7 +667,8 @@ class Doctor:
 
     problems: list
     notices: list
-    guests: list = field(default_factory=list)  # the guests' primary folders, which adoption gives a check
+    # the unmanaged repos' primary folders, which adoption gives a check
+    unmanaged: list = field(default_factory=list)
     names: dict = field(default_factory=dict)  # each repo's name by its primary folder
 
     @property
@@ -683,12 +684,13 @@ class Doctor:
         return any(named.search(line) for _, named in FIXES)
 
     def adopts(self, line):
-        """Whether line names a guest's missing check, which its adopt object's check answers."""
-        return line.split(":", 1)[0] in self.guests and bool(DOCTOR["no check"].search(line))
+        """Whether line names an unmanaged repo's missing check, which its adopt object's check
+        answers."""
+        return line.split(":", 1)[0] in self.unmanaged and bool(DOCTOR["no check"].search(line))
 
     def items(self):
-        """The lines no fix covers, settings lines and guests' missing checks aside, each the agent's
-        item."""
+        """The lines no fix covers, settings lines and unmanaged repos' missing checks aside, each the
+        agent's item."""
         return [line for line in self.problems + self.notices
                 if not self.fixed(line) and not self.on_settings(line) and not self.adopts(line)]
 
@@ -721,8 +723,8 @@ class Doctor:
         return [f"{settings_step([name])}, on the user's word" for name in self.settings()]
 
     def shown(self):
-        """The lines setup relays: each but a guest's missing check and settings left unread for a reason
-        other than admin access."""
+        """The lines setup relays: each but an unmanaged repo's missing check and settings left unread
+        for a reason other than admin access."""
         return [line for line in self.problems + self.notices if not self.adopts(line)
                 and (not DOCTOR["unread"].search(line) or DOCTOR["admin"].search(line))]
 
@@ -789,7 +791,7 @@ def examine_workspace(root, host):
     state = State(WORKSPACE, Path(root), workspace=held, adoption=adoption, unread=unread, doctor=run_doctor(held),
                   update=update)
     repos = [workspace_repo(state, name, origins[name], host) for name in held.repos]
-    state.doctor.guests = [os.path.relpath(repo.primary, state.folder) for repo in repos if repo.stage != ADOPTED]
+    state.doctor.unmanaged = [os.path.relpath(repo.primary, state.folder) for repo in repos if repo.stage != ADOPTED]
     state.doctor.names = {os.path.relpath(repo.primary, state.folder): repo.name for repo in repos}
     return state, repos
 
@@ -1813,7 +1815,7 @@ def end_adoption(state, repos, host, name):
         raise Failure("; ".join(failed))
     if repo.local and worktree.has_ref(repo.primary, f"refs/remotes/origin/{FEATURE}"):
         run_step(["git", "branch", "-q", "-d", "-r", f"origin/{FEATURE}"], repo.primary, rerun)
-    out = [f"ended {name}'s adoption; {name} stays a guest"]
+    out = [f"ended {name}'s adoption; {name} stays unmanaged"]
     left = [held for held in adoption.adopting if held != name]
     if not left:
         with writing(f"the closing of the adoption issue {web_url(issue)} as not planned"):
