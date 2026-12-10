@@ -242,6 +242,42 @@ class PlanPostTest(unittest.TestCase):
                 self.assertEqual([comment["body"] for comment in comments], ["Superseded by #34."])
         self.assertEqual(self.subs(), [34])
 
+    def test_a_rerun_after_a_failed_post_whose_before_item_is_a_close_item_finishes_the_post(self):
+        self.host.issue(REPO, 14, "alice", title="`feat/last`: the last feature", milestone="01 Kit")
+        self.host.sub_issues(REPO, 33, (REPO, 12), (REPO, 13), (REPO, 14))
+        self.host.refuse(f"/repos/{REPO}/issues/14/comments")
+        args = ("--before", "13", "--close", "13", "--close", "14",
+                self.file("a.md", "`feat/a`: one"), self.file("b.md", "`feat/b`: two"))
+        self.post(*args, ok=False)
+        self.assertEqual(self.subs(), [12, 34, 35, 14])
+        self.host.refuse(f"/repos/{REPO}/issues/14/comments", None)
+        self.post(*args)
+        self.assertEqual(len(self.issue_posts()), 2)
+        self.assertEqual(self.subs(), [12, 34, 35])
+        for number in (13, 14):
+            with self.subTest(number=number):
+                self.assertEqual((self.entry(number)["state"], self.entry(number)["state_reason"]),
+                                 ("closed", "not_planned"))
+        self.assertIn(MARK, self.entry(33)["body"])
+
+    def test_a_rerun_after_a_post_that_failed_at_an_items_close_comments_on_it_once(self):
+        self.host.refuse(f"/repos/{REPO}/issues/12")
+        args = ("--close", "12", self.file("a.md", "`feat/a`: one"))
+        self.post(*args, ok=False)
+        self.assertEqual(self.entry(12)["state"], "open")
+        self.host.refuse(f"/repos/{REPO}/issues/12", None)
+        self.post(*args)
+        self.assertEqual(self.entry(12)["state"], "closed")
+        comments = self.host.answers[f"/repos/{REPO}/issues/12/comments"]
+        self.assertEqual([comment["body"] for comment in comments], ["Superseded by #34."])
+
+    def test_epc_plan_post_refuses_a_before_item_outside_the_sub_issues_while_a_file_is_left_to_place(self):
+        self.host.sub_issues(REPO, 33, (REPO, 12))
+        run = self.post("--before", "13", "--close", "13", self.file("a.md", "`feat/a`: one"), ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn(f"--before {REPO}#13 names no sub-issue of {EPIC}", run.stderr)
+        self.assertEqual(self.issue_posts(), [])
+
     def test_a_rerun_after_a_failed_sub_issue_step_places_the_issue_posted_earlier(self):
         self.host.refuse(f"/repos/{REPO}/issues/33/sub_issues")
         args = (self.file("a.md", "`feat/a`: one"), self.file("b.md", "`feat/b`: two"))

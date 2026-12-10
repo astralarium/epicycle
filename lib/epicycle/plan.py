@@ -148,7 +148,7 @@ class Checked:
     milestone: int  # the number of the milestone naming the epic
     ahead: object  # the --before sub-issue's Details; None without --before
     closing: list  # the --close items' Details
-    subs: list  # the epic's sub-issues' Details
+    placed: set  # the keys of the epic's sub-issues
     earlier: dict  # branch -> the Details of its file posted before
 
 
@@ -157,12 +157,8 @@ def checked(session, repo, number, plans, before, closes):
     epic.epic_issue(session, repo, number)
     milestone = milestone_of(session, repo, (repo, number))
     subs = session.sub_issues(repo, number)
-    ahead = None
-    if before is not None:
-        ahead = next((sub for sub in subs if sub.key == key(before)), None)
-        if ahead is None:
-            raise items.Failure(f"--before {named(before)} names no sub-issue of {repo}#{number}; "
-                                "name one of its sub-issues")
+    placed = {sub.key for sub in subs}
+    ahead = before and next((sub for sub in subs if sub.key == key(before)), None)
     closing = list({item.key: item for item in (session.details(*ref) for ref in closes)}.values())
     for item in closing:
         if item.kind != "issue":
@@ -185,7 +181,12 @@ def checked(session, repo, number, plans, before, closes):
             else:
                 raise items.Failure(f"{plan.path}: {plan.branch} has the open feature issue {issue.reference}; "
                                     "close it with --close, or drop the file")
-    return Checked(milestone.number, ahead, closing, subs, earlier)
+    # A --before item outside the sub-issues passes once each plan's issue is among them.
+    if before is not None and ahead is None and not all(
+            plan.branch in earlier and earlier[plan.branch].key in placed for plan in plans):
+        raise items.Failure(f"--before {named(before)} names no sub-issue of {repo}#{number}; "
+                            "name one of its sub-issues")
+    return Checked(milestone.number, ahead, closing, placed, earlier)
 
 
 def posted_before(issue, plan, milestone, number, branches):
@@ -197,6 +198,11 @@ def posted_before(issue, plan, milestone, number, branches):
     return filled(issue.body.replace("\r\n", "\n"), issue.number).rstrip() == filled(expected, issue.number).rstrip()
 
 
+def commented(session, item, text):
+    """Whether item, an issue's Details, holds the comment text by an author with write access."""
+    return any(part.body == text and session.trusted(item.repo, part.author) for part in session.parts(item))
+
+
 def post(session, repo, number, plans, before, closes, repos, out=sys.stdout):
     """Posts plans as issues of repo, the epic repo#number's sub-issues, ahead of before's (a
     reference) where given, completing a plan's issue posted before; closes closes' items;
@@ -205,7 +211,7 @@ def post(session, repo, number, plans, before, closes, repos, out=sys.stdout):
     found = checked(session, repo, number, plans, before, closes)
     epic_name = f"{repo}#{number}"
     place = f"its place among {epic_name}'s sub-issues"
-    placed = {sub.key for sub in found.subs}
+    placed = found.placed
     posted, branches = [], {}
     # reference -> its steps still to do, in order.
     todo = {}
@@ -238,7 +244,9 @@ def post(session, repo, number, plans, before, closes, repos, out=sys.stdout):
             steps = todo[item.reference]
             if item.state != "closed":
                 failing = f"{item.reference}: {steps[0]}"
-                session.comment(item.repo, item.number, f"Superseded by {names}.")
+                text = f"Superseded by {names}."
+                if not commented(session, item, text):
+                    session.comment(item.repo, item.number, text)
                 steps.pop(0)
                 failing = f"{item.reference}: {steps[0]}"
                 session.close_issue(item.repo, item.number, "not_planned")
