@@ -168,6 +168,29 @@ class EpicTest(unittest.TestCase):
         self.refresh()
         self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. owner/lib#42", "", "## Open items"])
 
+    def missing_repo_change(self):
+        """owner/lib private, its writer's draft PR #40 whose Epic line names a missing repo."""
+        self.host.repo(LIB, private=True)
+        self.host.pull(LIB, 40, "alice", head="fix/b", draft=True,
+                       body="- Epic: owner/gone#5\n\n## Needs attention\n\nNothing.")
+
+    def test_epc_pr_ready_on_a_private_pr_whose_epic_line_names_a_missing_repo_marks_it_ready_and_exits_0(self):
+        self.missing_repo_change()
+        self.epc("pr", "ready", f"{LIB}#40", gh=True)
+        self.assertFalse(self.host.answers[f"/repos/{LIB}/pulls/40"]["draft"])
+
+    def test_epc_pr_needs_on_a_private_pr_whose_epic_line_names_a_missing_repo_exits_0(self):
+        self.missing_repo_change()
+        self.epc("pr", "needs", f"{LIB}#40", "A question", gh=True)
+
+    def test_a_listed_public_pr_naming_a_private_epic_is_dropped_with_a_note_naming_why(self):
+        self.host.repo(REPO, private=True)
+        self.epic(body=f"{MARK}\n## Features\n\n1. #12\n2. owner/lib#40\n{MARK}", subs=[self.feature(12, "feat/a")])
+        self.host.pull(LIB, 40, "alice", head="fix/b", body=f"- Epic: {REPO}#33")
+        out = self.refresh()
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "", "## Open items"])
+        self.assertIn("owner/lib#40 left out of owner/repo#33: a public PR naming a private epic", out)
+
     def test_a_prs_epic_line_naming_an_issue_that_is_no_epic_changes_that_issue_in_no_way(self):
         self.epic(subs=[self.feature(12, "feat/a")])
         self.host.issue(LIB, 33, "alice", title="A bug", body="The bug.")

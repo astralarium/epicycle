@@ -4,9 +4,10 @@
 Features: the epic's sub-issues in order, each with the PRs of its branch, the PRs it already
 lists staying; then the changes, features without an issue: each open PR of a writer whose body
 holds the line `Epic: #<n>`, `Epic: <owner>/<repo>#<n>` in another repo, naming the epic and
-that belongs to no sub-issue, a public PR naming no private epic. An entry naming a branch in
-place of an issue, or a change's PR, keeps its ordinal and its lines; a change's PR belonging to
-a sub-issue is listed under it alone, its entry dropped with a note.
+that belongs to no sub-issue. A public PR's line naming a private repo counts for none. A line
+naming a repo the host cannot find counts for none. An entry naming a branch in place of an
+issue, or a change's PR, keeps its ordinal and its lines; a change's PR belonging to a sub-issue
+is listed under it alone, its entry dropped with a note.
 Open items: the other open issues of the epic's milestones, those whose description holds the
 line `Epic: <owner>/<repo>#<n>`. A public epic lists no item of a private repo.
 
@@ -53,13 +54,19 @@ def epics_named(description):
     return [ref for ref in refs if ref and ref[0]]
 
 
+def body_lines(pull):
+    """The (owner/repo, number) each line `Epic:` of pull's body names."""
+    found = (PULL_EPIC_LINE.fullmatch(line) for line in pull.body.replace("\r\n", "\n").split("\n"))
+    return [ref for ref in (reference(match.group(1), pull.repo) for match in found if match) if ref]
+
+
 def pull_lines(session, pull):
     """The (owner/repo, number) each line `Epic:` of pull's body names, pull a writer's PR of its
-    repo's own branch; else none. A public PR's line naming a private repo's issue counts for none."""
+    repo's own branch; else none. A public PR's line naming a private repo or a repo the host cannot
+    find counts for none."""
     if pull.kind != "pr" or pull.fork or not session.trusted(pull.repo, pull.author):
         return []
-    found = (PULL_EPIC_LINE.fullmatch(line) for line in pull.body.replace("\r\n", "\n").split("\n"))
-    refs = [ref for ref in (reference(match.group(1), pull.repo) for match in found if match) if ref]
+    refs = body_lines(pull)
     if any(ref[0].lower() != pull.repo.lower() for ref in refs) and session.public(pull.repo):
         refs = [ref for ref in refs if ref[0].lower() == pull.repo.lower() or public(session, ref[0])]
     return refs
@@ -76,14 +83,21 @@ def public(session, repo):
 
 
 def pull_epics(session, pull):
-    """The epics pull_lines names that an open milestone of the epic's repo or of pull's repo names."""
+    """The epics pull_lines names that an open milestone of the epic's repo or of pull's repo names;
+    a repo the host cannot find names none."""
     refs = pull_lines(session, pull)
     if not refs:
         return []
     repos = {repo.lower(): repo for repo in [pull.repo, *(ref[0] for ref in refs)]}
     named = set()
     for repo in repos.values():
-        for milestone in session.milestones(repo, "open"):
+        try:
+            milestones = session.milestones(repo, "open")
+        except provider.HostError as error:
+            if error.status not in GONE:
+                raise
+            continue
+        for milestone in milestones:
             named.update(map(key, epics_named(milestone.description)))
     return [ref for ref in refs if key(ref) in named]
 
@@ -246,6 +260,8 @@ class Refresh:
                     self.note(ref, "a fork's PR")
                 elif found is not None and found.kind == "pr" and not self.session.trusted(found.repo, found.author):
                     self.note(ref, "a PR by an author without write access")
+                elif found is not None and found.kind == "pr" and self.epic.key in map(key, body_lines(found)):
+                    self.note(ref, "a public PR naming a private epic")
                 elif found is not None and found.kind == "pr":
                     self.note(ref, "a PR naming no Epic line of it")
                 else:
