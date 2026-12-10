@@ -1,4 +1,4 @@
-"""The implementer and reviewer agents against their roles, the deliver skill's briefs, the
+"""The implementer, reviewer and planner agents against their roles, the deliver skill's briefs, the
 conventions block and the verify block's check."""
 
 import re
@@ -17,10 +17,12 @@ from epicycle import harness  # noqa: E402
 
 IMPLEMENTER = ROOT / "agents" / "implementer.md"
 REVIEWER = ROOT / "agents" / "reviewer.md"
+PLANNER = ROOT / "agents" / "planner.md"
 DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
 CONVENTIONS = ROOT / "blocks" / "conventions.md"
 VERIFY = ROOT / "blocks" / "verify.md"
 SHARED_RUN = 5
+FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 
 IMPLEMENTER_DUTIES = {
     "reads the verify skill, else check.commit":
@@ -66,14 +68,47 @@ REVIEWS_LINES = ("Group findings by root cause.",
                  "One structural fix that deletes the mechanism beats per-finding patches,",
                  "but consider if simpler fixes are better.")
 
+PLANNER_DUTIES = {
+    "writes nothing to the host or to any repo":
+        r"Write nothing to the host or to any repo: your output is the files the brief names",
+    "reads the host's API through gh api GET requests alone":
+        r"read the host's API through `gh api` GET requests alone",
+    "writes a research report":
+        r"## Research report - Findings, each with its evidence and its confidence: how strongly the evidence "
+        r"supports it\. "
+        r"- Unconfirmed facts, listed apart from the findings\. - Options, with a recommendation\.",
+    "writes a plan opening with its research, in its four parts":
+        r"## Plan A plan holds, in order: 1\. Its research, .* 2\. Foundational changes, .* "
+        r"3\. Features with tasks\. .* 4\. Open questions: the user's decisions alone, each with a recommendation",
+    "marks each foundational change before or after the release":
+        r"Foundational changes, each marked \"before the next release\" where it is a `!` change to the consumer "
+        r"interface, else \"after\"",
+    "names each goal condition in the acceptance tests, negatives included":
+        r"A task's acceptance tests name each condition its goal states, negatives included",
+    "bases a feature only on a feature it depends on":
+        r"A feature's Base names a feature it depends on, else the epic's base branch",
+    "writes each issue file as a title line, a blank line and a standing-alone body":
+        r"write one file per issue .*: the title line, a blank line, the body\. "
+        r"- A body stands alone: it names no plan file or plan section\.",
+    "numbers a feature's tasks N.1 and on": r"A feature file numbers its tasks `N\.1`, `N\.2` and on",
+    "names a sibling feature in Base by its branch": r"A Base naming a sibling feature names it by its branch",
+}
+
+
 def flat(text):
     """The text with each whitespace run as one space."""
     return " ".join(text.split())
 
 
+def front_matter(path):
+    """The fields of the file's front matter."""
+    head = FRONT_MATTER.match(path.read_text(encoding="utf-8"))
+    return dict(line.split(": ", 1) for line in head.group(1).splitlines() if ": " in line)
+
+
 def body(path):
     """The file's text after its front matter."""
-    return re.sub(r"\A---\n.*?\n---\n", "", path.read_text(encoding="utf-8"), flags=re.DOTALL)
+    return FRONT_MATTER.sub("", path.read_text(encoding="utf-8"))
 
 
 def runs(text, n=SHARED_RUN):
@@ -137,12 +172,49 @@ class AgentsTest(unittest.TestCase):
             with self.subTest(duty=pattern):
                 self.assertNotRegex(text, pattern)
 
-    def test_neither_agent_restates_a_rule_of_the_conventions_block(self):
+    def test_no_agent_restates_a_rule_of_the_conventions_block(self):
         rules = runs(CONVENTIONS.read_text(encoding="utf-8"))
         self.assertTrue(rules)
-        for path in (IMPLEMENTER, REVIEWER):
+        agents = sorted((ROOT / "agents").glob("*.md"))
+        self.assertIn(PLANNER, agents)
+        for path in agents:
             with self.subTest(path=path.name):
                 self.assertEqual(runs(body(path)) & rules, set())
+
+    def assertPlannerDuty(self, duty):
+        self.assertRegex(flat(body(PLANNER)), PLANNER_DUTIES[duty])
+
+    def test_the_planner_agent_writes_nothing_to_the_host_or_to_any_repo(self):
+        self.assertPlannerDuty("writes nothing to the host or to any repo")
+
+    def test_the_planner_agent_reads_the_hosts_api_through_gh_api_get_requests_alone(self):
+        self.assertPlannerDuty("reads the host's API through gh api GET requests alone")
+
+    def test_the_planner_agent_writes_a_research_report_with_findings_evidence_confidence_unconfirmed_facts_apart_and_options_with_a_recommendation(self):
+        self.assertPlannerDuty("writes a research report")
+
+    def test_the_planner_agent_writes_a_plan_opening_with_its_research_in_its_four_parts(self):
+        self.assertPlannerDuty("writes a plan opening with its research, in its four parts")
+        self.assertRegex(flat(body(PLANNER)), r"Each task holds its goal, interface, files, acceptance tests named "
+                                              r"as sentences, check and Verified by")
+
+    def test_the_planner_agent_marks_each_foundational_change_before_or_after_the_release(self):
+        self.assertPlannerDuty("marks each foundational change before or after the release")
+
+    def test_the_planner_agent_names_each_condition_of_a_tasks_goal_in_its_acceptance_tests_negatives_included(self):
+        self.assertPlannerDuty("names each goal condition in the acceptance tests, negatives included")
+
+    def test_the_planner_agent_bases_a_feature_only_on_a_feature_it_depends_on_else_on_the_epics_base_branch(self):
+        self.assertPlannerDuty("bases a feature only on a feature it depends on")
+
+    def test_the_planner_agent_writes_each_issue_file_as_a_title_line_a_blank_line_and_a_body_standing_alone_its_tasks_numbered_n_1_and_on(self):
+        for duty in ("writes each issue file as a title line, a blank line and a standing-alone body",
+                     "numbers a feature's tasks N.1 and on", "names a sibling feature in Base by its branch"):
+            with self.subTest(duty=duty):
+                self.assertPlannerDuty(duty)
+
+    def test_the_planner_agents_tools_are_read_grep_glob_bash_and_write(self):
+        self.assertEqual(front_matter(PLANNER)["tools"], "Read, Grep, Glob, Bash, Write")
 
     def test_the_codex_converter_turns_each_kit_agent_into_a_codex_agent(self):
         agents = sorted((ROOT / "agents").glob("*.md"))

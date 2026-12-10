@@ -41,13 +41,18 @@ class ModelTiersTest(unittest.TestCase):
         files = kit_texts()
         self.assertIn(ROOT / "agents" / "implementer.md", files)
         for path in files:
-            text = path.read_text(encoding="utf-8")
             with self.subTest(path=str(path.relative_to(ROOT))):
-                self.assertIsNone(MODEL.search(text))
-                if path.parent.name == "agents":
-                    front = FRONT_MATTER.match(text)
-                    self.assertIsNotNone(front)
-                    self.assertNotRegex(front.group(1), r"(?m)^model\s*:")
+                self.assertIsNone(MODEL.search(path.read_text(encoding="utf-8")))
+
+    def test_no_kit_agent_names_a_model(self):
+        agents = sorted((ROOT / "agents").glob("*.md"))
+        self.assertIn(ROOT / "agents" / "planner.md", agents)
+        for path in agents:
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(agent=path.name):
+                front = FRONT_MATTER.match(text)
+                self.assertIsNotNone(front)
+                self.assertNotRegex(front.group(1), r"(?m)^model\s*:")
 
     def test_the_skills_role_table_gives_each_role_a_tier_and_names_the_final_review(self):
         rows = role_table(DELIVER.read_text(encoding="utf-8"))
