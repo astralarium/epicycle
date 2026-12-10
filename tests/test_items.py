@@ -292,12 +292,39 @@ class NeedsTest(WriteCase):
         self.needs("pr", f"{REPO}#8", "Choose the name")
         self.assertEqual(self.body(), f"{NEEDS}- [ ] Choose the name\n- [ ] Other")
 
-    def test_epc_pr_needs_refuses_text_of_several_lines(self):
-        self.host.pull(REPO, 8, "alice", draft=True)
-        run = self.needs("pr", f"{REPO}#8", "one\ntwo", ok=False)
-        self.assertEqual(run.returncode, 1)
-        self.assertIn("one line", run.stderr)
-        self.assertEqual(self.host.writes, [])
+    def test_epc_pr_needs_with_a_multi_line_text_lists_its_first_line_as_the_item_and_each_further_line_as_a_sub_bullet_beneath_it(self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}Nothing: agents are working.\n\n## Notes\n")
+        run = self.needs("pr", f"{REPO}#8", "Try the login page\n  Open /login\n\nSign in as alice\n")
+        self.assertEqual(self.body(), f"{NEEDS}- [ ] Try the login page\n  - Open /login\n  - Sign in as alice\n\n## Notes\n")
+        self.assertEqual(run.stdout.splitlines()[0], "owner/repo#8 needs attention: Try the login page")
+
+    def test_epc_pr_needs_adds_a_new_item_after_the_last_items_sub_bullets(self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}- [ ] A\n  - a1\n  - a2\n\n## Notes\n")
+        self.needs("pr", f"{REPO}#8", "B\nb1")
+        self.assertEqual(self.body(), f"{NEEDS}- [ ] A\n  - a1\n  - a2\n- [ ] B\n  - b1\n\n## Notes\n")
+
+    def test_epc_pr_needs_raising_an_item_again_gives_it_the_new_sub_bullets_unchecked(self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}- [x] A\n  - a1\n  - a2\n- [ ] B\n  - b1\n")
+        self.needs("pr", f"{REPO}#8", "A\na3")
+        self.assertEqual(self.body(), f"{NEEDS}- [ ] A\n  - a3\n- [ ] B\n  - b1\n")
+
+    def test_epc_pr_needs_raising_an_item_again_with_the_same_text_writes_nothing(self):
+        self.host.pull(REPO, 8, "alice", draft=True, assignees=["alice"], body=f"{NEEDS}- [ ] A\n  - a1\n")
+        run = self.needs("pr", f"{REPO}#8", "A\na1")
+        self.assertEqual(self.body(), f"{NEEDS}- [ ] A\n  - a1\n")
+        self.assertEqual(run.stdout.splitlines()[0], "owner/repo#8 already needs attention: A")
+
+    def test_epc_pr_needs_drops_a_bullet_marker_opening_a_further_line(self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}Nothing: agents are working.\n")
+        self.needs("pr", f"{REPO}#8", "A\n- open x\n* open y")
+        self.assertEqual(self.body(), f"{NEEDS}- [ ] A\n  - open x\n  - open y\n")
+
+    def test_epc_pr_needs_done_checks_an_item_that_has_sub_bullets_matched_by_its_first_line(self):
+        self.host.pull(REPO, 8, "alice", draft=True, assignees=["alice"],
+                       body=f"{NEEDS}- [ ] Try the login page\n  - Open /login\n- [ ] Pick a name\n")
+        run = self.needs("pr", f"{REPO}#8", "--done", "Try the login page\nOpen /login")
+        self.assertEqual(self.body(), f"{NEEDS}- [x] Try the login page\n  - Open /login\n- [ ] Pick a name\n")
+        self.assertEqual(run.stdout.splitlines()[0], "owner/repo#8 done: Try the login page")
 
     def test_epc_pr_needs_done_checks_the_item_its_text_names_and_unassigns_the_user_when_none_is_left_unchecked(self):
         self.host.pull(REPO, 8, "alice", draft=True, assignees=["alice"],

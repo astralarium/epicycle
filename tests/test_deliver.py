@@ -190,8 +190,13 @@ class DeliverTest(unittest.TestCase):
         first = (TEMPLATES / "pr.md").read_text().splitlines()[0]
         self.assertEqual("- Feature: <#<n>; <owner>/<repo>#<n> across repos>", first)
 
-    def test_the_pr_template_holds_needs_attention(self):
-        self.assertIn("\n## Needs attention\n\n- [ ] <item>\n", (TEMPLATES / "pr.md").read_text(encoding="utf-8"))
+    def test_the_pr_template_holds_needs_attention_its_item_with_a_sub_bullet(self):
+        self.assertIn("\n## Needs attention\n\n- [ ] <item>\n  - <detail>\n",
+                      (TEMPLATES / "pr.md").read_text(encoding="utf-8"))
+
+    def test_the_skill_writes_an_item_as_a_short_line_each_further_line_of_its_text_a_sub_bullet(self):
+        self.assertIn("An item is a short line, each further line of its text a sub-bullet.",
+                      section(self.raw, "The user's items"))
 
     def test_no_file_of_bin_lib_skills_blocks_or_the_docs_names_needs_you(self):
         files = [path for folder in ("bin", "lib", "skills", "blocks", "docs")

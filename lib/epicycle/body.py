@@ -3,7 +3,7 @@ checkbox list of its Needs attention section.
 
 Usage: put_marked(body, marker, text) rewrites the marked part; marked(body, marker) reads it;
 section(lines, name) finds a section by its heading; pending(body), boxes(body), put_need(body,
-text), put_first(body, line) and check_need(body, text) read and edit Needs attention.
+text), put_first(body, lines) and check_need(body, text) read and edit Needs attention.
 
 Environment: none.
 """
@@ -124,27 +124,46 @@ def pending(text):
     return any(not checked for _, checked, _ in found) if found else None
 
 
+# A sub-bullet's marker, dropped from a further line of an item's text.
+MARKER = re.compile(r"[-*+]\s+")
+
+
 def put_need(text, item):
-    """text with item unchecked under Needs attention: a checked item unchecked, a new one after the
-    list, in place of a placeholder; a body without the section gains it ahead of its first ##
-    heading, at its end without one."""
+    """text with item unchecked under Needs attention: its first line the item, each further line
+    an indented sub-bullet. An item with the same first line is unchecked and takes these
+    sub-bullets in place of its own; a new one follows the last item's sub-bullets, in place of a
+    placeholder; a body without the section gains it ahead of its first ## heading, at its end
+    without one."""
+    first, *details = item.split("\n")
+    details = [MARKER.sub("", detail, count=1) if MARKER.match(detail) else detail for detail in details]
     lines, newline = lines_of(text)
     found = needs(lines)
     if not found:
-        return put_first(text, f"- [ ] {item}")
+        return put_first(text, [f"- [ ] {first}", *(f"  - {detail}" for detail in details)])
+    starts = {index for index, _, _ in found}
+
+    def below(index):
+        """The index past the sub-bullets of the item at index."""
+        after = index + 1
+        while after < len(lines) and after not in starts and lines[after][:1].isspace() and lines[after].strip():
+            after += 1
+        return after
+
     for index, checked, held in found:
-        if held.rstrip() == item:
-            if checked:
-                match = NEED.fullmatch(lines[index].rstrip())
-                lines[index] = f"{match.group(1)} {match.group(3)}{match.group(4)}"
+        if held.rstrip() == first:
+            match = NEED.fullmatch(lines[index].rstrip())
+            indent = match.group(1)[:len(match.group(1)) - len(match.group(1).lstrip())]
+            line = f"{match.group(1)} {match.group(3)}{match.group(4)}" if checked else lines[index]
+            lines[index:below(index)] = [line, *(f"{indent}  - {detail}" for detail in details)]
             return newline.join(lines)
-    lines.insert(found[-1][0] + 1, f"- [ ] {item}")
+    after = below(found[-1][0])
+    lines[after:after] = [f"- [ ] {first}", *(f"  - {detail}" for detail in details)]
     return newline.join(lines)
 
 
 def put_first(text, first):
-    """text with first as the first line of Needs attention, its placeholders dropped; a body
-    without the section gains it ahead of its first ## heading, at its end without one."""
+    """text with the lines first opening Needs attention, its placeholders dropped; a body without
+    the section gains it ahead of its first ## heading, at its end without one."""
     lines, newline = lines_of(text)
     ending = newline if len(lines) > 1 and lines[-1] == "" else ""
     span = section(lines, NEEDS_ATTENTION)
@@ -152,11 +171,11 @@ def put_first(text, first):
         heads = [index for index in unfenced(lines) if lines[index].startswith("## ")]
         cut = heads[0] if heads else len(lines)
         head, tail = trimmed(lines[:cut]), trimmed(lines[cut:])
-        return newline.join(head + ([""] if head else []) + [f"## {NEEDS_ATTENTION}", "", first]
+        return newline.join(head + ([""] if head else []) + [f"## {NEEDS_ATTENTION}", "", *first]
                             + ([""] + tail if tail else [])) + ending
     start, end = span
     rest = trimmed([line for line in lines[start + 1:end] if not PLACEHOLDER.fullmatch(line.strip())])
-    part = [lines[start], "", first, *([""] + rest if rest else []), *([""] if end < len(lines) else [])]
+    part = [lines[start], "", *first, *([""] + rest if rest else []), *([""] if end < len(lines) else [])]
     return newline.join(lines[:start] + part + lines[end:]) + (ending if end == len(lines) else "")
 
 

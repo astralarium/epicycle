@@ -81,8 +81,9 @@ epc issue view <item> [-R <owner>/<repo>] [--untrusted]
 
 epc pr needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
 epc issue needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
-  List <text> under Needs attention and assign the user; a ready PR returns to draft. --done checks
-  the item, unassigning the user once none is left. Ends with its epc watch.
+  List <text> under Needs attention, each further line a sub-bullet, and assign the user; a ready
+  PR returns to draft. --done checks the item its first line names, unassigning the user at the
+  last. Ends with its epc watch.
 
 epc pr ready <item> [-R <owner>/<repo>]
   Mark the PR ready to merge; ends with its epc watch. Refuses while a check failed, a check outside

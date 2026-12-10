@@ -110,8 +110,8 @@ one, or a fifth iteration ends with one, those left go to the user as an item in
 - `epc pr needs <n> <item>` puts an item due before the merge to the user; `epc issue needs`
   one due after it (publishing, a release, a repository setting) or a blocked task's.
   `epc pr needs <n> --done` and `epc issue needs <n> --done` check an item once answered.
-- A task verified by the user is implemented, checked and reviewed like any other; its check
-  goes to the user as an item: what to try, where, and what passes.
+- An item is a short line, each further line of its text a sub-bullet. A user-verified task runs
+  the task loop; its check is an item, its sub-bullets what to try, where and what passes.
 - While a PR or issue is the user's, `epc watch` runs in the background, whatever else runs:
   armed right after `epc pr needs`, `epc issue needs` or `epc pr ready` with the command each
   prints last. At each exit, act on the changed items and re-arm from the watch's last line,

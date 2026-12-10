@@ -173,8 +173,9 @@ def assigned(details, login):
 
 
 def needs(kind, text, item, done=False, repo_option=None, cwd=".", out=sys.stdout):
-    """Lists text unchecked under Needs attention of the PR or issue (kind) named item and assigns
-    the user, a ready PR returning to draft; with done, checks the item text names, the user
+    """Lists text unchecked under Needs attention of the PR or issue (kind) named item, its first
+    line the item and each further line a sub-bullet, and assigns the user, a ready PR returning to
+    draft; with done, checks the item the first line of text names, the user
     unassigned once none is left unchecked, at once where none was; refuses a body without items.
     Refreshes the lists of the item's epic; without done, prints the epc watch that waits on the
     item from before the writes once its Needs attention is written, last, a later failure included.
@@ -185,8 +186,9 @@ def needs(kind, text, item, done=False, repo_option=None, cwd=".", out=sys.stdou
         raise Failure("pass the text of the item, or --done")
     if text is not None and not text.strip():
         raise Failure("the item's text is empty; pass its text")
-    if text is not None and ("\n" in text or "\r" in text):
-        raise Failure("the item's text is one line")
+    if text is not None:
+        text = "\n".join(line.strip() for line in text.splitlines() if line.strip())
+        first = text.split("\n")[0]
     host, repo, number = resolve(item, repo_option, cwd)
     begun = now()
     armed = False
@@ -206,7 +208,7 @@ def needs(kind, text, item, done=False, repo_option=None, cwd=".", out=sys.stdou
         if user is None:
             raise Failure(NO_USER)
         if done:
-            edit = Done(details.reference, text and text.strip())
+            edit = Done(details.reference, text and first)
             session.edit_body(repo, number, edit)
             print(f"{details.reference} done: {edit.item or f'nothing unchecked under {body.NEEDS_ATTENTION}'}",
                   file=out)
@@ -214,10 +216,9 @@ def needs(kind, text, item, done=False, repo_option=None, cwd=".", out=sys.stdou
                 session.unassign(repo, number, user)
                 print(f"{details.reference} unassigned {user}", file=out)
         else:
-            text = text.strip()
             written = session.edit_body(repo, number, lambda held: body.put_need(held, text))
             armed = True
-            print(f"{details.reference} {'needs attention' if written else 'already needs attention'}: {text}",
+            print(f"{details.reference} {'needs attention' if written else 'already needs attention'}: {first}",
                   file=out)
             if not assigned(details, user):
                 session.assign(repo, number, user)
@@ -250,7 +251,7 @@ def watch_line(details, repo, since):
 
 def put_ready(text):
     """text with READY as Needs attention's placeholder; unchanged where the section holds a list."""
-    return text if body.needs(body.lines_of(text)[0]) else body.put_first(text, READY)
+    return text if body.needs(body.lines_of(text)[0]) else body.put_first(text, [READY])
 
 
 def ready(item, repo_option=None, cwd=".", out=sys.stdout):
