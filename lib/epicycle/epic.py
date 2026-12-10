@@ -8,6 +8,9 @@ change's PR, keeps its ordinal and its lines.
 Open items: the other open issues of the epic's milestones, those whose description holds the
 line `Epic: <owner>/<repo>#<n>`. A public epic lists no item of a private repo.
 
+Statuses, best effort: an epic turns In progress once a feature started, its Backlog features
+then Todo, and Done once every feature merged and no change is open; Done closes the epic issue.
+
 Usage: epc epic refresh <item> [-R <owner>/<repo>]
        sync_host(session, repos, out) refreshes each epic an open milestone of repos names.
 
@@ -35,6 +38,9 @@ HEAD_ITEM = re.compile(r"((?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+|https://\S
                        r"(?![\w#/])(.*)")
 # Statuses of an item the host has gone or never had.
 GONE = (404, 410)
+# The statuses of a feature started; of one ended.
+STARTED = ("In progress", "In review", "Done")
+ENDED = ("Done", "Not planned", "Duplicate")
 
 
 def epics_named(description):
@@ -54,6 +60,27 @@ def names_epic(session, pull, epic):
                if ref)
 
 
+def start(session, epic, subs):
+    """Moves the epic, an issue's Details, to In progress, then its sub-issues subs at Backlog to
+    Todo; best effort."""
+    if session.advance(epic, "In progress") or epic.status == "In progress":
+        for sub in subs:
+            if sub.status == "Backlog":
+                session.advance(sub, "Todo")
+
+
+def advance(session, epic, subs, changes):
+    """Moves the epic's status forward by its sub-issues subs and its open changes: Done, which closes
+    it, once each sub-issue ended and one merged, no change open; else In progress once one started
+    or a change is open. Best effort."""
+    if not epic.status:
+        return
+    if subs and not changes and all(sub.status in ENDED for sub in subs) and any(sub.status == "Done" for sub in subs):
+        session.advance(epic, "Done")
+    elif changes or any(sub.status in STARTED for sub in subs):
+        start(session, epic, subs)
+
+
 def feature_pulls(session, issue, repos):
     """The PRs of issue's branch belonging to it, as membership.belongs gives."""
     match = FEATURE_TITLE.match(issue.title)
@@ -71,7 +98,7 @@ class Refresh:
         self.public = session.public(epic.repo)
         self.known = {}
         subs = [sub for sub in session.sub_issues(epic.repo, epic.number) if sub.key != epic.key]
-        self.subs = [sub.key for sub in subs]
+        self.subs, self.sub_items = [sub.key for sub in subs], subs
         self.pulls = {}
         for sub in subs:
             pulls = feature_pulls(session, sub, repos)
@@ -243,6 +270,7 @@ def refresh(session, repo, number, repos, out=sys.stdout):
     for note in lists.notes:
         print(note, file=out)
     print(f"{epic.reference} {'refreshed' if written else 'already current'}", file=out)
+    advance(session, epic, lists.sub_items, lists.changes)
 
 
 def workspace_repos(root, host):

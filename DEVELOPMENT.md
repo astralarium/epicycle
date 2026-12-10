@@ -135,6 +135,12 @@ Once, before the first run: the GitHub environment `pypi` deploys from the branc
 (Settings, Environments, `pypi`, Deployment branches and tags), as the release workflow
 publishes from a run on `main`.
 
+Before each release, check the GitHub previews the kit uses: a preview that reached general
+availability leaves this list; a changed one is fixed first.
+
+- Issue statuses: the update-issue endpoint's `status` field, which `Session.advance` of
+  `lib/epicycle/provider.py` writes.
+
 Run the `release` workflow (`.github/workflows/release.yml`) on `main`, from Actions or:
 
 ```sh

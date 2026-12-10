@@ -2,7 +2,8 @@
 without write access left out unless asked for. epc pr needs and epc issue needs: an item for the
 user, a box under Needs attention and an assignment, and the epc watch that waits on it. epc pr
 ready: a PR whose checks passed, or are pending and required by its base branch, and whose Needs
-attention holds no unchecked item, marked ready, and the epc watch that waits on it.
+attention holds no unchecked item, marked ready, its feature issue's status In review, and the epc
+watch that waits on it.
 
 Usage: epc pr view <item> [-R <owner>/<repo>] [--untrusted]
        epc issue view <item> [-R <owner>/<repo>] [--untrusted]
@@ -257,9 +258,9 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     """Marks the PR named item ready, where its head's checks passed, or none failed and each
     pending one is a required check of its base branch, and its Needs attention holds no unchecked
     item: a draft or DRAFT_PREFIX title is made ready, then a Needs attention without a list reads
-    READY and the user is unassigned; then refreshes the lists of its epic. Once the PR is ready,
-    prints the epc watch that waits on it from before the writes, last, a later failure included.
-    The exit status."""
+    READY and the user is unassigned; its feature issue's status turns In review, best effort; then
+    refreshes the lists of its epic. Once the PR is ready, prints the epc watch that waits on it
+    from before the writes, last, a later failure included. The exit status."""
     host, repo, number = resolve(item, repo_option, cwd)
     begun = now()
     try:
@@ -304,12 +305,28 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
             elif assigned(details, user):
                 session.unassign(repo, number, user)
                 print(f"{details.reference} unassigned {user}", file=out)
+            review(session, details, cwd)
             refresh_epic(session, details, cwd, out)
         finally:
             print(watch_line(details, repo, session.started or begun), file=out)
     except provider.HostError as error:
         raise Failure(str(error)) from None
     return 0
+
+
+def review(session, pull, cwd):
+    """Moves the status of the feature issue of pull, the one its Feature line names, else its
+    branch's, to In review; best effort."""
+    from epicycle import epic, membership, tracking, workspace
+    try:
+        found = tracking.named_feature(session, membership.feature_named(pull), pull.head)
+        if found is None:
+            repos = epic.workspace_repos(layout.find_workspace(Path(cwd)), session.host)
+            found = tracking.Issues(session, repos or [pull.repo]).feature(pull.head)
+        if found is not None:
+            session.advance(found, "In review")
+    except (provider.HostError, workspace.Failure, config.ConfigError):
+        pass
 
 
 def refresh_epic(session, details, cwd, out):

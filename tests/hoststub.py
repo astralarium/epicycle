@@ -11,6 +11,9 @@ host.dateless leaves the Date header out of each answer. host.issue_types(repo, 
 types, which a POST of an issue may name; host.issue_types(repo, *names, enabled=False) lists them disabled.
 host.sub_issues(repo, number, *refs) sets an issue's sub-issues, which a POST adds to, a PATCH of their
 priority reorders and a DELETE removes from; host.subs[(repo, number)] holds them.
+host.set_status(repo, number, name) gives an issue a status, as GitHub's issue statuses do: a PATCH of
+its status moves it and its state, a close sets Done or Not planned; refused=True answers each write of
+its status 422. host.status_name(repo, number) reads it.
 
 Environment: none.
 """
@@ -42,7 +45,7 @@ class Handler(BaseHTTPRequestHandler):
     server.deletes[path] alike.
     server.after[path] runs once after the next GET of
     path; server.down answers 503; server.refused[path] answers each write of path its status;
-    server.denied[path] a GET of path."""
+    server.status_refused, paths, a PATCH of its status 422; server.denied[path] a GET of path."""
 
     def date_time_string(self, timestamp=None):
         now = self.server.stub.now
@@ -110,6 +113,8 @@ class Handler(BaseHTTPRequestHandler):
     def patched(self, path, data):
         if path not in self.server.answers:
             return None
+        if "status" in data and path in self.server.status_refused:
+            return 422, {"message": "Validation Failed"}
         self.server.patch(path, data)
         return 200, self.server.answers[path]
 
@@ -158,6 +163,7 @@ class HostStub:
         self.server.answers, self.server.requests, self.server.writes, self.server.after = {}, [], [], {}
         self.server.down, self.server.posts, self.server.refused, self.server.deletes = False, {}, {}, {}
         self.server.denied, self.server.puts, self.server.patches = {}, {}, {}
+        self.server.status_refused = set()
         self.server.patch, self.server.stub = self.patch, self
         self.answers, self.requests, self.writes = self.server.answers, self.server.requests, self.server.writes
         self.milestones, self.issues, self.pulls = {}, {}, {}
@@ -217,6 +223,12 @@ class HostStub:
         if "milestone" in data and rest.isdigit():
             found = next((m for m in self.milestones.get(repo, ()) if m["number"] == data["milestone"]), None)
             data = dict(data, milestone={"title": found["title"], "number": found["number"]} if found else None)
+        if "status" in data and rest.isdigit():
+            ended = {"Done": "completed", "Not planned": "not_planned"}
+            data = dict(data, status={"name": data["status"]}, state="closed" if data["status"] in ended else "open",
+                        state_reason=ended.get(data["status"]))
+        elif data.get("state") == "closed" and "status" in self.answers[path] and rest.isdigit():
+            data = dict(data, status={"name": "Not planned" if data.get("state_reason") == "not_planned" else "Done"})
         if self.now is not None and rest.isdigit():
             data = dict(data, updated_at=self.now)
         if "body" in data and rest.isdigit():
@@ -336,6 +348,15 @@ sys.exit(answer["status"])
         assignees = f"/repos/{repo}/issues/{number}/assignees"
         self.server.posts[assignees] = lambda data: self.assignees(repo, number, data, True)
         self.server.deletes[assignees] = lambda data: self.assignees(repo, number, data, False)
+
+    def set_status(self, repo, number, name="Backlog", refused=False):
+        """Gives issue repo#number the status name; refused: each write of its status answers 422."""
+        self.edit(repo, number, status={"name": name})
+        path = f"/repos/{repo}/issues/{number}"
+        (self.server.status_refused.add if refused else self.server.status_refused.discard)(path)
+
+    def status_name(self, repo, number):
+        return self.answers[f"/repos/{repo}/issues/{number}"]["status"]["name"]
 
     def listed_issues(self, repo, params):
         """repo's PRs and issues in the state (default open), of the milestone number and stamped

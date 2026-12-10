@@ -20,6 +20,9 @@ its feature merged: a feature's base to that feature's base, an open PR's base t
 base. An open feature issue closes once a PR of it merged in each repo holding its branch or such a
 PR, none is open and `## Needs attention` holds no unchecked item.
 
+Statuses, best effort and silent: a feature issue turns In progress at its first task, its epic
+In progress with it (epic.start); closing it as merged sets its status Done.
+
 Usage: Start(ws, repo, branch, task, title) before epc worktree add --task makes the worktree,
        then .write(); Based(ws, repos, branch, base) before epc worktree add <branch> makes the
        worktrees, then .write(base); land(ws, repo, branch, task, commit, summary) after epc
@@ -252,6 +255,19 @@ class Start:
             write(self.session, self.issue, [(self.task, STARTED, started(self.branch, self.task), self.title)])
         except provider.HostError as error:
             unwritten(self.issue, self.task, error)
+        progress(self.session, self.issue)
+
+
+def progress(session, issue):
+    """Moves issue's status to In progress, and its epic's with it (epic.start); best effort."""
+    if not session.advance(issue, "In progress"):
+        return
+    try:
+        found = epic_of(session, issue)
+        if found:
+            epic.start(session, epic.epic_issue(session, *found), session.sub_issues(*found))
+    except (provider.HostError, items.Failure):
+        pass
 
 
 def land(ws, repo, branch, task, commit, title):
@@ -619,9 +635,10 @@ def merged(issues, issue, held):
 
 
 def close_merged(ws, issues, primaries):
-    """Closes as completed each open feature issue of issues' repos whose feature merged, held the
-    repos of primaries, {repo: its primary}, holding its branch, and whose Needs attention holds no
-    unchecked item; refuses two for one branch. Returns the failures."""
+    """Closes as completed, which sets its status Done, each open feature issue of issues' repos
+    whose feature merged, held the repos of primaries, {repo: its primary}, holding its branch, and
+    whose Needs attention holds no unchecked item; refuses two for one branch. Returns the
+    failures."""
     try:
         found = issues.features()
     except provider.HostError as error:
@@ -654,15 +671,15 @@ def close_merged(ws, issues, primaries):
 
 
 def sync_features(ws, session, repos, features):
-    """For each feature issue of features, {branch: its open task folders}, among ws's repos
-    session serves, repos their owner/repo: moves its task lines forward, a task a Task trailer of
-    <base>..<branch> names done, gaining a line where it has none, an open folder's Planned task
-    In progress; then opens the feature's PR in each repo whose origin holds the branch ahead of
-    its base, where none belongs to it. A branch without an issue holding exactly one task, its
-    open folders' and landings' together, is a change: it gains its PR alike; another such branch
-    is named as needing its issue. Then retargets the open
-    PRs of repos and closes each open feature issue of repos whose feature merged. The epics' lists
-    are epic.sync_host's, which follows. Returns the failures."""
+    """For each feature issue of features, {branch: its open task folders}, among ws's repos session
+    serves, repos their owner/repo: moves its task lines forward, a task a Task trailer of
+    <base>..<branch> names done, gaining a line where it has none, an open folder's Planned task In
+    progress, and the issue's status In progress once a task started; then opens the feature's PR in
+    each repo whose origin holds the branch ahead of its base, where none belongs to it. A branch
+    without an issue holding exactly one task, its open folders' and landings' together, is a
+    change: it gains its PR alike; another such branch is named as needing its issue. Then retargets
+    the open PRs of repos and closes each open feature issue of repos whose feature merged. The
+    epics' lists are epic.sync_host's, which follows. Returns the failures."""
     failed, issues = [], Issues(session, repos)
     primaries = {repo: layout.path(ws, repo) for repo in ws.repos
                  if served(ws, repo)[0] is session.host and (layout.path(ws, repo) / ".git").is_dir()}
@@ -686,8 +703,8 @@ def sync_features(ws, session, repos, features):
                 bases[repo] = base_branch(issues, issue, ws, repo)
             return bases[repo]
 
+        moves = [(task, STARTED, started(branch, task), None) for task in tasks]
         try:
-            moves = [(task, STARTED, started(branch, task), None) for task in tasks]
             for repo in local:
                 ref = base_ref(primaries[repo], repo, base(repo))
                 moves += [(task, DONE, commit_ref(session, issue, served(ws, repo)[1], commit), title)
@@ -695,6 +712,8 @@ def sync_features(ws, session, repos, features):
             write(session, issue, moves)
         except (provider.HostError, Failure) as error:
             failed.append(f"{issue.reference}: its task lines went unwritten: {error}; rerun epc sync")
+        if moves or any(rank > PLANNED for _, _, rank in task_lines(body.lines_of(issue.body)[0]).values()):
+            session.advance(issue, "In progress")
         for repo in pushed:
             try:
                 if ahead(primaries[repo], base_ref(primaries[repo], repo, base(repo)), f"refs/remotes/origin/{branch}"):

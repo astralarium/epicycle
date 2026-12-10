@@ -32,6 +32,8 @@ PENDING = ("queued", "in_progress", "waiting", "requested", "pending")
 FAILED = ("failure", "cancelled", "timed_out", "startup_failure", "action_required", "error")
 # The host's time format.
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
+# An issue's statuses, in the order its work moves through them.
+STATUSES = ("Backlog", "Todo", "In progress", "In review", "Done")
 
 
 @dataclass(frozen=True)
@@ -53,6 +55,7 @@ class Details:
     sha: str = ""  # a PR's head commit; empty for an issue, or a PR read from the issues list
     created: str = ""  # ISO 8601 UTC
     id: int = 0  # an issue's id on the host, which its sub-issue calls take; 0 for a PR read from its pulls entry
+    status: str = ""  # an issue's status, of STATUSES or past them; empty where the host gives none
 
     @property
     def reference(self):
@@ -664,7 +667,13 @@ class GitHub:
                        assignees=tuple(login(user) for user in issue.get("assignees") or ()),
                        milestone=milestone.get("title") or "",
                        base=((pull or {}).get("base") or {}).get("ref", ""), head=head.get("ref", ""), fork=fork,
-                       sha=head.get("sha", ""), created=issue.get("created_at", ""), id=issue.get("id") or 0)
+                       sha=head.get("sha", ""), created=issue.get("created_at", ""), id=issue.get("id") or 0,
+                       status=self.status_name(issue) if "pull_request" not in issue else "")
+
+    def status_name(self, issue):
+        """The name of an issues entry's status; empty for none or one of another shape."""
+        status = issue.get("status")
+        return (status.get("name") or "") if isinstance(status, dict) else ""
 
     def pull_details(self, repo, pull):
         """The Details of a pulls entry."""
@@ -1159,6 +1168,17 @@ class Session:
     def remove_sub_issue(self, repo, number, sub):
         """Removes sub, an issue's Details, from the sub-issues of repo#number."""
         self.get(self.host.remove_sub_issue_url(repo, number), "DELETE", {"sub_issue_id": sub.id})
+
+    def advance(self, issue, status):
+        """Moves issue's status forward to status, of STATUSES; an issue without a status, at status
+        or past it keeps its own. Best effort: a refused write passes. Whether it wrote."""
+        if issue.status not in STATUSES or STATUSES.index(issue.status) >= STATUSES.index(status):
+            return False
+        try:
+            self.get(self.host.item_url(issue.repo, issue.number), "PATCH", {"status": status})
+        except HostError:
+            return False
+        return True
 
     def close_issue(self, repo, number, reason="completed"):
         """Closes the issue for reason: completed or not_planned."""

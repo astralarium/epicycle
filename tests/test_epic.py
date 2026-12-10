@@ -318,6 +318,63 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(self.body(), "Kept.")
         self.assertEqual(self.host.requests, [])
 
+    def statused(self, *numbers_statuses):
+        """The epic in Backlog with a sub-issue per (number, status), closed where Done."""
+        subs = [self.feature(number, f"feat/{number}", state="closed" if held == "Done" else "open")
+                for number, held in numbers_statuses]
+        self.epic(subs=subs)
+        self.host.set_status(REPO, 33)
+        for number, held in numbers_statuses:
+            self.host.set_status(REPO, number, held)
+
+    def statuses(self, *numbers):
+        return [self.host.status_name(REPO, number) for number in numbers]
+
+    def test_an_epic_turns_done_once_every_feature_merged(self):
+        self.statused((12, "Done"), (13, "Done"))
+        self.refresh()
+        self.assertEqual(self.statuses(33, 12, 13), ["Done", "Done", "Done"])
+
+    def test_an_epic_stops_short_of_done_while_a_feature_is_unmerged(self):
+        self.statused((12, "Done"), (13, "In review"))
+        self.refresh()
+        self.assertEqual(self.statuses(33, 13), ["In progress", "In review"])
+
+    def test_an_epic_stops_short_of_done_while_a_change_of_it_is_open(self):
+        self.statused((12, "Done"))
+        self.host.pull(REPO, 40, "alice", head="fix/y", body=f"Epic: #33\n\n## Needs attention")
+        self.refresh()
+        self.assertEqual(self.statuses(33), ["In progress"])
+
+    def test_epc_epic_refresh_turns_an_epic_in_progress_once_a_feature_started_and_its_backlog_features_todo(self):
+        self.statused((12, "In progress"), (13, "Backlog"))
+        self.refresh()
+        self.assertEqual(self.statuses(33, 12, 13), ["In progress", "In progress", "Todo"])
+
+    def test_an_epic_stays_in_backlog_while_no_feature_started(self):
+        self.statused((12, "Backlog"), (13, "Backlog"))
+        self.refresh()
+        self.assertEqual(self.statuses(33, 12, 13), ["Backlog", "Backlog", "Backlog"])
+
+    def test_a_refused_status_write_leaves_the_output_and_result_of_epc_epic_refresh_unchanged(self):
+        self.statused((12, "In progress"))
+        before = self.epc("epic", "refresh", f"{REPO}#33")
+        self.host.edit(REPO, 33, body="## Aim\n\nThe aim.")
+        self.host.set_status(REPO, 33, refused=True)
+        after = self.epc("epic", "refresh", f"{REPO}#33")
+        self.assertEqual((after.returncode, after.stdout, after.stderr),
+                         (before.returncode, before.stdout, before.stderr))
+        self.assertIn((EPIC, {"status": "In progress"}), self.host.writes)
+        self.assertEqual(self.statuses(33), ["Backlog"])
+
+
+class ReleasesTest(unittest.TestCase):
+    def test_development_mds_releases_section_lists_issue_statuses_among_the_previews_checked_before_each_release(self):
+        text = (ROOT / "DEVELOPMENT.md").read_text()
+        releases = text.split("\n## Releases\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("Before each release, check the GitHub previews the kit uses", releases)
+        self.assertRegex(releases, r"\n- Issue statuses: the update-issue endpoint's `status` field")
+
 
 if __name__ == "__main__":
     unittest.main()

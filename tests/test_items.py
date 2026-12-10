@@ -735,6 +735,44 @@ class ReadyTest(WriteCase):
         self.assertIn("1. #18\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
         self.assertIn("owner/repo#33 refreshed", run.stdout)
 
+    def test_a_feature_issue_turns_in_review_once_its_pr_is_marked_ready(self):
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
+        self.host.set_status(REPO, 18, "In progress")
+        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, body=f"- Feature: #18\n\n{NEEDS}Nothing.")
+        self.ready(f"{REPO}#8")
+        self.assertEqual(self.host.status_name(REPO, 18), "In review")
+
+    def test_a_feature_issue_whose_pr_holds_no_feature_line_turns_in_review_through_its_branch(self):
+        self.workspace("repo")
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
+        self.host.set_status(REPO, 18, "In progress")
+        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, body=f"{NEEDS}Nothing.")
+        self.ready(f"{REPO}#8")
+        self.assertEqual(self.host.status_name(REPO, 18), "In review")
+
+    def test_a_done_feature_issue_keeps_its_status_when_a_pr_of_it_is_marked_ready(self):
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", state="closed")
+        self.host.set_status(REPO, 18, "Done")
+        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, body=f"- Feature: #18\n\n{NEEDS}Nothing.")
+        self.ready(f"{REPO}#8")
+        self.assertEqual(self.host.status_name(REPO, 18), "Done")
+
+    def test_a_refused_status_write_leaves_the_output_and_result_of_epc_pr_ready_unchanged(self):
+        self.host.now = T1
+        runs = []
+        for number, pull, refused in ((18, 8, False), (19, 9, True)):
+            self.host.issue(REPO, number, "alice", title=f"`feat/{number}`: a feature")
+            self.host.set_status(REPO, number, "In progress", refused=refused)
+            self.host.pull(REPO, pull, "alice", head=f"feat/{number}", draft=True,
+                           body=f"- Feature: #{number}\n\n{NEEDS}Nothing.")
+            run = self.ready(f"{REPO}#{pull}")
+            shown = run.stdout.replace(f"#{pull}", "#<n>").replace(f"--pr {pull}", "--pr <n>")
+            runs.append((run.returncode, shown, run.stderr))
+        self.assertEqual(runs[1], runs[0])
+        self.assertEqual(self.host.status_name(REPO, 18), "In review")
+        self.assertIn((f"/repos/{REPO}/issues/19", {"status": "In review"}), self.host.writes)
+        self.assertEqual(self.host.status_name(REPO, 19), "In progress")
+
     def test_epc_pr_ready_prints_the_epc_watch_command_when_refreshing_the_epic_fails_after_marking_the_pr_ready(self):
         self.host.now = T1
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")

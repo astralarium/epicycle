@@ -1047,5 +1047,96 @@ class SettleTest(HostCase):
         self.assertFalse(self.closed(f"/repos/{REPO}/issues/19"))
 
 
+class StatusTest(HostCase):
+    def epic(self, *features):
+        """Epic #33 in Backlog, named by milestone 01 Kit, features its sub-issues, each in the
+        milestone and in Backlog."""
+        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
+        self.host.issue(REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.", milestone="01 Kit")
+        self.host.set_status(REPO, 33)
+        for number, branch in features:
+            self.host.issue(REPO, number, "alice", title=f"`{branch}`: a feature",
+                            body="## Tasks\n\n- [ ] 1 First: Planned", milestone="01 Kit")
+            self.host.set_status(REPO, number)
+        self.host.sub_issues(REPO, 33, *((REPO, number) for number, _ in features))
+
+    def test_a_feature_issue_turns_in_progress_at_its_first_task(self):
+        self.workspace("repo")
+        self.feature_issue()
+        self.host.set_status(REPO, 18)
+        self.epc("worktree", "add", "feat/x")
+        self.assertEqual(self.host.status_name(REPO, 18), "Backlog")
+        self.epc("worktree", "add", "--task", "1", "feat/x")
+        self.assertEqual(self.host.status_name(REPO, 18), "In progress")
+
+    def test_a_feature_issue_in_review_stays_in_review_at_a_later_task(self):
+        self.workspace("repo")
+        self.feature_issue(body="## Tasks\n\n- [ ] 1 First: Planned\n- [ ] 2 Second: Planned")
+        self.host.set_status(REPO, 18, "In review")
+        self.epc("worktree", "add", "feat/x")
+        self.epc("worktree", "add", "--task", "2", "feat/x")
+        self.assertEqual(self.host.status_name(REPO, 18), "In review")
+
+    def test_an_epic_turns_in_progress_at_its_first_features_first_task_and_its_backlog_features_turn_todo(self):
+        self.workspace("repo")
+        self.epic((18, "feat/x"), (19, "feat/y"), (20, "feat/z"))
+        self.host.set_status(REPO, 20, "Done")
+        self.epc("worktree", "add", "feat/x")
+        self.epc("worktree", "add", "--task", "1", "feat/x")
+        self.assertEqual([self.host.status_name(REPO, number) for number in (33, 18, 19, 20)],
+                         ["In progress", "In progress", "Todo", "Done"])
+
+    def test_epc_sync_turns_a_feature_issue_with_a_task_folder_in_progress(self):
+        self.workspace("repo")
+        self.feature_issue()
+        self.task()
+        self.host.set_status(REPO, 18)
+        self.epc("sync")
+        self.assertEqual(self.host.status_name(REPO, 18), "In progress")
+
+    def test_epc_sync_leaves_the_status_of_a_feature_issue_without_a_task(self):
+        self.workspace("repo")
+        self.feature_issue()
+        self.host.set_status(REPO, 18)
+        self.epc("worktree", "add", "feat/x")
+        self.epc("sync")
+        self.assertEqual(self.host.status_name(REPO, 18), "Backlog")
+
+    def test_a_feature_issue_turns_done_once_its_prs_merged(self):
+        self.workspace("repo")
+        self.feature_issue()
+        self.host.set_status(REPO, 18, "In review")
+        self.epc("worktree", "add", "feat/x")
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #18", merged=True)
+        self.epc("sync")
+        self.assertEqual(self.host.status_name(REPO, 18), "Done")
+
+    def test_a_feature_issue_keeps_its_status_while_a_pr_of_it_is_open(self):
+        self.workspace("repo")
+        self.feature_issue()
+        self.host.set_status(REPO, 18, "In review")
+        self.epc("worktree", "add", "feat/x")
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #18")
+        self.epc("sync")
+        self.assertEqual(self.host.status_name(REPO, 18), "In review")
+
+    def test_a_refused_status_write_leaves_the_commands_output_and_result_unchanged(self):
+        self.workspace("repo")
+        self.feature_issue()
+        self.feature_issue(number=19, branch="feat/y")
+        self.host.set_status(REPO, 18)
+        self.host.set_status(REPO, 19, refused=True)
+        runs = []
+        for branch in ("feat/x", "feat/y"):
+            self.epc("worktree", "add", branch)
+            run = self.epc("worktree", "add", "--task", "1", branch)
+            runs.append((run.returncode, run.stdout.replace("feat-y", "feat-x").replace("feat/y", "feat/x")
+                         .replace("#19", "#18"), run.stderr))
+        self.assertEqual(runs[1], runs[0])
+        self.assertEqual(self.host.status_name(REPO, 18), "In progress")
+        self.assertIn((f"/repos/{REPO}/issues/19", {"status": "In progress"}), self.host.writes)
+        self.assertEqual(self.host.status_name(REPO, 19), "Backlog")
+
+
 if __name__ == "__main__":
     unittest.main()
