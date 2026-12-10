@@ -41,10 +41,10 @@ epc update [<version>]
   their edits in the same change.
 
 epc doctor
-epc host setup [--dry-run]
+epc host setup [--dry-run | --yes]
   Doctor names each missing or stale piece of the workspace, the primary checkouts and the host
   settings of adopted repos and forks; it writes nothing. Host setup applies those settings once
-  the user confirms; --dry-run prints each change. The guard blocks agents from it.
+  confirmed; --dry-run prints each change, --yes makes them unasked.
 
 epc worktree add <branch> [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
 epc worktree add --task <task> <feature branch> [--repo <name>] [--title <title>]
@@ -1008,9 +1008,9 @@ def settings_lines(workspace, repo, rel, sessions):
     return [f"{rel}: {line}" for line in found.differs + tuple(unread_lines(name, found))]
 
 
-def host_setup(dry_run):
+def host_setup(dry_run, yes=False):
     """Prints each change toward the kit's settings of each repo's code host and makes them once the
-    user confirms; dry_run prints them alone. 1 where a read or a change failed."""
+    user confirms, or unasked where yes; dry_run prints them alone. 1 where a read or a change failed."""
     from epicycle import provider
     place = layout.locate(Path.cwd())
     if place is None:
@@ -1042,16 +1042,17 @@ def host_setup(dry_run):
     if dry_run:
         print(f"epc host setup: {counted}; --dry-run makes none")
         return 1 if failed else 0
-    print(f"epc host setup: make the {counted}? [y/N] ", end="", flush=True)
-    try:
-        answer = input()
-    except EOFError:
-        answer = ""
-    if not sys.stdin.isatty():
-        print()
-    if answer.strip().lower() not in ("y", "yes"):
-        print("epc host setup: none made")
-        return 1 if failed else 0
+    if not yes:
+        print(f"epc host setup: make the {counted}? [y/N] ", end="", flush=True)
+        try:
+            answer = input()
+        except EOFError:
+            answer = ""
+        if not sys.stdin.isatty():
+            print()
+        if answer.strip().lower() not in ("y", "yes"):
+            print("epc host setup: none made")
+            return 1 if failed else 0
     for session, name, changes in planned:
         done, refused = session.apply(name, changes)
         for line in done:
@@ -1201,7 +1202,9 @@ def main():
         commands.add_parser(name).add_argument("version", nargs="?")
     commands.add_parser("doctor")
     sub = commands.add_parser("host").add_subparsers(dest="action", required=True).add_parser("setup")
-    sub.add_argument("--dry-run", action="store_true")
+    mode = sub.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true")
+    mode.add_argument("--yes", action="store_true")
     commands.add_parser("sync")
     sub = commands.add_parser("setup")
     mode = sub.add_mutually_exclusive_group()
@@ -1318,7 +1321,7 @@ def main():
         if args.command == "doctor":
             return doctor()
         if args.command == "host":
-            return host_setup(args.dry_run)
+            return host_setup(args.dry_run, args.yes)
         if args.command == "sync":
             return sync.sync()
         return install(args, update=args.command == "update")

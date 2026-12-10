@@ -197,6 +197,17 @@ class EssentialsTest(KitTest):
                 self.assertIn(said, text)
         self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
 
+    def test_epc_host_setup_h_states_dry_run_and_yes_within_the_headers_recorded_length(self):
+        result = subprocess.run([sys.executable, "-B", str(EPC), "host", "setup", "-h"], cwd=self.dir, env=self.env,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = " ".join(result.stdout.split())
+        for said in ("epc host setup [--dry-run | --yes]", "--dry-run prints each change",
+                     "--yes makes them unasked"):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+        self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
+
     def test_the_readme_holds_install_usage_and_commands(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertEqual(re.findall(r"(?m)^## (.+)$", readme), SECTIONS)

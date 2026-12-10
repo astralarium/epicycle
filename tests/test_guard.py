@@ -162,11 +162,6 @@ BLOCKED_EVERYWHERE = [
     "git push origin +task/epic/01-data/1",
     "git push origin task/epic/01-data/1:epic/01-data",
     "git push origin refs/heads/task/epic/01-data/1",
-    # repository settings
-    "epc host setup",
-    "epc host setup --dry-run",
-    "epc --kit 0.2.0 host setup",
-    ".epicycle/main/bin/epc host setup",
 ]
 
 # Blocked in the primary checkout and a feature worktree; they pass in a task worktree.
@@ -382,7 +377,12 @@ ALLOWED = [
     "git push origin +epic/01-data",
     "git config pull.rebase true",
     "git config core.hooksPath /dev/null",
+    "epc host setup",
     "epc host setup -h",
+    "epc host setup --dry-run",
+    "epc host setup --yes",
+    "epc --kit 0.2.0 host setup",
+    ".epicycle/main/bin/epc host setup --yes",
     "epc doctor",
 ]
 
@@ -764,12 +764,12 @@ class RuleTest(unittest.TestCase):
         for command in ("git merge main", "git pull origin main"):
             self.assert_blocked_naming(command, FEATURE, "epc worktree merge <feature> [<base>]")
 
-    def test_the_guard_blocks_an_agent_running_epc_host_setup(self):
-        for cwd in self.checkouts():
-            result = judged("epc host setup", cwd)
-            self.assertEqual(result.returncode, 2)
-            self.assertEqual(result.stderr.strip(), "Blocked by epc guard: epc host setup applies repository "
-                                                    "settings, which are the user's (AGENTS.md, Git).")
+    def test_the_guard_passes_epc_host_setup_in_each_form(self):
+        for command in ("epc host setup", "epc host setup --dry-run", "epc host setup --yes",
+                        "epc --kit 0.2.0 host setup --yes", ".epicycle/main/bin/epc host setup"):
+            for cwd in self.checkouts():
+                with self.subTest(command=command, cwd=cwd):
+                    self.assertEqual(judged(command, cwd).returncode, 0)
 
     def test_the_guard_passes_epc_setup_in_each_mode_a_heredoc_of_json_included(self):
         answers = '{"repos": {"app": {"adopt": {"check": "make test && git status"}}}}'
@@ -882,6 +882,26 @@ class RuleTest(unittest.TestCase):
         missing = WS / "missing"
         self.assertEqual(judged("git commit -n", missing).returncode, 2)
         self.assertEqual(judged("git reset --hard", missing).returncode, 0)
+
+
+class ConventionsTest(unittest.TestCase):
+    """The conventions block's rules on the guard and the repository settings."""
+
+    def block(self):
+        return (ROOT / "blocks" / "conventions.md").read_text()
+
+    def test_the_conventions_block_has_the_agent_run_epc_host_setup_only_after_the_user_confirms_the_dry_runs_changes_and_names_it_in_no_guard_line(self):
+        text = " ".join(self.block().split())
+        self.assertIn("`epc host setup` applies them on the user's word alone: run `epc host setup --dry-run`, show "
+                      "the user its changes, and once the user confirms them, run `epc host setup --yes`.", text)
+        guard_line, = [item for item in self.block().split("\n- ") if item.startswith("The agent guard blocks")]
+        self.assertNotIn("host setup", guard_line)
+
+    def test_the_conventions_block_and_the_kits_agents_md_hold_the_same_text(self):
+        marker = "<!-- epicycle:conventions -->\n"
+        agents = (ROOT / "AGENTS.md").read_text().split(marker)
+        self.assertEqual(len(agents), 3)
+        self.assertEqual(agents[1], self.block())
 
 
 class FailureTest(unittest.TestCase):

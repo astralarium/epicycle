@@ -152,7 +152,7 @@ SYNC_STEP = f"its default branch holds {layout.CONFIG}; epc sync brings it to it
 
 # The deliver skill's step on the adoption feature, which the closing names once setup's part is done.
 DELIVER = (f"run the deliver skill on {FEATURE}: review each adoption task, then land it with epc worktree squash; "
-           "the final review, CI and epc pr ready follow")
+           "the final review, CI and epc pr ready follow; after the merges, run epc setup")
 
 # setup's modes: plain, --plan, --apply.
 ASK, PLAN, APPLY = "ask", "plan", "apply"
@@ -172,6 +172,7 @@ DOCTOR = {
     "install": re.compile(r"epc install at the workspace root"),  # workspace_pin_problems, the stale harness
     "differs": re.compile(r"Settings >"),  # settings_lines: a setting differing from the kit's, its place
     "unread": re.compile(r"settings (are )?unread"),  # repo_settings, unread_lines: settings left unread
+    "admin": re.compile(r"admin access reads them"),  # unread_lines: settings unread for want of admin access
     "no check": re.compile(r"holds no check"),  # config.no_check: a repo without check.commit
 }
 # (command, the doctor line it fixes): the fixes --apply runs at the root.
@@ -664,6 +665,7 @@ class Doctor:
     problems: list
     notices: list
     guests: list = field(default_factory=list)  # the guests' primary folders, which adoption gives a check
+    names: dict = field(default_factory=dict)  # each repo's name by its primary folder
 
     @property
     def passed(self):
@@ -689,26 +691,42 @@ class Doctor:
 
     @staticmethod
     def on_settings(line):
-        """Whether line names a repo's settings on the host, which epc host setup applies: the user's."""
+        """Whether line names a repo's settings on the host, which epc host setup applies."""
         return bool(DOCTOR["differs"].search(line) or DOCTOR["unread"].search(line))
 
+    def repos_of(self, *patterns):
+        """The repos, by name, of the notices matching each pattern of DOCTOR."""
+        folders = (line.split(":", 1)[0] for line in self.notices
+                   if all(DOCTOR[pattern].search(line) for pattern in patterns))
+        return list(dict.fromkeys(self.names.get(folder, folder) for folder in folders))
+
+    def unread(self):
+        """The repos whose settings on the host want admin access to read: the user's to apply."""
+        return self.repos_of("unread", "admin")
+
     def settings(self):
-        """The repos (by the folder doctor names) whose settings on the host differ from the kit's."""
-        return list(dict.fromkeys(line.split(":", 1)[0] for line in self.notices if DOCTOR["differs"].search(line)))
+        """The repos whose settings on the host differ from the kit's, all read: the agent's to apply."""
+        unread = self.unread()
+        return [name for name in self.repos_of("differs") if name not in unread]
 
     def user_items(self):
-        """The user's items: epc host setup for each repo whose settings lines doctor names."""
-        return [f"apply {folder}'s repository settings: epc host setup" for folder in self.settings()]
+        """The user's items: epc host setup for each repo whose settings want admin access to read."""
+        return [settings_step([name], " with admin access") for name in self.unread()]
+
+    def settings_items(self):
+        """The agent's items: epc host setup for each repo whose settings differ, on the user's word."""
+        return [f"{settings_step([name])}, on the user's word" for name in self.settings()]
 
     def shown(self):
-        """The lines setup relays: each but a guest's missing check and settings left unread."""
-        return [line for line in self.problems + self.notices
-                if not self.adopts(line) and not DOCTOR["unread"].search(line)]
+        """The lines setup relays: each but a guest's missing check and settings left unread for a reason
+        other than admin access."""
+        return [line for line in self.problems + self.notices if not self.adopts(line)
+                and (not DOCTOR["unread"].search(line) or DOCTOR["admin"].search(line))]
 
     @property
     def pending(self):
         """Whether a fix or an item waits."""
-        return bool(self.fixes() or self.items() or self.settings())
+        return bool(self.fixes() or self.items() or self.settings() or self.unread())
 
 
 def run_doctor(held):
@@ -769,6 +787,7 @@ def examine_workspace(root, host):
                   update=update)
     repos = [workspace_repo(state, name, origins[name], host) for name in held.repos]
     state.doctor.guests = [os.path.relpath(repo.primary, state.folder) for repo in repos if repo.stage != ADOPTED]
+    state.doctor.names = {os.path.relpath(repo.primary, state.folder): repo.name for repo in repos}
     return state, repos
 
 
@@ -1271,6 +1290,7 @@ def workspace_plan_lines(state, answers, repos, host):
     steps += add_steps(root, repos) + move_steps(state, answers)
     steps += [f"doctor's fix, at {root}: {fix}" for fix in state.doctor.fixes()]
     steps += [f"the user's item: {item}" for item in state.doctor.user_items()]
+    steps += [f"the agent's item: {item}" for item in state.doctor.settings_items()]
     steps += [f"the agent's item from epc doctor: {item}" for item in state.doctor.items()]
     if state.unread:
         steps.append(f"the adoption issue {state.unread}" + (
@@ -1654,7 +1674,8 @@ def delete_item(repo, pull):
 
 def item_lines(state, repos, answers, host):
     """The action items: the user's (gh auth login, a closed PR's reopening, an ended repo's remote
-    branch's deletion), then the agent's (doctor's lines no step covers)."""
+    branch's deletion, settings wanting admin access to read), then the agent's (settings that differ,
+    doctor's lines no step covers)."""
     user = []
     if on_github(state, answers, repos):
         user += [f"{step}, then the agent reruns {AGAIN}" for step in host.prerequisites()]
@@ -1663,7 +1684,7 @@ def item_lines(state, repos, answers, host):
     ended = state.adoption.ended if state.adoption is not None else []
     user += [delete_item(repo, repo.pull) for repo in repos if repo.name in ended and remote_branch(repo)]
     user += state.doctor.user_items()
-    agent = [f"from epc doctor: {item}" for item in state.doctor.items()]
+    agent = state.doctor.settings_items() + [f"from epc doctor: {item}" for item in state.doctor.items()]
     if not (user or agent):
         return []
     return ["action items:"] + [f"  the user: {item}" for item in user] + [f"  the agent: {item}" for item in agent]
@@ -1719,10 +1740,18 @@ def closing(state, repos, answers, host, mode, asked=(), held=()):
     if state.doctor.items():
         return f"Next, act on the agent's items, then run {command}"
     if state.doctor.settings():
+        return f"Next, on the user's word, {settings_step(state.doctor.settings())}"
+    if state.doctor.unread():
         return f"Next, once the user acts on their items, run {command}"
     if settled(state, repos):
         return None
     return f"Next, run {command}"
+
+
+def settings_step(names, how=""):
+    """The step applying the repository settings of the repos names, how qualifying it."""
+    owners = " and ".join(f"{name}'s" for name in names)
+    return f"apply {owners} repository settings{how}: epc host setup"
 
 
 def settled(state, repos):

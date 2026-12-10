@@ -167,6 +167,36 @@ class HostSetupTest(HostCase):
             "epc host setup: nothing to change among the settings read"])
         self.assertEqual(self.host.writes, [])
 
+    def test_epc_host_setup_yes_makes_the_changes_unasked(self):
+        self.differing()
+        run = self.setup("--yes")
+        self.assertNotIn("? [y/N]", run.stdout)
+        self.assertEqual(run.stdout.splitlines()[-4:], [
+            f"epc host setup: made: {REPO}: turn squash merging off",
+            f"epc host setup: made: {REPO}: turn auto-merge off",
+            f"epc host setup: made: {self.BRANCH_RULES}: ruleset 2",
+            f"epc host setup: made: {self.CHECKS}: ruleset 3"])
+        del self.host.writes[:]
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_host_setup_without_yes_still_asks_before_making_a_change(self):
+        self.differing()
+        run = self.setup()
+        self.assertIn("epc host setup: make the 4 changes? [y/N] ", run.stdout)
+        self.assertEqual(run.stdout.splitlines()[-1], "epc host setup: none made")
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_host_setup_refuses_dry_run_with_yes(self):
+        run = self.setup("--dry-run", "--yes", ok=False)
+        self.assertIn("not allowed with argument", run.stderr)
+
+    def test_development_mds_repository_settings_names_the_dry_run_the_users_confirmation_and_yes(self):
+        text = (test_epicycle.ROOT / "DEVELOPMENT.md").read_text()
+        section = " ".join(text.split("## Repository settings", 1)[1].split("\n## ", 1)[0].split())
+        for said in ("`epc host setup --dry-run`", "the user confirms them", "`epc host setup --yes`"):
+            with self.subTest(said=said):
+                self.assertIn(said, section)
+
     def test_epc_host_setup_applies_the_changes_once_confirmed(self):
         self.differing()
         self.assertEqual(self.setup(answer="n\n").stdout.splitlines()[-1], "epc host setup: none made")

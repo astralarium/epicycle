@@ -75,6 +75,12 @@ def url_answers(url, adopt=False, name="app"):
     return {"repos": {name: {"url": url, "adopt": adopt}}}
 
 
+# The kit's merge settings, which a token reads with admin access: the consumer's repo answer holds
+# them, so doctor names none of its settings unread for want of admin access.
+ADMIN_READ = {"allow_merge_commit": True, "allow_squash_merge": False, "allow_rebase_merge": False,
+              "allow_auto_merge": False, "delete_branch_on_merge": True, "has_issues": True}
+
+
 def setUpModule():
     global TMP
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-setup-test.")).resolve()
@@ -884,6 +890,7 @@ class WorkspaceTestCase(KitTest):
         self.host.cli(tools)
         self.env = dict(self.env, **self.host.env(), PATH=f"{tools}:{self.env['PATH']}")
         self.host.repo("alice/consumer")
+        self.host.answers["/repos/alice/consumer"].update(ADMIN_READ)
         self.primary = self.consumer()
         self.ws = self.primary.parent.parent.resolve()
         self.origin("consumer", "https://github.com/alice/consumer.git")
@@ -1261,17 +1268,49 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.assertIn(f"  epc doctor: {line}\n", out)
         self.assertNotIn(READY, out)
 
-    def test_epc_setup_names_epc_host_setup_as_the_users_item_for_a_repo_whose_settings_differ(self):
+    def test_epc_setup_names_apply_the_repos_repository_settings_epc_host_setup_as_the_agents_item_on_the_users_word_for_a_repo_whose_settings_differ(self):
         self.host.settings("alice/consumer", reported=["test"], allow_squash_merge=True)
-        item = "apply main/consumer's repository settings: epc host setup"
+        item = "apply consumer's repository settings: epc host setup, on the user's word"
         out = self.setup()
         self.assertIn("  epc doctor: main/consumer: ", out)
+        self.assertNotIn(READY, out)
+        self.assertIn(f"  the agent's item: {item}\n", self.plan())
+        out = self.setup("--apply", answers={})
+        self.assertIn(f"  the agent: {item}\n", out)
+        self.assertNotIn("  the user: ", out)
+        self.assertEqual(out.splitlines()[-1],
+                         "Next, on the user's word, apply consumer's repository settings: epc host setup")
+
+    def test_epc_setup_names_epc_host_setup_as_the_users_item_for_a_repo_whose_settings_are_unread_without_admin_access(self):
+        for setting in ADMIN_READ:
+            del self.host.answers["/repos/alice/consumer"][setting]
+        item = "apply consumer's repository settings with admin access: epc host setup"
+        out = self.setup()
+        self.assertIn("  epc doctor: main/consumer: alice/consumer's settings unread: merge commits", out)
         self.assertNotIn(READY, out)
         self.assertIn(f"  the user's item: {item}\n", self.plan())
         out = self.setup("--apply", answers={})
         self.assertIn(f"  the user: {item}\n", out)
+        self.assertNotIn("  the agent: ", out)
         self.assertEqual(out.splitlines()[-1], f"Next, once the user acts on their items, run {AGAIN}")
+
+    def test_epc_setup_apply_runs_no_epc_host_setup(self):
+        self.host.settings("alice/consumer", reported=["test"], allow_squash_merge=True)
+        result = self.run_setup("--apply", answers={})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("run: epc host setup", result.stdout)
+        self.assertNotIn("epc host setup: made", result.stdout)
         self.assertEqual(self.host.writes, [])
+
+    def test_epc_setup_plan_refuses_a_settings_key_as_unknown(self):
+        for answers, line in (({"settings": True}, "unknown key settings; the answers hold dir, move and repos"),
+                              ({"repos": {"consumer": {"settings": True}}},
+                               "unknown key repos.consumer.settings; a repo's answers hold url and adopt")):
+            with self.subTest(answers=answers):
+                result = self.run_setup("--plan", answers=answers)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(line, result.stderr)
+                self.assertEqual(len(result.stderr.strip().splitlines()), 1)
 
     def test_epc_setup_offers_a_declined_adoption_again_on_its_next_run(self):
         self.guest("lib")
@@ -1567,6 +1606,12 @@ class AdoptTest(AdoptTestCase):
         self.assertEqual(list(self.host.issues["alice/lib"]), [1])
         self.assertEqual(self.last(result), self.last(first))
         self.assertEqual(self.last(result), f"Next, {setup.DELIVER}")
+
+    def test_epc_setup_apply_with_adoption_tasks_committed_names_epc_setup_after_the_merges(self):
+        self.adoptable("lib")
+        result = self.apply(adopting("lib", lib="true"))
+        self.assertEqual(self.subject("task/chore/epicycle/1.1", self.ws / "main" / "lib"), "chore: set the repo's check")
+        self.assertTrue(self.last(result).endswith("; after the merges, run epc setup"), self.last(result))
 
     def test_epc_setup_apply_takes_no_step_for_a_repo_the_json_leaves_out_or_whose_adopt_is_false(self):
         self.adoptable("lib")
@@ -2330,6 +2375,7 @@ class DoctorLineTest(unittest.TestCase):
             "install": epc.workspace_pin_problems(layout.Workspace(root, {}, None, None))[0] + harness,
             "differs": settings[:1],
             "unread": settings[1:] + epc.settings_lines(ws, "app", "main/app", {github.name: "no token"}),
+            "admin": settings[1:],
             "no check": [f"main/app: {config.no_check('app', Path('main/app'))}"],
         }
         self.assertEqual(set(lines), set(setup.DOCTOR))
