@@ -635,7 +635,7 @@ def lay_out(root, update, text, config, version, commit, texts):
     for line in done:
         print(f"epc: {line}")
     if config.get("check") is None:
-        print(f"epc: warning: {kit_config.no_check(root.name, root)}", file=sys.stderr)
+        kit_config.warn_no_check("epc", root.name, root)
     return 0
 
 

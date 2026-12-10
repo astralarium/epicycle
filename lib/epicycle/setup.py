@@ -1308,7 +1308,8 @@ def run_step(argv, cwd, rerun, shown=None, quiet=False):
     shown = shown or shlex.join(argv)
     if not quiet:
         print(f"run: {shown}", flush=True)
-    ran = subprocess.run(argv, cwd=cwd, env=config.project_env(), stdin=subprocess.DEVNULL)
+    env = {**config.project_env(), config.IN_SETUP: "1"}
+    ran = subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL)
     if ran.returncode != 0:
         raise Failure(f"{shown} exited {ran.returncode}; fix what it names, then run {rerun}")
 

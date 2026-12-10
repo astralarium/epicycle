@@ -1915,6 +1915,20 @@ class AdoptTest(AdoptTestCase):
         self.assertIn("lib: no check; on its draft PR, raise: Propose lib's check.commit, used to verify each commit",
                       result.stdout.splitlines())
 
+    def test_epc_setup_apply_adopting_a_repo_prints_no_no_check_warning(self):
+        self.adoptable("lib")
+        result = self.apply(adopting("lib"))
+        self.assertIn("run: epc install", result.stdout)
+        self.assertNotIn("holds no check", result.stdout + result.stderr)
+
+    def test_epc_worktree_add_in_a_repo_without_a_check_still_warns(self):
+        self.adoptable("lib")
+        self.apply(adopting("lib"))
+        self.squash("1.1")
+        result = run(EPC, "worktree", "add", "--task", "2", setup.FEATURE, "--repo", "lib", "--title", "Two",
+                     cwd=self.ws, env=self.env)
+        self.assertIn(f"epc: warning: {config.no_check('lib', self.task('lib', '2'))}\n", result.stderr)
+
     def test_epc_setup_names_each_adopted_repo_without_its_check(self):
         self.adoptable("lib")
         self.adoptable("web")

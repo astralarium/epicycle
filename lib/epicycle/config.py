@@ -7,6 +7,7 @@ a config that breaks it.
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 from . import layout
@@ -138,6 +139,16 @@ def no_check(repo, root):
     its own epicycle.json, else the workspace's entry for repo."""
     home = f"its {CONFIG}" if (Path(root) / CONFIG).is_file() else f"the workspace's entry for {repo}"
     return f"{repo} holds no check; declare check.commit in {home}"
+
+
+# Set to 1 in the environment of the commands epc setup runs; mutes the no-check warning.
+IN_SETUP = "EPICYCLE_SETUP"
+
+
+def warn_no_check(prefix, repo, root):
+    """Prints the no-check warning of repo at root to stderr after prefix, unless under epc setup."""
+    if os.environ.get(IN_SETUP) != "1":
+        print(f"{prefix}: warning: {no_check(repo, root)}", file=sys.stderr)
 
 
 class Config:

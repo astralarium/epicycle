@@ -444,7 +444,7 @@ def add_all(ws, plans, base=None):
             failed.append(f"{error}; the worktree stays: fix it, then rerun the setup there")
             continue
         if plan.branch is not None and commands.check_commit is None:
-            print(f"epc: warning: {config.no_check(plan.repo, plan.target)}", file=sys.stderr)
+            config.warn_no_check("epc", plan.repo, plan.target)
     return failed
 
 
@@ -1023,7 +1023,7 @@ def run_check(ws, repo, checkout, always=False):
     except config.ConfigError as error:
         raise Failure(f"cannot read the {layout.CONFIG} of {checkout}: {error}") from None
     if command is None:
-        print(f"epc: warning: {config.no_check(repo, checkout)}", file=sys.stderr)
+        config.warn_no_check("epc", repo, checkout)
         return
     if not always and hook_checks(checkout):
         return
