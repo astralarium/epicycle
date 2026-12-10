@@ -106,12 +106,6 @@ def held_config(ws, branch, key):
     return next((value for _, value in held_configs(ws, branch, key)), None)
 
 
-def shared_base(ws, branch):
-    """The base of branch the first repo of ws holds besides its own default branch; None for none."""
-    return next((value for primary, value in held_configs(ws, branch, BASE_KEY)
-                 if value != hooks.default_branch("origin", cwd=primary)), None)
-
-
 def on_branch(ws, repo, branch):
     """Whether repo's feature worktree of branch is in its place, on branch."""
     held = checked_out(layout.path(ws, repo), branch)
@@ -293,10 +287,9 @@ def feature_plan(ws, repo, branch, base, based=None):
     """The Plan of repo's feature worktree on branch, after a fetch of origin. An existing local
     branch is taken as it is; its config takes the base the feature issue's Base line gives, else
     base where it holds none, refusing a different held base. A new branch starts from base, else
-    the issue's line's base, else the base another repo of ws holds for the branch besides its own
-    default branch, where this repo holds it too, else origin's default branch; its config takes
-    that base and its start commit. Refuses a new branch origin holds and a base differing from the
-    issue's line. based: the tracking.Based of the feature."""
+    the issue's line's base, else origin's default branch; its config takes that base and its start
+    commit. Refuses a new branch origin holds and a base differing from the issue's line. based: the
+    tracking.Based of the feature."""
     primary = layout.path(ws, repo)
     check_branch(branch, primary)
     target = layout.path(ws, repo, branch)
@@ -319,13 +312,10 @@ def feature_plan(ws, repo, branch, base, based=None):
         return plan
     if has_ref(primary, f"refs/remotes/origin/{branch}"):
         raise Failure(f"the origin of {repo} holds a branch {branch}; name the feature another branch")
-    held = shared_base(ws, branch) if base is None else None
     if base is not None:
         found = base_of(primary, repo, base)
     elif issue_base is not None:
         found = base_of(primary, repo, issue_base)
-    elif held is not None and any(has_ref(primary, f"refs/{kind}/{held}") for kind in ("heads", "remotes/origin")):
-        found = base_of(primary, repo, held)
     else:
         found = default_base(primary, repo)
     start = git("rev-parse", found[1], cwd=primary)
@@ -497,8 +487,9 @@ def add(branch, repos=(), base=None, task=None, peers=None, cwd=None, title=None
     peer_plans = feature_peers(ws, branch, [repo for repo in peer_repos(ws, choice) if repo not in chosen])
     check_places(plans, peer_plans)
     failed = add_all(ws, plans + peer_plans)
-    if base is not None and (plans[0].target / ".git").exists():
-        based.write(plans[0].config[BASE_KEY])
+    for plan in plans:
+        if base is not None and (plan.target / ".git").exists():
+            based.write(plan.repo, plan.config[BASE_KEY])
     if failed:
         raise Failure("; ".join(failed))
     return 0
@@ -787,10 +778,10 @@ def remove_all(ws, removals, rerun, echo=False):
     return failed
 
 
-def ending(ws, repo, feature, task, rerun):
+def ending(ws, repo, feature, rerun):
     """(each folder, its task or None, the Removal of each of its worktrees) ending repo's work on
-    feature, its uncommitted and unlanded work dropped: the task folder of task and each task folder
-    holding a worktree of repo besides a peer, peers included, and repo's feature worktree,
+    feature, its uncommitted and unlanded work dropped: each task folder holding a worktree of repo
+    besides a peer, peers included, and repo's feature worktree,
     with the feature folder's peers where no other repo's feature worktree stays there. Refuses a
     worktree of repo, or one of those task folders besides a peer, holding another branch than its
     own; rerun names the command to run again."""
@@ -815,7 +806,7 @@ def ending(ws, repo, feature, task, rerun):
         return Removal(name, primaries[name], target, found.branch, force=True)
 
     prefix = os.path.realpath(ws.root / layout.TASKS / layout.branch_folder(feature)) + os.sep
-    tasks = [] if task is None else [task]
+    tasks = []
     for entry in listed.get(repo, []):
         name = Path(entry.path).parent.name
         name = folder_task(name) or name

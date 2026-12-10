@@ -1,6 +1,5 @@
 - Epic: #<n>
 - Base: #<n> or <branch>
-- Repos: <repo>, <repo> (merge order)
 
 ## Tasks
 

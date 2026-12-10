@@ -196,9 +196,19 @@ class DeliverTest(unittest.TestCase):
         self.assertLess(resuming.index("the standing note"),
                         resuming.index("while an item is the user's, arm `epc watch --since <time>`."))
 
-    def test_the_pr_template_writes_the_feature_line_as_the_short_reference_and_the_full_form_across_repos(self):
+    def test_the_pr_template_writes_the_feature_line_epc_writes_naming_the_repos_own_issue(self):
         first = (TEMPLATES / "pr.md").read_text().splitlines()[0]
-        self.assertEqual("- Feature: <#<n>; <owner>/<repo>#<n> across repos>", first)
+        self.assertEqual("- Feature: <epc's line: #<n>>", first)
+
+    def test_the_skill_makes_a_feature_one_repo_and_work_across_repos_an_epic_of_single_repo_features(self):
+        plan = section(self.raw, "Plan")
+        self.assertIn("A feature gives its branch and base; each task its goal, interface, files,", plan)
+        self.assertIn("A feature is one repo: one branch, one issue, one PR. Work across repos is an epic of "
+                      "single-repo features; a branch name may serve in several repos, each its own feature.", plan)
+        self.assertNotRegex(plan, r"merge order|feature across repos")
+
+    def test_the_feature_template_holds_no_repos_line(self):
+        self.assertNotRegex((TEMPLATES / "feature.md").read_text(encoding="utf-8"), r"(?m)^- Repos:")
 
     def test_the_pr_template_holds_needs_attention_its_item_with_a_sub_bullet(self):
         self.assertIn("\n## Needs attention\n\n- [ ] <item>\n  - <detail>\n",

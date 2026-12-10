@@ -33,11 +33,11 @@ A result a subagent reports counts once you rerun it.
   designs `AGENTS.md` names. You write a change's feature issue.
 - The epic issue sits in the lead repo. Each repo the epic changes holds its milestone, whose
   description holds `Epic: <owner>/<repo>#<n>`; a public repo's milestone names no private epic.
-- A feature gives its branch, base and repos; each task one repo, goal, interface, files,
-  acceptance tests named as sentences, check and Verified by, and the spec sections and
-  acceptance entries, where `AGENTS.md` names them.
-- A feature across repos keeps its issue in the lead repo, naming the repos in merge order;
-  it has one branch name and a PR per repo.
+- A feature gives its branch and base; each task its goal, interface, files, acceptance tests
+  named as sentences, check and Verified by, and the spec sections and acceptance entries, where
+  `AGENTS.md` names them.
+- A feature is one repo: one branch, one issue, one PR. Work across repos is an epic of
+  single-repo features; a branch name may serve in several repos, each its own feature.
 - Issue types Epic and Feature where the host offers them; else the epic's title opens with
   `Epic <nn>:`.
 - An open question is an issue in the milestone, from `templates/question.md`.

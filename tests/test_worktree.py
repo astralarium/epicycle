@@ -348,7 +348,7 @@ class WorktreeAddTest(WorktreeTestCase):
         self.assertEqual(self.refused("feat/x", "--repo", "app", "--base", "feat/w", cwd=ws),
                          f"epc worktree add: feat/x of app is checked out in {ws / 'feat-x' / 'app'}\n")
 
-    def test_epc_worktree_add_takes_another_repos_held_base_only_where_it_differs_from_the_holding_repos_default_branch(self):
+    def test_epc_worktree_add_starts_a_new_branch_from_its_own_repos_default_branch_beside_another_repos_held_base(self):
         ws = self.workspace("app")
         lib = self.remote("lib")
         tip = self.push_commit("lib", "develop", "develop.txt")
@@ -363,7 +363,8 @@ class WorktreeAddTest(WorktreeTestCase):
         self.epc("worktree", "add", "feat/y", "--repo", "app", "--base", "feat/w", cwd=ws)
         git("branch", "feat/w", cwd=primary)
         self.epc("worktree", "add", "feat/y", "--repo", "lib", cwd=ws)
-        self.assertEqual(self.branch_config("branch.feat/y.epicycleBase", primary), "feat/w")
+        self.assertEqual(self.branch_config("branch.feat/y.epicycleBase", primary), "develop")
+        self.assertEqual(self.head("feat/y", primary), tip)
 
     def test_epc_worktree_add_base_starts_from_origins_branch_of_that_name(self):
         ws = self.workspace("app")
@@ -372,18 +373,13 @@ class WorktreeAddTest(WorktreeTestCase):
         self.assertEqual(self.head("HEAD", ws / "feat-x" / "app"), tip)
         self.assertNotEqual(self.head("main", ws / "main" / "app"), tip)
 
-    def test_epc_worktree_add_takes_a_base_branch_only_origin_holds_given_or_held_by_another_repo(self):
+    def test_epc_worktree_add_takes_a_base_branch_only_origin_holds(self):
         ws = self.workspace("app", "lib")
         tip = self.push_commit("lib", "feat/w")
-        git("branch", "feat/w", cwd=ws / "main" / "app")
-        self.epc("worktree", "add", "feat/y", "--repo", "app", "--base", "feat/w", cwd=ws)
-        self.epc("worktree", "add", "feat/y", "--repo", "lib", cwd=ws)
         self.epc("worktree", "add", "feat/z", "--repo", "lib", "--base", "feat/w", cwd=ws)
         lib = ws / "main" / "lib"
-        for branch in ("feat/y", "feat/z"):
-            with self.subTest(branch=branch):
-                self.assertEqual(self.branch_config(f"branch.{branch}.epicycleBase", lib), "feat/w")
-                self.assertEqual(self.head(branch, lib), tip)
+        self.assertEqual(self.branch_config("branch.feat/z.epicycleBase", lib), "feat/w")
+        self.assertEqual(self.head("feat/z", lib), tip)
 
     def test_epc_worktree_add_starts_a_stacked_feature_from_its_local_parent_ahead_of_origin(self):
         ws = self.workspace("app")

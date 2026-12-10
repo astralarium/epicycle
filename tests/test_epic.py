@@ -126,22 +126,23 @@ class EpicTest(unittest.TestCase):
         self.refresh()
         self.assertEqual(self.lists()[:6], ["## Features", "", "1. #12", "2. `refactor/config`", "   - #9", "3. #13"])
 
-    def test_a_pr_in_another_repo_of_the_epic_is_listed_in_full_form(self):
-        self.epic(subs=[self.feature(12, "feat/a")])
+    def test_epc_epic_refresh_lists_each_features_issue_with_its_own_repos_pr(self):
+        self.epic(subs=[self.feature(12, "feat/a"), self.feature(4, "feat/a", repo=LIB)])
+        self.host.pull(REPO, 40, "alice", head="feat/a")
         self.host.pull(LIB, 3, "alice", head="feat/a")
         self.refresh()
-        self.assertEqual(self.lists()[2:4], ["1. #12", "   - owner/lib#3"])
+        self.assertEqual(self.lists()[2:6], ["1. #12", "   - #40", "2. owner/lib#4", "   - owner/lib#3"])
 
     def test_a_public_epic_issue_omits_the_items_of_a_private_repo(self):
         self.host.repo(LIB, private=True)
         self.host.milestone(LIB, 4, "Kit", f"Epic: {REPO}#33")
         self.epic(subs=[self.feature(12, "feat/a"), self.feature(7, "feat/b", repo=LIB)])
-        self.host.pull(LIB, 3, "alice", head="feat/a")
+        self.host.pull(LIB, 3, "alice", head="feat/b")
         self.host.issue(LIB, 5, "alice", milestone="Kit")
         out = self.refresh()
         self.assertEqual(self.lists(), ["## Features", "", "1. #12", "", "## Open items"])
         self.assertNotIn("owner/lib", self.body())
-        self.assertIn("owner/lib#3 left out of owner/repo#33: an item of a private repo in a public issue", out)
+        self.assertIn("owner/lib#7 left out of owner/repo#33: an item of a private repo in a public issue", out)
 
     def test_epc_epic_refresh_keeps_the_body_outside_its_markers(self):
         self.epic(body=f"Intro.\r\n\r\n{MARK}\r\nstale\r\n{MARK}\r\n\r\n## Aim\r\n\r\nThe aim.",

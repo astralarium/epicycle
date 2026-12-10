@@ -297,10 +297,10 @@ class DeliveryModelTest(unittest.TestCase):
                       "`task/<feature branch>/<repo>-<n>.<k>`, landing on its feature as one squashed commit with a "
                       "`Task: <repo>#<n>.<k>` trailer", self.block)
 
-    def test_the_conventions_block_lists_what_epc_does_for_agents(self):
+    def test_the_conventions_block_lists_what_epc_does_for_agents_closing_a_feature_issue_once_its_pr_merged(self):
         self.assertIn("`epc` keeps the bookkeeping; leave it to `epc`: the feature issue's task lines, the feature's "
                       "draft PR, the epic's lists, retargeting a PR whose base merged, closing a feature issue once "
-                      "all its PRs have merged.", self.block)
+                      "its PR merged.", self.block)
 
     def test_the_conventions_block_names_epc_pr_view_epc_issue_view_epc_pr_needs_epc_pr_ready_and_epc_watch(self):
         host = " ".join(section_text(CONVENTIONS, "### The host").split())

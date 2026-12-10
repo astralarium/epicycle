@@ -6,7 +6,7 @@ with its primary checkout: repairs the linked worktrees at the layout's places, 
 the workspace; fetches origin and fast-forwards the primary checkout to its upstream. Then rewrites
 the harness (lib/epicycle/harness.py) from the primaries as they now stand. On GitHub:
 moves the feature issues' task lines forward, opens the PR of each pushed feature branch that has
-none, retargets each open PR whose base PR merged and closes each feature issue whose PRs merged
+none, retargets each open PR whose base PR merged and closes each feature issue whose PR merged
 (lib/epicycle/tracking.py), assigns the user to each open item whose Needs attention holds an
 unchecked box and unassigns them where its list holds none (lib/epicycle/items.py), then refreshes
 the lists of each epic an open milestone names (lib/epicycle/epic.py). Then removes each feature

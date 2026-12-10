@@ -117,8 +117,8 @@ assignee holds an item for the user, a ready PR is ready to merge, and an issue 
 user is an item due after the merge.
 
 `epc` keeps the bookkeeping; leave it to `epc`: the feature issue's task lines, the feature's
-draft PR, the epic's lists, retargeting a PR whose base merged, closing a feature issue once all
-its PRs have merged.
+draft PR, the epic's lists, retargeting a PR whose base merged, closing a feature issue once its
+PR merged.
 
 Reach the host through `epc pr view` and `epc issue view` (an item with its comments),
 `epc pr needs` and `epc issue needs` (an item for the user), `epc pr ready` (a PR ready to

@@ -1,8 +1,8 @@
 """epc epic refresh: rewrites an epic issue's lists, Features and Open items, between its two
 `<!-- epc-lists -->` lines, keeping the rest of its body.
 
-Features: the epic's sub-issues in order, each with the PRs of its branch, the PRs it already
-lists staying; an entry naming a branch in place of an issue keeps its ordinal and its lines.
+Features: the epic's sub-issues in order, each with its repo's PRs of its branch, the PRs it
+already lists staying; an entry naming a branch in place of an issue keeps its ordinal and its lines.
 Open items: the other open issues of the epic's milestones, those whose description holds the
 line `Epic: <owner>/<repo>#<n>`. A public epic lists no item of a private repo.
 
@@ -40,13 +40,12 @@ def epics_named(description):
     return [ref for ref in refs if ref and ref[0]]
 
 
-def feature_pulls(session, issue, repos):
-    """The PRs of issue's branch belonging to it, as membership.belongs gives."""
+def feature_pulls(session, issue):
+    """The PRs of issue's branch in its repo belonging to it, as membership.belongs gives."""
     match = FEATURE_TITLE.match(issue.title)
     if not match or not session.trusted(issue.repo, issue.author):
         return []
-    return [pull for repo in repos for pull in session.head_pulls(repo, match.group(1))
-            if belongs(session, pull, issue)]
+    return [pull for pull in session.head_pulls(issue.repo, match.group(1)) if belongs(session, pull, issue)]
 
 
 class Refresh:
@@ -60,7 +59,7 @@ class Refresh:
         self.subs = [sub.key for sub in subs]
         self.pulls = {}
         for sub in subs:
-            pulls = feature_pulls(session, sub, repos)
+            pulls = feature_pulls(session, sub)
             self.pulls[sub.key] = [pull.key for pull in pulls]
             self.remember(pulls)
         self.remember(subs)

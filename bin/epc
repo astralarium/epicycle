@@ -11,11 +11,12 @@ epc setup [--plan | --apply | --end <repo>]
   the repo can, each entry stays; skip_setup commits checkout.setup unrun. --plan prints --apply's
   steps and command. Plain setup and --plan write nothing and stop on a missing prerequisite.
   --apply builds the workspace, adds and moves what the answers name, then names the session's
-  restart; in the workspace it commits each adopted repo's task, then prints its action items and
-  next step; a rerun resumes. It stops in one line at a failing checkout setup or check commit, or
-  origin's chore/epicycle from a past adoption; it refuses empty stdin or stale answers, naming
-  --plan, and, like --end, a missing Python 3.9+ or gh login. --end <repo> ends that repo's
-  adoption; it refuses a repo outside an open adoption or whose PR merged.
+  restart; in the workspace it opens each adopted repo's issue and commits its task, then prints its
+  action items and next step; a rerun resumes. It stops in one line at a failing checkout setup or
+  check commit, or origin's chore/epicycle from a past adoption; it refuses empty stdin or stale
+  answers, naming --plan, and, like --end, a missing Python 3.9+ or gh login. --end <repo> ends that
+  repo's adoption and closes its issue as not planned; it refuses a repo without an open adoption
+  issue or whose PR merged.
 
 epc init [<dir>]
   Build an empty workspace in <dir> (default: here), pinned at the newest release.
@@ -55,9 +56,9 @@ epc worktree add <branch> [--base <ref>] [--repo <name>[,…]]… [--peers <name
 epc worktree add --task <task> <feature branch> [--title <title>]
   Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers (default: all;
   --peers names them). A new branch starts at --base (default: the feature issue's Base line, else
-  the branch's base in another repo where it differs from that repo's default branch, else origin's
-  default branch). --task adds the task worktree `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on
-  `task/<branch>/<repo>-<n>.<k>`; --title titles its line.
+  origin's default branch). --task adds the task worktree
+  `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>`; --title titles
+  its line.
 
 epc worktree squash <task> [<feature branch>] -m <message>
 epc worktree merge [--continue] <feature branch> [<base>] [--repo <name>]
