@@ -11,7 +11,6 @@ import importlib.machinery
 import importlib.util
 import io
 import json
-import shlex
 import shutil
 import sys
 import tempfile
@@ -151,7 +150,7 @@ class SetupTest(FolderTest):
 
     def test_epc_setup_plan_in_a_folder_of_dotfiles_alone_names_epc_clone_into_the_repos_name(self):
         folder = self.folder("dots", **{".env": "x\n", ".editorconfig": "root = true\n"})
-        self.assertIn("Default: none; required. Flag: --commit <path>,...", self.setup(cwd=folder))
+        self.assertIn("Default: none; required. Flag: --url <url>", self.setup(cwd=folder))
         out = self.setup("--plan", "--url", GITHUB_URL, cwd=folder)
         self.assertIn(f"  clone {GITHUB_URL} to {folder / 'app' / 'main' / 'app'}; {folder / 'app'} becomes the "
                       f"workspace: epc clone {GITHUB_URL}\n", out)
@@ -188,28 +187,25 @@ class SetupTest(FolderTest):
         self.assertIn("takes no --check",
                       self.refused("--plan", "--url", GITHUB_URL, "--check", "app=make test", cwd=folder))
 
-    def test_epc_setup_in_a_folder_of_files_without_a_url_asks_for_a_new_repo_its_visibility_the_first_commits_paths_adoption_and_the_check(self):
+    def test_epc_setup_in_a_folder_of_files_without_a_checkout_asks_for_the_url_and_offers_no_new_repo(self):
         folder = self.folder("proj", **{"README.md": "# proj\n"})
-        flags = [line.rpartition("Flag: ")[2] for line in self.questions(self.setup(cwd=folder))]
-        self.assertEqual(flags, ["--url <url>", "--create <owner>/<name>", "--visibility public|private|internal",
-                                 "--commit <path>,...", "--adopt <repo>,...|none", "--check proj=<command>",
-                                 "--checkout-setup proj=<command>"])
         questions = self.questions(self.setup(cwd=folder))
-        self.assertIn("Default: alice/proj.", questions[1])
-        self.assertIn("Default: private.", questions[2])
-        self.assertIn("Default: proj, or with --url the cloned repo where adoptable.", questions[4])
+        self.assertEqual([line.rpartition("Flag: ")[2] for line in questions], ["--url <url>", "--adopt <repo>|none"])
+        self.assertIn("Default: none; required.", questions[0])
+        self.assertIn("Default: the cloned repo where adoptable.", questions[1])
+        self.assertEqual(self.refused("--plan", "--adopt", "none", cwd=folder),
+                         f"epc setup: {folder} is a folder of files and no checkout; name the repo to clone: --url <url>\n")
 
-    def test_epc_setups_default_first_commit_in_a_folder_holding_no_repo_lists_the_untracked_top_level_entries_gitignore_and_gitattributes_included_and_leaves_out_other_dotfiles_an_ignored_folder_and_a_nested_checkout(self):
-        folder = self.folder("proj", **{"README.md": "# proj\n", ".gitignore": "build/\n", ".gitattributes": "* text\n",
-                                        ".env": "SECRET=1\n"})
-        for sub in ("src", "build", ".cache"):
-            (folder / sub).mkdir()
-            (folder / sub / "file").write_text("x\n")
-        run("git", "init", "-q", "--separate-git-dir", self.dir / "vendor.git", folder / "vendor", cwd=self.dir)
-        (folder / "vendor" / "file").write_text("x\n")
-        self.assertEqual(setup.first_commit_paths(folder), [".gitattributes", ".gitignore", "README.md", "src"])
-        questions = self.questions(self.setup(cwd=folder))
-        self.assertIn("Default: .gitattributes,.gitignore,README.md,src.", questions[3])
+    def test_epc_setup_refuses_create_visibility_and_commit_as_unknown_options(self):
+        folder = self.folder("proj", **{"README.md": "# proj\n"})
+        for option in (["--create", "alice/proj"], ["--visibility", "private"], ["--commit", "README.md"]):
+            for mode in ([], ["--plan"], ["--apply"]):
+                with self.subTest(option=option, mode=mode):
+                    result = self.run_setup(*mode, *option, cwd=folder)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stderr, f"epc: unrecognized arguments: {' '.join(option)}; epc -h prints "
+                                                    "its usage\n")
+        self.assertEqual(self.host.writes, [])
 
     def test_epc_setup_plan_in_a_folder_of_checkouts_and_dotfiles_alone_prints_the_plan_of_epc_convert_worktrees_dry_run_in_place(self):
         folder = self.folder("project", **{".env": "x\n"})
@@ -253,19 +249,20 @@ class SetupTest(FolderTest):
                                  f"found: {beside}, a linked worktree outside a workspace\n"
                                  f"Run setup in its primary checkout: cd {app} && epc setup\n")
 
-    def test_epc_setup_in_a_checkout_without_origin_asks_for_a_new_repo_its_visibility_adoption_and_the_check(self):
+    def test_epc_setup_in_a_checkout_without_origin_prints_converts_refusal_the_users_fix_adding_its_origin_and_asks_no_question(self):
         app = self.checkout(self.outside / "app")
         git("remote", "remove", "origin", cwd=app)
-        out = self.setup(cwd=app)
-        self.assertIn(f"found: {app}, a checkout without origin\n", out)
-        flags = [line.rpartition("Flag: ")[2] for line in self.questions(out)]
-        self.assertEqual(flags, ["--create <owner>/<name>", "--visibility public|private|internal",
-                                 "--adopt <repo>,...|none", "--check app=<command>", "--checkout-setup app=<command>"])
-        out = self.setup("--plan", cwd=app)
-        self.assertIn("  create the private GitHub repo alice/app and push to it: gh repo create alice/app --source . "
-                      "--push --private\n", out)
-        self.assertIn(f"  move {app} to {app / 'main' / 'app'}\n", out)
-        self.assertNotIn("refused", out)
+        sub = app / "sub"
+        sub.mkdir()
+        for folder in (app, sub):
+            for mode in ([], ["--plan"]):
+                with self.subTest(folder=folder.name, mode=mode):
+                    out = self.setup(*mode, cwd=folder)
+                    self.assertIn(f"refused: {app} has no origin; add it: git -C {app} remote add origin <url> (the "
+                                  "user's fix)\n", out)
+                    self.assertNotIn("Questions:", out)
+                    self.assertNotIn(PLAN_CLOSING, out)
+                    self.assertTrue(out.endswith(" again.\n"), out)
 
     def test_epc_setup_prints_each_convert_refusal_with_its_fix_and_whose_fix_it_is(self):
         app = self.checkout(self.outside / "app")
@@ -298,26 +295,13 @@ class SetupTest(FolderTest):
                                   "(the agent's fix)\n", out)
                     self.assertNotIn(PLAN_CLOSING, out)
 
-    def test_epc_setup_in_a_subfolder_of_a_checkout_without_origin_names_the_new_repo_after_the_checkout(self):
-        app = self.checkout(self.outside / "app")
-        git("remote", "remove", "origin", cwd=app)
-        sub = app / "sub"
-        sub.mkdir()
-        questions = self.questions(self.setup(cwd=sub))
-        self.assertIn("Default: alice/app.", questions[0])
-        self.assertTrue(questions[2].endswith("Flag: --adopt <repo>,...|none"), questions)
-        self.assertIn("Default: app.", questions[2])
-        out = self.setup("--plan", cwd=sub)
-        self.assertIn(f"gh repo create alice/app --source {app} --push --private\n", out)
-        self.assertTrue(out.splitlines()[-1].endswith("--create alice/app --visibility private --adopt app"), out)
-
     def test_epc_setup_plan_closes_with_show_the_user_this_plan_once_they_confirm_run_epc_setup_apply_the_command_spelling_every_answer_defaults_included(self):
-        folder = self.folder("proj", **{"README.md": "# proj\n"})
-        out = self.setup("--plan", "--check", "proj=make test", cwd=folder)
+        self.host.repo("alice/app")
+        app = self.checkout(self.outside / "app", origin=GITHUB_URL)
+        out = self.setup("--plan", "--check", "app=make test", cwd=app)
         self.assertEqual(out.splitlines()[-1],
-                         f"{PLAN_CLOSING}epc setup --apply --create alice/proj --visibility private --commit README.md "
-                         "--adopt proj --check 'proj=make test'")
-        self.assertIn("  proj: check make test\n", out)
+                         f"{PLAN_CLOSING}epc setup --apply --adopt app --check 'app=make test'")
+        self.assertIn("  app: check make test\n", out)
 
     def test_epc_setup_and_epc_setup_plan_leave_every_file_and_ref_unchanged(self):
         self.host.repo("alice/app")
@@ -334,7 +318,7 @@ class SetupTest(FolderTest):
         unnamed = self.checkout(self.outside / "unnamed", "web")
         git("remote", "remove", "origin", cwd=unnamed)
         before = snapshot(self.outside)
-        for folder, answers in ((empty, ["--url", GITHUB_URL]), (files, []), (files, ["--url", GITHUB_URL]),
+        for folder, answers in ((empty, ["--url", GITHUB_URL]), (files, ["--url", GITHUB_URL]),
                                 (clones, []), (mixed, []), (app, []), (bare, []), (unnamed, [])):
             for mode in ([], ["--plan", *answers]):
                 with self.subTest(folder=folder.name, mode=mode):
@@ -393,8 +377,8 @@ class FrontEndTest(unittest.TestCase):
 
 
 class ApplyTest(FolderTest):
-    """epc setup --apply outside a workspace, served the fixture kit's releases, under no agent;
-    gh repo create pushes to a bare repo under github/; git reaches local repos alone."""
+    """epc setup --apply outside a workspace, served the fixture kit's releases, under no agent; git
+    reaches local repos alone."""
 
     def setUp(self):
         super().setUp()
@@ -402,7 +386,6 @@ class ApplyTest(FolderTest):
         self.env = dict(env, EPICYCLE_REMOTE=str(test_epicycle.REMOTE),
                         EPICYCLE_ARCHIVE=f"file://{test_epicycle.ARCHIVES}/{{commit}}.tar.gz",
                         GIT_ALLOW_PROTOCOL="file")
-        self.host.remotes = self.dir / "github"
         self.cli = dict(self.env, CLAUDECODE="1")
 
     def apply(self, *args, cwd, env=None):
@@ -485,23 +468,6 @@ class ApplyTest(FolderTest):
                 self.assertTrue(line.endswith(f"; then say: continue setup. A fresh session at {app} runs instead: "
                                               "epc setup --apply --adopt app --check 'app=make test'"), line)
 
-    def test_epc_setup_apply_in_a_folder_of_files_commits_the_commit_paths_makes_the_repo_with_gh_repo_create_in_the_visibility_given_and_converts_it_in_place(self):
-        folder = self.folder("proj", **{"README.md": "# proj\n", "notes.txt": "x\n", ".env": "x\n"})
-        out = self.apply("--create", "alice/proj", "--visibility", "public", "--commit", "README.md", "--adopt", "none",
-                         cwd=folder)
-        primary = folder / "main" / "proj"
-        self.assertWorkspace(folder, "proj")
-        self.assertEqual(git("log", "--format=%s", cwd=primary), "chore: start the repo")
-        self.assertEqual(git("ls-tree", "--name-only", "HEAD", cwd=primary), "README.md")
-        self.assertIn(("/stub/gh", ["repo", "create", "alice/proj", "--source", ".", "--push", "--public"]),
-                      self.host.writes)
-        self.assertEqual(self.host.answers["/repos/alice/proj"]["visibility"], "public")
-        bare = self.dir / "github" / "alice" / "proj.git"
-        self.assertEqual(git("rev-parse", "HEAD", cwd=bare), git("rev-parse", "HEAD", cwd=primary))
-        self.assertIn("run: epc convert --worktrees\n", out)
-        self.assertTrue(self.last(out).startswith(f"Restart the session in the workspace: restart your agent session "
-                                                  f"in {folder}"), out)
-
     def test_epc_setup_apply_converts_a_folder_of_checkouts_and_dotfiles_alone_in_place_the_folder_staying_the_workspace_root(self):
         folder = self.folder("project", **{".env": "x\n"})
         self.checkout(folder / "app")
@@ -533,21 +499,46 @@ class ApplyTest(FolderTest):
         self.assertTrue((primary / "README.md").is_file())
 
     def test_epc_setup_apply_runs_no_building_step_whose_flag_the_command_leaves_out_and_without_adopt_or_an_open_adoption_issue_prints_the_plan_and_stops(self):
-        files = self.folder("files", **{"README.md": "# files\n"})
         app = self.checkout(self.outside / "app")
-        unnamed = self.checkout(self.outside / "unnamed", "web")
-        git("remote", "remove", "origin", cwd=unnamed)
+        mixed = self.folder("mixed", **{"notes.txt": "x\n"})
+        self.checkout(mixed / "lib", "lib")
         before = snapshot(self.outside)
-        for folder, args in ((files, ["--adopt", "none"]), (files, ["--create", "alice/files", "--adopt", "none"]),
-                             (files, ["--commit", "README.md", "--adopt", "none"]), (unnamed, ["--adopt", "none"]),
-                             (app, [])):
+        for folder, args in ((app, []), (mixed, ["--adopt", "none"])):
             with self.subTest(folder=folder.name, args=args):
                 out = self.apply(*args, cwd=folder)
                 self.assertIn("the plan:\n", out)
-                self.assertTrue(self.last(out).startswith(PLAN_CLOSING), out)
                 self.assertEqual(self.ran(out), [])
                 self.assertEqual(snapshot(self.outside), before)
         self.assertEqual(self.host.writes, [])
+
+    def test_epc_setup_apply_in_a_checkout_without_origin_changes_nothing(self):
+        app = self.checkout(self.outside / "app")
+        git("remote", "remove", "origin", cwd=app)
+        unborn = self.folder("unborn", **{"README.md": "# unborn\n"})
+        run("git", "init", "-q", unborn, cwd=self.dir)
+        before = snapshot(self.outside)
+        for folder in (app, unborn):
+            for args in ([], ["--adopt", "none"]):
+                with self.subTest(folder=folder.name, args=args):
+                    out = self.apply(*args, cwd=folder)
+                    self.assertIn(f"refused: {folder} has no origin; add it: git -C {folder} remote add origin <url> "
+                                  "(the user's fix)\n", out)
+                    self.assertEqual(self.ran(out), [])
+                    self.assertEqual(snapshot(self.outside), before)
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_setup_apply_runs_neither_git_init_nor_gh(self):
+        self.host.repo("alice/app")
+        dots = self.folder("dots", **{".env": "x\n"})
+        url = str(self.remote())
+        app = self.checkout(self.outside / "app", origin=GITHUB_URL)
+        for folder, args in ((dots, ["--url", url, "--adopt", "none"]), (app, ["--adopt", "app"])):
+            with self.subTest(folder=folder.name):
+                out = self.apply(*args, cwd=folder)
+                self.assertTrue(self.ran(out), out)
+                for line in self.ran(out):
+                    self.assertFalse(line.startswith(("run: git init", "run: gh ")), line)
+        self.assertEqual([path for path, _ in self.host.writes if path == "/stub/gh"], [])
 
     def mixed_since_planned(self):
         """A folder of checkouts planned to convert in place, now holding other files too."""
@@ -598,8 +589,8 @@ class ApplyTest(FolderTest):
         self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_setup_apply_rerun_after_the_conversion_skips_the_building_step_and_continues_in_the_workspace(self):
-        folder = self.folder("proj", **{"README.md": "# proj\n"})
-        args = ["--create", "alice/proj", "--visibility", "private", "--commit", "README.md", "--adopt", "none"]
+        folder = self.checkout(self.outside / "app")
+        args = ["--adopt", "none"]
         self.apply(*args, cwd=folder)
         before = snapshot(folder)
         out = self.apply(*args, cwd=folder)
@@ -608,68 +599,6 @@ class ApplyTest(FolderTest):
         self.assertIn(f"\n{READY}\n", out)
         self.assertNotIn(PLAN_CLOSING, out)
         self.assertEqual(snapshot(folder), before)
-        self.assertEqual(sum(path == "/stub/gh" for path, _ in self.host.writes), 1)
-
-    def test_epc_setup_apply_rerun_after_the_new_repo_takes_up_from_the_conversion(self):
-        folder = self.folder("proj", **{"README.md": "# proj\n"})
-        run("git", "init", "-q", folder, cwd=self.dir)
-        git("add", "README.md", cwd=folder)
-        git("commit", "-qm", "chore: start the repo", cwd=folder)
-        git("remote", "add", "origin", "https://github.com/alice/proj.git", cwd=folder)
-        out = self.apply("--create", "alice/proj", "--visibility", "private", "--commit", "README.md", "--adopt", "none",
-                         cwd=folder)
-        self.assertEqual(self.ran(out), ["run: epc convert --worktrees"])
-        self.assertWorkspace(folder, "proj")
-
-    def test_epc_setup_apply_rerun_after_the_first_commit_failed_commits_makes_the_repo_and_converts(self):
-        folder = self.folder("proj", **{"README.md": "# proj\n"})
-        hooks = self.dir / "failing-hooks"
-        hooks.mkdir()
-        (hooks / "pre-commit").write_text("#!/bin/sh\nexit 1\n")
-        (hooks / "pre-commit").chmod(0o755)
-        args = ["--create", "alice/proj", "--visibility", "private", "--commit", "README.md", "--adopt", "none"]
-        failing = dict(self.env, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.hooksPath", GIT_CONFIG_VALUE_0=str(hooks))
-        result = self.run_setup("--apply", *args, cwd=folder, env=failing)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn(f"then run epc setup --apply {' '.join(args)}\n", result.stderr)
-        self.assertIsNone(run("git", "rev-parse", "--verify", "-q", "HEAD", cwd=folder, check=False,
-                              env=self.env).stdout.strip() or None)
-        self.assertEqual(self.host.writes, [])
-        out = self.apply(*args, cwd=folder)
-        self.assertEqual(self.ran(out), ["run: git add -- README.md", "run: git commit -q -m 'chore: start the repo'",
-                                         "run: gh repo create alice/proj --source . --push --private",
-                                         "run: epc convert --worktrees"])
-        self.assertWorkspace(folder, "proj")
-        self.assertEqual(git("log", "--format=%s", cwd=folder / "main" / "proj"), "chore: start the repo")
-        self.assertIn(f"runs instead: epc setup --apply {' '.join(args)}", self.last(out))
-
-    def test_epc_setup_takes_an_unborn_checkout_without_origin_from_its_questions_through_its_plan_to_the_conversion(self):
-        folder = self.folder("proj", **{"README.md": "# proj\n", ".env": "x\n"})
-        run("git", "init", "-q", folder, cwd=self.dir)
-        flags = [line.rpartition("Flag: ")[2] for line in self.questions(self.setup(cwd=folder))]
-        self.assertEqual(flags[:3], ["--create <owner>/<name>", "--visibility public|private|internal",
-                                     "--commit <path>,..."])
-        self.assertIn("Default: README.md.", self.questions(self.setup(cwd=folder))[2])
-        plan = self.setup("--plan", cwd=folder)
-        self.assertIn("  commit README.md: git add -- README.md && git commit -m 'chore: start the repo'\n", plan)
-        command = self.last(plan).removeprefix(PLAN_CLOSING)
-        self.assertEqual(command, "epc setup --apply --create alice/proj --visibility private --commit README.md "
-                                  "--adopt proj")
-        out = self.apply(*shlex.split(command)[3:], cwd=folder)
-        self.assertEqual(self.ran(out), ["run: git add -- README.md", "run: git commit -q -m 'chore: start the repo'",
-                                         "run: gh repo create alice/proj --source . --push --private",
-                                         "run: epc convert --worktrees"])
-        self.assertWorkspace(folder, "proj")
-        self.assertEqual(git("ls-tree", "--name-only", "HEAD", cwd=folder / "main" / "proj"), "README.md")
-
-    def test_epc_setup_apply_refuses_the_new_repos_answers_in_a_lone_clone_whose_origin_predates_setup(self):
-        app = self.checkout(self.outside / "app")
-        before = snapshot(self.outside)
-        result = self.run_setup("--apply", "--create", "alice/app", "--adopt", "none", cwd=app)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertEqual(result.stderr, f"epc setup: {app} is a lone clone, which takes no --create; drop it, as epc "
-                                        "setup's questions show\n")
-        self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_setup_apply_in_a_workspace_without_repos_adds_the_repo(self):
         ws = self.folder("ws")

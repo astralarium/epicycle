@@ -9,9 +9,8 @@ epc setup [--plan <answers> | --apply <answers> [--end <repo>]]
   --plan prints each step --apply takes, ending with the --apply command. Both write nothing; setup
   runs the newest release. --apply runs each step still missing, a rerun resuming, up to each adopted
   repo's adoption task committed, and ends with the action items and the deliver skill's next step.
-  --end <repo> ends that repo's adoption. <answers>: --url <url>, --create <owner>/<name>,
-  --visibility public|private|internal, --commit <path>,…, --dir <dir>, --adopt <repo>,…|none, and
-  the repeatable --check <repo>=<command> and --checkout-setup <repo>=<command>.
+  --end <repo> ends that repo's adoption. <answers>: --url <url>, --dir <dir>, --adopt <repo>,…|none,
+  and the repeatable --check <repo>=<command> and --checkout-setup <repo>=<command>.
 
 epc init [<dir>]
   Build an empty workspace in <dir> (default: here), pinned at the newest release.
@@ -1210,9 +1209,6 @@ def main():
     mode.add_argument("--apply", action="store_true")
     sub.add_argument("--end", metavar="REPO")
     sub.add_argument("--url")
-    sub.add_argument("--create", metavar="OWNER/NAME")
-    sub.add_argument("--visibility", choices=("public", "private", "internal"))
-    sub.add_argument("--commit", metavar="PATH,…")
     sub.add_argument("--dir")
     sub.add_argument("--adopt", metavar="REPO,…|none")
     sub.add_argument("--check", action="append", metavar="REPO=COMMAND")

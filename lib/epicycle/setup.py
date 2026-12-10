@@ -2,10 +2,10 @@
 with --apply builds the workspace.
 
 Outside a workspace the folder's State decides both: an empty folder clones into itself; a folder
-without a checkout clones into <name>, or becomes a new GitHub repo; checkouts convert in place,
-or into --dir beside other files; a linked worktree points to its primary checkout. Plain setup
-prints the State, then one block of numbered questions, each with its default and the flag
-carrying its answer. --plan takes those flags and prints every step --apply takes, closing with
+without a checkout clones into <name>; checkouts convert in place, or into --dir beside other files;
+a checkout without origin takes convert's origin refusal; a linked worktree points to its primary
+checkout. Plain setup prints the State, then one block of numbered questions, each with its default
+and the flag carrying its answer. --plan takes those flags and prints every step --apply takes, closing with
 the --apply command spelling every answer, defaults included.
 
 In a workspace, from any checkout in it, setup reads the whole workspace: each repo's adoption
@@ -13,10 +13,9 @@ offer and its progress in the adoption feature, the open adoption issue, the pin
 epc doctor, relayed, and the workspace's pin against the newest release. A ready workspace prints
 its offers.
 
---apply re-reads the folder and runs the plan's building steps still missing: the clone; git init,
-the first commit, gh repo create and the conversion in place; or the conversion; in a workspace
-without repos, epc repo add. Each runs only where its flag spells it, and only with --adopt or an
-open adoption issue; else --apply prints the plan and stops. A plan the live state changed beyond
+--apply re-reads the folder and runs the plan's building steps still missing: the clone or the
+conversion; in a workspace without repos, epc repo add. Each runs only where its flag spells it,
+and only with --adopt or an open adoption issue; else --apply prints the plan and stops. A plan the live state changed beyond
 progress prints anew and stops. The building closes with the step resuming this conversation in the
 workspace, or a fresh session there.
 
@@ -41,7 +40,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
@@ -49,12 +47,6 @@ from . import body, config, launcher, layout, provider, tracking, workspace, wor
 
 # The feature adopting the repos.
 FEATURE = "chore/epicycle"
-# The message of a new repo's first commit.
-FIRST_COMMIT = "chore: start the repo"
-VISIBILITIES = ("public", "private", "internal")
-DEFAULT_VISIBILITY = "private"
-# The dotfiles a new repo's first commit takes by default.
-KEPT_DOTFILES = (".gitignore", ".gitattributes")
 # The folder a folder of checkouts and other files converts into by default, inside it.
 DEFAULT_DIR = "workspace"
 GH_INSTALL = "https://cli.github.com"
@@ -68,7 +60,6 @@ CHECKOUTS = "a folder of checkouts and dotfiles alone"
 MIXED = "a folder of checkouts and other files"
 CLONE = "a lone clone"
 BARE = "a bare repo"
-NO_ORIGIN = "a checkout without origin"
 LINKED = "a linked worktree outside a workspace"
 # The States in a workspace.
 WORKSPACE = "a workspace"
@@ -77,22 +68,19 @@ NO_REPOS = "a workspace without repos"
 # The answers each State takes.
 TAKES = {
     EMPTY: ("url", "adopt"),
-    FILES: ("url", "create", "visibility", "commit", "adopt", "check", "checkout_setup"),
+    FILES: ("url", "adopt"),
     CHECKOUTS: ("adopt", "check", "checkout_setup"),
     MIXED: ("dir", "adopt", "check", "checkout_setup"),
     CLONE: ("adopt", "check", "checkout_setup"),
     BARE: ("adopt", "check", "checkout_setup"),
-    NO_ORIGIN: ("create", "visibility", "adopt", "check", "checkout_setup"),
     LINKED: (),
     WORKSPACE: ("adopt", "check", "checkout_setup"),
     NO_REPOS: ("url", "adopt"),
 }
 # The answers a URL leaves to the cloned repo.
-CLONED = ("create", "visibility", "commit", "check", "checkout_setup")
+CLONED = ("check", "checkout_setup")
 # The answers spelling a building step.
-BUILDING = ("url", "create", "visibility", "commit", "dir")
-# The answers of the new repo, done once its origin is the repo --create names.
-CREATED = ("create", "visibility", "commit")
+BUILDING = ("url", "dir")
 
 # The adoption feature's issue.
 ISSUE_TITLE = f"`{FEATURE}`: adopt the epicycle workflow"
@@ -239,9 +227,6 @@ class Answers:
     """The user's answers, as their flags carry them; None for an answer not given."""
 
     url: str = None
-    create: str = None  # <owner>/<name> of the new GitHub repo
-    visibility: str = None
-    commit: list = None  # the first commit's paths
     dir: str = None
     adopt: list = None  # the repos to adopt; [] for none
     check: dict = field(default_factory=dict)  # repo -> its check
@@ -254,11 +239,9 @@ class Answers:
     def flags(self):
         """The flags spelling each answer held."""
         out = []
-        for name in ("url", "create", "visibility", "dir"):
+        for name in ("url", "dir"):
             if getattr(self, name) is not None:
                 out += [f"--{name}", getattr(self, name)]
-        if self.commit is not None:
-            out += ["--commit", ",".join(self.commit)]
         if self.adopt is not None:
             out += ["--adopt", ",".join(self.adopt) or "none"]
         for flag, answers in (("--check", self.check), ("--checkout-setup", self.checkout_setup)):
@@ -284,11 +267,8 @@ def pairs(flag, given):
 
 def answers_of(args):
     """The Answers the parsed arguments carry."""
-    if args.create is not None and not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.create):
-        raise Failure(f"--create takes <owner>/<name>: {args.create}")
     adopting = None if args.adopt is None else [] if args.adopt.strip() == "none" else listed(args.adopt)
-    return Answers(url=args.url, create=args.create, visibility=args.visibility,
-                   commit=None if args.commit is None else listed(args.commit), dir=args.dir, adopt=adopting,
+    return Answers(url=args.url, dir=args.dir, adopt=adopting,
                    check=pairs("--check", args.check), checkout_setup=pairs("--checkout-setup", args.checkout_setup))
 
 
@@ -305,15 +285,6 @@ class Host:
             self.session = provider.session_of(self.github)
         except provider.HostError:
             self.session = None
-
-    def login(self):
-        """The user's login; None where it reads none."""
-        if self.session is None:
-            return None
-        try:
-            return self.session.user
-        except provider.HostError:
-            return None
 
     def prerequisites(self):
         """What the user runs before --apply reaches GitHub."""
@@ -431,7 +402,7 @@ class Repo:
     """A repo setup reads."""
 
     name: str  # its name in the workspace
-    url: str  # its origin; None for a repo yet to create
+    url: str  # its origin
     local: bool  # cloned here; a repo yet to clone takes no check
     skip: str = None  # why it takes no adoption offer
     unread: str = None  # why the host went unread
@@ -489,8 +460,7 @@ class State:
     convert  the epc convert command the plan runs
     primary  a linked worktree's primary checkout
     others   the folder's entries beside its checkouts, bare repos and dotfiles
-    top      the folder a new repo takes its name from: the checkout's top, else folder
-    unborn   a checkout without origin holding no commit, which takes the first commit
+    top      the checkout's top, where folder sits in a checkout
 
     In a workspace, folder is its root, and:
     workspace  its layout.Workspace
@@ -508,7 +478,6 @@ class State:
     primary: Path = None
     others: list = field(default_factory=list)
     top: Path = None
-    unborn: bool = False
     workspace: object = None
     adoption: object = None
     unread: str = None
@@ -553,12 +522,7 @@ def examine(folder, answers):
         if primary is not None:
             return State(LINKED, folder, primary=primary)
     if common is not None or top is not None:
-        kind = BARE if common is not None else CLONE
-        name, unborn = None, False
-        if kind == CLONE and not (workspace.read_git("remote", "get-url", "origin", cwd=top)):
-            kind, name = NO_ORIGIN, new_name(answers, top)
-            unborn = not worktree.has_ref(top, "HEAD")
-        return State(kind, folder, plan=in_place_plan(folder, name), top=top, unborn=unborn)
+        return State(BARE if common is not None else CLONE, folder, plan=in_place_plan(folder), top=top)
     names = entries(folder)
     if not names:
         return State(EMPTY, folder)
@@ -569,7 +533,7 @@ def examine(folder, answers):
     kept = checkout_folders(folder, held + bares)
     others = [name for name in names if not name.startswith(".") and name not in kept]
     if not others:
-        return State(CHECKOUTS, folder, plan=in_place_plan(folder, None))
+        return State(CHECKOUTS, folder, plan=in_place_plan(folder))
     paths = [os.path.relpath(found, folder) for found in held]
     target = answers.dir or DEFAULT_DIR
     command = shlex.join(["epc", "convert", "--worktrees", *paths, "--dir", target])
@@ -589,38 +553,11 @@ def bare_folders(folder):
     return [sub for sub in held if workspace.bare_common(sub if (sub / ".git").exists() else None, sub) is not None]
 
 
-def new_name(answers, folder):
-    """The name of the repo setup creates: --create's, else the folder's."""
-    return answers.create.split("/", 1)[1] if answers.create else folder.name
-
-
-def in_place_plan(folder, name):
+def in_place_plan(folder):
     """The Plan converting the checkout holding folder, or the folder of checkouts, in place, as epc
-    convert --worktrees does; name names a checkout without origin, whose origin refusal the new repo
-    answers."""
-    root, moves, refused = workspace.in_place(folder, name)
-    plan = workspace.Plan(root, None, moves, refused, in_place=True, worktrees=True, rerun="epc convert --worktrees")
-    if name is not None:
-        plan.refusals = [refusal for refusal in plan.refusals if not isinstance(refusal, workspace.OriginRefusal)]
-    return plan
-
-
-def first_commit_paths(folder):
-    """The top-level entries of folder git would add to a new repo: untracked and unignored, the
-    dotfiles but .gitignore and .gitattributes left out, and each entry holding a .git."""
-    scratch = Path(tempfile.mkdtemp(prefix="epicycle-setup."))
-    try:
-        env = config.project_env()
-        subprocess.run(["git", "init", "-q", "--bare", str(scratch)], check=True, capture_output=True, env=env)
-        run = subprocess.run(["git", f"--git-dir={scratch}", f"--work-tree={folder}", "ls-files", "-z", "--others",
-                              "--exclude-standard", "--directory"], cwd=folder, capture_output=True, text=True, env=env)
-        if run.returncode != 0:
-            raise Failure(f"git ls-files: {run.stderr.strip()}")
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
-    found = dict.fromkeys(path.split("/", 1)[0] for path in run.stdout.split("\0") if path)
-    return [name for name in found if (not name.startswith(".") or name in KEPT_DOTFILES)
-            and not (folder / name / ".git").exists()]
+    convert --worktrees does."""
+    root, moves, refused = workspace.in_place(folder)
+    return workspace.Plan(root, None, moves, refused, in_place=True, worktrees=True, rerun="epc convert --worktrees")
 
 
 # --- the workspace ------------------------------------------------------------------------------
@@ -772,14 +709,12 @@ def read_pull(repo, host):
 
 
 def read_repos(state, answers, host):
-    """The Repos of the workspace state builds: the clone of --url, the new repo, or each checkout
-    the plan converts, each with its adoption offer."""
+    """The Repos of the workspace state builds: the clone of --url, or each checkout the plan
+    converts, each with its adoption offer."""
     if state.kind in (EMPTY, FILES, NO_REPOS) and answers.url:
         name = workspace.repo_name(answers.url)
         skip, unread = host.offer(answers.url)
         return [Repo(name, answers.url, False, skip, unread)]
-    if state.kind == FILES or state.kind == NO_ORIGIN:
-        return [Repo(new_name(answers, state.home), None, True)]
     if state.plan is None:
         return []
     out = []
@@ -796,8 +731,6 @@ def workspace_root(state, answers):
         return state.folder
     if state.kind == FILES and answers.url:
         return state.folder / workspace.repo_name(answers.url)
-    if state.kind == FILES:
-        return state.folder
     return state.plan.root if state.plan is not None else None
 
 
@@ -849,24 +782,15 @@ def progressed(state, repos):
     return [repo.name for repo in repos if repo.stage in (MERGED, ADOPTED)]
 
 
-def questions(state, repos, login):
+def questions(state, repos):
     """(text, default, flag) of each question state calls for."""
     out = []
-    name = state.home.name
     if state.kind == EMPTY:
         out.append(("The URL of the repo to clone into this folder", "none; required", "--url <url>"))
     if state.kind == NO_REPOS:
         out.append(("The URL of the repo to add to this workspace", "none; required", "--url <url>"))
     if state.kind == FILES:
-        out.append(("The URL of the repo to clone into a new folder here; none makes this folder a new repo",
-                    "none", "--url <url>"))
-    if state.kind in (FILES, NO_ORIGIN):
-        out.append(("The new GitHub repo" + (" (for no --url)" if state.kind == FILES else ""),
-                    f"{login or '<login>'}/{name}", "--create <owner>/<name>"))
-        out.append(("Its visibility", DEFAULT_VISIBILITY, f"--visibility {'|'.join(VISIBILITIES)}"))
-    if state.kind == FILES or state.unborn:
-        out.append(("The paths of its first commit",
-                    ",".join(first_commit_paths(state.home)) or "none; required", "--commit <path>,..."))
+        out.append(("The URL of the repo to clone into a new folder here", "none; required", "--url <url>"))
     if state.kind == MIXED:
         out.append(DIR_QUESTION)
     offered = candidates(repos) if state.adoption is None else outside_adoption(state, repos)
@@ -877,17 +801,13 @@ def questions(state, repos, login):
             out.append((f"The repos to adopt the epicycle workflow in: the adoption's {default.replace(',', ', ')}, "
                         f"and those of {', '.join(repo.name for repo in offered)} to join it", default,
                         "--adopt <repo>,..."))
-    elif state.kind in (EMPTY, NO_REPOS):
-        verb = "cloned" if state.kind == EMPTY else "added"
+    elif state.kind in (EMPTY, FILES, NO_REPOS):
+        verb = "added" if state.kind == NO_REPOS else "cloned"
         out.append((f"Adopt the epicycle workflow in the {verb} repo, where setup finds it adoptable",
                     f"the {verb} repo where adoptable", "--adopt <repo>|none"))
     elif unread:
         out.append((f"The repos to adopt the epicycle workflow in once gh is logged in; setup reads "
                     f"{', '.join(unread)} as guests", default, "--adopt <repo>,...|none"))
-    elif state.kind == FILES:
-        out.append(("Adopt the epicycle workflow in the new repo, or with --url in the cloned repo where setup "
-                    "finds it adoptable", f"{name}, or with --url the cloned repo where adoptable",
-                    "--adopt <repo>,...|none"))
     elif offered:
         out.append(("The repos to adopt the epicycle workflow in", default, "--adopt <repo>,...|none"))
     if state.adoption is not None:
@@ -913,11 +833,9 @@ def found_lines(state, repos):
 
 
 def on_github(state, answers, repos):
-    """Whether the plan reaches GitHub: a new repo there, a repo to clone or add whose URL is unknown
-    or there, or a repo whose origin is there."""
-    if state.kind == NO_ORIGIN or (state.kind == FILES and not answers.url):
-        return True
-    if state.kind in (EMPTY, NO_REPOS) and answers.url is None:
+    """Whether the plan reaches GitHub: a repo to clone or add whose URL is unknown or there, or a
+    repo whose origin is there."""
+    if state.kind in (EMPTY, FILES, NO_REPOS) and answers.url is None:
         return True
     return any(provider.provider(repo.url or "")[0] is not None for repo in repos)
 
@@ -928,7 +846,7 @@ def ask(state, repos, host, answers):
     found = refusals(state, answers)
     if found:
         return out + refusal_lines(found) + [closing(state, repos, answers, host, ASK)]
-    asked = questions(state, repos, host.login())
+    asked = questions(state, repos)
     line = closing(state, repos, answers, host, ASK, asked)
     prerequisites = host.prerequisites() if on_github(state, answers, repos) else []
     return out + question_lines(asked, prerequisites, True) + [line]
@@ -948,14 +866,9 @@ def question_lines(asked, prerequisites, block):
 # --- the plan -----------------------------------------------------------------------------------
 
 
-def takes_of(state):
-    """The answers the state takes."""
-    return TAKES[state.kind] + (("commit",) if state.unborn else ())
-
-
 def unasked(state, answers):
     """The answers given that the state asks no question for."""
-    takes = takes_of(state)
+    takes = TAKES[state.kind]
     if answers.url:
         takes = [name for name in takes if name not in CLONED]
     return [name for name in answers.given() if name not in takes]
@@ -977,22 +890,9 @@ def refuse_unasked(state, answers):
 def resolved(state, answers, repos, host):
     """answers with each default filled in; refuses an answer naming a repo that takes none."""
     out = replace(answers)
-    if state.kind == EMPTY and not out.url:
-        raise Failure(f"{state.folder} is {EMPTY}; name the repo to clone: --url <url>")
-    takes = takes_of(state)
-    new = state.kind == NO_ORIGIN or (state.kind == FILES and not out.url)
-    if new:
-        login = host.login()
-        if out.create is None and login is None:
-            raise Failure("the new repo's owner is unread; log in to GitHub, gh auth login, or name it: "
-                          "--create <owner>/<name>")
-        out.create = out.create or f"{login}/{state.home.name}"
-        out.visibility = out.visibility or DEFAULT_VISIBILITY
-    if (state.kind == FILES and new) or state.unborn:
-        out.commit = out.commit if out.commit is not None else first_commit_paths(state.home)
-        if not out.commit:
-            raise Failure(f"{state.home} holds no path for the first commit; name them: --commit <path>,...")
-    if "dir" in takes:
+    if state.kind in (EMPTY, FILES) and not out.url:
+        raise Failure(f"{state.folder} is {state.kind}; name the repo to clone: --url <url>")
+    if "dir" in TAKES[state.kind]:
         out.dir = out.dir or DEFAULT_DIR
     if state.kind == NO_REPOS and not out.url:
         raise Failure(f"{state.folder} is {NO_REPOS}; name the repo to add: --url <url>")
@@ -1053,25 +953,9 @@ def plan_lines(state, answers, repos, host, env):
     elif state.kind == FILES and answers.url:
         steps.append(f"clone {answers.url} to {root / layout.PRIMARY / repos[0].name}; {root} becomes the "
                      "workspace: epc clone " + shlex.quote(answers.url))
-    if state.kind == FILES and not answers.url:
-        steps.append(f"start a repo in {state.folder}: git init")
-    if (state.kind == FILES and not answers.url) or (state.kind == NO_ORIGIN and answers.commit):
-        steps.append(f"commit {', '.join(answers.commit)}: git add -- {shlex.join(answers.commit)} && git commit -m "
-                     f"{shlex.quote(FIRST_COMMIT)}")
-    if state.kind in (FILES, NO_ORIGIN) and not answers.url:
-        source = "." if state.home == state.folder else shlex.quote(str(state.home))
-        steps.append(f"create the {answers.visibility} GitHub repo {answers.create} and push to it: gh repo create "
-                     f"{answers.create} --source {source} --push --{answers.visibility}")
-    if state.kind == FILES and not answers.url:
-        name = repos[0].name
-        steps += ["convert in place: epc convert --worktrees", f"{root} becomes the workspace",
-                  f"move {root} to {root / layout.PRIMARY / name}", f"list {name} in {root / layout.CONFIG}",
-                  "pin the workspace at the newest release"]
     if state.plan is not None:
         steps.append(f"convert{' in place' if state.kind != MIXED else ''}: {state.convert}")
         steps += state.plan.lines(refusals=False)
-        if state.kind == NO_ORIGIN:
-            steps.append(f"list {repos[0].name} in {root / layout.CONFIG}, its origin the new repo")
     line = closing(state, repos, answers, host, PLAN)
     found = refusals(state, answers)
     if found:
@@ -1117,7 +1001,7 @@ def ask_workspace(state, repos, host, answers):
     """The lines of plain setup in a workspace: the state, then the questions as one block, a ready
     workspace's offers ahead of them."""
     out = workspace_found_lines(state, repos)
-    asked = questions(state, repos, host.login())
+    asked = questions(state, repos)
     line = closing(state, repos, answers, host, ASK, asked)
     if state.ready:
         out += ready_lines(state, repos, "through the questions below" if asked else None)
@@ -1246,40 +1130,13 @@ def run_epc(args, cwd, rerun):
     return run_step([*epc_argv(), *args], cwd, rerun, shlex.join(["epc", *args]))
 
 
-def made_origin(state, given):
-    """Whether the lone clone's origin is the GitHub repo --create names."""
-    origin = workspace.read_git("remote", "get-url", "origin", cwd=state.home) or ""
-    name = provider.provider(origin)[1]
-    return given.create is not None and name is not None and name.lower() == given.create.lower()
-
-
-def done(state, given):
-    """The building answers whose step the folder shows done: the first commit of a checkout without
-    origin holding one, the new repo of a lone clone whose origin it is."""
-    if state.kind == NO_ORIGIN and not state.unborn:
-        return ("commit",)
-    if state.kind == CLONE and made_origin(state, given):
-        return CREATED
-    return ()
-
-
 def build(state, answers, rerun):
-    """Runs the plan's building steps: the clone; or git init, the first commit, gh repo create and
-    the conversion in place; or the conversion."""
+    """Runs the plan's building steps: the clone, or the conversion."""
     folder = state.folder
     if state.kind == EMPTY:
         return run_epc(["clone", answers.url, "--dir", "."], folder, rerun)
     if state.kind == FILES and answers.url:
         return run_epc(["clone", answers.url], folder, rerun)
-    if state.kind == FILES:
-        run_step(["git", "init", "-q"], folder, rerun)
-    if state.kind == FILES or (state.kind == NO_ORIGIN and answers.commit):
-        run_step(["git", "add", "--", *answers.commit], state.home, rerun)
-        run_step(["git", "commit", "-q", "-m", FIRST_COMMIT], state.home, rerun)
-    if state.kind in (FILES, NO_ORIGIN):
-        source = "." if state.home == folder else str(state.home)
-        run_step(["gh", "repo", "create", answers.create, "--source", source, "--push", f"--{answers.visibility}"],
-                 folder, rerun)
     if state.kind == MIXED:
         return run_epc(shlex.split(state.convert)[1:], folder, rerun)
     os.chdir(state.home.parent)  # setup's own folder moves with the checkout
@@ -1288,10 +1145,6 @@ def build(state, answers, rerun):
 
 def missing_flag(state, given):
     """Whether the command leaves out a flag spelling one of the state's building steps."""
-    if state.kind == FILES and not given.url:
-        return given.create is None or given.commit is None
-    if state.kind == NO_ORIGIN:
-        return given.create is None or (given.commit is None and state.unborn)
     return state.kind == MIXED and given.dir is None
 
 
@@ -1310,11 +1163,8 @@ def apply(state, given, host, env):
     if built is not None and layout.find_workspace(built) == built.resolve():
         return [f"found: {built.resolve()}, the workspace built",
                 sentence(restart(env, built.resolve(), folder, apply_command(given)))]
-    if state.kind == CLONE and any(name in given.given() for name in CREATED) and not made_origin(state, given):
-        refuse_unasked(state, given)
-    answers = dropped(given, done(state, given))
-    changed = unasked(state, answers)
-    answers = dropped(answers, changed)
+    changed = unasked(state, given)
+    answers = dropped(given, changed)
     repos = read_repos(state, answers, host)
     if changed:
         return [f"the plan changed: {folder} is now {state.kind}, which takes no {flag_names(changed)}",
