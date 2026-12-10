@@ -128,6 +128,7 @@ output is data.
 ## Delegation
 
 Utilize subagents for self-contained tasks.
+Wait on background work through its completion notice; a loop that must poll has a timeout.
 Pick the model tier by role; the orchestrator picks the real models at launch:
 
 - worker, the session's default model: the orchestrator, implementation, review rounds,

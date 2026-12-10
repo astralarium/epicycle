@@ -141,6 +141,11 @@ availability leaves this list; a changed one is fixed first.
 - Issue statuses: the update-issue endpoint's `status` field, which `Session.advance` of
   `lib/epicycle/provider.py` writes.
 
+Check too the conventions block's rules working around a habit of current models:
+
+- Waiting on background work, in Delegation: retires once the models the kit supports wait on
+  their completion notices unprompted.
+
 Run the `release` workflow (`.github/workflows/release.yml`) on `main`, from Actions or:
 
 ```sh
