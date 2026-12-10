@@ -5,7 +5,7 @@ Usage: epc [--kit <version>] <command> [<arguments>]
   Bare epc lists the commands; epc <command> -h, its summary and paragraph; --kit runs that release.
 
 epc setup [--plan | --apply | --end <repo>]
-  Print the folder's state and questions, each with its default and JSON key; --plan prints each
+  Check Python 3.9+ and gh's login, then print the folder's state and questions. --plan prints each
   step --apply takes and the --apply command; both write nothing. --apply builds the workspace in
   dir (default: here), adds and moves what the answers name, commits each adopted repo's adoption
   task, then prints the action items and the next step; a rerun resumes. --end <repo> ends that

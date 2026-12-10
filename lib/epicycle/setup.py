@@ -21,6 +21,9 @@ each committed. Setup ends there; the deliver skill reviews and lands each task.
 setup or check stops in one line. After a merge: epc sync. It closes with the action items and the
 next step.
 
+Each mode first checks Python 3.9 or later and gh, on PATH and logged in: plain setup and --plan
+list what is missing and stop; --apply and --end refuse, naming the first.
+
 --end <repo> ends that repo's adoption: closes its PR, marks its lines Ended, removes its worktrees
 and local branches, and closes the issue where it was the last repo.
 
@@ -47,6 +50,8 @@ from . import body, config, launcher, layout, provider, tracking, workspace, wor
 # The feature adopting the repos.
 FEATURE = "chore/epicycle"
 GH_INSTALL = "https://cli.github.com"
+# The oldest Python the kit runs on.
+PYTHON_FLOOR = (3, 9)
 
 # The States outside a workspace.
 EMPTY = "a folder with no entry"
@@ -160,9 +165,6 @@ ASK, PLAN, APPLY = "ask", "plan", "apply"
 # Plain setup's closing: with questions, without.
 ASK_LINE = "Ask the user all of them in one message, then run epc setup --plan with the answers as JSON on stdin."
 PLAN_LINE = "Run epc setup --plan with the default answers as JSON on stdin."
-
-# Why the adoption issue went unread with gh logged out.
-LOGIN_WAIT = "unread until gh auth login"
 
 # The text setup reads of the lines of bin/epc's doctor, each beside the line it stands for.
 DOCTOR = {
@@ -377,12 +379,6 @@ class Host:
         except provider.HostError:
             self.session = None
 
-    def prerequisites(self):
-        """What the user runs before --apply reaches GitHub."""
-        if not self.gh:
-            return [f"install gh ({GH_INSTALL}), then gh auth login"]
-        return [] if self.session is not None else ["gh auth login"]
-
     def offer(self, url):
         """(the status of the repo at url that takes no adoption offer, why the host went unread), each
         None where none holds: no origin, off GitHub, a fork, no write access, not found, its default
@@ -392,8 +388,6 @@ class Host:
         host, name = provider.provider(url)
         if host is None:
             return OFF_GITHUB, None
-        if self.session is None:
-            return None, "unread on GitHub until gh auth login"
         try:
             data = self.session.repo(name)
             if host.fork(data):
@@ -413,8 +407,6 @@ class Host:
         """(the open adoption issue of a trusted author in the first of urls' GitHub repos holding one,
         why the issues went unread); each None where none holds. A repo GitHub does not find holds none."""
         names = [name for host, name in map(provider.provider, (url or "" for url in urls)) if host is not None]
-        if names and self.session is None:
-            return None, LOGIN_WAIT
         for name in names:
             try:
                 for item in self.session.open_items(name):
@@ -430,13 +422,33 @@ class Host:
         """(the newest PR of the adoption feature in the GitHub repo at url, why its PRs went unread),
         each None where none holds."""
         host, name = provider.provider(url or "")
-        if host is None or self.session is None:
+        if host is None:
             return None, None
         try:
             found = self.session.head_pulls(name, FEATURE)
         except provider.HostError as error:
             return None, f"its PRs are unread on GitHub: {error}"
         return (found[-1] if found else None), None
+
+
+def prerequisite_lines(host, python=tuple(sys.version_info[:2])):
+    """One status line per prerequisite missing or too old, each naming its fix: Python at
+    PYTHON_FLOOR, gh on PATH and logged in, its token accepted. bin/epc refuses a git below
+    config.GIT_FLOOR first."""
+    floor = ".".join(map(str, PYTHON_FLOOR))
+    out = []
+    if python < PYTHON_FLOOR:
+        out.append(f"python3: {'.'.join(map(str, python))}, below {floor}; install Python {floor} or later")
+    if not host.gh:
+        out.append(f"gh: not found; install it from {GH_INSTALL}, then run gh auth login")
+        return out
+    try:
+        if host.session is not None and host.session.token_user is not None:
+            return out
+    except provider.HostError as error:
+        if error.status != 401:
+            return out + [f"gh: its login went unread: {error}; run epc setup once GitHub answers"]
+    return out + ["gh: logged out; run gh auth login"]
 
 
 def web_url(details):
@@ -921,8 +933,6 @@ def adopt_question(state, repo):
     if state.adoption is not None:
         return (f"Adopt the epicycle workflow in {repo.name}, joining the open adoption {state.adoption.url}",
                 "unmanaged, false", key)
-    if repo.unread:
-        return f"Adopt the epicycle workflow in {repo.name} (read once gh is logged in)", "adopt, {}", key
     return f"Adopt the epicycle workflow in {repo.name}, or leave it unmanaged", "adopt, {}", key
 
 
@@ -967,32 +977,22 @@ def found_lines(state, repos):
     return out
 
 
-def on_github(state, answers, repos):
-    """Whether the plan reaches GitHub: a folder without repos whose URLs are unknown, or a repo whose
-    origin is there."""
-    if asks_url(state) and state.plan is None and not answers.urls:
-        return True
-    return any(provider.provider(repo.url or "")[0] is not None for repo in repos)
-
-
-def ask(state, repos, host):
+def ask(state, repos):
     """The lines of plain setup: the state, then the questions as one block and the default answers."""
     out = found_lines(state, repos)
     found = refusals(state)
     if found:
-        return out + refusal_lines(found) + [closing(state, repos, Answers(), host, ASK)]
+        return out + refusal_lines(found) + [closing(state, repos, Answers(), ASK)]
     asked = questions(state, repos)
-    line = closing(state, repos, Answers(), host, ASK, asked)
-    prerequisites = host.prerequisites() if on_github(state, Answers(), repos) else []
-    return out + question_lines(asked, prerequisites, True) + default_lines(state, repos) + [line]
+    line = closing(state, repos, Answers(), ASK, asked)
+    return out + question_lines(asked, True) + default_lines(state, repos) + [line]
 
 
-def question_lines(asked, prerequisites, block):
-    """The questions as one numbered block, the prerequisites opening it; with block, "none" stands
-    for no question."""
-    if not (asked or prerequisites or block):
+def question_lines(asked, block):
+    """The questions as one numbered block; with block, "none" stands for no question."""
+    if not (asked or block):
         return []
-    out = ["Questions:"] + [f"  Before --apply, the user runs: {step}" for step in prerequisites]
+    out = ["Questions:"]
     out += [f"  {number}. {text}. Default: {default}. Key: {key}" for number, (text, default, key) in
             enumerate(asked, 1)]
     return out + ([] if asked else ["  none"])
@@ -1143,10 +1143,10 @@ def resolved(state, answers, repos):
     return defaults(state, repos, answers)
 
 
-def plan_closing(state, repos, answers, host, held=(), pending=True):
+def plan_closing(state, repos, answers, held=(), pending=True):
     """The line closing a plan: the user's confirmation and the --apply command where --apply has steps
     pending, else the next step."""
-    line = closing(state, repos, answers, host, PLAN, held=held)
+    line = closing(state, repos, answers, PLAN, held=held)
     if line and line.startswith(CONFIRM):
         return [line]
     if pending or not line:
@@ -1170,13 +1170,11 @@ def adopt_step(repos):
     return f"adopt {', '.join(repo.name for repo in repos)} on {FEATURE}{waits}"
 
 
-def plan_lines(state, answers, repos, host, env):
+def plan_lines(state, answers, repos, env):
     """Every step --apply takes, then the closing line; the refusals in its place where any
     stands."""
     root = workspace_root(state, answers)
     out = found_lines(state, repos)
-    if on_github(state, answers, repos):
-        out += [f"before --apply, the user runs: {step}" for step in host.prerequisites()]
     out.append("the plan:")
     steps = []
     if state.plan is None:
@@ -1187,7 +1185,7 @@ def plan_lines(state, answers, repos, host, env):
         steps += state.plan.lines(refusals=False)
     found = refusals(state)
     if found:
-        return out + [f"  {step}" for step in steps] + refusal_lines(found) + [closing(state, repos, answers, host, PLAN)]
+        return out + [f"  {step}" for step in steps] + refusal_lines(found) + [closing(state, repos, answers, PLAN)]
     steps += add_steps(root, repos)
     steps += move_steps(state, answers)
     steps.append(restart(env, root, state.folder, "the command below"))
@@ -1200,7 +1198,7 @@ def plan_lines(state, answers, repos, host, env):
                                                           answers.skips_setup(repo.name)))
     else:
         steps.append("adopt no repo")
-    return out + [f"  {step}" for step in steps] + plan_closing(state, repos, answers, host)
+    return out + [f"  {step}" for step in steps] + plan_closing(state, repos, answers)
 
 
 def move_steps(state, answers):
@@ -1232,17 +1230,16 @@ def workspace_found_lines(state, repos):
     return out
 
 
-def ask_workspace(state, repos, host):
+def ask_workspace(state, repos):
     """The lines of plain setup in a workspace: the state, then the questions as one block and the
     default answers; nothing to do where the default plan holds no step and setup asks no question."""
     answers = Answers()
     out = workspace_found_lines(state, repos)
     asked = questions(state, repos)
-    line = closing(state, repos, answers, host, ASK, asked)
+    line = closing(state, repos, answers, ASK, asked)
     if line is None:
         return out + [NOTHING]
-    prerequisites = host.prerequisites() if on_github(state, answers, repos) else []
-    out += question_lines(asked, prerequisites, state.adoption is None)
+    out += question_lines(asked, state.adoption is None)
     if "--plan" in line:
         out += default_lines(state, repos)
     return out + [line]
@@ -1271,13 +1268,11 @@ def commands_step(steps, setup, check, skip):
     return done + ("" if check else "; no check: the agent proposes one on its PR")
 
 
-def workspace_plan_lines(state, answers, repos, host):
+def workspace_plan_lines(state, answers, repos):
     """Every step --apply takes in the workspace, then the closing line: the user's confirmation
     where nothing of the adoption ran yet; else the next step's command."""
     root = state.folder
     out = workspace_found_lines(state, repos)
-    if on_github(state, answers, repos):
-        out += [f"before --apply, the user runs: {step}" for step in host.prerequisites()]
     out.append("the plan:")
     adopted = [repo for repo in repos if repo.name in answers.adopt]
     adopting = working(repos, answers.adopt)
@@ -1290,7 +1285,7 @@ def workspace_plan_lines(state, answers, repos, host):
     steps += [f"the user's item: {item}" for item in state.doctor.user_items()]
     steps += [f"the agent's item: {item}" for item in state.doctor.settings_items()]
     steps += [f"the agent's item from epc doctor: {item}" for item in state.doctor.items()]
-    if state.unread and state.unread != LOGIN_WAIT:
+    if state.unread:
         steps.append(f"adoption issue: {state.unread}; rerun epc setup --plan once GitHub answers")
     steps += [f"{repo.name}: {SYNC_STEP}" for repo in repos if repo.stage == MERGED]
     if adopting:
@@ -1306,7 +1301,7 @@ def workspace_plan_lines(state, answers, repos, host):
     pending = bool(state.update or add_steps(root, repos) or moves_of(state, answers, PLAN)[0] or state.doctor.fixes()
                    or any(repo.stage == MERGED for repo in repos)
                    or any(unbuilt(repo, answers) for repo in adopting))
-    return out + [f"  {step}" for step in steps] + plan_closing(state, repos, answers, host, held, pending)
+    return out + [f"  {step}" for step in steps] + plan_closing(state, repos, answers, held, pending)
 
 
 # --- the building -----------------------------------------------------------------------------
@@ -1391,7 +1386,7 @@ def apply(state, given, host, env):
     check_answers(state, given, repos, APPLY)
     found = refusals(state)
     if found:
-        return found_lines(state, repos) + refusal_lines(found) + [closing(state, repos, given, host, APPLY)]
+        return found_lines(state, repos) + refusal_lines(found) + [closing(state, repos, given, APPLY)]
     moves = moves_of(state, given, APPLY)[0]
     build(state, given, AGAIN)
     add_and_move(root, given, moves, AGAIN)
@@ -1418,7 +1413,7 @@ def apply_workspace(held, given, host):
             *[STALE_BRANCH.format(name=repo.name, before=before) for repo in deleting],
             "action items:",
             *[f"  the user: {delete_item(repo)}" for repo in deleting],
-            closing(state, repos, answers, host, APPLY, held=deleting)]
+            closing(state, repos, answers, APPLY, held=deleting)]
     if state.update:
         run_epc(["update"], state.folder, AGAIN)
         state, repos = examine_workspace(held, host)
@@ -1437,8 +1432,8 @@ def apply_workspace(held, given, host):
         run_epc(["sync"], state.folder, AGAIN)
         state, repos = examine_workspace(held, host)
     out = workspace_found_lines(state, repos) + elsewhere
-    out += no_check_lines(state, repos) + item_lines(state, repos, answers, host)
-    return out + [closing(state, repos, answers, host, APPLY) or NOTHING]
+    out += no_check_lines(state, repos) + item_lines(state, repos, answers)
+    return out + [closing(state, repos, answers, APPLY) or NOTHING]
 
 
 def end_workspace(held, host, name):
@@ -1670,13 +1665,11 @@ def delete_item(repo):
             f"--no-verify origin --delete {FEATURE}")
 
 
-def item_lines(state, repos, answers, host):
-    """The action items: the user's (gh auth login, a closed PR's reopening, an ended repo's remote
+def item_lines(state, repos, answers):
+    """The action items: the user's (a closed PR's reopening, an ended repo's remote
     branch's deletion, settings wanting admin access to read), then the agent's (settings that differ,
     doctor's lines no step covers)."""
     user = []
-    if on_github(state, answers, repos):
-        user += [f"{step}, then the agent reruns {AGAIN}" for step in host.prerequisites()]
     for repo in repos:
         user += repo.texts("user")
     ended = state.adoption.ended if state.adoption is not None else []
@@ -1700,7 +1693,7 @@ def confirm_line(answers, held=()):
     return f"{CONFIRM} {then}, run:\n{apply_command(answers)}"
 
 
-def closing(state, repos, answers, host, mode, asked=(), held=()):
+def closing(state, repos, answers, mode, asked=(), held=()):
     """The line closing the output of mode, ASK, PLAN or APPLY, read from the live state: a refusal's
     fix; the questions asked, the adoption's repos alone taking --apply; the rerun once the user deletes
     the remote branch of the repos held; the user's confirmation of a plan with nothing yet run; the
@@ -1720,12 +1713,9 @@ def closing(state, repos, answers, host, mode, asked=(), held=()):
             return confirm_line(answers, held)
         return f"Next, once {deletion(held)}, run {command}"
     if mode == ASK and (outside or adoption is None):
-        waiting = on_github(state, answers, repos) and host.prerequisites()
-        return None if settled(state, repos) and not waiting else PLAN_LINE
+        return None if settled(state, repos) else PLAN_LINE
     if outside or (mode == PLAN and (adoption is None or joining(state, repos, answers))):
         return confirm_line(answers)
-    if on_github(state, answers, repos) and host.prerequisites():
-        return f"Next, after gh auth login, run {command}"
     if awaits_github(state, repos, answers.adopt or ()):
         return f"Next, once GitHub answers, run {command}"
     left = working(repos, adoption.adopting) if adoption is not None else []
@@ -1827,7 +1817,7 @@ def end_adoption(state, repos, host, name):
         return out + ["Next, epc setup asks the questions of a new adoption"]
     state.adoption = replace(adoption, tasks={**adoption.tasks, name: (task, ENDED)})
     rest = Answers(repos={held: {"adopt": {}} for held in left})
-    return out + [closing(state, [held for held in repos if held.name != name], rest, host, APPLY)]
+    return out + [closing(state, [held for held in repos if held.name != name], rest, APPLY)]
 
 
 # --- the command --------------------------------------------------------------------------------
@@ -1837,10 +1827,17 @@ def main(args, cwd=None, env=None):
     """Plain epc setup, epc setup --plan, --apply or --end; prints its lines."""
     cwd = Path(cwd or Path.cwd()).resolve()
     env = os.environ if env is None else env
+    host = Host()
+    missing = prerequisite_lines(host)
+    if missing and (args.apply or args.end):
+        raise Failure(missing[0])
+    if missing:
+        rerun = "epc setup --plan with the same answers" if args.plan else "epc setup"
+        print("\n".join(missing + [f"Then run {rerun}."]))
+        return 0
     answers = read_answers("plan" if args.plan else "apply") if args.plan or args.apply else None
     held = layout.find_workspace(cwd)
     if held is not None:
-        host = Host()
         try:
             if args.end:
                 try:
@@ -1857,9 +1854,9 @@ def main(args, cwd=None, env=None):
                 if args.plan:
                     repos += url_repos(repos, answers, host)
                 if not args.plan:
-                    lines = ask_workspace(state, repos, host)
+                    lines = ask_workspace(state, repos)
                 else:
-                    lines = workspace_plan_lines(state, resolved(state, answers, repos), repos, host)
+                    lines = workspace_plan_lines(state, resolved(state, answers, repos), repos)
         except layout.LayoutError as error:
             raise Failure(str(error)) from None
         print("\n".join(lines))
@@ -1871,13 +1868,12 @@ def main(args, cwd=None, env=None):
         print(f"found: {cwd}, {LINKED}")
         print(f"Run setup in its primary checkout: cd {shlex.quote(str(state.primary))} && epc setup")
         return 0
-    host = Host()
     if args.apply:
         lines = apply(state, answers, host, env)
     elif args.plan:
         repos = read_repos(state, answers, host)
-        lines = plan_lines(state, resolved(state, answers, repos), repos, host, env)
+        lines = plan_lines(state, resolved(state, answers, repos), repos, env)
     else:
-        lines = ask(state, read_repos(state, Answers(), host), host)
+        lines = ask(state, read_repos(state, Answers(), host))
     print("\n".join(lines))
     return 0

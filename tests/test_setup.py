@@ -157,7 +157,7 @@ class FolderTest(unittest.TestCase):
 
 
 class SetupTest(FolderTest):
-    def test_epc_setup_refuses_a_git_below_the_floor_in_each_mode_naming_the_floor(self):
+    def test_epc_setup_with_a_git_older_than_the_kit_supports_names_the_version_it_needs(self):
         env = git_reporting(self.dir / "old-git", self.env)
         for mode, answers in (([], None), (["--plan"], {}), (["--apply"], {})):
             with self.subTest(mode=mode):
@@ -1097,29 +1097,52 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         out = self.setup("--plan", cwd=ws, answers=url_answers("https://github.com/alice/app.git"))
         self.assertIn("  epc repo add https://github.com/alice/app.git\n", out)
 
-    def test_epc_setup_opens_its_block_with_installing_gh_and_gh_auth_login_where_an_origin_is_on_github_and_names_neither_where_none_is(self):
+    def test_epc_setup_without_gh_on_path_names_installing_gh_and_reads_nothing_else(self):
         self.unmanaged("lib")
-        lines = self.setup(env=self.without_gh()).splitlines()
-        start = lines.index("Questions:")
-        self.assertEqual(lines[start + 1],
-                         "  Before --apply, the user runs: install gh (https://cli.github.com), then gh auth login")
-        self.assertIn("before --apply, the user runs: install gh (https://cli.github.com), then gh auth login",
-                      self.plan(env=self.without_gh()))
-        self.origin("consumer", "https://example.invalid/consumer.git")
-        self.origin("lib", "https://example.invalid/lib.git")
-        for mode, answers in (([], None), (["--plan"], {})):
+        install = "gh: not found; install it from https://cli.github.com, then run gh auth login"
+        for mode, answers, rerun in (([], None, "epc setup"),
+                                     (["--plan"], {}, "epc setup --plan with the same answers")):
             with self.subTest(mode=mode):
+                self.host.requests.clear()
                 out = self.setup(*mode, env=self.without_gh(), answers=answers)
-                self.assertNotIn("gh auth login", out)
-                self.assertNotIn("install gh", out)
+                self.assertEqual(out, f"{install}\nThen run {rerun}.\n")
+                self.assertEqual(self.host.requests, [])
 
-    def test_epc_setup_with_gh_logged_out_asks_to_adopt_the_repos_it_reads_as_unmanaged_once_gh_is_logged_in(self):
+    def test_epc_setup_with_gh_logged_out_names_gh_auth_login_and_stops_before_the_plan(self):
         self.unmanaged("lib")
-        self.unmanaged("web")
-        out = self.setup(env=self.logged_out())
-        self.assertIn("  Before --apply, the user runs: gh auth login\n", out)
-        self.assertIn("1. Adopt the epicycle workflow in lib (read once gh is logged in). Default: adopt, {}. Key: "
-                      "repos.lib.adopt", self.questions(out))
+        for mode, answers, rerun in (([], None, "epc setup"),
+                                     (["--plan"], {}, "epc setup --plan with the same answers")):
+            with self.subTest(mode=mode):
+                out = self.setup(*mode, env=self.logged_out(), answers=answers)
+                self.assertEqual(out, f"gh: logged out; run gh auth login\nThen run {rerun}.\n")
+
+    def test_epc_setup_with_a_token_github_rejects_names_gh_auth_login_and_stops_before_the_plan(self):
+        self.unmanaged("lib")
+        self.host.deny("/user", 401, "Bad credentials")
+        self.assertEqual(self.setup(), "gh: logged out; run gh auth login\nThen run epc setup.\n")
+
+    def test_epc_setup_apply_with_a_missing_prerequisite_refuses_in_one_line_changing_nothing(self):
+        self.unmanaged("lib")
+        before = snapshot(self.ws)
+        for env, line in ((self.without_gh(), "gh: not found; install it from https://cli.github.com, then run gh "
+                                              "auth login"),
+                          (self.logged_out(), "gh: logged out; run gh auth login")):
+            for mode, answers in ((["--apply"], adopting("lib")), (["--end", "lib"], None)):
+                with self.subTest(line=line, mode=mode):
+                    result = self.run_setup(*mode, env=env, answers=answers)
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertEqual(result.stdout, "")
+                    self.assertEqual(result.stderr, f"epc setup: {line}\n")
+                    self.assertEqual(snapshot(self.ws), before)
+        self.assertEqual([path for path, _ in self.host.writes if path != "/stub/gh"], [])
+
+    def test_setup_lists_a_python_below_its_floor_and_gh_missing_each_on_its_line(self):
+        host = types.SimpleNamespace(gh=False, session=None)
+        self.assertEqual(setup.prerequisite_lines(host, (3, 8)), [
+            "python3: 3.8, below 3.9; install Python 3.9 or later",
+            "gh: not found; install it from https://cli.github.com, then run gh auth login"])
+        session = types.SimpleNamespace(token_user={})
+        self.assertEqual(setup.prerequisite_lines(types.SimpleNamespace(gh=True, session=session), (3, 9)), [])
 
     def test_epc_setup_asks_per_adoptable_repo_whether_to_adopt_it_defaulting_to_adopt(self):
         for name in ("lib", "web"):
@@ -1251,10 +1274,6 @@ class WorkspaceSetupTest(WorkspaceTestCase):
 
     def test_epc_setup_with_the_adoption_issue_unread_counts_no_workspace_ready(self):
         self.unmanaged("lib")
-        out = self.setup(env=self.logged_out())
-        self.assertIn("  adoption issue: unread until gh auth login\n", out)
-        self.assertNotIn(READY, out)
-        self.assertEqual(self.plan(env=self.logged_out()).count("adoption issue: unread until gh auth login"), 1)
         self.host.deny("/repos/alice/consumer/issues", 500, "down")
         out = self.setup()
         self.assertRegex(out, r"\n  adoption issue: unread: 500 .*\n")
@@ -1933,18 +1952,6 @@ class FinishTest(AdoptTestCase):
         lines = result.stdout.splitlines()
         self.assertEqual(lines[lines.index("action items:"):-1], ["action items:", *[
             f"  the user: {item}" for item in self.items(result, "user")]])
-        result = self.apply(adopting("lib", lib="true"), env=self.logged_out())
-        self.assertEqual(self.items(result, "user"), [
-            "gh auth login, then the agent reruns epc setup --apply with the same JSON on stdin"])
-        self.assertEqual(self.items(result, "agent"), [])
-
-    def test_epc_setup_apply_lists_gh_auth_login_among_the_users_items_with_the_rerun_after_it_where_gh_holds_no_login(self):
-        self.adoptable("lib")
-        result = self.apply(adopting("lib"), env=self.logged_out())
-        self.assertIn("gh auth login, then the agent reruns epc setup --apply with the same JSON on stdin",
-                      self.items(result, "user"))
-        self.assertEqual(self.last(result), f"Next, after gh auth login, run {AGAIN}")
-        self.assertEqual([path for path, _ in self.host.writes if path != "/stub/gh"], [])
 
     def test_epc_setup_apply_rerun_after_a_failed_step_commits_the_adoption_task_with_the_one_open_issue(self):
         self.adoptable("lib")
@@ -2279,26 +2286,10 @@ class FinishTest(AdoptTestCase):
         self.assertEqual([(pull["number"], pull["state"], pull["draft"]) for pull in self.pulls("alice/lib")],
                          [(2, "closed", True), (4, "open", True)])
 
-    def unread_landed(self, env=None, deny=False):
-        """The output of --plan, then of --apply, for lib landed, its adoption issue then unread: env
-        logged out, or the issue list failing where deny."""
-        self.landed("lib")
-        if deny:
-            self.host.deny("/repos/alice/lib/issues", 500, "down")
-        return self.plan(adopting("lib"), env=env), self.apply(adopting("lib"), env=env)
-
-    def test_epc_setup_plan_and_apply_for_a_landed_repo_with_gh_logged_out_name_no_deletion_item(self):
-        plan, result = self.unread_landed(self.logged_out())
-        for out in (plan, result.stdout):
-            self.assertNotIn("delete lib's remote branch", out)
-            self.assertNotIn("from an earlier adoption", out)
-        self.assertEqual(plan.splitlines()[-4], PLAN_CLOSING)
-        self.assertIn("  adoption issue: unread until gh auth login\n", plan)
-        self.assertEqual(self.last(result), f"Next, after gh auth login, run {AGAIN}")
-        self.assertEqual([pull["state"] for pull in self.pulls("alice/lib")], ["open"])
-
     def test_epc_setup_plan_and_apply_for_a_landed_repo_whose_issue_list_fails_name_no_deletion_item(self):
-        plan, result = self.unread_landed(deny=True)
+        self.landed("lib")
+        self.host.deny("/repos/alice/lib/issues", 500, "down")
+        plan, result = self.plan(adopting("lib")), self.apply(adopting("lib"))
         for out in (plan, result.stdout):
             self.assertNotIn("delete lib's remote branch", out)
             self.assertNotIn("from an earlier adoption", out)
