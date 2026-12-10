@@ -10,7 +10,8 @@ Open items: the other open issues of the epic's milestones, those whose descript
 line `Epic: <owner>/<repo>#<n>`. A public epic lists no item of a private repo.
 
 Statuses, best effort: an epic turns In progress once a feature started, its Backlog features
-then Todo, and Done once every feature merged and no change is open; Done closes the epic issue.
+then Todo; once every feature merged and no change is open, the epic issue closes as completed,
+which the host shows as Done.
 
 Usage: epc epic refresh <item> [-R <owner>/<repo>]
        sync_host(session, repos, out) refreshes each epic an open milestone of repos names.
@@ -51,14 +52,18 @@ def epics_named(description):
     return [ref for ref in refs if ref and ref[0]]
 
 
-def names_epic(session, pull, epic):
-    """Whether pull is a change of epic: a writer's PR of its repo's own branch whose body holds a
-    line `Epic:` naming epic."""
+def pull_epics(session, pull):
+    """The (owner/repo, number) of each epic a line `Epic:` of pull's body names, pull a writer's PR
+    of its repo's own branch; else none."""
     if pull.kind != "pr" or pull.fork or not session.trusted(pull.repo, pull.author):
-        return False
+        return []
     found = (PULL_EPIC_LINE.fullmatch(line) for line in pull.body.replace("\r\n", "\n").split("\n"))
-    return any(key(ref) == epic.key for ref in (reference(match.group(1), pull.repo) for match in found if match)
-               if ref)
+    return [ref for ref in (reference(match.group(1), pull.repo) for match in found if match) if ref]
+
+
+def names_epic(session, pull, epic):
+    """Whether pull is a change of epic: pull_epics names epic."""
+    return epic.key in map(key, pull_epics(session, pull))
 
 
 def start(session, epic, subs):
@@ -70,14 +75,20 @@ def start(session, epic, subs):
                 session.advance(sub, "Todo")
 
 
-def advance(session, epic, subs, changes):
-    """Moves the epic's status forward by its sub-issues subs and its open changes: Done, which closes
-    it, once each sub-issue ended and one merged, no change open; else In progress once one started
-    or a change is open. Best effort."""
+def advance(session, epic, subs, changes, out=sys.stdout):
+    """Moves the epic's status forward by its sub-issues subs and its open changes: closed as
+    completed, which the host shows as Done, once each sub-issue ended and one merged, no change
+    open, printing the close; else In progress once one started or a change is open. Best effort:
+    a refused close retries at the next refresh."""
     if not epic.status:
         return
     if subs and not changes and all(sub.status in ENDED for sub in subs) and any(sub.status == "Done" for sub in subs):
-        session.advance(epic, "Done")
+        if epic.state == "open":
+            try:
+                session.close_issue(epic.repo, epic.number)
+            except provider.HostError:
+                return
+            print(f"{epic.reference} closed: its features merged", file=out)
     elif changes or any(sub.status in STARTED for sub in subs):
         start(session, epic, subs)
 
@@ -274,7 +285,7 @@ def refresh(session, repo, number, repos, out=sys.stdout):
     for note in lists.notes:
         print(note, file=out)
     print(f"{epic.reference} {'refreshed' if written else 'already current'}", file=out)
-    advance(session, epic, lists.sub_items, lists.changes)
+    advance(session, epic, lists.sub_items, lists.changes, out)
 
 
 def workspace_repos(root, host):

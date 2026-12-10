@@ -486,15 +486,16 @@ class Based:
             print(f"{self.issue.reference}: its Base line went unwritten: {error}; add - Base: `{base}`", flush=True)
 
 
-def epic_of(session, issue):
-    """The epic, (owner/repo, number), the open milestone holding issue names; None."""
-    if not issue.milestone:
-        return None
-    for milestone in session.milestones(issue.repo, "open"):
-        if milestone.title == issue.milestone:
-            named = epic.epics_named(milestone.description)
-            return named[0] if named else None
-    return None
+def epic_of(session, item):
+    """The epic, (owner/repo, number), the open milestone holding item names, else the first a PR's
+    Epic line names (epic.pull_epics); None."""
+    named = []
+    if item.milestone:
+        milestone = next((held for held in session.milestones(item.repo, "open") if held.title == item.milestone),
+                         None)
+        named = epic.epics_named(milestone.description) if milestone else []
+    named = named or epic.pull_epics(session, item)
+    return named[0] if named else None
 
 
 def open_pull(issues, issue, ws, repo, branch, base, head, title=None, make=True):

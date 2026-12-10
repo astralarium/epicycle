@@ -338,10 +338,31 @@ class EpicTest(unittest.TestCase):
     def statuses(self, *numbers):
         return [self.host.status_name(REPO, number) for number in numbers]
 
-    def test_an_epic_turns_done_once_every_feature_merged(self):
+    def test_an_epic_whose_features_all_merged_is_closed_as_completed(self):
         self.statused((12, "Done"), (13, "Done"))
-        self.refresh()
+        self.assertIn("owner/repo#33 closed: its features merged\n", self.refresh())
+        self.assertIn((EPIC, {"state": "closed", "state_reason": "completed"}), self.host.writes)
+        self.assertNotIn((EPIC, {"status": "Done"}), self.host.writes)
+        self.assertEqual(self.host.answers[EPIC]["state"], "closed")
         self.assertEqual(self.statuses(33, 12, 13), ["Done", "Done", "Done"])
+
+    def test_a_refused_close_of_an_epic_prints_nothing_and_retries_at_the_next_refresh(self):
+        self.statused((12, "In review"))
+        self.refresh()
+        self.host.set_status(REPO, 12, "Done")
+        self.host.refuse(EPIC, 422)
+        run = self.epc("epic", "refresh", f"{REPO}#33")
+        self.assertEqual(run.stdout, "owner/repo#33 already current\n")
+        self.assertEqual(self.host.answers[EPIC]["state"], "open")
+        self.host.refuse(EPIC, None)
+        self.assertIn("owner/repo#33 closed: its features merged\n", self.refresh())
+        self.assertEqual(self.host.answers[EPIC]["state"], "closed")
+
+    def test_a_closed_epic_whose_features_all_merged_takes_no_write(self):
+        self.statused((12, "Done"))
+        self.host.edit(REPO, 33, state="closed")
+        self.assertNotIn("closed: its features merged", self.refresh())
+        self.assertNotIn(EPIC, [path for path, data in self.host.writes if "state" in data])
 
     def test_an_epic_stops_short_of_done_while_a_feature_is_unmerged(self):
         self.statused((12, "Done"), (13, "In review"))

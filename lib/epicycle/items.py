@@ -330,8 +330,8 @@ def review(session, pull, cwd):
 
 
 def refresh_epic(session, details, cwd, out):
-    """Refreshes the lists of the epic the milestone of details names; prints a refusal of the
-    item named as epic as a note."""
+    """Refreshes the lists of the epic of details, as tracking.epic_of gives; prints a refusal of
+    the item named as epic as a note."""
     from epicycle import epic, tracking
     found = tracking.epic_of(session, details)
     if found:
