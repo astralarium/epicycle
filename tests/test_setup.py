@@ -1266,7 +1266,8 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.assertIn("  adoption issue https://github.com/alice/consumer/issues/5: adopting consumer\n", out)
         self.assertNotIn(READY, out)
         self.host.edit("alice/consumer", 5, state="closed")
-        self.assertEqual(self.setup().splitlines()[-1], READY)
+        out = self.setup()
+        self.assertEqual(out.splitlines()[-1], READY)
         self.unmanaged("lib")
         out = self.setup()
         self.assertIn("Key: repos.lib.adopt", out)
@@ -2375,6 +2376,66 @@ class FinishTest(AdoptTestCase):
         self.assertTrue((self.ws / "main" / "lib" / "epicycle.json").is_file())
         self.assertEqual(self.issue()["state"], "open")
         self.assertEqual(self.last(result), f"Next, {setup.DELIVER}")
+
+    def test_epc_setup_end_of_a_repo_whose_adoption_pr_merged_refuses_in_one_line_changing_nothing(self):
+        self.landed("lib", "web")
+        self.merge("lib", 2)
+        for synced in (False, True):
+            with self.subTest(synced=synced):
+                if synced:
+                    self.apply(adopting("lib,web"))
+                before, body, writes = snapshot(self.ws), self.issue()["body"], len(self.host.writes)
+                result = self.end("lib", ok=False)
+                self.assertEqual(result.stderr, "epc setup: --end lib: lib's adoption PR merged; nothing to end\n")
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(snapshot(self.ws), before)
+                self.assertEqual((self.issue()["body"], self.host.writes[writes:]), (body, []))
+
+    def test_epc_setup_end_of_the_last_unmerged_repo_after_another_merged_closes_the_adoption_issue_as_completed(self):
+        self.landed("lib", "web")
+        self.merge("lib", 2)
+        self.apply(adopting("lib,web"))
+        result = self.end("web")
+        self.assertEqual((self.issue()["state"], self.issue()["state_reason"]), ("closed", "completed"))
+        self.assertIn("closed the adoption issue https://github.com/alice/lib/issues/1 as completed\n", result.stdout)
+        self.assertNotIn("not planned", result.stdout)
+        self.assertEqual(self.last(result), "Next, run epc setup")
+
+    def test_epc_setup_after_one_repo_ended_and_the_other_merged_closes_the_adoption_issue_as_completed(self):
+        self.landed("lib", "web")
+        self.end("web")
+        self.assertEqual(self.issue()["state"], "open")
+        self.merge("lib", 2)
+        result = self.apply(adopting("lib", lib="true"))
+        self.assertTrue((self.ws / "main" / "lib" / "epicycle.json").is_file())
+        self.assertEqual((self.issue()["state"], self.issue()["state_reason"]), ("closed", "completed"))
+        self.assertIn("closed the adoption issue https://github.com/alice/lib/issues/1 as completed\n", result.stdout)
+
+    def test_epc_setup_leaves_the_adoption_issue_open_while_it_holds_an_unchecked_needs_attention_item(self):
+        self.landed("lib", "web")
+        self.merge("lib", 2)
+        self.apply(adopting("lib,web"))
+        text = self.issue()["body"].replace("## Needs attention\n", "## Needs attention\n\n- [ ] Decide the check\n")
+        self.assertIn("- [ ] Decide the check\n", text)
+        self.host.edit("alice/lib", 1, body=text)
+        result = self.end("web")
+        self.assertEqual(self.issue()["state"], "open")
+        self.assertNotIn("closed the adoption issue", result.stdout)
+        result = self.apply(adopting("lib"))
+        self.assertEqual(self.issue()["state"], "open")
+        self.assertNotIn("closed the adoption issue", result.stdout)
+
+    def test_epc_setup_after_one_repo_merged_and_the_other_ended_prints_nothing_to_do(self):
+        self.landed("lib", "web")
+        self.merge("lib", 2)
+        self.apply(adopting("lib,web"))
+        self.end("web")
+        self.host.answers["/repos/alice/lib"].update(ADMIN_READ)
+        out = self.setup()
+        self.assertNotIn("adoption issue", out)
+        self.assertEqual(self.questions(out)[0][3:], "Adopt the epicycle workflow in web, or leave it unmanaged. "
+                                                     "Default: adopt, {}. Key: repos.web.adopt")
+        self.assertEqual(self.last(self.apply({"repos": {"web": {"adopt": False}}})), READY)
 
     def test_epc_setup_plan_names_a_committed_task_without_a_check_and_the_agents_proposal(self):
         self.adoptable("lib")

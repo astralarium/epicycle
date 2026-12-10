@@ -1431,6 +1431,10 @@ def apply_workspace(held, given, host):
     if any(repo.stage == MERGED for repo in repos):
         run_epc(["sync"], state.folder, AGAIN)
         state, repos = examine_workspace(held, host)
+    closed = state.adoption is not None and close_adoption(state.adoption, repos, host.session)
+    if closed:
+        print(closed, flush=True)
+        state, repos = examine_workspace(held, host)
     out = workspace_found_lines(state, repos) + elsewhere
     out += no_check_lines(state, repos) + item_lines(state, repos, answers)
     return out + [closing(state, repos, answers, APPLY) or NOTHING]
@@ -1766,17 +1770,38 @@ def ended_body(text, name, tasks=()):
     return newline.join(lines)
 
 
+NOT_PLANNED = "not planned"
+
+
+def close_adoption(adoption, repos, session, ending=None):
+    """Closes the open adoption issue once no repo of it besides ending has steps left and its Needs
+    attention holds no unchecked item: completed where one merged, not planned where none did. The
+    line naming the closing; None where it stays open."""
+    names = [name for name in adoption.adopting if name != ending]
+    held = [repo for repo in repos if repo.name in names]
+    issue = adoption.issue
+    if len(held) < len(names) or working(held, names) or body.pending(issue.body):
+        return None
+    reason = "completed" if held else NOT_PLANNED
+    with writing(f"the closing of the adoption issue {web_url(issue)} as {reason}"):
+        session.close_issue(issue.repo, issue.number, reason.replace(" ", "_"))
+    return f"closed the adoption issue {web_url(issue)} as {reason}"
+
+
 def end_adoption(state, repos, host, name):
     """Ends name's adoption: its open PR closes, its task line and those of its open fix tasks read
     Ended, worktree.end removes its task, fix task and feature worktrees, their peers and its local
-    branches, the issue closes as not planned where name was its last repo. The lines naming the
-    deletion of its remote branch and the continuing command."""
+    branches, the issue closes once no repo of it has steps left: completed where one merged, not
+    planned where none did. The lines naming the deletion of its remote branch and the continuing
+    command."""
     adoption = state.adoption
     if adoption is None or name not in adoption.repos:
         raise Failure(f"--end {name}: no open adoption issue adopts {name}; drop --end")
     repo = next((repo for repo in repos if repo.name == name), None)
     if repo is None:
         raise Failure(f"--end {name}: the workspace holds no repo {name}; drop --end")
+    if repo.stage in (MERGED, ADOPTED):
+        raise Failure(f"--end {name}: {name}'s adoption PR merged; nothing to end")
     if repo.unread:
         raise Failure(f"--end {name}: {repo.unread}; run {end_command(name)}")
     issue, session = adoption.issue, host.session
@@ -1806,17 +1831,16 @@ def end_adoption(state, repos, host, name):
     if repo.local and worktree.has_ref(repo.primary, f"refs/remotes/origin/{FEATURE}"):
         run_step(["git", "branch", "-q", "-d", "-r", f"origin/{FEATURE}"], repo.primary, rerun)
     out = [f"ended {name}'s adoption; {name} stays unmanaged"]
-    left = [held for held in adoption.adopting if held != name]
-    if not left:
-        with writing(f"the closing of the adoption issue {web_url(issue)} as not planned"):
-            session.close_issue(issue.repo, issue.number, "not_planned")
-        out.append(f"closed the adoption issue {web_url(issue)} as not planned")
+    closed = close_adoption(adoption, repos, session, name)
+    if closed:
+        out.append(closed)
     if remote_branch(repo):
         out += ["action items:", f"  the user: {delete_item(repo)}"]
-    if not left:
-        return out + ["Next, epc setup asks the questions of a new adoption"]
+    if closed:
+        return out + ["Next, epc setup asks the questions of a new adoption" if closed.endswith(NOT_PLANNED)
+                      else "Next, run epc setup"]
     state.adoption = replace(adoption, tasks={**adoption.tasks, name: (task, ENDED)})
-    rest = Answers(repos={held: {"adopt": {}} for held in left})
+    rest = Answers(repos={held: {"adopt": {}} for held in adoption.adopting if held != name})
     return out + [closing(state, [held for held in repos if held.name != name], rest, APPLY)]
 
 
