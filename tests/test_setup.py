@@ -740,14 +740,12 @@ class WorkspaceTestCase(KitTest):
     def questions(self, out):
         return [line.strip() for line in out.splitlines() if line[:3].strip().rstrip(".").isdigit()]
 
-    def adoption(self, repo, number, repos, reviews=("[ ] Task review", "[ ] Final review")):
-        """The open adoption issue repo#number adopting repos, its tasks <number>.<k> In progress and
-        each of reviews naming them all."""
+    def adoption(self, repo, number, repos):
+        """The open adoption issue repo#number adopting repos, its tasks <number>.<k> In progress."""
         names = ", ".join(repos)
         tasks = "\n".join(f"- [ ] {number}.{k} Adopt {name}: In progress" for k, name in enumerate(repos, 1))
-        lines = "\n".join(f"- {review}: {names}" for review in reviews)
         self.host.issue(repo, number, "alice", title=setup.ISSUE_TITLE,
-                        body=f"- Repos: {names}\n\n## Needs attention\n\n## Tasks\n\n{tasks}\n\n## Reviews\n\n{lines}\n")
+                        body=f"- Repos: {names}\n\n## Needs attention\n\n## Tasks\n\n{tasks}\n")
 
     def feature_pull(self, repo, number, **fields):
         """The adoption feature's PR repo#number into main, its head the local feature branch, made at
@@ -783,6 +781,14 @@ class WorkspaceTestCase(KitTest):
 
 
 class WorkspaceSetupTest(WorkspaceTestCase):
+    def test_epc_setup_refuses_reviewed_as_an_unknown_option(self):
+        for mode in ([], ["--plan"], ["--apply"]):
+            with self.subTest(mode=mode):
+                result = self.run_setup(*mode, "--reviewed", "task")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stderr, "epc: unrecognized arguments: --reviewed task; epc -h prints its usage\n")
+        self.assertEqual(self.host.writes, [])
+
     def test_epc_setup_in_a_task_worktree_examines_the_whole_workspace_and_names_its_folder(self):
         lib = self.guest("lib")
         task = self.ws / ".tasks" / "feat-docs" / "1" / "lib"
@@ -793,25 +799,19 @@ class WorkspaceSetupTest(WorkspaceTestCase):
                       out)
         self.assertIn("  lib (https://github.com/alice/lib.git): adoptable", out)
 
-    def test_epc_setup_at_a_pending_stop_read_from_the_adoption_issues_reviews_restates_the_review_and_names_reviewed_with_the_stop(self):
+    def test_epc_setup_with_each_adoption_task_committed_asks_no_question_and_names_the_deliver_skills_step(self):
         self.guest("lib")
-        self.adoption("alice/lib", 5, ["lib"])
+        self.guest("web")
+        self.adoption("alice/lib", 5, ["lib", "web"])
         self.task_branch("lib", "5.1")
-        out = self.setup().splitlines()
-        self.assertIn("pending: the task review of lib, its line under Reviews of https://github.com/alice/lib/issues/5",
-                      out)
-        self.assertIn(f"  run a worker-tier reviewer on each repo's task branch: lib task/chore/epicycle/5.1 in "
-                      f"{self.ws / '.tasks' / 'chore-epicycle' / '5.1' / 'lib'}", out)
-        self.assertEqual(out[-1], "Next, once the task review's findings are settled, run epc setup --apply "
-                                  "--reviewed task")
+        self.task_branch("web", "5.2")
+        out = self.setup()
         self.assertNotIn("Questions:", out)
-        self.adoption("alice/lib", 5, ["lib"], reviews=("[x] Task review", "[ ] Final review"))
-        self.feature_pull("alice/lib", 6, draft=True)
-        out = self.setup().splitlines()
-        self.assertIn("  run deliver's Final review of the feature chore/epicycle across its PRs: "
-                      "https://github.com/alice/lib/pull/6", out)
-        self.assertEqual(out[-1], "Next, once the final review's findings are settled, run epc setup --apply "
-                                  "--reviewed final")
+        self.assertEqual(self.questions(out), [])
+        self.assertIn("  lib (https://github.com/alice/lib.git): adoption under way: its task branch "
+                      "task/chore/epicycle/5.1\n", out)
+        self.assertEqual(out.splitlines()[-1], f"Next, {setup.DELIVER}")
+        self.assertIn("review each adoption task, then land it", setup.DELIVER)
 
     def test_epc_setup_at_a_task_branch_without_the_installs_commit_names_the_step_left_and_no_review(self):
         self.guest("lib")
@@ -915,7 +915,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
                 self.assertEqual(f"  update the workspace's pin v0.9.0 to v0.10.0, at {self.ws}: epc update\n"
                                  in result.stdout, update, result.stdout)
 
-    def test_epc_setup_plan_names_the_issue_and_the_prs_the_adoption_opens_and_the_doctor_fixes_apply_runs(self):
+    def test_epc_setup_plan_names_the_issue_the_adoption_opens_each_repos_steps_and_the_doctor_fixes_apply_runs(self):
         self.guest("lib")
         (self.ws / ".epicycle" / "v0.8.0").mkdir()
         (self.ws / "AGENTS.md").write_text("# Workspace\n")
@@ -924,18 +924,19 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.assertIn(f"  doctor's fix, at {self.ws}: epc install\n", out)
         self.assertIn("  adopt lib in the feature chore/epicycle, opening its issue `chore/epicycle`: adopt the epicycle "
                       "workflow in lib; each step runs for every repo before the next\n", out)
-        self.assertIn("land the task: epc worktree squash, opening its draft PR into main; ", out)
+        self.assertIn("  lib: add its task worktree, run epc install there and commit its files; no check; its PR takes "
+                      "deliver's no-check item; then the deliver skill reviews and lands its task\n", out)
 
-    def test_epc_setup_plan_names_each_repos_remaining_adoption_steps_where_one_repos_pr_merged_and_anothers_is_pending(self):
+    def test_epc_setup_plan_names_each_repos_remaining_adoption_steps_where_one_repos_pr_merged_and_anothers_is_open(self):
         self.guest("lib")
         self.guest("web")
-        self.adoption("alice/lib", 5, ["lib", "web"], reviews=("[x] Task review", "[x] Final review"))
+        self.adoption("alice/lib", 5, ["lib", "web"])
         self.feature_pull("alice/lib", 6, merged=True)
         self.host.file("alice/lib", "epicycle.json", "{}")
         self.feature_pull("alice/web", 7, draft=True)
         out = self.setup("--plan")
         self.assertIn("  lib: its default branch holds epicycle.json; epc sync brings it to its primary checkout\n", out)
-        self.assertIn("  web: wait on its checks: epc watch --pr alice/web#7; mark it ready: epc pr ready; the user merges it\n",
+        self.assertIn("  web: its PR https://github.com/alice/web/pull/7 is open; the next step is the deliver skill's\n",
                       out)
         self.assertIn("its issue https://github.com/alice/lib/issues/5;", out)
         self.assertTrue(out.splitlines()[-1].endswith("epc setup --apply --adopt lib,web"), out)
@@ -945,7 +946,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
 
     def test_epc_setup_plan_takes_a_merged_or_adopted_repo_in_adopt_with_no_step_left_once_the_issue_closed(self):
         self.guest("lib")
-        self.adoption("alice/lib", 5, ["lib"], reviews=("[x] Task review", "[x] Final review"))
+        self.adoption("alice/lib", 5, ["lib"])
         self.feature_pull("alice/lib", 6, merged=True)
         self.host.file("alice/lib", "epicycle.json", "{}")
         self.host.edit("alice/lib", 5, state="closed")
@@ -958,7 +959,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
 
     def test_epc_setup_names_a_pr_closed_unmerged_and_gh_pr_reopen_with_its_url_as_the_users_item(self):
         self.guest("lib")
-        self.adoption("alice/lib", 5, ["lib"], reviews=("[x] Task review", "[x] Final review"))
+        self.adoption("alice/lib", 5, ["lib"])
         self.feature_pull("alice/lib", 6, state="closed")
         url = "https://github.com/alice/lib/pull/6"
         self.assertIn(f"  lib (https://github.com/alice/lib.git): its PR {url} closed unmerged; the user's item: gh pr "
@@ -1043,12 +1044,10 @@ class WorkspaceSetupTest(WorkspaceTestCase):
                 self.assertEqual(snapshot(self.ws), before)
         self.assertEqual(self.host.writes, [])
 
-    def test_epc_setup_with_a_repos_draft_pr_ready_pr_or_pr_closed_unmerged_asks_no_question_and_closes_with_the_next_steps_command(self):
+    def test_epc_setup_with_a_repos_pr_open_or_closed_unmerged_asks_no_question_and_closes_with_the_next_step(self):
         self.guest("lib")
-        self.adoption("alice/lib", 5, ["lib"], reviews=("[x] Task review", "[x] Final review"))
-        opened = ("Next, run epc watch --pr alice/lib#6; once the user answers an item or merges a PR, run epc setup "
-                  "--apply")
-        for fields, last in (({"draft": True}, opened), ({}, opened),
+        self.adoption("alice/lib", 5, ["lib"])
+        for fields, last in (({"draft": True}, f"Next, {setup.DELIVER}"), ({}, f"Next, {setup.DELIVER}"),
                              ({"state": "closed"}, "Next, once the user reopens the PR or asks to end its adoption, "
                                                    "run epc setup --apply")):
             with self.subTest(fields=fields):
@@ -1061,7 +1060,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
     def test_epc_setup_with_an_open_adoption_offers_the_adopt_question_only_for_a_repo_outside_it(self):
         self.guest("lib")
         self.guest("web")
-        self.adoption("alice/lib", 5, ["lib"], reviews=("[x] Task review", "[x] Final review"))
+        self.adoption("alice/lib", 5, ["lib"])
         self.feature_pull("alice/lib", 6, draft=True)
         out = self.setup()
         self.assertEqual(self.questions(out), [
@@ -1074,11 +1073,11 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.assertEqual(out.splitlines()[-1], CLOSING)
         self.assertTrue(self.setup("--plan", "--adopt", "lib,web").splitlines()[-1].startswith(
             PLAN_CLOSING + "epc setup --apply --adopt lib,web"))
-        self.adoption("alice/lib", 5, ["lib", "web"], reviews=("[x] Task review", "[x] Final review"))
+        self.adoption("alice/lib", 5, ["lib", "web"])
         self.feature_pull("alice/web", 7, draft=True)
         out = self.setup()
         self.assertEqual(self.questions(out), [])
-        self.assertTrue(out.splitlines()[-1].startswith("Next, run epc watch --pr alice/lib#6 alice/web#7; "), out)
+        self.assertEqual(out.splitlines()[-1], f"Next, {setup.DELIVER}")
 
     def test_epc_setup_apply_adopt_none_in_a_ready_workspace_with_no_adoption_prints_the_ready_output_and_in_a_workspace_with_doctors_items_closes_with_the_next_steps_command(self):
         self.guest("lib")
@@ -1113,7 +1112,7 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.assertEqual(snapshot(self.ws), before)
         self.assertEqual(self.host.writes, [])
 
-    def test_epc_setup_plan_at_the_task_stop_names_the_check_committed_on_the_task_branch(self):
+    def test_epc_setup_plan_with_the_task_committed_names_the_check_committed_on_the_task_branch(self):
         self.guest("lib")
         self.adoption("alice/lib", 5, ["lib"])
         path = self.task_branch("lib", "5.1")
@@ -1123,20 +1122,21 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         for args in ([], ["--check", "lib=other"], ["--checkout-setup", "lib=other"]):
             with self.subTest(args=args):
                 out = self.setup("--plan", "--adopt", "lib", *args)
-                self.assertIn("  lib: checkout setup make deps, then check make test, committed in epicycle.json; the "
-                              "task review; ", out)
+                self.assertIn("  lib: checkout setup make deps, then check make test, committed in epicycle.json; then "
+                              "the deliver skill reviews and lands its task\n", out)
 
-    def test_epc_setup_plan_at_the_task_stop_names_no_checkout_setup_answer_beside_a_check_committed_alone(self):
+    def test_epc_setup_plan_with_the_task_committed_names_no_checkout_setup_answer_beside_a_check_committed_alone(self):
         self.guest("lib")
         self.adoption("alice/lib", 5, ["lib"])
         path = self.task_branch("lib", "5.1")
         (path / "epicycle.json").write_text(json.dumps({"version": "v0.9.0", "check": "make test"}) + "\n")
         commit(path, "chore: set the repo's check")
         out = self.setup("--plan", "--adopt", "lib", "--checkout-setup", "lib=other")
-        self.assertIn("  lib: check make test, committed in epicycle.json; the task review; ", out)
+        self.assertIn("  lib: check make test, committed in epicycle.json; then the deliver skill reviews and lands its "
+                      "task\n", out)
         self.assertNotIn("checkout setup other", out)
 
-    def test_epc_setup_plan_at_the_task_stop_names_no_answer_where_the_task_branch_holds_the_agents_commit_without_a_check(self):
+    def test_epc_setup_plan_with_the_task_committed_names_no_answer_where_the_task_branch_holds_the_agents_commit_without_a_check(self):
         lib = self.guest("lib")
         self.adoption("alice/lib", 5, ["lib"])
         git("branch", "chore/epicycle", cwd=lib)
@@ -1145,29 +1145,9 @@ class WorkspaceSetupTest(WorkspaceTestCase):
                                             + "\n")
         commit(path, "chore: set the repo's checkout setup")
         out = self.setup("--plan", "--adopt", "lib", "--check", "lib=make test")
-        self.assertIn("  lib: checkout setup make deps, then no check; its PR takes deliver's no-check item; the task "
-                      "review; ", out)
+        self.assertIn("  lib: checkout setup make deps, then no check; its PR takes deliver's no-check item; then the "
+                      "deliver skill reviews and lands its task\n", out)
         self.assertNotIn("make test,", out)
-
-    def test_epc_setup_at_a_pending_review_stop_asks_no_question_for_a_guest_outside_the_adoption(self):
-        self.guest("lib")
-        self.guest("web")
-        self.adoption("alice/lib", 5, ["lib"])
-        self.task_branch("lib", "5.1")
-        out = self.setup()
-        self.assertIn("pending: the task review of lib, its line under Reviews of https://github.com/alice/lib/issues/5",
-                      out)
-        self.assertNotIn("Questions:", out)
-        self.assertEqual(out.splitlines()[-1], "Next, once the task review's findings are settled, run epc setup "
-                                               "--apply --reviewed task")
-        self.adoption("alice/lib", 5, ["lib"], reviews=("[x] Task review", "[ ] Final review"))
-        self.feature_pull("alice/lib", 6, draft=True)
-        out = self.setup()
-        self.assertIn("pending: the final review of lib, its line under Reviews of https://github.com/alice/lib/issues/5",
-                      out)
-        self.assertNotIn("Questions:", out)
-        self.assertEqual(out.splitlines()[-1], "Next, once the final review's findings are settled, run epc setup "
-                                               "--apply --reviewed final")
 
     def test_epc_setup_asks_the_check_of_an_adoption_repo_before_the_installs_commit_and_closes_with_apply(self):
         self.guest("lib")
@@ -1231,6 +1211,18 @@ class AdoptTestCase(WorkspaceTestCase):
     def ran(self, result):
         return [line for line in result.stdout.splitlines() if line.startswith("run: ")]
 
+    def last(self, result):
+        return result.stdout.splitlines()[-1]
+
+    def items(self, result, whose):
+        prefix = f"  the {whose}: "
+        return [line[len(prefix):] for line in result.stdout.splitlines() if line.startswith(prefix)]
+
+    def squash(self, task, check=True):
+        """The deliver skill's landing of the adoption's task, opening the repo's draft PR."""
+        return run(EPC, "worktree", "squash", task, setup.FEATURE, "-m", setup.INSTALLED, cwd=self.ws, env=self.env,
+                   check=check)
+
     def task(self, name, task):
         return self.ws / ".tasks" / "chore-epicycle" / task / name
 
@@ -1258,15 +1250,16 @@ class AdoptTestCase(WorkspaceTestCase):
 
 
 class AdoptTest(AdoptTestCase):
-    def test_epc_setup_apply_opens_the_chore_epicycle_feature_issue_in_the_first_adopting_repo_its_repos_in_workspace_order_one_planned_task_per_repo_its_reviews_unchecked_and_no_base_line(self):
+    def test_epc_setup_apply_opens_the_adoption_issue_with_repos_needs_attention_and_tasks_each_adoption_tasks_line_in_progress_and_no_reviews_section(self):
         self.adoptable("lib")
         self.adoptable("web")
         self.apply("--adopt", "web,lib")
         self.assertEqual(self.issue()["title"], "`chore/epicycle`: adopt the epicycle workflow")
         self.assertEqual(self.created(), "- Repos: lib, web\n\n## Needs attention\n\n## Tasks\n\n"
-                                         "- [ ] 1.1 Adopt lib: Planned\n- [ ] 1.2 Adopt web: Planned\n\n## Reviews\n\n"
-                                         "- [ ] Task review: lib, web\n- [ ] Final review: lib, web\n")
-        self.assertNotIn("Base:", self.issue()["body"])
+                                         "- [ ] 1.1 Adopt lib: Planned\n- [ ] 1.2 Adopt web: Planned\n")
+        self.assertEqual(self.issue()["body"], "- Repos: lib, web\n\n## Needs attention\n\n## Tasks\n\n"
+                                               "- [ ] 1.1 Adopt lib: In progress (`task/chore/epicycle/1.1`)\n"
+                                               "- [ ] 1.2 Adopt web: In progress (`task/chore/epicycle/1.2`)\n")
         self.assertNotIn("alice/web", self.host.issues)
 
     def test_epc_setup_apply_sets_the_feature_issue_type_where_the_host_offers_it_and_opens_the_issue_without_one_where_it_offers_none(self):
@@ -1282,50 +1275,45 @@ class AdoptTest(AdoptTestCase):
         self.assertNotIn("/orgs/alice/issue-types", self.host.requests)
         self.assertEqual(self.host.issues["alice/lib"][2]["type"], {"name": "Feature"})
 
-    def test_epc_setup_apply_adopts_a_repo_on_main_and_a_repo_whose_default_branch_is_develop_and_which_holds_a_main_each_pr_into_its_own_default_branch(self):
-        self.adoptable("lib")
+    def test_epc_setup_apply_adopts_a_repo_on_main_and_a_repo_whose_default_branch_is_develop_and_which_holds_a_main_each_feature_branch_from_its_own_default_branch(self):
+        lib = self.adoptable("lib")
         web = self.adoptable("web", default="develop")
         self.apply("--adopt", "lib,web")
-        self.apply("--adopt", "lib,web", "--reviewed", "task")
-        self.assertEqual([(pull["base"]["ref"], pull["draft"]) for pull in self.pulls("alice/lib")], [("main", True)])
-        self.assertEqual([(pull["base"]["ref"], pull["draft"]) for pull in self.pulls("alice/web")],
-                         [("develop", True)])
         self.assertTrue((self.ws / "chore-epicycle" / "web" / "develop.txt").is_file())
+        self.assertFalse((self.ws / "chore-epicycle" / "lib" / "develop.txt").exists())
         self.assertEqual(git("config", "branch.chore/epicycle.epicycleBase", cwd=web), "develop")
+        self.assertEqual(git("rev-parse", "chore/epicycle", cwd=lib), git("rev-parse", "main", cwd=lib))
 
-    def test_epc_setup_apply_rerun_names_the_missing_repos_alone_in_the_feature_worktree_add_and_each_pr_still_targets_its_own_default_branch(self):
+    def test_epc_setup_apply_rerun_names_the_missing_repos_alone_in_the_feature_worktree_add_and_starts_each_feature_branch_from_its_own_default_branch(self):
         self.adoptable("lib")
-        self.adoptable("web", default="develop")
+        web = self.adoptable("web", default="develop")
         self.assertIn("run: epc worktree add chore/epicycle --repo lib", self.ran(self.apply("--adopt", "lib")))
-        ran = self.ran(self.apply("--adopt", "lib,web", "--reviewed", "task"))
-        self.assertIn("run: epc worktree add chore/epicycle --repo web", ran)
+        ran = self.ran(self.apply("--adopt", "lib,web"))
         self.assertEqual([line for line in ran if "worktree add chore" in line],
                          ["run: epc worktree add chore/epicycle --repo web"])
-        self.apply("--adopt", "lib,web", "--reviewed", "task")
-        self.assertEqual([pull["base"]["ref"] for pull in self.pulls("alice/lib")], ["main"])
-        self.assertEqual([pull["base"]["ref"] for pull in self.pulls("alice/web")], ["develop"])
+        self.assertEqual(git("config", "branch.chore/epicycle.epicycleBase", cwd=web), "develop")
+        self.assertEqual(self.subject("task/chore/epicycle/1.2", web), "chore: adopt the epicycle workflow")
 
-    def test_epc_setup_apply_rerun_reuses_the_open_adoption_issue_and_resumes_from_its_branches(self):
+    def test_epc_setup_apply_rerun_with_each_adoption_task_committed_changes_nothing_and_closes_with_the_same_step(self):
         self.adoptable("lib")
-        self.apply("--adopt", "lib")
-        head = git("rev-parse", "task/chore/epicycle/1.1", cwd=self.ws / "main" / "lib")
-        result = self.apply("--adopt", "lib")
+        self.adoptable("web")
+        first = self.apply("--adopt", "lib,web", "--check", "lib=true")
+        before, writes = snapshot(self.ws), len(self.host.writes)
+        result = self.apply("--adopt", "lib,web", "--check", "lib=true")
         self.assertEqual(self.ran(result), [])
+        self.assertEqual(snapshot(self.ws), before)
+        self.assertEqual(self.host.writes[writes:], [])
         self.assertEqual(list(self.host.issues["alice/lib"]), [1])
-        self.assertEqual(git("rev-parse", "task/chore/epicycle/1.1", cwd=self.ws / "main" / "lib"), head)
-        self.assertIn("pending: the task review of lib", result.stdout)
+        self.assertEqual(self.last(result), self.last(first))
+        self.assertEqual(self.last(result), f"Next, {setup.DELIVER}")
 
     def test_epc_setup_apply_without_adopt_takes_the_open_adoption_issues_repos_line_as_the_adopt_set(self):
         self.adoptable("lib")
-        self.adoptable("web")
+        web = self.adoptable("web")
         self.apply("--adopt", "lib")
         result = self.apply()
-        self.assertEqual(result.stdout.splitlines()[-1],
-                         "Next, once the task review's findings are settled, run epc setup --apply --adopt lib "
-                         "--reviewed task")
-        self.apply("--reviewed", "task")
-        self.assertEqual(len(self.pulls("alice/lib")), 1)
-        self.assertEqual(self.pulls("alice/web"), [])
+        self.assertEqual(self.last(result), f"Next, {setup.DELIVER}")
+        self.assertEqual(git("branch", "--list", "chore/epicycle", "task/*", cwd=web), "")
 
     def test_epc_setup_apply_without_adopt_and_without_an_open_adoption_issue_prints_the_plan_and_stops(self):
         self.adoptable("lib")
@@ -1360,7 +1348,8 @@ class AdoptTest(AdoptTestCase):
         self.assertNotIn("the plan changed", result.stdout)
         self.assertIn("run: epc worktree add chore/epicycle --repo lib", self.ran(result))
         self.assertFalse(self.task("web", "5.2").exists())
-        self.assertIn("pending: the task review of lib, its line", result.stdout)
+        self.assertEqual(self.subject("task/chore/epicycle/5.1", self.ws / "main" / "lib"),
+                         "chore: adopt the epicycle workflow")
 
     def test_epc_setup_apply_installs_in_every_repos_task_worktree_before_any_repos_check_runs(self):
         self.adoptable("lib")
@@ -1433,124 +1422,49 @@ class AdoptTest(AdoptTestCase):
         kept = (task / "epicycle.json").read_text()
         result = self.apply("--adopt", "lib", "--check", "lib=false")
         self.assertNotIn("run: false", result.stdout)
-        self.assertIn("pending: the task review of lib", result.stdout)
+        self.assertEqual(self.last(result), f"Next, {setup.DELIVER}")
         self.assertEqual((task / "epicycle.json").read_text(), kept)
         self.assertNotIn("check", json.loads(kept))
 
-    def test_epc_setup_apply_rerun_without_a_repos_check_adopts_it_with_the_committed_epicycle_json_and_raises_deliver_s_no_check_item_on_its_pr(self):
-        self.failed_check()
-        self.apply("--adopt", "lib")
-        self.apply("--adopt", "lib", "--reviewed", "task")
-        pull = self.pulls("alice/lib")[0]
-        self.assertIn(f"- [ ] {setup.no_check_item('lib')}", pull["body"])
-        primary = self.ws / "main" / "lib"
-        self.assertNotIn("check", json.loads(git("show", "chore/epicycle:epicycle.json", cwd=primary)))
-        result = self.apply("--adopt", "lib")
-        self.assertNotIn("run: epc pr needs", result.stdout)
+    def test_epc_setup_apply_names_the_no_check_item_in_its_closing_for_a_repo_whose_task_holds_no_check_and_writes_none_to_the_host(self):
+        self.adoptable("lib")
+        self.adoptable("web")
+        result = self.apply("--adopt", "lib,web", "--check", "lib=true")
+        item = "Propose web's check.commit, used to verify each commit"
+        self.assertEqual(setup.no_check_item("web"), item)
+        self.assertIn(f"web's task holds no check; once its draft PR opens, the agent raises the item: {item}",
+                      result.stdout.splitlines())
+        self.assertNotIn("lib's task holds no check", result.stdout)
+        self.assertNotIn("epc pr needs", result.stdout)
+        self.assertFalse(any(item in json.dumps(data) for _, data in self.host.writes))
 
-    def test_epc_setup_apply_stops_once_for_the_task_review_of_every_repos_task_branch_and_without_reviewed_task_stays_at_the_stop_and_lands_nothing(self):
+    def test_epc_setup_apply_commits_each_adopted_repos_install_and_check_on_its_task_branch_and_closes_with_the_deliver_skills_step(self):
+        self.adoptable("lib")
+        self.adoptable("web")
+        result = self.apply("--adopt", "lib,web", "--check", "lib=true", "--check", "web=true")
+        for name, task in (("lib", "1.1"), ("web", "1.2")):
+            with self.subTest(name=name):
+                primary = self.ws / "main" / name
+                branch = f"task/chore/epicycle/{task}"
+                self.assertEqual(git("log", "--format=%s", f"chore/epicycle..{branch}", cwd=primary).splitlines(),
+                                 ["chore: set the repo's check", "chore: adopt the epicycle workflow"])
+                self.assertEqual(json.loads(git("show", f"{branch}:epicycle.json", cwd=primary))["check"], "true")
+        self.assertEqual(self.last(result), f"Next, {setup.DELIVER}")
+        self.assertIn("review each adoption task, then land it", self.last(result))
+
+    def test_epc_setup_apply_lands_no_task_pushes_no_branch_and_opens_no_pr(self):
         self.adoptable("lib")
         self.adoptable("web")
         for run_number in (1, 2):
             with self.subTest(run=run_number):
-                lines = self.apply("--adopt", "lib,web").stdout.splitlines()
-                self.assertEqual([line for line in lines if line.startswith("pending:")],
-                                 ["pending: the task review of lib, web, its line under Reviews of "
-                                  "https://github.com/alice/lib/issues/1"])
-                self.assertIn(f"  run a worker-tier reviewer on each repo's task branch: lib task/chore/epicycle/1.1 in "
-                              f"{self.task('lib', '1.1')}, web task/chore/epicycle/1.2 in {self.task('web', '1.2')}",
-                              lines)
-                self.assertEqual(lines[-1],
-                                 "Next, once the task review's findings are settled, run epc setup --apply --adopt "
-                                 "lib,web --reviewed task")
-                self.assertEqual(self.pulls("alice/lib") + self.pulls("alice/web"), [])
-                self.assertFalse(any("squash" in line for line in lines))
-
-    def test_epc_setup_apply_reviewed_task_checks_the_task_review_line_naming_the_repos_lands_each_task_and_opens_the_draft_prs(self):
-        self.adoptable("lib")
-        self.adoptable("web")
-        self.apply("--adopt", "lib,web")
-        result = self.apply("--adopt", "lib,web", "--reviewed", "task")
-        text = self.issue()["body"]
-        self.assertIn("- [x] Task review: lib, web\n- [ ] Final review: lib, web", text)
-        self.assertRegex(text, r"- \[x\] 1\.1 Adopt lib: [0-9a-f]{12}\n- \[x\] 1\.2 Adopt web: alice/web@[0-9a-f]{12}")
+                result = self.apply("--adopt", "lib,web", "--check", "lib=true")
+                self.assertFalse(any("squash" in line or "push" in line for line in self.ran(result)))
         for name in ("lib", "web"):
             with self.subTest(name=name):
-                pulls = self.pulls(f"alice/{name}")
-                self.assertEqual([(pull["head"]["ref"], pull["draft"]) for pull in pulls], [("chore/epicycle", True)])
-                self.assertIn("- Feature: ", pulls[0]["body"])
-                self.assertFalse(self.task(name, "1.1" if name == "lib" else "1.2").exists())
-        self.assertIn("run: epc worktree squash 1.1 chore/epicycle -m 'chore: adopt the epicycle workflow'",
-                      self.ran(result))
-
-    def test_epc_setup_apply_reviewed_task_on_a_first_run_stops_at_the_task_review_and_lands_nothing(self):
-        self.adoptable("lib")
-        result = self.apply("--adopt", "lib", "--reviewed", "task")
-        self.assertIn("pending: the task review of lib, its line", result.stdout)
-        self.assertIn("- [ ] Task review: lib\n", self.issue()["body"])
-        self.assertFalse(any("squash" in line for line in self.ran(result)))
-        self.assertEqual(self.pulls("alice/lib"), [])
-        self.assertEqual(result.stdout.splitlines()[-1], "Next, once the task review's findings are settled, run epc "
-                                                         "setup --apply --adopt lib --reviewed task")
-
-    def test_epc_setup_apply_reviewed_task_lands_no_commit_the_same_run_added_to_the_waiting_task_branch(self):
-        self.adoptable("lib")
-        self.apply("--adopt", "lib")
-        result = self.apply("--adopt", "lib", "--check", "lib=true", "--reviewed", "task")
-        primary = self.ws / "main" / "lib"
-        self.assertEqual(self.subject("task/chore/epicycle/1.1", primary), "chore: set the repo's check")
-        self.assertIn("- [ ] Task review: lib\n", self.issue()["body"])
-        self.assertFalse(any("squash" in line for line in self.ran(result)))
-        self.assertEqual(self.pulls("alice/lib"), [])
-        self.assertIn("pending: the task review of lib, its line", result.stdout)
-        result = self.apply("--adopt", "lib", "--check", "lib=true", "--reviewed", "task")
-        self.assertIn("- [x] Task review: lib\n", self.issue()["body"])
-        self.assertEqual(len(self.pulls("alice/lib")), 1)
-
-    def test_epc_setup_apply_reviewed_task_with_a_repo_joining_at_the_stop_lands_the_waiting_repo_alone_and_stops_for_the_joining_repos_task_review(self):
-        self.adoptable("lib")
-        self.adoptable("web")
-        self.apply("--adopt", "lib")
-        result = self.apply("--adopt", "lib,web", "--reviewed", "task")
-        text = self.issue()["body"]
-        self.assertIn("- [x] Task review: lib\n", text)
-        self.assertIn("- [ ] Task review: web\n", text)
-        self.assertEqual([line for line in self.ran(result) if "squash" in line],
-                         ["run: epc worktree squash 1.1 chore/epicycle -m 'chore: adopt the epicycle workflow'"])
-        self.assertEqual(len(self.pulls("alice/lib")), 1)
-        self.assertEqual(self.pulls("alice/web"), [])
-        self.assertIn("pending: the task review of web, its line", result.stdout)
-        self.assertEqual(result.stdout.splitlines()[-1], "Next, once the task review's findings are settled, run epc "
-                                                         "setup --apply --adopt lib,web --reviewed task")
-
-    def test_epc_setup_apply_rerun_after_a_landing_whose_pr_went_unopened_opens_the_pr_without_adding_the_task_again(self):
-        self.adoptable("lib")
-        self.apply("--adopt", "lib")
-        self.host.refuse("/repos/alice/lib/pulls", 500)
-        self.apply("--adopt", "lib", "--reviewed", "task")
-        self.assertEqual(self.pulls("alice/lib"), [])
-        self.assertIn("lib (https://github.com/alice/lib.git): adoption under way: its task landed on chore/epicycle, "
-                      "before its PR\n", self.setup())
-        self.host.refuse("/repos/alice/lib/pulls", None)
-        result = self.apply("--adopt", "lib")
-        self.assertEqual(self.ran(result)[0], "run: git push -q -u origin chore/epicycle")
-        self.assertFalse(any("worktree add" in line or "squash" in line for line in self.ran(result)))
-        self.assertEqual([(pull["head"]["ref"], pull["draft"]) for pull in self.pulls("alice/lib")],
-                         [("chore/epicycle", True)])
-        self.assertRegex(self.issue()["body"], r"- \[x\] 1\.1 Adopt lib: [0-9a-f]{12}")
-
-    def test_a_repo_joining_the_adoption_later_takes_its_own_reviews_lines_and_an_earlier_checked_line_passes_no_stop_of_it(self):
-        self.adoptable("lib")
-        self.adoptable("web")
-        self.apply("--adopt", "lib")
-        self.apply("--adopt", "lib", "--reviewed", "task")
-        result = self.apply("--adopt", "lib,web")
-        text = self.issue()["body"]
-        self.assertIn("- [x] Task review: lib\n- [ ] Final review: lib\n- [ ] Task review: web\n"
-                      "- [ ] Final review: web", text)
-        self.assertIn("- [ ] 1.2 Adopt web: ", text)
-        self.assertIn("pending: the task review of web, its line", result.stdout)
-        self.assertEqual(self.pulls("alice/web"), [])
+                primary = self.ws / "main" / name
+                self.assertEqual(git("branch", "--list", "chore/epicycle", cwd=self.github / "alice" / f"{name}.git"), "")
+                self.assertEqual(self.pulls(f"alice/{name}"), [])
+                self.assertEqual(git("rev-parse", "chore/epicycle", cwd=primary), git("rev-parse", "main", cwd=primary))
 
     def test_epc_setup_apply_runs_epc_sync_and_the_workspaces_epc_install_where_doctor_names_them(self):
         (self.ws / ".epicycle" / "v0.8.0").mkdir()
@@ -1574,7 +1488,6 @@ class AdoptTest(AdoptTestCase):
         self.adoptable("lib")
         web = self.adoptable("web")
         self.apply("--adopt", "lib")
-        self.apply("--adopt", "lib", "--reviewed", "task")
         self.assertIn("- Repos: lib\n", self.issue()["body"])
         self.assertNotIn("web", self.issue()["body"])
         self.assertEqual(git("branch", "--list", "chore/epicycle", "task/*", cwd=web), "")
@@ -1582,20 +1495,21 @@ class AdoptTest(AdoptTestCase):
 
 
 class FinishTest(AdoptTestCase):
-    """epc setup --apply after the landing: lib's PR alice/lib#2, its issue alice/lib#1; web's PR
-    alice/web#1."""
+    """epc setup --apply after the deliver skill's landing: lib's PR alice/lib#2, its issue alice/lib#1;
+    web's PR alice/web#1."""
 
     LIB = "https://github.com/alice/lib/pull/2"
     WEB = "https://github.com/alice/web/pull/1"
 
     def landed(self, *names, checks=True):
-        """names adopted through the landing, each with the check true where checks; the last run's
-        result."""
+        """names adopted, each with the check true where checks, then each task landed as the deliver
+        skill lands it, opening the repo's draft PR."""
         for name in names:
             self.adoptable(name)
         args = ["--adopt", ",".join(names)] + [arg for name in names if checks for arg in ("--check", f"{name}=true")]
         self.apply(*args)
-        return self.apply(*args, "--reviewed", "task")
+        for number, _ in enumerate(names, 1):
+            self.squash(f"1.{number}")
 
     def check_run(self, repo, number, conclusion="failure", status="completed", ref=None):
         """The check ci of the PR repo#number, or of ref, in the state given."""
@@ -1611,125 +1525,45 @@ class FinishTest(AdoptTestCase):
         self.host.edit(f"alice/{name}", number, merged=True)
         self.host.file(f"alice/{name}", "epicycle.json", "{}")
 
-    def last(self, result):
-        return result.stdout.splitlines()[-1]
-
-    def items(self, result, whose):
-        prefix = f"  the {whose}: "
-        return [line[len(prefix):] for line in result.stdout.splitlines() if line.startswith(prefix)]
-
-    def test_epc_setup_apply_stops_once_for_the_final_review_after_every_landing_and_marks_no_pr_ready_without_reviewed_final(self):
-        result = self.landed("lib", "web")
-        for run_number in (1, 2):
-            with self.subTest(run=run_number):
-                lines = result.stdout.splitlines()
-                self.assertEqual([line for line in lines if line.startswith("pending:")],
-                                 ["pending: the final review of lib, web, its line under Reviews of "
-                                  "https://github.com/alice/lib/issues/1"])
-                self.assertIn(f"  run deliver's Final review of the feature chore/epicycle across its PRs: {self.LIB}, "
-                              f"{self.WEB}", lines)
-                self.assertEqual(lines[-1], "Next, once the final review's findings are settled, run epc setup "
-                                            "--apply --adopt lib,web --check lib=true --check web=true "
-                                            "--reviewed final")
-                self.assertEqual([pull["draft"] for pull in self.pulls("alice/lib") + self.pulls("alice/web")],
-                                 [True, True])
-                self.assertNotIn("pr ready", result.stdout)
-                result = self.apply("--adopt", "lib,web", "--check", "lib=true", "--check", "web=true")
-
-    def test_epc_setup_apply_in_a_new_session_reads_the_task_review_line_checked_on_the_issue_and_goes_on_to_the_landing(self):
+    def test_epc_setup_apply_takes_no_adoption_step_for_a_repo_whose_task_landed_or_whose_pr_is_open_marks_no_pr_ready_and_reads_no_check(self):
         self.adoptable("lib")
-        self.apply("--adopt", "lib", "--check", "lib=true")
-        text = self.issue()["body"]
-        self.host.edit("alice/lib", 1, body=text.replace("- [ ] Task review", "- [x] Task review"))
-        result = self.apply()
-        self.assertIn("run: epc worktree squash 1.1 chore/epicycle -m 'chore: adopt the epicycle workflow'",
-                      self.ran(result))
-        self.assertEqual(len(self.pulls("alice/lib")), 1)
-        self.assertIn("pending: the final review of lib, its line", result.stdout)
-
-    def test_epc_setup_apply_reviewed_final_marks_ready_no_pr_the_same_run_opened(self):
-        self.adoptable("lib")
-        self.apply("--adopt", "lib", "--check", "lib=true")
-        text = self.issue()["body"]
-        self.host.edit("alice/lib", 1, body=text.replace("- [ ] Task review", "- [x] Task review"))
-        result = self.apply("--reviewed", "final")
-        self.assertEqual(len(self.pulls("alice/lib")), 1)
-        self.assertTrue(self.pulls("alice/lib")[0]["draft"])
-        self.assertNotIn("pr ready", result.stdout)
-        self.assertIn("- [ ] Final review: lib\n", self.issue()["body"])
-        self.assertIn("pending: the final review of lib, its line", result.stdout)
-        self.assertEqual(self.last(result), "Next, once the final review's findings are settled, run epc setup --apply "
-                                            "--adopt lib --reviewed final")
-
-    def test_epc_setup_apply_with_checks_pending_names_epc_watch_pr_with_the_prs_number(self):
-        self.landed("lib")
+        self.adoptable("web")
+        self.apply("--adopt", "lib,web")
+        self.squash("1.1")
+        self.host.refuse("/repos/alice/web/pulls", 500)
+        self.squash("1.2", check=False)
+        self.host.refuse("/repos/alice/web/pulls", None)
         self.check_run("alice/lib", 2, status="in_progress")
-        result = self.apply("--reviewed", "final")
-        self.assertIn(f"waiting: the checks of {self.LIB} are pending\n", result.stdout)
-        self.assertEqual(self.last(result), "Next, run epc watch --pr alice/lib#2; once the checks finish, run epc setup "
-                                            "--apply --adopt lib")
+        out = self.setup()
+        self.assertIn(f"  lib (https://github.com/alice/lib.git): adoption under way: its PR {self.LIB}\n", out)
+        self.assertIn("  web (https://github.com/alice/web.git): adoption under way: its task landed on chore/epicycle, "
+                      "before its PR\n", out)
+        before, requests, writes = snapshot(self.ws), len(self.host.requests), len(self.host.writes)
+        result = self.apply()
+        self.assertEqual(self.ran(result), [])
+        self.assertEqual(snapshot(self.ws), before)
+        self.assertEqual(self.host.writes[writes:], [])
+        self.assertFalse(any("check-runs" in path or "/status" in path for path in self.host.requests[requests:]))
         self.assertTrue(self.pulls("alice/lib")[0]["draft"])
-        self.assertNotIn("pr ready", result.stdout)
+        self.assertEqual(self.pulls("alice/web"), [])
+        self.assertEqual(self.last(result), f"Next, {setup.DELIVER}")
 
-    def test_epc_setup_apply_stops_at_a_failed_check_naming_a_fix_task_within_the_adoptions_files(self):
-        self.landed("lib")
-        self.check_run("alice/lib", 2)
-        result = self.apply("--reviewed", "final")
-        lines = result.stdout.splitlines()
-        at = lines.index(f"stopped: the checks ci of lib's PR {self.LIB} failed")
-        self.assertEqual(lines[at + 1:at + 3], [
-            "  fix them in the fix task 1.2 of chore/epicycle, within the adoption's files, which git diff --name-only "
-            f"origin/main...chore/epicycle lists in {self.ws / 'main' / 'lib'}:",
-            "  epc worktree add --task 1.2 chore/epicycle --repo lib --title 'Fix lib'\"'\"'s checks'; commit the fix "
-            f"in {self.task('lib', '1.2')}; epc worktree squash 1.2 chore/epicycle -m 'chore: fix lib'\"'\"'s checks'"])
-        self.assertEqual(self.last(result), "Next, fix the failed checks in the fix tasks above, then run epc setup "
-                                            "--apply --adopt lib")
-        self.assertTrue(self.pulls("alice/lib")[0]["draft"])
-        self.assertNotIn("run: epc pr", result.stdout)
-
-    def test_epc_setup_apply_keeps_a_pr_whose_check_fails_on_the_default_branch_too_a_draft_raising_an_epc_pr_needs_item_naming_the_check(self):
-        self.landed("lib")
-        self.check_run("alice/lib", 2)
-        self.check_run("alice/lib", 2, ref="main")
-        result = self.apply("--reviewed", "final")
-        item = setup.base_failing_item("ci", "main")
-        self.assertIn(f"run: epc pr needs {self.LIB} '{item}'", self.ran(result))
-        pull = self.pulls("alice/lib")[0]
-        self.assertIn(f"- [ ] {item}", pull["body"])
-        self.assertTrue(pull["draft"])
-        self.assertEqual([held["login"] for held in pull["assignees"]], ["alice"])
-        self.assertNotIn("stopped:", result.stdout)
-        self.assertIn(f"answer the item on lib's PR {self.LIB}: {item}", self.items(result, "user"))
-
-    def test_epc_setup_apply_reviewed_final_checks_final_review_on_the_issue_and_marks_each_pr_without_an_open_item_ready_once_its_checks_are_done(self):
-        self.adoptable("lib")
-        self.adoptable("web")
-        self.apply("--adopt", "lib,web", "--check", "lib=true")
-        self.apply("--adopt", "lib,web", "--check", "lib=true", "--reviewed", "task")
-        result = self.apply("--reviewed", "final")
-        self.assertIn("- [x] Task review: lib, web\n- [x] Final review: lib, web", self.issue()["body"])
-        self.assertIn(f"run: epc pr ready {self.LIB}", self.ran(result))
-        self.assertFalse(self.pulls("alice/lib")[0]["draft"])
-        self.assertTrue(self.pulls("alice/web")[0]["draft"])
-        self.assertNotIn(f"run: epc pr ready {self.WEB}", self.ran(result))
-
-    def test_epc_setup_apply_ends_with_the_users_items_and_the_agents_stating_why_they_wait_for_the_merge(self):
-        self.adoptable("lib")
-        self.adoptable("web")
-        self.apply("--adopt", "lib,web", "--check", "lib=true")
-        self.apply("--adopt", "lib,web", "--check", "lib=true", "--reviewed", "task")
-        result = self.apply("--reviewed", "final")
-        command = "epc setup --apply --adopt lib,web"
+    def test_epc_setup_apply_ends_with_the_users_items_alone_gh_auth_login_a_closed_prs_reopen_and_an_ended_repos_branch_deletion(self):
+        self.ended()
+        self.close("lib", 2)
+        result = self.apply("--adopt", "lib", "--check", "lib=true")
+        web = self.ws / "main" / "web"
         self.assertEqual(self.items(result, "user"), [
-            f"merge lib's PR {self.LIB}", f"answer the item on web's PR {self.WEB}: {setup.no_check_item('web')}"])
-        self.assertEqual(self.items(result, "agent")[0], "arm epc watch --pr alice/lib#2 alice/web#1")
-        self.assertEqual(self.items(result, "agent")[-1], f"after the merges, run {command}: it runs epc sync and epc "
-                                                         "doctor, and offers epc host setup where the settings differ")
+            f"reopen lib's PR {self.LIB}: gh pr reopen {self.LIB}, or tell the agent to end lib's adoption",
+            f"delete web's remote branch chore/epicycle: git -C {web} push --no-verify origin --delete chore/epicycle"])
+        self.assertEqual(self.items(result, "agent"), [])
         lines = result.stdout.splitlines()
-        self.assertEqual(lines[-2], setup.WHY_MERGE)
-        self.assertIn("a repo counts as adopted once epicycle.json is on its default branch", lines[-2])
-        self.assertEqual(lines[-1], "Next, run epc watch --pr alice/lib#2 alice/web#1; once the user answers an item or "
-                                    f"merges a PR, run {command}")
+        self.assertEqual(lines[lines.index("action items:"):-1], ["action items:", *[
+            f"  the user: {item}" for item in self.items(result, "user")]])
+        result = self.apply("--adopt", "lib", "--check", "lib=true", env=self.logged_out())
+        self.assertEqual(self.items(result, "user"), [
+            "log in to GitHub: gh auth login, then the agent reruns epc setup --apply --adopt lib --check lib=true"])
+        self.assertEqual(self.items(result, "agent"), [])
 
     def test_epc_setup_apply_lists_gh_auth_login_among_the_users_items_with_the_rerun_after_it_where_gh_holds_no_login(self):
         self.adoptable("lib")
@@ -1740,36 +1574,35 @@ class FinishTest(AdoptTestCase):
                                             "--apply --adopt lib")
         self.assertEqual([path for path, _ in self.host.writes if path != "/stub/gh"], [])
 
-    def test_epc_setup_apply_rerun_after_a_failed_step_completes_the_adoption_with_the_one_open_issue(self):
+    def test_epc_setup_apply_rerun_after_a_failed_step_commits_the_adoption_task_with_the_one_open_issue(self):
         self.adoptable("lib")
         self.apply("--adopt", "lib", "--check", "lib=false", ok=False)
-        self.apply("--adopt", "lib", "--check", "lib=true")
-        self.apply("--reviewed", "task")
-        result = self.apply("--reviewed", "final")
-        self.assertIn(f"merge lib's PR {self.LIB}", self.items(result, "user"))
-        self.assertFalse(self.pulls("alice/lib")[0]["draft"])
+        result = self.apply("--adopt", "lib", "--check", "lib=true")
+        self.assertEqual(self.subject("task/chore/epicycle/1.1", self.ws / "main" / "lib"), "chore: set the repo's check")
+        self.assertEqual(self.last(result), f"Next, {setup.DELIVER}")
         issues = [entry for entry in self.host.issues["alice/lib"].values() if entry["title"] == setup.ISSUE_TITLE]
         self.assertEqual(len(issues), 1)
 
-    def test_epc_setup_apply_resumes_from_a_pr_the_user_reopened(self):
+    def test_epc_setup_apply_names_the_reopen_of_a_pr_the_user_closed_and_hands_the_reopened_pr_to_the_deliver_skill(self):
         self.landed("lib")
         self.close("lib", 2)
-        result = self.apply("--reviewed", "final")
+        result = self.apply()
         self.assertIn(f"reopen lib's PR {self.LIB}: gh pr reopen {self.LIB}, or tell the agent to end lib's adoption",
                       self.items(result, "user"))
-        self.assertIn("on the user's word, end lib's adoption: epc setup --apply --end lib", self.items(result, "agent"))
-        self.assertNotIn("[x] Final review", self.issue()["body"])
+        self.assertEqual(self.last(result), "Next, once the user reopens the PR or asks to end its adoption, run epc "
+                                            "setup --apply --adopt lib")
         self.host.edit("alice/lib", 2, state="open")
-        result = self.apply("--reviewed", "final")
-        self.assertIn("- [x] Final review: lib", self.issue()["body"])
-        self.assertFalse(self.pulls("alice/lib")[0]["draft"])
+        result = self.apply()
+        self.assertEqual(self.items(result, "user"), [])
+        self.assertEqual(self.last(result), f"Next, {setup.DELIVER}")
+        self.assertTrue(self.pulls("alice/lib")[0]["draft"])
 
     def test_epc_setup_apply_with_a_pr_the_user_closed_unmerged_and_its_remote_branch_deleted_names_the_reopen_item_and_pushes_nothing(self):
         self.landed("lib")
         self.close("lib", 2)
         bare = self.github / "alice" / "lib.git"
         git("update-ref", "-d", "refs/heads/chore/epicycle", cwd=bare)
-        result = self.apply("--reviewed", "final")
+        result = self.apply()
         self.assertIn(f"  lib (https://github.com/alice/lib.git): its PR {self.LIB} closed unmerged; the user's item: gh "
                       f"pr reopen {self.LIB}, or on the user's word epc setup --apply --end lib\n", result.stdout)
         self.assertIn(f"reopen lib's PR {self.LIB}: gh pr reopen {self.LIB}, or tell the agent to end lib's adoption",
@@ -1785,7 +1618,7 @@ class FinishTest(AdoptTestCase):
         git("worktree", "remove", "--force", self.ws / "chore-epicycle" / "lib", cwd=lib)
         git("branch", "-q", "-D", "chore/epicycle", cwd=lib)
         self.assertNotEqual(git("rev-parse", "--verify", "-q", "refs/remotes/origin/chore/epicycle", cwd=lib), "")
-        result = self.apply("--reviewed", "final")
+        result = self.apply()
         self.assertIn(f"  lib (https://github.com/alice/lib.git): its PR {self.LIB} closed unmerged; the user's item: gh "
                       f"pr reopen {self.LIB}, or on the user's word epc setup --apply --end lib\n", result.stdout)
         self.assertIn(f"reopen lib's PR {self.LIB}: gh pr reopen {self.LIB}, or tell the agent to end lib's adoption",
@@ -1798,7 +1631,7 @@ class FinishTest(AdoptTestCase):
         self.close("web", 1)
         return self.apply("--adopt", "lib,web", "--check", "lib=true", "--check", "web=true", "--end", "web")
 
-    def test_epc_setup_apply_end_marks_the_repos_task_line_ended_removes_its_feature_worktree_and_local_branch_names_the_remote_branchs_deletion_as_the_users_item_and_prints_the_continuing_command_without_the_repo_and_its_check(self):
+    def test_epc_setup_apply_end_marks_the_repos_task_line_ended_removes_its_feature_worktree_and_local_branch_names_the_remote_branchs_deletion_as_the_users_item_and_closes_with_the_next_step_of_the_repos_left(self):
         result = self.ended()
         web = self.ws / "main" / "web"
         self.assertIn("- [x] 1.2 Adopt web: Ended\n", self.issue()["body"])
@@ -1809,7 +1642,7 @@ class FinishTest(AdoptTestCase):
         self.assertEqual(self.items(result, "user"),
                          [f"delete web's remote branch chore/epicycle: git -C {web} push --no-verify origin --delete "
                           "chore/epicycle"])
-        self.assertEqual(self.last(result), "Next, run epc setup --apply --adopt lib --check lib=true")
+        self.assertEqual(self.last(result), f"Next, {setup.DELIVER}")
         self.assertEqual(self.issue()["state"], "open")
 
     def test_epc_setup_apply_end_runs_the_checkouts_teardown_and_removes_the_feature_folders_peers(self):
@@ -1859,8 +1692,6 @@ class FinishTest(AdoptTestCase):
 
     def test_epc_setup_apply_end_removes_the_ended_repos_fix_task_worktree_its_peers_and_its_branch_and_epc_sync_then_removes_the_merged_feature_folder(self):
         self.landed("lib", "web")
-        self.check_run("alice/web", 1)
-        self.apply("--reviewed", "final")
         run(EPC, "worktree", "add", "--task", "1.3", "chore/epicycle", "--repo", "web", "--title", "Fix web's checks",
             cwd=self.ws, env=self.env)
         fix = self.task("web", "1.3").parent
@@ -1885,8 +1716,6 @@ class FinishTest(AdoptTestCase):
 
     def test_epc_setup_apply_end_rerun_after_a_fix_task_peers_teardown_failed_removes_that_folder(self):
         self.landed("lib", "web")
-        self.check_run("alice/web", 1)
-        self.apply("--reviewed", "final")
         run(EPC, "worktree", "add", "--task", "1.3", "chore/epicycle", "--repo", "web", "--title", "Fix web's checks",
             cwd=self.ws, env=self.env)
         fix = self.task("web", "1.3").parent
@@ -1911,8 +1740,6 @@ class FinishTest(AdoptTestCase):
 
     def test_epc_setup_apply_end_rerun_after_a_fix_task_branchs_deletion_failed_deletes_that_branch(self):
         self.landed("lib", "web")
-        self.check_run("alice/web", 1)
-        self.apply("--reviewed", "final")
         run(EPC, "worktree", "add", "--task", "1.3", "chore/epicycle", "--repo", "web", "--title", "Fix web's checks",
             cwd=self.ws, env=self.env)
         web = self.ws / "main" / "web"
@@ -1929,8 +1756,6 @@ class FinishTest(AdoptTestCase):
 
     def test_epc_setup_apply_end_names_only_the_fix_task_lines_it_marked_ended(self):
         self.landed("lib", "web")
-        self.check_run("alice/web", 1)
-        self.apply("--reviewed", "final")
         run(EPC, "worktree", "add", "--task", "1.3", "chore/epicycle", "--repo", "web", "--title", "Fix web's checks",
             cwd=self.ws, env=self.env)
         web = self.ws / "main" / "web"
@@ -1948,8 +1773,6 @@ class FinishTest(AdoptTestCase):
 
     def test_epc_setup_apply_end_refuses_a_fix_task_worktree_of_the_ended_repo_holding_another_branch(self):
         self.landed("lib", "web")
-        self.check_run("alice/web", 1)
-        self.apply("--reviewed", "final")
         run(EPC, "worktree", "add", "--task", "1.3", "chore/epicycle", "--repo", "web", "--title", "Fix web's checks",
             cwd=self.ws, env=self.env)
         fix = self.task("web", "1.3")
@@ -1963,14 +1786,13 @@ class FinishTest(AdoptTestCase):
         self.assertNotIn("Ended", self.issue()["body"])
         self.assertNotEqual(git("branch", "--list", "task/chore/epicycle/1.3", cwd=self.ws / "main" / "web"), "")
 
-    def test_epc_setup_apply_rerun_after_end_completes_the_other_repos_adoption(self):
+    def test_epc_setup_apply_rerun_after_end_keeps_the_other_repos_adoption(self):
         self.ended()
-        result = self.apply("--adopt", "lib", "--check", "lib=true", "--reviewed", "final")
-        self.assertIn("- [x] Final review: lib\n- [ ] Final review: web\n", self.issue()["body"])
-        self.assertFalse(self.pulls("alice/lib")[0]["draft"])
-        self.assertIn(f"merge lib's PR {self.LIB}", self.items(result, "user"))
+        result = self.apply("--adopt", "lib", "--check", "lib=true")
+        self.assertIn("- [x] 1.1 Adopt lib: ", self.issue()["body"])
         self.assertIn("delete web's remote branch chore/epicycle: ", "\n".join(self.items(result, "user")))
         self.assertNotIn(self.WEB, result.stdout)
+        self.assertEqual(self.last(result), f"Next, {setup.DELIVER}")
 
     def test_epc_setup_apply_with_adopt_naming_an_ended_repo_prints_the_new_plan_and_stops(self):
         self.ended()
@@ -1991,8 +1813,7 @@ class FinishTest(AdoptTestCase):
         self.assertFalse(self.task("lib", "1.1").exists())
         self.assertEqual(git("branch", "--list", "chore/epicycle", "task/*", cwd=self.ws / "main" / "lib"), "")
         result = self.apply("--adopt", "lib")
-        self.assertIn("pending: the task review of lib, its line under Reviews of https://github.com/alice/lib/issues/2",
-                      result.stdout)
+        self.assertIn("opened the adoption issue https://github.com/alice/lib/issues/2\n", result.stdout)
         self.assertEqual(self.issue(number=2)["state"], "open")
 
     def test_epc_setup_plan_and_apply_for_a_repo_whose_origin_holds_chore_epicycle_name_the_users_deletion_item_and_open_no_issue(self):
@@ -2006,7 +1827,7 @@ class FinishTest(AdoptTestCase):
         out = self.setup("--plan", "--adopt", "lib").splitlines()
         self.assertEqual(out[out.index("the plan:") + 1], f"  the user's item, before every step: {item}")
         self.assertEqual(out[-1], f"Show the user this plan; once they confirm and {closing}")
-        self.assertIn("wait on its checks: epc watch --pr <n>", "\n".join(out))
+        self.assertIn("then the deliver skill reviews and lands its task", "\n".join(out))
         self.assertNotIn("alice/lib#2", "\n".join(out))
         before = snapshot(self.ws)
         result = self.apply("--adopt", "lib")
@@ -2021,9 +1842,10 @@ class FinishTest(AdoptTestCase):
         run("git", "push", "-q", "--no-verify", "origin", "--delete", "chore/epicycle", cwd=lib, env=self.env)
         result = self.apply("--adopt", "lib")
         self.assertIn("opened the adoption issue https://github.com/alice/lib/issues/3\n", result.stdout)
-        self.assertIn("pending: the task review of lib", result.stdout)
-        result = self.apply("--adopt", "lib", "--reviewed", "task")
-        self.assertIn("  lib (https://github.com/alice/lib.git): adoption under way: its draft PR "
+        self.assertEqual(self.last(result), f"Next, {setup.DELIVER}")
+        self.squash("3.1")
+        result = self.apply("--adopt", "lib")
+        self.assertIn("  lib (https://github.com/alice/lib.git): adoption under way: its PR "
                       "https://github.com/alice/lib/pull/4\n", result.stdout)
         self.assertEqual([(pull["number"], pull["state"], pull["draft"]) for pull in self.pulls("alice/lib")],
                          [(2, "closed", True), (4, "open", True)])
@@ -2118,117 +1940,34 @@ class FinishTest(AdoptTestCase):
         self.assertEqual(self.items(result, "user"), [item])
         self.assertEqual(self.ran(result), [])
 
-    def test_epc_setup_apply_reviewed_task_for_a_repo_whose_pr_read_fails_names_the_unread_and_waits_on_github(self):
+    def test_epc_setup_apply_rerun_for_a_repo_whose_pr_read_fails_names_the_unread_and_waits_on_github(self):
         self.adoptable("lib")
         self.apply("--adopt", "lib")
         self.failing_pulls()
-        result = self.apply("--adopt", "lib", "--reviewed", "task")
+        result = self.apply("--adopt", "lib")
         self.assertIn("  lib (https://github.com/alice/lib.git): adoption under way: its task branch "
                       "task/chore/epicycle/1.1; its PRs are unread on GitHub: 500 ", result.stdout)
         self.assertEqual(self.last(result), "Next, once GitHub answers, run epc setup --apply --adopt lib")
         self.assertEqual(self.ran(result), [])
-        self.assertIn("- [ ] Task review: lib", self.issue()["body"])
-        self.assertEqual(self.pulls("alice/lib"), [])
 
-    def test_epc_setup_apply_raises_no_item_whose_text_needs_attention_holds_checked_or_not(self):
-        self.landed("lib")
-        self.check_run("alice/lib", 2)
-        self.check_run("alice/lib", 2, ref="main")
-        self.apply("--reviewed", "final")
-        item = setup.base_failing_item("ci", "main")
-        for mark in (" ", "x"):
-            with self.subTest(mark=mark):
-                text = self.pulls("alice/lib")[0]["body"]
-                self.host.edit("alice/lib", 2, body=text.replace(f"- [ ] {item}", f"- [{mark}] {item}"))
-                result = self.apply()
-                self.assertNotIn("run: epc pr needs", result.stdout)
-                self.assertEqual(self.pulls("alice/lib")[0]["body"].count(item), 1)
-
-    def test_epc_setup_apply_lists_as_the_agents_items_acting_on_each_answered_item_epc_pr_needs_done_and_the_rerun_that_marks_the_pr_ready(self):
-        result = self.landed("lib", checks=False)
-        result = self.apply("--reviewed", "final")
-        self.assertIn("act on each item the user answers, then epc pr needs <item> --done <text>, then rerun epc setup "
-                      "--apply --adopt lib to mark the PR ready", self.items(result, "agent"))
-
-    def test_epc_setup_apply_runs_epc_sync_for_a_merged_repo_and_keeps_the_others_items_where_one_pr_merged_and_another_is_pending(self):
+    def test_epc_setup_apply_runs_epc_sync_for_a_repo_whose_pr_merged(self):
         self.landed("lib", "web")
-        self.apply("--reviewed", "final")
         self.merge("lib", 2)
         result = self.apply()
-        self.assertIn("run: epc sync", self.ran(result))
+        self.assertEqual(self.ran(result), ["run: epc sync"])
         self.assertTrue((self.ws / "main" / "lib" / "epicycle.json").is_file())
-        self.assertIn(f"merge web's PR {self.WEB}", self.items(result, "user"))
-        self.assertNotIn(f"merge lib's PR {self.LIB}", self.items(result, "user"))
         self.assertEqual(self.issue()["state"], "open")
+        self.assertEqual(self.last(result), f"Next, {setup.DELIVER}")
 
-    def test_epc_setup_apply_after_the_users_merges_runs_epc_sync_and_epc_doctor_and_offers_epc_host_setup_where_the_settings_differ(self):
-        self.landed("lib")
-        self.apply("--reviewed", "final")
-        self.merge("lib", 2)
-        self.host.settings("alice/lib", reported=["test"], allow_squash_merge=True)
-        result = self.apply()
-        self.assertEqual(self.ran(result)[:2], ["run: epc sync", "run: epc doctor"])
-        self.assertIn("  the user runs epc host setup to apply the kit's settings to main/lib, whose settings differ\n",
-                      result.stdout)
-
-    def test_epc_setup_apply_reviewed_final_of_some_repos_checks_a_line_of_theirs_alone_and_a_pr_reopened_later_stops_for_its_own_final_review(self):
-        self.landed("lib", "web")
-        self.close("web", 1)
-        self.apply("--reviewed", "final")
-        self.assertIn("- [x] Final review: lib\n- [ ] Final review: web\n", self.issue()["body"])
-        self.assertFalse(self.pulls("alice/lib")[0]["draft"])
-        self.host.edit("alice/web", 1, state="open")
-        for result in (self.apply(), self.run_setup()):
-            with self.subTest(args=result.args):
-                self.assertIn("pending: the final review of web, its line under Reviews of "
-                              "https://github.com/alice/lib/issues/1\n", result.stdout)
-        self.assertTrue(self.pulls("alice/web")[0]["draft"])
-        self.apply("--reviewed", "task")
-        self.assertIn("- [x] Final review: lib\n- [ ] Final review: web\n", self.issue()["body"])
-        self.assertTrue(self.pulls("alice/web")[0]["draft"])
-
-    def test_epc_setup_apply_rerun_after_the_fix_task_was_added_names_the_same_task(self):
-        self.landed("lib")
-        self.check_run("alice/lib", 2)
-        self.apply("--reviewed", "final")
-        run(EPC, "worktree", "add", "--task", "1.2", "chore/epicycle", "--repo", "lib", "--title", "Fix lib's checks",
-            cwd=self.ws, env=self.env)
-        lines = self.apply().stdout.splitlines()
-        at = lines.index(f"stopped: the checks ci of lib's PR {self.LIB} failed")
-        self.assertTrue(lines[at + 1].startswith("  fix them in the fix task 1.2 of chore/epicycle"), lines[at + 1])
-        self.assertEqual(lines[at + 2], f"  commit the fix in {self.task('lib', '1.2')}; epc worktree squash 1.2 "
-                                        "chore/epicycle -m 'chore: fix lib'\"'\"'s checks'")
-
-    def test_epc_setup_apply_rerun_after_a_failure_after_the_landing_completes_the_adoption(self):
-        self.landed("lib")
-        sha = self.pulls("alice/lib")[0]["head"]["sha"]
-        path = f"/repos/alice/lib/commits/{sha}/check-runs"
-        self.host.deny(path, 500, "down")
-        result = self.apply("--reviewed", "final", ok=False)
-        self.assertRegex(result.stderr, r"epc setup: the checks of https://github.com/alice/lib/pull/2 went unread: "
-                                        r"500 .*; run epc setup --apply --adopt lib\n")
-        self.assertTrue(self.pulls("alice/lib")[0]["draft"])
-        self.host.deny(path, None)
-        result = self.apply("--reviewed", "final")
-        self.assertIn(f"run: epc pr ready {self.LIB}", self.ran(result))
-        self.assertFalse(self.pulls("alice/lib")[0]["draft"])
-
-    def test_epc_setup_apply_after_the_landing_closes_with_the_next_steps_command_and_only_a_plan_with_nothing_yet_run_closes_with_the_confirm_line(self):
+    def test_epc_setup_closes_a_plan_with_nothing_yet_run_with_the_confirm_line_and_once_each_task_is_committed_with_the_deliver_skills_step(self):
         self.adoptable("lib")
         self.assertTrue(self.setup("--plan", "--adopt", "lib").splitlines()[-1].startswith(PLAN_CLOSING))
         self.apply("--adopt", "lib", "--check", "lib=true")
-        self.assertEqual(self.setup("--plan").splitlines()[-1], "Next, once the task review's findings are settled, "
-                                                               "run epc setup --apply --adopt lib --reviewed task")
-        result = self.apply("--adopt", "lib", "--check", "lib=true", "--reviewed", "task")
-        self.assertEqual(self.last(result), "Next, once the final review's findings are settled, run epc setup --apply "
-                                            "--adopt lib --check lib=true --reviewed final")
-        self.assertEqual(self.setup("--plan").splitlines()[-1], "Next, once the final review's findings are settled, "
-                                                               "run epc setup --apply --adopt lib --reviewed final")
-        self.assertEqual(self.setup().splitlines()[-1], "Next, once the final review's findings are settled, "
-                                                        "run epc setup --apply --reviewed final")
-        result = self.apply("--reviewed", "final")
-        self.assertTrue(self.last(result).startswith("Next, run epc watch --pr alice/lib#2; "), self.last(result))
-
+        for args in (["--plan"], []):
+            with self.subTest(args=args):
+                out = self.setup(*args)
+                self.assertEqual(self.questions(out), [])
+                self.assertEqual(out.splitlines()[-1], f"Next, {setup.DELIVER}")
 
 class RefusedWriteTest(AdoptTestCase):
     def test_epc_setup_apply_with_the_issues_creation_refused_prints_one_line_naming_the_rerun_and_a_410_names_turning_on_issues(self):
@@ -2246,56 +1985,6 @@ class RefusedWriteTest(AdoptTestCase):
         self.host.refuse("/repos/alice/lib/issues", None)
         self.apply("--adopt", "lib")
         self.assertEqual(self.issue()["title"], setup.ISSUE_TITLE)
-
-    def test_epc_setup_apply_with_the_reviews_tick_refused_prints_one_line_naming_the_rerun_with_reviewed(self):
-        self.adoptable("lib")
-        self.apply("--adopt", "lib")
-        self.host.refuse("/repos/alice/lib/issues/1", 500)
-        result = self.apply("--adopt", "lib", "--reviewed", "task", ok=False)
-        self.assertRegex(result.stderr, r"\Aepc setup: the check of the task review of lib on "
-                                        r"https://github.com/alice/lib/issues/1 went unwritten: 500 [^\n]*; "
-                                        r"run epc setup --apply --adopt lib --reviewed task\n\Z")
-        self.assertEqual(self.pulls("alice/lib"), [])
-        self.host.refuse("/repos/alice/lib/issues/1", None)
-        result = self.apply("--adopt", "lib")
-        self.assertIn("pending: the task review of lib, its line", result.stdout)
-        self.assertEqual(self.pulls("alice/lib"), [])
-        self.apply("--adopt", "lib", "--reviewed", "task")
-        self.assertIn("- [x] Task review: lib\n", self.issue()["body"])
-
-    def test_epc_setup_apply_rerun_after_a_refused_task_review_tick_stops_for_the_review_of_a_branch_the_run_moved(self):
-        self.adoptable("lib")
-        self.adoptable("web")
-        self.apply("--adopt", "lib,web")
-        self.host.refuse("/repos/alice/lib/issues/1", 500)
-        result = self.apply("--adopt", "lib,web", "--check", "web=true", "--reviewed", "task", ok=False)
-        self.assertTrue(result.stderr.endswith("; run epc setup --apply --adopt lib,web --check web=true\n"),
-                        result.stderr)
-        self.host.refuse("/repos/alice/lib/issues/1", None)
-        result = self.apply("--adopt", "lib,web", "--check", "web=true")
-        self.assertIn("pending: the task review of lib, web, its line", result.stdout)
-        self.assertEqual((self.pulls("alice/lib"), self.pulls("alice/web")), ([], []))
-        self.assertIn("- [ ] Task review: lib, web\n", self.issue()["body"])
-
-    def test_epc_setup_apply_rerun_after_a_refused_task_review_tick_stops_for_the_review_of_a_repo_joining_in_the_run(self):
-        self.adoptable("lib")
-        self.adoptable("web")
-        self.apply("--adopt", "lib")
-        patch = self.host.server.patch
-
-        def refuse_after_joining(path, data):
-            patch(path, data)
-            if "- [ ] Task review: web" in data.get("body", ""):
-                self.host.refuse("/repos/alice/lib/issues/1", 500)
-
-        self.host.server.patch = refuse_after_joining
-        result = self.apply("--adopt", "lib,web", "--reviewed", "task", ok=False)
-        self.assertTrue(result.stderr.endswith("; run epc setup --apply --adopt lib,web\n"), result.stderr)
-        self.host.server.patch = patch
-        self.host.refuse("/repos/alice/lib/issues/1", None)
-        result = self.apply("--adopt", "lib,web")
-        self.assertIn("pending: the task review of lib, web, its line", result.stdout)
-        self.assertEqual((self.pulls("alice/lib"), self.pulls("alice/web")), ([], []))
 
     def test_epc_setup_apply_with_a_host_read_failing_prints_one_line_naming_the_rerun(self):
         self.adoptable("lib")

@@ -4,11 +4,11 @@
 Usage: epc [--kit <version>] <command> [<arguments>]
   Bare epc lists the commands; epc <command> -h, its summary and paragraph; --kit runs that release.
 
-epc setup [--plan <answers> | --apply <answers> [--reviewed task|final] [--end <repo>]]
+epc setup [--plan <answers> | --apply <answers> [--end <repo>]]
   Print the folder's state and setup's questions, each with its default and the flag of its answer.
   --plan prints each step --apply takes, ending with the --apply command. Both write nothing; setup
-  runs the newest release. --apply runs each step still missing, a rerun resuming, and ends with the
-  action items. It stops at the task and the final review: --reviewed task or final passes the stop.
+  runs the newest release. --apply runs each step still missing, a rerun resuming, up to each adopted
+  repo's adoption task committed, and ends with the action items and the deliver skill's next step.
   --end <repo> ends that repo's adoption. <answers>: --url <url>, --create <owner>/<name>,
   --visibility public|private|internal, --commit <path>,…, --dir <dir>, --adopt <repo>,…|none, and
   the repeatable --check <repo>=<command> and --checkout-setup <repo>=<command>.
@@ -1208,7 +1208,6 @@ def main():
     mode = sub.add_mutually_exclusive_group()
     mode.add_argument("--plan", action="store_true")
     mode.add_argument("--apply", action="store_true")
-    sub.add_argument("--reviewed", choices=("task", "final"))
     sub.add_argument("--end", metavar="REPO")
     sub.add_argument("--url")
     sub.add_argument("--create", metavar="OWNER/NAME")

@@ -775,7 +775,7 @@ class RuleTest(unittest.TestCase):
         self.assert_verdicts([(0, command, cwd) for cwd in (*self.checkouts(), WS, PLAIN)
                               for command in ("epc setup", "epc setup --plan --adopt none",
                                               "epc setup --apply --adopt app --check app=true",
-                                              "epc setup --apply --reviewed task", "epc setup --apply --end lib")])
+                                              "epc setup --apply", "epc setup --apply --end lib")])
 
     def test_the_guard_blocks_gh_pr_checkout_and_gh_co(self):
         for command in ("gh pr checkout 12", "gh co 12"):

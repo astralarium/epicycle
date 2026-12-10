@@ -182,13 +182,14 @@ class EssentialsTest(KitTest):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout, f"{summaries[command_words]}\n\n{paragraph}\n")
 
-    def test_epc_setup_h_states_what_apply_reviewed_and_end_do_within_its_recorded_length(self):
+    def test_epc_setup_h_states_what_plan_apply_and_end_do_within_its_recorded_length(self):
         result = subprocess.run([sys.executable, "-B", str(EPC), "setup", "-h"], cwd=self.dir, env=self.env,
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         text = " ".join(result.stdout.split())
-        for said in ("--apply runs each step still missing, a rerun resuming, and ends with the action items",
-                     "It stops at the task and the final review: --reviewed task or final passes the stop",
+        for said in ("--plan prints each step --apply takes, ending with the --apply command",
+                     "--apply runs each step still missing, a rerun resuming, up to each adopted repo's adoption task "
+                     "committed, and ends with the action items and the deliver skill's next step",
                      "--end <repo> ends that repo's adoption"):
             with self.subTest(said=said):
                 self.assertIn(said, text)

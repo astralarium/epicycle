@@ -46,8 +46,8 @@ A workspace holds a project's repos and, in `.epicycle/<version>/`, each kit rel
 A repo holding no `epicycle.json` is a guest: the workspace's entry for it holds its check and
 checkout commands. The workspace's `AGENTS.md`, which the harness writes, imports each repo's
 `AGENTS.md`, and the kit's `conventions` block where no repo's `AGENTS.md` holds it. `epc setup`
-adopts guests: its feature `chore/epicycle` runs `epc install` in a task per repo and opens each
-repo's PR.
+adopts guests: it commits each repo's adoption task, `epc install` and its check, on the feature
+`chore/epicycle`, and the deliver skill takes the feature from there.
 
 An adopted repo holds for the kit what follows; `epc install` writes the conventions block and
 `CLAUDE.md` where they are missing, and, in a task worktree, a missing config:
