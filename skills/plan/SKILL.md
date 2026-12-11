@@ -55,9 +55,9 @@ a feature's fields.
 - The epic issue, from `templates/epic.md`, sits in one repo. Each repo the epic changes holds
   its milestone, whose description holds `Epic: <owner>/<repo>#<n>`.
 - A feature issue, from `templates/feature.md`, is its plan, written before work starts. It is
-  titled "`<branch>`: summary" and gives its base; each task its goal, interface, files,
-  acceptance tests named as sentences, check and Verified by, and the spec sections and
-  acceptance entries, where `AGENTS.md` names them.
+  titled "`<branch>`: summary" and gives its Base: a feature of its repo, else its repo's base
+  branch; each task its goal, interface, files, acceptance tests named as sentences, check and
+  Verified by, and the spec sections and acceptance entries, where `AGENTS.md` names them.
 - A feature is one repo: one branch, one issue, one PR. Work across repos is an epic of
   single-repo features; a branch name may serve in several repos, each its own feature.
 - Issue types Epic and Feature where the host offers them; else the epic's title opens with

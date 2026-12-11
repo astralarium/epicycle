@@ -78,8 +78,8 @@ PLAN_BLOCKING = {
     "a missing or wrong !": "a missing or wrong `!`;",
     "an unmarked foundational change":
         "a foundational change unmarked before or after the next release in its task's Interface field;",
-    "a Base without a dependency": "a Base naming a feature the plan shows no dependency on;",
-    "a Base in another repo": "a Base naming a feature of another repo;",
+    "a Base in another repo or without a dependency":
+        "a Base naming a feature of another repo, or one the plan shows no dependency on;",
     "contradicting issues": "issues contradicting each other or a Decision;",
     "an open choice": "an open choice deciding a task.",
 }
@@ -106,7 +106,7 @@ PLANNER_DUTIES = {
     "names each goal condition in the acceptance tests, negatives included":
         r"A task's acceptance tests name each condition its goal states, negatives included",
     "bases a feature on a feature of its repo, else its repo's base branch":
-        r"A feature's Base names the feature of its repo it depends on, else its repo's base branch, so independent "
+        r"A feature's Base names a feature of its repo it depends on, else its repo's base branch, so independent "
         r"features run in parallel",
     "writes each issue file as a title line, a blank line and a standing-alone body":
         r"write one file per issue .*: the title line, a blank line, the body\. "
@@ -260,10 +260,10 @@ class AgentsTest(unittest.TestCase):
         self.assertPlannerDuty("writes a foundational change's release mark into its task's Interface field")
 
     def test_the_reviewer_agent_blocks_a_base_naming_a_feature_the_plan_shows_no_dependency_on(self):
-        self.assertPlanBlocking("a Base without a dependency")
+        self.assertPlanBlocking("a Base in another repo or without a dependency")
 
     def test_the_plan_review_blocks_a_base_naming_a_feature_of_another_repo(self):
-        self.assertPlanBlocking("a Base in another repo")
+        self.assertPlanBlocking("a Base in another repo or without a dependency")
 
     def test_the_reviewer_agent_blocks_issues_contradicting_each_other_or_a_decision_and_an_open_choice_deciding_a_task(self):
         self.assertPlanBlocking("contradicting issues", "an open choice")

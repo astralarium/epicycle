@@ -191,7 +191,8 @@ class PlanTest(unittest.TestCase):
 
     def test_the_plan_skill_makes_a_feature_one_repo_and_work_across_repos_an_epic_of_single_repo_features(self):
         issues = section(self.raw, "Issues")
-        self.assertIn("gives its base; each task its goal, interface, files,", issues)
+        self.assertIn("gives its Base: a feature of its repo, else its repo's base branch; each task its goal, "
+                      "interface, files,", " ".join(issues.split()))
         self.assertIn("A feature is one repo: one branch, one issue, one PR. Work across repos is an epic of "
                       "single-repo features; a branch name may serve in several repos, each its own feature.", issues)
         self.assertNotRegex(self.raw, r"lead repo|feature across repos|merge order;")

@@ -27,7 +27,7 @@ A plan holds, in order:
    the consumer interface, else "after".
 3. Features with tasks. Each task holds its goal, interface, files, acceptance tests named as
    sentences, check and Verified by. A task's acceptance tests name each condition its goal
-   states, negatives included. A feature's Base names the feature of its repo it depends on, else
+   states, negatives included. A feature's Base names a feature of its repo it depends on, else
    its repo's base branch, so independent features run in parallel.
 4. Open questions: the user's decisions alone, each with a recommendation.
 

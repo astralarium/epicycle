@@ -85,8 +85,8 @@ def task_repos(text):
 
 
 def placed_in(plans, names, repo, host):
-    """plans with repo set: the owner/repo names gives their task ids' repo, else repo, the epic's.
-    names: name -> owner/repo, None outside a workspace. Refuses a repo name the workspace lacks."""
+    """plans, each placed in the owner/repo names gives its task ids' repo, else in repo, the epic's;
+    refuses a repo the workspace lacks or another host serves, and named repos outside a workspace."""
     placed = []
     for plan in plans:
         if plan.name is None or (plan.name == repo.rpartition("/")[2] and plan.name not in (names or {})):
@@ -98,7 +98,7 @@ def placed_in(plans, names, repo, host):
             where = names[plan.name]
             if where is None:
                 raise items.Failure(f"{plan.path}: its task ids name {plan.name}, whose origin is off {host.name}; "
-                                    "drop the file and post it on its host by hand")
+                                    f"move the file's tasks to a {host.name} repo of the epic")
         else:
             raise items.Failure(f"{plan.path}: its task ids name {plan.name}, a repo the workspace lacks; "
                                 "add it to the workspace or name one of its repos")
@@ -229,8 +229,7 @@ def checked(session, repo, number, plans, before, closes):
         homes = {other.repo for other in plans if other.branch == base}
         if homes and plan.repo not in homes:
             raise items.Failure(f"{plan.path}: its Base {base} is a feature of {sorted(homes)[0]}; name a feature "
-                                f"of {plan.repo} or its base branch; a feature of {plan.repo} named {base} goes by its "
-                                "issue, #<n>")
+                                f"of {plan.repo} by its issue, #<n>, or {plan.repo}'s base branch")
     closed = {item.key for item in closing}
     held = {}
     for plan_repo in milestones:
@@ -351,7 +350,7 @@ def main(text, before, closes, files, cwd=".", out=sys.stdout):
     try:
         session = provider.session_of(host)
         post(session, repo, number, plans, before and item_ref(before, repo),
-             [item_ref(item, repo) for item in closes], [served for served in (names or {}).values() if served], out)
+             [item_ref(item, repo) for item in closes], epic.served_repos(names), out)
     except provider.HostError as error:
         raise items.Failure(str(error)) from None
     return 0

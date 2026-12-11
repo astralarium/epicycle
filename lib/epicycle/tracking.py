@@ -500,11 +500,7 @@ class Based:
                 found = None
             text = f"#{found.number}" if found else f"`{base}`"
             line = f"- Base: {text}"
-
-            def based(held):
-                return with_line(held, BASE_LINE, line)
-
-            if issues.session.edit_body(issue.repo, issue.number, based):
+            if issues.session.edit_body(issue.repo, issue.number, lambda held: with_line(held, BASE_LINE, line)):
                 print(f"{issue.reference} Base: {text}", flush=True)
         except provider.HostError as error:
             print(f"{issue.reference}: its Base line went unwritten: {error}; add - Base: `{base}`", flush=True)
