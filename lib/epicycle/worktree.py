@@ -464,7 +464,7 @@ def add(branch, repos=(), base=None, task=None, peers=None, cwd=None, title=None
     """Adds the feature worktree of branch in each repo of repos, or with task the task worktree of
     the feature branch, fills its folder with the peers of the other repos, then runs each one's
     setup; a task's line on the feature issue goes In progress, title titling a line it lacks; a
-    branch without the issue takes the task <repo>#0.1 alone, a change. A repo whose feature
+    branch without the issue takes the task <repo>#0.1 alone, a patch. A repo whose feature
     worktree is on branch already, its held base the one base names, is skipped. peers: the --peers
     value, limiting the feature folder's peers. Every refusal comes before any worktree is added; a
     failing setup keeps its worktree and exits 1."""
@@ -1143,7 +1143,7 @@ def push(primary, feature, landing_at):
 def squash(task, message, feature=None, cwd=None):
     """Lands task on its feature branch as one commit with the trailer Task: <task>: builds it in
     the task worktree, fast-forwards the feature worktree to it, pushes the feature branch, checks
-    the task's line on the feature issue, opens the feature's PR where it has none, a change's
+    the task's line on the feature issue, opens the feature's PR where it has none, a patch's
     without the issue, and removes the task folder as remove does. A feature that moves during the
     build takes one rebuild onto its new head. A failed build puts the task worktree back on its
     branch, the feature branch unchanged. Prints each git command that changes a ref, the index or a

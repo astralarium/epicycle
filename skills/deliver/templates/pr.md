@@ -1,5 +1,5 @@
 - Feature: <epc's line: #<n>>
-- Epic: <a change's line, where it belongs to an epic: #<n>; <owner>/<repo>#<n> in another repo>
+- Epic: <a patch's line, where it belongs to an epic: #<n>; <owner>/<repo>#<n> in another repo>
 
 ## Needs attention
 
@@ -7,7 +7,7 @@ Nothing: agents are working.
 
 ## Delivers
 
-- <what the feature delivers; a change's goal>
+- <what the feature delivers; a patch's goal>
 
 ## Verification
 
@@ -15,7 +15,7 @@ Nothing: agents are working.
 
 ## Decisions
 
-- **<decision>.** <outcome; a change holds its Decisions here, a feature on its issue>
+- **<decision>.** <outcome; a patch holds its Decisions here, a feature on its issue>
 
 ## Review
 

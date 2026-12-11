@@ -16,7 +16,7 @@ adds; the missing check is the user's item, raised by the orchestrator.
 
 - Review in the brief's worktree.
 - Read the feature issue your brief names through `epc issue view`: its current text is the
-  plan. A change's brief carries its plan: its goal and acceptance tests.
+  plan. A patch's brief carries its plan: its goal and acceptance tests.
 - Explore the code alone; trust only what you verify. Build and run the check's commands to
   substantiate a finding. For a fork PR, read only and run nothing: a fork PR's code runs only
   in CI.

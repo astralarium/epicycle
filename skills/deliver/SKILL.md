@@ -21,7 +21,7 @@ current. A result a subagent reports counts once you, or your landing's hook, re
 
 ## Sizing
 
-The plan skill sizes scope. A change is a feature of one task, `<repo>#0.1`, and opens no feature
+The plan skill sizes scope. A patch is a feature of one task, `<repo>#0.1`, and opens no feature
 issue: its PR is its record, with an `Epic: #<n>` line where it belongs to an epic,
 `Epic: <owner>/<repo>#<n>` for an epic in another repo. A second task opens its issue:
 `epc plan post` in an epic, else `gh issue create` titled as a feature's; `<repo>#0.1` keeps its
@@ -57,18 +57,18 @@ Worktrees: a feature's `epc worktree add <branch> [--base <ref>] [--repo <name>]
    pre-commit hook runs `check.commit`, each commit, the landing's included, runs the check.
 2. **Check.** Rerun any other check on the task's head; the implementer gets a failure verbatim.
 3. **Review.** A fresh worker-tier `reviewer` reviews the task branch's range against the
-   current feature issue; a change, against its brief.
+   current feature issue; a patch, against its brief.
 4. **Settle.** The implementer answers each blocking finding; the same reviewer confirms,
    up to three rounds. Advisory findings get one pass. A disputed finding closes only on
    spec text, a test or a measurement.
 5. **Land.** `epc worktree squash <task> <branch> -m <message>`. A failed squash leaves the
    feature branch unchanged: the implementer merges the feature branch into the task branch and
    fixes it there, the reviewer confirms once, and the squash reruns. Right after the squash
-   opens a change's PR, write into its body the goal, verification and, where it belongs to an
+   opens a patch's PR, write into its body the goal, verification and, where it belongs to an
    epic, its Epic line.
 
 Briefs name the task, `<repo>#<n>.<k>`, and its repo's issue, and point at files; a fix brief
-adds the findings by ID. A change's brief carries its goal and acceptance tests. A review brief
+adds the findings by ID. A patch's brief carries its goal and acceptance tests. A review brief
 sets goal and scope and lets the reviewer explore.
 
 ## Stop rules
@@ -82,7 +82,7 @@ Each route runs once per task:
   text and both positions; the implementer fixes what it upholds; that reviewer confirms once.
 - **Stuck check**: a repeated failure or a third red check. One senior-tier `implementer` pass.
 - **Re-plan**: the implementer needs files outside the task. Re-scope or split the task in
-  the feature issue, which a change opens first, and restart it.
+  the feature issue, which a patch opens first, and restart it.
 
 A task open after its route keeps its folder, branch and In progress line; `epc issue needs`
 on the feature issue puts the open finding to the user. Tasks independent of it go on.
@@ -91,7 +91,7 @@ on the feature issue puts the open finding to the user. Tasks independent of it 
 
 At each feature's end, after `check.merge`, before the PR is marked ready. Each iteration runs a
 senior-tier and a worker-tier `reviewer` in parallel at high effort. Merge their blocking
-findings by root cause into fix tasks; a change opens its issue before its first fix task.
+findings by root cause into fix tasks; a patch opens its issue before its first fix task.
 Advisory findings get one pass. Each fix task, the advisory pass's included, runs the task loop
 with a senior-tier `reviewer` given the finding and the feature's Decisions. The first iteration
 reviews `<base>..<branch>`; each later one the previous iteration's fix range and what it

@@ -297,6 +297,18 @@ class DeliveryModelTest(unittest.TestCase):
                       "`task/<feature branch>/<repo>-<n>.<k>`, landing on its feature as one squashed commit with a "
                       "`Task: <repo>#<n>.<k>` trailer", self.block)
 
+    def test_the_conventions_block_names_a_patch_a_branch_without_a_feature_issue_with_one_task_repo_0_1(self):
+        self.assertIn("A patch, a branch without a feature issue, has one task, `<repo>#0.1`.", self.block)
+
+    def test_no_file_of_bin_lib_skills_agents_or_blocks_names_a_changes_pr_task_or_brief_or_a_one_task_change(self):
+        names = re.compile(r"\bchange's (?:PR|task|brief)\b|\bone-task change\b", re.IGNORECASE)
+        files = [path for folder in ("bin", "lib", "skills", "agents", "blocks")
+                 for path in sorted((ROOT / folder).rglob("*")) if path.is_file() and "__pycache__" not in path.parts]
+        self.assertIn(ROOT / "lib" / "epicycle" / "tracking.py", files)
+        found = [(path.relative_to(ROOT).as_posix(), match.group())
+                 for path in files for match in names.finditer(" ".join(path.read_text(errors="replace").split()))]
+        self.assertEqual(found, [])
+
     def test_the_conventions_block_lists_what_epc_does_for_agents_closing_a_feature_issue_once_its_pr_merged(self):
         self.assertIn("`epc` keeps the bookkeeping; leave it to `epc`: the feature issue's task lines, the feature's "
                       "draft PR, the epic's lists, the issues' statuses, posting the feature issues (`epc plan post`), "

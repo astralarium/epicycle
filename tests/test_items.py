@@ -773,8 +773,8 @@ class ReadyTest(WriteCase):
         self.assertIn("1. #18\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
         self.assertIn("owner/repo#33 refreshed", run.stdout)
 
-    def change(self):
-        """Epic #33, its milestone naming it, with a done feature; a change's draft PR #8 whose Epic
+    def patch(self):
+        """Epic #33, its milestone naming it, with a done feature; a patch's draft PR #8 whose Epic
         line names the epic, in no milestone."""
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.", milestone="01 Kit")
@@ -784,20 +784,20 @@ class ReadyTest(WriteCase):
         self.host.set_status(REPO, 18, "Done")
         self.host.pull(REPO, 8, "alice", head="fix/y", draft=True, body=f"- Epic: #33\n\n{NEEDS}Nothing.")
 
-    def test_epc_pr_ready_refreshes_the_epic_a_changes_epic_line_names(self):
-        self.change()
+    def test_epc_pr_ready_refreshes_the_epic_a_patchs_epic_line_names(self):
+        self.patch()
         run = self.ready(f"{REPO}#8")
         self.assertIn("1. #18\n2. #8\n", self.body(f"/repos/{REPO}/issues/33"))
         self.assertIn("owner/repo#33 refreshed", run.stdout)
 
-    def test_epc_pr_needs_refreshes_the_epic_a_changes_epic_line_names(self):
-        self.change()
+    def test_epc_pr_needs_refreshes_the_epic_a_patchs_epic_line_names(self):
+        self.patch()
         run = self.epc("pr", "needs", f"{REPO}#8", "Choose the name", env={"PATH": self.path})
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertIn("1. #18\n2. #8\n", self.body(f"/repos/{REPO}/issues/33"))
 
-    def test_a_change_merged_after_epc_pr_ready_stays_among_its_epics_features(self):
-        self.change()
+    def test_a_patch_merged_after_epc_pr_ready_stays_among_its_epics_features(self):
+        self.patch()
         self.ready(f"{REPO}#8")
         self.assertEqual(self.host.status_name(REPO, 33), "In progress")
         self.host.edit(REPO, 8, merged=True)
@@ -805,7 +805,7 @@ class ReadyTest(WriteCase):
         self.assertIn("1. #18\n2. #8\n", self.body(f"/repos/{REPO}/issues/33"))
 
     def test_a_pr_whose_milestone_names_an_epic_refreshes_that_epic_over_its_epic_line(self):
-        self.change()
+        self.patch()
         self.host.issue(REPO, 34, "alice", title="Another epic", body="## Aim")
         self.host.sub_issues(REPO, 34)
         self.host.edit(REPO, 8, body=f"- Epic: #34\n\n{NEEDS}Nothing.",

@@ -84,9 +84,13 @@ class DeliverTest(unittest.TestCase):
                 for option in (w for w in words if w.startswith("-")):
                     self.assertRegex(usage, r"(?<![\w-])%s(?![\w-])" % re.escape(option))
 
-    def test_the_deliver_skill_leaves_the_size_kinds_to_the_plan_skill_keeping_its_change_rule(self):
+    def test_the_deliver_skills_sizing_opens_the_plan_skill_sizes_scope_a_patch_is_a_feature_of_one_task_repo_0_1_and_opens_no_feature_issue(self):
         sizing = section(self.raw, "Sizing")
-        self.assertTrue(sizing.startswith("The plan skill sizes scope. A change is a feature of one task"), sizing)
+        self.assertTrue(sizing.startswith("The plan skill sizes scope. A patch is a feature of one task, `<repo>#0.1`, "
+                                          "and opens no feature issue"), sizing)
+
+    def test_the_deliver_skill_leaves_the_size_kinds_to_the_plan_skill(self):
+        sizing = section(self.raw, "Sizing")
         for kind in ("An epic is", "A task is", "A feature's issue"):
             with self.subTest(kind=kind):
                 self.assertNotIn(kind, sizing)
@@ -188,9 +192,9 @@ class DeliverTest(unittest.TestCase):
         first = (TEMPLATES / "pr.md").read_text().splitlines()[0]
         self.assertEqual("- Feature: <epc's line: #<n>>", first)
 
-    def test_the_deliver_skill_has_a_change_open_no_feature_issue(self):
+    def test_the_deliver_skill_has_a_patch_open_no_feature_issue(self):
         sizing = section(self.raw, "Sizing")
-        self.assertIn("A change is a feature of one task, `<repo>#0.1`, and opens no feature issue: its PR is its "
+        self.assertIn("A patch is a feature of one task, `<repo>#0.1`, and opens no feature issue: its PR is its "
                       "record, with an `Epic: #<n>` line where it belongs to an epic,", sizing)
 
     def test_the_deliver_skill_and_the_pr_template_give_the_epic_lines_form_across_repos(self):
@@ -199,28 +203,28 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("<owner>/<repo>#<n> in another repo>",
                       (TEMPLATES / "pr.md").read_text(encoding="utf-8").splitlines()[1])
 
-    def test_the_deliver_skill_says_how_a_change_opens_its_issue_and_numbers_its_next_task(self):
+    def test_the_deliver_skill_says_how_a_patch_opens_its_issue_and_numbers_its_next_task(self):
         self.assertIn("A second task opens its issue: `epc plan post` in an epic, else `gh issue create` titled as a "
                       "feature's; `<repo>#0.1` keeps its id; the next task is `<repo>#<n>.1`.", section(self.raw, "Sizing"))
 
-    def test_the_deliver_skill_briefs_a_change_with_its_goal_and_acceptance_tests_and_reviews_it_against_its_brief(self):
+    def test_the_deliver_skill_briefs_a_patch_with_its_goal_and_acceptance_tests_and_reviews_it_against_its_brief(self):
         loop = section(self.raw, "Task loop")
-        self.assertIn("A change's brief carries its goal and acceptance tests.", loop)
-        self.assertIn("against the current feature issue; a change, against its brief.", loop)
+        self.assertIn("A patch's brief carries its goal and acceptance tests.", loop)
+        self.assertIn("against the current feature issue; a patch, against its brief.", loop)
 
-    def test_the_deliver_skill_writes_a_changes_goal_verification_and_epic_line_into_its_pr_right_after_the_squash(self):
-        self.assertIn("Right after the squash opens a change's PR, write into its body the goal, verification and, "
+    def test_the_deliver_skill_writes_a_patchs_goal_verification_and_epic_line_into_its_pr_right_after_the_squash(self):
+        self.assertIn("Right after the squash opens a patch's PR, write into its body the goal, verification and, "
                       "where it belongs to an epic, its Epic line.", section(self.raw, "Task loop"))
 
-    def test_the_deliver_skill_has_a_changes_fix_task_or_re_plan_open_its_feature_issue(self):
-        self.assertIn("into fix tasks; a change opens its issue before its first fix task.", section(self.raw, "Final review"))
-        self.assertIn("Re-scope or split the task in the feature issue, which a change opens first, and restart it.",
+    def test_the_deliver_skill_has_a_patchs_fix_task_or_re_plan_open_its_feature_issue(self):
+        self.assertIn("into fix tasks; a patch opens its issue before its first fix task.", section(self.raw, "Final review"))
+        self.assertIn("Re-scope or split the task in the feature issue, which a patch opens first, and restart it.",
                       section(self.raw, "Stop rules"))
 
-    def test_the_pr_template_holds_a_changes_epic_line_and_decisions(self):
+    def test_the_pr_template_holds_a_patchs_epic_line_and_decisions(self):
         text = (TEMPLATES / "pr.md").read_text(encoding="utf-8")
-        self.assertTrue(text.splitlines()[1].startswith("- Epic: <a change's line, where it belongs to an epic:"))
-        self.assertIn("\n## Decisions\n\n- **<decision>.** <outcome; a change holds its Decisions here, a feature on its issue>\n", text)
+        self.assertTrue(text.splitlines()[1].startswith("- Epic: <a patch's line, where it belongs to an epic:"))
+        self.assertIn("\n## Decisions\n\n- **<decision>.** <outcome; a patch holds its Decisions here, a feature on its issue>\n", text)
 
     def test_the_pr_templates_needs_attention_reads_nothing_agents_are_working(self):
         self.assertIn("\n## Needs attention\n\nNothing: agents are working.\n\n",

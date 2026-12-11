@@ -2,17 +2,17 @@
 `<!-- epc-lists -->` lines, keeping the rest of its body.
 
 Features: the epic's sub-issues in order, each with its repo's PRs of its branch, the PRs it
-already lists staying; then the changes, features without an issue: each open PR of a writer whose
+already lists staying; then the patches, features without an issue: each open PR of a writer whose
 body holds the line `Epic: #<n>`, `Epic: <owner>/<repo>#<n>` in another repo, naming the epic and
 that belongs to no sub-issue. A line naming a repo the host cannot find counts for none. An entry
-naming a branch in place of an issue, or a change's PR, keeps its ordinal and its lines; a change's
+naming a branch in place of an issue, or a patch's PR, keeps its ordinal and its lines; a patch's
 PR belonging to a sub-issue is listed under it alone, its entry dropped with a note.
 Open items: the other open issues of the epic's milestones, those whose description holds the
 line `Epic: <owner>/<repo>#<n>`. A public epic lists no item of a private repo.
 An empty Features reads `Nothing yet.`; an empty Open items `Nothing open.`.
 
 Statuses, best effort: an epic turns In progress once a feature started, its Backlog features
-then Todo; once every feature merged and no change is open, the epic issue closes as completed,
+then Todo; once every feature merged and no patch is open, the epic issue closes as completed,
 which the host shows as Done; a Done epic holding an open feature reopens In progress.
 
 Usage: epc epic refresh <item> [-R <owner>/<repo>]
@@ -30,7 +30,7 @@ from epicycle.membership import belongs, key, reference
 
 MARKER = "<!-- epc-lists -->"
 EPIC_LINE = re.compile(r"\s*Epic:\s*(\S+)\s*")
-# A change's PR body line naming its epic.
+# A patch's PR body line naming its epic.
 PULL_EPIC_LINE = re.compile(r"\s*(?:-\s+)?Epic:\s*(\S+).*")
 # A feature issue's title: `<branch>`: summary.
 FEATURE_TITLE = re.compile(r"`([^`]+)`:")
@@ -84,7 +84,7 @@ def pull_epics(session, pull):
 
 
 def names_epic(session, pull, epic):
-    """Whether pull is a change of epic: a line of pull_lines names it."""
+    """Whether pull is a patch of epic: a line of pull_lines names it."""
     return epic.key in map(key, pull_lines(session, pull))
 
 
@@ -107,21 +107,21 @@ def start(session, epic, subs, out=sys.stdout):
                 session.advance(sub, "Todo")
 
 
-def advance(session, epic, subs, changes, out=sys.stdout):
-    """Moves the epic's status by its sub-issues subs and its open changes: closed as completed,
-    which the host shows as Done, once each sub-issue ended and one merged, no change open,
-    printing the close; else In progress once one started or a change is open, a Done epic
+def advance(session, epic, subs, patches, out=sys.stdout):
+    """Moves the epic's status by its sub-issues subs and its open patches: closed as completed,
+    which the host shows as Done, once each sub-issue ended and one merged, no patch open,
+    printing the close; else In progress once one started or a patch is open, a Done epic
     reopening (epic.start). Best effort: a refused close retries at the next refresh."""
     if not epic.status:
         return
-    if subs and not changes and all(sub.status in ENDED for sub in subs) and any(sub.status == "Done" for sub in subs):
+    if subs and not patches and all(sub.status in ENDED for sub in subs) and any(sub.status == "Done" for sub in subs):
         if epic.state == "open":
             try:
                 session.close_issue(epic.repo, epic.number)
             except provider.HostError:
                 return
             print(f"{epic.reference} closed: its features merged", file=out)
-    elif changes or any(sub.status in STARTED for sub in subs):
+    elif patches or any(sub.status in STARTED for sub in subs):
         start(session, epic, subs, out)
 
 
@@ -149,12 +149,12 @@ class Refresh:
             self.remember(pulls)
         self.remember(subs)
         listed = {epic.key, *self.subs}
-        self.changes, self.claimed = [], {pull for pulls in self.pulls.values() for pull in pulls}
+        self.patches, self.claimed = [], {pull for pulls in self.pulls.values() for pull in pulls}
         for repo in repos:
-            changes = [pull for pull in session.open_pulls(repo)
+            patches = [pull for pull in session.open_pulls(repo)
                        if pull.key not in self.claimed and names_epic(session, pull, epic)]
-            self.changes += [pull.key for pull in changes]
-            self.remember(changes)
+            self.patches += [pull.key for pull in patches]
+            self.remember(patches)
         self.open_items = []
         for repo in repos:
             for milestone in session.milestones(repo):
@@ -244,7 +244,7 @@ class Refresh:
                     self.note(ref, "a PR naming no Epic line of it")
                 else:
                     self.note(ref, "no longer a sub-issue")
-        queue = [ref for ref in self.subs + [change for change in self.changes if change not in listed]
+        queue = [ref for ref in self.subs + [patch for patch in self.patches if patch not in listed]
                  if self.shown(ref)]
         out, ordinal = [], 0
         while queue or fixed:
@@ -317,7 +317,7 @@ def refresh(session, repo, number, repos, out=sys.stdout):
     for note in lists.notes:
         print(note, file=out)
     print(f"{epic.reference} {'refreshed' if written else 'already current'}", file=out)
-    advance(session, epic, lists.sub_items, lists.changes, out)
+    advance(session, epic, lists.sub_items, lists.patches, out)
 
 
 def workspace_repos(root, host):

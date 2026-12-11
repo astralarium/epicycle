@@ -81,7 +81,7 @@ A feature is a branch `<type>/<slug>`, the type its commit type (`fix/block-comp
 its base through a PR the user merges with a merge commit. A task `<repo>#<n>.<k>`, task `<k>`
 of the repo's feature issue `<n>`, is a branch `task/<feature branch>/<repo>-<n>.<k>`, landing on
 its feature as one squashed commit with a `Task: <repo>#<n>.<k>` trailer; task branches stay
-local. A change, a branch without a feature issue, has one task, `<repo>#0.1`. A base's new commits
+local. A patch, a branch without a feature issue, has one task, `<repo>#0.1`. A base's new commits
 land on a feature through `epc worktree merge` as one merge commit. Commit each step whose check
 passes; where `pre-commit` runs `check.commit`, a commit runs the check and a failing check refuses
 it; run the check alone only to diagnose a failure. Undo with `git revert`.

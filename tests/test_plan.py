@@ -43,8 +43,7 @@ class PlanTest(unittest.TestCase):
 
     def test_the_plan_skill_gives_a_task_introducing_a_rule_with_conditions_to_the_planner_and_a_settled_task_to_the_orchestrator(self):
         sizing = section(self.raw, "Sizing")
-        self.assertIn("You write a Decision, a task in an open feature and a one-task change where the task's rule is "
-                      "settled.", sizing)
+        self.assertIn("You write a Decision, a task in an open feature and a patch where the task's rule is settled.", sizing)
         self.assertIn("A task introducing a rule with conditions goes to the planner, however small, as do a new "
                       "feature and an epic.", sizing)
 
@@ -114,8 +113,8 @@ class PlanTest(unittest.TestCase):
         self.assertIn("each on a different model family where the harness offers two, else both on the senior model.",
                       section(self.raw, "Plan review"))
 
-    def test_the_plan_skill_runs_no_plan_review_for_a_one_task_change_or_a_task_added_to_an_open_feature(self):
-        self.assertIn("A one-task change and a task added to an open feature take no plan review.",
+    def test_the_plan_skill_runs_no_plan_review_for_a_patch_or_a_task_added_to_an_open_feature(self):
+        self.assertIn("A patch and a task added to an open feature take no plan review.",
                       section(self.raw, "Plan review"))
 
     def test_the_plan_skill_merges_the_plan_reviews_findings_by_root_cause_into_the_issues_records_its_rulings_as_decisions_and_puts_a_finding_turning_on_the_users_choice_to_the_user(self):
@@ -197,8 +196,8 @@ class PlanTest(unittest.TestCase):
                       "single-repo features; a branch name may serve in several repos, each its own feature.", issues)
         self.assertNotRegex(self.raw, r"lead repo|feature across repos|merge order;")
 
-    def test_the_plan_skill_numbers_a_changes_task_repo_0_1_and_the_task_after_its_issue_opens_repo_n_1(self):
-        self.assertIn("a change's task is `<repo>#0.1`, the next once its issue opens `<repo>#<n>.1`.",
+    def test_the_plan_skill_numbers_a_patchs_task_repo_0_1_and_the_task_after_its_issue_opens_repo_n_1(self):
+        self.assertIn("a patch's task is `<repo>#0.1`, the next once its issue opens `<repo>#<n>.1`.",
                       section(self.raw, "Task ids"))
 
     def test_the_feature_template_names_each_task_by_its_repo_and_holds_no_repo_field(self):
