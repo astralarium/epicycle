@@ -1,4 +1,4 @@
-- Epic: #<n>
+- Epic: #<n>, or <owner>/<repo>#<n> for an epic in another repo
 - Base: #<n> or <branch>
 
 ## Needs attention
@@ -16,7 +16,7 @@ Nothing: agents are working.
 ## <repo>#N.1 <title>
 
 - **Goal**: <what the task achieves>
-- **Interface**: <what consumers see change>
+- **Interface**: <what consumers see change>; <a foundational change: before or after the next release>
 - **Files**: <paths>
 - **Spec**: <spec sections and acceptance entries>
 - **Acceptance tests**:

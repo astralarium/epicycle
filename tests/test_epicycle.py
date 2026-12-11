@@ -670,13 +670,18 @@ class EpicycleTest(KitTest):
         self.assertIn("check.merge runs at each feature's end, before its PR is marked ready",
                       result.stderr)
 
-    def test_epc_doctors_plan_home_names_the_epic_issue_and_its_feature_issues(self):
+    def test_epc_doctor_names_the_plan_skill_as_the_home_of_a_workflow_key_plan(self):
         path = self.consumer()
         agents = (path / "AGENTS.md").read_text()
         (path / "AGENTS.md").write_text(f"{agents}\n## Workflow\n\n- **Plan**: `plans/`.\n")
         result = self.epc(path, "doctor", ok=False)
-        self.assertIn("Workflow key Plan: deliver states it: the epic issue and its feature issues; delete it",
+        self.assertIn("Workflow key Plan: the plan skill states it: the epic issue and its feature issues; delete it",
                       result.stderr)
+
+    def test_development_md_names_the_plan_skill_among_those_following_the_projects_sections(self):
+        row = next(line for line in (ROOT / "DEVELOPMENT.md").read_text().splitlines()
+                   if line.startswith("| Spec, increments,"))
+        self.assertIn("the project's own sections naming them; deliver, plan and the agents follow what it names", row)
 
     def test_epc_doctor_passes_on_an_agents_md_without_a_workflow_section(self):
         path = self.consumer()

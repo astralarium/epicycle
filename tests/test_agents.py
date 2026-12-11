@@ -1,4 +1,4 @@
-"""The implementer and reviewer agents against their roles, the deliver skill's briefs, the
+"""The implementer, reviewer and planner agents against their roles, the deliver skill's briefs, the
 conventions block and the verify block's check."""
 
 import re
@@ -17,10 +17,12 @@ from epicycle import harness  # noqa: E402
 
 IMPLEMENTER = ROOT / "agents" / "implementer.md"
 REVIEWER = ROOT / "agents" / "reviewer.md"
+PLANNER = ROOT / "agents" / "planner.md"
 DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
 CONVENTIONS = ROOT / "blocks" / "conventions.md"
 VERIFY = ROOT / "blocks" / "verify.md"
 SHARED_RUN = 5
+FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 
 IMPLEMENTER_DUTIES = {
     "reads the verify skill, else check.commit":
@@ -34,11 +36,13 @@ IMPLEMENTER_DUTIES = {
     "uses the UI workflow skill, if any": r"UI work uses the project's UI workflow skill .*, if it holds one",
     "writes acceptance tests named by their sentences":
         r"Write the acceptance tests with the code, each named by its sentence",
-    "commits checked steps on the task branch with the trailer, by path":
-        r"Commit each checked step on the task branch with the brief's trailer, if it gives one, staging the "
+    "commits steps on the task branch with the trailer, by path":
+        r"Commit each step on the task branch with the brief's trailer, if it gives one, staging the "
         r"task's files by path",
+    "commits to run its check":
+        r"Commit to run the check where the pre-commit hook runs it; run any other check before the commit\.",
     "leaves the landing to the orchestrator": r"Leave the landing to the orchestrator",
-    "runs the check before returning": r"Run the check before returning",
+    "returns with each step committed and checked": r"Return with each step committed and its check passed",
     "reports a deciding spec gap": r"spec gap or contradiction that decides an acceptance test: stop and report it",
     "answers blocking findings":
         r"blocking one \*fixed\* .* or \*disputed\* with spec text, a test or a measurement",
@@ -60,20 +64,76 @@ REVIEWER_DUTIES = {
     "classifies findings with evidence": r"\*\*Blocking\*\*.*\*\*Advisory\*\*.*Each finding carries evidence",
     "later rounds": r"In later rounds, raise only unresolved blocking findings and regressions from the fixes",
     "confirms a fix range once": r"Confirm a fix range once",
+    "reviews a plan's feature issues against the code at their base, the host's API and the epic's Decisions":
+        r"Given an epic's feature issues in place of a commit range, review them against the code at their base, "
+        r"the host's API and the epic's Decisions",
+    "reads the host's API through gh api GET requests alone in plan mode":
+        r"the host's API through `gh api` GET requests alone",
+}
+
+PLAN_BLOCKING = {
+    "a contradicted claim": "a claim the code or the host's API contradicts;",
+    "an untested goal condition": "a goal condition, negatives included, without an acceptance test;",
+    "a task reaching outside its files": "a task needing files outside its list, or a later task's work;",
+    "a missing or wrong !": "a missing or wrong `!`;",
+    "an unmarked foundational change":
+        "a foundational change unmarked before or after the next release in its task's Interface field;",
+    "a Base in another repo or without a dependency":
+        "a Base naming a feature of another repo, or one the plan shows no dependency on;",
+    "contradicting issues": "issues contradicting each other or a Decision;",
+    "an open choice": "an open choice deciding a task.",
 }
 
 REVIEWS_LINES = ("Group findings by root cause.",
                  "One structural fix that deletes the mechanism beats per-finding patches,",
                  "but consider if simpler fixes are better.")
 
+PLANNER_DUTIES = {
+    "writes nothing to the host or to any repo":
+        r"Write nothing to the host or to any repo: your output is the files the brief names",
+    "reads the host's API through gh api GET requests alone":
+        r"read the host's API through `gh api` GET requests alone",
+    "writes a research report":
+        r"## Research report - Findings, each with its evidence and its confidence: how strongly the evidence "
+        r"supports it\. "
+        r"- Unconfirmed facts, listed apart from the findings\. - Options, with a recommendation\.",
+    "writes a plan opening with its research, in its four parts":
+        r"## Plan A plan holds, in order: 1\. Its research, .* 2\. Foundational changes, .* "
+        r"3\. Features with tasks\. .* 4\. Open questions: the user's decisions alone, each with a recommendation",
+    "marks each foundational change before or after the release":
+        r"Foundational changes, each marked \"before the next release\" where it is a `!` change to the consumer "
+        r"interface, else \"after\"",
+    "names each goal condition in the acceptance tests, negatives included":
+        r"A task's acceptance tests name each condition its goal states, negatives included",
+    "bases a feature on a feature of its repo, else its repo's base branch":
+        r"A feature's Base names a feature of its repo it depends on, else its repo's base branch, so independent "
+        r"features run in parallel",
+    "writes each issue file as a title line, a blank line and a standing-alone body":
+        r"write one file per issue .*: the title line, a blank line, the body\. "
+        r"- A body stands alone: it names no plan file or plan section\.",
+    "numbers a feature's tasks <repo>#N.1 and on": r"A feature file is one repo; it numbers its tasks `<repo>#N\.1`, "
+                                                  r"`<repo>#N\.2` and on",
+    "names a sibling feature in Base by its branch": r"A Base naming a sibling feature names it by its branch",
+    "writes a foundational change's release mark into its task's Interface field":
+        r"A task carrying a foundational change holds its mark, before or after the next release, in its "
+        r"Interface field",
+}
+
+
 def flat(text):
     """The text with each whitespace run as one space."""
     return " ".join(text.split())
 
 
+def front_matter(path):
+    """The fields of the file's front matter."""
+    head = FRONT_MATTER.match(path.read_text(encoding="utf-8"))
+    return dict(line.split(": ", 1) for line in head.group(1).splitlines() if ": " in line)
+
+
 def body(path):
     """The file's text after its front matter."""
-    return re.sub(r"\A---\n.*?\n---\n", "", path.read_text(encoding="utf-8"), flags=re.DOTALL)
+    return FRONT_MATTER.sub("", path.read_text(encoding="utf-8"))
 
 
 def runs(text, n=SHARED_RUN):
@@ -119,12 +179,24 @@ class AgentsTest(unittest.TestCase):
 
     def test_the_implementer_agent_commits_on_the_task_branch_and_leaves_the_landing_to_the_orchestrator(self):
         text = flat(body(IMPLEMENTER))
-        self.assertRegex(text, IMPLEMENTER_DUTIES["commits checked steps on the task branch with the trailer, by path"])
+        self.assertRegex(text, IMPLEMENTER_DUTIES["commits steps on the task branch with the trailer, by path"])
         self.assertRegex(text, IMPLEMENTER_DUTIES["leaves the landing to the orchestrator"])
         self.assertNotRegex(text, r"\b[Mm]erge\b")
 
+    def test_the_implementer_agent_commits_to_run_its_check(self):
+        text = flat(body(IMPLEMENTER))
+        self.assertRegex(text, IMPLEMENTER_DUTIES["commits to run its check"])
+        self.assertNotIn("Run the check before returning", text)
+
+    def test_the_verify_block_has_a_commit_run_the_check_where_the_pre_commit_hook_runs_check_commit(self):
+        self.assertIn("Where that check is `check.commit` and the pre-commit hook runs it, a commit runs it.",
+                      flat(body(VERIFY)))
+
     def test_the_reviewer_agent_reads_the_current_feature_issue_through_epc_issue_view(self):
         self.assertRegex(flat(body(REVIEWER)), REVIEWER_DUTIES["reads the current feature issue through epc issue view"])
+
+    def test_the_reviewer_agent_reviews_a_change_against_the_goal_and_acceptance_tests_its_brief_carries(self):
+        self.assertIn("A change's brief carries its plan: its goal and acceptance tests.", flat(body(REVIEWER)))
 
     def test_the_reviewer_agent_runs_nothing_of_a_fork_pr(self):
         self.assertRegex(flat(body(REVIEWER)), REVIEWER_DUTIES["runs nothing of a fork PR"])
@@ -137,12 +209,105 @@ class AgentsTest(unittest.TestCase):
             with self.subTest(duty=pattern):
                 self.assertNotRegex(text, pattern)
 
-    def test_neither_agent_restates_a_rule_of_the_conventions_block(self):
+    def test_no_agent_restates_a_rule_of_the_conventions_block(self):
         rules = runs(CONVENTIONS.read_text(encoding="utf-8"))
         self.assertTrue(rules)
-        for path in (IMPLEMENTER, REVIEWER):
+        agents = sorted((ROOT / "agents").glob("*.md"))
+        self.assertIn(PLANNER, agents)
+        for path in agents:
             with self.subTest(path=path.name):
                 self.assertEqual(runs(body(path)) & rules, set())
+
+    def plan_mode(self):
+        """The reviewer agent's Plan mode section, flattened."""
+        text = body(REVIEWER)
+        rest = text[text.index("\n## Plan mode\n"):]
+        return flat(rest[:rest.index("\n## ", 1)])
+
+    def assertPlanBlocking(self, *names):
+        blocking = self.plan_mode().split("**Advisory**")[0]
+        self.assertIn("**Blocking**, one of:", blocking)
+        for name in names:
+            with self.subTest(finding=name):
+                self.assertIn("- " + PLAN_BLOCKING[name], blocking)
+
+    def test_the_reviewer_agent_reviews_a_plans_feature_issues_against_the_code_at_their_base_the_hosts_api_and_the_epics_decisions(self):
+        self.assertRegex(self.plan_mode(), REVIEWER_DUTIES[
+            "reviews a plan's feature issues against the code at their base, the host's API and the epic's Decisions"])
+
+    def test_the_reviewer_agent_reads_the_hosts_api_through_gh_api_get_requests_alone_in_plan_mode(self):
+        mode = self.plan_mode()
+        self.assertRegex(mode, REVIEWER_DUTIES["reads the host's API through gh api GET requests alone in plan mode"])
+        self.assertIn("write nothing to the host.", mode)
+
+    def test_the_reviewer_agent_blocks_a_claim_the_code_or_the_hosts_api_contradicts(self):
+        self.assertPlanBlocking("a contradicted claim")
+
+    def test_the_reviewer_agent_blocks_a_goal_condition_without_an_acceptance_test_negatives_included(self):
+        self.assertPlanBlocking("an untested goal condition")
+
+    def test_the_reviewer_agent_blocks_a_task_needing_files_outside_its_list_or_a_later_tasks_work(self):
+        self.assertPlanBlocking("a task reaching outside its files")
+
+    def test_the_reviewer_agent_blocks_a_missing_or_wrong_bang(self):
+        self.assertPlanBlocking("a missing or wrong !")
+
+    def test_the_reviewer_agent_blocks_a_foundational_change_unmarked_before_or_after_the_release(self):
+        self.assertPlanBlocking("an unmarked foundational change")
+
+    def test_the_reviewers_plan_mode_reads_the_release_marks_from_the_feature_issues(self):
+        self.assertPlanBlocking("an unmarked foundational change")
+        self.assertPlannerDuty("writes a foundational change's release mark into its task's Interface field")
+
+    def test_the_reviewer_agent_blocks_a_base_naming_a_feature_the_plan_shows_no_dependency_on(self):
+        self.assertPlanBlocking("a Base in another repo or without a dependency")
+
+    def test_the_plan_review_blocks_a_base_naming_a_feature_of_another_repo(self):
+        self.assertPlanBlocking("a Base in another repo or without a dependency")
+
+    def test_the_reviewer_agent_blocks_issues_contradicting_each_other_or_a_decision_and_an_open_choice_deciding_a_task(self):
+        self.assertPlanBlocking("contradicting issues", "an open choice")
+
+    def test_the_reviewer_agent_classifies_wording_task_split_and_naming_as_advisory(self):
+        self.assertIn("**Advisory**: wording, task split, naming.", self.plan_mode())
+
+    def test_the_reviewer_agent_locates_a_plan_finding_as_issue_and_task(self):
+        self.assertIn("A plan finding's location is `#<issue> <task>`", flat(body(REVIEWER)))
+
+    def assertPlannerDuty(self, duty):
+        self.assertRegex(flat(body(PLANNER)), PLANNER_DUTIES[duty])
+
+    def test_the_planner_agent_writes_nothing_to_the_host_or_to_any_repo(self):
+        self.assertPlannerDuty("writes nothing to the host or to any repo")
+
+    def test_the_planner_agent_reads_the_hosts_api_through_gh_api_get_requests_alone(self):
+        self.assertPlannerDuty("reads the host's API through gh api GET requests alone")
+
+    def test_the_planner_agent_writes_a_research_report_with_findings_evidence_confidence_unconfirmed_facts_apart_and_options_with_a_recommendation(self):
+        self.assertPlannerDuty("writes a research report")
+
+    def test_the_planner_agent_writes_a_plan_opening_with_its_research_in_its_four_parts(self):
+        self.assertPlannerDuty("writes a plan opening with its research, in its four parts")
+        self.assertRegex(flat(body(PLANNER)), r"Each task holds its goal, interface, files, acceptance tests named "
+                                              r"as sentences, check and Verified by")
+
+    def test_the_planner_agent_marks_each_foundational_change_before_or_after_the_release(self):
+        self.assertPlannerDuty("marks each foundational change before or after the release")
+
+    def test_the_planner_agent_names_each_condition_of_a_tasks_goal_in_its_acceptance_tests_negatives_included(self):
+        self.assertPlannerDuty("names each goal condition in the acceptance tests, negatives included")
+
+    def test_the_planner_agent_bases_a_feature_on_a_feature_of_its_repo_else_its_repos_base_branch(self):
+        self.assertPlannerDuty("bases a feature on a feature of its repo, else its repo's base branch")
+
+    def test_the_planner_agent_writes_each_issue_file_as_a_title_line_a_blank_line_and_a_body_standing_alone_its_tasks_numbered_n_1_and_on(self):
+        for duty in ("writes each issue file as a title line, a blank line and a standing-alone body",
+                     "numbers a feature's tasks <repo>#N.1 and on", "names a sibling feature in Base by its branch"):
+            with self.subTest(duty=duty):
+                self.assertPlannerDuty(duty)
+
+    def test_the_planner_agents_tools_are_read_grep_glob_bash_and_write(self):
+        self.assertEqual(front_matter(PLANNER)["tools"], "Read, Grep, Glob, Bash, Write")
 
     def test_the_codex_converter_turns_each_kit_agent_into_a_codex_agent(self):
         agents = sorted((ROOT / "agents").glob("*.md"))

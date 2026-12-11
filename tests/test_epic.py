@@ -37,9 +37,13 @@ class EpicTest(unittest.TestCase):
             name: {"remotes": {"origin": f"https://github.com/owner/{name}.git"}} for name in ("repo", "lib")}}))
         self.host.milestone(REPO, 1, "01 Kit", f"The kit.\r\nEpic: {REPO}#33")
 
-    def epc(self, *args, cwd=None, ok=True, token=True):
+    def epc(self, *args, cwd=None, ok=True, token=True, gh=False):
+        """bin/epc against the stub host; gh: the stub's gh first on PATH."""
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))}
         env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", **self.host.env())
+        if gh:
+            (self.scratch / "bin").mkdir(exist_ok=True)
+            env["PATH"] = self.host.cli(self.scratch / "bin")
         if not token:
             del env["GH_TOKEN"]
             stubs = self.scratch / "bin"
@@ -138,6 +142,90 @@ class EpicTest(unittest.TestCase):
         self.host.pull(REPO, 9, "alice", head="refactor/config", merged=True)
         self.refresh()
         self.assertEqual(self.lists()[:6], ["## Features", "", "1. #12", "2. `refactor/config`", "   - #9", "3. #13"])
+
+    def test_epc_epic_refresh_lists_a_pr_whose_body_holds_the_epics_line_among_its_features(self):
+        self.epic(subs=[self.feature(12, "feat/a")])
+        self.host.pull(REPO, 40, "alice", head="fix/b", body="- Epic: #33\n\n## Needs attention")
+        self.host.pull(LIB, 41, "alice", head="fix/c", body=f"Epic: {REPO}#33")
+        self.host.pull(REPO, 42, "alice", head="fix/d", body="- Epic: #34")
+        self.host.pull(REPO, 43, "bob", head="fix/e", body="- Epic: #33")
+        self.host.pull(REPO, 44, "alice", head="fix/f", head_repo="alice/repo", body="- Epic: #33")
+        self.refresh()
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. #40", "3. owner/lib#41", "", "## Open items", "", "Nothing open."])
+
+    def test_a_change_in_another_repo_whose_epic_line_names_owner_repo_n_is_in_the_epics_lists(self):
+        self.epic(subs=[self.feature(12, "feat/a")])
+        self.host.set_status(REPO, 33)
+        self.host.pull(LIB, 40, "alice", head="fix/b", draft=True,
+                       body=f"- Epic: {REPO}#33\n\n## Needs attention\n\nNothing.")
+        out = self.epc("pr", "ready", f"{LIB}#40", gh=True).stdout
+        self.assertIn("owner/repo#33 refreshed", out)
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. owner/lib#40", "", "## Open items", "", "Nothing open."])
+        self.assertEqual(self.host.status_name(REPO, 33), "In progress")
+
+    def test_a_pr_whose_epic_line_names_a_missing_repo_leaves_the_epics_refresh_working(self):
+        self.epic(subs=[self.feature(12, "feat/a")])
+        self.host.pull(LIB, 41, "alice", head="fix/b", body="- Epic: owner/gone#5")
+        self.host.pull(LIB, 42, "alice", head="fix/c", body=f"- Epic: {REPO}#33")
+        self.refresh()
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. owner/lib#42", "", "## Open items", "", "Nothing open."])
+
+    def missing_repo_change(self):
+        """owner/lib's writer's draft PR #40 whose Epic line names a missing repo."""
+        self.host.pull(LIB, 40, "alice", head="fix/b", draft=True,
+                       body="- Epic: owner/gone#5\n\n## Needs attention\n\nNothing.")
+
+    def test_epc_pr_ready_on_a_pr_whose_epic_line_names_a_missing_repo_marks_it_ready_and_exits_0(self):
+        self.missing_repo_change()
+        self.epc("pr", "ready", f"{LIB}#40", gh=True)
+        self.assertFalse(self.host.answers[f"/repos/{LIB}/pulls/40"]["draft"])
+
+    def test_epc_pr_needs_on_a_pr_whose_epic_line_names_a_missing_repo_exits_0(self):
+        self.missing_repo_change()
+        self.epc("pr", "needs", f"{LIB}#40", "A question", gh=True)
+
+    def test_a_prs_epic_line_naming_an_issue_that_is_no_epic_changes_that_issue_in_no_way(self):
+        self.epic(subs=[self.feature(12, "feat/a")])
+        self.host.issue(LIB, 33, "alice", title="A bug", body="The bug.")
+        self.host.set_status(LIB, 33)
+        self.host.pull(LIB, 40, "alice", head="fix/b", draft=True, body="- Epic: #33\n\n## Needs attention\n\nNothing.")
+        self.epc("pr", "ready", f"{LIB}#40", gh=True)
+        self.assertEqual([path for path, data in self.host.writes if path.startswith(f"/repos/{LIB}/issues/33")], [])
+        self.assertEqual(self.host.answers[f"/repos/{LIB}/issues/33"]["body"], "The bug.")
+        self.assertEqual(self.host.status_name(LIB, 33), "Backlog")
+
+    def test_epc_epic_refresh_lists_a_changes_pr_once_under_its_feature_issue_once_the_issue_opens(self):
+        listed = f"{MARK}\n## Features\n\n1. #12\n2. #40\n   - a note\n{MARK}"
+        self.epic(body=listed, subs=[self.feature(12, "feat/a"), self.feature(13, "fix/b")])
+        self.host.pull(REPO, 40, "alice", head="fix/b", body="- Epic: #33\n- Feature: #13\n\n## Needs attention")
+        out = self.refresh()
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. #13", "   - #40", "", "## Open items", "", "Nothing open."])
+        self.assertIn("owner/repo#40 left out of owner/repo#33: listed under its feature issue", out)
+
+    def test_a_listed_change_keeps_its_ordinal_once_merged(self):
+        listed = f"{MARK}\n## Features\n\n1. #40\n2. #12\n{MARK}"
+        self.epic(body=listed, subs=[self.feature(12, "feat/a")])
+        self.host.pull(REPO, 40, "alice", head="fix/b", body="- Epic: #33", merged=True)
+        self.refresh()
+        self.assertEqual(self.lists(), ["## Features", "", "1. #40", "2. #12", "", "## Open items", "", "Nothing open."])
+
+    def test_a_listed_pr_whose_body_names_no_epic_line_of_it_is_dropped_with_a_note(self):
+        listed = f"{MARK}\n## Features\n\n1. #12\n2. #40\n{MARK}"
+        self.epic(body=listed, subs=[self.feature(12, "feat/a")])
+        self.host.pull(REPO, 40, "alice", head="fix/b", body="A change.")
+        out = self.refresh()
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "", "## Open items", "", "Nothing open."])
+        self.assertIn("owner/repo#40 left out of owner/repo#33: a PR naming no Epic line of it", out)
+
+    def test_a_listed_pr_of_a_fork_or_an_author_without_write_access_is_dropped_with_a_note_naming_why(self):
+        listed = f"{MARK}\n## Features\n\n1. #12\n2. #40\n3. #41\n{MARK}"
+        self.epic(body=listed, subs=[self.feature(12, "feat/a")])
+        self.host.pull(REPO, 40, "alice", head="fix/b", head_repo="alice/repo", body="- Epic: #33")
+        self.host.pull(REPO, 41, "bob", head="fix/c", body="- Epic: #33")
+        out = self.refresh()
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "", "## Open items", "", "Nothing open."])
+        self.assertIn("owner/repo#40 left out of owner/repo#33: a fork's PR", out)
+        self.assertIn("owner/repo#41 left out of owner/repo#33: a PR by an author without write access", out)
 
     def test_epc_epic_refresh_lists_each_features_issue_with_its_own_repos_pr(self):
         self.epic(subs=[self.feature(12, "feat/a"), self.feature(4, "feat/a", repo=LIB)])
@@ -296,6 +384,128 @@ class EpicTest(unittest.TestCase):
                       run.stdout)
         self.assertEqual(self.body(), "Kept.")
         self.assertEqual(self.host.requests, [])
+
+    def statused(self, *numbers_statuses):
+        """The epic in Backlog with a sub-issue per (number, status), closed where Done."""
+        subs = [self.feature(number, f"feat/{number}", state="closed" if held == "Done" else "open")
+                for number, held in numbers_statuses]
+        self.epic(subs=subs)
+        self.host.set_status(REPO, 33)
+        for number, held in numbers_statuses:
+            self.host.set_status(REPO, number, held)
+
+    def statuses(self, *numbers):
+        return [self.host.status_name(REPO, number) for number in numbers]
+
+    def test_an_epic_whose_features_all_merged_is_closed_as_completed(self):
+        self.statused((12, "Done"), (13, "Done"))
+        self.assertIn("owner/repo#33 closed: its features merged\n", self.refresh())
+        self.assertIn((EPIC, {"state": "closed", "state_reason": "completed"}), self.host.writes)
+        self.assertNotIn((EPIC, {"status": "Done"}), self.host.writes)
+        self.assertEqual(self.host.answers[EPIC]["state"], "closed")
+        self.assertEqual(self.statuses(33, 12, 13), ["Done", "Done", "Done"])
+
+    def test_a_refused_close_of_an_epic_prints_nothing_and_retries_at_the_next_refresh(self):
+        self.statused((12, "In review"))
+        self.refresh()
+        self.host.set_status(REPO, 12, "Done")
+        self.host.refuse(EPIC, 422)
+        run = self.epc("epic", "refresh", f"{REPO}#33")
+        self.assertEqual(run.stdout, "owner/repo#33 already current\n")
+        self.assertEqual(self.host.answers[EPIC]["state"], "open")
+        self.host.refuse(EPIC, None)
+        self.assertIn("owner/repo#33 closed: its features merged\n", self.refresh())
+        self.assertEqual(self.host.answers[EPIC]["state"], "closed")
+
+    def test_a_closed_epic_whose_features_all_merged_takes_no_write(self):
+        self.statused((12, "Done"))
+        self.host.edit(REPO, 33, state="closed")
+        self.assertNotIn("closed: its features merged", self.refresh())
+        self.assertNotIn(EPIC, [path for path, data in self.host.writes if "state" in data])
+
+    def closed_then_added(self, *numbers_statuses):
+        """The epic closed with #12 merged, then a sub-issue added per (number, status)."""
+        self.statused((12, "Done"))
+        self.refresh()
+        added = [self.feature(number, f"feat/{number}") for number, _ in numbers_statuses]
+        self.host.sub_issues(REPO, 33, self.feature(12, "feat/12", state="closed"), *added)
+        self.host.set_status(REPO, 12, "Done")
+        for number, held in numbers_statuses:
+            self.host.set_status(REPO, number, held)
+
+    def test_a_feature_added_to_a_closed_epic_reopens_it_in_progress(self):
+        self.closed_then_added((14, "In progress"))
+        self.assertIn("owner/repo#33 reopened: a feature of it is open\n", self.refresh())
+        self.assertEqual(self.host.answers[EPIC]["state"], "open")
+        self.assertEqual(self.statuses(33, 12, 14), ["In progress", "Done", "In progress"])
+
+    def test_the_new_feature_of_a_reopened_epic_turns_todo(self):
+        self.closed_then_added((14, "Backlog"))
+        self.assertIn("owner/repo#33 reopened: a feature of it is open\n", self.refresh())
+        self.assertEqual(self.statuses(33, 14), ["In progress", "Todo"])
+
+    def test_a_closed_epic_holding_an_open_change_reopens_in_progress(self):
+        self.closed_then_added()
+        self.host.pull(REPO, 40, "alice", head="fix/y", body="Epic: #33\n\n## Needs attention")
+        self.assertIn("owner/repo#33 reopened: a feature of it is open\n", self.refresh())
+        self.assertEqual(self.host.answers[EPIC]["state"], "open")
+        self.assertEqual(self.statuses(33), ["In progress"])
+
+    def test_an_epic_closed_as_not_planned_stays_closed_with_a_feature_open(self):
+        self.closed_then_added((14, "In progress"))
+        self.host.set_status(REPO, 33, "Not planned")
+        self.assertNotIn("reopened", self.refresh())
+        self.assertEqual(self.host.answers[EPIC]["state"], "closed")
+        self.assertEqual(self.statuses(33), ["Not planned"])
+
+    def test_a_refused_status_write_still_reopens_a_closed_epic_and_retries_the_status_at_the_next_refresh(self):
+        self.closed_then_added((14, "In progress"))
+        self.host.set_status(REPO, 33, "Done", refused=True)
+        self.assertIn("owner/repo#33 reopened: a feature of it is open\n", self.refresh())
+        self.assertEqual((self.host.answers[EPIC]["state"], self.statuses(33)), ("open", ["Done"]))
+        self.host.set_status(REPO, 33, "Done")
+        self.assertNotIn("reopened", self.refresh())
+        self.assertEqual((self.host.answers[EPIC]["state"], self.statuses(33)), ("open", ["In progress"]))
+
+    def test_an_epic_stops_short_of_done_while_a_feature_is_unmerged(self):
+        self.statused((12, "Done"), (13, "In review"))
+        self.refresh()
+        self.assertEqual(self.statuses(33, 13), ["In progress", "In review"])
+
+    def test_an_epic_stops_short_of_done_while_a_change_of_it_is_open(self):
+        self.statused((12, "Done"))
+        self.host.pull(REPO, 40, "alice", head="fix/y", body=f"Epic: #33\n\n## Needs attention")
+        self.refresh()
+        self.assertEqual(self.statuses(33), ["In progress"])
+
+    def test_epc_epic_refresh_turns_an_epic_in_progress_once_a_feature_started_and_its_backlog_features_todo(self):
+        self.statused((12, "In progress"), (13, "Backlog"))
+        self.refresh()
+        self.assertEqual(self.statuses(33, 12, 13), ["In progress", "In progress", "Todo"])
+
+    def test_an_epic_stays_in_backlog_while_no_feature_started(self):
+        self.statused((12, "Backlog"), (13, "Backlog"))
+        self.refresh()
+        self.assertEqual(self.statuses(33, 12, 13), ["Backlog", "Backlog", "Backlog"])
+
+    def test_a_refused_status_write_leaves_the_output_and_result_of_epc_epic_refresh_unchanged(self):
+        self.statused((12, "In progress"))
+        before = self.epc("epic", "refresh", f"{REPO}#33")
+        self.host.edit(REPO, 33, body="## Aim\n\nThe aim.")
+        self.host.set_status(REPO, 33, refused=True)
+        after = self.epc("epic", "refresh", f"{REPO}#33")
+        self.assertEqual((after.returncode, after.stdout, after.stderr),
+                         (before.returncode, before.stdout, before.stderr))
+        self.assertIn((EPIC, {"status": "In progress"}), self.host.writes)
+        self.assertEqual(self.statuses(33), ["Backlog"])
+
+
+class ReleasesTest(unittest.TestCase):
+    def test_development_mds_releases_section_lists_issue_statuses_among_the_previews_checked_before_each_release(self):
+        text = (ROOT / "DEVELOPMENT.md").read_text()
+        releases = text.split("\n## Releases\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("Before each release, check the GitHub previews the kit uses", releases)
+        self.assertRegex(releases, r"\n- Issue statuses: the update-issue endpoint's `status` field")
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ MODEL = re.compile(r"\b(opus|sonnet|haiku|fable|gemini|llama|mistral|codestral|d
                    r"|\b(claude|gpt|o[134]|codex)-[\w.]", re.IGNORECASE)
 FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
-ROLES = ("Plan an epic", "Implement a task", "Review a task", "Final review", "Review a final-review fix",
+ROLES = ("Plan an epic", "Review a plan", "Implement a task", "Review a task", "Final review", "Review a final-review fix",
          "Rule a dispute", "Stuck check")
 
 
@@ -40,14 +40,20 @@ class ModelTiersTest(unittest.TestCase):
     def test_no_kit_skill_agent_block_or_doc_names_a_model(self):
         files = kit_texts()
         self.assertIn(ROOT / "agents" / "implementer.md", files)
+        self.assertIn(ROOT / "skills" / "plan" / "SKILL.md", files)
         for path in files:
-            text = path.read_text(encoding="utf-8")
             with self.subTest(path=str(path.relative_to(ROOT))):
-                self.assertIsNone(MODEL.search(text))
-                if path.parent.name == "agents":
-                    front = FRONT_MATTER.match(text)
-                    self.assertIsNotNone(front)
-                    self.assertNotRegex(front.group(1), r"(?m)^model\s*:")
+                self.assertIsNone(MODEL.search(path.read_text(encoding="utf-8")))
+
+    def test_no_kit_agent_names_a_model(self):
+        agents = sorted((ROOT / "agents").glob("*.md"))
+        self.assertIn(ROOT / "agents" / "planner.md", agents)
+        for path in agents:
+            text = path.read_text(encoding="utf-8")
+            with self.subTest(agent=path.name):
+                front = FRONT_MATTER.match(text)
+                self.assertIsNotNone(front)
+                self.assertNotRegex(front.group(1), r"(?m)^model\s*:")
 
     def test_the_skills_role_table_gives_each_role_a_tier_and_names_the_final_review(self):
         rows = role_table(DELIVER.read_text(encoding="utf-8"))
@@ -56,6 +62,10 @@ class ModelTiersTest(unittest.TestCase):
             with self.subTest(role=role):
                 self.assertIn(tier, ("worker", "senior", "senior and worker"))
         self.assertEqual(dict((r[0], r[2]) for r in rows)["Final review"], "senior and worker")
+
+    def test_the_role_table_gives_planning_to_the_senior_tier_planner(self):
+        rows = role_table(DELIVER.read_text(encoding="utf-8"))
+        self.assertEqual(rows[0], ["Plan an epic", "`planner`", "senior"])
 
 
 if __name__ == "__main__":

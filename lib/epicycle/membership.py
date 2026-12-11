@@ -2,8 +2,11 @@
 
 A feature is one repo: a PR of the branch's head in the issue's repo by a trusted author belongs to
 the open feature while it is open; a closed PR belongs where its `- Feature:` line names the issue.
+A change's PR, its branch's before the branch has an issue, is its open PR by a trusted author, or
+a closed or merged one whose head is still the branch's head: a reused branch name gets a new PR.
 
-Usage: belongs(session, pull, issue); feature_named(pull); reference(text, repo); key(ref).
+Usage: belongs(session, pull, issue); change_pull(session, pulls, head); feature_named(pull);
+       reference(text, repo); key(ref).
 
 Environment: those of epicycle.provider.
 """
@@ -47,3 +50,10 @@ def belongs(session, pull, issue):
         return False
     named = feature_named(pull)
     return named is not None and key(named) == issue.key
+
+
+def change_pull(session, pulls, head):
+    """The change's PR among pulls, the PRs of its branch's head, head the branch's head commit;
+    None."""
+    return next((pull for pull in pulls if session.trusted(pull.repo, pull.author)
+                 and (pull.state in ("open", "draft") or pull.sha == head)), None)

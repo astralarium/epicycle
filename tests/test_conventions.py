@@ -299,8 +299,16 @@ class DeliveryModelTest(unittest.TestCase):
 
     def test_the_conventions_block_lists_what_epc_does_for_agents_closing_a_feature_issue_once_its_pr_merged(self):
         self.assertIn("`epc` keeps the bookkeeping; leave it to `epc`: the feature issue's task lines, the feature's "
-                      "draft PR, the epic's lists, retargeting a PR whose base merged, closing a feature issue once "
-                      "its PR merged.", self.block)
+                      "draft PR, the epic's lists, the issues' statuses, posting the feature issues (`epc plan post`), "
+                      "retargeting a PR whose base merged, closing a feature issue once its PR merged.",
+                      self.block)
+
+    def test_the_conventions_block_names_the_issues_statuses_and_epc_plan_post_among_epcs_bookkeeping(self):
+        bookkeeping = self.block[self.block.index("`epc` keeps the bookkeeping"):]
+        bookkeeping = bookkeeping[:bookkeeping.index(".")]
+        for named in ("the issues' statuses", "`epc plan post`"):
+            with self.subTest(named=named):
+                self.assertIn(named, bookkeeping)
 
     def test_the_conventions_block_names_epc_pr_view_epc_issue_view_epc_pr_needs_epc_pr_ready_and_epc_watch(self):
         host = " ".join(section_text(CONVENTIONS, "### The host").split())
@@ -321,6 +329,35 @@ class DeliveryModelTest(unittest.TestCase):
                          ["Kind", "Record", "Standing note", "Private reference", "Scratch"])
         self.assertIn("Write to the record where it has a home, else to the standing note.", self.block)
         self.assertIn("local notes live in `<ws>/.notes/`, untracked.", self.block)
+
+    def test_the_conventions_block_gives_research_planning_and_plan_reviews_to_the_senior_tier_plan_reviews_on_two_model_families_where_the_harness_offers_them(self):
+        senior = " ".join(section_text(CONVENTIONS, "## Delegation").split()).split("- senior,")[1]
+        self.assertIn("as subagents: research, planning, plan reviews (two, on different model families where the "
+                      "harness offers them),", senior)
+
+    def test_the_conventions_block_has_an_agent_wait_on_background_work_through_its_completion_notice(self):
+        delegation = " ".join(section_text(CONVENTIONS, "## Delegation").split())
+        self.assertIn("Wait on background work through its completion notice;", delegation)
+
+    def test_the_conventions_block_makes_the_commit_the_check_where_pre_commit_runs_check_commit(self):
+        git_rules = " ".join(section_text(CONVENTIONS, "## Git").split())
+        self.assertIn("Commit each step whose check passes; where `pre-commit` runs `check.commit`, a commit runs the "
+                      "check and a failing check refuses it; run the check alone only to diagnose a failure.", git_rules)
+
+    def test_the_conventions_block_gives_a_polling_loop_a_timeout(self):
+        delegation = " ".join(section_text(CONVENTIONS, "## Delegation").split())
+        self.assertIn("a loop that must poll has a timeout.", delegation)
+
+    def test_development_mds_releases_section_lists_the_waiting_rule_among_the_items_checked_before_each_release_with_the_condition_that_retires_it(self):
+        text = (ROOT / "DEVELOPMENT.md").read_text(encoding="utf-8")
+        releases = " ".join(text.split("\n## Releases\n", 1)[1].split("\n## ", 1)[0].split())
+        before = releases.index("Before each release, check")
+        rule = releases.index("- Waiting on background work, in Delegation: retires once the models the kit "
+                              "supports wait on their completion notices unprompted.")
+        self.assertLess(before, rule)
+        self.assertLess(rule, releases.index("Run the `release` workflow"))
+        self.assertIn("Check too the conventions block's rules working around a habit of current models: "
+                      "- Waiting on background work", releases)
 
     def test_the_conventions_block_says_plain_gh_pr_view_and_gh_issue_view_print_an_untrusted_body(self):
         self.assertIn("plain `gh pr view` and `gh issue view` print an untrusted author's body.", self.block)

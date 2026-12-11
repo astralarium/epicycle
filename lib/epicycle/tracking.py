@@ -18,6 +18,15 @@ A repo whose branch has no PR of the feature gains a draft PR into the feature's
 a feature's base to that feature's base, an open PR's base to the merged PR's base. An open feature
 issue closes once a PR of it merged, none is open and `## Needs attention` holds no unchecked item.
 
+A change, a feature of one task, has no issue: its task is <repo>#0.1. Its landing opens its PR,
+where membership.change_pull finds none, titled by the landed commit, and writes no task line;
+another task, or <repo>#0.1 again once it landed, needs the issue. Once the issue opens, the
+change's open PR, epc's own included, gains its Feature line, the issue's next task is
+<repo>#<n>.1, and <repo>#0.1 gets no line.
+
+Statuses, best effort and silent: a feature issue turns In progress at its first task, its epic
+In progress with it (epic.start); closing it as merged sets its status Done.
+
 Usage: Start(ws, repo, branch, task, title) before epc worktree add --task makes the worktree,
        then .write(); Based(ws, repos, branch, base) before epc worktree add <branch> makes the
        worktrees, then .write(repo, base) per repo; land(ws, repo, branch, task, commit, summary)
@@ -186,6 +195,11 @@ def no_issue(branch, repo):
     return f"{branch} has no feature issue in {repo}; open one titled \"`{branch}`: <summary>\""
 
 
+def change_task(repo):
+    """The task of a change, a feature without an issue, in repo, a repo's name in the workspace."""
+    return f"{repo}#0.1"
+
+
 def unread(branch, error, then="rerun epc sync"):
     """The line of a failure to find branch's feature issue: a refusal as it stands, a host
     failure named; then: its next step."""
@@ -197,6 +211,19 @@ def unread(branch, error, then="rerun epc sync"):
 def unwritten(issue, task, error):
     print(f"{issue.reference}: task {task}'s line went unwritten: {error}; rerun epc sync")
     sys.stdout.flush()
+
+
+def change_landed(issues, ws, repo, branch):
+    """Whether a Task trailer of the change's task lies on branch past its base in ws's repo; a
+    primary checkout, branch or base absent or unread counts as none."""
+    primary = layout.path(ws, repo)
+    if not (primary / ".git").exists() or not has_ref(primary, f"refs/heads/{branch}"):
+        return False
+    try:
+        base = base_ref(primary, repo, base_branch(issues, None, ws, repo, branch))
+        return any(task == change_task(repo) for task, _, _ in landings(primary, base, branch))
+    except (provider.HostError, Failure):
+        return False
 
 
 class Start:
@@ -212,12 +239,21 @@ class Start:
             return
         try:
             self.session = provider.session_of(host)
-            issue = Issues(self.session, [own]).feature(branch, own)
+            issues = Issues(self.session, [own])
+            issue = issues.feature(branch, own)
         except provider.HostError as error:
             print(unread(branch, error), flush=True)
             return
         if issue is None:
-            raise Failure(no_issue(branch, own))
+            titled = f"open one titled \"`{branch}`: <summary>\""
+            if layout.task_issue(task) != 0:
+                raise Failure(f"{no_issue(branch, own)}; or land it as the change's task {change_task(repo)}")
+            if task != change_task(repo):
+                raise Failure(f"{branch} has no feature issue in {own}, so its one task is {change_task(repo)}; "
+                              f"for {task}, {titled}")
+            if change_landed(issues, ws, repo, branch):
+                raise Failure(f"{task} of {branch} landed; a second task needs a feature issue in {own}: {titled}")
+            return
         number = layout.task_issue(task)
         if number != issue.number:
             raise Failure(f"the task {task} names issue #{number}; {branch}'s issue in {repo} is #{issue.number}: "
@@ -234,12 +270,26 @@ class Start:
             write(self.session, self.issue, [(self.task, STARTED, started(self.branch, self.task), self.title)])
         except provider.HostError as error:
             unwritten(self.issue, self.task, error)
+        progress(self.session, self.issue)
+
+
+def progress(session, issue):
+    """Moves issue's status to In progress, and its epic's with it (epic.start); best effort."""
+    if not session.advance(issue, "In progress"):
+        return
+    try:
+        found = epic_of(session, issue)
+        if found:
+            epic.start(session, epic.epic_issue(session, *found), session.sub_issues(*found))
+    except (provider.HostError, items.Failure):
+        pass
 
 
 def land(ws, repo, branch, task, commit, title):
-    """Checks the line of task on the feature issue of branch in ws's repo with commit, a task
-    without a line gaining one, title its title; then opens the feature's PR where none belongs to
-    it, refreshing the lists of the issue's epic. A failure warns."""
+    """Checks the line of task on the feature issue of branch in ws's repo with commit, the branch's
+    head, a task without a line gaining one, title its title; then opens the feature's PR where none
+    belongs to it (open_pull), refreshing the lists of the issue's epic. A change's task opens the
+    change's PR alone, titled by title. A failure warns."""
     host, own = served(ws, repo)
     if host is None:
         return
@@ -250,19 +300,20 @@ def land(ws, repo, branch, task, commit, title):
     except (provider.HostError, Failure) as error:
         print(unread(branch, error), flush=True)
         return
-    if issue is None:
+    if issue is None and task != change_task(repo):
         print(f"epc: {no_issue(branch, own)}, then run epc sync")
         return
     try:
-        if of_issue(issue, task):
+        if issue is not None and of_issue(issue, task):
             write(session, issue, [(task, DONE, commit[:12], title)])
-        else:
+        elif issue is not None and not is_change(task):
             print(skipped(issue, task), flush=True)
     except provider.HostError as error:
         unwritten(issue, task, error)
     try:
-        pull = open_pull(issues, issue, ws, repo, branch, base_branch(issues, issue, ws, repo))
-        found = pull and epic_of(session, issue)
+        pull = open_pull(issues, issue, ws, repo, branch, base_branch(issues, issue, ws, repo, branch),
+                         head=commit, title=title)
+        found = pull and issue and epic_of(session, issue)
     except (provider.HostError, Failure) as error:
         print(f"epc: {unmade(branch, own, error)}", flush=True)
         return
@@ -358,15 +409,16 @@ def held_base(primary, branch):
     return run.stdout.strip() or None if run.returncode == 0 else None
 
 
-def base_chain(issues, issue, primary, repo, seen=frozenset()):
-    """Each base of issue's feature in repo, primary its checkout or None: the branch its Base line
-    names, else the base the branch holds in primary, else the default branch (default_of); then
-    while a base's feature merged, that feature's base."""
-    seen, current = set(seen) | {issue.key}, issue
+def base_chain(issues, issue, primary, repo, seen=frozenset(), branch=None):
+    """Each base of the feature of issue, or of branch for issue None, a change, in repo, primary its
+    checkout or None: the branch its Base line names, else the base the branch holds in primary,
+    else the default branch (default_of); then while a base's feature merged, that feature's
+    base."""
+    seen, current = set(seen) | ({issue.key} if issue else set()), issue
     while True:
-        named = base_named(issues, current)
+        named = base_named(issues, current) if current else None
         if named is None:
-            held = held_base(primary, title_branch(current.title)) if primary else None
+            held = held_base(primary, title_branch(current.title) if current else branch) if primary else None
             default = default_of(issues, repo, primary)
             if held is None or held == default:
                 yield default
@@ -380,18 +432,20 @@ def base_chain(issues, issue, primary, repo, seen=frozenset()):
         current = merged[1]
 
 
-def base_branch(issues, issue, ws, repo):
-    """The base branch of issue's feature in ws's repo: the last of its base_chain."""
-    return list(base_chain(issues, issue, layout.path(ws, repo), served(ws, repo)[1]))[-1]
+def base_branch(issues, issue, ws, repo, branch=None):
+    """The base branch of issue's feature, or of the change branch for issue None, in ws's repo: the
+    last of its base_chain."""
+    primary = layout.path(ws, repo)
+    primary = primary if (primary / ".git").exists() else None
+    return list(base_chain(issues, issue, primary, served(ws, repo)[1], branch=branch))[-1]
 
 
-def with_base(text, base):
-    """text with the line `- Base: <base>` after the list opening it, else ahead of it; text
-    holding a Base line as it is."""
+def with_line(text, pattern, line):
+    """text with line, an item, after the list opening it, else ahead of it; text holding a line
+    pattern matches as it is."""
     lines, newline = body.lines_of(text)
-    if any(BASE_LINE.fullmatch(lines[index]) for index in body.unfenced(lines)):
+    if any(pattern.fullmatch(lines[index]) for index in body.unfenced(lines)):
         return text
-    line = f"- Base: {base}"
     if lines and TOP_ITEM.match(lines[0]):
         end = next((index for index, held in enumerate(lines) if not TOP_ITEM.match(held)), len(lines))
         return newline.join(lines[:end] + [line] + lines[end:])
@@ -445,39 +499,53 @@ class Based:
             except Failure:
                 found = None
             text = f"#{found.number}" if found else f"`{base}`"
-            if issues.session.edit_body(issue.repo, issue.number, lambda held: with_base(held, text)):
+            line = f"- Base: {text}"
+            if issues.session.edit_body(issue.repo, issue.number, lambda held: with_line(held, BASE_LINE, line)):
                 print(f"{issue.reference} Base: {text}", flush=True)
         except provider.HostError as error:
             print(f"{issue.reference}: its Base line went unwritten: {error}; add - Base: `{base}`", flush=True)
 
 
-def epic_of(session, issue):
-    """The epic, (owner/repo, number), the open milestone holding issue names; None."""
-    if not issue.milestone:
-        return None
-    for milestone in session.milestones(issue.repo, "open"):
-        if milestone.title == issue.milestone:
-            named = epic.epics_named(milestone.description)
-            return named[0] if named else None
-    return None
+def epic_of(session, item):
+    """The epic, (owner/repo, number), the open milestone holding item names, else the first epic a
+    PR's Epic line names (epic.pull_epics); None."""
+    named = []
+    if item.milestone:
+        milestone = next((held for held in session.milestones(item.repo, "open") if held.title == item.milestone),
+                         None)
+        named = epic.epics_named(milestone.description) if milestone else []
+    named = named or epic.pull_epics(session, item)
+    return named[0] if named else None
 
 
-def open_pull(issues, issue, ws, repo, branch, base):
-    """The feature's draft PR of branch into base in ws's repo, issue's repo, made where no PR of the
-    repo belongs to issue; None for one that belongs or an untrusted author's open PR of branch into
-    base, which it names. Prints the PR made."""
+def open_pull(issues, issue, ws, repo, branch, base, head, title=None, make=True):
+    """The feature's draft PR of branch, head its head commit, into base in ws's repo, issue's repo,
+    made where make and no PR of the repo belongs to issue; None for one that belongs, for the
+    change's PR (membership.change_pull) and for an untrusted author's open PR of branch into base,
+    which it names. An open change's PR, epc's own included, gains issue's Feature line; it belongs.
+    Prints the PR made. issue None: a change's PR, titled by title, made where the branch has none."""
     session, own = issues.session, served(ws, repo)[1]
     pulls = session.head_pulls(own, branch)
-    if any(membership.belongs(session, pull, issue) for pull in pulls):
+    lineless = [pull for pull in pulls if membership.feature_named(pull) is None]
+    change = membership.change_pull(session, lineless, head)
+    if change is not None:
+        if issue is not None and change.state in ("open", "draft"):
+            line = f"- Feature: #{issue.number}"
+            if session.edit_body(own, change.number, lambda text: with_line(text, membership.FEATURE_LINE, line)):
+                print(f"{change.reference} Feature: #{issue.number}", flush=True)
+        return None
+    if not make or issue is not None and any(membership.belongs(session, pull, issue) for pull in pulls):
         return None
     held = next((pull for pull in pulls if pull.state in ("open", "draft") and pull.base == base), None)
     if held is not None:
         print(f"{held.reference} pr {held.state} {held.author}: opened by an author without write access; close it "
               "to let epc open the feature's PR", flush=True)
         return None
-    title = f"{branch.partition('/')[0]}: {issue.title[epic.FEATURE_TITLE.match(issue.title).end():].strip()}"
-    lines = [f"- Feature: #{issue.number}", ""]
-    found = epic_of(session, issue)
+    if issue is not None:
+        title = issue.title[epic.FEATURE_TITLE.match(issue.title).end():].strip()
+    title = f"{branch.partition('/')[0]}: {title}"
+    lines = [] if issue is None else [f"- Feature: #{issue.number}", ""]
+    found = issue and epic_of(session, issue)
     milestone = next((held for held in session.milestones(own, "open")
                       if found and membership.key(found) in map(membership.key, epic.epics_named(held.description))),
                      None)
@@ -580,9 +648,9 @@ def merged(issues, issue):
 
 
 def close_merged(issues):
-    """Closes as completed each open feature issue of issues' repos whose feature merged and whose
-    Needs attention holds no unchecked item; refuses two for one branch in one repo. Returns the
-    failures."""
+    """Closes as completed, which sets its status Done, each open feature issue of issues' repos
+    whose feature merged and whose Needs attention holds no unchecked item; refuses two for one
+    branch in one repo. Returns the failures."""
     try:
         found = issues.features()
     except provider.HostError as error:
@@ -616,10 +684,11 @@ def sync_features(ws, session, repos, features):
     """For each feature of features, {branch: its open task folders}, in each of ws's repos session
     serves holding its branch, repos their owner/repo: moves its issue's lines of the repo's tasks
     forward, a task a Task trailer of <base>..<branch> names done, gaining a line where it has none,
-    an open folder's Planned task In progress; then opens the feature's PR where origin holds the
-    branch ahead of its base and none belongs to it. Then retargets the open PRs of repos and closes
-    each open feature issue of repos whose feature merged. The epics' lists are epic.sync_host's,
-    which follows. Returns the failures."""
+    an open folder's Planned task In progress, and the issue's status In progress once a task
+    started; a branch without the issue in the repo is a change (sync_change). Then open_pull where
+    origin holds the branch, making the PR where the branch is ahead of its base. Then retargets the
+    open PRs of repos and closes each open feature issue of repos whose feature merged. The epics'
+    lists are epic.sync_host's, which follows. Returns the failures."""
     failed, issues = [], Issues(session, repos)
     primaries = {repo: layout.path(ws, repo) for repo in ws.repos
                  if served(ws, repo)[0] is session.host and (layout.path(ws, repo) / ".git").is_dir()}
@@ -634,10 +703,11 @@ def sync_features(ws, session, repos, features):
             except (provider.HostError, Failure) as error:
                 failed.append(unread(branch, error).removeprefix("epc: "))
                 continue
+            repo_tasks = [task for task in tasks if of_repo(task, repo)]
             if issue is None:
+                failed += sync_change(issues, ws, repo, branch, repo_tasks, local)
                 continue
-            failed += sync_feature(issues, issue, ws, repo, branch, [task for task in tasks if of_repo(task, repo)],
-                                   local)
+            failed += sync_feature(issues, issue, ws, repo, branch, repo_tasks, local)
     checkouts = {served(ws, repo)[1].lower(): primary for repo, primary in primaries.items()}
     failed += retarget(issues, checkouts) + close_merged(issues)
     # A refusal of two issues for one branch comes from each step that reads it: named once.
@@ -653,6 +723,11 @@ def of_repo(task, repo):
 def of_issue(issue, task):
     """Whether task's id names issue's number."""
     return layout.task_issue(task) == issue.number
+
+
+def is_change(task):
+    """Whether task's id is a change's, <repo>#0.<k>, which gets no line once the issue opens."""
+    return layout.task_issue(task) == 0
 
 
 def skipped(issue, task, repo=None):
@@ -674,7 +749,7 @@ def sync_feature(issues, issue, ws, repo, branch, tasks, local):
     """sync_features' steps for issue, the feature of branch in ws's repo: its task lines, tasks the
     repo's open task folders, local whether the repo holds the branch; then its PR. Returns the
     failures."""
-    session, primary, own, failed = issues.session, layout.path(ws, repo), served(ws, repo)[1], []
+    session, primary, failed = issues.session, layout.path(ws, repo), []
     unwritten_lines = f"{issue.reference}: its task lines went unwritten: {{}}; rerun epc sync"
     try:
         base = base_branch(issues, issue, ws, repo)
@@ -685,22 +760,57 @@ def sync_feature(issues, issue, ws, repo, branch, tasks, local):
         for task in tasks:
             if of_issue(issue, task):
                 moves.append((task, STARTED, started(branch, task), None))
-            else:
+            elif not is_change(task):
                 print(skipped(issue, task, repo), flush=True)
         for task, commit, title in landings(primary, base_ref(primary, repo, base), branch) if local else []:
             if not of_repo(task, repo):
                 continue
             if of_issue(issue, task):
                 moves.append((task, DONE, commit[:12], title))
-            else:
+            elif not is_change(task):
                 print(skipped(issue, task), flush=True)
         write(session, issue, moves)
     except (provider.HostError, Failure) as error:
         failed.append(unwritten_lines.format(error))
-    if has_ref(primary, f"refs/remotes/origin/{branch}"):
-        try:
-            if ahead(primary, base_ref(primary, repo, base), f"refs/remotes/origin/{branch}"):
-                open_pull(issues, issue, ws, repo, branch, base)
-        except (provider.HostError, Failure) as error:
-            failed.append(unmade(branch, own, error))
-    return failed
+        moves = []
+    if moves or any(rank > PLANNED for _, _, rank in task_lines(body.lines_of(issue.body)[0]).values()):
+        session.advance(issue, "In progress")
+    return failed + pushed_pull(issues, issue, ws, repo, branch, base)
+
+
+def sync_change(issues, ws, repo, branch, tasks, local):
+    """sync_features' steps for branch without a feature issue in ws's repo, tasks the repo's open
+    task folders, local whether the repo holds the branch: a branch whose tasks, its folders' and
+    landings' together, are the change's task alone is a change and gets its PR; another is named as
+    needing its issue, one holding no task only while the repo holds the branch with commits past its
+    base: a branch origin alone holds, as an ended feature's, stays silent. Returns the failures."""
+    primary = layout.path(ws, repo)
+    try:
+        base = base_branch(issues, None, ws, repo, branch)
+        ref = base_ref(primary, repo, base)
+        held = set(tasks) | {task for task, _, _ in (landings(primary, ref, branch) if local else [])
+                             if of_repo(task, repo)}
+        if not held and not (local and ahead(primary, ref, f"refs/heads/{branch}")):
+            return []
+    except (provider.HostError, Failure) as error:
+        return [f"the base of {branch} in {repo} went unread: {error}; rerun epc sync"]
+    if held != {change_task(repo)}:
+        print(f"epc: {no_issue(branch, served(ws, repo)[1])}", flush=True)
+        return []
+    return pushed_pull(issues, None, ws, repo, branch, base)
+
+
+def pushed_pull(issues, issue, ws, repo, branch, base):
+    """open_pull for issue's feature, or the change for None, where origin holds branch in ws's
+    repo, making the PR where the branch is ahead of base. Returns the failures."""
+    primary, ref = layout.path(ws, repo), f"refs/remotes/origin/{branch}"
+    if not has_ref(primary, ref):
+        return []
+    try:
+        make = ahead(primary, base_ref(primary, repo, base), ref)
+        head = git("log", "-1", "--no-show-signature", "--format=%H%n%B", ref, cwd=primary)
+        open_pull(issues, issue, ws, repo, branch, base, head=head.partition("\n")[0],
+                  title=summary(head.partition("\n")[2]), make=make)
+    except (provider.HostError, Failure) as error:
+        return [unmade(branch, served(ws, repo)[1], error)]
+    return []

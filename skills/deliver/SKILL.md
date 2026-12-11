@@ -5,12 +5,13 @@ description: Deliver code as features planned in issues, each task implemented, 
 
 # Deliver
 
-You orchestrate: plan, brief subagents, rerun their checks, land tasks, keep the issues current.
-A result a subagent reports counts once you rerun it.
+You orchestrate: plan, brief subagents, read their checks' runs, land tasks, keep the issues
+current. A result a subagent reports counts once you, or your landing's hook, rerun it.
 
 | Role                      | Agent                        | Tier              |
 | ------------------------- | ---------------------------- | ----------------- |
-| Plan an epic              | general-purpose subagent     | senior            |
+| Plan an epic              | `planner`                    | senior            |
+| Review a plan             | `reviewer`                   | senior            |
 | Implement a task          | `implementer`                | worker            |
 | Review a task             | `reviewer`                   | worker            |
 | Final review              | `reviewer`, one of each tier | senior and worker |
@@ -20,28 +21,17 @@ A result a subagent reports counts once you rerun it.
 
 ## Sizing
 
-- An epic is features planned together: an increment, where `AGENTS.md` names increments,
-  else work the user asks to plan as one.
-- A task is one implementer pass: one set of files or one vertical slice.
-- A change is a feature of one task.
-- Every feature's issue, titled "`<branch>`: summary", is its plan, written before work starts.
+The plan skill sizes scope. A change is a feature of one task, `<repo>#0.1`, and opens no feature
+issue: its PR is its record, with an `Epic: #<n>` line where it belongs to an epic,
+`Epic: <owner>/<repo>#<n>` for an epic in another repo. A second task opens its issue:
+`epc plan post` in an epic, else `gh issue create` titled as a feature's; `<repo>#0.1` keeps its
+id; the next task is `<repo>#<n>.1`.
 
 ## Plan
 
-- A senior-tier subagent writes the epic issue and its feature issues, as sub-issues, from
-  `templates/epic.md` and `templates/feature.md`, following the spec, increments and accepted
-  designs `AGENTS.md` names. You write a change's feature issue.
-- The epic issue sits in the lead repo. Each repo the epic changes holds its milestone, whose
-  description holds `Epic: <owner>/<repo>#<n>`; a public repo's milestone names no private epic.
-- A feature gives its branch and base; each task its goal, interface, files, acceptance tests
-  named as sentences, check and Verified by, and the spec sections and acceptance entries, where
-  `AGENTS.md` names them.
-- A feature is one repo: one branch, one issue, one PR. Work across repos is an epic of
-  single-repo features; a branch name may serve in several repos, each its own feature.
-- Issue types Epic and Feature where the host offers them; else the epic's title opens with
-  `Epic <nn>:`.
-- An open question is an issue in the milestone, from `templates/question.md`.
-- A decision lives in the narrowest issue it governs. A plan change during a task is a re-plan.
+The plan skill plans: sizing, research, the planner's brief, the issues and their posting. A
+plan change during a task is a re-plan. A task whose review reaches a second round on a design
+question goes back to the planner, as the plan skill's Sizing says.
 
 ## Stacking
 
@@ -63,20 +53,23 @@ are the tasks' tests. Independent tasks with disjoint files run at once; the res
 Worktrees: a feature's `epc worktree add <branch> [--base <ref>] [--repo <name>]`; a task's
 `epc worktree add --task <repo>#<n>.<k> <branch> [--title <title>]`, the title for a fix task.
 
-1. **Implement.** A worker-tier `implementer` commits each checked step on the task branch.
-2. **Check.** Rerun the task's check on the branch head. Red: the same implementer gets the
-   failure verbatim.
+1. **Implement.** A worker-tier `implementer` commits each step on the task branch; where the
+   pre-commit hook runs `check.commit`, each commit, the landing's included, runs the check.
+2. **Check.** Rerun any other check on the task's head; the implementer gets a failure verbatim.
 3. **Review.** A fresh worker-tier `reviewer` reviews the task branch's range against the
-   current feature issue.
+   current feature issue; a change, against its brief.
 4. **Settle.** The implementer answers each blocking finding; the same reviewer confirms,
    up to three rounds. Advisory findings get one pass. A disputed finding closes only on
    spec text, a test or a measurement.
 5. **Land.** `epc worktree squash <task> <branch> -m <message>`. A failed squash leaves the
-   feature branch unchanged: the implementer merges the feature branch into the task branch
-   and fixes it there, the reviewer confirms once, and the squash reruns.
+   feature branch unchanged: the implementer merges the feature branch into the task branch and
+   fixes it there, the reviewer confirms once, and the squash reruns. Right after the squash
+   opens a change's PR, write into its body the goal, verification and, where it belongs to an
+   epic, its Epic line.
 
 Briefs name the task, `<repo>#<n>.<k>`, and its repo's issue, and point at files; a fix brief
-adds the findings by ID. A review brief sets goal and scope and lets the reviewer explore.
+adds the findings by ID. A change's brief carries its goal and acceptance tests. A review brief
+sets goal and scope and lets the reviewer explore.
 
 ## Stop rules
 
@@ -89,21 +82,22 @@ Each route runs once per task:
   text and both positions; the implementer fixes what it upholds; that reviewer confirms once.
 - **Stuck check**: a repeated failure or a third red check. One senior-tier `implementer` pass.
 - **Re-plan**: the implementer needs files outside the task. Re-scope or split the task in
-  the feature issue and restart it.
+  the feature issue, which a change opens first, and restart it.
 
 A task open after its route keeps its folder, branch and In progress line; `epc issue needs`
 on the feature issue puts the open finding to the user. Tasks independent of it go on.
 
 ## Final review
 
-At each feature's end, after `check.merge`, before the PR is marked ready. Each iteration runs
-a senior-tier and a worker-tier `reviewer` in parallel at high effort. Merge their blocking
-findings by root cause into fix tasks; advisory findings get one pass. Each fix task, the
-advisory pass's included, runs the task loop with a senior-tier `reviewer` given the finding and
-the feature's Decisions. The first iteration reviews `<base>..<branch>`; each later one the
-previous iteration's fix range and what it touches. The review ends at an iteration with no
-blocking findings. Once their count stops falling, a finding reopens, a fix undoes an earlier
-one, or a fifth iteration ends with one, those left go to the user as an item in the PR.
+At each feature's end, after `check.merge`, before the PR is marked ready. Each iteration runs a
+senior-tier and a worker-tier `reviewer` in parallel at high effort. Merge their blocking
+findings by root cause into fix tasks; a change opens its issue before its first fix task.
+Advisory findings get one pass. Each fix task, the advisory pass's included, runs the task loop
+with a senior-tier `reviewer` given the finding and the feature's Decisions. The first iteration
+reviews `<base>..<branch>`; each later one the previous iteration's fix range and what it
+touches. The review ends at an iteration with no blocking findings. Once their count stops
+falling, a finding reopens, a fix undoes an earlier one, or a fifth iteration ends with one,
+those left go to the user as an item in the PR.
 
 ## The user's items
 
@@ -117,6 +111,13 @@ one, or a fifth iteration ends with one, those left go to the user as an item in
   prints last. At each exit, act on the changed items and re-arm from the watch's last line,
   `since <time>`, until the item is done. Your own writes it reports need no action.
 - A harness without background commands, or a watch exiting 1, keeps the reads of Resuming.
+- A decision put to the user, in planning or on a design question mid-session, is a short table
+  of options, the recommendation first, each unfamiliar term explained in one line inside its
+  option. Each answer and ruling becomes a Decision on the narrowest issue it governs, stated as
+  current ground truth.
+- Every question for the user is an item on the feature's PR or issue once one exists, the user
+  in the session or not; before, the plan skill's The user's decisions holds. With a sensible
+  default, take it and raise the item to confirm; work that depends on no answer goes on.
 
 ## The host
 
@@ -125,15 +126,16 @@ Work on the repo's own branches. Leave the bookkeeping the conventions block lis
 
 ## Close
 
-1. `check.merge`, then the final review; after its last fix task, `check.merge` on the head.
-2. Make the PR body final from `templates/pr.md`: read it (`epc pr view <n>`) right before
-   the write (`gh pr edit <n> --body-file -`), keeping its Feature line and its checked
-   boxes. Its Review section holds each ruling with its evidence.
-3. `epc pr ready <n>`; where it refuses on a pending check, `epc watch --pr <n>`, then
+1. Each of the feature's Decisions that outlives it moves into the repo's docs, through a task,
+   or into the epic's Decisions, so briefs point at open issues and docs.
+2. `check.merge`, then the final review; after its last fix task, `check.merge` on the head.
+3. Make the PR body final from `templates/pr.md`: read it (`epc pr view <n>`) right before
+   the write (`gh pr edit <n> --body-file -`), keeping its Epic line, `epc`'s Feature line and
+   its checked boxes. Its Review section holds each ruling with its evidence.
+4. `epc pr ready <n>`; where it refuses on a pending check, `epc watch --pr <n>`, then
    `epc pr ready <n>` again. Once it marks the PR ready, arm the command it prints last.
-4. The user merges; then `epc sync`.
-
-The epic's close checks its standing note is empty, then deletes it.
+5. The user merges; then `epc sync`. Its line `<epic> closed: its features merged` closes the
+   epic: check the standing note is empty, then delete it; a reopened epic starts a new one.
 
 ## Resuming
 

@@ -34,8 +34,8 @@ epc repo add [<name>=]<url>...
   Clone each repo to `main/<name>` and list it in the workspace.
 
 epc sync
-  Clone missing repos, fast-forward each primary checkout, remove merged feature folders, and
-  reconcile feature issues, PRs and epic lists.
+  Clone missing repos, fast-forward each primary checkout, remove merged feature folders, update
+  feature issues, PRs and statuses, and each epic's lists and status, closing or reopening it.
 
 epc install [<version>]
   In a checkout: pin <version> (default: the pin, else the workspace's), fill the marked blocks, add
@@ -57,16 +57,16 @@ epc worktree add <branch> [--base <ref>] [--repo <name>[,…]]… [--peers <name
 epc worktree add --task <task> <feature branch> [--title <title>]
   Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers (default: all;
   --peers names them). A new branch starts at --base (default: the feature issue's Base line, else
-  origin's default branch). --task adds the task worktree
-  `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>`; --title titles
-  its line.
+  origin's default branch). --task adds the task worktree of `task/<branch>/<repo>-<n>.<k>` at
+  `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>`; --title titles its line.
 
 epc worktree squash <task> [<feature branch>] -m <message>
 epc worktree merge [--continue] <feature branch> [<base>] [--repo <name>]
   Squash lands <task> as one checked commit of <message> with `Task: <task>`, checks its line on the
-  feature issue and opens the feature's draft PR. Merge lands a checked merge of <base> (default:
-  the PR's base, else the feature's); on a conflict, commit the resolution and rerun with
-  --continue. Each pushes the branch and removes the task folder; a failure leaves it as is.
+  feature issue and opens the feature's draft PR; a change, a branch without an issue, takes
+  `<repo>#0.1` alone. Merge lands a checked merge of <base> (default: the PR's base, else the
+  feature's); on a conflict, commit the resolution and rerun with --continue. Each pushes the branch
+  and removes the task folder; a failure leaves it as is.
 
 epc worktree remove <branch>...
 epc worktree remove --task <task> <feature branch>
@@ -93,11 +93,20 @@ epc issue needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
   last. Ends with its epc watch.
 
 epc pr ready <item> [-R <owner>/<repo>]
-  Mark the PR ready to merge; ends with its epc watch. Refuses while a check failed, a check outside
-  the base's required checks is pending, or a Needs attention item is unchecked.
+  Mark the PR ready to merge, its issue In review; ends with its epc watch. Refuses on a failed
+  check, a pending check outside the base's required checks, or an unchecked Needs attention item.
+
+epc plan post <epic> [--before <item>] [--close <item>]... <file>...
+  Post each file (title line, blank line, body) in order as a feature issue of the repo its task ids
+  <repo>#N.<k> name, else the epic's repo: in that repo's milestone of the epic, typed Feature where
+  offered, as the epic's last sub-issue or ahead of --before, with an Epic line. The issue's number
+  fills its task ids and a later file's Base naming its branch in that repo. Refuses, before any
+  post, each file it can't post, naming the file and the fix. Each --close item closes as not
+  planned. Rerun the files to finish a failed post.
 
 epc epic refresh <item> [-R <owner>/<repo>]
-  Rewrite the epic's lists: its features with their PRs, its milestones' other open issues.
+  Rewrite the epic's lists, its features with their PRs and its milestones' other open issues, and
+  its status: In progress at a first task, Backlog features Todo; Done, closing it, once all merged.
 
 epc hook <name> [<git's arguments>]
   Run the kit's git hook <name>; the hook shims call it.
@@ -166,6 +175,7 @@ SUMMARIES = (
     (("pr view", "issue view"), "View PRs or issues"),
     (("pr needs", "issue needs"), "Raise an item for the user"),
     (("pr ready",), "Mark a PR ready to merge"),
+    (("plan post",), "Post a plan's feature issues"),
     (("epic refresh",), "Update epic status"),
     (("hook", "guard"), "Run git hooks and agent guard"),
 )
@@ -278,7 +288,7 @@ WORKFLOW_HOMES = {
     "Spec": OWN_PROSE,
     "Increments": OWN_PROSE,
     "Epic preconditions": OWN_PROSE,
-    "Plan": "deliver states it: the epic issue and its feature issues; delete it",
+    "Plan": "the plan skill states it: the epic issue and its feature issues; delete it",
     "Commit format": "the conventions block states it; delete it",
     "Branches": "the conventions block states them: <type>/<slug>; delete it",
     "Worktree": "deliver names its epc worktree commands; delete it",
@@ -1271,6 +1281,11 @@ def main():
             sub = actions.add_parser("ready")
             sub.add_argument("item")
             sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
+    sub = commands.add_parser("plan").add_subparsers(dest="action", required=True).add_parser("post")
+    sub.add_argument("epic")
+    sub.add_argument("files", nargs="+", metavar="file")
+    sub.add_argument("--before", metavar="ITEM")
+    sub.add_argument("--close", dest="closes", action="append", default=[], metavar="ITEM")
     sub = commands.add_parser("epic").add_subparsers(dest="action", required=True).add_parser("refresh")
     sub.add_argument("item")
     sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
@@ -1319,6 +1334,12 @@ def main():
                 if args.action == "ready":
                     return items.ready(args.item, args.repo)
                 return items.view(args.command, args.item, args.repo, args.untrusted)
+            except items.Failure as error:
+                raise Failure(str(error)) from None
+        if args.command == "plan":
+            from epicycle import items, plan
+            try:
+                return plan.main(args.epic, args.before, args.closes, args.files)
             except items.Failure as error:
                 raise Failure(str(error)) from None
         if args.command == "epic":

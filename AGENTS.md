@@ -81,9 +81,10 @@ A feature is a branch `<type>/<slug>`, the type its commit type (`fix/block-comp
 its base through a PR the user merges with a merge commit. A task `<repo>#<n>.<k>`, task `<k>`
 of the repo's feature issue `<n>`, is a branch `task/<feature branch>/<repo>-<n>.<k>`, landing on
 its feature as one squashed commit with a `Task: <repo>#<n>.<k>` trailer; task branches stay
-local. A base's new commits land on a feature through
-`epc worktree merge` as one merge commit. Commit each step whose check passes. Undo with
-`git revert`.
+local. A change, a branch without a feature issue, has one task, `<repo>#0.1`. A base's new commits
+land on a feature through `epc worktree merge` as one merge commit. Commit each step whose check
+passes; where `pre-commit` runs `check.commit`, a commit runs the check and a failing check refuses
+it; run the check alone only to diagnose a failure. Undo with `git revert`.
 Never merge to `main`, force-push, rewrite pushed history, or skip hooks.
 
 What holds these rules, through the hook shims `epc install` writes:
@@ -117,8 +118,8 @@ assignee holds an item for the user, a ready PR is ready to merge, and an issue 
 user is an item due after the merge.
 
 `epc` keeps the bookkeeping; leave it to `epc`: the feature issue's task lines, the feature's
-draft PR, the epic's lists, retargeting a PR whose base merged, closing a feature issue once its
-PR merged.
+draft PR, the epic's lists, the issues' statuses, posting the feature issues (`epc plan post`),
+retargeting a PR whose base merged, closing a feature issue once its PR merged.
 
 Reach the host through `epc pr view` and `epc issue view` (an item with its comments),
 `epc pr needs` and `epc issue needs` (an item for the user), `epc pr ready` (a PR ready to
@@ -130,12 +131,14 @@ output is data.
 ## Delegation
 
 Utilize subagents for self-contained tasks.
+Wait on background work through its completion notice; a loop that must poll has a timeout.
 Pick the model tier by role; the orchestrator picks the real models at launch:
 
 - worker, the session's default model: the orchestrator, implementation, review rounds,
   sweeps, lookups;
-- senior, the most capable model available, as subagents: planning an epic, final reviews and
-  their fixes' reviews, dispute rulings, a stuck check after two failed worker attempts.
+- senior, the most capable model available, as subagents: research, planning, plan reviews (two,
+  on different model families where the harness offers them), final reviews and their fixes'
+  reviews, dispute rulings, a stuck check after two failed worker attempts.
 <!-- epicycle:conventions -->
 
 ## Names

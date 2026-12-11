@@ -58,7 +58,7 @@ An adopted repo holds for the kit what follows; `epc install` writes the convent
 |---|---|
 | Conventions | `AGENTS.md`, the `conventions` block; a `CLAUDE.md` imports it with a line `@AGENTS.md` |
 | Commit scopes and their meanings, what `!` marks, attribution, pre-authorized actions | `AGENTS.md`, after the `conventions` block |
-| Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, if any | `AGENTS.md`, the project's own sections naming them; deliver and the agents follow what it names |
+| Spec, increments, epic preconditions, accepted designs, architecture doc, design skill, if any | `AGENTS.md`, the project's own sections naming them; deliver, plan and the agents follow what it names |
 | Kit config | `epicycle.json` (fields: the `bin/epc` header) |
 | The check per change kind, the base check and user checks, if any | a verify skill, `.claude/skills/verify/SKILL.md`, opening with the `verify` block; a link `.agents/skills/verify` to its directory for Codex. Without one, the check is `check.commit` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo |
 | UI driver, if any | a workflow skill opening with `ui-workflow` (then Driver, Launch and session, Limits) and a driver agent opening with `ui-driver` (then Tools, App notes); a Codex `.toml` agent holds its block in `developer_instructions` |
@@ -138,6 +138,17 @@ PATH="<build venv>/bin:$PATH" ./check --full
 Once, before the first run: the GitHub environment `pypi` deploys from the branch `main`
 (Settings, Environments, `pypi`, Deployment branches and tags), as the release workflow
 publishes from a run on `main`.
+
+Before each release, check the GitHub previews the kit uses: a preview that reached general
+availability leaves this list; a changed one is fixed first.
+
+- Issue statuses: the update-issue endpoint's `status` field, which `Session.advance` of
+  `lib/epicycle/provider.py` writes.
+
+Check too the conventions block's rules working around a habit of current models:
+
+- Waiting on background work, in Delegation: retires once the models the kit supports wait on
+  their completion notices unprompted.
 
 Run the `release` workflow (`.github/workflows/release.yml`) on `main`, from Actions or:
 
