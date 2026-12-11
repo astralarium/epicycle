@@ -1269,8 +1269,8 @@ class ConvertTest(unittest.TestCase):
         git("worktree", "add", "-q", "--detach", detached, cwd=app)
         before = snapshot(self.outside)
         self.assertEqual(self.refused("--worktrees", cwd=app),
-                         f"epc convert: the worktree {detached} is detached, and a branch names its folder; put it on a "
-                         f"branch: git -C {detached} switch -c <branch>; then convert\n")
+                         f"epc convert: the worktree {detached} is detached, and a branch names its folder; the user puts "
+                         f"it on a branch: git -C {detached} switch -c <branch>; then convert\n")
         self.assertEqual(snapshot(self.outside), before)
 
     def test_epc_convert_worktrees_refuses_a_locked_a_mid_rebase_and_a_missing_worktree_each_with_its_fix_before_anything_moves(self):

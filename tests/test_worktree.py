@@ -563,14 +563,14 @@ class PeerTest(WorktreeTestCase):
         self.assertEqual(sorted(p.name for p in (ws / "main" / "lib" / ".git" / "worktrees").iterdir()), ["feat-x"])
         self.assertEqual(git("status", "--porcelain", cwd=lib), "")
 
-    def test_epc_worktree_add_refuses_to_take_over_a_peer_holding_commits_no_branch_holds(self):
+    def test_epc_worktree_add_refuses_a_peer_holding_commits_off_a_branch_naming_git_c_peer_branch(self):
         ws = self.workspace("app", "lib")
         self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
         lib = ws / "feat-x" / "lib"
         self.commit(lib)
         self.assertEqual(self.refused("feat/x", "--repo", "lib", cwd=ws),
                          f"epc worktree add: the peer {lib} holds commits no branch holds; keep them on a branch: "
-                         f"git -C {lib} switch -c <branch>\n")
+                         f"git -C {lib} branch <name>\n")
         self.assertEqual(self.peer_lock(lib), "epicycle peer")
 
     def test_epc_worktree_remove_refuses_a_peer_holding_commits_no_branch_holds(self):
@@ -1012,7 +1012,7 @@ class SquashTest(WorktreeTestCase):
         ws, feature, checkout = self.task()
         git("switch", "-q", "--detach", cwd=feature)
         stderr = self.squash("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
-        self.assertIn(f"put it on its branch: git -C {feature} switch feat/x", stderr)
+        self.assertIn(f"the user switches it back: git -C {feature} switch feat/x", stderr)
         self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/app-1.1")
 
     def test_epc_worktree_squash_reapplies_a_task_onto_a_feature_branch_rebased_under_it(self):

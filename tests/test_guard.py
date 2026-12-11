@@ -840,9 +840,10 @@ class RuleTest(unittest.TestCase):
         self.assert_blocked_naming("gh issue view 3 --json latestReviews", TASK, "run epc issue view <n>")
         self.assert_verdicts([(0, "gh pr view 12 --json title,body", cwd) for cwd in self.checkouts()])
 
-    def test_the_guard_blocks_git_worktree_remove_force_of_a_task_worktree_and_passes_git_worktree_remove_force_of_a_folder_outside_the_workspace_and_git_worktree_remove_of_a_task_worktree(self):
+    def test_the_guard_blocks_git_worktree_remove_force_of_a_task_worktree_as_discarding_the_removed_checkouts_uncommitted_work_and_passes_git_worktree_remove_force_of_a_folder_outside_the_workspace_and_git_worktree_remove_of_a_task_worktree(self):
         self.assert_blocked_naming(f"git worktree remove --force {TASK}", MAIN,
-                                   "git worktree remove --force of a task worktree discards its uncommitted work in "
+                                   "git worktree remove --force of a task worktree discards the removed checkout's "
+                                   "uncommitted work in "
                                    "the primary checkout; run epc worktree remove <branch>, or --task <task> "
                                    "<feature>")
         self.assert_verdicts([(2, "git worktree remove -f ../../.tasks/epic-01-data/1/app", MAIN),
@@ -860,6 +861,15 @@ class RuleTest(unittest.TestCase):
     def test_the_guard_blocks_git_pull_in_the_primary_checkout_naming_git_pull_ff_only_and_in_a_feature_worktree_naming_epc_worktree_merge(self):
         self.assert_blocked_naming("git pull", MAIN, "in the primary checkout; run git pull --ff-only")
         self.assert_blocked_naming("git pull", FEATURE, "in a feature worktree; run epc worktree merge <feature> [<base>]")
+
+    def test_the_guard_blocks_git_pull_in_a_peer_naming_epc_worktree_add_branch_repo_repo(self):
+        for command in ("git pull", "git rebase main", "git merge main"):
+            with self.subTest(command=command):
+                self.assert_blocked_naming(command, FEATURE_PEER, "in a peer; run epc worktree add <branch> --repo <repo>")
+
+    def test_the_guard_blocks_git_checkout_main_in_the_primary_checkout_naming_git_checkout_dashdash_path(self):
+        self.assert_blocked_naming("git checkout main", MAIN, "in the primary checkout; run epc worktree add <branch>; "
+                                                              "restore a file with git checkout -- <path>")
 
     def test_the_guard_blocks_git_merge_feat_x_in_the_primary_checkout_naming_epc_pr_ready_n(self):
         self.assert_blocked_naming("git merge feat/x", MAIN, "in the primary checkout; the merge is the user's: "

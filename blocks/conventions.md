@@ -73,7 +73,7 @@ passes; where `pre-commit` runs `check.commit`, a commit runs the check and a fa
 it; run the check alone only to diagnose a failure. Undo with `git revert`.
 Never merge to `main`, force-push, rewrite pushed history, or skip hooks.
 
-What holds these rules, through the hook shims `epc install` writes:
+What holds these rules:
 
 - `pre-commit` verifies the marked blocks against the kit's, then runs `check.commit` of
   `epicycle.json`; `commit-msg` checks the format above.

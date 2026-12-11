@@ -407,7 +407,7 @@ def check_peer(target):
         raise Failure(f"the peer {target} holds uncommitted changes; discard them")
     if git("rev-list", "-1", "HEAD", "--not", "--branches", "--remotes", cwd=target):
         raise Failure(f"the peer {target} holds commits no branch holds; keep them on a branch: "
-                      f"git -C {target} switch -c <branch>")
+                      f"git -C {target} branch <name>")
 
 
 def take_peer(plan):
@@ -1107,8 +1107,8 @@ def check_feature_worktree(primary, repo, feature, landing_at):
     """Refuses a feature worktree of repo at landing_at that is missing, off feature or unclean."""
     held = checked_out(primary, feature)
     if held is None and is_detached(landing_at):
-        raise Failure(f"{feature} of {repo} lands in its feature worktree {landing_at}, which is detached; put it on "
-                      f"its branch: git -C {landing_at} switch {feature}")
+        raise Failure(f"{feature} of {repo} lands in its feature worktree {landing_at}, which is detached; the user "
+                      f"switches it back: git -C {landing_at} switch {feature}")
     if held is None or os.path.realpath(held) != os.path.realpath(landing_at):
         raise Failure(f"{feature} of {repo} lands in its feature worktree {landing_at}; add it: "
                       f"epc worktree add {feature} --repo {repo}")

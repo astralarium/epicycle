@@ -127,7 +127,8 @@ TASK_FIX = "run epc worktree add --task <task> <feature>"
 DISCARD_FIX = "commit work in a task worktree: epc worktree add --task <task> <feature>"
 WORKTREE_FIX = "run epc worktree add <branch>"
 BASE_FIX = "run epc worktree merge <feature> [<base>]"
-PULL_FIX = {"primary": "run git pull --ff-only", OTHERWISE: BASE_FIX}
+PEER_FIX = "run epc worktree add <branch> --repo <repo>"
+PULL_FIX = {"primary": "run git pull --ff-only", "peer": PEER_FIX, OTHERWISE: BASE_FIX}
 READY = "epc pr ready <n>"
 CHECKOUT_REASON = "switches this checkout to a pull request's branch"
 COMMENTS_REASON = "shows comments by authors without write access"
@@ -146,7 +147,7 @@ RULES = (
     Rule("gh issue view", (), EVERY, COMMENTS_REASON, "run epc issue view <n>", match=reads_comments),
     Rule("gh pr checkout", (), EVERY, CHECKOUT_REASON, WORKTREE_FIX),
     Rule("gh co", (), EVERY, CHECKOUT_REASON, WORKTREE_FIX),
-    Rule("git worktree remove", (), EVERY, "discards its uncommitted work",
+    Rule("git worktree remove", (), EVERY, "discards the removed checkout's uncommitted work",
          "run epc worktree remove <branch>, or --task <task> <feature>",
          match=removes_checkout),
     Rule("git worktree add", (), RESOLVED, "names a new branch after the path's last folder", WORKTREE_FIX,
@@ -163,9 +164,10 @@ RULES = (
     Rule("git am", (), FAST_FORWARD, "adds a commit", TASK_FIX, unless=RESUME + AM_RESUME),
     Rule("git rebase", (), FAST_FORWARD, "rewrites the branch", PULL_FIX, unless=RESUME),
     Rule("git switch", (), FAST_FORWARD, "changes the checkout's branch", WORKTREE_FIX),
-    Rule("git checkout", (), FAST_FORWARD, "changes the checkout's branch", WORKTREE_FIX, match=changes_branch),
+    Rule("git checkout", (), FAST_FORWARD, "changes the checkout's branch",
+         f"{WORKTREE_FIX}; restore a file with git checkout -- <path>", match=changes_branch),
     Rule("git merge", (), FAST_FORWARD, MERGE_REASON,
-         {"primary": f"the merge is the user's: {READY}", OTHERWISE: BASE_FIX},
+         {"primary": f"the merge is the user's: {READY}", "peer": PEER_FIX, OTHERWISE: BASE_FIX},
          unless=("--ff-only",) + RESUME),
     Rule("git pull", (), FAST_FORWARD, "rewrites the branch", PULL_FIX, unless=("--ff-only",) + DRY_RUN,
          match=rebasing),
