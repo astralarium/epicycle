@@ -799,6 +799,7 @@ class Session:
     def get(self, url, method="GET", data=None):
         """The decoded answer and its next page's URL, or None; data goes as the JSON body."""
         # Loaded at the first request: importers of this module stay off the network modules.
+        import http.client
         import urllib.error
         import urllib.request
         headers = dict(self.headers, **({"Content-Type": "application/json"} if data is not None else {}))
@@ -812,12 +813,12 @@ class Session:
         except urllib.error.HTTPError as error:
             try:
                 detail = error.read().decode(errors="replace")
-            except OSError:
+            except (OSError, http.client.HTTPException):
                 detail = ""
             error.close()
             raise HostError(f"{error.code} {error.reason} from {url}", error.code, detail, error.headers) from error
-        except (OSError, ValueError) as error:
-            raise HostError(f"{url}: {error}") from error
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            raise HostError(f"{url}: {' '.join(str(error).split())}") from error
         return data, link.group(1) if link else None
 
     def clock(self, headers):

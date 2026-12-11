@@ -365,6 +365,15 @@ class TrackingTest(HostCase):
         self.assertIn("rerun epc sync", run.stdout)
         self.assertTrue((self.ws / ".tasks" / "feat-x" / "repo-18.1" / "repo" / ".git").exists())
 
+    def test_epc_sync_whose_host_answer_is_cut_off_mid_read_prints_one_line_and_no_traceback(self):
+        self.workspace("repo")
+        self.feature_issue()
+        self.epc("worktree", "add", "feat/x")
+        self.host.cut()
+        run = self.epc("sync", ok=False)
+        self.assertNotIn("Traceback", run.stderr)
+        self.assertRegex(run.stderr, r"\Aepc sync: [^\n]*: IncompleteRead\([^\n]*; rerun epc sync\n\Z")
+
     def test_epc_sync_checks_the_line_of_a_task_landed_while_the_host_failed(self):
         self.workspace("repo")
         self.feature_issue()

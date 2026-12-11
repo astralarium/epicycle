@@ -1,5 +1,6 @@
 """The PR status board: the provider seam and the README's board."""
 
+import re
 import subprocess
 import sys
 import tempfile
@@ -7,7 +8,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-ROOT = Path(__file__).resolve().parent.parent
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+from hoststub import HostStub  # noqa: E402
+
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import provider  # noqa: E402
 
@@ -49,6 +54,21 @@ class StatusBoardTest(unittest.TestCase):
             with mock.patch.object(provider, "TIMEOUT", 0.2), \
                     self.assertRaisesRegex(provider.HostError, r"ran past 0\.2s"):
                 session.cli([str(gh), "pr", "ready", "1", "--repo", "owner/repo"])
+
+    def test_a_host_answer_cut_off_mid_read_raises_hosterror_naming_its_url(self):
+        with HostStub() as host:
+            host.cut()
+            url = f"{host.url}/user"
+            with self.assertRaisesRegex(provider.HostError, rf"^{re.escape(url)}: IncompleteRead\("):
+                provider.Session(provider.GitHub(), "token").get(url)
+
+    def test_a_refused_host_answer_cut_off_mid_read_raises_hosterror_keeping_its_status_with_an_empty_detail(self):
+        with HostStub() as host:
+            host.deny("/user", 403, "a refusal long enough to cut")
+            host.cut()
+            with self.assertRaises(provider.HostError) as raised:
+                provider.Session(provider.GitHub(), "token").get(f"{host.url}/user")
+        self.assertEqual((raised.exception.status, raised.exception.detail), (403, ""))
 
     def test_the_readmes_usage_gives_each_board_state_by_draft_and_assignment(self):
         board = section(flat(ROOT / "README.md"), "Usage")

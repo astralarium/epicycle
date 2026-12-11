@@ -17,7 +17,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from test_epicycle import ENV, FIXTURES, ROOT, git, run
@@ -334,6 +336,30 @@ class BootstrapTest(unittest.TestCase):
         shutil.copy(ARCHIVES / f"{newest}.tar.gz", served)
         self.assertEqual(self.epc("doctor", cwd=self.outside), "v0.10.0 doctor\n")
         self.assertTrue(cached.is_file())
+
+    def test_a_download_the_connection_cuts_off_midway_fails_in_one_line_naming_its_url(self):
+        whole = (ARCHIVES / f"{COMMITS['v0.10.0']}.tar.gz").read_bytes()
+
+        class Cut(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(whole)))
+                self.end_headers()
+                self.wfile.write(whole[:len(whole) // 2])
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Cut)
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        served = f"http://127.0.0.1:{server.server_port}"
+        self.env["EPICYCLE_ARCHIVE"] = f"{served}/{{commit}}.tar.gz"
+        url = f"{served}/{COMMITS['v0.10.0']}.tar.gz"
+        self.assertRegex(self.refused("doctor", cwd=self.outside),
+                         rf"\Aepc: cannot download {re.escape(url)}: IncompleteRead\([^\n]*\n\Z")
+        self.assertFalse((self.dir / "cache" / COMMITS["v0.10.0"]).exists())
 
     def test_the_epc_command_downloads_again_over_a_cached_archive_that_fails_to_read(self):
         ws = workspace(self.dir / "ws", "v0.9.0")
