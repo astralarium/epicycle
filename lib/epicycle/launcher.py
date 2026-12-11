@@ -20,10 +20,15 @@ The kit a command runs (kit_tree), from the current directory:
 A workspace pin that names no release that runs is refused, naming `epc --kit <version> install
 <version>`.
 
-`epc guard` reads the disk alone: the workspace's pinned tree in place, else outside a workspace
-the newest release the cache holds, else it passes (exit 0); it blocks (exit 2) wherever its kit
-fails to run; `epc guard -h` runs as any other command. `--kit <version>` runs that release,
-everywhere. A release a workspace pins runs from its version
+`epc guard` reads the disk alone: from the session's directory, the workspace's pinned tree in
+place, else outside a workspace the newest release the cache holds, else it passes (exit 0). That
+kit judges each command against its target, a literal `cd`, `pushd` or `git -C` ahead of it, else
+the session's directory: a target outside every workspace passes, but for a linked worktree of a
+workspace's repo, and an unresolved target is guarded. A workspace whose `epicycle.json` is not
+valid, or whose pin names no tree in place, passes every command with a warning on stderr. The
+guard blocks (exit 2) wherever its kit fails to run; `epc guard -h` runs as any other command.
+
+`--kit <version>` runs that release, everywhere. A release a workspace pins runs from its version
 folder `<ws>/.epicycle/<version>/`, fetched at its first use and never rewritten; the newest
 release and `--kit` run from the cache, `<cache>/<commit>/`. A release is a tag
 vMAJOR.MINOR.PATCH on the kit's remote; a <version> of 1.2.3 names v1.2.3. The command runs in
@@ -52,6 +57,8 @@ COMMAND = Path("bin") / "epc"
 HOOK = "hook"
 # The agent guard: any failure to run it blocks the command, exit 2.
 GUARD = "guard"
+# The guard's warning on a workspace config error, which passes the command.
+GUARD_WARNING = "epc guard: {error}; the guard passes until it is fixed"
 # Commands the newest release runs.
 NEWEST = ("setup", "init", "clone", "convert")
 RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
@@ -353,14 +360,16 @@ def pinned_tree(workspace):
 def guard_tree(directory, releases=None):
     """The kit tree whose bin/epc runs the guard called in directory, read from disk alone: the
     workspace's pinned tree in place, else the newest release the cache holds; None outside a
-    workspace with an empty cache, where the guard passes."""
-    root = layout.find_workspace(Path(directory).resolve())
-    if root is None:
-        return (releases or Releases()).newest_cached()
+    workspace with an empty cache and for a workspace whose config or pin fails, warned on stderr,
+    where the guard passes."""
     try:
+        root = layout.find_workspace(Path(directory).resolve())
+        if root is None:
+            return (releases or Releases()).newest_cached()
         return pinned_tree(layout.read_workspace(root))
-    except Failure as error:
-        raise Failure(f"{error}; run it in a terminal")
+    except (Failure, layout.LayoutError) as error:
+        print(GUARD_WARNING.format(error=error), file=sys.stderr)
+        return None
 
 
 def checked_out_branch(checkout):

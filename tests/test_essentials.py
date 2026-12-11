@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 
 # The header's length in lines as it stands; a change that grows the header fails here.
-HEADER_LENGTH = 144
+HEADER_LENGTH = 147
 SECTIONS = ["Install", "Usage", "Commands"]
 COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
             "worktree squash", "worktree merge", "worktree remove", "worktree list", "watch", "pr view", "issue view",

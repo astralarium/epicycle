@@ -115,7 +115,10 @@ epc hook <name> [<git's arguments>]
 epc guard < <PreToolUse payload>
 epc guard --cwd <dir> -- <command>
   Judge an agent's command from its pre-command hook: exit 0 allows it, 2 blocks it with the
-  reason on stderr. A target outside a workspace passes.
+  reason on stderr. A command's target is a literal cd, pushd or git -C ahead of it, else the
+  session's directory; a target outside every workspace passes, but for a linked worktree of a
+  workspace's repo, and an unresolved target is guarded. A workspace whose epicycle.json or pin
+  fails passes every command with a warning; the guard failing to run blocks.
 
 An <item> is <n>, #<n>, <owner>/<repo>#<n> or its URL, on GitHub. A <task> is `<repo>#<n>.<k>`:
 task `<k>` of the repo's feature issue `<n>`. A <version> is a release, a tag vMAJOR.MINOR.PATCH

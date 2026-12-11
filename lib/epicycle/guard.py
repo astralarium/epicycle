@@ -7,9 +7,10 @@ worktree of a workspace's repo sitting outside it: some in every checkout, some 
 that move only by fast-forward (the primary checkout, feature worktrees and peers). The layout
 names a checkout's kind from its place and its peer lock, read as files. A task worktree and a
 worktree outside the workspace take the every-checkout rules alone; a target the guard cannot
-resolve (a variable, `cd -`, `pushd +1`) takes them but for `git worktree add <path>`. Text the shell
-refuses to run (an unclosed quote) passes. Scope: an agent's mistakes. A command written to get
-around the guard is out of scope; the remote's ruleset and PR review are the backstop.
+resolve (a variable, `cd -`, `pushd +1`) takes them but for `git worktree add <path>`. A target in
+a workspace whose `epicycle.json` is not valid sits outside every workspace, with a warning. Text
+the shell refuses to run (an unclosed quote) passes. Scope: an agent's mistakes. A command written
+to get around the guard is out of scope; the remote's ruleset and PR review are the backstop.
 """
 
 import json
@@ -490,11 +491,14 @@ def invocation(name, args, here):
 class Checkouts:
     """The kind of checkout per directory: FAST_FORWARD_CHECKOUT for a primary checkout, a feature
     worktree or a peer, by the layout; OTHER_CHECKOUT for any other directory in a workspace and a
-    linked worktree of a workspace's repo outside it; None elsewhere. A directory not yet created
-    takes the place of its nearest existing ancestor."""
+    linked worktree of a workspace's repo outside it; None elsewhere, and for a workspace whose
+    epicycle.json is not valid, its error kept in warnings. A directory not yet created takes the
+    place of its nearest existing ancestor."""
 
     def __init__(self):
         self.cache = {}
+        # Each workspace config error read, once.
+        self.warnings = []
 
     def __call__(self, directory):
         if directory is None:
@@ -503,7 +507,12 @@ class Checkouts:
         while not found.is_dir() and found != found.parent:
             found = found.parent
         if str(found) not in self.cache:
-            self.cache[str(found)] = self.read(found)
+            try:
+                self.cache[str(found)] = self.read(found)
+            except layout.LayoutError as error:
+                if str(error) not in self.warnings:
+                    self.warnings.append(str(error))
+                self.cache[str(found)] = None
         return self.cache[str(found)]
 
     @staticmethod
@@ -595,6 +604,7 @@ def check(command, cwd, checkouts=None):
 # --- the hook ---------------------------------------------------------------------------------
 
 NAME = "epc guard"
+WARNING = "{name}: {error}; the guard passes until it is fixed"
 USAGE = "usage: {name} < <PreToolUse payload> | {name} --cwd <dir> -- <command>"
 
 
@@ -628,13 +638,16 @@ def read_payload(args, stdin):
 
 def main(args, stdin):
     """The hook's exit status: 0 allows the command, 2 blocks it with the reason on stderr."""
+    checkouts = Checkouts()
     try:
         cwd, command = read_payload(args, stdin)
-        reason = check(command, os.path.abspath(cwd), Checkouts())
+        reason = check(command, os.path.abspath(cwd), checkouts)
     except Refusal as error:
         reason = f"the guard cannot read its input and fails closed ({error})"
     except Exception as error:
         reason = f"the guard failed and fails closed ({type(error).__name__}: {error})"
+    for error in checkouts.warnings:
+        print(WARNING.format(name=NAME, error=error), file=sys.stderr)
     if reason:
         print(f"Blocked by {NAME}: {reason} (AGENTS.md, Git).", file=sys.stderr)
         return 2

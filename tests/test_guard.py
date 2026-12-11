@@ -885,7 +885,7 @@ class FailureTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
 
-    def test_the_guard_blocks_input_it_cannot_read(self):
+    def test_epc_guard_blocks_a_payload_it_cannot_read(self):
         usages = (["--cwd", str(MAIN)], ["--cwd", str(MAIN), "--", "git status", "extra"], ["--cmd", "x"])
         with ThreadPoolExecutor(max_workers=16) as pool:
             payloads = pool.map(lambda text: run("epc", "guard", cwd=MAIN, input=text, check=False),
@@ -898,7 +898,7 @@ class FailureTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn(wanted, result.stderr)
 
-    def test_the_guard_blocks_a_command_when_its_own_run_fails(self):
+    def test_epc_guard_blocks_a_command_when_its_rules_raise(self):
         broken = self.dir / "kit"
         for path in ("bin", "lib"):
             shutil.copytree(ROOT / path, broken / path, ignore=shutil.ignore_patterns("__pycache__"))
