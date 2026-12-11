@@ -404,7 +404,7 @@ def create(plan):
 def check_peer(target):
     """Refuses the peer at target holding uncommitted changes or commits no branch holds."""
     if git("status", "--porcelain", cwd=target):
-        raise Failure(f"the peer {target} holds uncommitted changes; discard them")
+        raise Failure(uncommitted(target, "peer"))
     if git("rev-list", "-1", "HEAD", "--not", "--branches", "--remotes", cwd=target):
         raise Failure(f"the peer {target} holds commits no branch holds; keep them on a branch: "
                       f"git -C {target} branch <name>")
@@ -704,7 +704,7 @@ def removal(ws, repo, feature, task, listed, fetch=True, remote_base=False, land
     if found.locked and not found.peer:
         raise Failure(f"git holds {target} locked; unlock it: git -C {primary} worktree unlock {target}")
     if present and git("status", "--porcelain", cwd=target):
-        raise Failure(f"{target} holds uncommitted changes; commit or discard them")
+        raise Failure(uncommitted(target, "peer" if found.peer else "feature" if task is None else "task"))
     held = checked_out_submodules(target) if present else []
     if held:
         raise Failure(f"{target} holds the checked-out submodules {', '.join(held)}; deinit them: "
@@ -1100,7 +1100,7 @@ def check_landing(primary, repo, feature, checkout, landing_at):
     worktree at landing_at holds feature, and both are clean."""
     check_feature_worktree(primary, repo, feature, landing_at)
     if git("status", "--porcelain", cwd=checkout):
-        raise Failure(f"{checkout} holds uncommitted changes; commit or discard them")
+        raise Failure(uncommitted(checkout, "task"))
 
 
 def check_feature_worktree(primary, repo, feature, landing_at):
@@ -1113,7 +1113,22 @@ def check_feature_worktree(primary, repo, feature, landing_at):
         raise Failure(f"{feature} of {repo} lands in its feature worktree {landing_at}; add it: "
                       f"epc worktree add {feature} --repo {repo}")
     if git("status", "--porcelain", cwd=landing_at):
-        raise Failure(f"{landing_at} holds uncommitted changes; commit or discard them")
+        raise Failure(uncommitted(landing_at, "feature"))
+
+
+def uncommitted(checkout, kind):
+    """The refusal of checkout, a peer, feature worktree or task worktree by kind, holding uncommitted
+    changes."""
+    discard = (f"git -C {checkout} restore --staged --worktree . and delete what "
+               f"git -C {checkout} clean -nd lists")
+    if kind == "peer":
+        return f"the peer {checkout} holds uncommitted changes; discard them: {discard}"
+    if kind == "feature":
+        return (f"{checkout} holds uncommitted changes; move them to a task worktree, "
+                f"epc worktree add --task <task> <feature>, or discard them: {discard}")
+    if kind == "task":
+        return f"{checkout} holds uncommitted changes; commit or discard them"
+    raise ValueError(f"no checkout kind {kind}")
 
 
 def push(primary, feature, landing_at):
