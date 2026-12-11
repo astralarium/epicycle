@@ -15,6 +15,7 @@ sys.path.insert(0, str(HERE))
 from hoststub import HostStub  # noqa: E402
 
 REPO = "owner/repo"
+OTHER = "owner/other"
 EPIC = f"{REPO}#33"
 MARK = "<!-- epc-lists -->"
 SUMMARY = "Post a plan's feature issues"
@@ -356,6 +357,72 @@ class PlanPostTest(unittest.TestCase):
         self.host.pull(REPO, 20, "alice", head="feat/x")
         run = self.post("--close", "20", self.file("a.md", "`feat/a`: one"), ok=False)
         self.assert_refused(run, f"--close {REPO}#20 is a PR")
+
+    def other_repo(self, milestone=True):
+        """The workspace repo other, owner/other, holding the epic's milestone where milestone."""
+        self.host.repo(OTHER)
+        self.host.permission(OTHER, "alice", "write")
+        (self.scratch / "epicycle.json").write_text(json.dumps({"repos": {
+            "repo": {"remotes": {"origin": f"https://github.com/{REPO}.git"}},
+            "other": {"remotes": {"origin": f"https://github.com/{OTHER}.git"}}}}))
+        if milestone:
+            self.host.milestone(OTHER, 5, "Other 01", f"Epic: {EPIC}")
+
+    def test_epc_plan_post_posts_a_feature_file_whose_ids_name_another_repo_in_that_repos_milestone_as_a_sub_issue_of_the_epic_with_the_epics_repo_qualified_epic_line(
+            self):
+        self.other_repo()
+        out = self.post(self.file("a.md", "`feat/a`: one", rest="## Tasks\n\n- [ ] other#N.1 The first: Planned\n")).stdout
+        entry = self.host.issues[OTHER][1]
+        self.assertEqual(entry["body"], f"- Epic: {EPIC}\n- Base: `main`\n\n## Tasks\n\n- [ ] other#1.1 The first: Planned\n")
+        self.assertEqual(entry["milestone"], {"title": "Other 01", "number": 5})
+        self.assertEqual(self.host.subs[(REPO, 33)], [(REPO, 12), (REPO, 13), (OTHER, 1)])
+        self.assertEqual(self.issue_posts(), [])
+        self.assertIn(f"{OTHER}#1 posted: `feat/a`: one", out)
+
+    def test_epc_plan_post_turns_a_base_line_naming_a_branch_it_posted_in_the_same_repo_into_n(self):
+        self.other_repo()
+        rest = "## Tasks\n\n- [ ] other#N.1 The first: Planned\n"
+        self.post(self.file("a.md", "`feat/a`: one", rest=rest),
+                  self.file("b.md", "`feat/b`: two", base="- Base: `feat/a`", rest=rest))
+        self.assertTrue(self.host.issues[OTHER][2]["body"].startswith(f"- Epic: {EPIC}\n- Base: #1\n"))
+
+    def test_epc_plan_post_refuses_a_file_whose_base_names_a_feature_the_plan_places_only_in_another_repo_posting_nothing(
+            self):
+        self.other_repo()
+        run = self.post(self.file("a.md", "`feat/a`: one", rest="- [ ] other#N.1 The first: Planned\n"),
+                        self.file("c.md", "`feat/c`: three", base="- Base: `feat/a`"), ok=False)
+        self.assert_refused(run, f"c.md: its Base feat/a is a feature of {OTHER}; name a feature of {REPO} or its "
+                                 "base branch")
+        self.assertNotIn(OTHER, self.host.issues)
+
+    def test_epc_plan_post_outside_a_workspace_posts_a_file_naming_the_epic_repos_own_name_in_the_epics_repo(self):
+        (self.scratch / "epicycle.json").unlink()
+        self.post(self.file("a.md", "`feat/a`: one", rest="- [ ] repo#N.1 The first: Planned\n"))
+        self.assertEqual(self.entry(34)["body"], "- Epic: #33\n- Base: `main`\n\n- [ ] repo#34.1 The first: Planned\n")
+
+    def test_epc_plan_post_outside_a_workspace_refuses_a_file_naming_another_repo_posting_nothing(self):
+        (self.scratch / "epicycle.json").unlink()
+        run = self.post(self.file("a.md", "`feat/a`: one", rest="- [ ] other#N.1 The first: Planned\n"), ok=False)
+        self.assert_refused(run, "a.md", "run it inside the workspace holding other")
+
+    def test_epc_plan_post_refuses_a_feature_file_whose_repo_has_no_milestone_of_the_epic_posting_nothing(self):
+        self.other_repo(milestone=False)
+        run = self.post(self.file("a.md", "`feat/a`: one"),
+                        self.file("b.md", "`feat/b`: two", rest="- [ ] other#N.1 The first: Planned\n"), ok=False)
+        self.assert_refused(run, f"no open milestone of {OTHER} names {EPIC}")
+        self.assertNotIn(OTHER, self.host.issues)
+
+    def test_epc_plan_post_refuses_a_feature_file_whose_repo_the_workspace_lacks_posting_nothing(self):
+        run = self.post(self.file("a.md", "`feat/a`: one"),
+                        self.file("b.md", "`feat/b`: two", rest="- [ ] missing#N.1 The first: Planned\n"), ok=False)
+        self.assert_refused(run, "b.md", "missing", "the workspace lacks")
+
+    def test_epc_plan_post_refuses_a_feature_file_whose_task_ids_name_two_repos_posting_nothing(self):
+        self.other_repo()
+        run = self.post(self.file("a.md", "`feat/a`: one", rest="- [ ] repo#N.1 One\n- [ ] other#N.2 Two\n"),
+                        ok=False)
+        self.assert_refused(run, "a.md", "other, repo", "a feature is one repo")
+        self.assertNotIn(OTHER, self.host.issues)
 
     def help(self):
         return self.epc("plan", "post", "-h").stdout

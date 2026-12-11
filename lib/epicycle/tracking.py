@@ -200,8 +200,6 @@ def change_task(repo):
     return f"{repo}#0.1"
 
 
-
-
 def unread(branch, error, then="rerun epc sync"):
     """The line of a failure to find branch's feature issue: a refusal as it stands, a host
     failure named; then: its next step."""

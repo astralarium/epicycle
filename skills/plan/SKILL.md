@@ -70,9 +70,9 @@ a feature's fields.
 
 1. Make a new epic's issue from the planner's epic file, and its milestone in each repo the epic
    changes, with `gh`. Post each question file in the milestone with `gh issue create`.
-2. `epc plan post <epic> <file>...` posts the feature files in merge order, in the epic's
-   milestone, as its sub-issues; `--before <item>` places them ahead of a sub-issue, and
-   `--close <item>` closes an issue they supersede.
+2. `epc plan post <epic> <file>...` posts the feature files in merge order, each in the repo its
+   task ids name, in that repo's milestone of the epic, as its sub-issues; `--before <item>` places
+   them ahead of a sub-issue, and `--close <item>` closes an issue they supersede.
 
 ## Plan review
 

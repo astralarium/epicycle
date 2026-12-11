@@ -890,6 +890,15 @@ class FeaturePullTest(HostCase):
         self.assertNotIn("repo#0.1", run.stdout + run.stderr)
         self.assertEqual(self.body(), "## Tasks\n\n- [ ] repo#18.1 Second: Planned")
 
+    def test_epc_worktree_squash_landing_repo_18_1_on_a_branch_already_holding_repo_0_1_prints_no_line_naming_repo_0_1(
+            self):
+        self.pushed_change()
+        self.feature_issue(body="## Tasks\n\n- [ ] repo#18.1 Second: Planned")
+        self.task()
+        run = self.epc("worktree", "squash", "repo#18.1", "feat/x", "-m", "feat: add the second")
+        self.assertNotIn("repo#0.1", run.stdout + run.stderr)
+        self.assertEqual(self.body(), f"## Tasks\n\n- [x] repo#18.1 Second: {self.landed()}")
+
     def test_epc_sync_names_no_missing_feature_issue_for_an_ended_repo_whose_branch_origin_alone_holds(self):
         self.workspace("repo", "lib")
         self.feature_issue(body="## Tasks\n\n- [ ] lib#4.1 First: Planned", number=4, repo=LIB)

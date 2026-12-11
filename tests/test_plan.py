@@ -87,8 +87,8 @@ class PlanTest(unittest.TestCase):
         posting = section(self.raw, "Posting")
         make = ("1. Make a new epic's issue from the planner's epic file, and its milestone in each repo the epic "
                 "changes, with `gh`.")
-        post = ("2. `epc plan post <epic> <file>...` posts the feature files in merge order, in the epic's milestone, "
-                "as its sub-issues;")
+        post = ("2. `epc plan post <epic> <file>...` posts the feature files in merge order, each in the repo its "
+                "task ids name, in that repo's milestone of the epic, as its sub-issues;")
         self.assertIn(make, posting)
         self.assertLess(posting.index(make), posting.index(post))
 
