@@ -211,8 +211,8 @@ class EssentialsTest(KitTest):
                      "a past adoption",
                      "it refuses empty stdin or stale answers, naming --plan, and, like --end, a missing Python 3.9+ "
                      "or gh login",
-                     "Each mode stops at an adoption it can't continue: several open adoption issues, or one begun in "
-                     "another workspace",
+                     "Each mode stops at a repo holding several open adoption issues, one GitHub leaves unread, or one "
+                     "it converts or adds by URL holding an open adoption issue.",
                      "it refuses a repo whose PR merged, and one holding no open adoption issue."):
             with self.subTest(said=said):
                 self.assertIn(said, text)
