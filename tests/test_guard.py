@@ -867,21 +867,19 @@ class RuleTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assert_blocked_naming(command, FEATURE_PEER, "in a peer; run epc worktree add <branch> --repo <repo>")
 
-    def test_the_guard_blocks_git_checkout_main_in_the_primary_checkout_naming_git_checkout_dashdash_path(self):
-        self.assert_blocked_naming("git checkout main", MAIN, "in the primary checkout; run epc worktree add <branch>; "
-                                                              "restore a file with git checkout -- <path>")
+    def test_the_guard_blocks_git_checkout_main_in_the_primary_checkout_naming_epc_worktree_add_branch_alone(self):
+        self.assert_blocked_naming("git checkout main", MAIN, "in the primary checkout; run epc worktree add <branch> "
+                                                              "(AGENTS.md")
 
-    def test_the_guard_blocks_git_stash_in_a_feature_worktree_naming_epc_worktree_add_task_task_feature_in_a_task_worktree_naming_a_commit_on_its_branch_and_in_a_peer_naming_a_discard(self):
+    def test_the_guard_blocks_git_stash_in_a_feature_worktree_naming_epc_worktree_add_task_task_feature_and_in_a_task_worktree_naming_a_commit_on_its_branch(self):
         self.assert_blocked_naming("git stash", FEATURE, "in a feature worktree; commit work in a task worktree: "
                                                          "epc worktree add --task <task> <feature>")
         self.assert_blocked_naming("git stash", TASK, "in a task worktree; commit work in progress on its branch")
-        for peer in (FEATURE_PEER, TASK_PEER):
-            self.assert_blocked_naming("git stash", peer, "in a peer; discard it: git restore --staged --worktree . "
-                                                          "and delete what git clean -nd lists")
 
-    def test_the_guard_passes_git_c_path_clean_nd_in_a_feature_worktree_and_a_peer(self):
-        self.assert_verdicts([(0, f"git -C {cwd} clean -nd", cwd) for cwd in (FEATURE, FEATURE_PEER, TASK_PEER)]
-                             + [(0, f"git -C {cwd} clean -nd", MAIN) for cwd in (FEATURE, FEATURE_PEER)])
+    def test_the_guard_blocks_git_stash_git_reset_hard_git_checkout_f_and_git_switch_f_in_a_peer_naming_the_users_discard(self):
+        for peer in (FEATURE_PEER, TASK_PEER):
+            for command in ("git stash", "git reset --hard", "git checkout -f", "git switch -f"):
+                self.assert_blocked_naming(command, peer, "in a peer; the user discards it (")
 
     def test_the_guard_blocks_git_merge_feat_x_in_the_primary_checkout_naming_epc_pr_ready_n(self):
         self.assert_blocked_naming("git merge feat/x", MAIN, "in the primary checkout; the merge is the user's: "

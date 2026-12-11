@@ -553,8 +553,7 @@ class PeerTest(WorktreeTestCase):
         lib = ws / "feat-x" / "lib"
         (lib / "draft.txt").write_text("draft\n")
         self.assertEqual(self.refused("feat/x", "--repo", "lib", cwd=ws),
-                         f"epc worktree add: the peer {lib} holds uncommitted changes; discard them: git -C {lib} "
-                         f"restore --staged --worktree . and delete what git -C {lib} clean -nd lists\n")
+                         f"epc worktree add: the peer {lib} holds uncommitted changes; the user discards them\n")
         (lib / "draft.txt").unlink()
         out = self.epc("worktree", "add", "feat/x", "--repo", "lib", cwd=ws).stdout
         self.assertIn(f"epc: put the peer {lib} on the new branch feat/x from main", out)
@@ -693,25 +692,16 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.assertIn(f"checkout.teardown exited 3 in {feature}: exit 3; the worktree stays", stderr)
         self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
 
-    def test_epc_worktree_remove_refuses_a_feature_worktree_holding_uncommitted_changes_naming_a_discard_that_lets_the_removal_through(self):
+    def test_epc_worktree_remove_refuses_a_feature_worktree_holding_uncommitted_changes_as_the_users_to_move_or_discard(self):
         ws, feature = self.feature()
         (feature / "README.md").write_text("staged\n")
         git("add", "README.md", cwd=feature)
         (feature / "draft.txt").write_text("draft\n")
-        (feature / "notes").mkdir()
-        (feature / "notes" / "draft.txt").write_text("draft\n")
         self.assertEqual(self.refused("feat/x", cwd=ws, action="remove"),
-                         f"epc worktree remove: {feature} holds uncommitted changes; move them to a task worktree, "
-                         f"epc worktree add --task <task> <feature>, or discard them: git -C {feature} restore "
-                         f"--staged --worktree . and delete what git -C {feature} clean -nd lists\n")
+                         f"epc worktree remove: {feature} holds uncommitted changes; the user moves or discards "
+                         f"them\n")
         self.assertTrue((feature / "draft.txt").exists())
         self.assertFalse(self.log.exists())
-        git("restore", "--staged", "--worktree", ".", cwd=feature)
-        for line in git("clean", "-nd", cwd=feature).splitlines():
-            listed = feature / line.removeprefix("Would remove ")
-            shutil.rmtree(listed) if listed.is_dir() else listed.unlink()
-        self.epc("worktree", "remove", "feat/x", cwd=ws)
-        self.assertFalse(feature.exists())
 
     def test_epc_worktree_remove_refuses_a_feature_branch_holding_unmerged_commits(self):
         ws, feature = self.feature()
@@ -804,14 +794,14 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.assertIn(f"; the removal of {feature} tests against the local refs", out)
         self.assertFalse((ws / "feat-x").exists())
 
-    def test_epc_worktree_remove_refuses_a_peer_holding_uncommitted_changes_naming_a_discard_alone(self):
+    def test_epc_worktree_remove_and_epc_worktree_add_refuse_a_peer_holding_uncommitted_changes_as_the_users_to_discard(self):
         ws = self.workspace("app", "lib")
         self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
         lib = ws / "feat-x" / "lib"
         (lib / "draft.txt").write_text("draft\n")
-        self.assertIn(f"the peer {lib} holds uncommitted changes; discard them: git -C {lib} restore --staged "
-                      f"--worktree . and delete what git -C {lib} clean -nd lists\n",
-                      self.refused("feat/x", cwd=ws, action="remove"))
+        refusal = f"the peer {lib} holds uncommitted changes; the user discards them\n"
+        self.assertIn(refusal, self.refused("feat/x", cwd=ws, action="remove"))
+        self.assertEqual(self.refused("feat/x", "--repo", "lib", cwd=ws), f"epc worktree add: {refusal}")
         self.assertTrue((ws / "feat-x" / "app").is_dir())
 
     def test_epc_worktree_remove_refuses_a_locked_worktree_before_any_teardown(self):
@@ -839,9 +829,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
         (other / "scratch.txt").write_text("uncommitted\n")
         self.log.unlink()
         self.assertEqual(self.refused("feat/x", "feat/y", cwd=ws, action="remove"),
-                         f"epc worktree remove: {other} holds uncommitted changes; move them to a task worktree, "
-                         f"epc worktree add --task <task> <feature>, or discard them: git -C {other} restore "
-                         f"--staged --worktree . and delete what git -C {other} clean -nd lists\n")
+                         f"epc worktree remove: {other} holds uncommitted changes; the user moves or discards them\n")
         self.assertFalse(self.log.exists())
         self.assertTrue((feature / ".git").exists())
         (other / "scratch.txt").unlink()

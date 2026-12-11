@@ -1119,13 +1119,10 @@ def check_feature_worktree(primary, repo, feature, landing_at):
 def uncommitted(checkout, kind):
     """The refusal of checkout, a peer, feature worktree or task worktree by kind, holding uncommitted
     changes."""
-    discard = (f"git -C {checkout} restore --staged --worktree . and delete what "
-               f"git -C {checkout} clean -nd lists")
     if kind == "peer":
-        return f"the peer {checkout} holds uncommitted changes; discard them: {discard}"
+        return f"the peer {checkout} holds uncommitted changes; the user discards them"
     if kind == "feature":
-        return (f"{checkout} holds uncommitted changes; move them to a task worktree, "
-                f"epc worktree add --task <task> <feature>, or discard them: {discard}")
+        return f"{checkout} holds uncommitted changes; the user moves or discards them"
     if kind == "task":
         return f"{checkout} holds uncommitted changes; commit or discard them"
     raise ValueError(f"no checkout kind {kind}")
