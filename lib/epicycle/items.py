@@ -316,8 +316,8 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
 
 
 def review(session, pull):
-    """Moves the status of the feature issue of pull, the one its Feature line names, else its
-    branch's in its repo, to In review; best effort."""
+    """Moves the status of the feature issue of pull, the one its Closes or Feature line names, else
+    its branch's in its repo, to In review; best effort."""
     from epicycle import membership, tracking, workspace
     try:
         found = tracking.named_feature(session, membership.feature_named(pull), pull.head)

@@ -1,5 +1,5 @@
-- Feature: <epc's line: #<n>>
-- Epic: <a patch's line, where it belongs to an epic: #<n>; <owner>/<repo>#<n> in another repo>
+- Closes <epc's line: #<n>, the feature issue>
+- Epic: <epc's line; a patch's own, where it belongs to an epic: #<n>; <owner>/<repo>#<n> in another repo>
 
 ## Needs attention
 

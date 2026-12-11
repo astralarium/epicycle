@@ -18,7 +18,7 @@ TEMPLATE_SECTIONS = {
     "pr.md": ["Needs attention", "Delivers", "Verification", "Decisions", "Review"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 150
+LENGTH = 151
 SPAN = re.compile(r"`([^`]*)`")
 
 
@@ -155,9 +155,9 @@ class DeliverTest(unittest.TestCase):
         self.assertLess(close.index(steps[0]), close.index(steps[1]))
         self.assertEqual(self.text.count("--pr"), 1)
 
-    def test_the_skill_writes_the_final_pr_body_from_a_fresh_read_keeping_the_feature_or_epic_line_and_the_checked_boxes(self):
+    def test_the_skill_writes_the_final_pr_body_from_a_fresh_read_keeping_the_closes_and_epic_lines_and_the_checked_boxes(self):
         self.assertIn("read it (`epc pr view <n>`) right before the write (`gh pr edit <n> --body-file -`), keeping "
-                      "its Epic line, `epc`'s Feature line and its checked boxes.", section(self.raw, "Close"))
+                      "its Closes and Epic lines, which open it, and its checked boxes.", section(self.raw, "Close"))
 
     def test_the_skill_keeps_the_reads_of_resuming_for_a_harness_without_background_commands(self):
         self.assertIn("A harness without background commands, or a watch exiting 1, keeps the reads of Resuming.",
@@ -175,8 +175,8 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_skill_puts_an_item_to_the_user_with_epc_pr_needs_or_epc_issue_needs(self):
         items = section(self.raw, "The user's items")
-        self.assertIn("`epc pr needs <n> <item>` puts an item due before the merge to the user; `epc issue needs` one "
-                      "due after it", items)
+        self.assertIn("`epc pr needs <n> <item>` puts an item due before the merge to the user; `epc issue needs` puts "
+                      "one due after it", items)
         self.assertIn("`epc pr needs <n> --done` and `epc issue needs <n> --done` check an item once answered.", items)
         self.assertIn("`epc issue needs` on the feature issue puts the open finding to the user.",
                       section(self.raw, "Stop rules"))
@@ -188,9 +188,15 @@ class DeliverTest(unittest.TestCase):
         self.assertLess(resuming.index("the standing note"),
                         resuming.index("while an item is the user's, arm `epc watch --since <time>`."))
 
-    def test_the_pr_template_writes_the_feature_line_epc_writes_naming_the_repos_own_issue(self):
-        first = (TEMPLATES / "pr.md").read_text().splitlines()[0]
-        self.assertEqual("- Feature: <epc's line: #<n>>", first)
+    def test_the_pr_template_opens_with_epcs_closes_and_epic_lines(self):
+        first, second = (TEMPLATES / "pr.md").read_text(encoding="utf-8").splitlines()[:2]
+        self.assertEqual("- Closes <epc's line: #<n>, the feature issue>", first)
+        self.assertTrue(second.startswith("- Epic: <epc's line; a patch's own, where it belongs to an epic:"))
+
+    def test_the_deliver_skill_puts_an_item_due_after_the_merge_on_the_epic_or_a_question_issue(self):
+        self.assertIn("`epc issue needs` puts one due after it (publishing, a release, a repository setting) on the epic "
+                      "or a question issue, and a blocked task's on the feature issue.",
+                      section(self.raw, "The user's items"))
 
     def test_the_deliver_skill_has_a_patch_open_no_feature_issue(self):
         sizing = section(self.raw, "Sizing")
@@ -223,7 +229,7 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_pr_template_holds_a_patchs_epic_line_and_decisions(self):
         text = (TEMPLATES / "pr.md").read_text(encoding="utf-8")
-        self.assertTrue(text.splitlines()[1].startswith("- Epic: <a patch's line, where it belongs to an epic:"))
+        self.assertIn("a patch's own, where it belongs to an epic", text.splitlines()[1])
         self.assertIn("\n## Decisions\n\n- **<decision>.** <outcome; a patch holds its Decisions here, a feature on its issue>\n", text)
 
     def test_the_pr_templates_needs_attention_reads_nothing_agents_are_working(self):

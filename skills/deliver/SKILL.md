@@ -101,8 +101,9 @@ those left go to the user as an item in the PR.
 
 ## The user's items
 
-- `epc pr needs <n> <item>` puts an item due before the merge to the user; `epc issue needs`
-  one due after it (publishing, a release, a repository setting) or a blocked task's.
+- `epc pr needs <n> <item>` puts an item due before the merge to the user; `epc issue needs` puts
+  one due after it (publishing, a release, a repository setting) on the epic or a question issue,
+  and a blocked task's on the feature issue.
   `epc pr needs <n> --done` and `epc issue needs <n> --done` check an item once answered.
 - An item is a short line, each further line of its text a sub-bullet. A user-verified task runs
   the task loop; its check is an item, its sub-bullets what to try, where and what passes.
@@ -130,8 +131,8 @@ Work on the repo's own branches. Leave the bookkeeping the conventions block lis
    or into the epic's Decisions, so briefs point at open issues and docs.
 2. `check.merge`, then the final review; after its last fix task, `check.merge` on the head.
 3. Make the PR body final from `templates/pr.md`: read it (`epc pr view <n>`) right before
-   the write (`gh pr edit <n> --body-file -`), keeping its Epic line, `epc`'s Feature line and
-   its checked boxes. Its Review section holds each ruling with its evidence.
+   the write (`gh pr edit <n> --body-file -`), keeping its Closes and Epic lines, which open it,
+   and its checked boxes. Its Review section holds each ruling with its evidence.
 4. `epc pr ready <n>`; where it refuses on a pending check, `epc watch --pr <n>`, then
    `epc pr ready <n>` again. Once it marks the PR ready, arm the command it prints last.
 5. The user merges; then `epc sync`. Its line `<epic> closed: its features merged` closes the

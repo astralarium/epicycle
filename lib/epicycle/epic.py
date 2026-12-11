@@ -4,9 +4,10 @@
 Features: the epic's sub-issues in order, each with its repo's PRs of its branch, the PRs it
 already lists staying; then the patches, features without an issue: each open PR of a writer whose
 body holds the line `Epic: #<n>`, `Epic: <owner>/<repo>#<n>` in another repo, naming the epic and
-that belongs to no sub-issue. A line naming a repo the host cannot find counts for none. An entry
-naming a branch in place of an issue, or a patch's PR, keeps its ordinal and its lines; a patch's
-PR belonging to a sub-issue is listed under it alone, its entry dropped with a note.
+that belongs to no sub-issue and holds no Closes or Feature line (membership.feature_named). A
+line naming a repo the host cannot find counts for none. An entry naming a branch in place of an
+issue, or a patch's PR, keeps its ordinal and its lines; a patch's PR belonging to a sub-issue is
+listed under it alone, its entry dropped with a note.
 Open items: the other open issues of the epic's milestones, those whose description holds the
 line `Epic: <owner>/<repo>#<n>`. A public epic lists no item of a private repo.
 An empty Features reads `Nothing yet.`; an empty Open items `Nothing open.`.
@@ -26,7 +27,7 @@ import sys
 from pathlib import Path
 
 from epicycle import body, config, items, layout, provider
-from epicycle.membership import belongs, key, reference
+from epicycle.membership import belongs, feature_named, key, reference
 
 MARKER = "<!-- epc-lists -->"
 EPIC_LINE = re.compile(r"\s*Epic:\s*(\S+)\s*")
@@ -151,8 +152,8 @@ class Refresh:
         listed = {epic.key, *self.subs}
         self.patches, self.claimed = [], {pull for pulls in self.pulls.values() for pull in pulls}
         for repo in repos:
-            patches = [pull for pull in session.open_pulls(repo)
-                       if pull.key not in self.claimed and names_epic(session, pull, epic)]
+            patches = [pull for pull in session.open_pulls(repo) if pull.key not in self.claimed
+                       and feature_named(pull) is None and names_epic(session, pull, epic)]
             self.patches += [pull.key for pull in patches]
             self.remember(patches)
         self.open_items = []

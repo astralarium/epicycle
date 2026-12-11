@@ -14,14 +14,17 @@ A line moves forward only: Planned (the status Planned, or none), In progress (a
 status), done (checked).
 
 A repo whose branch has no PR of the feature gains a draft PR into the feature's base, its body
-`- Feature: #<n>` and `## Needs attention`. A base gives way (merged_base) where its feature merged:
-a feature's base to that feature's base, an open PR's base to the merged PR's base. An open feature
-issue closes once a PR of it merged, none is open and `## Needs attention` holds no unchecked item.
+`- Closes #<n>`, then `- Epic: #<n>` where the issue has an epic, and `## Needs attention`; a public
+repo's PR names no private epic. The host closes the issue at the PR's merge into the default
+branch; an older PR names its issue by `- Feature: #<n>`. A base gives way (merged_base) where its
+feature merged: a feature's base to that feature's base, an open PR's base to the merged PR's base.
+An open feature issue closes once a PR of it merged, none is open and `## Needs attention` holds no
+unchecked item.
 
 A patch, a feature of one task, has no issue: its task is <repo>#0.1. Its landing opens its PR,
 where membership.patch_pull finds none, titled by the landed commit, and writes no task line;
 another task, or <repo>#0.1 again once it landed, needs the issue. Once the issue opens, the
-patch's open PR, epc's own included, gains its Feature line, the issue's next task is
+patch's open PR, epc's own included, gains its Closes line, the issue's next task is
 <repo>#<n>.1, and <repo>#0.1 gets no line.
 
 Statuses, best effort and silent: a feature issue turns In progress at its first task, its epic
@@ -328,9 +331,9 @@ def land(ws, repo, branch, task, commit, title):
 
 def merged_base(issues, repo, primary, branch, issue, seen=frozenset()):
     """(the newest merged PR by which base branch of repo, primary its checkout or None, gives way,
-    its feature issue: issue, or for None the feature issue of branch its Feature line names); None
-    while a trusted PR of branch is open or where no such PR merged. The PR: of the repo's own
-    branch, a writer's push; its Feature line naming the issue, of repo, or, with no line, opened no
+    its feature issue: issue, or for None the feature issue of branch its Closes or Feature line
+    names); None while a trusted PR of branch is open or where no such PR merged. The PR: of the
+    repo's own branch, a writer's push; its line naming the issue, of repo, or, with no line, opened no
     earlier than the issue and merged into the default branch or a base of the issue's base_chain. A
     PR made before the kit wrote the line counts for an issue open or named by a Base line: a PR on a
     base whose issue closed keeps its base. seen: the issue keys whose chains are being read."""
@@ -440,17 +443,30 @@ def base_branch(issues, issue, ws, repo, branch=None):
     return list(base_chain(issues, issue, primary, served(ws, repo)[1], branch=branch))[-1]
 
 
-def with_line(text, pattern, line):
-    """text with line, an item, after the list opening it, else ahead of it; text holding a line
-    pattern matches as it is."""
+def with_line(text, pattern, line, first=False):
+    """text with line, an item, after the list opening it, or where first ahead of that list, else
+    ahead of the text; text holding a line pattern matches, its opening line where first, as it is."""
     lines, newline = body.lines_of(text)
-    if any(pattern.fullmatch(lines[index]) for index in body.unfenced(lines)):
+    scanned = [0] if first else body.unfenced(lines)
+    if any(pattern.fullmatch(lines[index]) for index in scanned):
         return text
     if lines and TOP_ITEM.match(lines[0]):
-        end = next((index for index, held in enumerate(lines) if not TOP_ITEM.match(held)), len(lines))
+        end = 0 if first else next((index for index, held in enumerate(lines) if not TOP_ITEM.match(held)), len(lines))
         return newline.join(lines[:end] + [line] + lines[end:])
     kept = body.trimmed(lines)
     return newline.join([line] + ([""] + kept if kept else []))
+
+
+def epic_line(session, repo, epic):
+    """[the line `- Epic: <ref>` naming epic, an (owner/repo, number), for a PR of repo]; none for no
+    epic and for a private epic of a public repo."""
+    if epic is None:
+        return []
+    if epic[0].lower() == repo.lower():
+        return [f"- Epic: #{epic[1]}"]
+    if session.public(repo) and not session.public(epic[0]):
+        return []
+    return [f"- Epic: {epic[0]}#{epic[1]}"]
 
 
 class Based:
@@ -522,7 +538,7 @@ def open_pull(issues, issue, ws, repo, branch, base, head, title=None, make=True
     """The feature's draft PR of branch, head its head commit, into base in ws's repo, issue's repo,
     made where make and no PR of the repo belongs to issue; None for one that belongs, for the
     patch's PR (membership.patch_pull) and for an untrusted author's open PR of branch into base,
-    which it names. An open patch's PR, epc's own included, gains issue's Feature line; it belongs.
+    which it names. An open patch's PR, epc's own included, gains issue's Closes line; it belongs.
     Prints the PR made. issue None: a patch's PR, titled by title, made where the branch has none."""
     session, own = issues.session, served(ws, repo)[1]
     pulls = session.head_pulls(own, branch)
@@ -530,9 +546,10 @@ def open_pull(issues, issue, ws, repo, branch, base, head, title=None, make=True
     patch = membership.patch_pull(session, lineless, head)
     if patch is not None:
         if issue is not None and patch.state in ("open", "draft"):
-            line = f"- Feature: #{issue.number}"
-            if session.edit_body(own, patch.number, lambda text: with_line(text, membership.FEATURE_LINE, line)):
-                print(f"{patch.reference} Feature: #{issue.number}", flush=True)
+            line = f"- Closes #{issue.number}"
+            if session.edit_body(own, patch.number,
+                                 lambda text: with_line(text, membership.CLOSES_LINE, line, first=True)):
+                print(f"{patch.reference} Closes #{issue.number}", flush=True)
         return None
     if not make or issue is not None and any(membership.belongs(session, pull, issue) for pull in pulls):
         return None
@@ -544,8 +561,8 @@ def open_pull(issues, issue, ws, repo, branch, base, head, title=None, make=True
     if issue is not None:
         title = issue.title[epic.FEATURE_TITLE.match(issue.title).end():].strip()
     title = f"{branch.partition('/')[0]}: {title}"
-    lines = [] if issue is None else [f"- Feature: #{issue.number}", ""]
     found = issue and epic_of(session, issue)
+    lines = [] if issue is None else [f"- Closes #{issue.number}", *epic_line(session, own, found), ""]
     milestone = next((held for held in session.milestones(own, "open")
                       if found and membership.key(found) in map(membership.key, epic.epics_named(held.description))),
                      None)

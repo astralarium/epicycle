@@ -821,6 +821,15 @@ class ReadyTest(WriteCase):
         self.ready(f"{REPO}#8")
         self.assertEqual(self.host.status_name(REPO, 18), "In review")
 
+    def test_epc_pr_ready_moves_the_status_of_the_issue_its_closes_line_names_to_in_review(self):
+        for number in (12, 13):
+            self.host.issue(REPO, number, "alice", title="`feat/x`: a feature")
+            self.host.set_status(REPO, number, "In progress")
+        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, body=f"- Closes #12\n- Epic: #33\n\n{NEEDS}Nothing.")
+        self.ready(f"{REPO}#8")
+        self.assertEqual(self.host.status_name(REPO, 12), "In review")
+        self.assertEqual(self.host.status_name(REPO, 13), "In progress")
+
     def test_a_feature_issue_whose_pr_holds_no_feature_line_turns_in_review_through_its_branch(self):
         self.workspace("repo")
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
