@@ -823,7 +823,8 @@ def ending(ws, repo, feature, rerun):
             return Removal(name, primaries[name], target, None, peer=True, force=True)
         branch = feature if task is None else task_branch(feature, task)
         if found.branch not in (None, branch) and (name == repo or task is not None):
-            refusals.append(f"{target} has {found.branch} checked out in place of {branch}; switch it back: "
+            who = "switch it back" if task is not None else "the user switches it back"
+            refusals.append(f"{target} has {found.branch} checked out in place of {branch}; {who}: "
                             f"git -C {target} switch {branch}, then run {rerun}")
         return Removal(name, primaries[name], target, found.branch, force=True)
 

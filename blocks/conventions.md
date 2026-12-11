@@ -81,17 +81,22 @@ What holds these rules, through the hook shims `epc install` writes:
   remote's default branch and every push to a `task/` branch. `git push --no-verify` is the
   user's override.
 - `epc worktree add` refuses a new feature branch outside `<type>/<slug>`.
-- The agent guard blocks, in every checkout, skipping the hooks (`commit -n`,
-  `commit --no-verify`, `push --no-verify`), every `git stash` except `list` and `show` (every
-  worktree shares the stash; commit work in progress on its branch), `gh pr merge`,
-  `worktree add <path>` alone and the host reads `epc` serves: `gh pr view --comments` and
-  `gh issue view --comments` (`epc pr view`, `epc issue view`), `gh pr checkout` and `gh co`
-  (`epc worktree add <branch>`).
+- The agent guard blocks, in every checkout: skipping the hooks (`commit -n`,
+  `commit --no-verify`, `push --no-verify`); every `git stash` except `list` and `show` (every
+  worktree shares the stash; commit work in progress on its branch); `gh pr merge` and
+  `gh pr ready` (the merge is the user's: `epc pr ready <n>`); `gh pr create` without `--draft`;
+  the host reads `epc` serves: `gh pr view --comments`, `gh issue view --comments` and a `--json`
+  naming `comments`, `reviews` or `latestReviews` (`epc pr view`, `epc issue view`);
+  `gh pr checkout`, `gh co` and `worktree add <path>` alone (`epc worktree add <branch>`);
+  `worktree remove --force` of a workspace checkout (`epc worktree remove`). Each block names its
+  fix.
 - In the primary checkout, feature worktrees and peers, which move only by fast-forward, it also
   blocks discarding uncommitted work (`reset --hard`, `checkout -f`, `switch -f` or
-  `--discard-changes`, `clean -f`), `commit`, `revert`, `cherry-pick`, `rebase`, `am`, `switch`,
-  and `merge` or `pull` without `--ff-only`; resuming an operation (`--abort`, `--continue`, …)
-  passes. Commit in a task worktree.
+  `--discard-changes`, `clean -f`), `commit`, `revert`, `cherry-pick`, `am`, `rebase`, `switch`,
+  a `checkout` that changes the branch, and `merge` or `pull` without `--ff-only`; resuming an
+  operation (`--abort`, `--continue`, …) passes. Commit in a task worktree
+  (`epc worktree add --task <task> <feature>`); take a base into a feature with
+  `epc worktree merge`; move the primary checkout with `git pull --ff-only`.
 - The remote's branch protection keeps `main`; the settings the kit expects: the kit's
   `DEVELOPMENT.md`, Repository settings. `epc host setup` applies them on the user's word alone:
   run `epc host setup --dry-run`, show the user its changes, and once the user confirms them,
