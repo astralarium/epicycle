@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 
 # The header's length in lines as it stands; a change that grows the header fails here.
-HEADER_LENGTH = 133
+HEADER_LENGTH = 134
 SECTIONS = ["Install", "Usage", "Commands"]
 COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
             "worktree squash", "worktree merge", "worktree remove", "worktree list", "watch", "pr view", "issue view",
@@ -211,7 +211,8 @@ class EssentialsTest(KitTest):
                      "a past adoption",
                      "it refuses empty stdin or stale answers, naming --plan, and, like --end, a missing Python 3.9+ "
                      "or gh login",
-                     "Each mode stops at a repo holding several open adoption issues",
+                     "Each mode stops at an adoption it can't continue: several open adoption issues, or one begun in "
+                     "another workspace",
                      "it refuses a repo whose PR merged, and one holding no open adoption issue."):
             with self.subTest(said=said):
                 self.assertIn(said, text)

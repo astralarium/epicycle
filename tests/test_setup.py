@@ -41,6 +41,9 @@ AGAIN = "epc setup --apply with the same JSON on stdin"
 # The stop at alice/lib#5 and alice/lib#6, each titled for chore/epicycle.
 SEVERAL = ("epc setup: alice/lib#5 and alice/lib#6 are each titled for chore/epicycle; ask the user which adoption "
            "stays, close the others, then rerun epc setup\n")
+# The stop at lib, whose adoption issue alice/lib#5 is open while the run converts lib or adds it by URL.
+ELSEWHERE = ("epc setup: lib's adoption is open: https://github.com/alice/lib/issues/5; continue it in the workspace "
+             "that holds it, or on the user's word close the issue, then rerun epc setup\n")
 NEEDS = "## Needs attention\n\nNothing: agents are working.\n\n"
 
 
@@ -818,6 +821,35 @@ class ApplyTest(FolderTest):
                 self.assertEqual(self.resume(out).count(str(app)), 1, out)
                 self.assertTrue(out.endswith(f" and run:\n{command(answers)}\n"), out)
 
+    def test_epc_setup_plan_and_apply_on_a_lone_clone_whose_repo_holds_two_open_adoption_issues_stop_in_that_line_asking_no_question_and_converting_nothing(self):
+        self.host.repo("alice/lib")
+        for number in (5, 6):
+            self.host.issue("alice/lib", number, "alice", title=setup.ISSUE_TITLE, body="")
+        lib = self.checkout(self.outside / "lib", "lib", origin="https://github.com/alice/lib.git")
+        before = snapshot(lib)
+        for args, answers in (([], None), (["--plan"], {}), (["--apply"], {})):
+            with self.subTest(args=args):
+                result = self.run_setup(*args, cwd=lib, answers=answers)
+                self.assertEqual((result.returncode, result.stderr), (1, SEVERAL), result.stdout)
+                self.assertIn("  lib (https://github.com/alice/lib.git): open adoption issues alice/lib#5 and "
+                              "alice/lib#6\n", result.stdout)
+                self.assertEqual((self.questions(result.stdout), self.ran(result.stdout)), ([], []))
+                self.assertEqual(snapshot(lib), before)
+                self.assertEqual(self.host.writes, [])
+
+    def test_epc_setup_plan_and_apply_on_a_lone_clone_whose_repo_holds_one_open_adoption_issue_stop_naming_it_asking_no_question_and_converting_nothing(self):
+        self.host.repo("alice/lib")
+        self.host.issue("alice/lib", 5, "alice", title=setup.ISSUE_TITLE, body="")
+        lib = self.checkout(self.outside / "lib", "lib", origin="https://github.com/alice/lib.git")
+        before = snapshot(lib)
+        for args, answers in (([], None), (["--plan"], {}), (["--apply"], {})):
+            with self.subTest(args=args):
+                result = self.run_setup(*args, cwd=lib, answers=answers)
+                self.assertEqual((result.returncode, result.stderr), (1, ELSEWHERE), result.stdout)
+                self.assertEqual((self.questions(result.stdout), self.ran(result.stdout)), ([], []))
+                self.assertEqual(snapshot(lib), before)
+                self.assertEqual(self.host.writes, [])
+
     def test_epc_setup_apply_converts_a_lone_clone_in_place_moving_its_linked_worktrees_into_the_layout(self):
         app = self.checkout(self.outside / "app")
         beside = self.outside / "app-feature"
@@ -1117,6 +1149,17 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         result = self.stopped()
         self.assertTrue(result.stderr.startswith("epc setup: alice/lib#5, alice/lib#6, alice/web#3 and alice/web#4 are "
                                                  "each titled for chore/epicycle; "), result.stderr)
+
+    def test_epc_setup_plan_with_a_workspace_repo_and_a_url_repo_each_holding_two_open_adoption_issues_names_all_four_in_one_stop(self):
+        self.unmanaged("lib")
+        self.host.repo("alice/web")
+        for name, number in (("lib", 5), ("lib", 6), ("web", 3), ("web", 4)):
+            self.adoption(name, number)
+        result = self.stopped("--plan", answers=url_answers("https://github.com/alice/web.git", {}, "web"))
+        self.assertEqual(result.stderr, "epc setup: alice/lib#5, alice/lib#6, alice/web#3 and alice/web#4 are each "
+                                        "titled for chore/epicycle; ask the user which adoption stays, close the "
+                                        "others, then rerun epc setup\n")
+        self.assertNotIn("the plan:", result.stdout)
 
     def test_epc_setup_stops_at_a_set_up_repo_holding_two_open_adoption_issues(self):
         for number in (3, 4):
@@ -1760,12 +1803,34 @@ class AdoptTest(AdoptTestCase):
                               "alice/lib#6\n", result.stdout)
                 self.assertFalse((self.ws / "main" / "lib").exists())
 
-    def test_epc_setup_plan_with_adopt_false_and_a_url_whose_repo_holds_one_adoption_issue_plans_adopt_no_repo(self):
+    def test_epc_setup_plan_and_apply_with_a_url_repo_holding_one_open_adoption_issue_stop_naming_it_and_running_nothing(self):
         self.host.repo("alice/lib")
         self.adoption("lib")
-        out = self.plan(url_answers("https://github.com/alice/lib.git", name="lib"))
-        self.assertIn("  adopt no repo\n", out)
-        self.assertNotIn("--end", out)
+        for args in (["--plan"], ["--apply"]):
+            for adopt in (False, {}):
+                with self.subTest(args=args, adopt=adopt):
+                    result = self.stopped(*args, answers=url_answers("https://github.com/alice/lib.git", adopt, "lib"))
+                    self.assertEqual((result.stderr, self.ran(result)), (ELSEWHERE, []))
+                    self.assertNotIn("the plan:", result.stdout)
+                    self.assertFalse((self.ws / "main" / "lib").exists())
+
+    def test_epc_setup_plan_and_apply_with_a_set_up_url_repo_holding_two_open_adoption_issues_stop_before_epc_repo_add(self):
+        self.host.repo("alice/lib")
+        self.host.file("alice/lib", "epicycle.json", "{}")
+        self.adoption("lib")
+        self.adoption("lib", 6)
+        for args in (["--plan"], ["--apply"]):
+            with self.subTest(args=args):
+                result = self.stopped(*args, answers=url_answers("https://github.com/alice/lib.git", name="lib"))
+                self.assertEqual((result.stderr, self.ran(result)), (SEVERAL, []))
+                self.assertFalse((self.ws / "main" / "lib").exists())
+
+    def test_epc_setup_plan_with_a_url_repo_whose_issues_went_unread_lists_its_steps_under_once_github_answers(self):
+        self.host.repo("alice/lib")
+        self.host.deny("/repos/alice/lib/issues", 500, "down")
+        out = self.plan(url_answers("https://github.com/alice/lib.git", {}, "lib"))
+        self.assertRegex(out, r"\n  lib \(\S+\): its adoption issues are unread on GitHub: 500 .*\n")
+        self.assertIn("  adopt lib on chore/epicycle, once GitHub answers\n", out)
 
     def test_epc_setup_apply_reuses_a_lone_trusted_issue_titled_for_chore_epicycle_with_another_summary(self):
         self.adoptable("lib")

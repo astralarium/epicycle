@@ -24,7 +24,8 @@ repo's adoption issue. It closes with the action items and the next step.
 Each mode first checks Python 3.9 or later and gh, on PATH and logged in: plain setup and --plan
 list what is missing and stop; --apply and --end refuse, naming the first. Each mode prints the
 repos' status and stops where a repo holds several open adoption issues; the user decides which
-adoption stays.
+adoption stays. It stops too where a repo it converts or adds by URL holds an open adoption issue: an
+adoption begun in another workspace.
 
 --end <repo> ends that repo's adoption and closes its issue as not planned: it closes the repo's PR,
 marks its task lines Ended, removes its worktrees and local branches. It refuses a repo whose PR
@@ -112,6 +113,9 @@ ISSUES = "open adoption issues {refs}"
 # The stop at repos holding two or more open adoption issues; {refs} names each.
 SEVERAL = (f"{{refs}} are each titled for {FEATURE}; ask the user which adoption stays, close the others, then rerun "
            "epc setup")
+# The stop at a repo outside the workspace holding an open adoption issue: an adoption begun elsewhere.
+ELSEWHERE = ("{name}'s adoption is open: {url}; continue it in the workspace that holds it, or on the user's word "
+             "close the issue, then rerun epc setup")
 # The item the agent raises on the draft PR of a repo whose task holds no check.
 NO_CHECK_ITEM = "Propose {name}'s check.commit, used to verify each commit"
 
@@ -164,9 +168,9 @@ WHY = {FORK: "{name} is a fork", NO_WRITE: "the gh login holds no write access t
 # The plan's step of a repo at MERGED.
 SYNC_STEP = "merged; epc sync"
 
-# The deliver skill's step on the adoption feature, which the closing names once setup's part is done: while
-# an adoption task waits to land, from its review.
+# The closing's step once setup's part is done and each adoption task landed.
 DELIVER = f"run the deliver skill on {FEATURE}; after the merges, run epc setup"
+# The closing's step once setup's part is done while an adoption task waits to land.
 REVIEW_DELIVER = (f"run the deliver skill on {FEATURE} from the review of each adoption task; after the merges, run "
                   "epc setup")
 
@@ -787,8 +791,7 @@ def running_release():
 
 
 def examine_workspace(root, host):
-    """The State of the workspace at root and its Repos. Where a repo holds several open adoption issues,
-    prints the state and stops."""
+    """The State of the workspace at root and its Repos."""
     held = layout.read_workspace(root)
     origins = {name: entry.get("remotes", {}).get("origin") if isinstance(entry, dict) else None
                for name, entry in held.repos.items()}
@@ -799,20 +802,24 @@ def examine_workspace(root, host):
     repos = [workspace_repo(state, name, origins[name], host) for name in held.repos]
     state.doctor.unmanaged = [os.path.relpath(repo.primary, state.folder) for repo in repos if repo.stage != ADOPTED]
     state.doctor.names = {os.path.relpath(repo.primary, state.folder): repo.name for repo in repos}
-    stop_at_issues(state, repos)
     return state, repos
 
 
 def stop_at_issues(state, repos):
-    """Prints the state and stops where any of repos holds several open adoption issues."""
+    """Prints the state and stops where any of repos holds several open adoption issues, else where one
+    the run converts or adds by url holds an open adoption issue, naming the first."""
     held = [ref for repo in repos if repo.several for ref in repo.issues]
-    if held:
+    elsewhere = [repo for repo in repos if repo.workspace is None and repo.adoption is not None]
+    if held or elsewhere:
         print("\n".join(found_lines(state, repos)), flush=True)
+    if held:
         raise Failure(SEVERAL.format(refs=joined(held)))
+    if elsewhere:
+        raise Failure(ELSEWHERE.format(name=elsewhere[0].name, url=elsewhere[0].adoption.url))
 
 
 def joined(refs):
-    """refs as a sentence lists them."""
+    """refs joined: a, b and c."""
     return " and ".join([", ".join(refs[:-1]), refs[-1]] if len(refs) > 1 else refs)
 
 
@@ -822,15 +829,11 @@ def workspace_repo(state, name, url, host):
     primary = layout.path(state.workspace, name)
     local = (primary / ".git").exists()
     if local and (primary / layout.CONFIG).is_file():
-        adoption, unread, issues = host.adoption(url)
-        return Repo(name, url, local, SET_UP, unread, primary=primary, stage=ADOPTED, adoption=adoption,
-                    issues=issues, workspace=state.workspace)
-    skip, unread = host.offer(url)
-    repo = Repo(name, url, local, skip, unread, primary=primary, workspace=state.workspace)
-    if skip == SET_UP:
+        return read_issues(Repo(name, url, local, SET_UP, primary=primary, stage=ADOPTED, workspace=state.workspace),
+                           host)
+    repo = read_repo(name, url, local, host, primary=primary, workspace=state.workspace)
+    if repo.skip == SET_UP:
         repo.stage, repo.skip = MERGED, PROGRESS[MERGED]
-    if skip in (None, SET_UP) and unread is None:
-        repo.adoption, repo.unread, repo.issues = host.adoption(url)
     adoption = repo.adoption
     if adoption is None:
         if repo.offered and repo.stage is None and remote_branch(repo):
@@ -852,6 +855,19 @@ def workspace_repo(state, name, url, host):
     return repo
 
 
+def read_repo(name, url, local, host, **fields):
+    """The Repo of name at url, with its adoption offer and its open adoption issues."""
+    return read_issues(Repo(name, url, local, *host.offer(url), **fields), host)
+
+
+def read_issues(repo, host):
+    """Reads repo's open adoption issues onto it, and why they went unread, where it is offered or set up;
+    returns repo."""
+    if repo.skip in (None, SET_UP) and repo.unread is None:
+        repo.adoption, repo.unread, repo.issues = host.adoption(repo.url)
+    return repo
+
+
 def read_pull(repo, host):
     """Reads repo's adoption PR onto it, and why its PRs went unread."""
     repo.pull, unread = host.pull(repo.url)
@@ -862,12 +878,11 @@ def read_pull(repo, host):
 
 
 def read_repos(state, answers, host):
-    """The Repos of the workspace state builds: each checkout the plan converts, each checkout without
-    origin, then each repo given a url that it lacks, each with its adoption offer."""
+    """The Repos of the workspace state builds: each checkout the plan converts and each repo given a url
+    it lacks, each read by read_repo, and each checkout without origin."""
     out = []
     for move in state.plan.moves if state.plan is not None else ():
-        url = state.plan.remotes.get(move.name, {}).get("origin")
-        out.append(Repo(move.name, url, True, *host.offer(url)))
+        out.append(read_repo(move.name, state.plan.remotes.get(move.name, {}).get("origin"), True, host))
     named = {repo.name for repo in out}
     out += [Repo(path.name, None, True, NO_ORIGIN) for path in unoriginal(state) if path.name not in named]
     return out + url_repos(out, answers, host)
@@ -885,15 +900,9 @@ def unoriginal(state):
 
 
 def url_repos(repos, answers, host):
-    """A Repo for each repo answers give a url that repos lack, the workspace adding it, with the refs
-    of each offered one's open adoption issues."""
+    """A Repo for each url the answers give that repos lack, for the workspace to add."""
     held = {repo.name for repo in repos}
-    out = [Repo(name, url, False, *host.offer(url), added=True) for name, url in answers.urls.items()
-           if name not in held]
-    for repo in out:
-        if repo.offered and repo.unread is None:
-            repo.issues = host.adoption(repo.url)[2]
-    return out
+    return [read_repo(name, url, False, host, added=True) for name, url in answers.urls.items() if name not in held]
 
 
 def workspace_root(state, answers):
@@ -1177,7 +1186,7 @@ def adoption_steps(state, repos, answers):
     adopted = [repo for repo in repos if repo.name in answers.adopted]
     adopting = working(repos, answers.adopted)
     built = [repo for repo in adopting if unbuilt(repo, answers)]
-    waits = ", once GitHub answers" if awaits_github(state, repos, answers.adopted) else ""
+    waits = ", once GitHub answers" if awaits_github(repos, answers.adopted) else ""
     steps = [f"open {repo.name}'s adoption issue in {provider.provider(repo.url)[1]}{waits}" for repo in adopting
              if repo.adoption is None and repo.stage is None and not repo.unread]
     if built:
@@ -1344,15 +1353,13 @@ def add_and_move(root, answers, moves, rerun):
         print(f"moved {source} to {place}", flush=True)
 
 
-def apply(state, given, host, env):
+def apply(state, given, repos, env):
     """The lines of --apply outside a workspace, building it: epc init or the conversion, epc repo add,
     the moves."""
     folder, root = state.folder, workspace_root(state, given)
     if root is not None and layout.find_workspace(root) == root.resolve():
         add_and_move(root, given, moves_of(state, given, APPLY)[0], AGAIN)
         return [f"found: {root.resolve()}, {WORKSPACE}", resume_line(env, root.resolve(), folder, given)]
-    repos = read_repos(state, given, host)
-    stop_at_issues(state, repos)
     check_answers(state, given, repos, APPLY)
     found = refusals(state)
     if found:
@@ -1368,15 +1375,13 @@ def resume_line(env, root, folder, answers):
     return f"Next, {restart(env, root, folder)}:\n{apply_command(answers)}"
 
 
-def apply_workspace(held, given, host):
-    """The lines of --apply in a workspace: epc repo add for each repo given a url it lacks, the moves
-    left of the building; then the plan's epc update, doctor's fixes and the steps of each repo the
-    answers adopt, up to each task's commit; then the action items."""
-    state, repos = examine_workspace(held, host)
+def apply_workspace(held, state, repos, given, host):
+    """The lines of --apply in the workspace held, read as state and repos, those given a url included: epc repo
+    add for each repo given a url it lacks, the moves left of the building; then the plan's epc update,
+    doctor's fixes and the steps of each repo the answers adopt, up to each task's commit; then the action
+    items."""
     answers = replace(given, dir=None)
-    adding = url_repos(repos, answers, host)
-    stop_at_issues(state, repos + adding)
-    check_answers(state, answers, repos + adding, APPLY)
+    check_answers(state, answers, repos, APPLY)
     moves, elsewhere = moves_of(state, answers, APPLY)
     add_and_move(state.folder, answers, moves, AGAIN)
     answers = replace(answers, move={})
@@ -1399,7 +1404,7 @@ def apply_workspace(held, given, host):
         run_epc(shlex.split(fix)[1:], state.folder, AGAIN)
     if fixes:
         state, repos = examine_workspace(held, host)
-    if not awaits_github(state, repos, answers.adopted) and building(repos, answers.adopted):
+    if not awaits_github(repos, answers.adopted) and building(repos, answers.adopted):
         try:
             adopt(state, repos, answers, host, AGAIN)
         except Stopped as stop:
@@ -1411,12 +1416,6 @@ def apply_workspace(held, given, host):
     out = found_lines(state, repos) + elsewhere
     out += no_check_lines(state, repos) + item_lines(state, repos)
     return out + [closing(state, repos, answers, APPLY) or NOTHING]
-
-
-def end_workspace(held, host, name):
-    """The lines of --end name in a workspace."""
-    state, repos = examine_workspace(held, host)
-    return end_adoption(state, repos, host, name)
 
 
 # --- the adoption -------------------------------------------------------------------------------
@@ -1611,7 +1610,7 @@ def blocked(state, repos):
     return [repo for repo in repos if repo.stage is None and repo.unread is None and remote_branch(repo)]
 
 
-def awaits_github(state, repos, names):
+def awaits_github(repos, names):
     """Whether the adoption waits on GitHub: a repo of names with steps left went unread."""
     return any(repo.unread for repo in working(repos, names))
 
@@ -1668,7 +1667,7 @@ def closing(state, repos, answers, mode, asked=(), held=()):
         return f"Next, once {deletion(held)}, run {command}"
     if outside or (mode == PLAN and starts(repos, answers)):
         return confirm_line(answers)
-    if awaits_github(state, repos, answers.adopted or ()):
+    if awaits_github(repos, answers.adopted or ()):
         return f"Next, once GitHub answers, run {command}"
     ending = [repo.name for repo in repos if repo.stage == ENDING]
     if ending:
@@ -1800,25 +1799,21 @@ def main(args, cwd=None, env=None):
     held = layout.find_workspace(cwd)
     if held is not None:
         try:
+            state, repos = examine_workspace(held, host)
+            repos += url_repos(repos, answers or Answers(), host)
+            stop_at_issues(state, repos)
             if args.end:
-                try:
-                    lines = end_workspace(held, host, args.end)
-                except (Refused, provider.HostError) as error:
-                    raise Failure(refused_line(error, end_command(args.end))) from None
+                lines = end_adoption(state, repos, host, args.end)
             elif args.apply:
-                try:
-                    lines = apply_workspace(held, answers, host)
-                except (Refused, provider.HostError) as error:
-                    raise Failure(refused_line(error, AGAIN)) from None
+                lines = apply_workspace(held, state, repos, answers, host)
+            elif args.plan:
+                lines = workspace_plan_lines(state, resolved(state, answers, repos), repos)
             else:
-                state, repos = examine_workspace(held, host)
-                if args.plan:
-                    repos += url_repos(repos, answers, host)
-                    stop_at_issues(state, repos)
-                if not args.plan:
-                    lines = ask(state, repos)
-                else:
-                    lines = workspace_plan_lines(state, resolved(state, answers, repos), repos)
+                lines = ask(state, repos)
+        except (Refused, provider.HostError) as error:
+            if not (args.end or args.apply):
+                raise
+            raise Failure(refused_line(error, end_command(args.end) if args.end else AGAIN)) from None
         except layout.LayoutError as error:
             raise Failure(str(error)) from None
         print("\n".join(lines))
@@ -1830,11 +1825,11 @@ def main(args, cwd=None, env=None):
         print(f"found: {cwd}, {LINKED}")
         print(f"Run setup in its primary checkout: cd {shlex.quote(str(state.primary))} && epc setup")
         return 0
+    repos = read_repos(state, answers or Answers(), host)
+    stop_at_issues(state, repos)
     if args.apply:
-        lines = apply(state, answers, host, env)
+        lines = apply(state, answers, repos, env)
     else:
-        repos = read_repos(state, answers or Answers(), host)
-        stop_at_issues(state, repos)
         lines = plan_lines(state, resolved(state, answers, repos), repos, env) if args.plan else ask(state, repos)
     print("\n".join(lines))
     return 0
