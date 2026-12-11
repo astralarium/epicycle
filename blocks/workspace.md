@@ -9,7 +9,7 @@ repository. Sessions open here; run git and the project's commands inside a chec
 |---|---|
 | primary | `main/<repo>` |
 | feature worktree | `<branch folder>/<repo>` |
-| task worktree | `.tasks/<branch folder>/<task>/<repo>` |
+| task worktree | `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` |
 
 - The branch folder is the branch name with `/` as `-`.
 - The primary checkout stays on its default branch and only fast-forwards.

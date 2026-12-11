@@ -63,7 +63,7 @@ class DeliverTest(unittest.TestCase):
         for name in ("plan doc", "design doc", "plans/", "git worktree", "git merge"):
             with self.subTest(name=name):
                 self.assertNotIn(name, self.text)
-        self.assertIsNone(re.search(r"#[0-9]", self.raw))
+        self.assertIsNone(re.search(r"(?<!<repo>)#[0-9]", self.raw))
 
     def test_each_epc_command_and_option_the_skill_names_is_one_epc_accepts(self):
         spans = [s for s in SPAN.findall(self.raw) if s.startswith("epc ")]
@@ -99,13 +99,18 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_deliver_skill_holds_no_adoption_flow_and_keeps_its_no_check_item_within_its_line_limit(self):
         self.assertNotIn("adopt", self.raw.lower())
-        self.assertTrue(section(self.raw, "Sizing").endswith("task 1 stands, the next is `<n>.2`."))
+        self.assertTrue(section(self.raw, "Sizing").endswith("`<repo>#0.1` keeps its id; the next task is `<repo>#<n>.1`."))
         self.assertIn("`epc` warns at each checkout it adds where a repo holds no `check.commit`; on it, raise one "
                       "`epc pr needs` item per repo once the first squash opens the draft PR, proposing a "
                       "`check.commit`: the verify skill's check, where it gives one. Where neither gives a check, "
                       "skip the base check; each task's check and `check.merge` are the tasks' tests.",
                       section(self.raw, "Task loop"))
         self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
+
+    def test_the_skill_adds_a_task_worktree_by_its_id_and_briefs_name_the_task_and_its_repos_issue(self):
+        loop = section(self.raw, "Task loop")
+        self.assertIn("`epc worktree add --task <repo>#<n>.<k> <branch> [--title <title>]`", loop)
+        self.assertIn("Briefs name the task, `<repo>#<n>.<k>`, and its repo's issue", loop)
 
     def test_the_skill_lands_a_task_with_epc_worktree_squash(self):
         loop = section(self.raw, "Task loop")
@@ -179,29 +184,24 @@ class DeliverTest(unittest.TestCase):
         self.assertLess(resuming.index("the standing note"),
                         resuming.index("while an item is the user's, arm `epc watch --since <time>`."))
 
-    def test_the_pr_template_writes_the_feature_line_as_the_short_reference_and_the_full_form_across_repos(self):
+    def test_the_pr_template_writes_the_feature_line_epc_writes_naming_the_repos_own_issue(self):
         first = (TEMPLATES / "pr.md").read_text().splitlines()[0]
-        self.assertEqual("- Feature: <epc's line: #<n>; <owner>/<repo>#<n> across repos>", first)
+        self.assertEqual("- Feature: <epc's line: #<n>>", first)
 
     def test_the_deliver_skill_has_a_change_open_no_feature_issue(self):
         sizing = section(self.raw, "Sizing")
-        self.assertIn("A change is a feature of one task and opens no feature issue: its PR is its record, with an "
-                      "`Epic: #<n>` line where it belongs to an epic,", sizing)
+        self.assertIn("A change is a feature of one task, `<repo>#0.1`, and opens no feature issue: its PR is its "
+                      "record, with an `Epic: #<n>` line where it belongs to an epic,", sizing)
 
     def test_the_deliver_skill_and_the_pr_template_give_the_epic_lines_form_across_repos(self):
-        self.assertIn("with an `Epic: #<n>` line where it belongs to an epic, `Epic: <owner>/<repo>#<n>` across "
-                      "repos;", section(self.raw, "Sizing"))
-        self.assertIn("<owner>/<repo>#<n> across repos;", (TEMPLATES / "pr.md").read_text(encoding="utf-8").splitlines()[1])
-
-    def test_the_deliver_skill_and_the_pr_template_give_a_public_change_of_a_private_epic_no_epic_line(self):
-        self.assertIn("across repos; a public PR names no private epic.", section(self.raw, "Sizing"))
-        self.assertEqual((TEMPLATES / "pr.md").read_text(encoding="utf-8").splitlines()[1],
-                         "- Epic: <a change's line, where it belongs to an epic: #<n>; <owner>/<repo>#<n> across repos; "
-                         "none in a public repo of a private epic>")
+        self.assertIn("with an `Epic: #<n>` line where it belongs to an epic, `Epic: <owner>/<repo>#<n>` for an epic "
+                      "in another repo.", section(self.raw, "Sizing"))
+        self.assertIn("<owner>/<repo>#<n> in another repo>",
+                      (TEMPLATES / "pr.md").read_text(encoding="utf-8").splitlines()[1])
 
     def test_the_deliver_skill_says_how_a_change_opens_its_issue_and_numbers_its_next_task(self):
         self.assertIn("A second task opens its issue: `epc plan post` in an epic, else `gh issue create` titled as a "
-                      "feature's; task 1 stands, the next is `<n>.2`.", section(self.raw, "Sizing"))
+                      "feature's; `<repo>#0.1` keeps its id; the next task is `<repo>#<n>.1`.", section(self.raw, "Sizing"))
 
     def test_the_deliver_skill_briefs_a_change_with_its_goal_and_acceptance_tests_and_reviews_it_against_its_brief(self):
         loop = section(self.raw, "Task loop")
@@ -222,9 +222,16 @@ class DeliverTest(unittest.TestCase):
         self.assertTrue(text.splitlines()[1].startswith("- Epic: <a change's line, where it belongs to an epic:"))
         self.assertIn("\n## Decisions\n\n- **<decision>.** <outcome; a change's Decisions", text)
 
-    def test_the_pr_template_holds_needs_attention_its_item_with_a_sub_bullet(self):
-        self.assertIn("\n## Needs attention\n\n- [ ] <item>\n  - <detail>\n",
+    def test_the_pr_templates_needs_attention_reads_nothing_agents_are_working(self):
+        self.assertIn("\n## Needs attention\n\nNothing: agents are working.\n\n",
                       (TEMPLATES / "pr.md").read_text(encoding="utf-8"))
+
+    def test_the_pr_templates_other_sections_show_their_format(self):
+        pr = (TEMPLATES / "pr.md").read_text(encoding="utf-8")
+        self.assertIn("\n## Delivers\n\n- <what the feature delivers", pr)
+        self.assertIn("\n## Verification\n\n- `<command>`: <result>\n", pr)
+        self.assertIn("\n## Review\n\n- <the final review's", pr)
+        self.assertNotIn("Nothing yet.", pr)
 
     def test_the_skill_writes_an_item_as_a_short_line_each_further_line_of_its_text_a_sub_bullet(self):
         self.assertIn("An item is a short line, each further line of its text a sub-bullet.",

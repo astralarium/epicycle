@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 
 # The header's length in lines as it stands; a change that grows the header fails here.
-HEADER_LENGTH = 137
+HEADER_LENGTH = 141
 SECTIONS = ["Install", "Usage", "Commands"]
 COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
             "worktree squash", "worktree merge", "worktree remove", "worktree list", "watch", "pr view", "issue view",
@@ -191,9 +191,9 @@ class EssentialsTest(KitTest):
                      "--plan prints --apply's steps and command. Plain setup and --plan write nothing and stop on a missing "
                      "prerequisite",
                      "--apply builds the workspace, adds and moves what the answers name, then names the session's "
-                     "restart; in the workspace it commits each adopted repo's task, then prints its action items and "
-                     "next step; a rerun resumes",
-                     "--end <repo> ends that repo's adoption",
+                     "restart; in the workspace it opens each adopted repo's issue and commits its task, then prints its "
+                     "action items and next step; a rerun resumes",
+                     "--end <repo> ends that repo's adoption and closes its issue as not planned",
                      '--plan and --apply read JSON on stdin: {"dir": <dir>, "move": {<entry>: <path>}, "repos": '
                      '{<name>: {"url": <url>, "adopt": false | <epicycle.json keys>, "skip_setup": true}}}',
                      "defaults: dir here, adopt {} where the repo can, each entry stays"):
@@ -220,13 +220,24 @@ class EssentialsTest(KitTest):
         self.assertEqual(result.returncode, 0, result.stderr)
         text = " ".join(result.stdout.split())
         for said in ("skip_setup commits checkout.setup unrun",
-                     "It stops in one line at a failing checkout setup or check, or origin's chore/epicycle from a past "
-                     "adoption",
+                     "It stops in one line at a failing checkout setup or check commit, or origin's chore/epicycle from "
+                     "a past adoption",
                      "it refuses empty stdin or stale answers, naming --plan, and, like --end, a missing Python 3.9+ "
                      "or gh login",
-                     "it refuses a repo outside an open adoption or whose PR merged"):
+                     "Each mode stops at a repo holding several open adoption issues, one GitHub leaves unread, or one "
+                     "it converts or adds by URL holding an open adoption issue.",
+                     "it refuses a repo whose PR merged, and one holding no open adoption issue."):
             with self.subTest(said=said):
                 self.assertIn(said, text)
+
+    def test_epc_worktree_h_starts_a_new_branch_at_base_else_the_issues_base_line_else_origins_default_branch(self):
+        result = subprocess.run([sys.executable, "-B", str(EPC), "worktree", "add", "-h"], cwd=self.dir,
+                                env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = " ".join(result.stdout.split())
+        self.assertIn("A new branch starts at --base (default: the feature issue's Base line, else origin's default "
+                      "branch).", text)
+        self.assertIn("checks its line on the feature issue and opens the feature's draft PR", " ".join(header().split()))
 
     def test_epc_host_setup_h_states_dry_run_and_yes_within_the_headers_recorded_length(self):
         result = subprocess.run([sys.executable, "-B", str(EPC), "host", "setup", "-h"], cwd=self.dir, env=self.env,

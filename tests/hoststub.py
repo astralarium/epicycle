@@ -45,7 +45,8 @@ class Handler(BaseHTTPRequestHandler):
     server.deletes[path] alike.
     server.after[path] runs once after the next GET of
     path; server.down answers 503; server.refused[path] answers each write of path its status;
-    server.status_refused, paths, a PATCH of its status 422; server.denied[path] a GET of path."""
+    server.status_refused, paths, a PATCH of its status 422; server.denied[path] each GET of path past
+    its first answered ones."""
 
     def date_time_string(self, timestamp=None):
         now = self.server.stub.now
@@ -70,8 +71,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         path, _, query = self.path.partition("?")
         params = {key: values[0] for key, values in urllib.parse.parse_qs(query).items()}
-        if path in self.server.denied:
-            self.answer(*self.server.denied[path])
+        denied = self.server.denied.get(path)
+        if denied and denied[2]:
+            denied[2] -= 1
+        elif denied:
+            self.answer(*denied[:2])
             return
         if path not in self.server.answers:
             self.send_response(404)
@@ -206,12 +210,12 @@ class HostStub:
         else:
             self.server.refused[path] = status
 
-    def deny(self, path, status=403, message="denied"):
-        """Answers each GET of path status and message; None answers them again."""
+    def deny(self, path, status=403, message="denied", after=0):
+        """Answers each GET of path, past the first after, status and message; None answers them again."""
         if status is None:
             self.server.denied.pop(path, None)
         else:
-            self.server.denied[path] = status, {"message": message}
+            self.server.denied[path] = [status, {"message": message}, after]
 
     def patch(self, path, data):
         """Updates the entry at path with data, a milestone number taking that milestone, a PR's

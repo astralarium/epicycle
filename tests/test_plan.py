@@ -10,7 +10,7 @@ PLAN = ROOT / "skills" / "plan" / "SKILL.md"
 TEMPLATES = ROOT / "skills" / "plan" / "templates"
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import body as issue_body, tracking  # noqa: E402
+from epicycle import body as issue_body  # noqa: E402
 from test_agents import PLANNER_DUTIES, REVIEWER_DUTIES  # noqa: E402
 from test_deliver import SPAN, epc_help, flat, section  # noqa: E402
 from test_model_tiers import MODEL  # noqa: E402
@@ -19,7 +19,7 @@ SECTIONS = ["Sizing", "Research", "Brief", "The user's decisions", "Issues", "Po
             "Open features"]
 TEMPLATE_SECTIONS = {
     "epic.md": ["Features", "Open items", "Aim", "Delivers", "Leaves out", "Releases", "Decisions"],
-    "feature.md": ["Needs attention", "Tasks", "Decisions", "N.1 <title>"],
+    "feature.md": ["Needs attention", "Tasks", "Decisions", "<repo>#N.1 <title>"],
     "question.md": ["Options", "Decides"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
@@ -113,8 +113,7 @@ class PlanTest(unittest.TestCase):
 
     def test_the_plan_skill_numbers_a_features_tasks_by_its_issue_and_takes_merge_order_from_the_epics_sub_issues(self):
         ids = section(self.raw, "Task ids")
-        self.assertIn("A feature's tasks are numbered by its issue: issue `<n>` holds tasks `<n>.1`, `<n>.2` and on.",
-                      ids)
+        self.assertIn("Issue `<n>` of `<repo>` holds tasks `<repo>#<n>.1`, `<repo>#<n>.2` and on;", ids)
         self.assertIn("Merge order is the epic's sub-issue order, so inserting a feature renumbers nothing.", ids)
 
     def test_the_plan_skill_adds_a_task_to_an_open_feature_as_a_numbered_task_section_and_a_planned_task_line_and_drops_a_planned_task_a_later_one_covers(self):
@@ -125,11 +124,10 @@ class PlanTest(unittest.TestCase):
 
     def test_the_plan_skill_states_the_issue_rules(self):
         issues = section(self.raw, "Issues")
-        for rule in ("The epic issue, from `templates/epic.md`, sits in the lead repo.",
+        for rule in ("The epic issue, from `templates/epic.md`, sits in one repo.",
                      "whose description holds `Epic: <owner>/<repo>#<n>`; a public repo's milestone names no private "
                      "epic.",
                      "and the spec sections and acceptance entries, where `AGENTS.md` names them.",
-                     "A feature across repos keeps its issue in the lead repo, naming the repos in merge order;",
                      "Issue types Epic and Feature where the host offers them; else the epic's title opens with "
                      "`Epic <nn>:`.",
                      "An open question is an issue in the milestone, from `templates/question.md`.",
@@ -164,19 +162,48 @@ class PlanTest(unittest.TestCase):
                 self.assertIn(f"`{option} <item>`", self.raw)
                 self.assertIn(option, epc_help("plan", "post")[1])
 
-    def test_the_feature_template_holds_needs_attention_ahead_of_tasks_and_numbers_its_tasks_n_1_and_on(self):
+    def test_the_feature_template_holds_needs_attention_ahead_of_tasks_and_numbers_its_tasks_repo_n_1_and_on(self):
         text = (TEMPLATES / "feature.md").read_text(encoding="utf-8")
         self.assertLess(text.index("\n## Needs attention\n"), text.index("\n## Tasks\n"))
-        self.assertIn("\n## Needs attention\n\n%s\n" % tracking.IDLE, text)
+        self.assertEqual(text.count("\n## Needs attention\n\n%s\n" % issue_body.EMPTY_NEEDS), 1)
         self.assertIsNone(issue_body.pending(text))
-        self.assertIn("\n- [ ] N.1 <title>: Planned\n", text)
-        self.assertIn("\n## N.1 <title>\n", text)
+        self.assertIn("\n- [ ] <repo>#N.1 <title>: Planned\n", text)
+        self.assertIn("\n## <repo>#N.1 <title>\n", text)
         self.assertIn("- **Spec**: <spec sections and acceptance entries>", text)
 
     def test_the_feature_templates_interface_field_holds_a_foundational_changes_mark_before_or_after_the_release(self):
         text = (TEMPLATES / "feature.md").read_text(encoding="utf-8")
         self.assertIn("- **Interface**: <what consumers see change>; <a foundational change: before or after the next "
                       "release>\n", text)
+
+    def test_the_plan_skill_makes_a_feature_one_repo_and_work_across_repos_an_epic_of_single_repo_features(self):
+        issues = section(self.raw, "Issues")
+        self.assertIn("gives its base; each task its goal, interface, files,", issues)
+        self.assertIn("A feature is one repo: one branch, one issue, one PR. Work across repos is an epic of "
+                      "single-repo features; a branch name may serve in several repos, each its own feature.", issues)
+        self.assertNotRegex(self.raw, r"lead repo|feature across repos|merge order;")
+
+    def test_the_plan_skill_numbers_a_changes_task_repo_0_1_and_the_task_after_its_issue_opens_repo_n_1(self):
+        self.assertIn("a change's task is `<repo>#0.1`, the next once its issue opens `<repo>#<n>.1`.",
+                      section(self.raw, "Task ids"))
+
+    def test_the_feature_template_names_each_task_by_its_repo_and_holds_no_repo_field(self):
+        template = (TEMPLATES / "feature.md").read_text(encoding="utf-8")
+        self.assertIn("- [ ] <repo>#N.1 <title>: Planned", template)
+        self.assertNotIn("**Repo**", template)
+
+    def test_the_feature_template_holds_no_repos_line(self):
+        self.assertNotRegex((TEMPLATES / "feature.md").read_text(encoding="utf-8"), r"(?m)^- Repos:")
+
+    def test_the_feature_templates_other_sections_show_their_format(self):
+        feature = (TEMPLATES / "feature.md").read_text(encoding="utf-8")
+        self.assertIn("\n## Tasks\n\n- [ ] <repo>#N.1 <title>: Planned\n", feature)
+        self.assertIn("\n## Decisions\n\n- **<decision>.** <outcome>\n", feature)
+        self.assertNotIn("Nothing yet.", feature)
+
+    def test_the_epic_templates_features_read_nothing_yet_and_its_open_items_nothing_open(self):
+        self.assertIn("## Features\n\nNothing yet.\n\n## Open items\n\nNothing open.\n",
+                      (TEMPLATES / "epic.md").read_text(encoding="utf-8"))
 
     def test_each_templates_headings_are_exactly_its_sections_and_the_skill_holding_it_names_it(self):
         self.assertEqual(sorted(p.name for p in TEMPLATES.iterdir()), sorted(TEMPLATE_SECTIONS))

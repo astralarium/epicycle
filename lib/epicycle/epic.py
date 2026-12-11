@@ -1,15 +1,15 @@
 """epc epic refresh: rewrites an epic issue's lists, Features and Open items, between its two
 `<!-- epc-lists -->` lines, keeping the rest of its body.
 
-Features: the epic's sub-issues in order, each with the PRs of its branch, the PRs it already
-lists staying; then the changes, features without an issue: each open PR of a writer whose body
-holds the line `Epic: #<n>`, `Epic: <owner>/<repo>#<n>` in another repo, naming the epic and
-that belongs to no sub-issue. A public PR's line naming a private repo counts for none. A line
-naming a repo the host cannot find counts for none. An entry naming a branch in place of an
-issue, or a change's PR, keeps its ordinal and its lines; a change's PR belonging to a sub-issue
-is listed under it alone, its entry dropped with a note.
+Features: the epic's sub-issues in order, each with its repo's PRs of its branch, the PRs it
+already lists staying; then the changes, features without an issue: each open PR of a writer whose
+body holds the line `Epic: #<n>`, `Epic: <owner>/<repo>#<n>` in another repo, naming the epic and
+that belongs to no sub-issue. A line naming a repo the host cannot find counts for none. An entry
+naming a branch in place of an issue, or a change's PR, keeps its ordinal and its lines; a change's
+PR belonging to a sub-issue is listed under it alone, its entry dropped with a note.
 Open items: the other open issues of the epic's milestones, those whose description holds the
 line `Epic: <owner>/<repo>#<n>`. A public epic lists no item of a private repo.
+An empty Features reads `Nothing yet.`; an empty Open items `Nothing open.`.
 
 Statuses, best effort: an epic turns In progress once a feature started, its Backlog features
 then Todo; once every feature merged and no change is open, the epic issue closes as completed,
@@ -54,32 +54,13 @@ def epics_named(description):
     return [ref for ref in refs if ref and ref[0]]
 
 
-def body_lines(pull):
-    """The (owner/repo, number) each line `Epic:` of pull's body names."""
-    found = (PULL_EPIC_LINE.fullmatch(line) for line in pull.body.replace("\r\n", "\n").split("\n"))
-    return [ref for ref in (reference(match.group(1), pull.repo) for match in found if match) if ref]
-
-
 def pull_lines(session, pull):
     """The (owner/repo, number) each line `Epic:` of pull's body names, pull a writer's PR of its
-    repo's own branch; else none. A public PR's line naming a private repo or a repo the host cannot
-    find counts for none."""
+    repo's own branch; else none."""
     if pull.kind != "pr" or pull.fork or not session.trusted(pull.repo, pull.author):
         return []
-    refs = body_lines(pull)
-    if any(ref[0].lower() != pull.repo.lower() for ref in refs) and session.public(pull.repo):
-        refs = [ref for ref in refs if ref[0].lower() == pull.repo.lower() or public(session, ref[0])]
-    return refs
-
-
-def public(session, repo):
-    """Whether repo is public; one the host has gone or never had is not."""
-    try:
-        return session.public(repo)
-    except provider.HostError as error:
-        if error.status not in GONE:
-            raise
-        return False
+    found = (PULL_EPIC_LINE.fullmatch(line) for line in pull.body.replace("\r\n", "\n").split("\n"))
+    return [ref for ref in (reference(match.group(1), pull.repo) for match in found if match) if ref]
 
 
 def pull_epics(session, pull):
@@ -144,13 +125,12 @@ def advance(session, epic, subs, changes, out=sys.stdout):
         start(session, epic, subs, out)
 
 
-def feature_pulls(session, issue, repos):
-    """The PRs of issue's branch belonging to it, as membership.belongs gives."""
+def feature_pulls(session, issue):
+    """The PRs of issue's branch in its repo belonging to it, as membership.belongs gives."""
     match = FEATURE_TITLE.match(issue.title)
     if not match or not session.trusted(issue.repo, issue.author):
         return []
-    return [pull for repo in repos for pull in session.head_pulls(repo, match.group(1))
-            if belongs(session, pull, issue)]
+    return [pull for pull in session.head_pulls(issue.repo, match.group(1)) if belongs(session, pull, issue)]
 
 
 class Refresh:
@@ -164,7 +144,7 @@ class Refresh:
         self.subs, self.sub_items = [sub.key for sub in subs], subs
         self.pulls = {}
         for sub in subs:
-            pulls = feature_pulls(session, sub, repos)
+            pulls = feature_pulls(session, sub)
             self.pulls[sub.key] = [pull.key for pull in pulls]
             self.remember(pulls)
         self.remember(subs)
@@ -260,8 +240,6 @@ class Refresh:
                     self.note(ref, "a fork's PR")
                 elif found is not None and found.kind == "pr" and not self.session.trusted(found.repo, found.author):
                     self.note(ref, "a PR by an author without write access")
-                elif found is not None and found.kind == "pr" and self.epic.key in map(key, body_lines(found)):
-                    self.note(ref, "a public PR naming a private epic")
                 elif found is not None and found.kind == "pr":
                     self.note(ref, "a PR naming no Epic line of it")
                 else:
@@ -289,7 +267,8 @@ class Refresh:
             inside = body.marked(text, MARKER) or ""
             features = self.features(inside)
             opened = ["- " + self.line(ref) for ref in self.open_items if self.shown(ref)]
-            lists = ["## Features", "", *features, *([""] if features else []), "## Open items", "", *opened]
+            lists = ["## Features", "", *(features or [body.EMPTY_LIST]), "", "## Open items", "",
+                     *(opened or [body.EMPTY_AGAIN])]
             return body.put_marked(text, MARKER, "\n".join(body.trimmed(lists)))
         except ValueError as error:
             raise items.Failure(f"{self.epic.reference}: {error}") from None

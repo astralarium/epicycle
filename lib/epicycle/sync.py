@@ -6,7 +6,7 @@ primary checkout: repairs the linked worktrees at the layout's places, as after 
 workspace; fetches origin and fast-forwards the primary checkout to its upstream. Then rewrites the
 harness (lib/epicycle/harness.py) from the primaries as they now stand. On GitHub: moves the
 feature issues' task lines and statuses forward, opens the PR of each pushed feature branch that
-has none, retargets each open PR whose base PR merged and closes each feature issue whose PRs
+has none, retargets each open PR whose base PR merged and closes each feature issue whose PR
 merged (lib/epicycle/tracking.py), assigns the user to each open item whose Needs attention holds
 an unchecked box and unassigns them where its list holds none (lib/epicycle/items.py), then
 refreshes the lists and statuses of each epic an open milestone names (lib/epicycle/epic.py). Then
@@ -136,10 +136,11 @@ def feature_folders(ws, listed):
 
 
 def task_names(ws, folder, branch, listed):
-    """The task folders of the feature branch, on disk or listed by git."""
+    """The task of each task folder of the feature branch, on disk or listed by git: its task id, or
+    for a folder outside the form its name."""
     names = {task.name for task in layout.subfolders(ws.root / layout.TASKS / folder)}
     names |= {path.parent.name for path in worktree.open_tasks(ws, branch, listed)}
-    return sorted(names)
+    return sorted(worktree.folder_task(name) or name for name in names)
 
 
 def folder_removals(ws, branch, listed):

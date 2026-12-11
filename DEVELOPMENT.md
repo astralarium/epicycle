@@ -47,8 +47,9 @@ repo holding no `epicycle.json` is unmanaged: the workspace's entry for it holds
 checkout commands. The workspace's `AGENTS.md`, which the harness writes, imports each repo's
 `AGENTS.md`, and the kit's `conventions` block where no repo's `AGENTS.md` holds it. `epc setup`
 makes the current folder the workspace by default and adopts the repos the user picks: per repo,
-it commits an adoption task on the feature `chore/epicycle` holding `epc install`'s files and
-the repo's check; the deliver skill takes the feature from there.
+it opens an adoption issue in the repo and commits an adoption task on the feature
+`chore/epicycle` holding `epc install`'s files and the repo's check; the deliver skill takes the
+feature from there.
 
 An adopted repo holds for the kit what follows; `epc install` writes the conventions block and
 `CLAUDE.md` where they are missing, and, in a task worktree, a missing config:

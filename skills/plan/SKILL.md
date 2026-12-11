@@ -52,15 +52,15 @@ a feature's fields.
 
 ## Issues
 
-- The epic issue, from `templates/epic.md`, sits in the lead repo. Each repo the epic changes
-  holds its milestone, whose description holds `Epic: <owner>/<repo>#<n>`; a public repo's
-  milestone names no private epic.
+- The epic issue, from `templates/epic.md`, sits in one repo. Each repo the epic changes holds
+  its milestone, whose description holds `Epic: <owner>/<repo>#<n>`; a public repo's milestone
+  names no private epic.
 - A feature issue, from `templates/feature.md`, is its plan, written before work starts. It is
-  titled "`<branch>`: summary" and gives its base and repos; each task one repo, goal,
-  interface, files, acceptance tests named as sentences, check and Verified by, and the spec
-  sections and acceptance entries, where `AGENTS.md` names them.
-- A feature across repos keeps its issue in the lead repo, naming the repos in merge order;
-  it has one branch name and a PR per repo.
+  titled "`<branch>`: summary" and gives its base; each task its goal, interface, files,
+  acceptance tests named as sentences, check and Verified by, and the spec sections and
+  acceptance entries, where `AGENTS.md` names them.
+- A feature is one repo: one branch, one issue, one PR. Work across repos is an epic of
+  single-repo features; a branch name may serve in several repos, each its own feature.
 - Issue types Epic and Feature where the host offers them; else the epic's title opens with
   `Epic <nn>:`.
 - An open question is an issue in the milestone, from `templates/question.md`.
@@ -87,9 +87,9 @@ rulings as Decisions. A finding that turns on the user's choice goes to the user
 
 ## Task ids
 
-A feature's tasks are numbered by its issue: issue `<n>` holds tasks `<n>.1`, `<n>.2` and on.
-Merge order is the epic's sub-issue order, so inserting a feature renumbers nothing. A feature
-numbered otherwise keeps its numbers.
+Issue `<n>` of `<repo>` holds tasks `<repo>#<n>.1`, `<repo>#<n>.2` and on; a change's task is
+`<repo>#0.1`, the next once its issue opens `<repo>#<n>.1`. Merge order is the epic's sub-issue
+order, so inserting a feature renumbers nothing.
 
 ## Open features
 

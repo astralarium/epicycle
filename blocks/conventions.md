@@ -64,12 +64,13 @@ Conventional commits: `type(scope): summary`.
 - Headers git writes itself pass: merges, reverts, `fixup!`, `squash!`, `amend!`.
 
 A feature is a branch `<type>/<slug>`, the type its commit type (`fix/block-compare`), reaching
-its base through a PR the user merges with a merge commit. A task is a branch
-`task/<feature branch>/<n>`, landing on its feature as one squashed commit with a `Task: <n>`
-trailer; task branches stay local. A base's new commits land on a feature through
-`epc worktree merge` as one merge commit. Commit each step whose check passes; where `pre-commit`
-runs `check.commit`, committing runs that check, and the check failing refuses the commit: run the
-check alone only to diagnose a failure. Undo with `git revert`.
+its base through a PR the user merges with a merge commit. A task `<repo>#<n>.<k>`, task `<k>`
+of the repo's feature issue `<n>`, is a branch `task/<feature branch>/<repo>-<n>.<k>`, landing on
+its feature as one squashed commit with a `Task: <repo>#<n>.<k>` trailer; task branches stay
+local. A change, a branch without a feature issue, has one task, `<repo>#0.1`. A base's new commits
+land on a feature through `epc worktree merge` as one merge commit. Commit each step whose check
+passes; where `pre-commit` runs `check.commit`, committing runs that check, and the check failing
+refuses the commit: run the check alone only to diagnose a failure. Undo with `git revert`.
 Never merge to `main`, force-push, rewrite pushed history, or skip hooks.
 
 What holds these rules, through the hook shims `epc install` writes:
@@ -104,7 +105,7 @@ user is an item due after the merge.
 
 `epc` keeps the bookkeeping; leave it to `epc`: the feature issue's task lines, the feature's
 draft PR, the epic's lists, the issues' statuses, posting the feature issues (`epc plan post`),
-retargeting a PR whose base merged, closing a feature issue once all its PRs have merged.
+retargeting a PR whose base merged, closing a feature issue once its PR merged.
 
 Reach the host through `epc pr view` and `epc issue view` (an item with its comments),
 `epc pr needs` and `epc issue needs` (an item for the user), `epc pr ready` (a PR ready to

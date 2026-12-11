@@ -11,11 +11,13 @@ epc setup [--plan | --apply | --end <repo>]
   the repo can, each entry stays; skip_setup commits checkout.setup unrun. --plan prints --apply's
   steps and command. Plain setup and --plan write nothing and stop on a missing prerequisite.
   --apply builds the workspace, adds and moves what the answers name, then names the session's
-  restart; in the workspace it commits each adopted repo's task, then prints its action items and
-  next step; a rerun resumes. It stops in one line at a failing checkout setup or check, or origin's
-  chore/epicycle from a past adoption; it refuses empty stdin or stale answers, naming --plan, and,
-  like --end, a missing Python 3.9+ or gh login. --end <repo> ends that repo's adoption; it refuses
-  a repo outside an open adoption or whose PR merged.
+  restart; in the workspace it opens each adopted repo's issue and commits its task, then prints its
+  action items and next step; a rerun resumes. It stops in one line at a failing checkout setup or
+  check commit, or origin's chore/epicycle from a past adoption; it refuses empty stdin or stale
+  answers, naming --plan, and, like --end, a missing Python 3.9+ or gh login. Each mode stops at a
+  repo holding several open adoption issues, one GitHub leaves unread, or one it converts or adds by
+  URL holding an open adoption issue. --end <repo> ends that repo's adoption and closes its issue as
+  not planned; it refuses a repo whose PR merged, and one holding no open adoption issue.
 
 epc init [<dir>]
   Build an empty workspace in <dir> (default: here), pinned at the newest release.
@@ -51,19 +53,20 @@ epc host setup [--dry-run | --yes]
   confirmed; --dry-run prints each change, --yes makes them unasked.
 
 epc worktree add <branch> [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
-epc worktree add --task <task> <feature branch> [--repo <name>] [--title <title>]
+epc worktree add --task <task> <feature branch> [--title <title>]
   Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers (default: all;
   --peers names them). A new branch starts at --base (default: the feature issue's Base line, else
-  the branch's base in another repo where it differs from that repo's default branch, else origin's
-  default branch). --task adds the task worktree `.tasks/<branch folder>/<task>/<repo>` on
-  `task/<branch>/<task>`; --title titles its line.
+  origin's default branch). --task adds the task worktree
+  `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>`; --title titles
+  its line.
 
 epc worktree squash <task> [<feature branch>] -m <message>
 epc worktree merge [--continue] <feature branch> [<base>] [--repo <name>]
-  Squash lands <task> as one checked commit of <message> with `Task: <task>`, checks its issue line,
-  opens the draft PR; a change, a branch without an issue, takes task 1 alone. Merge lands a checked
-  merge of <base> (default: the PR's base, else the feature's); on a conflict, commit the resolution
-  and rerun with --continue. Each pushes the branch and removes the task folder; a failure keeps it.
+  Squash lands <task> as one checked commit of <message> with `Task: <task>`, checks its line on the
+  feature issue and opens the feature's draft PR; a change, a branch without an issue, takes
+  `<repo>#0.1` alone. Merge lands a checked merge of <base> (default: the PR's base, else the
+  feature's); on a conflict, commit the resolution and rerun with --continue. Each pushes the branch
+  and removes the task folder; a failure leaves it as is.
 
 epc worktree remove <branch>...
 epc worktree remove --task <task> <feature branch>
@@ -95,9 +98,9 @@ epc pr ready <item> [-R <owner>/<repo>]
 
 epc plan post <epic> [--before <item>] [--close <item>]... <file>...
   Post each file, its title line, a blank line and its body, as an issue of the epic's repo, in
-  order: in the milestone naming the epic, typed Feature where offered, the epic's last sub-issue
-  or ahead of --before, with its Epic line. Task ids N.<k> take its number, a later Base naming its
-  branch #<n>. Each --close item closes as not planned. Rerun the same files to finish a failed post.
+  order: in the milestone naming the epic, typed Feature where offered, the epic's last sub-issue or
+  ahead of --before, with its Epic line. Task ids <repo>#N.<k> take its number, a later Base naming
+  its branch #<n>. Each --close item closes as not planned. Rerun the files to finish a failed post.
 
 epc epic refresh <item> [-R <owner>/<repo>]
   Rewrite the epic's lists, its features with their PRs and its milestones' other open issues, and
@@ -111,9 +114,10 @@ epc guard --cwd <dir> -- <command>
   Judge an agent's command from its pre-command hook: exit 0 allows it, 2 blocks it with the
   reason on stderr. A target outside a workspace passes.
 
-An <item> is <n>, #<n>, <owner>/<repo>#<n> or its URL, on GitHub. A <version> is a release, a tag
-vMAJOR.MINOR.PATCH annotated with its notes; 1.2.3 means v1.2.3. In a workspace, epc runs its
-pinned release from `.epicycle/<version>/`. Commands that change a workspace need git 2.39+.
+An <item> is <n>, #<n>, <owner>/<repo>#<n> or its URL, on GitHub. A <task> is `<repo>#<n>.<k>`:
+task `<k>` of the repo's feature issue `<n>`. A <version> is a release, a tag vMAJOR.MINOR.PATCH
+annotated with its notes; 1.2.3 means v1.2.3. In a workspace, epc runs its pinned release from
+`.epicycle/<version>/`. Commands that change a workspace need git 2.39+.
 
 A checkout's `epicycle.json`, at its root ([optional]; other fields are refused):
   version, commit    the pinned release; install writes them

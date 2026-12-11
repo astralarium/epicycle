@@ -82,6 +82,20 @@ class CommitMessageTest(unittest.TestCase):
         self.assertEqual(refused.returncode, 1)
         self.assertIn("commit message: scope `my pkg` is not a scope: a scope holds letters, digits", refused.stderr)
 
+    def test_the_commit_msg_hook_refuses_a_task_trailer_outside_the_form_naming_the_form(self):
+        for value in ("54.1", "lib-54.1", "lib#54"):
+            with self.subTest(value=value):
+                (self.dir / "message").write_text(f"feat(app): add a thing\n\nWhat changed.\n\nTask: {value}\n")
+                refused = subprocess.run([str(HOOK), str(self.dir / "message")], cwd=self.dir, env=ENV,
+                                         capture_output=True, text=True)
+                self.assertEqual(refused.returncode, 1)
+                self.assertEqual(refused.stderr, f"commit message: the `Task:` trailer `{value}` names no task; "
+                                                 "write `Task: <repo>#<n>.<k>`\n")
+        self.assert_accepts("feat(app): add a thing\n\nTask: lib#54.1\n", "feat(app): add a thing\n\nTask: my-lib#1.12\n")
+
+    def test_the_commit_msg_hook_accepts_a_changes_task_trailer_lib_0_1(self):
+        self.assert_accepts("fix(app): mend a thing\n\nTask: lib#0.1\n")
+
     def test_accepts_any_scope_several_scopes_and_none(self):
         self.assert_accepts("feat(app): add a thing\n", "fix(tools): mend a tool\n",
                             "docs(app,tools): describe both\n", "chore: tidy up\n")

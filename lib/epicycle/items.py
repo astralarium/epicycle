@@ -24,7 +24,6 @@ from epicycle import body, config, layout, provider
 
 UNTRUSTED = "data from an author without write access"
 NO_USER = "the token is a bot's or has no login; set EPICYCLE_USER=<login>"
-READY = "Nothing: ready to merge."
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
 
@@ -251,17 +250,18 @@ def watch_line(details, repo, since):
 
 
 def put_ready(text):
-    """text with READY as Needs attention's placeholder; unchanged where the section holds a list."""
-    return text if body.needs(body.lines_of(text)[0]) else body.put_first(text, [READY])
+    """text with body.EMPTY_READY as Needs attention's empty-section line; unchanged where the
+    section holds a list."""
+    return text if body.needs(body.lines_of(text)[0]) else body.put_first(text, [body.EMPTY_READY])
 
 
 def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     """Marks the PR named item ready, where its head's checks passed, or none failed and each
     pending one is a required check of its base branch, and its Needs attention holds no unchecked
     item: a draft or DRAFT_PREFIX title is made ready, then a Needs attention without a list reads
-    READY and the user is unassigned; its feature issue's status turns In review, best effort; then
-    refreshes the lists of its epic. Once the PR is ready, prints the epc watch that waits on it
-    from before the writes, last, a later failure included. The exit status."""
+    body.EMPTY_READY and the user is unassigned; its feature issue's status turns In review, best
+    effort; then refreshes the lists of its epic. Once the PR is ready, prints the epc watch that
+    waits on it from before the writes, last, a later failure included. The exit status."""
     host, repo, number = resolve(item, repo_option, cwd)
     begun = now()
     try:
@@ -299,14 +299,14 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
                                               if unprefixed else ""), file=out)
         try:
             if session.edit_body(repo, number, put_ready):
-                print(f"{details.reference} needs attention: {READY}", file=out)
+                print(f"{details.reference} needs attention: {body.EMPTY_READY}", file=out)
             user = session.user
             if user is None:
                 print(f"{details.reference} left assignment alone: {NO_USER}", file=out)
             elif assigned(details, user):
                 session.unassign(repo, number, user)
                 print(f"{details.reference} unassigned {user}", file=out)
-            review(session, details, cwd)
+            review(session, details)
             refresh_epic(session, details, cwd, out)
         finally:
             print(watch_line(details, repo, session.started or begun), file=out)
@@ -315,18 +315,17 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     return 0
 
 
-def review(session, pull, cwd):
+def review(session, pull):
     """Moves the status of the feature issue of pull, the one its Feature line names, else its
-    branch's, to In review; best effort."""
-    from epicycle import epic, membership, tracking, workspace
+    branch's in its repo, to In review; best effort."""
+    from epicycle import membership, tracking, workspace
     try:
         found = tracking.named_feature(session, membership.feature_named(pull), pull.head)
         if found is None:
-            repos = epic.workspace_repos(layout.find_workspace(Path(cwd)), session.host)
-            found = tracking.Issues(session, repos or [pull.repo]).feature(pull.head)
+            found = tracking.Issues(session, [pull.repo]).feature(pull.head, pull.repo)
         if found is not None:
             session.advance(found, "In review")
-    except (provider.HostError, workspace.Failure, config.ConfigError):
+    except (provider.HostError, workspace.Failure):
         pass
 
 

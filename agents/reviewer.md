@@ -75,5 +75,5 @@ Evidence: <input → wrong output, failing test, or spec quote with its citation
 Fix: <optional, one sentence>
 ```
 
-A plan finding's location is `#<issue> <task>`, as in `R1 blocking  #12 12.3`. End with
+A plan finding's location is `#<issue> <task>`, as in `R1 blocking  #12 lib#12.3`. End with
 `Blocking: n, advisory: m`.

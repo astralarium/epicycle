@@ -21,10 +21,11 @@ current. A result a subagent reports counts once you, or your landing's hook, re
 
 ## Sizing
 
-The plan skill sizes scope. A change is a feature of one task and opens no feature issue: its PR
-is its record, with an `Epic: #<n>` line where it belongs to an epic, `Epic: <owner>/<repo>#<n>`
-across repos; a public PR names no private epic. A second task opens its issue: `epc plan post`
-in an epic, else `gh issue create` titled as a feature's; task 1 stands, the next is `<n>.2`.
+The plan skill sizes scope. A change is a feature of one task, `<repo>#0.1`, and opens no feature
+issue: its PR is its record, with an `Epic: #<n>` line where it belongs to an epic,
+`Epic: <owner>/<repo>#<n>` for an epic in another repo. A second task opens its issue:
+`epc plan post` in an epic, else `gh issue create` titled as a feature's; `<repo>#0.1` keeps its
+id; the next task is `<repo>#<n>.1`.
 
 ## Plan
 
@@ -50,7 +51,7 @@ first squash opens the draft PR, proposing a `check.commit`: the verify skill's 
 gives one. Where neither gives a check, skip the base check; each task's check and `check.merge`
 are the tasks' tests. Independent tasks with disjoint files run at once; the rest in plan order.
 Worktrees: a feature's `epc worktree add <branch> [--base <ref>] [--repo <name>]`; a task's
-`epc worktree add --task <n> <branch> [--title <title>]`, the title for a fix task.
+`epc worktree add --task <repo>#<n>.<k> <branch> [--title <title>]`, the title for a fix task.
 
 1. **Implement.** A worker-tier `implementer` commits each step on the task branch; where the
    pre-commit hook runs `check.commit`, each commit, the landing's included, runs the check.
@@ -66,9 +67,9 @@ Worktrees: a feature's `epc worktree add <branch> [--base <ref>] [--repo <name>]
    opens a change's PR, write into its body the goal, verification and, where it belongs to an
    epic, its Epic line.
 
-Briefs name the feature issue and the task, and point at files; a fix brief adds the
-findings by ID. A change's brief carries its goal and acceptance tests. A review brief sets goal
-and scope and lets the reviewer explore.
+Briefs name the task, `<repo>#<n>.<k>`, and its repo's issue, and point at files; a fix brief
+adds the findings by ID. A change's brief carries its goal and acceptance tests. A review brief
+sets goal and scope and lets the reviewer explore.
 
 ## Stop rules
 
@@ -126,8 +127,7 @@ Work on the repo's own branches. Leave the bookkeeping the conventions block lis
 ## Close
 
 1. Each of the feature's Decisions that outlives it moves into the repo's docs, through a task,
-   or into the epic's Decisions, so briefs point at open issues and docs. An edit of the feature
-   issue's body keeps `epc`'s Change line.
+   or into the epic's Decisions, so briefs point at open issues and docs.
 2. `check.merge`, then the final review; after its last fix task, `check.merge` on the head.
 3. Make the PR body final from `templates/pr.md`: read it (`epc pr view <n>`) right before
    the write (`gh pr edit <n> --body-file -`), keeping its Epic line, `epc`'s Feature line and

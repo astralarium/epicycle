@@ -2,8 +2,8 @@
 
 A file is its title line, a blank line, then its body. Each issue goes in the milestone whose
 description names the epic, typed Feature where the repo offers it, the epic's last sub-issue or
-ahead of --before. Its body gains the line `- Epic: #<n>`, and its task ids N.<k> outside code
-spans and fenced blocks take its number; a later file's Base line naming its branch takes `#<n>`.
+ahead of --before. Its body gains the line `- Epic: #<n>`, and its task ids <repo>#N.<k> outside
+code spans and fenced blocks take its number; a later file's Base line naming its branch takes `#<n>`.
 An open issue of the milestone holding a file's title and body is that file posted before: a rerun
 completes it.
 Each --close item closes as not planned, naming the plan's issues, and leaves the epic's
@@ -26,7 +26,7 @@ from epicycle.membership import key
 from epicycle.tracking import BASE_LINE, title_branch
 
 ISSUE_TYPE = "Feature"
-# A task id of a feature file, N.<k>; its N takes the issue's number.
+# A task id of a feature file, <repo>#N.<k>; its N takes the issue's number.
 TASK_ID = re.compile(r"(?<![\w.])N\.(?=[0-9])")
 # A feature's Epic line.
 EPIC_LINE = re.compile(r"\s*(?:-\s+)?Epic:.*")

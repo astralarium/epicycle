@@ -2,13 +2,15 @@
 
 Header: a known type, scopes of letters, digits, `.`, `_` and `-`, at most 72 characters, a
 summary opening lowercase and ending without a period; a blank second line. `!` needs a
-`BREAKING CHANGE:` footer. Headers git writes itself (merges, reverts, fixup!, squash!, amend!)
-pass.
+`BREAKING CHANGE:` footer. A `Task:` trailer names a task, `<repo>#<n>.<k>`. Headers git writes
+itself (merges, reverts, fixup!, squash!, amend!) pass.
 """
 
 import re
 import sys
 from pathlib import Path
+
+from .layout import TASK, TASK_FORM
 
 TYPES = ("feat", "fix", "perf", "refactor", "test", "docs", "build", "ci", "chore", "style", "revert")
 MAX_HEADER = 72
@@ -23,6 +25,7 @@ LOOSE_HEADER = re.compile(r"(?P<type>[a-z]+)(?:\((?P<scopes>[^()]*)\))?(?P<break
 GIT_GENERATED = re.compile(r"Merge |Revert \"|fixup! |squash! |amend! ")
 FOOTER = re.compile(r"BREAKING[ -]CHANGE:(.*)")
 TRAILER = re.compile(r"[A-Za-z][A-Za-z0-9-]*: ")
+TASK_TRAILER = re.compile(r"Task:(.*)", re.IGNORECASE)
 NEEDS_FOOTER = ("`!` needs a `BREAKING CHANGE:` footer naming the change: at a line's start, "
                 "its text on that line or the next")
 PREFIX = "commit message"
@@ -96,7 +99,16 @@ def check(message):
     if len(lines) > 1 and lines[1].strip():
         errors.append("second line must be blank")
     errors += breaking_change(lines)[1]
+    errors += task_trailers(lines)
     return errors
+
+
+def task_trailers(lines):
+    """The problems of a message's `Task:` trailers, in its last paragraph: each names a task."""
+    blank = max((index for index, line in enumerate(lines) if not line.strip()), default=0)
+    values = [match[1].strip() for match in map(TASK_TRAILER.fullmatch, lines[blank + 1:] if blank else []) if match]
+    return [f"the `Task:` trailer `{value}` names no task; write `Task: {TASK_FORM}`"
+            for value in values if not TASK.fullmatch(value)]
 
 
 def main(argv):

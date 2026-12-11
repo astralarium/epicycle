@@ -109,7 +109,8 @@ PLANNER_DUTIES = {
     "writes each issue file as a title line, a blank line and a standing-alone body":
         r"write one file per issue .*: the title line, a blank line, the body\. "
         r"- A body stands alone: it names no plan file or plan section\.",
-    "numbers a feature's tasks N.1 and on": r"A feature file numbers its tasks `N\.1`, `N\.2` and on",
+    "numbers a feature's tasks <repo>#N.1 and on": r"A feature file is one repo; it numbers its tasks `<repo>#N\.1`, "
+                                                  r"`<repo>#N\.2` and on",
     "names a sibling feature in Base by its branch": r"A Base naming a sibling feature names it by its branch",
     "writes a foundational change's release mark into its task's Interface field":
         r"A task carrying a foundational change holds its mark, before or after the next release, in its "
@@ -198,10 +199,10 @@ class AgentsTest(unittest.TestCase):
     def test_the_reviewer_agent_runs_nothing_of_a_fork_pr(self):
         self.assertRegex(flat(body(REVIEWER)), REVIEWER_DUTIES["runs nothing of a fork PR"])
 
-    def test_the_skills_briefs_name_the_feature_issue_and_the_task_and_state_no_duty_an_agent_file_states(self):
+    def test_the_skills_briefs_name_the_task_and_its_repos_issue_and_state_no_duty_an_agent_file_states(self):
         text = flat(body(DELIVER))
-        self.assertIn("Briefs name the feature issue and the task, and point at files; a fix brief adds the findings "
-                      "by ID.", text)
+        self.assertIn("Briefs name the task, `<repo>#<n>.<k>`, and its repo's issue, and point at files; a fix brief "
+                      "adds the findings by ID.", text)
         for pattern in list(IMPLEMENTER_DUTIES.values()) + list(REVIEWER_DUTIES.values()):
             with self.subTest(duty=pattern):
                 self.assertNotRegex(text, pattern)
@@ -296,7 +297,7 @@ class AgentsTest(unittest.TestCase):
 
     def test_the_planner_agent_writes_each_issue_file_as_a_title_line_a_blank_line_and_a_body_standing_alone_its_tasks_numbered_n_1_and_on(self):
         for duty in ("writes each issue file as a title line, a blank line and a standing-alone body",
-                     "numbers a feature's tasks N.1 and on", "names a sibling feature in Base by its branch"):
+                     "numbers a feature's tasks <repo>#N.1 and on", "names a sibling feature in Base by its branch"):
             with self.subTest(duty=duty):
                 self.assertPlannerDuty(duty)
 
