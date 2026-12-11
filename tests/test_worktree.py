@@ -178,14 +178,52 @@ class WorktreeAddTest(WorktreeTestCase):
                 self.assertEqual(git("branch", "--show-current", cwd=ws / "feat-x" / repo), "feat/x")
         self.assertEqual(git("branch", "--show-current", cwd=ws / "feat-x" / "docs"), "")
 
-    def test_epc_worktree_add_refuses_a_new_branch_whose_name_the_remote_already_holds(self):
+    def test_epc_worktree_add_takes_a_branch_patch_1_that_origin_holds(self):
+        ws = self.workspace("app")
+        tip = self.push_commit("app", "patch-1")
+        out = self.epc("worktree", "add", "patch-1", cwd=ws).stdout
+        feature = ws / "patch-1" / "app"
+        self.assertIn(f"epc: added {feature} on patch-1 from origin/patch-1", out)
+        self.assertEqual(git("branch", "--show-current", cwd=feature), "patch-1")
+        self.assertEqual(self.head("HEAD", feature), tip)
+        self.assertEqual(self.branch_config("branch.patch-1.remote", feature), "origin")
+        self.assertEqual(self.branch_config("branch.patch-1.merge", feature), "refs/heads/patch-1")
+
+    def test_epc_worktree_add_refuses_a_base_for_a_branch_origin_holds_adding_no_worktree(self):
         ws = self.workspace("app")
         self.push_commit("app", "feat/x")
-        stderr = self.refused("feat/x", cwd=ws)
-        self.assertEqual(stderr, "epc worktree add: the origin of app holds a branch feat/x; "
-                                 "name the feature another branch\n")
+        stderr = self.refused("feat/x", "--base", "main", cwd=ws)
+        self.assertEqual(stderr, "epc worktree add: feat/x exists on origin; drop --base\n")
         self.assertFalse((ws / "feat-x").exists())
         self.assertEqual(git("branch", "--list", "feat/x", cwd=ws / "main" / "app"), "")
+
+    def test_epc_worktree_add_refuses_a_new_branch_fix_x_a_new_branch_epic_x_and_a_new_branch_feat_adding_no_worktree(self):
+        ws = self.workspace("app")
+        types = "feat, fix, perf, refactor, test, docs, build, ci, chore, style, revert"
+        before = sorted(ws.iterdir())
+        for branch in ("fix-x", "epic/x", "feat/"):
+            with self.subTest(branch=branch):
+                stderr = self.refused(branch, cwd=ws)
+                self.assertEqual(stderr, "epc worktree add: 'feat/' is no valid branch name\n" if branch == "feat/"
+                                 else f"epc worktree add: {branch} is no feature name; name it "
+                                      f"<type>/<slug>, the type one of {types}\n")
+                self.assertEqual(sorted(ws.iterdir()), before)
+                self.assertEqual(self.branches(ws), ["main"])
+                self.assertEqual(len(git("worktree", "list", cwd=ws / "main" / "app").splitlines()), 1)
+
+    def test_epc_worktree_add_takes_a_new_branch_feat_x_and_fix_a_b(self):
+        ws = self.workspace("app")
+        for branch in ("feat/x", "fix/a/b"):
+            with self.subTest(branch=branch):
+                self.epc("worktree", "add", branch, cwd=ws)
+                feature = ws / branch.replace("/", "-") / "app"
+                self.assertEqual(git("branch", "--show-current", cwd=feature), branch)
+
+    def test_epc_worktree_add_takes_an_existing_local_branch_outside_type_slug_as_it_is(self):
+        ws = self.workspace("app")
+        git("branch", "patch-1", cwd=ws / "main" / "app")
+        self.epc("worktree", "add", "patch-1", cwd=ws)
+        self.assertEqual(git("branch", "--show-current", cwd=ws / "patch-1" / "app"), "patch-1")
 
     def test_epc_worktree_add_takes_an_existing_local_branch_as_it_is(self):
         ws = self.workspace("app")
@@ -495,13 +533,27 @@ class PeerTest(WorktreeTestCase):
         self.assertEqual(git("rev-parse", "--show-toplevel", cwd=task / ".." / "lib"),
                          str(ws / ".tasks" / "feat-x" / "app-1.1" / "lib"))
 
+    def test_epc_worktree_add_takes_a_branch_patch_1_that_origin_holds_into_a_clean_peer_tracking_it(self):
+        ws = self.workspace("app", "lib")
+        self.push_commit("app", "patch-1")
+        tip = self.push_commit("lib", "patch-1")
+        self.epc("worktree", "add", "patch-1", "--repo", "app", cwd=ws)
+        lib = ws / "patch-1" / "lib"
+        out = self.epc("worktree", "add", "patch-1", "--repo", "lib", cwd=ws).stdout
+        self.assertIn(f"epc: put the peer {lib} on patch-1 from origin/patch-1", out)
+        self.assertEqual(git("branch", "--show-current", cwd=lib), "patch-1")
+        self.assertEqual(self.head("HEAD", lib), tip)
+        self.assertIsNone(self.peer_lock(lib))
+        self.assertEqual(self.branch_config("branch.patch-1.remote", lib), "origin")
+        self.assertEqual(self.branch_config("branch.patch-1.merge", lib), "refs/heads/patch-1")
+
     def test_epc_worktree_add_puts_a_clean_peer_on_the_features_branch_and_unlocks_it(self):
         ws = self.workspace("app", "lib")
         self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
         lib = ws / "feat-x" / "lib"
         (lib / "draft.txt").write_text("draft\n")
         self.assertEqual(self.refused("feat/x", "--repo", "lib", cwd=ws),
-                         f"epc worktree add: the peer {lib} holds uncommitted changes; discard them\n")
+                         f"epc worktree add: the peer {lib} holds uncommitted changes; the user discards them\n")
         (lib / "draft.txt").unlink()
         out = self.epc("worktree", "add", "feat/x", "--repo", "lib", cwd=ws).stdout
         self.assertIn(f"epc: put the peer {lib} on the new branch feat/x from main", out)
@@ -511,14 +563,14 @@ class PeerTest(WorktreeTestCase):
         self.assertEqual(sorted(p.name for p in (ws / "main" / "lib" / ".git" / "worktrees").iterdir()), ["feat-x"])
         self.assertEqual(git("status", "--porcelain", cwd=lib), "")
 
-    def test_epc_worktree_add_refuses_to_take_over_a_peer_holding_commits_no_branch_holds(self):
+    def test_epc_worktree_add_refuses_a_peer_holding_commits_off_a_branch_naming_git_c_peer_branch(self):
         ws = self.workspace("app", "lib")
         self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
         lib = ws / "feat-x" / "lib"
         self.commit(lib)
         self.assertEqual(self.refused("feat/x", "--repo", "lib", cwd=ws),
                          f"epc worktree add: the peer {lib} holds commits no branch holds; keep them on a branch: "
-                         f"git -C {lib} switch -c <branch>\n")
+                         f"git -C {lib} branch <name>\n")
         self.assertEqual(self.peer_lock(lib), "epicycle peer")
 
     def test_epc_worktree_remove_refuses_a_peer_holding_commits_no_branch_holds(self):
@@ -640,11 +692,14 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.assertIn(f"checkout.teardown exited 3 in {feature}: exit 3; the worktree stays", stderr)
         self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
 
-    def test_epc_worktree_remove_refuses_a_worktree_with_uncommitted_changes(self):
+    def test_epc_worktree_remove_refuses_a_feature_worktree_holding_uncommitted_changes_as_the_users_to_move_or_discard(self):
         ws, feature = self.feature()
+        (feature / "README.md").write_text("staged\n")
+        git("add", "README.md", cwd=feature)
         (feature / "draft.txt").write_text("draft\n")
         self.assertEqual(self.refused("feat/x", cwd=ws, action="remove"),
-                         f"epc worktree remove: {feature} holds uncommitted changes; commit or discard them\n")
+                         f"epc worktree remove: {feature} holds uncommitted changes; the user moves or discards "
+                         f"them\n")
         self.assertTrue((feature / "draft.txt").exists())
         self.assertFalse(self.log.exists())
 
@@ -739,6 +794,16 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.assertIn(f"; the removal of {feature} tests against the local refs", out)
         self.assertFalse((ws / "feat-x").exists())
 
+    def test_epc_worktree_remove_and_epc_worktree_add_refuse_a_peer_holding_uncommitted_changes_as_the_users_to_discard(self):
+        ws = self.workspace("app", "lib")
+        self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
+        lib = ws / "feat-x" / "lib"
+        (lib / "draft.txt").write_text("draft\n")
+        refusal = f"the peer {lib} holds uncommitted changes; the user discards them\n"
+        self.assertIn(refusal, self.refused("feat/x", cwd=ws, action="remove"))
+        self.assertEqual(self.refused("feat/x", "--repo", "lib", cwd=ws), f"epc worktree add: {refusal}")
+        self.assertTrue((ws / "feat-x" / "app").is_dir())
+
     def test_epc_worktree_remove_refuses_a_locked_worktree_before_any_teardown(self):
         ws, feature = self.feature()
         git("worktree", "lock", feature, cwd=ws / "main" / "app")
@@ -764,7 +829,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
         (other / "scratch.txt").write_text("uncommitted\n")
         self.log.unlink()
         self.assertEqual(self.refused("feat/x", "feat/y", cwd=ws, action="remove"),
-                         f"epc worktree remove: {other} holds uncommitted changes; commit or discard them\n")
+                         f"epc worktree remove: {other} holds uncommitted changes; the user moves or discards them\n")
         self.assertFalse(self.log.exists())
         self.assertTrue((feature / ".git").exists())
         (other / "scratch.txt").unlink()
@@ -960,7 +1025,7 @@ class SquashTest(WorktreeTestCase):
         ws, feature, checkout = self.task()
         git("switch", "-q", "--detach", cwd=feature)
         stderr = self.squash("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
-        self.assertIn(f"put it on its branch: git -C {feature} switch feat/x", stderr)
+        self.assertIn(f"the user switches it back: git -C {feature} switch feat/x", stderr)
         self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/app-1.1")
 
     def test_epc_worktree_squash_reapplies_a_task_onto_a_feature_branch_rebased_under_it(self):

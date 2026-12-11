@@ -171,14 +171,15 @@ class Plan:
     branch   the branch it checks out; None for a peer
     name     git's name of the worktree
     start    the revision a new branch, or a peer, starts at; None to take the existing branch
+    track    the new branch tracks its start, origin's branch of the same name
     config   branch config key -> value to write
     held     the target is a clean peer the worktree takes over
     source   a peer's start, as printed
     """
 
-    def __init__(self, repo, primary, target, branch, name, start=None, config=None, source=None):
+    def __init__(self, repo, primary, target, branch, name, start=None, config=None, source=None, track=False):
         self.repo, self.primary, self.target, self.branch = repo, primary, target, branch
-        self.name, self.start, self.config = name, start, config or {}
+        self.name, self.start, self.config, self.track = name, start, config or {}, track
         self.held, self.source = False, source
 
 
@@ -275,6 +276,15 @@ def check_branch(branch, primary):
         raise Failure(f"{branch!r} is no valid branch name")
 
 
+def check_feature_name(branch):
+    """Refuses a name outside `<type>/<rest>`, the type a commit type; check_branch refuses an empty
+    rest."""
+    kind, slash, _ = branch.partition("/")
+    if kind not in commit_message.TYPES or not slash:
+        raise Failure(f"{branch} is no feature name; name it <type>/<slug>, the type one of "
+                      f"{', '.join(commit_message.TYPES)}")
+
+
 def existing(primary, repo, branch, name, target):
     """The Plan of the worktree taking repo's existing local branch; refuses one checked out."""
     held = checked_out(primary, branch)
@@ -285,10 +295,11 @@ def existing(primary, repo, branch, name, target):
 
 def feature_plan(ws, repo, branch, base, based=None):
     """The Plan of repo's feature worktree on branch, after a fetch of origin. An existing local
-    branch is taken as it is; its config takes the base the feature issue's Base line gives, else
-    base where it holds none, refusing a different held base. A new branch starts from base, else
-    the issue's line's base, else origin's default branch; its config takes that base and its start
-    commit. Refuses a new branch origin holds and a base differing from the issue's line. based: the
+    branch is taken as it is, as is one origin alone holds: it starts at origin's, tracking it, and
+    refuses a base. Its config takes the base the feature issue's Base line gives, else base where
+    it holds none, refusing a different held base. A new branch, refused outside `<type>/<slug>`,
+    starts from base, else the issue's line's base, else origin's default branch; its config takes
+    that base and its start commit. Refuses a base differing from the issue's line. based: the
     tracking.Based of the feature."""
     primary = layout.path(ws, repo)
     check_branch(branch, primary)
@@ -300,8 +311,15 @@ def feature_plan(ws, repo, branch, base, based=None):
         refusal = based.refusal(repo, base_of(primary, repo, base)[0])
         if refusal:
             raise Failure(refusal)
-    if has_ref(primary, f"refs/heads/{branch}"):
+    local, remote = f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"
+    plan = None
+    if has_ref(primary, local):
         plan = existing(primary, repo, branch, name, target)
+    elif has_ref(primary, remote):
+        if base is not None:
+            raise Failure(f"{branch} exists on origin; drop --base")
+        plan = Plan(repo, primary, target, branch, name, start=remote, track=True)
+    if plan is not None:
         if base is None and issue_base is not None:
             plan.config[BASE_KEY] = issue_base
         elif base is not None:
@@ -310,8 +328,7 @@ def feature_plan(ws, repo, branch, base, based=None):
                 raise Failure(f"{branch} of {repo} holds the base {held}; it keeps it")
             plan.config[BASE_KEY] = found
         return plan
-    if has_ref(primary, f"refs/remotes/origin/{branch}"):
-        raise Failure(f"the origin of {repo} holds a branch {branch}; name the feature another branch")
+    check_feature_name(branch)
     if base is not None:
         found = base_of(primary, repo, base)
     elif issue_base is not None:
@@ -344,7 +361,8 @@ def take_over(plan):
     if plan.start is None:
         git("switch", "-q", plan.branch, cwd=plan.target)
     else:
-        git("switch", "-q", "--no-track", "-c", plan.branch, plan.start, cwd=plan.target)
+        git("switch", "-q", "--track" if plan.track else "--no-track", "-c", plan.branch, plan.start,
+            cwd=plan.target)
     git("worktree", "unlock", str(plan.target), cwd=plan.primary)
     admin = layout.gitdir_of(plan.target)
     renamed = admin.parent / plan.name
@@ -372,7 +390,8 @@ def create(plan):
         if plan.start is None:
             git("worktree", "add", "-q", str(staged), plan.branch, cwd=plan.primary)
         else:
-            git("worktree", "add", "-q", "--no-track", "-b", plan.branch, str(staged), plan.start, cwd=plan.primary)
+            git("worktree", "add", "-q", "--track" if plan.track else "--no-track", "-b", plan.branch, str(staged),
+                plan.start, cwd=plan.primary)
         git("worktree", "move", str(staged), str(plan.target), cwd=plan.primary)
     finally:
         for folder in reversed(made):
@@ -385,10 +404,10 @@ def create(plan):
 def check_peer(target):
     """Refuses the peer at target holding uncommitted changes or commits no branch holds."""
     if git("status", "--porcelain", cwd=target):
-        raise Failure(f"the peer {target} holds uncommitted changes; discard them")
+        raise Failure(uncommitted(target, "peer"))
     if git("rev-list", "-1", "HEAD", "--not", "--branches", "--remotes", cwd=target):
         raise Failure(f"the peer {target} holds commits no branch holds; keep them on a branch: "
-                      f"git -C {target} switch -c <branch>")
+                      f"git -C {target} branch <name>")
 
 
 def take_peer(plan):
@@ -426,7 +445,9 @@ def add_all(ws, plans, base=None):
         if plan.branch is None:
             print(f"epc: added the peer {plan.target} at {plan.source}")
         else:
-            how = f"the new branch {plan.branch} from {plan.config.get(BASE_KEY, base)}" if plan.start else plan.branch
+            how = (f"{plan.branch} from origin/{plan.branch}" if plan.track
+                   else f"the new branch {plan.branch} from {plan.config.get(BASE_KEY, base)}" if plan.start
+                   else plan.branch)
             print(f"epc: {'put the peer' if plan.held else 'added'} {plan.target} on {how}")
         sys.stdout.flush()
         try:
@@ -683,7 +704,7 @@ def removal(ws, repo, feature, task, listed, fetch=True, remote_base=False, land
     if found.locked and not found.peer:
         raise Failure(f"git holds {target} locked; unlock it: git -C {primary} worktree unlock {target}")
     if present and git("status", "--porcelain", cwd=target):
-        raise Failure(f"{target} holds uncommitted changes; commit or discard them")
+        raise Failure(uncommitted(target, "peer" if found.peer else "feature" if task is None else "task"))
     held = checked_out_submodules(target) if present else []
     if held:
         raise Failure(f"{target} holds the checked-out submodules {', '.join(held)}; deinit them: "
@@ -802,7 +823,8 @@ def ending(ws, repo, feature, rerun):
             return Removal(name, primaries[name], target, None, peer=True, force=True)
         branch = feature if task is None else task_branch(feature, task)
         if found.branch not in (None, branch) and (name == repo or task is not None):
-            refusals.append(f"{target} has {found.branch} checked out in place of {branch}; switch it back: "
+            who = "switch it back" if task is not None else "the user switches it back"
+            refusals.append(f"{target} has {found.branch} checked out in place of {branch}; {who}: "
                             f"git -C {target} switch {branch}, then run {rerun}")
         return Removal(name, primaries[name], target, found.branch, force=True)
 
@@ -1078,20 +1100,32 @@ def check_landing(primary, repo, feature, checkout, landing_at):
     worktree at landing_at holds feature, and both are clean."""
     check_feature_worktree(primary, repo, feature, landing_at)
     if git("status", "--porcelain", cwd=checkout):
-        raise Failure(f"{checkout} holds uncommitted changes; commit or discard them")
+        raise Failure(uncommitted(checkout, "task"))
 
 
 def check_feature_worktree(primary, repo, feature, landing_at):
     """Refuses a feature worktree of repo at landing_at that is missing, off feature or unclean."""
     held = checked_out(primary, feature)
     if held is None and is_detached(landing_at):
-        raise Failure(f"{feature} of {repo} lands in its feature worktree {landing_at}, which is detached; put it on "
-                      f"its branch: git -C {landing_at} switch {feature}")
+        raise Failure(f"{feature} of {repo} lands in its feature worktree {landing_at}, which is detached; the user "
+                      f"switches it back: git -C {landing_at} switch {feature}")
     if held is None or os.path.realpath(held) != os.path.realpath(landing_at):
         raise Failure(f"{feature} of {repo} lands in its feature worktree {landing_at}; add it: "
                       f"epc worktree add {feature} --repo {repo}")
     if git("status", "--porcelain", cwd=landing_at):
-        raise Failure(f"{landing_at} holds uncommitted changes; commit or discard them")
+        raise Failure(uncommitted(landing_at, "feature"))
+
+
+def uncommitted(checkout, kind):
+    """The refusal of checkout, a peer, feature worktree or task worktree by kind, holding uncommitted
+    changes."""
+    if kind == "peer":
+        return f"the peer {checkout} holds uncommitted changes; the user discards them"
+    if kind == "feature":
+        return f"{checkout} holds uncommitted changes; the user moves or discards them"
+    if kind == "task":
+        return f"{checkout} holds uncommitted changes; commit or discard them"
+    raise ValueError(f"no checkout kind {kind}")
 
 
 def push(primary, feature, landing_at):

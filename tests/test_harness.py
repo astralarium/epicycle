@@ -156,14 +156,49 @@ class HarnessTest(unittest.TestCase):
                 self.assertEqual(self.guard(ws, "--cwd", ws, "--", f"cd {plain} && {command}").returncode, 0)
                 self.assertEqual(self.guard(ws, "--cwd", ws / "main" / "app", "--", command).returncode, 2)
 
-    def test_epc_guard_blocks_a_command_when_its_kit_fails_to_run(self):
+    def launched_guard(self, ws, command):
+        return self.piped([sys.executable, "-B", "-c", LAUNCHER, "guard", "--cwd", ws / "main" / "app", "--", command],
+                          ws, "")
+
+    def assert_warned_once(self, result, error):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        line, = result.stderr.splitlines()
+        self.assertRegex(line, rf"^epc guard: .*{error}.*; the guard passes until it is fixed$")
+
+    def test_epc_guard_passes_git_stash_with_one_warning_line_where_the_workspace_pins_a_version_whose_folder_is_missing(self):
         ws = self.workspace()
         config = json.loads((ws / "epicycle.json").read_text())
         config["version"] = "v9.9.9"
         (ws / "epicycle.json").write_text(json.dumps(config))
-        result = self.piped([sys.executable, "-B", "-c", LAUNCHER, "guard", "--cwd", ws, "--", "git status"], ws, "")
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn("the guard fails closed", result.stderr)
+        self.assert_warned_once(self.launched_guard(ws, "git stash"), "v9.9.9 is missing")
+
+    def test_epc_guard_passes_git_stash_with_one_warning_line_where_the_workspace_pins_main_and_no_primary_checkout_holds_the_kit(self):
+        ws = self.workspace()
+        config = json.loads((ws / "epicycle.json").read_text())
+        config["version"] = "main"
+        config.pop("commit", None)
+        (ws / "epicycle.json").write_text(json.dumps(config))
+        self.assert_warned_once(self.launched_guard(ws, "git stash"), "no primary checkout holds bin/epc")
+
+    def test_epc_guard_passes_git_stash_with_one_warning_line_where_the_workspaces_epicycle_json_is_not_valid_json(self):
+        ws = self.workspace()
+        (ws / "epicycle.json").write_text("{")
+        self.assert_warned_once(self.launched_guard(ws, "git stash"), "is not valid JSON")
+
+    def test_epc_guard_passes_a_command_whose_cd_target_lies_in_another_workspace_with_an_invalid_epicycle_json_warning_once(self):
+        ws = self.workspace()
+        other = self.outside / "other"
+        (other / "main" / "app").mkdir(parents=True)
+        (other / "epicycle.json").write_text("{")
+        target = other / "main" / "app"
+        command = f"cd {target} && git stash && cd {other} && git reset --hard && cd {target} && git stash"
+        self.assert_warned_once(self.launched_guard(ws, command), "is not valid JSON")
+        self.assertEqual(self.launched_guard(ws, "git stash").returncode, 2)
+
+    def test_the_bin_epc_guard_paragraph_names_a_linked_worktree_of_a_workspaces_repo_and_an_unresolved_target_as_guarded(self):
+        text = " ".join(EPC.read_text().split("epc guard --cwd <dir> -- <command>\n", 1)[1].split("\n\n", 1)[0].split())
+        self.assertIn("a target outside every workspace passes, but for a linked worktree of a workspace's repo, "
+                      "and an unresolved target is guarded.", text)
 
     def test_epc_guard_blocks_a_command_when_its_kits_guard_module_raises_at_import(self):
         ws = self.workspace()

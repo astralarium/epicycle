@@ -2508,6 +2508,17 @@ class FinishTest(AdoptTestCase):
         self.assertTrue(task.exists())
         self.assertNotIn("Ended", self.issue()["body"])
 
+    def test_epc_setup_end_refuses_a_feature_worktree_holding_another_branch_naming_the_users_switch_back(self):
+        self.adoptable("lib")
+        self.apply(adopting("lib"))
+        feature = self.ws / "chore-epicycle" / "lib"
+        git("switch", "-q", "-c", "feat/precious", cwd=feature)
+        result = self.end("lib", ok=False)
+        self.assertIn(f"epc setup: {feature} has feat/precious checked out in place of chore/epicycle; the user "
+                      f"switches it back: git -C {feature} switch chore/epicycle, then run epc setup --end lib\n",
+                      result.stderr)
+        self.assertTrue(feature.exists())
+
     def test_epc_setup_end_closes_the_repos_open_adoption_pr_and_marks_its_task_line_ended(self):
         self.landed("lib", "web")
         writes = len(self.host.writes)

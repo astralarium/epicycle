@@ -842,7 +842,8 @@ def worktree_refusals(worktrees, moves, then):
                                f"bring it back, or prune it: git {git_at(tree.home)} worktree prune; then {then}", user=True))
         elif tree.outside and tree.branch is None:
             out.append(Refusal(f"the worktree {tree.path} is detached, and a branch names its folder",
-                               f"put it on a branch: git -C {tree.path} switch -c <branch>; then {then}", user=True))
+                               f"put it on a branch: git -C {tree.path} switch -c <branch>; then {then}",
+                               user=True))
         elif tree.outside and not tree.moves:
             out.append(Refusal(f"the branch {tree.branch} of the worktree {tree.path} takes a folder the layout "
                                "keeps", f"rename the branch: git -C {tree.path} branch -m <type>/<slug>; then {then}", user=True))

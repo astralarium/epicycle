@@ -56,8 +56,9 @@ epc host setup [--dry-run | --yes]
 epc worktree add <branch> [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
 epc worktree add --task <task> <feature branch> [--title <title>]
   Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers (default: all;
-  --peers names them). A new branch starts at --base (default: the feature issue's Base line, else
-  origin's default branch). --task adds the task worktree of `task/<branch>/<repo>-<n>.<k>` at
+  --peers names them). An existing branch, local or origin's, is taken as it is; a new one, named
+  `<type>/<slug>` with a commit type, starts at --base (default: the feature issue's Base line,
+  else origin's default branch). --task adds the task worktree of `task/<branch>/<repo>-<n>.<k>` at
   `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>`; --title titles its line.
 
 epc worktree squash <task> [<feature branch>] -m <message>
@@ -114,7 +115,10 @@ epc hook <name> [<git's arguments>]
 epc guard < <PreToolUse payload>
 epc guard --cwd <dir> -- <command>
   Judge an agent's command from its pre-command hook: exit 0 allows it, 2 blocks it with the
-  reason on stderr. A target outside a workspace passes.
+  reason on stderr. A command's target is a literal cd, pushd or git -C ahead of it, else the
+  session's directory; a target outside every workspace passes, but for a linked worktree of a
+  workspace's repo, and an unresolved target is guarded. A workspace whose epicycle.json or pin
+  fails passes every command with a warning; the guard failing to run blocks.
 
 An <item> is <n>, #<n>, <owner>/<repo>#<n> or its URL, on GitHub. A <task> is `<repo>#<n>.<k>`:
 task `<k>` of the repo's feature issue `<n>`. A <version> is a release, a tag vMAJOR.MINOR.PATCH

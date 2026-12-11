@@ -76,8 +76,8 @@ def push_refusals(remote, refs, default):
 
     default: returns the remote's default branch, refused any update, creation and deletion
     included; called only for a push naming a branch. A remote whose default branch cannot be
-    read (an empty remote, a failing ls-remote) refuses nothing: the first push to an empty
-    remote passes."""
+    read (an empty remote, a failing ls-remote) has none: the first push to an empty remote passes.
+    Every ref under refs/heads/task/ is refused: task branches stay local."""
     lines = [line for line in refs.splitlines() if line.split()]
     branches = any(len(line.split()) == 4 and line.split()[2].startswith("refs/heads/") for line in lines)
     protected = default() if branches else None
@@ -91,6 +91,9 @@ def push_refusals(remote, refs, default):
         if protected is not None and remote_ref == f"refs/heads/{protected}":
             out.append(f"refusing an update of {protected} on {remote}: it is the remote's default branch; "
                        f"the user's override is `git push --no-verify`")
+        elif remote_ref.startswith("refs/heads/task/"):
+            out.append(f"refusing {remote_ref} on {remote}: task branches stay local; land the task with "
+                       "epc worktree squash")
         elif ZERO.fullmatch(local_sha):
             out.append(f"refusing to delete {remote_ref} on {remote}")
         elif not ZERO.fullmatch(remote_sha) and not is_ancestor(remote_sha, local_sha):
