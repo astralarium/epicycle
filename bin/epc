@@ -15,8 +15,8 @@ epc setup [--plan | --apply | --end <repo>]
   action items and next step; a rerun resumes. It stops in one line at a failing checkout setup or
   check commit, or origin's chore/epicycle from a past adoption; it refuses empty stdin or stale
   answers, naming --plan, and, like --end, a missing Python 3.9+ or gh login. --end <repo> ends that
-  repo's adoption and closes its issue as not planned; it refuses a repo without an open adoption
-  issue or whose PR merged.
+  repo's adoption and closes its issue as not planned; it refuses a repo whose PR merged, and one
+  holding no open adoption issue or several.
 
 epc init [<dir>]
   Build an empty workspace in <dir> (default: here), pinned at the newest release.

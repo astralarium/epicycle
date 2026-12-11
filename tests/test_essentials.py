@@ -211,7 +211,7 @@ class EssentialsTest(KitTest):
                      "a past adoption",
                      "it refuses empty stdin or stale answers, naming --plan, and, like --end, a missing Python 3.9+ "
                      "or gh login",
-                     "it refuses a repo without an open adoption issue or whose PR merged"):
+                     "it refuses a repo whose PR merged, and one holding no open adoption issue or several"):
             with self.subTest(said=said):
                 self.assertIn(said, text)
 

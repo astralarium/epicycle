@@ -9,7 +9,7 @@ the issue's number:
     - [ ] <id> <title>: In progress (`task/<branch>/<repo>-<n>.<k>`)
     - [x] <id> <title>: <commit>    twelve hex digits
 
-A task naming another number gets no line.
+A task whose <n> names another issue gets no line.
 A line moves forward only: Planned (the status Planned, or none), In progress (any other unchecked
 status), done (checked).
 
@@ -658,8 +658,9 @@ def of_issue(issue, task):
 def skipped(issue, task, repo=None):
     """The line naming task, skipped for naming another issue than issue; repo: the repo of its open
     task folder, which adds the fix."""
-    line = f"{issue.reference}: skipped task {task}, which names issue #{layout.task_issue(task)}"
-    return line if repo is None else f"{line}; remove it and add it as {repo}#{issue.number}.{next_k(issue, repo)}"
+    line = f"{issue.reference}: no line for the task {task}, which names issue #{layout.task_issue(task)}"
+    return line if repo is None else (f"{line}; remove its task folder and add the task as "
+                                      f"{repo}#{issue.number}.{next_k(issue, repo)}")
 
 
 def next_k(issue, repo):

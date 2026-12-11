@@ -175,14 +175,14 @@ class TrackingTest(HostCase):
         run = self.epc("worktree", "squash", "lib#7.1", "feat/x", "-m", "feat: add the stray")
         self.assertEqual(git("log", "--format=%B", "-1", cwd=self.ws / "feat-x" / "lib"),
                          "feat: add the stray\n\nTask: lib#7.1")
-        self.assertIn("owner/lib#1: skipped task lib#7.1, which names issue #7\n", run.stdout)
+        self.assertIn("owner/lib#1: no line for the task lib#7.1, which names issue #7\n", run.stdout)
         self.assertEqual(self.body(f"/repos/{LIB}/issues/1"), "## Tasks\n\n- [ ] lib#1.1 First: Planned")
 
     def test_epc_sync_writes_no_line_for_a_task_trailer_whose_id_names_another_issue_number(self):
         self.lib_issue()
         self.commit(self.ws / "feat-x" / "lib", "feat: add the stray\n\nTask: lib#7.1")
         run = self.epc("sync")
-        self.assertIn("owner/lib#1: skipped task lib#7.1, which names issue #7\n", run.stdout)
+        self.assertIn("owner/lib#1: no line for the task lib#7.1, which names issue #7\n", run.stdout)
         self.assertEqual(self.body(f"/repos/{LIB}/issues/1"), "## Tasks\n\n- [ ] lib#1.1 First: Planned")
 
     def test_epc_sync_writes_no_line_for_an_open_task_folder_whose_id_names_another_issue_number(self):
@@ -191,7 +191,7 @@ class TrackingTest(HostCase):
         self.epc("worktree", "add", "--task", "lib#7.1", "feat/x", "--title", "Stray")
         self.host.down(False)
         run = self.epc("sync")
-        self.assertIn("owner/lib#1: skipped task lib#7.1, which names issue #7; remove it and add it as lib#1.2\n", run.stdout)
+        self.assertIn("owner/lib#1: no line for the task lib#7.1, which names issue #7; remove its task folder and add the task as lib#1.2\n", run.stdout)
         self.assertEqual(self.body(f"/repos/{LIB}/issues/1"), "## Tasks\n\n- [ ] lib#1.1 First: Planned")
 
     def test_epc_sync_writes_no_line_for_a_task_trailer_of_the_old_form(self):

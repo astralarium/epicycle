@@ -26,7 +26,7 @@ list what is missing and stop; --apply and --end refuse, naming the first.
 
 --end <repo> ends that repo's adoption and closes its issue as not planned: it closes the repo's PR,
 marks its task lines Ended, removes its worktrees and local branches. It refuses a repo whose PR
-merged or that holds no open adoption issue or more than one.
+merged, and one holding no open adoption issue or several.
 
 Usage: epc setup [--plan | --apply | --end <repo>], the answers as JSON on stdin
 
@@ -106,7 +106,7 @@ HOOK_FAILED = ("{name}: the commit's hook failed (the check or a block); its out
 # The stop of a repo whose origin holds the feature branch of an earlier adoption.
 STALE_BRANCH = f"{{name}}: origin holds {FEATURE} from an earlier adoption; stopped before {{before}}"
 # The status of a repo holding two or more open adoption issues.
-ISSUES = "{count} open adoption issues: {refs}"
+ISSUES = "open adoption issues {refs}"
 # The user's item closing all of them but one.
 ISSUES_ITEM = "close all but one of {name}'s adoption issues: {refs}"
 # The item the agent raises on the draft PR of a repo whose task holds no check.
@@ -162,10 +162,11 @@ WHY = {FORK: "{name} is a fork", NO_WRITE: "the gh login holds no write access t
 SYNC_STEP = "merged; epc sync"
 
 # The deliver skill's step on the adoption feature, which the closing names once setup's part is done: while
-# an adoption task waits to land, from its review.
-DELIVER = f"run the deliver skill on {FEATURE}; after the merges, run epc setup"
-REVIEW_DELIVER = (f"run the deliver skill on {FEATURE} from the review of each adoption task; after the merges, run "
-                  "epc setup")
+# an adoption task waits to land, from its review; {wait}: what setup's rerun also waits for.
+DELIVER_STEP = f"run the deliver skill on {FEATURE}{{review}}; after the merges, {{wait}}run epc setup"
+FROM_REVIEW = " from the review of each adoption task"
+DELIVER = DELIVER_STEP.format(review="", wait="")
+REVIEW_DELIVER = DELIVER_STEP.format(review=FROM_REVIEW, wait="")
 
 # setup's modes beside --end: plain, --plan, --apply.
 ASK, PLAN, APPLY = "ask", "plan", "apply"
@@ -409,18 +410,18 @@ class Host:
         return None, None
 
     def adoption(self, url):
-        """(the open adoption issue of a trusted author in the GitHub repo at url, why its issues went
-        unread, the refs of its open adoption issues); the issue is None where none or more than one is
-        open. A repo GitHub does not find holds none."""
+        """(the open adoption issue in the GitHub repo at url, why its issues went unread, the refs of
+        its open adoption issues: each trusted author's issue titled for FEATURE); the issue is None where
+        none or more than one is open. A repo GitHub does not find holds none."""
         host, name = provider.provider(url or "")
         if host is None:
             return None, None, ()
         try:
-            found = [item for item in self.session.open_items(name)
-                     if item.kind == "issue" and item.title == ISSUE_TITLE and self.session.trusted(name, item.author)]
+            found = [item for item in self.session.open_issues(name)
+                     if tracking.title_branch(item.title) == FEATURE and self.session.trusted(name, item.author)]
         except provider.HostError as error:
             if error.status != 404:
-                return None, f"its adoption issue is unread on GitHub: {error}", ()
+                return None, f"its adoption issues are unread on GitHub: {error}", ()
             return None, None, ()
         refs = tuple(item.reference for item in sorted(found, key=lambda item: item.number))
         return (Adoption.of(found[0]) if len(found) == 1 else None), None, refs
@@ -510,7 +511,7 @@ class Repo:
     pull: object = None  # its adoption PR's provider.Details
     task: str = None  # its adoption task's id
     adoption: object = None  # its open Adoption; None where none or two or more are open
-    issues: tuple = ()  # the refs of its open adoption issues; more than one is the user's item
+    issues: tuple = ()  # the refs of its open adoption issues; several are the user's item
     workspace: object = None  # the layout.Workspace holding it, in a workspace
     remote: bool = None  # whether its origin holds the adoption's feature branch; None until read
     added: bool = False  # given a url, the workspace yet to add it
@@ -538,19 +539,18 @@ class Repo:
         return self.filled(PROGRESS[self.stage]) if self.stage in PROGRESS else None
 
     @property
-    def doubled(self):
+    def several(self):
         """Whether it holds more than one open adoption issue."""
         return len(self.issues) > 1
 
     def refs(self):
         """Its open adoption issues' refs, joined."""
-        return " and ".join([", ".join(self.issues[:-1]), self.issues[-1]] if self.doubled else self.issues)
+        return " and ".join([", ".join(self.issues[:-1]), self.issues[-1]] if self.several else self.issues)
 
     def line(self):
         where = f" ({self.url})" if self.url else ""
         issue = f"adoption issue {self.adoption.url}" if self.adoption else None
-        issues = ISSUES.format(count={2: "two"}.get(len(self.issues), len(self.issues)),
-                               refs=self.refs()) if self.doubled else None
+        issues = ISSUES.format(refs=self.refs()) if self.several else None
         status = "; ".join(filter(None, (self.progress() or self.skip, self.unread, issues, issue))) or NOT_SET_UP
         return f"{self.name}{where}: {status}"
 
@@ -809,9 +809,9 @@ def workspace_repo(state, name, url, host):
     primary = layout.path(state.workspace, name)
     local = (primary / ".git").exists()
     if local and (primary / layout.CONFIG).is_file():
-        adoption, _, issues = host.adoption(url)
-        return Repo(name, url, local, SET_UP, primary=primary, stage=ADOPTED, adoption=adoption, issues=issues,
-                    workspace=state.workspace)
+        adoption, unread, issues = host.adoption(url)
+        return Repo(name, url, local, SET_UP, unread, primary=primary, stage=ADOPTED, adoption=adoption,
+                    issues=issues, workspace=state.workspace)
     skip, unread = host.offer(url)
     repo = Repo(name, url, local, skip, unread, primary=primary, workspace=state.workspace)
     if skip == SET_UP:
@@ -934,8 +934,8 @@ def questions(state, repos):
         out.append(("The URL of each repo to clone into the workspace, by its name", "none", "repos.<name>.url"))
         out.append(("Adopt the epicycle workflow in each repo cloned from a URL, or leave it unmanaged",
                     "adopt ({}) where it can", "repos.<name>.adopt"))
-    asked = [repo for repo in candidates(repos) if repo.adoption is None and not repo.doubled]
-    offered = [repo for repo in candidates(repos) if repo in asked or (
+    asked = [repo for repo in candidates(repos) if repo.adoption is None and not repo.several]
+    offered = [repo for repo in candidates(repos) if repo in asked or repo.several or (
         repo.adoption is not None and repo.stage in (None, BRANCH))]
     for repo in offered:
         if repo in asked:
@@ -1044,9 +1044,10 @@ def check_answers(state, answers, repos, mode):
             raise misfit(f"repos.{name}.adopt: {name} is yet to clone and takes no keys now",
                          "adopt it with {}; the agent proposes its check on its PR", mode)
     for repo in repos:
-        if repo.offered and repo.doubled and answers.repos.get(repo.name, {}).get("adopt") is False:
+        if repo.offered and repo.several and answers.repos.get(repo.name, {}).get("adopt") is False:
             raise misfit(f"repos.{repo.name}.adopt is false, yet {repo.name} holds open adoption issues {repo.refs()}",
-                         "close all but one, then adopt it or end its adoption", mode)
+                         "close all but one of them, then adopt it, or on the user's word end its adoption: "
+                         f"{end_command(repo.name)}", mode)
         if repo.offered and repo.adoption is not None and repo.stage != ENDING and (
                 answers.repos.get(repo.name, {}).get("adopt") is False):
             raise misfit(f"repos.{repo.name}.adopt is false, yet {repo.name}'s adoption is open: {repo.adoption.url}",
@@ -1161,14 +1162,14 @@ def adoption_steps(state, repos, answers):
     steps, those adopted already and those skipped."""
     adopted = [repo for repo in repos if repo.name in answers.adopted]
     adopting = working(repos, answers.adopted)
-    steps = [f"open {repo.name}'s adoption issue in {provider.provider(repo.url)[1]}" for repo in adopting
-             if repo.adoption is None and repo.stage is None and not repo.unread and not repo.doubled]
     built = [repo for repo in adopting if unbuilt(repo, answers)]
+    unread = [repo.name for repo in built if repo.unread]
+    waits = " and ".join(filter(None, (f"setup reads {', '.join(unread)}" if unread else None,
+                                       issues_wait(held_by_issues(built)))))
+    waits = f", once {waits}" if waits else ""
+    steps = [f"open {repo.name}'s adoption issue in {provider.provider(repo.url)[1]}{waits}" for repo in adopting
+             if repo.adoption is None and repo.stage is None and not repo.unread and not repo.several]
     if built:
-        unread = [repo.name for repo in built if repo.unread]
-        waits = " and ".join(filter(None, (f"setup reads {', '.join(unread)}" if unread else None,
-                                           doubled_wait(doubled(built)) if doubled(built) else None)))
-        waits = f", once {waits}" if waits else ""
         steps.append(f"adopt {', '.join(repo.name for repo in built)} on {FEATURE}{waits}")
     steps += [f"{repo.name}: {remaining(repo, answers)}" for repo in adopting]
     steps += [f"{repo.name}: {repo.skip}; no step" for repo in adopted if repo.stage == ADOPTED]
@@ -1254,10 +1255,12 @@ def workspace_plan_lines(state, answers, repos):
     steps += [f"the user's item: {item}" for item in issue_items(repos) + state.doctor.user_items()]
     steps += [f"the agent's item: {item}" for item in state.doctor.settings_items()]
     steps += [f"the agent's item from epc doctor: {item}" for item in state.doctor.items()]
-    steps += [f"{repo.name}: {SYNC_STEP}" for repo in repos if repo.stage == MERGED]
+    sync_wait = issues_wait(held_by_issues(repos))
+    steps += [f"{repo.name}: {SYNC_STEP}" + (f", once {sync_wait}" if sync_wait else "")
+              for repo in awaiting_sync(repos)]
     steps += adoption_steps(state, repos, answers)
     pending = bool(state.update or add_steps(root, repos) or moves_of(state, answers, PLAN)[0] or state.doctor.fixes()
-                   or any(repo.stage == MERGED for repo in repos)
+                   or (awaiting_sync(repos) and not sync_wait)
                    or any(unbuilt(repo, answers) for repo in adopting))
     return out + [f"  {step}" for step in steps] + plan_closing(state, repos, answers, held, pending)
 
@@ -1384,14 +1387,15 @@ def apply_workspace(held, given, host):
         run_epc(shlex.split(fix)[1:], state.folder, AGAIN)
     if fixes:
         state, repos = examine_workspace(held, host)
-    if (not awaits_github(state, repos, answers.adopted) and not doubled(working(repos, answers.adopted))
+    if (not awaits_github(state, repos, answers.adopted) and not held_by_issues(working(repos, answers.adopted))
             and building(repos, answers.adopted)):
         try:
             adopt(state, repos, answers, host, AGAIN)
         except Stopped as stop:
             return [str(stop)]
         state, repos = examine_workspace(held, host)
-    if any(repo.stage == MERGED for repo in repos):
+    # epc sync refuses while any repo holds several issues titled for the feature.
+    if awaiting_sync(repos) and not held_by_issues(repos):
         run_epc(["sync"], state.folder, AGAIN)
         state, repos = examine_workspace(held, host)
     out = found_lines(state, repos) + elsewhere
@@ -1594,7 +1598,7 @@ def blocked(state, repos):
     """The repos before their task branch whose origin holds the adoption's feature branch, which no
     open adoption owns: the user deletes it before the adoption starts there. None whose adoption
     issue or PRs went unread, where that branch may be a running adoption's."""
-    return [repo for repo in repos if repo.stage is None and repo.unread is None and not repo.doubled
+    return [repo for repo in repos if repo.stage is None and repo.unread is None and not repo.several
             and remote_branch(repo)]
 
 
@@ -1603,20 +1607,25 @@ def awaits_github(state, repos, names):
     return any(repo.unread for repo in working(repos, names))
 
 
-def doubled(repos):
-    """The repos of repos before their adoption merged holding two or more open adoption issues."""
-    return [repo for repo in repos if repo.doubled and repo.stage != ADOPTED]
+def awaiting_sync(repos):
+    """The repos of repos whose adoption merged, waiting for epc sync."""
+    return [repo for repo in repos if repo.stage == MERGED]
+
+
+def held_by_issues(repos):
+    """The repos of repos holding two or more open adoption issues."""
+    return [repo for repo in repos if repo.several]
 
 
 def issue_items(repos):
     """The user's item of each repo holding two or more open adoption issues."""
-    return [ISSUES_ITEM.format(name=repo.name, refs=repo.refs()) for repo in doubled(repos)]
+    return [ISSUES_ITEM.format(name=repo.name, refs=repo.refs()) for repo in held_by_issues(repos)]
 
 
-def doubled_wait(repos):
-    """What the adoption waits for while repos each hold two or more open adoption issues."""
+def issues_wait(repos):
+    """The user's close of the adoption issues of repos that the steps wait for; None for none."""
     owners = " and ".join(f"{repo.name}'s" for repo in repos)
-    return f"the user closes all but one of {owners} adoption issues"
+    return f"the user closes all but one of {owners} adoption issues" if repos else None
 
 
 def delete_item(repo, verb="delete"):
@@ -1653,10 +1662,21 @@ def confirm_line(answers, held=()):
 def closing(state, repos, answers, mode, asked=(), held=()):
     """The line closing the output of mode, ASK, PLAN or APPLY, read from the live state: a refusal's
     fix; the questions asked; the rerun once the user deletes the remote branch of the repos held; the
-    user's confirmation of a plan starting an adoption; the rerun of an adoption's --end; the deliver
-    skill's step once each adoption repo is past setup's part; else the next step's command, None for
-    a settled workspace with nothing left. A plan's command holds its JSON."""
+    user's confirmation of a plan starting an adoption; the waits of the repos adopted, on GitHub and on
+    the user's close of their adoption issues; the rerun of an adoption's --end; the deliver skill's
+    step once each adoption repo is past setup's part; else the next step's command, None for a settled
+    workspace with nothing left. Each line also names the wait on the close of the adoption issues of
+    repos the answers leave out. A plan's command holds its JSON."""
     command = {ASK: ASK_COMMAND, PLAN: PLAN_COMMAND}.get(mode, AGAIN)
+    issues = issues_wait(held_by_issues(repos))
+
+    def run(*waits, apart=False):
+        """The rerun once waits hold, the issues wait joined, or apart in its own clause."""
+        waits = [wait for wait in (*waits, issues) if wait]
+        return f"once {(', and once ' if apart else ' and ').join(waits)}, run {command}" if waits else f"run {command}"
+
+    then = f"; then, once {issues}, run {command}" if issues else ""
+
     outside = state.kind != WORKSPACE
     if outside and refusals(state):
         return {ASK: "Fix each refusal, then run epc setup again.",
@@ -1667,33 +1687,34 @@ def closing(state, repos, answers, mode, asked=(), held=()):
     if held:
         if mode == PLAN and starts(repos, answers):
             return confirm_line(answers, held)
-        return f"Next, once {deletion(held)}, run {command}"
+        return f"Next, {run(deletion(held))}"
     if outside or (mode == PLAN and starts(repos, answers)):
         return confirm_line(answers)
-    if awaits_github(state, repos, answers.adopted or ()):
-        return f"Next, once GitHub answers, run {command}"
-    held_up = doubled(working(repos, answers.adopted or ()))
-    if held_up:
-        return f"Next, once {doubled_wait(held_up)}, run {command}"
+    names = answers.adopted or ()
+    if awaits_github(state, repos, names):
+        return f"Next, {run('GitHub answers')}"
+    if held_by_issues(working(repos, names)):
+        return f"Next, {run()}"
     ending = [repo.name for repo in repos if repo.stage == ENDING]
     if ending:
-        return f"Next, rerun {' and '.join(map(end_command, ending))}"
+        return f"Next, rerun {' and '.join(map(end_command, ending))}{then}"
     left = [repo for repo in repos if repo.adoption is not None and repo.stage not in (MERGED, ADOPTED)]
     if any(repo.stage in DELIVERS for repo in left) and not any(unbuilt(repo, answers) for repo in left) and not any(
             repo.stage == MERGED for repo in repos):
-        return f"Next, {REVIEW_DELIVER if any(repo.stage == TASK for repo in left) else DELIVER}"
+        review = FROM_REVIEW if any(repo.stage == TASK for repo in left) else ""
+        return f"Next, {DELIVER_STEP.format(review=review, wait=f'and once {issues}, ' if issues else '')}"
     closed = [repo.name for repo in repos if repo.stage == CLOSED]
     if closed:
-        return f"Next, {reopen_waits(closed)}, run {command}"
+        return f"Next, {run(reopen_waits(closed), apart=True)}"
     if state.doctor.items():
-        return f"Next, act on the agent's items, then run {command}"
+        return f"Next, act on the agent's items, then {run()}"
     if state.doctor.settings():
-        return f"Next, on the user's word, {settings_step(state.doctor.settings())}"
+        return f"Next, on the user's word, {settings_step(state.doctor.settings())}{then}"
     if state.doctor.unread():
-        return f"Next, once the user acts on their items, run {command}"
+        return f"Next, {run('the user acts on their items')}"
     if settled(state, repos):
         return None
-    return f"Next, run {command}"
+    return f"Next, {run()}"
 
 
 def starts(repos, answers):
@@ -1712,17 +1733,18 @@ def settings_step(names):
 def reopen_waits(names):
     """What the next step waits for while the PRs of the repos names are closed unmerged."""
     if len(names) == 1:
-        return f"once the user reopens {names[0]}'s PR or asks to end {names[0]}'s adoption"
+        return f"the user reopens {names[0]}'s PR or asks to end {names[0]}'s adoption"
     owners = " and ".join(f"{name}'s" for name in names)
-    return f"once the user reopens or asks to end each of {owners} adoption PRs"
+    return f"the user reopens or asks to end each of {owners} adoption PRs"
 
 
 def settled(state, repos):
     """Whether the workspace leaves setup nothing: no adoption open, no pin update, no fix or item of
-    doctor's, no merged repo waiting for epc sync, each repo read."""
+    doctor's, no merged repo waiting for epc sync, no repo holding several adoption issues, each repo
+    read, set-up ones aside."""
     return (state.kind == WORKSPACE and state.update is None and not state.doctor.pending
-            and not doubled(repos)
-            and not any((repo.adoption and repo.stage != ADOPTED) or repo.stage == MERGED or repo.unread for repo in repos))
+            and not held_by_issues(repos) and not any(
+                (repo.adoption or repo.unread) and repo.stage != ADOPTED or repo.stage == MERGED for repo in repos))
 
 
 def ended_body(text, name):
@@ -1744,7 +1766,7 @@ def end_adoption(state, repos, host, name):
         raise Failure(f"--end {name}: the workspace holds no repo {name}; drop --end")
     if repo.stage in (MERGED, ADOPTED):
         raise Failure(f"--end {name}: {name}'s adoption PR merged; nothing to end")
-    if repo.doubled:
+    if repo.several:
         raise Failure(f"--end {name}: {repo.refs()} are each titled for {FEATURE}; close all but one, then rerun "
                       f"{end_command(name)}")
     if repo.unread:
