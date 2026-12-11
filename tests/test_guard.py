@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -622,6 +623,65 @@ class RuleTest(unittest.TestCase):
         self.assert_verdicts([(0, 'git -C "$tmp" worktree add ../w', FEATURE),
                               (0, 'cd "$tmp" && git worktree add ../w', MAIN),
                               (2, 'cd "$(mktemp -d)" && git init -q && git commit -n -m x', MAIN)])
+
+    def test_the_guard_blocks_exec_git_stash_and_exec_a_x_git_stash_in_the_primary_checkout(self):
+        self.assert_verdicts([(2, command, MAIN) for command in (
+            "exec git stash", "exec -a x git stash", "exec -cl git stash", "exec -cla x git stash",
+            "exec -ax git stash", "exec -- git stash")])
+
+    def test_the_guard_passes_git_dir_and_git_work_tree_prefixed_git_commit_in_the_primary_checkout_and_blocks_git_dir_prefixed_git_stash_there(self):
+        self.assert_verdicts([(0, "GIT_DIR=/tmp/x/.git git commit -m x", MAIN),
+                              (0, "GIT_WORK_TREE=. git commit -m x", MAIN),
+                              (2, "GIT_DIR=/tmp/x/.git git stash", MAIN),
+                              (2, "GIT_DIR=/tmp/x/.git true; git commit -m x", MAIN)])
+
+    def test_the_guard_passes_env_git_dir_prefixed_git_commit_in_the_primary_checkout(self):
+        self.assert_verdicts([(0, "env GIT_DIR=/tmp/x/.git git commit -m x", MAIN),
+                              (0, "env -i GIT_WORK_TREE=. git reset --hard", MAIN)])
+
+    def test_the_guard_passes_git_init_scratch_then_cd_scratch_then_git_commit_in_the_primary_checkout(self):
+        self.assert_verdicts([(0, "git init scratch && cd scratch && git commit -m x", MAIN),
+                              (0, "git init -b main scratch && cd scratch/src && git reset --hard", MAIN),
+                              (0, "git init -q scratch && git -C scratch commit -m x", MAIN)])
+
+    def test_the_guard_passes_mkdir_s_then_cd_s_then_git_init_then_git_commit_in_the_primary_checkout(self):
+        self.assert_verdicts([(0, "mkdir s && cd s && git init && git commit -m x", MAIN)])
+
+    def test_the_guard_blocks_git_init_scratch_then_git_commit_in_the_primary_checkout(self):
+        self.assert_verdicts([(2, "git init scratch && git commit -m x", MAIN),
+                              (2, "git init scratch-x && cd scratch && git commit -m x", MAIN),
+                              (2, "git commit -m x; git init scratch", MAIN)])
+
+    def test_the_guard_blocks_git_init_dot_then_git_reset_hard_in_the_primary_checkout(self):
+        (MAIN / "docs").mkdir(exist_ok=True)
+        self.assert_verdicts([(2, "git init . && git reset --hard", MAIN),
+                              (2, "git init -q && git reset --hard", MAIN),
+                              (2, "git init .. && git commit -m x", MAIN / "docs"),
+                              (2, "git init .. && git commit -m x", MAIN),
+                              (0, "git init docs/scratch && cd docs/scratch && git commit -m x", MAIN)])
+
+    def test_the_guard_blocks_gh_pr_merge_3_body_h(self):
+        self.assert_verdicts([(2, "gh pr merge 3 --body -h", MAIN), (2, "gh pr merge 3 -b -h", MAIN),
+                              (2, "gh pr merge 3 --subject --help", MAIN), (2, "gh pr merge 3 -t -h", MAIN)])
+
+    def test_the_guard_passes_gh_help_pr_merge_1_and_git_h_stash(self):
+        self.assert_verdicts([(0, "gh --help pr merge 1", MAIN), (0, "git -h stash", MAIN),
+                              (0, "git --help commit", MAIN)])
+
+    def test_the_guard_passes_gh_pr_merge_help_gh_pr_merge_h_and_git_stash_help(self):
+        self.assert_verdicts([(0, command, cwd) for cwd in (MAIN, TASK)
+                              for command in ("gh pr merge --help", "gh pr merge -h", "git stash --help",
+                                              "git commit -n --help", "git reset --hard -h")])
+
+    def test_the_guard_judges_a_command_holding_a_quoted_word_of_2_mb_in_under_two_seconds(self):
+        word = "x" * 2_000_000
+        for command in (f'git commit -m "{word}"', f"git commit -m '{word}'", f"git commit -m {word}",
+                        f'git commit -m "$(echo {word})"'):
+            with self.subTest(command=command[:20]):
+                start = time.monotonic()
+                result = judged(command, TASK)
+                self.assertLess(time.monotonic() - start, 2)
+                self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_git_am_resolved_passes_in_a_feature_worktree(self):
         self.assert_verdicts([(0, "git am --resolved", FEATURE), (0, "git am -r", FEATURE),

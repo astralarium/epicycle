@@ -7,9 +7,11 @@ worktree of a workspace's repo sitting outside it: some in every checkout, some 
 that move only by fast-forward (the primary checkout, feature worktrees and peers). The layout
 names a checkout's kind from its place and its peer lock, read as files. A task worktree and a
 worktree outside the workspace take the every-checkout rules alone; a target the guard cannot
-resolve (a variable, `cd -`, `pushd +1`) takes them but for `git worktree add <path>`. A target in
-a workspace whose `epicycle.json` is not valid sits outside every workspace, with a warning. Text
-the shell refuses to run (an unclosed quote) passes. Scope: an agent's mistakes. A command written
+resolve (a variable, `cd -`, `pushd +1`, a `GIT_DIR=` or `GIT_WORK_TREE=` prefix) takes them but
+for `git worktree add <path>`. A repo a `git init` of the command makes, and a target in a
+workspace whose `epicycle.json` is not valid, sit outside every workspace, the latter with a
+warning. A command carrying `-h` or `--help` passes. Text the shell refuses to run (an unclosed
+quote) passes. Scope: an agent's mistakes. A command written
 to get around the guard is out of scope; the remote's ruleset and PR review are the backstop.
 """
 
@@ -59,7 +61,8 @@ class Rule(NamedTuple):
     fix: str = "work in a task worktree"
 
 
-HELP = ("-h", "--help")
+# Options asking for a command's help, which every rule passes.
+HELP = {"-h", "--help"}
 # Options acting on an operation under way.
 RESUME = ("--abort", "--continue", "--quit", "--skip", "--edit-todo", "--show-current-patch")
 # Options of `git am` resuming after a conflict, beside RESUME.
@@ -75,7 +78,7 @@ RULES = (
     Rule("git commit", ("-n", "--no-verify"), EVERY, "skips the hooks"),
     Rule("git push", ("--no-verify",), EVERY, "skips the hooks"),
     Rule("git stash", (), EVERY, "uses the one stash list every worktree shares; commit work in progress on "
-         "your branch", unless=HELP, allow=("list", "show")),
+         "your branch", allow=("list", "show")),
     Rule("gh pr", ("merge",), EVERY, "is the user's call"),
     Rule("gh pr view", ("--comments", "-c"), EVERY,
          "shows comments by authors without write access; run epc pr view <n>",
@@ -83,24 +86,24 @@ RULES = (
     Rule("gh issue view", ("--comments", "-c"), EVERY,
          "shows comments by authors without write access; run epc issue view <n>",
          unless=("--json",)),
-    Rule("gh pr checkout", (), EVERY, CHECKOUT_REASON, unless=HELP),
-    Rule("gh co", (), EVERY, CHECKOUT_REASON, unless=HELP),
+    Rule("gh pr checkout", (), EVERY, CHECKOUT_REASON),
+    Rule("gh co", (), EVERY, CHECKOUT_REASON),
     Rule("git worktree add", (), RESOLVED, "names a new branch after the path's last folder; run epc worktree add "
-         "<branch>", unless=("-b", "-B", "-d", "--detach") + HELP, names=path_folder, bad=LITERAL),
+         "<branch>", unless=("-b", "-B", "-d", "--detach"), names=path_folder, bad=LITERAL),
     Rule("git reset", ("--hard",), FAST_FORWARD, "discards uncommitted work"),
     Rule("git checkout", ("-f", "--force"), FAST_FORWARD, "discards uncommitted work"),
     Rule("git switch", ("-f", "--force", "--discard-changes"), FAST_FORWARD, "discards uncommitted work"),
     Rule("git clean", ("-f", "--force"), FAST_FORWARD, "deletes untracked files", unless=("-n", "--dry-run")),
-    Rule("git commit", (), FAST_FORWARD, "adds a commit", unless=DRY_RUN + HELP),
-    Rule("git revert", (), FAST_FORWARD, "adds a commit", unless=RESUME + HELP),
-    Rule("git cherry-pick", (), FAST_FORWARD, "adds a commit", unless=RESUME + HELP),
-    Rule("git am", (), FAST_FORWARD, "adds a commit", unless=RESUME + AM_RESUME + HELP),
-    Rule("git rebase", (), FAST_FORWARD, "rewrites the branch", unless=RESUME + HELP),
-    Rule("git switch", (), FAST_FORWARD, "changes the checkout's branch", unless=HELP),
+    Rule("git commit", (), FAST_FORWARD, "adds a commit", unless=DRY_RUN),
+    Rule("git revert", (), FAST_FORWARD, "adds a commit", unless=RESUME),
+    Rule("git cherry-pick", (), FAST_FORWARD, "adds a commit", unless=RESUME),
+    Rule("git am", (), FAST_FORWARD, "adds a commit", unless=RESUME + AM_RESUME),
+    Rule("git rebase", (), FAST_FORWARD, "rewrites the branch", unless=RESUME),
+    Rule("git switch", (), FAST_FORWARD, "changes the checkout's branch"),
     Rule("git merge", (), FAST_FORWARD, "without --ff-only can make a merge commit",
-         unless=("--ff-only",) + RESUME + HELP, fix=MERGE_FIX),
+         unless=("--ff-only",) + RESUME, fix=MERGE_FIX),
     Rule("git pull", (), FAST_FORWARD, "without --ff-only can make a merge commit",
-         unless=("--ff-only",) + DRY_RUN + HELP, fix=MERGE_FIX),
+         unless=("--ff-only",) + DRY_RUN, fix=MERGE_FIX),
 )
 
 
@@ -133,17 +136,25 @@ SUBCOMMAND_OPTIONS = {
     "git cherry-pick": Options(short="mX", long=frozenset({"--mainline", "--strategy", "--strategy-option"})),
     "git checkout": Options(short="bB", long=frozenset({"--orphan"})),
     "git clean": Options(short="e", long=frozenset({"--exclude"})),
+    "git init": Options(short="b", long=frozenset({
+        "--template", "--separate-git-dir", "--object-format", "--ref-format", "--initial-branch"})),
     "git stash": Options(short="m", long=frozenset({"--message", "--pathspec-from-file"})),
-    "gh pr": GH_OPTIONS,
+    "gh pr": Options(short="Rbt", long=frozenset({"--repo", "--body", "--subject"})),
     "gh pr view": GH_VIEW_OPTIONS,
     "gh issue view": GH_VIEW_OPTIONS,
     "gh pr checkout": Options(short="bR", long=frozenset({"--branch", "--repo"})),
 }
 
 OPERATOR_CHARS = ";<>|&"
+# A run of characters with no meaning to the shell: plain word text, read in one step.
+PLAIN = re.compile(r"[^\\'\"$`#\s();<>|&]+")
+# Runs of plain text inside `"…"` and `$'…'`.
+PLAIN_QUOTED = {'"': re.compile(r'[^"\\$`]+'), "'": re.compile(r"[^'\\]+")}
 REDIRECT = re.compile(r"&?[<>]+[&|-]?")
 HEREDOC = re.compile(r"(?<!<)<<-?$")
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=.*", re.DOTALL)
+# Variables that point git at a repository or work tree of their own.
+GIT_PLACE = re.compile(r"(GIT_DIR|GIT_WORK_TREE)\+?=.*", re.DOTALL)
 # A word's shape (a substitution as SUBSTITUTED) when the substitution reads as commands.
 COMMAND_SHAPE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*\+?=)?\0")
 SUBSTITUTED = "\0"
@@ -172,26 +183,33 @@ def scan(text, i=0, nested=False, commands=None):
     Unparseable on an unclosed quote or substitution.
     """
     tokens, delimiters = [], []
-    state = {"word": "", "shape": "", "in_word": False, "quoted": False, "delimiter": False}
+    # The word under way as parts, joined once it ends.
+    word, shape = [], []
+    state = {"in_word": False, "quoted": False, "delimiter": False}
 
-    def add(value, quoted=False, shape=None):
-        state["word"] += value
-        state["shape"] += value if shape is None else shape
+    def add(value, quoted=False, shaped=None):
+        word.append(value)
+        shape.append(value if shaped is None else shaped)
         state["in_word"] = True
         state["quoted"] = state["quoted"] or quoted
 
+    def drop():
+        word.clear()
+        shape.clear()
+        state.update(in_word=False, quoted=False)
+
     def finish():
         if state["in_word"]:
-            word = state["word"]
-            tokens.append((word, False))
+            text = "".join(word)
+            tokens.append((text, False))
             if state["delimiter"]:
-                delimiters.append(word)
+                delimiters.append(text)
                 state["delimiter"] = False
-            shape = COMMAND_SHAPE.fullmatch(state["shape"])
-            body = shape and substitution_body(word[len(shape.group(1) or ""):])
+            found = COMMAND_SHAPE.fullmatch("".join(shape))
+            body = found and substitution_body(text[len(found.group(1) or ""):])
             if body is not None and commands is not None:
                 commands.append((len(tokens) - 1, body))
-        state.update(word="", shape="", in_word=False, quoted=False)
+        drop()
 
     depth = 0
     while i < len(text):
@@ -208,10 +226,10 @@ def scan(text, i=0, nested=False, commands=None):
             i = end + 1
         elif char == '"' or text.startswith(("$'", '$"'), i):
             closer = text[i + 1] if char == "$" else char
-            i, value, shape = quoted(text, i + (2 if char == "$" else 1), closer)
-            add(value, quoted=True, shape=shape)
+            i, value, shaped = quoted(text, i + (2 if char == "$" else 1), closer)
+            add(value, quoted=True, shaped=shaped)
         elif char in "$`" and (end := substitution(text, i)) is not None:
-            add(text[i:end], shape=SUBSTITUTED)
+            add(text[i:end], shaped=SUBSTITUTED)
             i = end
         elif char == "#" and not state["in_word"]:
             end = text.find("\n", i)
@@ -242,7 +260,7 @@ def scan(text, i=0, nested=False, commands=None):
             tokens.append((")", True))
             i += 1
         elif char in OPERATOR_CHARS:
-            descriptor = state["in_word"] and not state["quoted"] and state["word"].isdigit()
+            descriptor = state["in_word"] and not state["quoted"] and "".join(word).isdigit()
             start = i
             while i < len(text) and text[i] in OPERATOR_CHARS:
                 i += 1
@@ -250,13 +268,15 @@ def scan(text, i=0, nested=False, commands=None):
                 i += 1
             operator = text[start:i]
             if descriptor and REDIRECT.fullmatch(operator):
-                state.update(word="", shape="", in_word=False, quoted=False)
+                drop()
             finish()
             tokens.append((operator, True))
             state["delimiter"] = bool(HEREDOC.search(operator))
         else:
-            add(char)
-            i += 1
+            end = PLAIN.match(text, i)
+            end = end.end() if end else i + 1
+            add(text[i:end])
+            i = end
     if nested:
         raise Unparseable("an unclosed $(")
     finish()
@@ -270,18 +290,29 @@ def quoted(text, i, closer):
     the text with each substitution as SUBSTITUTED.
     """
     escapes = '"\\$`\n' if closer == '"' else None
-    value = shape = ""
+    plain = PLAIN_QUOTED[closer]
+    value, shape = [], []
     while i < len(text) and text[i] != closer:
-        if text[i] == "\\" and i + 1 < len(text) and (escapes is None or text[i + 1] in escapes):
+        if run := plain.match(text, i):
+            value.append(run.group())
+            shape.append(run.group())
+            i = run.end()
+        elif text[i] == "\\" and i + 1 < len(text) and (escapes is None or text[i + 1] in escapes):
             char = "" if text[i + 1] == "\n" else text[i + 1]
-            value, shape, i = value + char, shape + char, i + 2
+            value.append(char)
+            shape.append(char)
+            i += 2
         elif closer == '"' and text[i] in "$`" and (end := substitution(text, i)) is not None:
-            value, shape, i = value + text[i:end], shape + SUBSTITUTED, end
+            value.append(text[i:end])
+            shape.append(SUBSTITUTED)
+            i = end
         else:
-            value, shape, i = value + text[i], shape + text[i], i + 1
+            value.append(text[i])
+            shape.append(text[i])
+            i += 1
     if i >= len(text):
         raise Unparseable(f"an unclosed {closer}")
-    return i + 1, value, shape
+    return i + 1, "".join(value), "".join(shape)
 
 
 def substitution(text, i):
@@ -359,10 +390,13 @@ def simple_commands(tokens, commands):
 
 
 def command_words(words):
-    """The words of the command a simple command runs."""
+    """(the words of the command a simple command runs, whether a GIT_DIR or GIT_WORK_TREE
+    assignment ahead of it moves git off its directory)."""
+    placed = False
     while words:
         word = words[0]
         if ASSIGNMENT.fullmatch(word) or word in KEYWORDS:
+            placed = placed or bool(GIT_PLACE.fullmatch(word))
             words = words[1:]
             continue
         if os.path.basename(word) == "env":
@@ -372,6 +406,16 @@ def command_words(words):
                 if option == "--":
                     break
                 if option in ("-u", "--unset") and words:
+                    words = words[1:]
+            continue
+        if word == "exec":
+            # exec [-cl] [-a name]: -a takes the rest of its cluster, else the next word.
+            words = words[1:]
+            while words and words[0].startswith("-"):
+                option, words = words[0], words[1:]
+                if option == "--":
+                    break
+                if option.endswith("a") and "a" not in option[1:-1] and words:
                     words = words[1:]
             continue
         elif os.path.basename(word) in ("timeout", "gtimeout"):
@@ -384,13 +428,13 @@ def command_words(words):
                     words = words[1:]
         elif word == "command":
             if words[1:2] and words[1] in ("-v", "-V"):
-                return []
+                return [], placed
             if words[1:2] == ["-p"]:
                 words = words[1:]
         else:
             break
         words = words[1:]
-    return words
+    return words, placed
 
 
 def read_options(args, options, first=False):
@@ -465,12 +509,14 @@ def invocation(name, args, here):
     The command is `<name> <subcommand>`, or `<name> <subcommand> <action>` where
     SUBCOMMAND_OPTIONS names one (`git worktree add`); the options are (name, value) pairs; the next
     word is the one right after the command; the target is the directory it acts on, None when
-    unknown.
+    unknown. None too where an option ahead of the subcommand asks for help.
     """
     if name not in ("git", "gh"):
         return None
     found, arguments = read_options(args, {"git": GIT_OPTIONS, "gh": GH_OPTIONS}[name],
                                     first=True)
+    if any(option in HELP for option, _ in found):
+        return None
     target = here
     for option, value in found:
         if name == "git" and option == "-C":
@@ -491,21 +537,33 @@ def invocation(name, args, here):
 class Checkouts:
     """The kind of checkout per directory: FAST_FORWARD_CHECKOUT for a primary checkout, a feature
     worktree or a peer, by the layout; OTHER_CHECKOUT for any other directory in a workspace and a
-    linked worktree of a workspace's repo outside it; None elsewhere, and for a workspace whose
-    epicycle.json is not valid, its error kept in warnings. A directory not yet created takes the
-    place of its nearest existing ancestor."""
+    linked worktree of a workspace's repo outside it; None elsewhere: in and below a new repo a
+    `git init` of the command makes, and for a workspace whose epicycle.json is not valid, its
+    error kept in warnings. A `git init` of an existing checkout, or above one, leaves that
+    checkout its kind. A directory not yet created takes the place of its nearest existing
+    ancestor."""
 
     def __init__(self):
         self.cache = {}
         # Each workspace config error read, once.
         self.warnings = []
+        # The directories each `git init` earlier in the command makes a repo of.
+        self.initialized = []
 
     def __call__(self, directory):
         if directory is None:
             return OTHER_CHECKOUT
-        found = Path(os.path.abspath(directory))
+        directory = os.path.abspath(directory)
+        found = Path(directory)
         while not found.is_dir() and found != found.parent:
             found = found.parent
+        made = [repo for repo in self.initialized
+                if directory == repo or directory.startswith(repo.rstrip(os.sep) + os.sep)]
+        if made:
+            # A new repo: the checkout already holding the directory, if any, sits above it.
+            root = layout.checkout_root(found)
+            if root is None or any(root in Path(os.path.realpath(repo)).parents for repo in made):
+                return None
         if str(found) not in self.cache:
             try:
                 self.cache[str(found)] = self.read(found)
@@ -527,7 +585,7 @@ class Checkouts:
 def judge(words, here, stack, checkouts):
     """(the reason to block the simple command `words` run in `here` with the pushd stack `stack`,
     or None; the directory the commands after it run in; the stack after it)."""
-    words = command_words(words)
+    words, placed = command_words(words)
     if not words:
         return None, here, stack
     name = os.path.basename(words[0])
@@ -544,14 +602,21 @@ def judge(words, here, stack, checkouts):
         if args:
             return None, None, ()
         return (None, stack[-1], stack[:-1]) if stack else (None, here, stack)
+    runs_in = None if placed else here
     if name in SHELLS:
         script = shell_script(words[1:])
-        return (None if script is None else check(script, here, checkouts)), here, stack
-    parsed = invocation(name, words[1:], here)
+        return (None if script is None else check(script, runs_in, checkouts)), here, stack
+    parsed = invocation(name, words[1:], runs_in)
     if parsed is None:
         return None, here, stack
     command, found, arguments, following, target = parsed
     options = {option for option, _ in found}
+    if options & HELP:
+        return None, here, stack
+    if command == "git init" and target is not None:
+        initialized = resolve(arguments[0], target) if arguments else target
+        if initialized is not None:
+            checkouts.initialized.append(initialized)
     for rule in RULES:
         if rule.command != command or options.intersection(rule.unless) or following in rule.allow:
             continue
