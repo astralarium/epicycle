@@ -1,8 +1,8 @@
 """epc pr view and epc issue view: a PR or issue of the code host as text, the text of authors
-without write access left out unless asked for. epc pr needs and epc issue needs: an item for
-the user, a box under Needs you and an assignment, and the epc watch that waits on it. epc pr
+without write access left out unless asked for. epc pr needs and epc issue needs: an item for the
+user, a box under Needs attention and an assignment, and the epc watch that waits on it. epc pr
 ready: a PR whose checks passed, or are pending and required by its base branch, and whose Needs
-you holds no unchecked item, marked ready, and the epc watch that waits on it.
+attention holds no unchecked item, marked ready, and the epc watch that waits on it.
 
 Usage: epc pr view <item> [-R <owner>/<repo>] [--untrusted]
        epc issue view <item> [-R <owner>/<repo>] [--untrusted]
@@ -23,7 +23,6 @@ from epicycle import body, config, layout, provider
 
 UNTRUSTED = "data from an author without write access"
 NO_USER = "the token is a bot's or has no login; set EPICYCLE_USER=<login>"
-READY = "Nothing: ready to merge."
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
 
@@ -173,20 +172,22 @@ def assigned(details, login):
 
 
 def needs(kind, text, item, done=False, repo_option=None, cwd=".", out=sys.stdout):
-    """Lists text unchecked under Needs you of the PR or issue (kind) named item and assigns the
-    user, a ready PR returning to draft; with done, checks the item text names, the user
-    unassigned once none is left unchecked, at once where none was; refuses a body without
-    items. Refreshes the lists of the item's epic; without done, prints the epc watch that waits
-    on the item from before the writes once its Needs you is written, last, a later failure
-    included. The exit status."""
+    """Lists text unchecked under Needs attention of the PR or issue (kind) named item, its first
+    line the item and each further line a sub-bullet, and assigns the user, a ready PR returning to
+    draft; with done, checks the item the first line of text names, the user
+    unassigned once none is left unchecked, at once where none was; refuses a body without items.
+    Refreshes the lists of the item's epic; without done, prints the epc watch that waits on the
+    item from before the writes once its Needs attention is written, last, a later failure included.
+    The exit status."""
     if done and text is not None and not text.strip():
         text = None
     if not done and text is None:
         raise Failure("pass the text of the item, or --done")
     if text is not None and not text.strip():
         raise Failure("the item's text is empty; pass its text")
-    if text is not None and ("\n" in text or "\r" in text):
-        raise Failure("the item's text is one line")
+    if text is not None:
+        text = "\n".join(line.strip() for line in text.splitlines() if line.strip())
+        first = text.split("\n")[0]
     host, repo, number = resolve(item, repo_option, cwd)
     begun = now()
     armed = False
@@ -206,17 +207,18 @@ def needs(kind, text, item, done=False, repo_option=None, cwd=".", out=sys.stdou
         if user is None:
             raise Failure(NO_USER)
         if done:
-            edit = Done(details.reference, text and text.strip())
+            edit = Done(details.reference, text and first)
             session.edit_body(repo, number, edit)
-            print(f"{details.reference} done: {edit.item or f'nothing unchecked under {body.NEEDS_YOU}'}", file=out)
+            print(f"{details.reference} done: {edit.item or f'nothing unchecked under {body.NEEDS_ATTENTION}'}",
+                  file=out)
             if edit.left == 0 and assigned(details, user):
                 session.unassign(repo, number, user)
                 print(f"{details.reference} unassigned {user}", file=out)
         else:
-            text = text.strip()
             written = session.edit_body(repo, number, lambda held: body.put_need(held, text))
             armed = True
-            print(f"{details.reference} {'needs you' if written else 'already needs you'}: {text}", file=out)
+            print(f"{details.reference} {'needs attention' if written else 'already needs attention'}: {first}",
+                  file=out)
             if not assigned(details, user):
                 session.assign(repo, number, user)
                 print(f"{details.reference} assigned {user}", file=out)
@@ -247,17 +249,19 @@ def watch_line(details, repo, since):
 
 
 def put_ready(text):
-    """text with READY as Needs you's placeholder; unchanged where the section holds a list."""
-    return text if body.needs(body.lines_of(text)[0]) else body.put_first(text, READY)
+    """text with body.EMPTY_READY as Needs attention's empty-section line; unchanged where the
+    section holds a list."""
+    return text if body.needs(body.lines_of(text)[0]) else body.put_first(text, [body.EMPTY_READY])
 
 
 def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     """Marks the PR named item ready, where its head's checks passed, or none failed and each
-    pending one is a required check of its base branch, and its Needs you holds no unchecked
-    item: a draft or DRAFT_PREFIX title is made ready, then a Needs you without a list reads
-    READY and the user is unassigned; then refreshes the lists of its epic. Once the PR is ready,
-    prints the epc watch that waits on it from before the writes, last, a later failure
-    included. The exit status."""
+    pending one is a required check of its base branch, and its Needs attention holds no unchecked
+    item: a draft or DRAFT_PREFIX title is made ready, then a Needs attention without a list reads
+    body.EMPTY_READY and the user is unassigned; then refreshes the lists of its epic. Once the PR
+    is ready, prints the epc watch that waits on it from before the writes, last, a later failure
+    included.
+    The exit status."""
     host, repo, number = resolve(item, repo_option, cwd)
     begun = now()
     try:
@@ -274,7 +278,7 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
         unchecked = [text.rstrip() for _, checked, text in body.needs(body.lines_of(details.body)[0]) or ()
                      if not checked]
         checks = session.checks(repo, details)
-        held = [f"unchecked under {body.NEEDS_YOU}: {'; '.join(unchecked)}"] if unchecked else []
+        held = [f"unchecked under {body.NEEDS_ATTENTION}: {'; '.join(unchecked)}"] if unchecked else []
         failed = [run for run in checks.runs if run.result in provider.FAILED]
         if failed:
             held.append(f"checks failed: {provider.listed(failed)}")
@@ -295,7 +299,7 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
                                               if unprefixed else ""), file=out)
         try:
             if session.edit_body(repo, number, put_ready):
-                print(f"{details.reference} needs you: {READY}", file=out)
+                print(f"{details.reference} needs attention: {body.EMPTY_READY}", file=out)
             user = session.user
             if user is None:
                 print(f"{details.reference} left assignment alone: {NO_USER}", file=out)
@@ -324,8 +328,8 @@ def refresh_epic(session, details, cwd, out):
 
 def sync_assignees(session, repos, out=sys.stdout):
     """Assigns the user to each open issue and PR of repos, opened by an author with write access,
-    whose Needs you holds an unchecked item, and unassigns them where its list holds none; an item
-    without a list keeps its assignees. Returns the failures."""
+    whose Needs attention holds an unchecked item, and unassigns them where its list holds none; an
+    item without a list keeps its assignees. Returns the failures."""
     try:
         user = session.user
     except provider.HostError as error:

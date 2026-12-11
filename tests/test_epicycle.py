@@ -2,8 +2,8 @@
 fixture consumers.
 
 The fixture kit is a git repository tagged v0.9.0 and v0.10.0 (tests/fixtures/kit with this
-kit's bin/epc and lib/epicycle, so each release's installer is the one under test, then the
-kit-update overlay; as strings, v0.10.0 sorts first), served by a local bare
+kit's bin/epc, lib/epicycle and workspace block, so each release's installer is the one under
+test, then the kit-update overlay; as strings, v0.10.0 sorts first), served by a local bare
 remote holding the tags and by file:// archives. The tags are annotated with release notes as
 the release workflow writes them. Each consumer is the primary checkout of a one-repo workspace.
 """
@@ -168,6 +168,7 @@ def setUpModule():
     (KIT / "bin").mkdir()
     shutil.copy2(EPC, KIT / "bin" / "epc")
     shutil.copytree(ROOT / "lib" / "epicycle", KIT / "lib" / "epicycle", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copy2(ROOT / "blocks" / "workspace.md", KIT / "blocks")
     git("add", "-A", cwd=KIT)
     git("commit", "-qm", "feat: fixture kit", cwd=KIT)
     git("tag", "-a", "v0.9.0", "-m", "First release", cwd=KIT)

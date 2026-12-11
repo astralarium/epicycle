@@ -1,19 +1,21 @@
 """`epc worktree list`: a workspace's checkouts at a glance.
 
 Prints the primary checkouts, then each feature folder: its branch, and per repo the path, the
-last landed task (the newest `Task:` trailer of the first-parent commits ahead of the base), the
-commits ahead of its base and its open PR by a trusted author through the provider seam; then its
-peers and its open task folders, under the branch taking the folder where the feature has no folder
-of its own; then, under "checkouts in trouble", each layout folder no one branch takes, with the
-reason and its task folders, and each task worktree holding a branch in place of its task branch.
-A layout folder is one a local branch takes or a local task branch's feature branch names. Paths
-are relative to the workspace root; a worktree outside the layout stays out.
+last landed task (the newest `Task: <repo>#<n>.<k>` trailer of the first-parent commits ahead of
+the base), the commits ahead of its base and its open PR by a trusted author through the provider
+seam; then its peers and its open task folders, under the branch taking the folder where the
+feature has no folder of its own; then, under "checkouts in trouble", each layout folder no one
+branch takes, with the reason and its task folders, and each task worktree holding a branch in
+place of its task branch. A layout folder is one a local branch takes or a local task branch's
+feature branch names. Paths are relative to the workspace root; a worktree outside the layout
+stays out.
 """
 
 import contextlib
 import os
 
 from . import layout, sync, worktree
+from .layout import TASK, folder_task
 from .workspace import Failure, git
 
 # FIELD separates a trailer from its summary, ENTRY the log entries; git()'s strip keeps both.
@@ -33,13 +35,14 @@ def base_ref(primary, repo, branch):
 
 
 def last_task(primary, base, branch):
-    """(task, summary) of the newest first-parent commit of base..branch carrying a Task trailer, a
-    merged branch's commits being another feature's; None for none."""
+    """(task, summary) of the newest first-parent commit of base..branch carrying a Task trailer of
+    the task id's form, a merged branch's commits being another feature's; None for none."""
     log = git("log", "--first-parent", "--no-show-signature",
               "--format=%(trailers:key=Task,valueonly,separator=%x2C)%x00%s%x02",
               f"{base}..refs/heads/{branch}", cwd=primary)
     for entry in log.split(ENTRY):
-        task, _, summary = entry.strip("\n").partition(FIELD)
+        tasks, _, summary = entry.strip("\n").partition(FIELD)
+        task = next((task.strip() for task in tasks.split(",") if TASK.fullmatch(task.strip())), None)
         if task:
             return task, summary
     return None
@@ -74,9 +77,13 @@ def task_fields(primary, entry, feature):
     return [held, f"{count} ahead of {feature}"]
 
 
-def task_order(task):
-    """Sort key of a task name: its dot-separated parts, decimal numbers by value, the rest as text."""
-    return tuple((0, int(part), "") if part.isdecimal() else (1, 0, part) for part in task.split("."))
+def task_order(folder):
+    """Sort key of a task folder: its task id's repo, then its dot-separated parts, decimal numbers
+    by value, the rest as text; a folder outside the form after them, by its parts."""
+    task = folder_task(folder)
+    repo, number = (task.split("#") if task else ("", folder))
+    parts = tuple((0, int(part), "") if part.isdecimal() else (1, 0, part) for part in number.split("."))
+    return task is None, repo, parts
 
 
 class Row:
@@ -143,12 +150,13 @@ def folder_rows(ws, branch, places, listed):
     for place in tasks:
         path = os.path.relpath(place.root, rel)
         entry = entry_of(listed.get(place.repo, ()), place.root)
+        named = worktree.task_branch(branch, place.task) if branch is not None else None
         if place.kind == "peer":
             rows.append(Row(path, ["peer"]))
         elif entry is None:
             continue
-        elif branch is not None and entry.branch not in (None, worktree.task_branch(branch, place.task)):
-            apart.append(Row(path, [f"holds {entry.branch} in place of {worktree.task_branch(branch, place.task)}"]))
+        elif branch is not None and entry.branch not in (None, named):
+            apart.append(Row(path, [f"holds {entry.branch} in place of {named}"]))
         elif branch is None and entry.branch is not None and not of_task(entry.branch, place):
             rows.append(Row(path, [f"holds {entry.branch}, of another task folder"]))
         else:

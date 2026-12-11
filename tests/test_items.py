@@ -201,7 +201,7 @@ class ItemsTest(HostCase):
         self.assertIn("comment 149", out)
 
 
-NEEDS = "## Needs you\n\n"
+NEEDS = "## Needs attention\n\n"
 PULL = f"/repos/{REPO}/issues/8"
 
 
@@ -228,13 +228,34 @@ class NeedsTest(WriteCase):
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         return run
 
-    def test_epc_pr_needs_replaces_the_placeholder_with_an_unchecked_item_and_assigns_the_user(self):
+    def test_epc_pr_needs_replaces_the_empty_section_line_with_an_unchecked_item_and_assigns_the_user(self):
         self.host.pull(REPO, 8, "alice", draft=True, body=f"- Feature: #18\n\n{NEEDS}Nothing: agents are working.\n")
         run = self.needs("pr", "8", "Choose the name", "-R", REPO)
         self.assertEqual(self.body(), f"- Feature: #18\n\n{NEEDS}- [ ] Choose the name\n")
         self.assertEqual(self.assignees(), ["alice"])
-        self.assertEqual(run.stdout.splitlines()[:2], ["owner/repo#8 needs you: Choose the name",
+        self.assertEqual(run.stdout.splitlines()[:2], ["owner/repo#8 needs attention: Choose the name",
                                                        "owner/repo#8 assigned alice"])
+
+    def test_epc_pr_needs_on_a_body_whose_needs_attention_reads_nothing_agents_are_working_drops_that_line(self):
+        self.host.pull(REPO, 8, "alice", draft=True,
+                       body=f"- Feature: #18\n\n{NEEDS}Nothing: agents are working.\n\n## Notes\n\nText.")
+        self.needs("pr", "8", "Choose the name", "-R", REPO)
+        self.assertEqual(self.body(), f"- Feature: #18\n\n{NEEDS}- [ ] Choose the name\n\n## Notes\n\nText.")
+
+    def test_epc_pr_needs_keeps_a_needs_attention_line_that_only_begins_with_nothing(self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}Nothing: the vendor has not replied\n")
+        self.needs("pr", "8", "Choose the name", "-R", REPO)
+        self.assertEqual(self.body(), f"{NEEDS}- [ ] Choose the name\n\nNothing: the vendor has not replied\n")
+
+    def test_epc_pr_needs_lists_its_item_under_needs_attention_adding_the_section_where_the_body_lacks_it(self):
+        self.host.pull(REPO, 8, "alice", draft=True, body="- Feature: #18\n\n## Notes\n\nText.")
+        self.needs("pr", f"{REPO}#8", "Choose the name")
+        self.assertEqual(self.body(), "- Feature: #18\n\n## Needs attention\n\n- [ ] Choose the name\n\n## Notes\n\nText.")
+
+    def test_epc_pr_needs_done_checks_the_item_under_needs_attention(self):
+        self.host.pull(REPO, 8, "alice", draft=True, assignees=["alice"], body="## Needs attention\n\n- [ ] Choose the name")
+        self.needs("pr", f"{REPO}#8", "--done", "Choose the name")
+        self.assertEqual(self.body(), "## Needs attention\n\n- [x] Choose the name")
 
     def test_epc_pr_needs_takes_the_items_text_after_r(self):
         self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}Nothing: agents are working.\n")
@@ -265,7 +286,7 @@ class NeedsTest(WriteCase):
         self.host.pull(REPO, 8, "alice", draft=True, assignees=["alice"], body=f"{NEEDS}- [ ] A\n- [ ] B")
         self.assertNotIn("watch", self.needs("pr", f"{REPO}#8", "A", "--done").stdout)
 
-    def test_epc_issue_needs_adds_the_needs_you_section_ahead_of_the_bodys_first_heading(self):
+    def test_epc_issue_needs_adds_the_needs_attention_section_ahead_of_the_bodys_first_heading(self):
         self.host.issue(REPO, 7, "alice", body="- Epic: #33\n\n## Tasks\n\n- [ ] 1 First: Planned")
         self.needs("issue", f"{REPO}#7", "Review the plan")
         self.assertEqual(self.body(f"/repos/{REPO}/issues/7"),
@@ -275,19 +296,46 @@ class NeedsTest(WriteCase):
         self.host.pull(REPO, 8, "alice", draft=True, assignees=["alice"], body=f"{NEEDS}- [ ] Choose the name")
         run = self.needs("pr", f"{REPO}#8", "Choose the name")
         self.assertEqual(self.host.writes, [])
-        self.assertIn("owner/repo#8 already needs you: Choose the name", run.stdout)
+        self.assertIn("owner/repo#8 already needs attention: Choose the name", run.stdout)
 
     def test_epc_pr_needs_unchecks_text_listed_checked(self):
         self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}- [x] Choose the name\n- [ ] Other")
         self.needs("pr", f"{REPO}#8", "Choose the name")
         self.assertEqual(self.body(), f"{NEEDS}- [ ] Choose the name\n- [ ] Other")
 
-    def test_epc_pr_needs_refuses_text_of_several_lines(self):
-        self.host.pull(REPO, 8, "alice", draft=True)
-        run = self.needs("pr", f"{REPO}#8", "one\ntwo", ok=False)
-        self.assertEqual(run.returncode, 1)
-        self.assertIn("one line", run.stderr)
-        self.assertEqual(self.host.writes, [])
+    def test_epc_pr_needs_with_a_multi_line_text_lists_its_first_line_as_the_item_and_each_further_line_as_a_sub_bullet_beneath_it(self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}Nothing: agents are working.\n\n## Notes\n")
+        run = self.needs("pr", f"{REPO}#8", "Try the login page\n  Open /login\n\nSign in as alice\n")
+        self.assertEqual(self.body(), f"{NEEDS}- [ ] Try the login page\n  - Open /login\n  - Sign in as alice\n\n## Notes\n")
+        self.assertEqual(run.stdout.splitlines()[0], "owner/repo#8 needs attention: Try the login page")
+
+    def test_epc_pr_needs_adds_a_new_item_after_the_last_items_sub_bullets(self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}- [ ] A\n  - a1\n  - a2\n\n## Notes\n")
+        self.needs("pr", f"{REPO}#8", "B\nb1")
+        self.assertEqual(self.body(), f"{NEEDS}- [ ] A\n  - a1\n  - a2\n- [ ] B\n  - b1\n\n## Notes\n")
+
+    def test_epc_pr_needs_raising_an_item_again_gives_it_the_new_sub_bullets_unchecked(self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}- [x] A\n  - a1\n  - a2\n- [ ] B\n  - b1\n")
+        self.needs("pr", f"{REPO}#8", "A\na3")
+        self.assertEqual(self.body(), f"{NEEDS}- [ ] A\n  - a3\n- [ ] B\n  - b1\n")
+
+    def test_epc_pr_needs_raising_an_item_again_with_the_same_text_writes_nothing(self):
+        self.host.pull(REPO, 8, "alice", draft=True, assignees=["alice"], body=f"{NEEDS}- [ ] A\n  - a1\n")
+        run = self.needs("pr", f"{REPO}#8", "A\na1")
+        self.assertEqual(self.body(), f"{NEEDS}- [ ] A\n  - a1\n")
+        self.assertEqual(run.stdout.splitlines()[0], "owner/repo#8 already needs attention: A")
+
+    def test_epc_pr_needs_drops_a_bullet_marker_opening_a_further_line(self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}Nothing: agents are working.\n")
+        self.needs("pr", f"{REPO}#8", "A\n- open x\n* open y")
+        self.assertEqual(self.body(), f"{NEEDS}- [ ] A\n  - open x\n  - open y\n")
+
+    def test_epc_pr_needs_done_checks_an_item_that_has_sub_bullets_matched_by_its_first_line(self):
+        self.host.pull(REPO, 8, "alice", draft=True, assignees=["alice"],
+                       body=f"{NEEDS}- [ ] Try the login page\n  - Open /login\n- [ ] Pick a name\n")
+        run = self.needs("pr", f"{REPO}#8", "--done", "Try the login page\nOpen /login")
+        self.assertEqual(self.body(), f"{NEEDS}- [x] Try the login page\n  - Open /login\n- [ ] Pick a name\n")
+        self.assertEqual(run.stdout.splitlines()[0], "owner/repo#8 done: Try the login page")
 
     def test_epc_pr_needs_done_checks_the_item_its_text_names_and_unassigns_the_user_when_none_is_left_unchecked(self):
         self.host.pull(REPO, 8, "alice", draft=True, assignees=["alice"],
@@ -309,15 +357,15 @@ class NeedsTest(WriteCase):
         run = self.needs("pr", f"{REPO}#8", "--done", "Choose the name")
         self.assertEqual(self.body(), f"{NEEDS}- [x] Choose the name")
         self.assertEqual(self.assignees(), [])
-        self.assertEqual(run.stdout.splitlines(), ["owner/repo#8 done: nothing unchecked under Needs you",
+        self.assertEqual(run.stdout.splitlines(), ["owner/repo#8 done: nothing unchecked under Needs attention",
                                                    "owner/repo#8 unassigned alice"])
 
-    def test_epc_pr_needs_done_refuses_a_body_without_items_under_needs_you_keeping_the_assignees(self):
+    def test_epc_pr_needs_done_refuses_a_body_without_items_under_needs_attention_keeping_the_assignees(self):
         for held in ("Text.", f"{NEEDS}Nothing: agents are working."):
             self.host.pull(REPO, 8, "alice", draft=True, assignees=["alice"], body=held)
             run = self.needs("pr", f"{REPO}#8", "--done", ok=False)
             self.assertEqual(run.returncode, 1)
-            self.assertIn("owner/repo#8: it holds no item under Needs you; pass the item's text in place of "
+            self.assertIn("owner/repo#8: it holds no item under Needs attention; pass the item's text in place of "
                           "--done to list it", run.stderr)
             self.assertEqual(self.assignees(), ["alice"])
             self.assertEqual(self.host.writes, [])
@@ -402,7 +450,7 @@ class NeedsTest(WriteCase):
         self.assertNotIn("Secret", run.stderr)
         self.assertEqual(self.host.writes, [])
 
-    def test_epc_pr_needs_marks_the_pr_needs_you_in_its_epics_lists(self):
+    def test_epc_pr_needs_refreshes_its_epics_lists_naming_the_pr_with_no_needs_you_marker(self):
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.", milestone="01 Kit")
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit")
@@ -410,7 +458,7 @@ class NeedsTest(WriteCase):
         self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, milestone="01 Kit",
                        body=f"- Feature: #18\n\n{NEEDS}Nothing: agents are working.")
         run = self.needs("pr", f"{REPO}#8", "Choose the name")
-        self.assertIn("1. #18\n   - #8 · needs you\n", self.body(f"/repos/{REPO}/issues/33"))
+        self.assertIn("1. #18\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
         self.assertIn("owner/repo#33 refreshed", run.stdout)
 
     def test_epc_pr_needs_prints_the_epc_watch_command_when_refreshing_the_epic_fails_after_its_writes(self):
@@ -485,7 +533,7 @@ class NeedsTest(WriteCase):
         self.assertIn("owner/repo#8 assigned alice", run.stdout)
         self.assertIn("owner/repo#9 unassigned alice", run.stdout)
 
-    def test_epc_sync_keeps_the_assignee_of_an_item_whose_needs_you_holds_no_list(self):
+    def test_epc_sync_keeps_the_assignee_of_an_item_whose_needs_attention_holds_no_list(self):
         self.sync_workspace()
         self.host.pull(REPO, 8, "alice", draft=True, assignees=["alice"], body=f"{NEEDS}Nothing: agents are working.")
         self.host.issue(REPO, 7, "alice", body="No section.")
@@ -493,7 +541,7 @@ class NeedsTest(WriteCase):
         self.assertEqual(self.assignees(), ["alice"])
         self.assertEqual(self.assignees(f"/repos/{REPO}/issues/7"), [])
 
-    def test_epc_sync_assigns_no_one_to_an_item_with_a_needs_you_list_that_an_author_without_write_access_opened(self):
+    def test_epc_sync_assigns_no_one_to_an_item_with_a_needs_attention_list_that_an_author_without_write_access_opened(self):
         self.sync_workspace()
         self.host.issue(REPO, 7, "mallory", body=f"{NEEDS}- [ ] Look here")
         self.sync()
@@ -528,10 +576,10 @@ class ReadyTest(WriteCase):
     def draft(self):
         return self.host.pulls[REPO][8]["draft"]
 
-    def test_epc_pr_ready_refuses_a_pr_with_an_unchecked_item_naming_it(self):
+    def test_epc_pr_ready_refuses_while_an_item_under_needs_attention_is_unchecked_naming_it(self):
         self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}- [x] Old\n- [ ] Choose the name")
         run = self.ready(f"{REPO}#8", ok=False)
-        self.assertIn("unchecked under Needs you: Choose the name;", run.stderr)
+        self.assertIn("unchecked under Needs attention: Choose the name;", run.stderr)
         self.assertNotIn("Old", run.stderr)
         self.assertTrue(self.draft())
         self.assertEqual(self.host.writes, [])
@@ -700,7 +748,12 @@ class ReadyTest(WriteCase):
         self.assertEqual(self.assignees(), ["bob"])
         self.assertIn("owner/repo#8 unassigned alice", run.stdout)
 
-    def test_epc_pr_ready_writes_nothing_ready_to_merge_where_needs_you_holds_no_list(self):
+    def test_epc_pr_ready_prints_needs_attention_with_the_item_it_adds(self):
+        self.host.pull(REPO, 8, "alice", draft=True, body="## Needs attention\n\nNothing: agents are working.")
+        run = self.ready(f"{REPO}#8")
+        self.assertIn("owner/repo#8 needs attention: Nothing: ready to merge.\n", run.stdout)
+
+    def test_epc_pr_ready_writes_nothing_ready_to_merge_where_needs_attention_holds_no_list(self):
         self.host.pull(REPO, 8, "alice", draft=True, body=f"- Feature: #18\n\n{NEEDS}Nothing: agents are working.\n")
         self.host.pull(REPO, 9, "alice", draft=True, body="- Feature: #18\n\n## Notes\n\nText.")
         self.ready(f"{REPO}#8")
@@ -709,15 +762,13 @@ class ReadyTest(WriteCase):
         self.assertEqual(self.body(f"/repos/{REPO}/issues/9"),
                          f"- Feature: #18\n\n{NEEDS}Nothing: ready to merge.\n\n## Notes\n\nText.")
 
-    def test_epc_pr_ready_drops_the_prs_needs_you_mark_from_its_epics_lists(self):
+    def test_epc_pr_ready_refreshes_its_epics_lists(self):
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.", milestone="01 Kit")
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit")
         self.host.sub_issues(REPO, 33, (REPO, 18))
         self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, milestone="01 Kit", assignees=["alice"],
                        body=f"- Feature: #18\n\n{NEEDS}- [x] Choose the name")
-        self.epc("epic", "refresh", f"{REPO}#33")
-        self.assertIn("   - #8 · needs you\n", self.body(f"/repos/{REPO}/issues/33"))
         run = self.ready(f"{REPO}#8")
         self.assertIn("1. #18\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
         self.assertIn("owner/repo#33 refreshed", run.stdout)
@@ -779,7 +830,7 @@ class ReadyTest(WriteCase):
 
 
 class NeedsBodyTest(unittest.TestCase):
-    def test_a_body_without_a_heading_gains_needs_you_at_its_end(self):
+    def test_a_body_without_a_heading_gains_needs_attention_at_its_end(self):
         self.assertEqual(body.put_need("Text.", "A"), f"Text.\n\n{NEEDS}- [ ] A")
 
     def test_a_bodys_final_newline_stays(self):
@@ -789,9 +840,18 @@ class NeedsBodyTest(unittest.TestCase):
     def test_a_new_item_follows_the_last_item_of_the_list(self):
         self.assertEqual(body.put_need(f"{NEEDS}- [ ] A\n\n## Next", "B"), f"{NEEDS}- [ ] A\n- [ ] B\n\n## Next")
 
-    def test_a_placeholder_before_a_heading_gives_way_to_the_list(self):
+    def test_an_empty_section_line_before_a_heading_gives_way_to_the_list(self):
         self.assertEqual(body.put_need(f"{NEEDS}Nothing: ready to merge.\n\n## Next\nx", "A"),
                          f"{NEEDS}- [ ] A\n\n## Next\nx")
+
+    def test_a_list_drops_each_empty_sections_line_at_its_first_entry(self):
+        for empty in ("Nothing: agents are working.", "Nothing yet.", "Nothing open."):
+            with self.subTest(empty=empty):
+                self.assertEqual(body.put_need(f"{NEEDS}{empty}\n\n## Next", "A"), f"{NEEDS}- [ ] A\n\n## Next")
+
+    def test_an_empty_section_line_inside_a_fenced_block_stays(self):
+        fenced = "```\nNothing yet.\n```"
+        self.assertEqual(body.put_need(f"{NEEDS}{fenced}\n", "A"), f"{NEEDS}- [ ] A\n\n{fenced}\n")
 
     def test_done_refuses_text_no_unchecked_item_holds_listing_the_unchecked_items(self):
         with self.assertRaisesRegex(ValueError, "no unchecked item holds 'z'; the unchecked items: A; B"):

@@ -7,6 +7,7 @@ a config that breaks it.
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 from . import layout
@@ -59,8 +60,8 @@ def bare_args(cwd):
 
 
 def project_env():
-    """The environment for a project command run from a hook."""
-    return {k: v for k, v in os.environ.items() if k not in HOOK_GIT_VARIABLES}
+    """The environment for a subprocess: os.environ less the hook's git variables and EPICYCLE_SETUP."""
+    return {k: v for k, v in os.environ.items() if k not in HOOK_GIT_VARIABLES and k != IN_SETUP}
 
 
 def checkout_root(cwd=None):
@@ -140,6 +141,16 @@ def no_check(repo, root):
     return f"{repo} holds no check; declare check.commit in {home}"
 
 
+# Set to 1 for the epc and git commands epc setup runs; mutes the no-check warning.
+IN_SETUP = "EPICYCLE_SETUP"
+
+
+def warn_no_check(prefix, repo, root):
+    """Prints the no-check warning of repo at root to stderr after prefix, unless under epc setup."""
+    if os.environ.get(IN_SETUP) != "1":
+        print(f"{prefix}: warning: {no_check(repo, root)}", file=sys.stderr)
+
+
 class Config:
     """The commands of a checkout; check_commit and check_merge are None where it holds no check."""
 
@@ -208,8 +219,7 @@ WORKSPACE_FIELDS = ("repos", *PIN)
 # without its own config.
 REPO_FIELDS = ("remotes", *GROUPS)
 REPOS_SHAPE = "repos must be an object, repo name to its entry"
-# A repo name, its folder: letters, digits, ., _ and -, opening with neither . nor -.
-REPO_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
+REPO_NAME = re.compile(layout.REPO_PATTERN)
 REPO_NAME_RULE = "letters, digits, ., _ and -, opening with neither . nor -"
 
 

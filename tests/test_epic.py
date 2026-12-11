@@ -80,7 +80,7 @@ class EpicTest(unittest.TestCase):
         self.host.pull(REPO, 43, "alice", head="feat/b", head_repo="alice/repo")
         self.refresh()
         self.assertEqual(self.lists(), ["## Features", "", "1. #13", "   - #42", "2. #12", "   - #40", "",
-                                        "## Open items"])
+                                        "## Open items", "", "Nothing open."])
 
     def test_a_pr_already_listed_under_a_feature_stays_listed(self):
         self.epic(body=f"{MARK}\n## Features\n\n1. #12\n   - #7\n{MARK}", subs=[self.feature(12, "feat/a")])
@@ -110,14 +110,27 @@ class EpicTest(unittest.TestCase):
         self.refresh()
         self.assertEqual(self.lists()[-4:], ["## Open items", "", "- #20", "- #21"])
 
-    def test_an_item_with_an_assignee_is_marked_needs_you(self):
+    def test_epc_epic_refresh_writes_nothing_yet_under_features_while_the_epic_has_no_feature(self):
+        self.epic(body=f"{MARK}\n## Features\n\nNothing yet.\n\n## Open items\n\nNothing open.\n{MARK}")
+        self.host.issue(REPO, 20, "alice", milestone="01 Kit")
+        self.refresh()
+        self.assertEqual(self.lists(), ["## Features", "", "Nothing yet.", "", "## Open items", "", "- #20"])
+
+    def test_epc_epic_refresh_writes_nothing_open_under_open_items_once_its_list_empties(self):
+        self.epic(body=f"{MARK}\n## Features\n\n1. #12\n\n## Open items\n\n- #20\n{MARK}",
+                  subs=[self.feature(12, "feat/a")])
+        self.host.issue(REPO, 20, "alice", milestone="01 Kit", state="closed")
+        self.refresh()
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "", "## Open items", "", "Nothing open."])
+
+    def test_the_epics_lists_name_each_item_with_no_needs_you_marker(self):
         self.epic(subs=[self.feature(12, "feat/a", assignees=["bob"])])
         self.host.pull(REPO, 40, "alice", head="feat/a", assignees=["bob"])
         self.host.issue(REPO, 20, "alice", milestone="01 Kit", assignees=["bob"])
         self.host.issue(REPO, 21, "alice", milestone="01 Kit")
         self.refresh()
-        self.assertEqual(self.lists(), ["## Features", "", "1. #12 · needs you", "   - #40 · needs you", "",
-                                        "## Open items", "", "- #20 · needs you", "- #21"])
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "   - #40", "", "## Open items", "", "- #20",
+                                        "- #21"])
 
     def test_an_entry_naming_a_branch_in_place_of_an_issue_keeps_its_ordinal_and_its_prs(self):
         listed = f"{MARK}\n## Features\n\n1. #12\n2. `refactor/config`\n   - #9\n{MARK}"
@@ -126,34 +139,35 @@ class EpicTest(unittest.TestCase):
         self.refresh()
         self.assertEqual(self.lists()[:6], ["## Features", "", "1. #12", "2. `refactor/config`", "   - #9", "3. #13"])
 
-    def test_a_pr_in_another_repo_of_the_epic_is_listed_in_full_form(self):
-        self.epic(subs=[self.feature(12, "feat/a")])
+    def test_epc_epic_refresh_lists_each_features_issue_with_its_own_repos_pr(self):
+        self.epic(subs=[self.feature(12, "feat/a"), self.feature(4, "feat/a", repo=LIB)])
+        self.host.pull(REPO, 40, "alice", head="feat/a")
         self.host.pull(LIB, 3, "alice", head="feat/a")
         self.refresh()
-        self.assertEqual(self.lists()[2:4], ["1. #12", "   - owner/lib#3"])
+        self.assertEqual(self.lists()[2:6], ["1. #12", "   - #40", "2. owner/lib#4", "   - owner/lib#3"])
 
     def test_a_public_epic_issue_omits_the_items_of_a_private_repo(self):
         self.host.repo(LIB, private=True)
         self.host.milestone(LIB, 4, "Kit", f"Epic: {REPO}#33")
         self.epic(subs=[self.feature(12, "feat/a"), self.feature(7, "feat/b", repo=LIB)])
-        self.host.pull(LIB, 3, "alice", head="feat/a")
+        self.host.pull(LIB, 3, "alice", head="feat/b")
         self.host.issue(LIB, 5, "alice", milestone="Kit")
         out = self.refresh()
-        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "", "## Open items"])
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "", "## Open items", "", "Nothing open."])
         self.assertNotIn("owner/lib", self.body())
-        self.assertIn("owner/lib#3 left out of owner/repo#33: an item of a private repo in a public issue", out)
+        self.assertIn("owner/lib#7 left out of owner/repo#33: an item of a private repo in a public issue", out)
 
     def test_epc_epic_refresh_keeps_the_body_outside_its_markers(self):
         self.epic(body=f"Intro.\r\n\r\n{MARK}\r\nstale\r\n{MARK}\r\n\r\n## Aim\r\n\r\nThe aim.",
                   subs=[self.feature(12, "feat/a")])
         self.refresh()
-        self.assertEqual(self.body(), f"Intro.\r\n\r\n{MARK}\r\n## Features\r\n\r\n1. #12\r\n\r\n## Open items\r\n"
+        self.assertEqual(self.body(), f"Intro.\r\n\r\n{MARK}\r\n## Features\r\n\r\n1. #12\r\n\r\n## Open items\r\n\r\nNothing open.\r\n"
                                       f"{MARK}\r\n\r\n## Aim\r\n\r\nThe aim.")
 
     def test_a_body_without_markers_gains_the_marked_lists_after_its_first_section(self):
         self.epic(body="## Aim\n\nThe aim.\n\n## Delivers\n\nThe kit.", subs=[self.feature(12, "feat/a")])
         self.refresh()
-        self.assertEqual(self.body(), f"## Aim\n\nThe aim.\n\n{MARK}\n## Features\n\n1. #12\n\n## Open items\n"
+        self.assertEqual(self.body(), f"## Aim\n\nThe aim.\n\n{MARK}\n## Features\n\n1. #12\n\n## Open items\n\nNothing open.\n"
                                       f"{MARK}\n\n## Delivers\n\nThe kit.")
 
     def test_a_second_epc_epic_refresh_writes_nothing(self):
@@ -167,7 +181,7 @@ class EpicTest(unittest.TestCase):
         self.epic(subs=[self.feature(12, "feat/a")])
         self.host.after_read(EPIC, lambda: self.host.answers[EPIC].update(body="## Aim\n\nA new aim."))
         self.refresh()
-        self.assertEqual(self.body(), f"## Aim\n\nA new aim.\n\n{MARK}\n## Features\n\n1. #12\n\n## Open items\n{MARK}")
+        self.assertEqual(self.body(), f"## Aim\n\nA new aim.\n\n{MARK}\n## Features\n\n1. #12\n\n## Open items\n\nNothing open.\n{MARK}")
 
     def test_two_entries_naming_branches_at_one_ordinal_both_stay(self):
         listed = f"{MARK}\n## Features\n\n1. `a`\n   - #9\n1. `b`\n   - #10\n{MARK}"
@@ -184,7 +198,7 @@ class EpicTest(unittest.TestCase):
                           subs=[self.feature(12, "feat/a", assignees=["bob"])])
                 self.host.pull(REPO, 7, "alice", head="other", merged=True)
                 self.refresh()
-                self.assertEqual(self.lists()[2:5], [f"1. {head} · needs you", "   - #7", ""])
+                self.assertEqual(self.lists()[2:5], [f"1. {head}", "   - #7", ""])
 
     def test_an_entry_opening_with_an_items_url_and_a_fragment_stays_as_written(self):
         head = "https://github.com/owner/repo/issues/13#issuecomment-1 see"
@@ -260,7 +274,7 @@ class EpicTest(unittest.TestCase):
         self.host.sub_issues(REPO, 34)
         self.primaries()
         run = self.epc("sync")
-        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "", "## Open items"])
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "", "## Open items", "", "Nothing open."])
         self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/34"]["body"], "Untouched.")
         self.assertEqual(run.stdout.count("owner/repo#33 refreshed"), 1)
 

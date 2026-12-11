@@ -1,9 +1,9 @@
 """A PR's or issue's Markdown body: its sections, the part between two marker lines and the
-checkbox list of its Needs you section.
+checkbox list of its Needs attention section.
 
 Usage: put_marked(body, marker, text) rewrites the marked part; marked(body, marker) reads it;
 section(lines, name) finds a section by its heading; pending(body), boxes(body), put_need(body,
-text), put_first(body, line) and check_need(body, text) read and edit Needs you.
+text), put_first(body, lines) and check_need(body, text) read and edit Needs attention.
 
 Environment: none.
 """
@@ -13,11 +13,19 @@ import re
 # A section's heading: # or ##.
 HEADING = re.compile(r"#{1,2}\s")
 FENCE = re.compile(r"\s{0,3}(`{3,}|~{3,})")
-NEEDS_YOU = "Needs you"
-# A Needs you item: its indent, marker and box, its check, the box's end, its text.
+NEEDS_ATTENTION = "Needs attention"
+# A Needs attention item: its indent, marker and box, its check, the box's end, its text.
 NEED = re.compile(r"(\s*[-*+]\s+\[)([ xX])(\]\s+)(\S.*)")
-# A Needs you placeholder, as "Nothing: agents are working."
-PLACEHOLDER = re.compile(r"Nothing:\s.*")
+# Needs attention's empty-section line while agents work.
+EMPTY_NEEDS = "Nothing: agents are working."
+# Needs attention's empty-section line on a ready PR.
+EMPTY_READY = "Nothing: ready to merge."
+# The empty-section line of a list holding no entry yet.
+EMPTY_LIST = "Nothing yet."
+# The empty-section line of a list that empties again.
+EMPTY_AGAIN = "Nothing open."
+# Any empty-section line epc writes.
+EMPTY = re.compile("|".join(map(re.escape, (EMPTY_NEEDS, EMPTY_READY, EMPTY_LIST, EMPTY_AGAIN))))
 
 
 def lines_of(body):
@@ -101,9 +109,9 @@ def trimmed(lines):
 
 
 def needs(lines):
-    """(index, checked, text) of each item of the Needs you section of lines; None without the
+    """(index, checked, text) of each item of the Needs attention section of lines; None without the
     section."""
-    span = section(lines, NEEDS_YOU)
+    span = section(lines, NEEDS_ATTENTION)
     if span is None:
         return None
     found = ((index, NEED.fullmatch(lines[index].rstrip())) for index in unfenced(lines) if span[0] < index < span[1])
@@ -111,7 +119,7 @@ def needs(lines):
 
 
 def boxes(text):
-    """(the unchecked texts, the checked texts) of Needs you."""
+    """(the unchecked texts, the checked texts) of Needs attention."""
     out = (set(), set())
     for _, checked, held in needs(lines_of(text)[0]) or ():
         out[checked].add(held)
@@ -119,44 +127,65 @@ def boxes(text):
 
 
 def pending(text):
-    """Whether Needs you holds an unchecked item; None where it holds no list."""
+    """Whether Needs attention holds an unchecked item; None where it holds no list."""
     found = needs(lines_of(text)[0])
     return any(not checked for _, checked, _ in found) if found else None
 
 
+# A sub-bullet's marker, dropped from a further line of an item's text.
+MARKER = re.compile(r"[-*+]\s+")
+
+
 def put_need(text, item):
-    """text with item unchecked under Needs you: a checked item unchecked, a new one after the
-    list, in place of a placeholder; a body without the section gains it ahead of its first ##
-    heading, at its end without one."""
+    """text with item unchecked under Needs attention: its first line the item, each further line
+    an indented sub-bullet. An item with the same first line is unchecked and takes these
+    sub-bullets in place of its own; a new one follows the last item's sub-bullets, in place of an
+    empty-section line; a body without the section gains it ahead of its first ## heading, at its end
+    without one."""
+    first, *details = item.split("\n")
+    details = [MARKER.sub("", detail, count=1) if MARKER.match(detail) else detail for detail in details]
     lines, newline = lines_of(text)
     found = needs(lines)
     if not found:
-        return put_first(text, f"- [ ] {item}")
+        return put_first(text, [f"- [ ] {first}", *(f"  - {detail}" for detail in details)])
+    starts = {index for index, _, _ in found}
+
+    def below(index):
+        """The index past the sub-bullets of the item at index."""
+        after = index + 1
+        while after < len(lines) and after not in starts and lines[after][:1].isspace() and lines[after].strip():
+            after += 1
+        return after
+
     for index, checked, held in found:
-        if held.rstrip() == item:
-            if checked:
-                match = NEED.fullmatch(lines[index].rstrip())
-                lines[index] = f"{match.group(1)} {match.group(3)}{match.group(4)}"
+        if held.rstrip() == first:
+            match = NEED.fullmatch(lines[index].rstrip())
+            indent = match.group(1)[:len(match.group(1)) - len(match.group(1).lstrip())]
+            line = f"{match.group(1)} {match.group(3)}{match.group(4)}" if checked else lines[index]
+            lines[index:below(index)] = [line, *(f"{indent}  - {detail}" for detail in details)]
             return newline.join(lines)
-    lines.insert(found[-1][0] + 1, f"- [ ] {item}")
+    after = below(found[-1][0])
+    lines[after:after] = [f"- [ ] {first}", *(f"  - {detail}" for detail in details)]
     return newline.join(lines)
 
 
 def put_first(text, first):
-    """text with first as the first line of Needs you, its placeholders dropped; a body without
+    """text with the lines first opening Needs attention, its empty-section lines dropped; a body without
     the section gains it ahead of its first ## heading, at its end without one."""
     lines, newline = lines_of(text)
     ending = newline if len(lines) > 1 and lines[-1] == "" else ""
-    span = section(lines, NEEDS_YOU)
+    span = section(lines, NEEDS_ATTENTION)
     if span is None:
         heads = [index for index in unfenced(lines) if lines[index].startswith("## ")]
         cut = heads[0] if heads else len(lines)
         head, tail = trimmed(lines[:cut]), trimmed(lines[cut:])
-        return newline.join(head + ([""] if head else []) + [f"## {NEEDS_YOU}", "", first]
+        return newline.join(head + ([""] if head else []) + [f"## {NEEDS_ATTENTION}", "", *first]
                             + ([""] + tail if tail else [])) + ending
     start, end = span
-    rest = trimmed([line for line in lines[start + 1:end] if not PLACEHOLDER.fullmatch(line.strip())])
-    part = [lines[start], "", first, *([""] + rest if rest else []), *([""] if end < len(lines) else [])]
+    free = set(unfenced(lines))
+    rest = trimmed([line for index, line in enumerate(lines[start + 1:end], start + 1)
+                    if index not in free or not EMPTY.fullmatch(line.strip())])
+    part = [lines[start], "", *first, *([""] + rest if rest else []), *([""] if end < len(lines) else [])]
     return newline.join(lines[:start] + part + lines[end:]) + (ending if end == len(lines) else "")
 
 
@@ -168,7 +197,8 @@ def check_need(text, wanted=None):
     lines, newline = lines_of(text)
     found = needs(lines)
     if not found:
-        raise ValueError(f"it holds no item under {NEEDS_YOU}; pass the item's text in place of --done to list it")
+        raise ValueError(f"it holds no item under {NEEDS_ATTENTION}; pass the item's text in place of --done "
+                         "to list it")
     unchecked = [(index, held.rstrip()) for index, checked, held in found if not checked]
     if not unchecked:
         return text, None, 0

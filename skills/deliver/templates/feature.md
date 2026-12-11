@@ -1,18 +1,20 @@
 - Epic: #<n>
 - Base: #<n> or <branch>
-- Repos: <repo>, <repo> (merge order)
+
+## Needs attention
+
+Nothing: agents are working.
 
 ## Tasks
 
-- [ ] <n> <title>: Planned
+- [ ] <repo>#N.1 <title>: Planned
 
 ## Decisions
 
 - **<decision>.** <outcome>
 
-## <n> <title>
+## <repo>#N.1 <title>
 
-- **Repo**: <repo>
 - **Goal**: <what the task achieves>
 - **Interface**: <what consumers see change>
 - **Files**: <paths>

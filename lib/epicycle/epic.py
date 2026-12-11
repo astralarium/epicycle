@@ -1,11 +1,11 @@
 """epc epic refresh: rewrites an epic issue's lists, Features and Open items, between its two
 `<!-- epc-lists -->` lines, keeping the rest of its body.
 
-Features: the epic's sub-issues in order, each with the PRs of its branch, the PRs it already
-lists staying; an entry naming a branch in place of an issue keeps its ordinal and its lines.
+Features: the epic's sub-issues in order, each with its repo's PRs of its branch, the PRs it
+already lists staying; an entry naming a branch in place of an issue keeps its ordinal and its lines.
 Open items: the other open issues of the epic's milestones, those whose description holds the
-line `Epic: <owner>/<repo>#<n>`. An open item with an assignee ends in ` · needs you`. A public
-epic lists no item of a private repo.
+line `Epic: <owner>/<repo>#<n>`. A public epic lists no item of a private repo.
+An empty Features reads `Nothing yet.`; an empty Open items `Nothing open.`.
 
 Usage: epc epic refresh <item> [-R <owner>/<repo>]
        sync_host(session, repos, out) refreshes each epic an open milestone of repos names.
@@ -21,7 +21,6 @@ from epicycle import body, config, items, layout, provider
 from epicycle.membership import belongs, key, reference
 
 MARKER = "<!-- epc-lists -->"
-NEEDS_YOU = " · needs you"
 EPIC_LINE = re.compile(r"\s*Epic:\s*(\S+)\s*")
 # A feature issue's title: `<branch>`: summary.
 FEATURE_TITLE = re.compile(r"`([^`]+)`:")
@@ -42,13 +41,12 @@ def epics_named(description):
     return [ref for ref in refs if ref and ref[0]]
 
 
-def feature_pulls(session, issue, repos):
-    """The PRs of issue's branch belonging to it, as membership.belongs gives."""
+def feature_pulls(session, issue):
+    """The PRs of issue's branch in its repo belonging to it, as membership.belongs gives."""
     match = FEATURE_TITLE.match(issue.title)
     if not match or not session.trusted(issue.repo, issue.author):
         return []
-    return [pull for repo in repos for pull in session.head_pulls(repo, match.group(1))
-            if belongs(session, pull, issue)]
+    return [pull for pull in session.head_pulls(issue.repo, match.group(1)) if belongs(session, pull, issue)]
 
 
 class Refresh:
@@ -62,7 +60,7 @@ class Refresh:
         self.subs = [sub.key for sub in subs]
         self.pulls = {}
         for sub in subs:
-            pulls = feature_pulls(session, sub, repos)
+            pulls = feature_pulls(session, sub)
             self.pulls[sub.key] = [pull.key for pull in pulls]
             self.remember(pulls)
         self.remember(subs)
@@ -107,17 +105,17 @@ class Refresh:
         return False
 
     def line(self, ref, rest=""):
-        """ref as the epic's body names it, then rest, marked where it needs the user."""
+        """ref as the epic's body names it, then rest."""
         item = self.item(ref)
         name = f"#{item.number}" if item.repo.lower() == self.epic.repo.lower() else item.reference
-        return name + rest + (NEEDS_YOU if item.state in ("open", "draft") and item.assignees else "")
+        return name + rest
 
     def nested(self, lines, width, added=()):
         """The nested lines of an entry, each PR named again and shown or left out, then added."""
         out, held = [], set()
         for line in lines:
             match = NESTED.fullmatch(line)
-            named = match and HEAD_ITEM.fullmatch(match.group(2).replace(NEEDS_YOU, "").strip())
+            named = match and HEAD_ITEM.fullmatch(match.group(2).strip())
             ref = named and not named.group(2) and reference(named.group(1), self.epic.repo)
             if not ref or self.item(ref) is None:
                 out.append(line)
@@ -135,7 +133,7 @@ class Refresh:
         """The Features list, from the one text holds and the host's items."""
         fixed, listed = [], {}
         for ordinal, head, lines in entries(text):
-            match = HEAD_ITEM.match(head.replace(NEEDS_YOU, ""))
+            match = HEAD_ITEM.match(head)
             ref = match and reference(match.group(1), self.epic.repo)
             if not ref:
                 fixed.append((ordinal, head, lines))
@@ -165,7 +163,8 @@ class Refresh:
             inside = body.marked(text, MARKER) or ""
             features = self.features(inside)
             opened = ["- " + self.line(ref) for ref in self.open_items if self.shown(ref)]
-            lists = ["## Features", "", *features, *([""] if features else []), "## Open items", "", *opened]
+            lists = ["## Features", "", *(features or [body.EMPTY_LIST]), "", "## Open items", "",
+                     *(opened or [body.EMPTY_AGAIN])]
             return body.put_marked(text, MARKER, "\n".join(body.trimmed(lists)))
         except ValueError as error:
             raise items.Failure(f"{self.epic.reference}: {error}") from None

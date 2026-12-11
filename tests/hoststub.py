@@ -4,10 +4,11 @@ Usage: with HostStub() as host: host.issue("owner/repo", 7, "alice", ...); then 
 host.env(), and with host.cli(folder) for a stub gh. host.requests holds each GET's path,
 host.writes each PATCH's, POST's, PUT's and DELETE's (path, data);
 host.down() answers every request 503 until host.down(False); host.refuse(path, status) answers
-each POST and PATCH of path status until host.refuse(path, None); host.deny(path, status, message)
+each PATCH, POST, PUT and DELETE of path status until host.refuse(path, None); host.deny(path, status, message)
 answers each GET of path status and message until host.deny(path, None). host.now, an ISO 8601 UTC time,
 is the host's clock: each answer's Date and each write's stamp; None follows the real clock.
-host.dateless leaves the Date header out of each answer.
+host.dateless leaves the Date header out of each answer. host.issue_types(repo, *names) offers those issue
+types, which a POST of an issue may name; host.issue_types(repo, *names, enabled=False) lists them disabled.
 
 Environment: none.
 """
@@ -37,8 +38,8 @@ class Handler(BaseHTTPRequestHandler):
     called with its data, (status, answer); a PUT and a DELETE answer server.puts[path] and
     server.deletes[path] alike.
     server.after[path] runs once after the next GET of
-    path; server.down answers 503; server.refused[path] answers a POST or PATCH of path its status;
-    server.denied[path] a GET of path."""
+    path; server.down answers 503; server.refused[path] answers each write of path its status;
+    server.denied[path] each GET of path past its first answered ones."""
 
     def date_time_string(self, timestamp=None):
         now = self.server.stub.now
@@ -63,8 +64,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         path, _, query = self.path.partition("?")
         params = {key: values[0] for key, values in urllib.parse.parse_qs(query).items()}
-        if path in self.server.denied:
-            self.answer(*self.server.denied[path])
+        denied = self.server.denied.get(path)
+        if denied and denied[2]:
+            denied[2] -= 1
+        elif denied:
+            self.answer(*denied[:2])
             return
         if path not in self.server.answers:
             self.send_response(404)
@@ -91,53 +95,42 @@ class Handler(BaseHTTPRequestHandler):
             action()
 
     def do_PATCH(self):
-        path = self.path.partition("?")[0]
-        data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-        if self.unavailable():
-            return
-        self.server.writes.append((path, data))
-        if path in self.server.refused:
-            self.answer(self.server.refused[path], {"message": "refused"})
-            return
-        if path not in self.server.answers:
-            self.send_response(404)
-            self.end_headers()
-            return
-        self.server.patch(path, data)
-        self.answer(200, self.server.answers[path])
+        self.write(self.patched)
 
     def do_POST(self):
-        path = self.path.partition("?")[0]
-        data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-        if self.unavailable():
-            return
-        self.server.writes.append((path, data))
-        if path in self.server.refused:
-            self.answer(self.server.refused[path], {"message": "refused"})
-        elif path not in self.server.posts:
-            self.send_response(404)
-            self.end_headers()
-        else:
-            self.answer(*self.server.posts[path](data))
+        self.write(self.handled(self.server.posts))
 
     def do_DELETE(self):
-        self.write(self.server.deletes)
+        self.write(self.handled(self.server.deletes))
 
     def do_PUT(self):
-        self.write(self.server.puts)
+        self.write(self.handled(self.server.puts))
 
-    def write(self, handlers):
-        """Answers a write of the path handlers[path] called with its data; 404 for a path it lacks."""
+    def patched(self, path, data):
+        if path not in self.server.answers:
+            return None
+        self.server.patch(path, data)
+        return 200, self.server.answers[path]
+
+    @staticmethod
+    def handled(handlers):
+        return lambda path, data: handlers[path](data) if path in handlers else None
+
+    def write(self, handler):
+        """Answers a write of the path server.refused[path] where it is refused, else handler(path, data),
+        (status, answer); 404 where handler gives None."""
         path = self.path.partition("?")[0]
         data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         if self.unavailable():
             return
         self.server.writes.append((path, data))
-        if path not in handlers:
+        answered = (self.server.refused[path], {"message": "refused"}) if path in self.server.refused \
+            else handler(path, data)
+        if answered is None:
             self.send_response(404)
             self.end_headers()
         else:
-            self.answer(*handlers[path](data))
+            self.answer(*answered)
 
     def answer(self, status, data):
         body = json.dumps(data).encode()
@@ -167,6 +160,8 @@ class HostStub:
         self.server.patch, self.server.stub = self.patch, self
         self.answers, self.requests, self.writes = self.server.answers, self.server.requests, self.server.writes
         self.milestones, self.issues, self.pulls = {}, {}, {}
+        # repo -> the enabled issue types it offers; a repo absent offers none.
+        self.types = {}
         # (repo, number) -> the body edits, newest first, as GitHub's GraphQL userContentEdits,
         # edits_page to a page; rate_limited answers the next GraphQL queries RATE_LIMITED.
         self.edits, self.edits_page, self.rate_limited, self.graphql_queries = {}, 100, 0, 0
@@ -196,23 +191,23 @@ class HostStub:
         self.server.down = down
 
     def refuse(self, path, status=500):
-        """Answers each POST and PATCH of path status; None answers them again."""
+        """Answers each PATCH, POST, PUT and DELETE of path status; None answers them again."""
         if status is None:
             self.server.refused.pop(path, None)
         else:
             self.server.refused[path] = status
 
-    def deny(self, path, status=403, message="denied"):
-        """Answers each GET of path status and message; None answers them again."""
+    def deny(self, path, status=403, message="denied", after=0):
+        """Answers each GET of path, past the first after, status and message; None answers them again."""
         if status is None:
             self.server.denied.pop(path, None)
         else:
-            self.server.denied[path] = status, {"message": message}
+            self.server.denied[path] = [status, {"message": message}, after]
 
     def patch(self, path, data):
         """Updates the entry at path with data, a milestone number taking that milestone, a PR's
         base branch its base, and stamps it at now; an issues entry of a PR updates its pulls
-        entry too."""
+        entry too, a pulls entry its state on its issues entry."""
         if "/pulls/" in path and "base" in data:
             data = dict(data, base=dict(self.answers[path]["base"], ref=data["base"]))
         repo, _, rest = path.removeprefix("/repos/").rpartition("/issues/")
@@ -227,6 +222,9 @@ class HostStub:
         pull = self.pulls.get(repo, {}).get(int(rest)) if rest.isdigit() else None
         if pull is not None:
             pull.update({name: value for name, value in data.items() if name in pull})
+        repo, _, rest = path.removeprefix("/repos/").rpartition("/pulls/")
+        if "state" in data and rest.isdigit() and int(rest) in self.issues.get(repo, {}):
+            self.issues[repo][int(rest)]["state"] = data["state"]
 
     def create_pull(self, repo, data):
         """POST /repos/<repo>/pulls: a new PR of the token's login, numbered after the repo's items;
@@ -241,6 +239,23 @@ class HostStub:
         self.pull(repo, number, self.login, base=data["base"], head=data["head"], draft=bool(data.get("draft")),
                   title=data.get("title", ""), body=data.get("body", ""))
         return 201, self.pulls[repo][number]
+
+    def create_issue(self, repo, data):
+        """POST /repos/<repo>/issues: a new issue of the token's login, numbered after the repo's items,
+        its type the one data names; 422 for a type repo's enabled issue types lack."""
+        kind = data.get("type")
+        if kind is not None and kind not in self.types.get(repo, ()):
+            return 422, {"message": "Validation Failed", "errors": [{"message": f"type {kind} is not offered"}]}
+        number = max(self.issues.get(repo, {0: None})) + 1
+        self.issue(repo, number, self.login, title=data.get("title", ""), body=data.get("body", ""))
+        self.issues[repo][number]["type"] = {"name": kind} if kind else None
+        return 201, self.issues[repo][number]
+
+    def issue_types(self, repo, *names, enabled=True):
+        """The issue types repo offers, by name, each enabled where enabled."""
+        self.types[repo] = names if enabled else ()
+        self.answers[f"/repos/{repo}/issue-types"] = [{"id": index, "name": name, "is_enabled": enabled}
+                                                      for index, name in enumerate(names, 1)]
 
     def cli(self, folder):
         """Writes folder/gh, a stub gh asking this stub; the PATH holding it."""
@@ -259,9 +274,8 @@ sys.exit(answer["status"])
         return f"{folder}:{os.environ.get('PATH', '')}"
 
     def gh(self, args):
-        """{status, stdout, stderr} of gh run with args: gh pr ready --undo <n> --repo <repo>
-        drafts the PR, refused where the repo refuses drafts; gh pr ready <n> --repo <repo> marks it
-        ready."""
+        """{status, stdout, stderr} of gh run with args: gh pr ready --undo <n> --repo <repo> drafts
+        the PR, refused where the repo refuses drafts; gh pr ready <n> --repo <repo> marks it ready."""
         if args[:3] == ["pr", "ready", "--undo"] and args[4:5] == ["--repo"]:
             repo, number = args[5], int(args[3])
             if repo in self.no_drafts:
@@ -322,8 +336,8 @@ sys.exit(answer["status"])
 
     def edit(self, repo, number, time=None, **fields):
         """Sets fields of the PR or issue, its pulls entry too, and stamps it at time (default:
-        now); merged=True merges a PR."""
-        time = time or self.now
+        now, else 2026-01-01); merged=True merges a PR."""
+        time = time or self.now or "2026-01-01T00:00:00Z"
         entry = self.issues[repo][number]
         pull = self.pulls.get(repo, {}).get(number)
         if fields.pop("merged", False):
@@ -444,14 +458,14 @@ sys.exit(answer["status"])
                 "contexts": list(protection), "checks": [{"context": name, "app_id": None}
                                                          for name in protection_checks]}}}
 
-    def settings(self, repo, branch="main", sha="f" * 40, merged=1, reported=(), rules=(), bypass=(),
+    def settings(self, repo, branch="main", sha="f" * 40, merged=True, reported=(), rules=(), bypass=(),
                  protection=None, **fields):
         """repo's settings, the kit's where unnamed: fields override the repo answer's, None leaving
-        one out; branch, the default; merged numbers the PR last merged into it (None: none), its head
-        sha reporting the check runs reported, each required by ruleset 1; rules, further rule types of
-        ruleset 1, whose bypass list is bypass (None: left out of its answer); protection, overriding
-        fields of the branch's protection answer, False for an unprotected branch. A POST of a ruleset
-        creates it, its rules given on the default branch."""
+        one out; branch, the default; merged numbers the PR last merged into it (True: after the repo's
+        items; None: none), its head sha reporting the check runs reported, each required by ruleset 1;
+        rules, further rule types of ruleset 1, whose bypass list is bypass (None: left out of its
+        answer); protection, overriding fields of the branch's protection answer, False for an
+        unprotected branch. A POST of a ruleset creates it, its rules given on the default branch."""
         answer = self.answers[f"/repos/{repo}"]
         answer.update(default_branch=branch, allow_merge_commit=True, allow_squash_merge=False,
                       allow_rebase_merge=False, allow_auto_merge=False, delete_branch_on_merge=True, has_issues=True)
@@ -472,6 +486,8 @@ sys.exit(answer["status"])
             "bypass_actors": [{"actor_type": actor, "bypass_mode": "always"} for actor in bypass]})}
         self.answers[f"/repos/{repo}/branches/{quoted}"] = {"name": branch, "protected": True,
                                                             "protection": {"required_status_checks": {"contexts": []}}}
+        if merged is True:
+            merged = max(self.issues.get(repo, {0: None})) + 1
         if merged is not None:
             self.pull(repo, merged, "alice", base=branch, head="feat/done", merged=True, sha=sha)
         for name in reported:
@@ -543,16 +559,25 @@ sys.exit(answer["status"])
         self.answers[f"/repos/{repo}/issues/{number}/sub_issues"] = lambda params: [
             self.answers[f"/repos/{other}/issues/{n}"] for other, n in refs]
 
-    def repo(self, repo, private=False, default="main"):
-        """A repo, its default branch default, its lists of PRs, issues and milestones answered,
-        empty at first."""
+    def repo(self, repo, private=False, default="main", fork=False, push=True):
+        """A repo, its default branch default, a fork where fork, the token's user writing to it where
+        push, its lists of PRs, issues and milestones answered, empty at first."""
         self.answers[f"/repos/{repo}"] = {"full_name": repo, "private": private, "default_branch": default,
-                                          "visibility": "private" if private else "public"}
+                                          "visibility": "private" if private else "public", "fork": fork,
+                                          "permissions": {"admin": False, "maintain": False, "push": push,
+                                                          "pull": True}}
         self.answers[f"/repos/{repo}/issues"] = lambda params: self.listed_issues(repo, params)
         self.answers[f"/repos/{repo}/pulls"] = lambda params: self.listed_pulls(repo, params)
         self.server.posts[f"/repos/{repo}/pulls"] = lambda data: self.create_pull(repo, data)
+        self.server.posts[f"/repos/{repo}/issues"] = lambda data: self.create_issue(repo, data)
         self.answers[f"/repos/{repo}/milestones"] = lambda params: [
             entry for entry in self.milestones.get(repo, ()) if params.get("state", "open") in ("all", entry["state"])]
+
+    def file(self, repo, path, text=""):
+        """The file path of repo, at every ref."""
+        self.answers[f"/repos/{repo}/contents/{path}"] = {
+            "name": path.rpartition("/")[2], "path": path, "type": "file", "encoding": "base64",
+            "content": base64.b64encode(text.encode()).decode()}
 
     def after_read(self, path, action):
         """Runs action once after the next GET of path."""

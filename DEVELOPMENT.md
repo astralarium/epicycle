@@ -5,10 +5,10 @@ fields: the `bin/epc` header.
 
 ## Setup
 
-The kit runs on git 2.39 or later and Python 3.9 or later. Git 2.39 is the oldest the kit tests, Debian 12's;
-`git merge-tree --write-tree` needs 2.38. The floor rises only for a git feature the kit needs, its reason
-stated here. `GIT_FLOOR` in `lib/epicycle/config.py` holds it: the commands that change a workspace refuse a
-git below it, and `epc doctor` names one.
+The kit runs on git 2.39 or later and Python 3.9 or later. Git 2.39 is the oldest the kit tests,
+Debian 12's; `git merge-tree --write-tree` needs 2.38. The floor rises only for a git feature
+the kit needs, its reason stated here. `GIT_FLOOR` in `lib/epicycle/config.py` holds it: the
+commands that change a workspace refuse a git below it, and `epc doctor` names one.
 
 Once per machine, build the kit's workspace:
 
@@ -42,8 +42,16 @@ After editing a block in `blocks/`, copy its text between its markers in `AGENTS
 
 ## The consumer interface
 
-A workspace holds a project's repos and, in `.epicycle/<version>/`, each kit release they pin.
-A repo holds for the kit what follows; `epc install` writes the conventions block and
+A workspace holds a project's repos and, in `.epicycle/<version>/`, each kit release they pin. A
+repo holding no `epicycle.json` is unmanaged: the workspace's entry for it holds its check and
+checkout commands. The workspace's `AGENTS.md`, which the harness writes, imports each repo's
+`AGENTS.md`, and the kit's `conventions` block where no repo's `AGENTS.md` holds it. `epc setup`
+makes the current folder the workspace by default and adopts the repos the user picks: per repo,
+it opens an adoption issue in the repo and commits an adoption task on the feature
+`chore/epicycle` holding `epc install`'s files and the repo's check; the deliver skill takes the
+feature from there.
+
+An adopted repo holds for the kit what follows; `epc install` writes the conventions block and
 `CLAUDE.md` where they are missing, and, in a task worktree, a missing config:
 
 | Item | Where |
@@ -79,9 +87,10 @@ no such stash exists.
 
 ## Repository settings
 
-The kit expects these settings of each repo on GitHub. `epc doctor` prints a line for each one
-that differs, with its fix, and one naming those its token cannot read; they leave its result
-as it is.
+The kit expects these settings of each repo on GitHub holding `epicycle.json`, and of every fork
+the one below. `epc doctor` and `epc host setup` cover those repos: doctor prints a line for each
+setting that differs, with its fix, and one naming those its token cannot read; they leave its
+result as it is.
 
 | Setting | Why |
 |---|---|
@@ -96,11 +105,14 @@ Each branch rule counts where a ruleset with an empty bypass list gives it (`pul
 Reading the merge methods, the branch protection and a ruleset's bypass list takes a token
 with admin access.
 
-A repo whose origin is a fork expects one setting: issues on, which a new fork starts with off.
+A repo whose origin is a fork, an unmanaged one included, expects one setting: issues on, which
+a new fork starts with off.
 Its default branch mirrors upstream's and takes no merges: the settings above are upstream's.
 
-`epc host setup`, the user's command alone, prints each change and makes them once the user
-confirms. It creates or updates the repo's rulesets `default branch rules` and `required checks`.
+`epc host setup` prints each change and makes them once the user confirms; `--yes` makes them
+unasked. An agent runs it on the user's word: `epc host setup --dry-run`, its changes shown to the
+user, then `epc host setup --yes` once the user confirms them. It creates or updates the repo's
+rulesets `default branch rules` and `required checks`.
 
 ## Tests
 

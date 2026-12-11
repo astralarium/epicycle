@@ -1,5 +1,5 @@
-"""The essentials for use: the README's sections, the bin/epc header as each command's -h, and
-refusals of one line."""
+"""The essentials for use: the README's sections, the command summaries of bare epc and the README, the
+bin/epc header as each command's -h, and refusals of one line."""
 
 import re
 import subprocess
@@ -14,12 +14,21 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 
 # The header's length in lines as it stands; a change that grows the header fails here.
-HEADER_LENGTH = 118
+HEADER_LENGTH = 134
 SECTIONS = ["Install", "Usage", "Commands"]
-COMMANDS = ("init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
+COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
             "worktree squash", "worktree merge", "worktree remove", "worktree list", "watch", "pr view", "issue view",
             "pr needs", "issue needs", "pr ready", "epic refresh", "hook", "guard")
+# The verbs a summary opens with, in the imperative.
+VERBS = {"Add", "Apply", "Check", "Clone", "Convert", "Initialize", "Install", "Land", "List", "Mark", "Merge", "Raise",
+         "Remove", "Run", "Set", "Start", "Sync", "Update", "View", "Wait"}
+# The options parsed outside the parser of bin/epc: the launcher's and the guard's.
+OUTSIDE_OPTIONS = ("--kit", "--cwd")
+# Variables epc reads that git defines; the header leaves them to git.
+GIT_VARIABLES = {"GIT_CEILING_DIRECTORIES"}
 SPAN = re.compile(r"`([^`]*)`")
+OPTION = re.compile(r'add_argument\(("-[^"]*"(?:,\s*"-[^"]*")*)')
+VARIABLE = re.compile(r'environ(?:\.get\(|\[)"([A-Z_]+)"')
 WORD = re.compile(r"[a-z]+")
 
 
@@ -48,6 +57,14 @@ def command(usage):
     return " ".join(words)
 
 
+def readme_rows():
+    """(commands, summary) of each row of the README's Commands table, the commands as one text."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    table = readme[readme.index("## Commands"):]
+    return [(", ".join(SPAN.findall(cells[1])), cells[2].strip())
+            for cells in (line.split("|") for line in table.splitlines() if line.startswith("| `epc "))]
+
+
 def config_fields():
     """Each field of a checkout's and a workspace's config, alone and as a dotted path."""
     fields = {*config.PIN, *config.WORKSPACE_FIELDS, *config.REPO_FIELDS}
@@ -56,9 +73,50 @@ def config_fields():
     return fields
 
 
+def names(text, word):
+    """text names word as a whole token."""
+    return re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(word), text) is not None
+
+
+def field_table(opening):
+    """The fields of the header's config table in the paragraph opening with opening, each nested
+    field as a dotted path from the field above it."""
+    paragraph, = [p for p in header().split("\n\n") if p.startswith(opening)]
+    fields, parents = set(), {}
+    for line in paragraph.splitlines()[1:]:
+        indent = len(line) - len(line.lstrip())
+        for field in WORD.findall(re.split(r" {2,}", line.strip())[0]):
+            parents[indent] = field
+            fields.add(".".join([*(parents[level] for level in sorted(parents) if level < indent), field]))
+    return fields
+
+
 class EssentialsTest(KitTest):
-    def test_the_bin_epc_header_stays_at_or_below_its_length(self):
+    def test_the_bin_epc_header_stays_at_or_below_its_recorded_length(self):
         self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
+
+    def test_the_header_names_each_option_the_parser_takes(self):
+        source = EPC.read_text(encoding="utf-8")
+        spellings = [re.findall(r'"([^"]+)"', match) for match in OPTION.findall(source)]
+        self.assertIn(["--dry-run"], spellings)
+        for option in [*spellings, *([option] for option in OUTSIDE_OPTIONS)]:
+            with self.subTest(option=option):
+                self.assertTrue(any(names(header(), spelling) for spelling in option), option)
+
+    def test_the_header_names_each_config_field_of_a_checkout_and_of_the_workspace(self):
+        checkout = {*config.PIN, *config.GROUPS, *(f"{group}.{key}" for group, keys in config.GROUPS.items()
+                                                    for key in keys)}
+        workspace = {*config.WORKSPACE_FIELDS, *(f"repos.{field}" for field in config.REPO_FIELDS)}
+        self.assertEqual(field_table("A checkout's `epicycle.json`"), checkout)
+        self.assertEqual(field_table("The workspace's `epicycle.json`"), workspace)
+
+    def test_the_header_names_each_environment_variable_epc_reads(self):
+        sources = [EPC, *sorted((ROOT / "lib" / "epicycle").glob("*.py"))]
+        variables = {name for path in sources for name in VARIABLE.findall(path.read_text(encoding="utf-8"))}
+        self.assertIn("GH_TOKEN", variables)
+        for variable in sorted(variables - GIT_VARIABLES):
+            with self.subTest(variable=variable):
+                self.assertTrue(names(header(), variable))
 
     def test_each_refusal_epc_prints_is_one_line(self):
         checkout = self.consumer(install=False)
@@ -80,23 +138,109 @@ class EssentialsTest(KitTest):
                 for line in printed:
                     self.assertRegex(line, r"^epc %s: \S" % re.escape(label))
 
-    def test_each_epc_command_hook_and_guard_included_prints_its_paragraph_of_the_header_for_h_and_exits_zero(self):
+    def bare_epc(self):
+        result = subprocess.run([sys.executable, "-B", str(EPC)], cwd=self.dir, env=self.env, capture_output=True,
+                                text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return [tuple(re.split(r" {2,}", line)) for line in result.stdout.splitlines()]
+
+    def test_epc_with_no_command_prints_a_line_per_command_with_its_summary_and_exits_0(self):
+        lines = self.bare_epc()
+        listed = {command(usage) for commands, _ in lines for usage in commands.split(", ")}
+        self.assertLessEqual(set(COMMANDS), listed)
+        for line in lines:
+            with self.subTest(line=line):
+                self.assertEqual(len(line), 2)
+                self.assertRegex(line[0], r"^epc \w")
+                self.assertTrue(line[1])
+
+    def test_the_lines_bare_epc_prints_match_the_readmes_commands_table_row_for_row(self):
+        self.assertEqual(self.bare_epc(), readme_rows())
+
+    def test_each_summary_is_one_imperative_line(self):
+        for commands, summary in self.bare_epc():
+            with self.subTest(commands=commands):
+                self.assertRegex(summary, r"^[A-Z][^\n.]*[^.\s]$")
+                self.assertIn(summary.split()[0], VERBS)
+
+    def test_the_epc_clone_summary_reads_clone_git_repos_into_a_new_workspace(self):
+        summaries = {command(usage): summary for commands, summary in self.bare_epc() for usage in commands.split(", ")}
+        self.assertEqual(summaries["clone"], "Clone git repos into a new workspace")
+
+    def test_each_epc_commands_h_hook_and_guard_included_prints_its_summary_then_its_paragraph_of_the_header_and_exits_zero(
+            self):
         paragraphs = header().strip().split("\n\n")
-        for command in COMMANDS:
-            usage = f"epc {command}"
+        summaries = {command(usage): summary for commands, summary in self.bare_epc() for usage in commands.split(", ")}
+        for command_words in COMMANDS:
+            usage = f"epc {command_words}"
             paragraph, = [p for p in paragraphs if any(line == usage or line.startswith(usage + " ")
                                                        for line in p.splitlines())]
             for option in ("-h", "--help"):
-                with self.subTest(command=command, option=option):
-                    result = subprocess.run([sys.executable, "-B", str(EPC), *command.split(), option], cwd=self.dir,
-                                            env=self.env, capture_output=True, text=True, timeout=60)
+                with self.subTest(command=command_words, option=option):
+                    result = subprocess.run([sys.executable, "-B", str(EPC), *command_words.split(), option],
+                                            cwd=self.dir, env=self.env, capture_output=True, text=True, timeout=60)
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(result.stdout, paragraph + "\n")
+                    self.assertEqual(result.stdout, f"{summaries[command_words]}\n\n{paragraph}\n")
+
+    def test_epc_setup_h_states_the_jsons_keys_and_what_plan_apply_and_end_do_within_its_recorded_length(self):
+        result = subprocess.run([sys.executable, "-B", str(EPC), "setup", "-h"], cwd=self.dir, env=self.env,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = " ".join(result.stdout.split())
+        for said in ("the questions, each with its default and JSON key",
+                     "--plan prints --apply's steps and command. Plain setup and --plan write nothing and stop on a missing "
+                     "prerequisite",
+                     "--apply builds the workspace, adds and moves what the answers name, then names the session's "
+                     "restart; in the workspace it opens each adopted repo's issue and commits its task, then prints its "
+                     "action items and next step; a rerun resumes",
+                     "--end <repo> ends that repo's adoption and closes its issue as not planned",
+                     '--plan and --apply read JSON on stdin: {"dir": <dir>, "move": {<entry>: <path>}, "repos": '
+                     '{<name>: {"url": <url>, "adopt": false | <epicycle.json keys>, "skip_setup": true}}}',
+                     "defaults: dir here, adopt {} where the repo can, each entry stays"):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+        self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
+
+    def test_epc_setup_h_names_skip_setups_effect_and_the_refusals_of_apply_and_end(self):
+        result = subprocess.run([sys.executable, "-B", str(EPC), "setup", "-h"], cwd=self.dir, env=self.env,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = " ".join(result.stdout.split())
+        for said in ("skip_setup commits checkout.setup unrun",
+                     "It stops in one line at a failing checkout setup or check commit, or origin's chore/epicycle from "
+                     "a past adoption",
+                     "it refuses empty stdin or stale answers, naming --plan, and, like --end, a missing Python 3.9+ "
+                     "or gh login",
+                     "Each mode stops at a repo holding several open adoption issues, one GitHub leaves unread, or one "
+                     "it converts or adds by URL holding an open adoption issue.",
+                     "it refuses a repo whose PR merged, and one holding no open adoption issue."):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+
+    def test_epc_worktree_h_starts_a_new_branch_at_base_else_the_issues_base_line_else_origins_default_branch(self):
+        result = subprocess.run([sys.executable, "-B", str(EPC), "worktree", "add", "-h"], cwd=self.dir,
+                                env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = " ".join(result.stdout.split())
+        self.assertIn("A new branch starts at --base (default: the feature issue's Base line, else origin's default "
+                      "branch).", text)
+        self.assertIn("checks its line on the feature issue and opens the feature's draft PR", " ".join(header().split()))
+
+    def test_epc_host_setup_h_states_dry_run_and_yes_within_the_headers_recorded_length(self):
+        result = subprocess.run([sys.executable, "-B", str(EPC), "host", "setup", "-h"], cwd=self.dir, env=self.env,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = " ".join(result.stdout.split())
+        for said in ("epc host setup [--dry-run | --yes]", "--dry-run prints each change",
+                     "--yes makes them unasked"):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+        self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
 
     def test_the_readme_holds_install_usage_and_commands(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertEqual(re.findall(r"(?m)^## (.+)$", readme), SECTIONS)
-        for text in ("pipx install epicycle", "Use `epc setup` to set up this repo", "epc <command> -h"):
+        for text in ("pipx install epicycle", "Use `epc setup` to set up this folder", "epc <command> -h"):
             with self.subTest(text=text):
                 self.assertIn(text, readme)
 
@@ -117,6 +261,26 @@ class EssentialsTest(KitTest):
             with self.subTest(field=field):
                 self.assertNotRegex(readme, r'"%s"\s*:' % re.escape(field))
         self.assertNotRegex(readme, r"\b(check|checkout)\.\w")
+
+
+class UnmanagedTermTest(unittest.TestCase):
+    """The kit's name for a repo whose default branch holds no epicycle.json."""
+
+    def test_no_file_of_bin_lib_skills_blocks_agents_tests_or_the_docs_names_a_guest(self):
+        word = "gu" + "est"
+        files = [path for folder in ("bin", "lib", "skills", "blocks", "agents", "tests", "docs")
+                 for path in (ROOT / folder).rglob("*") if path.is_file() and "__pycache__" not in path.parts]
+        files += sorted(ROOT.glob("*.md"))
+        # This test's own name states the sentence it checks.
+        named = [str(path.relative_to(ROOT)) for path in files
+                 if word in str(path.relative_to(ROOT)).lower()
+                 or word in path.read_text(encoding="utf-8", errors="replace").replace(self._testMethodName, "").lower()]
+        self.assertEqual(named, [])
+
+    def test_development_md_states_an_unmanaged_repo_and_what_the_workspaces_entry_holds_for_it(self):
+        text = " ".join((ROOT / "DEVELOPMENT.md").read_text(encoding="utf-8").split())
+        self.assertIn("A repo holding no `epicycle.json` is unmanaged: the workspace's entry for it holds its check "
+                      "and checkout commands.", text)
 
 
 if __name__ == "__main__":

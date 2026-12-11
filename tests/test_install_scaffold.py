@@ -69,8 +69,8 @@ class InstallScaffoldTest(unittest.TestCase):
         config["repos"]["plain"].update(entry)
         (self.ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         self.epc("worktree", "add", "feat/x", cwd=self.ws)
-        self.epc("worktree", "add", "--task", "1", "feat/x", cwd=self.ws)
-        return self.ws / ".tasks" / "feat-x" / "1" / "plain"
+        self.epc("worktree", "add", "--task", "plain#1.1", "feat/x", cwd=self.ws)
+        return self.ws / ".tasks" / "feat-x" / "plain-1.1" / "plain"
 
     def test_a_repo_without_epicycle_json_lands_a_task_holding_its_epicycle_json_agents_md_block_and_claude_md_through_epc_worktree_add_epc_install_and_epc_worktree_squash(self):
         checkout = self.task(check="true")
@@ -83,16 +83,16 @@ class InstallScaffoldTest(unittest.TestCase):
             self.assertEqual((shims / name).read_text(), hooks.shim(name))
         git("add", "-A", cwd=checkout)
         git("commit", "-qm", "chore: take epicycle", cwd=checkout)
-        self.epc("worktree", "squash", "1", "feat/x", "-m", "chore: take epicycle", cwd=self.ws)
+        self.epc("worktree", "squash", "plain#1.1", "feat/x", "-m", "chore: take epicycle", cwd=self.ws)
         feature = self.ws / "feat-x" / "plain"
-        self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "chore: take epicycle\n\nTask: 1")
+        self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "chore: take epicycle\n\nTask: plain#1.1")
         self.assertEqual(git("show", "--name-only", "--format=", "HEAD", cwd=feature).split(),
                          ["AGENTS.md", "CLAUDE.md", "epicycle.json"])
         self.assertEqual(json.loads((feature / "epicycle.json").read_text()),
                          {"version": "v0.1.0", "commit": COMMIT, "check": "true"})
         self.assertEqual(block((feature / "AGENTS.md").read_text(), "conventions"), CONVENTIONS)
         self.assertEqual((feature / "CLAUDE.md").read_text(), "@AGENTS.md\n")
-        self.assertFalse((self.ws / ".tasks" / "feat-x" / "1").exists())
+        self.assertFalse((self.ws / ".tasks" / "feat-x" / "plain-1.1").exists())
 
     def test_epc_install_in_a_primary_checkout_without_epicycle_json_refuses_naming_a_task_worktree(self):
         self.task(check="true")

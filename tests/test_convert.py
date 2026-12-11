@@ -185,9 +185,8 @@ class ConvertTest(unittest.TestCase):
     def test_epc_convert_names_what_of_the_repos_own_agent_setup_stays_in_its_checkout(self):
         app = self.checkout(self.remote(), self.outside / "app")
         out = self.convert(cwd=app).stdout
-        self.assertIn(f"epc: a session at {app} loads the workspace's harness; each repo's own "
-                      ".claude/settings.json, .claude/settings.local.json, .claude/commands, .claude/rules, .mcp.json "
-                      "and CLAUDE.md text beyond @AGENTS.md stay in its checkout under main", out)
+        self.assertIn("epc: each repo's own agent settings (.claude/, .mcp.json, CLAUDE.md) load only in sessions opened "
+                      f"in that repo; move what the workspace needs to {app}\n", out)
 
     def test_epc_convert_refuses_a_pin_that_cannot_run_before_anything_moves(self):
         for name, config in (("mismatch", {"version": "v0.9.0", "commit": COMMITS["v0.10.0"], "check": "true"}),
@@ -635,7 +634,7 @@ class ConvertTest(unittest.TestCase):
         proj = self.outside / "proj"
         self.bare_project(proj)
         root, moves, refusals = workspace.in_place(proj)
-        plan = workspace.Plan(root, None, moves, refusals, in_place=True, worktrees=True)
+        plan = workspace.Plan(root, None, moves, refusals, worktrees=True)
         with mock.patch.object(workspace, "resolved_pin", return_value=("v0.9.0", COMMITS["v0.9.0"])), \
                 mock.patch.object(workspace, "stage_version", return_value=None), \
                 mock.patch.object(workspace, "place", side_effect=KeyboardInterrupt):
@@ -647,7 +646,7 @@ class ConvertTest(unittest.TestCase):
         app = self.checkout(self.remote(), self.outside / "app")
         self.worktree(app, "feat/x", self.outside / "app-x")
         root, moves, refusals = workspace.in_place(app)
-        plan = workspace.Plan(root, None, moves, refusals, in_place=True, worktrees=True)
+        plan = workspace.Plan(root, None, moves, refusals, worktrees=True)
         place, handler = workspace.place, signal.getsignal(signal.SIGTERM)
 
         def signalled(*args):
@@ -672,7 +671,7 @@ class ConvertTest(unittest.TestCase):
         clone = self.outside / "app.git"
         run("git", "clone", "-q", "--bare", self.remote(), clone, cwd=self.dir)
         root, moves, refusals = workspace.in_place(clone)
-        plan = workspace.Plan(root, None, moves, refusals, in_place=True, worktrees=True)
+        plan = workspace.Plan(root, None, moves, refusals, worktrees=True)
         place = workspace.place
 
         def signalled(*args):
@@ -824,7 +823,7 @@ class ConvertTest(unittest.TestCase):
                     trees = build(proj)
                     before = state(proj, trees)
                     root, moves, refusals = workspace.in_place(proj)
-                    plan = workspace.Plan(root, None, moves, refusals, in_place=True, worktrees=True)
+                    plan = workspace.Plan(root, None, moves, refusals, worktrees=True)
                     self.assertEqual(plan.refusals, [])
                     stand_ins = stop([], at)
                     with contextlib.ExitStack() as stack:
@@ -937,8 +936,8 @@ class ConvertTest(unittest.TestCase):
         self.assertIn("epc: pin the workspace at v0.9.0\n", out)
         self.assertIn(f"epc: refused: the worktree {beside} is locked (on a drive); unlock it: "
                       f"git -C {lib} worktree unlock {beside}; then convert\n", out)
-        self.assertIn("epc: update by hand the absolute paths naming the old checkout paths", out)
-        self.assertIn(f"epc: open sessions at {folder}, the workspace\n", out)
+        self.assertIn("epc: update paths to the old checkouts in scripts, aliases and editor settings\n", out)
+        self.assertNotIn("open sessions", out)
         self.assertEqual(result.stderr, "epc convert: the dry run changed nothing; 1 refused, each named above with "
                                         "its fix\n")
         self.assertEqual(snapshot(self.outside), before)
@@ -946,7 +945,6 @@ class ConvertTest(unittest.TestCase):
         before = snapshot(self.outside)
         out = self.convert("--dry-run", cwd=app, env=dict(self.env, EPICYCLE_REMOTE=str(self.dir / "absent.git"))).stdout
         self.assertIn(f"epc: move {app} to {app / 'main' / 'app'}\n", out)
-        self.assertIn(f"epc: open sessions at {app}; they keep their path, and with it their memory\n", out)
         self.assertTrue(out.endswith("epc: a dry run: changed nothing\n"), out)
         self.assertEqual(snapshot(self.outside), before)
         self.assertFalse((self.dir / "cache").exists())
@@ -1294,6 +1292,29 @@ class ConvertTest(unittest.TestCase):
         self.assertIn(f"the worktree {missing} is missing; bring it back, or prune it: git -C {app} worktree prune; "
                       "then convert", stderr)
         self.assertEqual(snapshot(self.outside), before)
+
+    def test_each_convert_refusal_states_whose_fix_it_is_where_it_is_made(self):
+        app = self.checkout(self.remote(), self.outside / "app")
+        locked = self.worktree(app, "feat/locked", self.outside / "app-locked", "--lock")
+        rebasing = self.worktree(app, "feat/rebasing", self.outside / "app-rebasing")
+        (rebasing / "README.md").write_text("# rebasing\n")
+        git("commit", "-qam", "feat: rebasing", cwd=rebasing)
+        (app / "README.md").write_text("# main\n")
+        git("commit", "-qam", "feat: main", cwd=app)
+        self.assertEqual(run("git", "rebase", "-q", "main", cwd=rebasing, check=False).returncode, 1)
+        missing = self.worktree(app, "feat/missing", self.outside / "app-missing")
+        shutil.rmtree(missing)
+        lone = self.checkout(self.remote(name="lone"), self.outside / "lone")
+        git("remote", "remove", "origin", cwd=lone)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            root, moves, refusals = workspace.in_place(app)
+            plan = workspace.Plan(root, None, moves, refusals, worktrees=True)
+            origin = workspace.in_place(lone)[2]
+        self.assertEqual({refusal.reason: refusal.user for refusal in plan.refusals},
+                         {f"the worktree {locked} is locked (added with --lock)": False,
+                          f"the worktree {rebasing} is in the middle of a rebase": True,
+                          f"the worktree {missing} is missing": True})
+        self.assertEqual([(type(refusal), refusal.user) for refusal in origin], [(workspace.OriginRefusal, True)])
 
     def test_epc_convert_worktrees_refuses_a_branch_folder_that_is_another_checkout(self):
         app = self.checkout(self.remote(), self.outside / "app")

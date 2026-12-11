@@ -15,6 +15,7 @@ import os
 import re
 import shlex
 import subprocess
+import urllib.parse
 from dataclasses import dataclass
 
 # Seconds each call of the provider's CLI, and each API request, gets.
@@ -202,6 +203,22 @@ class GitHub:
     def assignees_url(self, repo, number):
         return f"{self.api(repo)}/issues/{number}/assignees"
 
+    def new_issue_url(self, repo):
+        return f"{self.api(repo)}/issues"
+
+    def issue_types_url(self, repo):
+        """The issue types repo offers; 404 for none."""
+        return f"{self.api(repo)}/issue-types"
+
+    def issue_data(self, title, body, kind):
+        """The answer creating an issue of title and body, of the issue type kind where given."""
+        return {"title": title, "body": body, **({"type": kind} if kind else {})}
+
+    def type_names(self, data):
+        """The names of the enabled types of an issue types answer."""
+        return [entry.get("name") for entry in data
+                if isinstance(entry, dict) and entry.get("name") and entry.get("is_enabled") is True]
+
     def user_url(self):
         """The token's user."""
         return os.environ.get("EPICYCLE_GITHUB_API", "https://api.github.com").rstrip("/") + "/user"
@@ -230,17 +247,14 @@ class GitHub:
 
     def rules_url(self, repo, branch):
         """The rules of the repo's rulesets in force on branch."""
-        import urllib.parse
         return f"{self.api(repo)}/rules/branches/{urllib.parse.quote(branch, safe='')}?per_page=100"
 
     def branch_url(self, repo, branch):
         """The branch with its classic branch protection."""
-        import urllib.parse
         return f"{self.api(repo)}/branches/{urllib.parse.quote(branch, safe='')}"
 
     def protection_url(self, repo, branch):
         """The branch's classic branch protection; admin access reads it."""
-        import urllib.parse
         return f"{self.api(repo)}/branches/{urllib.parse.quote(branch, safe='')}/protection"
 
     # Where the settings live in the host's web UI.
@@ -371,7 +385,6 @@ class GitHub:
 
     def merged_pulls_url(self, repo, branch):
         """The closed PRs into branch, most recently updated first."""
-        import urllib.parse
         return (f"{self.api(repo)}/pulls?state=closed&base={urllib.parse.quote(branch, safe='')}"
                 "&sort=updated&direction=desc&per_page=100")
 
@@ -516,6 +529,19 @@ class GitHub:
     def permission_url(self, repo, login):
         return f"{self.api(repo)}/collaborators/{login}/permission"
 
+    def contents_url(self, repo, path, ref):
+        return f"{self.api(repo)}/contents/{urllib.parse.quote(path)}?ref={urllib.parse.quote(ref, safe='')}"
+
+    def fork(self, data):
+        """Whether a repo answer is a fork."""
+        return data.get("fork") is True
+
+    def pushes(self, data):
+        """Whether a repo answer grants the token's user write access or more."""
+        permissions = data.get("permissions") or {}
+        return isinstance(permissions, dict) and any(permissions.get(role) is True
+                                                     for role in ("admin", "maintain", "push"))
+
     def sub_issues_url(self, repo, number):
         return f"{self.api(repo)}/issues/{number}/sub_issues?per_page=100"
 
@@ -533,7 +559,6 @@ class GitHub:
 
     def head_pulls_url(self, repo, branch, state="all"):
         """The PRs in state (open, closed or all) whose head is branch of repo."""
-        import urllib.parse
         head = urllib.parse.quote(f"{repo.split('/')[0]}:{branch}", safe="")
         return f"{self.api(repo)}/pulls?state={state}&head={head}&per_page=100"
 
@@ -887,13 +912,15 @@ class Session:
                 failed = failed or str(error)
         return frozenset(required - {""}), failed
 
-    def settings(self, repo):
-        """The Settings of repo against the kit's; reads only. Raises HostError where the repo
-        itself fails to read."""
+    def settings(self, repo, unmanaged=False):
+        """The Settings of repo against the kit's; reads only. An unmanaged repo, one yet to adopt the
+        kit, takes a fork's settings alone. Raises HostError where the repo itself fails to read."""
         url = self.host.repo_url(repo)
         data = self.get(url)[0]
         if not isinstance(data, dict):
             raise HostError(f"{url}: malformed answer", 200)
+        if unmanaged and data.get("fork") is not True:
+            return Settings((), ())
         branch = data.get("default_branch")
         if data.get("fork") is True or not isinstance(branch, str) or not branch:
             return self.host.settings(repo, data, *[None] * 4)
@@ -1077,9 +1104,36 @@ class Session:
         """Points the PR's base at the branch base."""
         self.get(self.host.pull_url(repo, number), "PATCH", {"base": base})
 
-    def close_issue(self, repo, number):
-        """Closes the issue as completed."""
-        self.get(self.host.item_url(repo, number), "PATCH", {"state": "closed", "state_reason": "completed"})
+    def issue_types(self, repo):
+        """The names of the issue types repo offers; none for a repo offering none."""
+        try:
+            data = self.get(self.host.issue_types_url(repo))[0]
+        except HostError as error:
+            if error.status not in (403, 404):
+                raise
+            return []
+        return self.host.type_names(data) if isinstance(data, list) else []
+
+    def create_issue(self, repo, title, body, kind=None):
+        """The Details of a new issue of repo, of the issue type kind where repo offers it; a type the
+        host refuses gives way to none."""
+        offered = kind is not None and kind in self.issue_types(repo)
+        url = self.host.new_issue_url(repo)
+        try:
+            data = self.get(url, "POST", self.host.issue_data(title, body, kind if offered else None))[0]
+        except HostError as error:
+            if not (offered and error.status == 422):
+                raise
+            data = self.get(url, "POST", self.host.issue_data(title, body, None))[0]
+        return self.host.details(repo, data, None)
+
+    def close_pull(self, repo, number):
+        """Closes the PR unmerged."""
+        self.get(self.host.pull_url(repo, number), "PATCH", {"state": "closed"})
+
+    def close_issue(self, repo, number, reason="completed"):
+        """Closes the issue for reason: completed or not_planned."""
+        self.get(self.host.item_url(repo, number), "PATCH", {"state": "closed", "state_reason": reason})
 
     def sub_issues(self, repo, number):
         """The Details of the issue's sub-issues in their order."""
@@ -1127,6 +1181,16 @@ class Session:
         if repo.lower() not in self.repos:
             self.repos[repo.lower()] = self.get(self.host.repo_url(repo))[0]
         return self.repos[repo.lower()]
+
+    def holds(self, repo, path, ref):
+        """Whether repo holds the file path at ref."""
+        try:
+            self.get(self.host.contents_url(repo, path, ref))
+        except HostError as error:
+            if error.status == 404:
+                return False
+            raise
+        return True
 
     def parts(self, details, since=None):
         """The item's comments, reviews and review comments in time order; since (ISO 8601 UTC)

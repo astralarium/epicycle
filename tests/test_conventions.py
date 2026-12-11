@@ -94,6 +94,17 @@ class ConventionBlocksTest(unittest.TestCase):
                 self.epc(path, "install", "v0.1.0")
                 self.assertEqual({name: (path / name).read_text() for name in names}, after)
 
+    def test_epc_install_in_a_primary_checkout_rewrites_the_workspace_harness_and_leaves_doctor_passing(self):
+        path = self.consumer(SHAPES / "titled")
+        (path / "AGENTS.md").write_text((path / "AGENTS.md").read_text().replace(PAIR + "\n", ""))
+        commit(path, "docs: drop the conventions markers")
+        ws = path.parent.parent
+        self.epc(ws, "install")
+        self.assertIn("/blocks/conventions.md\n", (ws / "AGENTS.md").read_text())
+        self.epc(path, "install", "v0.1.0")
+        self.assertNotIn("conventions.md", (ws / "AGENTS.md").read_text())
+        self.epc(path, "doctor")
+
     def test_epc_install_adds_the_conventions_block_to_an_agents_md_lacking_it_and_keeps_the_projects_text(self):
         for shape in sorted(p for p in SHAPES.iterdir() if p.is_dir()):
             with self.subTest(shape=shape.name):
@@ -128,7 +139,8 @@ class ConventionBlocksTest(unittest.TestCase):
         (path / "AGENTS.md").write_text(without_blocks(agents).replace(PAIR, ""))
         result = self.epc(path, "doctor", ok=False)
         self.assertIn(f"epc doctor: main/{path.name}: AGENTS.md holds no conventions block; epc install adds it", result.stderr)
-        self.assertIn("epc doctor: 1 failed", result.stderr)
+        self.assertIn("epc doctor: the harness's AGENTS.md differs from what the harness writes", result.stderr)
+        self.assertIn("epc doctor: 2 failed", result.stderr)
         (path / "AGENTS.md").unlink()
         result = self.epc(path, "doctor", ok=False)
         self.assertIn("AGENTS.md is missing; epc install creates it holding the conventions block", result.stderr)
@@ -251,7 +263,7 @@ class LocalNotesTest(unittest.TestCase):
         self.assertIn("The standing note is `<ws>/.notes/<epic>.md`", deliver)
 
     def test_no_tracked_file_outside_tests_names_the_kits_plan_doc_the_plan_key_the_plan_flag_or_dot_plans(self):
-        names = (b"plans/01-shared-kit.md", b"epicyclePlan", b"--plan", b".plans")
+        names = (b"plans/01-shared-kit.md", b"epicyclePlan", b"--plan <doc>", b"worktree add --plan", b".plans")
         tracked = git("ls-files", "-z", cwd=ROOT).split("\0")
         files = [rel for rel in tracked if rel and not rel.startswith("tests/") and (ROOT / rel).is_file()]
         found = [(rel, name.decode()) for rel in files for name in names if name in (ROOT / rel).read_bytes()]
@@ -280,10 +292,15 @@ class DeliveryModelTest(unittest.TestCase):
                       "assignee holds an item for the user, a ready PR is ready to merge, and an issue assigned to "
                       "the user is an item due after the merge.", self.block)
 
-    def test_the_conventions_block_lists_what_epc_does_for_agents(self):
+    def test_the_conventions_block_names_a_task_by_its_repo_and_its_branch_and_trailer_by_that_id(self):
+        self.assertIn("A task `<repo>#<n>.<k>`, task `<k>` of the repo's feature issue `<n>`, is a branch "
+                      "`task/<feature branch>/<repo>-<n>.<k>`, landing on its feature as one squashed commit with a "
+                      "`Task: <repo>#<n>.<k>` trailer", self.block)
+
+    def test_the_conventions_block_lists_what_epc_does_for_agents_closing_a_feature_issue_once_its_pr_merged(self):
         self.assertIn("`epc` keeps the bookkeeping; leave it to `epc`: the feature issue's task lines, the feature's "
                       "draft PR, the epic's lists, retargeting a PR whose base merged, closing a feature issue once "
-                      "all its PRs have merged.", self.block)
+                      "its PR merged.", self.block)
 
     def test_the_conventions_block_names_epc_pr_view_epc_issue_view_epc_pr_needs_epc_pr_ready_and_epc_watch(self):
         host = " ".join(section_text(CONVENTIONS, "### The host").split())

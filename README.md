@@ -10,11 +10,14 @@ Requirements: git 2.39+, Python 3.9+, pipx, gh.
 pipx install epicycle
 ```
 
-Then, open an agent session in a repo with the following prompt:
+Then open an agent session in a repo's clone, a folder of clones or an empty folder, and prompt:
 
 ```
-Use `epc setup` to set up this repo
+Use `epc setup` to set up this folder
 ```
+
+Setup makes that folder the workspace by default, adds the repos you name and adopts the
+epicycle workflow in those you pick.
 
 ## Usage
 
@@ -32,11 +35,11 @@ Workspace folder structure:
 
 ```
 <workspace>/
-  epicycle.json                    workspace config
-  main/<repo>/                     each repo's main checkout
-  <feature>/<repo>/                feature branch worktrees
-  .tasks/<feature>/<task>/<repo>/  task worktrees
-  .notes/                          local notes, untracked
+  epicycle.json                            workspace config
+  main/<repo>/                             each repo's main checkout
+  <feature>/<repo>/                        feature branch worktrees
+  .tasks/<feature>/<repo>-<n>.<k>/<repo>/  task worktrees
+  .notes/                                  local notes, untracked
 ```
 
 ## Commands
@@ -47,7 +50,7 @@ Workspace folder structure:
 | --------------------------------- | ------------------------------------------------ |
 | `epc setup`                       | Set up a folder as an epicycle workspace         |
 | `epc init`                        | Initialize an empty workspace                    |
-| `epc clone <url>…`                | Clone a git repo as a new workspace              |
+| `epc clone <url>…`                | Clone git repos into a new workspace             |
 | `epc convert`                     | Convert a checkout, or several, into a workspace |
 | `epc repo add <url>…`             | Add repos to the workspace                       |
 | `epc sync`                        | Sync the workspace                               |
@@ -65,4 +68,4 @@ Workspace folder structure:
 | `epc pr needs`, `epc issue needs` | Raise an item for the user                       |
 | `epc pr ready`                    | Mark a PR ready to merge                         |
 | `epc epic refresh`                | Update epic status                               |
-| `epc hook`, `epc guard`           | Git hooks and agent guard                        |
+| `epc hook`, `epc guard`           | Run git hooks and agent guard                    |

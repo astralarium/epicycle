@@ -306,6 +306,13 @@ class BootstrapTest(unittest.TestCase):
         self.assertEqual(self.epc("convert", cwd=ws), "v0.10.0 convert\n")
         self.assertEqual(self.versions(ws), [])
 
+    def test_epc_setup_runs_the_newest_release_inside_a_workspace_pinned_to_an_older_one(self):
+        ws = workspace(self.dir / "ws", "v0.9.0")
+        for where in (ws, ws / ".tasks" / "feat-data" / "1.1" / "app"):
+            with self.subTest(where=where.name):
+                self.assertEqual(self.epc("setup", "--plan", cwd=where), "v0.10.0 setup --plan\n")
+        self.assertEqual(self.versions(ws), [])
+
     def test_the_epc_command_with_kit_runs_that_releases_command_inside_a_workspace_too(self):
         ws = workspace(self.dir / "ws", "v0.10.0")
         self.assertEqual(self.epc("--kit", "0.9.0", "doctor", cwd=ws / "main" / "app"), "v0.9.0 doctor\n")

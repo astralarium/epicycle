@@ -1,8 +1,7 @@
 """Which PRs belong to a feature issue: a PR's `- Feature:` line and the items names refer to.
 
-A PR of the branch's head in its own repo by a trusted author belongs to the open feature while it
-is open, and where its `- Feature:` line names the issue. Where that line is hidden (a private issue, a
-public repo), a merged PR, opened after the issue, belongs to it.
+A feature is one repo: a PR of the branch's head in the issue's repo by a trusted author belongs to
+the open feature while it is open; a closed PR belongs where its `- Feature:` line names the issue.
 
 Usage: belongs(session, pull, issue); feature_named(pull); reference(text, repo); key(ref).
 
@@ -40,15 +39,11 @@ def feature_named(pull):
 
 
 def belongs(session, pull, issue):
-    """Whether the PR of the head of issue's branch, by a trusted author, belongs to issue: open
-    while issue is; its Feature line naming issue; or merged after issue opened where the line is
-    hidden."""
+    """Whether the PR of the head of issue's branch in issue's repo, by a trusted author, belongs to
+    issue: open while issue is, or its Feature line naming issue."""
     if pull.state in ("open", "draft"):
         return issue.state == "open" and session.trusted_open(pull)
     if not session.trusted(pull.repo, pull.author):
         return False
     named = feature_named(pull)
-    if named is not None:
-        return key(named) == issue.key
-    return (pull.state == "merged" and pull.created > issue.created and session.public(pull.repo)
-            and not session.public(issue.repo))
+    return named is not None and key(named) == issue.key

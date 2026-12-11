@@ -1,4 +1,4 @@
-"""A repo's branches: a ref's presence, origin's default branch, a task's branch name.
+"""A repo's branches: a ref's presence, origin's default branch, a task's branch.
 
 Usage: has_ref(primary, ref); default_base(primary, repo); task_branch(feature, task).
 
@@ -8,11 +8,12 @@ Environment: none.
 import subprocess
 
 from . import config, hooks
+from .layout import task_folder
 from .workspace import Failure
 
 
 def task_branch(feature, task):
-    return f"task/{feature}/{task}"
+    return f"task/{feature}/{task_folder(task)}"
 
 
 def has_ref(primary, ref):

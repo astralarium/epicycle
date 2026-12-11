@@ -16,12 +16,12 @@ SECTIONS = ["Sizing", "Plan", "Stacking", "Task loop", "Stop rules", "Final revi
             "Close", "Resuming", "Notes"]
 TEMPLATE_SECTIONS = {
     "epic.md": ["Features", "Open items", "Aim", "Delivers", "Leaves out", "Releases", "Decisions"],
-    "feature.md": ["Tasks", "Decisions", "<n> <title>"],
+    "feature.md": ["Needs attention", "Tasks", "Decisions", "<repo>#N.1 <title>"],
     "question.md": ["Options", "Decides"],
-    "pr.md": ["Needs you", "Delivers", "Verification", "Review"],
+    "pr.md": ["Needs attention", "Delivers", "Verification", "Review"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 150
+LENGTH = 148
 SPAN = re.compile(r"`([^`]*)`")
 
 
@@ -104,16 +104,25 @@ class DeliverTest(unittest.TestCase):
                       "accepted designs; else the design skill proposes it and its acceptance goes to the user as an "
                       "item.", section(self.raw, "Task loop"))
 
-    def test_the_deliver_skill_names_the_adopt_flow_its_settings_item_and_one_no_check_item_per_repo_within_its_line_limit(self):
-        self.assertIn("Adopting a repo new to the kit is a change: its task runs `epc install`, then `epc doctor`, "
-                      "in its task worktree, then `epc worktree squash`; the settings doctor names become one "
-                      "`epc issue needs` item proposing `epc host setup`.", section(self.raw, "Sizing"))
+    def test_the_deliver_skill_holds_no_adoption_flow_and_keeps_its_no_check_item_within_its_line_limit(self):
+        self.assertNotIn("adopt", self.raw.lower())
+        self.assertIn("- A change is a feature of one task. - Every feature's issue", section(self.raw, "Sizing"))
         self.assertIn("`epc` warns at each checkout it adds where a repo holds no `check.commit`; on it, raise one "
                       "`epc pr needs` item per repo once the first squash opens the draft PR, proposing a "
                       "`check.commit`: the verify skill's check, where it gives one. Where neither gives a check, "
                       "skip the base check; each task's check and `check.merge` are the tasks' tests.",
                       section(self.raw, "Task loop"))
         self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
+
+    def test_the_skill_adds_a_task_worktree_by_its_id_and_briefs_name_the_task_and_its_repos_issue(self):
+        loop = section(self.raw, "Task loop")
+        self.assertIn("`epc worktree add --task <repo>#<n>.<k> <branch> [--title <title>]`", loop)
+        self.assertIn("Briefs name the task, `<repo>#<n>.<k>`, and its repo's issue", loop)
+
+    def test_the_feature_template_names_each_task_by_its_repo_and_holds_no_repo_field(self):
+        template = (TEMPLATES / "feature.md").read_text(encoding="utf-8")
+        self.assertIn("- [ ] <repo>#N.1 <title>: Planned", template)
+        self.assertNotIn("**Repo**", template)
 
     def test_the_skill_lands_a_task_with_epc_worktree_squash(self):
         loop = section(self.raw, "Task loop")
@@ -187,9 +196,51 @@ class DeliverTest(unittest.TestCase):
         self.assertLess(resuming.index("the standing note"),
                         resuming.index("while an item is the user's, arm `epc watch --since <time>`."))
 
-    def test_the_pr_template_writes_the_feature_line_as_the_short_reference_and_the_full_form_across_repos(self):
+    def test_the_pr_template_writes_the_feature_line_epc_writes_naming_the_repos_own_issue(self):
         first = (TEMPLATES / "pr.md").read_text().splitlines()[0]
-        self.assertEqual("- Feature: <#<n>; <owner>/<repo>#<n> across repos>", first)
+        self.assertEqual("- Feature: <epc's line: #<n>>", first)
+
+    def test_the_skill_makes_a_feature_one_repo_and_work_across_repos_an_epic_of_single_repo_features(self):
+        plan = section(self.raw, "Plan")
+        self.assertIn("A feature gives its branch and base; each task its goal, interface, files,", plan)
+        self.assertIn("A feature is one repo: one branch, one issue, one PR. Work across repos is an epic of "
+                      "single-repo features; a branch name may serve in several repos, each its own feature.", plan)
+        self.assertNotRegex(plan, r"merge order|feature across repos")
+
+    def test_the_feature_template_holds_no_repos_line(self):
+        self.assertNotRegex((TEMPLATES / "feature.md").read_text(encoding="utf-8"), r"(?m)^- Repos:")
+
+    def test_the_feature_and_pr_templates_needs_attention_reads_nothing_agents_are_working(self):
+        for name in ("feature.md", "pr.md"):
+            with self.subTest(template=name):
+                self.assertIn("\n## Needs attention\n\nNothing: agents are working.\n\n",
+                              (TEMPLATES / name).read_text(encoding="utf-8"))
+
+    def test_the_feature_and_pr_templates_other_sections_show_their_format(self):
+        feature = (TEMPLATES / "feature.md").read_text(encoding="utf-8")
+        self.assertIn("\n## Tasks\n\n- [ ] <repo>#N.1 <title>: Planned\n", feature)
+        self.assertIn("\n## Decisions\n\n- **<decision>.** <outcome>\n", feature)
+        pr = (TEMPLATES / "pr.md").read_text(encoding="utf-8")
+        self.assertIn("\n## Delivers\n\n- <what the feature delivers>\n", pr)
+        self.assertIn("\n## Verification\n\n- `<command>`: <result>\n", pr)
+        self.assertIn("\n## Review\n\n- <the final review's", pr)
+        self.assertNotIn("Nothing yet.", feature + pr)
+
+    def test_the_epic_templates_features_read_nothing_yet_and_its_open_items_nothing_open(self):
+        self.assertIn("## Features\n\nNothing yet.\n\n## Open items\n\nNothing open.\n",
+                      (TEMPLATES / "epic.md").read_text(encoding="utf-8"))
+
+    def test_the_skill_writes_an_item_as_a_short_line_each_further_line_of_its_text_a_sub_bullet(self):
+        self.assertIn("An item is a short line, each further line of its text a sub-bullet.",
+                      section(self.raw, "The user's items"))
+
+    def test_no_file_of_bin_lib_skills_blocks_or_the_docs_names_needs_you(self):
+        files = [path for folder in ("bin", "lib", "skills", "blocks", "docs")
+                 for path in (ROOT / folder).rglob("*") if path.is_file() and "__pycache__" not in path.parts]
+        files += sorted(ROOT.glob("*.md"))
+        named = [str(path.relative_to(ROOT)) for path in files
+                 if "needs you" in path.read_text(encoding="utf-8", errors="replace").lower()]
+        self.assertEqual(named, [])
 
     def test_the_skill_names_the_standing_notes_file(self):
         self.assertIn("The standing note is `<ws>/.notes/<epic>.md`, `<epic>` the milestone's title in lower case "

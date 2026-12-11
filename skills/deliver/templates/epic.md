@@ -1,7 +1,11 @@
 <!-- epc-lists -->
 ## Features
 
+Nothing yet.
+
 ## Open items
+
+Nothing open.
 <!-- epc-lists -->
 
 ## Aim

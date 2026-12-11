@@ -1,9 +1,9 @@
 """Waits for a change the user or CI made to the PRs and issues on the code host, prints a line
 per change, then `since <time>`, and exits 0.
 
-A change: a state (merged, closed, reopened, ready, draft), the assignees, a box checked under
-Needs you, a comment, review or review comment by an author with write access, a PR's pending
-checks finished, a new item by an author with write access. A body edit alone is none.
+A change: a state (merged, closed, reopened, ready, draft), the assignees, a box checked under Needs
+attention, a comment, review or review comment by an author with write access, a PR's pending checks
+finished, a new item by an author with write access. A body edit alone is none.
 
 The start reads each repo's open items (with --pr, the PRs named) and each open PR's checks. Each
 interval one request per repo lists the items the host stamped since the last lists; once every list
@@ -14,11 +14,11 @@ before the earliest list's time counts: an item stamped later is read through it
 history up to then, and the rest waits for the next lists. A repo's start read may answer after the
 second of the first answer; the first lists then also read its start items' events dated from the
 next second on. --since moves the start back: for each item stamped from that time on, its
-comments, reviews and events dated from then on count, as does each Needs you box its body's edit
-history shows unchecked then and checked at the lists, and checks finished since. The last line's
-time is where a following `epc watch --since` resumes. The interval starts at 30 s and lengthens to
-5 min over an hour of quiet. Network errors, server errors and rate limits are retried; another
-host failure exits 1.
+comments, reviews and events dated from then on count, as does each Needs attention box its body's
+edit history shows unchecked then and checked at the lists, and checks finished since. The last
+line's time is where a following `epc watch --since` resumes. The interval starts at 30 s and
+lengthens to 5 min over an hour of quiet. Network errors, server errors and rate limits are retried;
+another host failure exits 1.
 
 Usage: epc watch [--pr <item>...] [-R <owner>/<repo>] [--since <time>]
   without --pr: every repo of the workspace, else the checkout's, -R naming one repo alone;
@@ -184,9 +184,9 @@ class Watch:
 
     def examine(self, target, details, upper, events=False, lower=None):
         """The lines of the changes of a stamped item, dated before upper: against its start state
-        unless events is set; through its events dated from lower (default since) on where it has
-        no start state, events is set or lower is given; then its comments and reviews. With events
-        or lower, the Needs you boxes its body held unchecked at lower and checked at upper."""
+        unless events is set; through its events dated from lower (default since) on where it has no
+        start state, events is set or lower is given; then its comments and reviews. With events or
+        lower, the Needs attention boxes its body held unchecked at lower and checked at upper."""
         whats, session = [], self.session
         opener = self.trusted(details, details.author)
         before = None if events else target.start.get(details.number)

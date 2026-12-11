@@ -23,9 +23,7 @@ A result a subagent reports counts once you rerun it.
 - An epic is features planned together: an increment, where `AGENTS.md` names increments,
   else work the user asks to plan as one.
 - A task is one implementer pass: one set of files or one vertical slice.
-- A change is a feature of one task. Adopting a repo new to the kit is a change: its task runs
-  `epc install`, then `epc doctor`, in its task worktree, then `epc worktree squash`; the
-  settings doctor names become one `epc issue needs` item proposing `epc host setup`.
+- A change is a feature of one task.
 - Every feature's issue, titled "`<branch>`: summary", is its plan, written before work starts.
 
 ## Plan
@@ -35,11 +33,11 @@ A result a subagent reports counts once you rerun it.
   designs `AGENTS.md` names. You write a change's feature issue.
 - The epic issue sits in the lead repo. Each repo the epic changes holds its milestone, whose
   description holds `Epic: <owner>/<repo>#<n>`; a public repo's milestone names no private epic.
-- A feature gives its branch, base and repos; each task one repo, goal, interface, files,
-  acceptance tests named as sentences, check and Verified by, and the spec sections and
-  acceptance entries, where `AGENTS.md` names them.
-- A feature across repos keeps its issue in the lead repo, naming the repos in merge order;
-  it has one branch name and a PR per repo.
+- A feature gives its branch and base; each task its goal, interface, files, acceptance tests
+  named as sentences, check and Verified by, and the spec sections and acceptance entries, where
+  `AGENTS.md` names them.
+- A feature is one repo: one branch, one issue, one PR. Work across repos is an epic of
+  single-repo features; a branch name may serve in several repos, each its own feature.
 - Issue types Epic and Feature where the host offers them; else the epic's title opens with
   `Epic <nn>:`.
 - An open question is an issue in the milestone, from `templates/question.md`.
@@ -63,7 +61,7 @@ first squash opens the draft PR, proposing a `check.commit`: the verify skill's 
 gives one. Where neither gives a check, skip the base check; each task's check and `check.merge`
 are the tasks' tests. Independent tasks with disjoint files run at once; the rest in plan order.
 Worktrees: a feature's `epc worktree add <branch> [--base <ref>] [--repo <name>]`; a task's
-`epc worktree add --task <n> <branch> [--title <title>]`, the title for a fix task.
+`epc worktree add --task <repo>#<n>.<k> <branch> [--title <title>]`, the title for a fix task.
 
 1. **Implement.** A worker-tier `implementer` commits each checked step on the task branch.
 2. **Check.** Rerun the task's check on the branch head. Red: the same implementer gets the
@@ -77,8 +75,8 @@ Worktrees: a feature's `epc worktree add <branch> [--base <ref>] [--repo <name>]
    feature branch unchanged: the implementer merges the feature branch into the task branch
    and fixes it there, the reviewer confirms once, and the squash reruns.
 
-Briefs name the feature issue and the task, and point at files; a fix brief adds the
-findings by ID. A review brief sets goal and scope and lets the reviewer explore.
+Briefs name the task, `<repo>#<n>.<k>`, and its repo's issue, and point at files; a fix brief
+adds the findings by ID. A review brief sets goal and scope and lets the reviewer explore.
 
 ## Stop rules
 
@@ -112,8 +110,8 @@ one, or a fifth iteration ends with one, those left go to the user as an item in
 - `epc pr needs <n> <item>` puts an item due before the merge to the user; `epc issue needs`
   one due after it (publishing, a release, a repository setting) or a blocked task's.
   `epc pr needs <n> --done` and `epc issue needs <n> --done` check an item once answered.
-- A task verified by the user is implemented, checked and reviewed like any other; its check
-  goes to the user as an item: what to try, where, and what passes.
+- An item is a short line, each further line of its text a sub-bullet. A user-verified task runs
+  the task loop; its check is an item, its sub-bullets what to try, where and what passes.
 - While a PR or issue is the user's, `epc watch` runs in the background, whatever else runs:
   armed right after `epc pr needs`, `epc issue needs` or `epc pr ready` with the command each
   prints last. At each exit, act on the changed items and re-arm from the watch's last line,
