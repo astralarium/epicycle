@@ -213,14 +213,14 @@ class DeliverTest(unittest.TestCase):
                       "where it belongs to an epic, its Epic line.", section(self.raw, "Task loop"))
 
     def test_the_deliver_skill_has_a_changes_fix_task_or_re_plan_open_its_feature_issue(self):
-        self.assertIn("into fix tasks; a change opens its issue at its first.", section(self.raw, "Final review"))
-        self.assertIn("Re-scope or split the task in the feature issue, a change opening its issue, and restart it.",
+        self.assertIn("into fix tasks; a change opens its issue before its first fix task.", section(self.raw, "Final review"))
+        self.assertIn("Re-scope or split the task in the feature issue, which a change opens first, and restart it.",
                       section(self.raw, "Stop rules"))
 
     def test_the_pr_template_holds_a_changes_epic_line_and_decisions(self):
         text = (TEMPLATES / "pr.md").read_text(encoding="utf-8")
         self.assertTrue(text.splitlines()[1].startswith("- Epic: <a change's line, where it belongs to an epic:"))
-        self.assertIn("\n## Decisions\n\n- **<decision>.** <outcome; a change's Decisions", text)
+        self.assertIn("\n## Decisions\n\n- **<decision>.** <outcome; a change holds its Decisions here, a feature on its issue>\n", text)
 
     def test_the_pr_templates_needs_attention_reads_nothing_agents_are_working(self):
         self.assertIn("\n## Needs attention\n\nNothing: agents are working.\n\n",

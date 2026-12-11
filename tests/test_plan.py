@@ -63,7 +63,7 @@ class PlanTest(unittest.TestCase):
 
     def test_the_plan_skill_briefs_the_planner_with_the_scope_and_a_plan_file_in_the_session_scratchpad(self):
         brief = section(self.raw, "Brief")
-        for part in ("the scope and the epic, its Decisions and its base branch;",
+        for part in ("the scope and the epic, its Decisions and each repo's base branch;",
                      "the spec sections, increments and accepted designs `AGENTS.md` names;",
                      "the research report, where one exists;", "the plan file, in the session scratchpad."):
             with self.subTest(part=part):
@@ -91,6 +91,19 @@ class PlanTest(unittest.TestCase):
                 "task ids name, in that repo's milestone of the epic, as its sub-issues;")
         self.assertIn(make, posting)
         self.assertLess(posting.index(make), posting.index(post))
+
+    def test_the_plan_skill_posts_each_question_file_in_its_repos_milestone_of_the_epic(self):
+        self.assertIn("Post each question file in its repo's milestone of the epic with `gh issue create`.",
+                      section(self.raw, "Posting"))
+
+    def test_the_plan_skill_briefs_each_plan_reviewer_with_a_checkout_of_each_repo_the_epic_changes_at_its_base_branch(self):
+        self.assertIn("Each brief names the epic, its feature issues and a checkout of each repo the epic changes, at "
+                      "its base branch.", " ".join(section(self.raw, "Plan review").split()))
+
+    def test_the_plan_skill_holds_no_rule_on_public_and_private_repos(self):
+        for word in ("public", "private"):
+            with self.subTest(word=word):
+                self.assertNotIn(word, self.raw.lower())
 
     def test_the_plan_skill_runs_two_senior_tier_reviewers_in_parallel_at_high_effort_after_an_epic_is_planned_its_rest_re_planned_or_a_feature_added_before_its_implementation(self):
         self.assertIn("After an epic is planned, its rest re-planned or a feature added to it, and before its "
@@ -125,8 +138,8 @@ class PlanTest(unittest.TestCase):
     def test_the_plan_skill_states_the_issue_rules(self):
         issues = section(self.raw, "Issues")
         for rule in ("The epic issue, from `templates/epic.md`, sits in one repo.",
-                     "whose description holds `Epic: <owner>/<repo>#<n>`; a public repo's milestone names no private "
-                     "epic.",
+                     "Each repo the epic changes holds its milestone, whose description holds "
+                     "`Epic: <owner>/<repo>#<n>`.",
                      "and the spec sections and acceptance entries, where `AGENTS.md` names them.",
                      "Issue types Epic and Feature where the host offers them; else the epic's title opens with "
                      "`Epic <nn>:`.",

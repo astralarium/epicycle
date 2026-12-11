@@ -322,10 +322,17 @@ def refresh(session, repo, number, repos, out=sys.stdout):
 
 def workspace_repos(root, host):
     """The owner/repo of each repo of the workspace at root that host serves."""
+    return [repo for repo in (workspace_names(root, host) or {}).values() if repo]
+
+
+def workspace_names(root, host):
+    """name -> owner/repo of each repo of the workspace at root, None for one whose origin host
+    serves not; None outside a workspace."""
     if root is None:
-        return []
-    found = (provider.provider(config.origin(entry)) for entry in config.load_workspace(root).repos.values())
-    return [repo for served, repo in found if served is host]
+        return None
+    found = ((name, provider.provider(config.origin(entry)))
+             for name, entry in config.load_workspace(root).repos.items())
+    return {name: served[1] if served[0] is host else None for name, served in found}
 
 
 def main(text, repo_option=None, cwd=".", out=sys.stdout):

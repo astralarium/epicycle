@@ -36,7 +36,7 @@ what the user decides becomes a Decision.
 
 The planner's brief names:
 
-- the scope and the epic, its Decisions and its base branch;
+- the scope and the epic, its Decisions and each repo's base branch;
 - the spec sections, increments and accepted designs `AGENTS.md` names;
 - the research report, where one exists;
 - the plan file, in the session scratchpad.
@@ -53,8 +53,7 @@ a feature's fields.
 ## Issues
 
 - The epic issue, from `templates/epic.md`, sits in one repo. Each repo the epic changes holds
-  its milestone, whose description holds `Epic: <owner>/<repo>#<n>`; a public repo's milestone
-  names no private epic.
+  its milestone, whose description holds `Epic: <owner>/<repo>#<n>`.
 - A feature issue, from `templates/feature.md`, is its plan, written before work starts. It is
   titled "`<branch>`: summary" and gives its base; each task its goal, interface, files,
   acceptance tests named as sentences, check and Verified by, and the spec sections and
@@ -69,7 +68,8 @@ a feature's fields.
 ## Posting
 
 1. Make a new epic's issue from the planner's epic file, and its milestone in each repo the epic
-   changes, with `gh`. Post each question file in the milestone with `gh issue create`.
+   changes, with `gh`. Post each question file in its repo's milestone of the epic with
+   `gh issue create`.
 2. `epc plan post <epic> <file>...` posts the feature files in merge order, each in the repo its
    task ids name, in that repo's milestone of the epic, as its sub-issues; `--before <item>` places
    them ahead of a sub-issue, and `--close <item>` closes an issue they supersede.
@@ -78,9 +78,9 @@ a feature's fields.
 
 After an epic is planned, its rest re-planned or a feature added to it, and before its
 implementation, two senior-tier `reviewer`s review the posted feature issues in parallel at high
-effort in plan mode, each on a different model family where the harness offers two, else both
-on the senior model. A one-task change and a task added to an open feature take no plan review.
-Each brief names the epic, its feature issues and a worktree at their base.
+effort in plan mode, each on a different model family where the harness offers two, else both on the
+senior model. A one-task change and a task added to an open feature take no plan review. Each brief
+names the epic, its feature issues and a checkout of each repo the epic changes, at its base branch.
 
 One pass: merge the findings by root cause, write the fixes into the issues and record your
 rulings as Decisions. A finding that turns on the user's choice goes to the user as a decision.

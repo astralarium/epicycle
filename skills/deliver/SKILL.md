@@ -82,7 +82,7 @@ Each route runs once per task:
   text and both positions; the implementer fixes what it upholds; that reviewer confirms once.
 - **Stuck check**: a repeated failure or a third red check. One senior-tier `implementer` pass.
 - **Re-plan**: the implementer needs files outside the task. Re-scope or split the task in
-  the feature issue, a change opening its issue, and restart it.
+  the feature issue, which a change opens first, and restart it.
 
 A task open after its route keeps its folder, branch and In progress line; `epc issue needs`
 on the feature issue puts the open finding to the user. Tasks independent of it go on.
@@ -91,13 +91,13 @@ on the feature issue puts the open finding to the user. Tasks independent of it 
 
 At each feature's end, after `check.merge`, before the PR is marked ready. Each iteration runs a
 senior-tier and a worker-tier `reviewer` in parallel at high effort. Merge their blocking
-findings by root cause into fix tasks; a change opens its issue at its first. Advisory findings
-get one pass. Each fix task, the advisory pass's included, runs the task loop with a senior-tier
-`reviewer` given the finding and the feature's Decisions. The first iteration reviews
-`<base>..<branch>`; each later one the previous iteration's fix range and what it touches. The
-review ends at an iteration with no blocking findings. Once their count stops falling, a finding
-reopens, a fix undoes an earlier one, or a fifth iteration ends with one, those left go to the
-user as an item in the PR.
+findings by root cause into fix tasks; a change opens its issue before its first fix task.
+Advisory findings get one pass. Each fix task, the advisory pass's included, runs the task loop
+with a senior-tier `reviewer` given the finding and the feature's Decisions. The first iteration
+reviews `<base>..<branch>`; each later one the previous iteration's fix range and what it
+touches. The review ends at an iteration with no blocking findings. Once their count stops
+falling, a finding reopens, a fix undoes an earlier one, or a fifth iteration ends with one,
+those left go to the user as an item in the PR.
 
 ## The user's items
 

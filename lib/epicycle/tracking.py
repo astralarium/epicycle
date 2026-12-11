@@ -499,7 +499,12 @@ class Based:
             except Failure:
                 found = None
             text = f"#{found.number}" if found else f"`{base}`"
-            if issues.session.edit_body(issue.repo, issue.number, lambda held: with_line(held, BASE_LINE, f"- Base: {text}")):
+            line = f"- Base: {text}"
+
+            def based(held):
+                return with_line(held, BASE_LINE, line)
+
+            if issues.session.edit_body(issue.repo, issue.number, based):
                 print(f"{issue.reference} Base: {text}", flush=True)
         except provider.HostError as error:
             print(f"{issue.reference}: its Base line went unwritten: {error}; add - Base: `{base}`", flush=True)
@@ -648,8 +653,8 @@ def merged(issues, issue):
 
 def close_merged(issues):
     """Closes as completed, which sets its status Done, each open feature issue of issues' repos
-    whose feature merged and whose Needs attention holds no unchecked item; refuses two for one branch in one repo. Returns the
-    failures."""
+    whose feature merged and whose Needs attention holds no unchecked item; refuses two for one
+    branch in one repo. Returns the failures."""
     try:
         found = issues.features()
     except provider.HostError as error:
@@ -794,7 +799,7 @@ def sync_change(issues, ws, repo, branch, tasks, local):
     except (provider.HostError, Failure) as error:
         return [f"the base of {branch} in {repo} went unread: {error}; rerun epc sync"]
     if held != {change_task(repo)}:
-        print(f"epc: {no_issue(branch, served(ws, repo)[1])} for its commits", flush=True)
+        print(f"epc: {no_issue(branch, served(ws, repo)[1])}", flush=True)
         return []
     return pushed_pull(issues, None, ws, repo, branch, base)
 

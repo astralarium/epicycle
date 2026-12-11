@@ -15,7 +15,7 @@ Nothing: agents are working.
 
 ## Decisions
 
-- **<decision>.** <outcome; a change's Decisions, a feature's staying on its issue>
+- **<decision>.** <outcome; a change holds its Decisions here, a feature on its issue>
 
 ## Review
 

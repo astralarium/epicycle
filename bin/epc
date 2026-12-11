@@ -27,7 +27,8 @@ epc clone [<name>=]<url>... [--dir <dir>]
 
 epc convert [[<name>=]<path>...] [--dir <dir>] [--worktrees] [--dry-run]
   Convert the checkout holding <path> (default: here) in place, or gather several into <dir>.
-  --worktrees moves linked worktrees in as features; --dry-run prints the plan and each refusal.
+  --worktrees moves linked worktrees in as features; --dry-run prints the plan, each refusal with
+  its fix.
 
 epc repo add [<name>=]<url>...
   Clone each repo to `main/<name>` and list it in the workspace.
@@ -96,11 +97,12 @@ epc pr ready <item> [-R <owner>/<repo>]
   check, a pending check outside the base's required checks, or an unchecked Needs attention item.
 
 epc plan post <epic> [--before <item>] [--close <item>]... <file>...
-  Post each file, its title line, a blank line and its body, in order, as an issue in the repo its
-  task ids <repo>#N.<k> name, else the epic's repo: in that repo's milestone naming the epic, typed
-  Feature where offered, as the epic's sub-issue, last or ahead of --before, with its Epic line. Its
-  task ids take its number; a later file's Base naming its branch in the same repo takes #<n>. Each
-  --close item closes as not planned. Rerun the files to finish a failed post.
+  Post each file (title line, blank line, body) in order as a feature issue of the repo its task ids
+  <repo>#N.<k> name, else the epic's repo: in that repo's milestone of the epic, typed Feature where
+  offered, as the epic's last sub-issue or ahead of --before, with an Epic line. The issue's number
+  fills its task ids and a later file's Base naming its branch in that repo. Refuses, before any
+  post, a file it can't place, naming the file and the fix. Each --close item closes as not planned.
+  Rerun the files to finish a failed post.
 
 epc epic refresh <item> [-R <owner>/<repo>]
   Rewrite the epic's lists, its features with their PRs and its milestones' other open issues, and

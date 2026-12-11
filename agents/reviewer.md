@@ -61,6 +61,7 @@ review runs no check.
 - a missing or wrong `!`;
 - a foundational change unmarked before or after the next release in its task's Interface field;
 - a Base naming a feature the plan shows no dependency on;
+- a Base naming a feature of another repo;
 - issues contradicting each other or a Decision;
 - an open choice deciding a task.
 

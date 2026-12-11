@@ -79,6 +79,7 @@ PLAN_BLOCKING = {
     "an unmarked foundational change":
         "a foundational change unmarked before or after the next release in its task's Interface field;",
     "a Base without a dependency": "a Base naming a feature the plan shows no dependency on;",
+    "a Base in another repo": "a Base naming a feature of another repo;",
     "contradicting issues": "issues contradicting each other or a Decision;",
     "an open choice": "an open choice deciding a task.",
 }
@@ -104,8 +105,9 @@ PLANNER_DUTIES = {
         r"interface, else \"after\"",
     "names each goal condition in the acceptance tests, negatives included":
         r"A task's acceptance tests name each condition its goal states, negatives included",
-    "bases a feature only on a feature it depends on":
-        r"A feature's Base names a feature it depends on, else the epic's base branch",
+    "bases a feature on a feature of its repo, else its repo's base branch":
+        r"A feature's Base names the feature of its repo it depends on, else its repo's base branch, so independent "
+        r"features run in parallel",
     "writes each issue file as a title line, a blank line and a standing-alone body":
         r"write one file per issue .*: the title line, a blank line, the body\. "
         r"- A body stands alone: it names no plan file or plan section\.",
@@ -260,6 +262,9 @@ class AgentsTest(unittest.TestCase):
     def test_the_reviewer_agent_blocks_a_base_naming_a_feature_the_plan_shows_no_dependency_on(self):
         self.assertPlanBlocking("a Base without a dependency")
 
+    def test_the_plan_review_blocks_a_base_naming_a_feature_of_another_repo(self):
+        self.assertPlanBlocking("a Base in another repo")
+
     def test_the_reviewer_agent_blocks_issues_contradicting_each_other_or_a_decision_and_an_open_choice_deciding_a_task(self):
         self.assertPlanBlocking("contradicting issues", "an open choice")
 
@@ -292,8 +297,8 @@ class AgentsTest(unittest.TestCase):
     def test_the_planner_agent_names_each_condition_of_a_tasks_goal_in_its_acceptance_tests_negatives_included(self):
         self.assertPlannerDuty("names each goal condition in the acceptance tests, negatives included")
 
-    def test_the_planner_agent_bases_a_feature_only_on_a_feature_it_depends_on_else_on_the_epics_base_branch(self):
-        self.assertPlannerDuty("bases a feature only on a feature it depends on")
+    def test_the_planner_agent_bases_a_feature_on_a_feature_of_its_repo_else_its_repos_base_branch(self):
+        self.assertPlannerDuty("bases a feature on a feature of its repo, else its repo's base branch")
 
     def test_the_planner_agent_writes_each_issue_file_as_a_title_line_a_blank_line_and_a_body_standing_alone_its_tasks_numbered_n_1_and_on(self):
         for duty in ("writes each issue file as a title line, a blank line and a standing-alone body",

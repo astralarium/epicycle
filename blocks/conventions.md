@@ -69,8 +69,8 @@ of the repo's feature issue `<n>`, is a branch `task/<feature branch>/<repo>-<n>
 its feature as one squashed commit with a `Task: <repo>#<n>.<k>` trailer; task branches stay
 local. A change, a branch without a feature issue, has one task, `<repo>#0.1`. A base's new commits
 land on a feature through `epc worktree merge` as one merge commit. Commit each step whose check
-passes; where `pre-commit` runs `check.commit`, committing runs that check, and the check failing
-refuses the commit: run the check alone only to diagnose a failure. Undo with `git revert`.
+passes; where `pre-commit` runs `check.commit`, a commit runs the check and a failing check refuses
+it; run the check alone only to diagnose a failure. Undo with `git revert`.
 Never merge to `main`, force-push, rewrite pushed history, or skip hooks.
 
 What holds these rules, through the hook shims `epc install` writes:

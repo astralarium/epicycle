@@ -341,9 +341,8 @@ class DeliveryModelTest(unittest.TestCase):
 
     def test_the_conventions_block_makes_the_commit_the_check_where_pre_commit_runs_check_commit(self):
         git_rules = " ".join(section_text(CONVENTIONS, "## Git").split())
-        self.assertIn("Commit each step whose check passes; where `pre-commit` runs `check.commit`, committing runs "
-                      "that check, and the check failing refuses the commit: run the check alone only to diagnose a "
-                      "failure.", git_rules)
+        self.assertIn("Commit each step whose check passes; where `pre-commit` runs `check.commit`, a commit runs the "
+                      "check and a failing check refuses it; run the check alone only to diagnose a failure.", git_rules)
 
     def test_the_conventions_block_gives_a_polling_loop_a_timeout(self):
         delegation = " ".join(section_text(CONVENTIONS, "## Delegation").split())
