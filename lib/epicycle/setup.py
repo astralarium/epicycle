@@ -1441,7 +1441,7 @@ def open_adoption(repos, session):
         issue = repo.adoption.issue if repo.adoption is not None else None
         if issue is None:
             name = provider.provider(repo.url)[1]
-            skeleton = f"## {body.NEEDS_ATTENTION}\n\n## {tracking.TASKS}\n"
+            skeleton = f"## {body.NEEDS_ATTENTION}\n\n{body.EMPTY_NEEDS}\n\n## {tracking.TASKS}\n\n{body.EMPTY_LIST}\n"
             with writing(f"the adoption issue of {name}", f"turn on Issues in {name}'s settings"):
                 issue = session.create_issue(name, ISSUE_TITLE, skeleton, ISSUE_TYPE)
             print(f"opened {repo.name}'s adoption issue {web_url(issue)}", flush=True)

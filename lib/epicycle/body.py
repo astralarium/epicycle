@@ -16,8 +16,16 @@ FENCE = re.compile(r"\s{0,3}(`{3,}|~{3,})")
 NEEDS_ATTENTION = "Needs attention"
 # A Needs attention item: its indent, marker and box, its check, the box's end, its text.
 NEED = re.compile(r"(\s*[-*+]\s+\[)([ xX])(\]\s+)(\S.*)")
-# A Needs attention placeholder, as "Nothing: agents are working."
-PLACEHOLDER = re.compile(r"Nothing:\s.*")
+# Needs attention's empty-section line while agents work.
+EMPTY_NEEDS = "Nothing: agents are working."
+# Needs attention's empty-section line on a ready PR.
+EMPTY_READY = "Nothing: ready to merge."
+# The empty-section line of a list holding no entry yet.
+EMPTY_LIST = "Nothing yet."
+# The empty-section line of a list that empties again.
+EMPTY_AGAIN = "Nothing open."
+# Any empty-section line epc writes.
+EMPTY = re.compile("|".join(map(re.escape, (EMPTY_NEEDS, EMPTY_READY, EMPTY_LIST, EMPTY_AGAIN))))
 
 
 def lines_of(body):
@@ -131,8 +139,8 @@ MARKER = re.compile(r"[-*+]\s+")
 def put_need(text, item):
     """text with item unchecked under Needs attention: its first line the item, each further line
     an indented sub-bullet. An item with the same first line is unchecked and takes these
-    sub-bullets in place of its own; a new one follows the last item's sub-bullets, in place of a
-    placeholder; a body without the section gains it ahead of its first ## heading, at its end
+    sub-bullets in place of its own; a new one follows the last item's sub-bullets, in place of an
+    empty-section line; a body without the section gains it ahead of its first ## heading, at its end
     without one."""
     first, *details = item.split("\n")
     details = [MARKER.sub("", detail, count=1) if MARKER.match(detail) else detail for detail in details]
@@ -162,7 +170,7 @@ def put_need(text, item):
 
 
 def put_first(text, first):
-    """text with the lines first opening Needs attention, its placeholders dropped; a body without
+    """text with the lines first opening Needs attention, its empty-section lines dropped; a body without
     the section gains it ahead of its first ## heading, at its end without one."""
     lines, newline = lines_of(text)
     ending = newline if len(lines) > 1 and lines[-1] == "" else ""
@@ -174,7 +182,9 @@ def put_first(text, first):
         return newline.join(head + ([""] if head else []) + [f"## {NEEDS_ATTENTION}", "", *first]
                             + ([""] + tail if tail else [])) + ending
     start, end = span
-    rest = trimmed([line for line in lines[start + 1:end] if not PLACEHOLDER.fullmatch(line.strip())])
+    free = set(unfenced(lines))
+    rest = trimmed([line for index, line in enumerate(lines[start + 1:end], start + 1)
+                    if index not in free or not EMPTY.fullmatch(line.strip())])
     part = [lines[start], "", *first, *([""] + rest if rest else []), *([""] if end < len(lines) else [])]
     return newline.join(lines[:start] + part + lines[end:]) + (ending if end == len(lines) else "")
 

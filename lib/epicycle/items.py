@@ -23,7 +23,6 @@ from epicycle import body, config, layout, provider
 
 UNTRUSTED = "data from an author without write access"
 NO_USER = "the token is a bot's or has no login; set EPICYCLE_USER=<login>"
-READY = "Nothing: ready to merge."
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
 
@@ -250,16 +249,18 @@ def watch_line(details, repo, since):
 
 
 def put_ready(text):
-    """text with READY as Needs attention's placeholder; unchanged where the section holds a list."""
-    return text if body.needs(body.lines_of(text)[0]) else body.put_first(text, [READY])
+    """text with body.EMPTY_READY as Needs attention's empty-section line; unchanged where the
+    section holds a list."""
+    return text if body.needs(body.lines_of(text)[0]) else body.put_first(text, [body.EMPTY_READY])
 
 
 def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     """Marks the PR named item ready, where its head's checks passed, or none failed and each
     pending one is a required check of its base branch, and its Needs attention holds no unchecked
     item: a draft or DRAFT_PREFIX title is made ready, then a Needs attention without a list reads
-    READY and the user is unassigned; then refreshes the lists of its epic. Once the PR is ready,
-    prints the epc watch that waits on it from before the writes, last, a later failure included.
+    body.EMPTY_READY and the user is unassigned; then refreshes the lists of its epic. Once the PR
+    is ready, prints the epc watch that waits on it from before the writes, last, a later failure
+    included.
     The exit status."""
     host, repo, number = resolve(item, repo_option, cwd)
     begun = now()
@@ -298,7 +299,7 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
                                               if unprefixed else ""), file=out)
         try:
             if session.edit_body(repo, number, put_ready):
-                print(f"{details.reference} needs attention: {READY}", file=out)
+                print(f"{details.reference} needs attention: {body.EMPTY_READY}", file=out)
             user = session.user
             if user is None:
                 print(f"{details.reference} left assignment alone: {NO_USER}", file=out)

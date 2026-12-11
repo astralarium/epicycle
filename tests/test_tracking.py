@@ -249,6 +249,22 @@ class TrackingTest(HostCase):
         self.assertEqual(self.body(), "## Tasks\n\n- [ ] repo#18.1 First: Planned\n"
                                       "- [ ] repo#18.2 Fix the first: In progress (`task/feat/x/repo-18.2`)\n\n## Decisions\n\nSome.")
 
+    def test_epc_worktree_add_task_on_a_feature_issue_whose_tasks_reads_nothing_yet_replaces_that_line_with_the_tasks_line(self):
+        self.workspace("repo")
+        self.feature_issue(body="## Tasks\n\nNothing yet.\n\n## Decisions\n\nSome.")
+        self.epc("worktree", "add", "feat/x")
+        self.epc("worktree", "add", "--task", "repo#18.1", "feat/x", "--title", "First")
+        self.assertEqual(self.body(), "## Tasks\n\n- [ ] repo#18.1 First: In progress (`task/feat/x/repo-18.1`)\n\n"
+                                      "## Decisions\n\nSome.")
+
+    def test_epc_worktree_add_task_keeps_an_empty_section_line_inside_a_fenced_block_of_tasks(self):
+        self.workspace("repo")
+        self.feature_issue(body="## Tasks\n\n```\nNothing yet.\n```")
+        self.epc("worktree", "add", "feat/x")
+        self.epc("worktree", "add", "--task", "repo#18.1", "feat/x", "--title", "First")
+        self.assertEqual(self.body(), "## Tasks\n\n```\nNothing yet.\n```\n"
+                                      "- [ ] repo#18.1 First: In progress (`task/feat/x/repo-18.1`)")
+
     def lib_beside(self):
         """A workspace of repo and lib, feat/x's issue owner/repo#18 and owner/lib#4 listing lib#4.1,
         and feat/x's worktrees."""
@@ -793,7 +809,7 @@ class FeaturePullTest(HostCase):
         run = self.land()
         self.assertEqual(self.body(f"/repos/{REPO}/issues/33"),
                          "## Aim\n\nAn aim.\n\n<!-- epc-lists -->\n## Features\n\n1. #18\n   - #34\n\n"
-                         "## Open items\n<!-- epc-lists -->")
+                         "## Open items\n\nNothing open.\n<!-- epc-lists -->")
         self.assertIn("owner/repo#33 refreshed", run.stdout)
         self.assertEqual(self.made()["milestone"]["title"], "owner/repo 01")
 

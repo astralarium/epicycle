@@ -228,13 +228,24 @@ class NeedsTest(WriteCase):
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         return run
 
-    def test_epc_pr_needs_replaces_the_placeholder_with_an_unchecked_item_and_assigns_the_user(self):
+    def test_epc_pr_needs_replaces_the_empty_section_line_with_an_unchecked_item_and_assigns_the_user(self):
         self.host.pull(REPO, 8, "alice", draft=True, body=f"- Feature: #18\n\n{NEEDS}Nothing: agents are working.\n")
         run = self.needs("pr", "8", "Choose the name", "-R", REPO)
         self.assertEqual(self.body(), f"- Feature: #18\n\n{NEEDS}- [ ] Choose the name\n")
         self.assertEqual(self.assignees(), ["alice"])
         self.assertEqual(run.stdout.splitlines()[:2], ["owner/repo#8 needs attention: Choose the name",
                                                        "owner/repo#8 assigned alice"])
+
+    def test_epc_pr_needs_on_a_body_whose_needs_attention_reads_nothing_agents_are_working_drops_that_line(self):
+        self.host.pull(REPO, 8, "alice", draft=True,
+                       body=f"- Feature: #18\n\n{NEEDS}Nothing: agents are working.\n\n## Notes\n\nText.")
+        self.needs("pr", "8", "Choose the name", "-R", REPO)
+        self.assertEqual(self.body(), f"- Feature: #18\n\n{NEEDS}- [ ] Choose the name\n\n## Notes\n\nText.")
+
+    def test_epc_pr_needs_keeps_a_needs_attention_line_that_only_begins_with_nothing(self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}Nothing: the vendor has not replied\n")
+        self.needs("pr", "8", "Choose the name", "-R", REPO)
+        self.assertEqual(self.body(), f"{NEEDS}- [ ] Choose the name\n\nNothing: the vendor has not replied\n")
 
     def test_epc_pr_needs_lists_its_item_under_needs_attention_adding_the_section_where_the_body_lacks_it(self):
         self.host.pull(REPO, 8, "alice", draft=True, body="- Feature: #18\n\n## Notes\n\nText.")
@@ -829,9 +840,18 @@ class NeedsBodyTest(unittest.TestCase):
     def test_a_new_item_follows_the_last_item_of_the_list(self):
         self.assertEqual(body.put_need(f"{NEEDS}- [ ] A\n\n## Next", "B"), f"{NEEDS}- [ ] A\n- [ ] B\n\n## Next")
 
-    def test_a_placeholder_before_a_heading_gives_way_to_the_list(self):
+    def test_an_empty_section_line_before_a_heading_gives_way_to_the_list(self):
         self.assertEqual(body.put_need(f"{NEEDS}Nothing: ready to merge.\n\n## Next\nx", "A"),
                          f"{NEEDS}- [ ] A\n\n## Next\nx")
+
+    def test_a_list_drops_each_empty_sections_line_at_its_first_entry(self):
+        for empty in ("Nothing: agents are working.", "Nothing yet.", "Nothing open."):
+            with self.subTest(empty=empty):
+                self.assertEqual(body.put_need(f"{NEEDS}{empty}\n\n## Next", "A"), f"{NEEDS}- [ ] A\n\n## Next")
+
+    def test_an_empty_section_line_inside_a_fenced_block_stays(self):
+        fenced = "```\nNothing yet.\n```"
+        self.assertEqual(body.put_need(f"{NEEDS}{fenced}\n", "A"), f"{NEEDS}- [ ] A\n\n{fenced}\n")
 
     def test_done_refuses_text_no_unchecked_item_holds_listing_the_unchecked_items(self):
         with self.assertRaisesRegex(ValueError, "no unchecked item holds 'z'; the unchecked items: A; B"):

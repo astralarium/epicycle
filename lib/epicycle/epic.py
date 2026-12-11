@@ -5,6 +5,7 @@ Features: the epic's sub-issues in order, each with its repo's PRs of its branch
 already lists staying; an entry naming a branch in place of an issue keeps its ordinal and its lines.
 Open items: the other open issues of the epic's milestones, those whose description holds the
 line `Epic: <owner>/<repo>#<n>`. A public epic lists no item of a private repo.
+An empty Features reads `Nothing yet.`; an empty Open items `Nothing open.`.
 
 Usage: epc epic refresh <item> [-R <owner>/<repo>]
        sync_host(session, repos, out) refreshes each epic an open milestone of repos names.
@@ -162,7 +163,8 @@ class Refresh:
             inside = body.marked(text, MARKER) or ""
             features = self.features(inside)
             opened = ["- " + self.line(ref) for ref in self.open_items if self.shown(ref)]
-            lists = ["## Features", "", *features, *([""] if features else []), "## Open items", "", *opened]
+            lists = ["## Features", "", *(features or [body.EMPTY_LIST]), "", "## Open items", "",
+                     *(opened or [body.EMPTY_AGAIN])]
             return body.put_marked(text, MARKER, "\n".join(body.trimmed(lists)))
         except ValueError as error:
             raise items.Failure(f"{self.epic.reference}: {error}") from None

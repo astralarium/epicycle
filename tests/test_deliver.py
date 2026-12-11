@@ -16,7 +16,7 @@ SECTIONS = ["Sizing", "Plan", "Stacking", "Task loop", "Stop rules", "Final revi
             "Close", "Resuming", "Notes"]
 TEMPLATE_SECTIONS = {
     "epic.md": ["Features", "Open items", "Aim", "Delivers", "Leaves out", "Releases", "Decisions"],
-    "feature.md": ["Tasks", "Decisions", "<repo>#N.1 <title>"],
+    "feature.md": ["Needs attention", "Tasks", "Decisions", "<repo>#N.1 <title>"],
     "question.md": ["Options", "Decides"],
     "pr.md": ["Needs attention", "Delivers", "Verification", "Review"],
 }
@@ -210,9 +210,25 @@ class DeliverTest(unittest.TestCase):
     def test_the_feature_template_holds_no_repos_line(self):
         self.assertNotRegex((TEMPLATES / "feature.md").read_text(encoding="utf-8"), r"(?m)^- Repos:")
 
-    def test_the_pr_template_holds_needs_attention_its_item_with_a_sub_bullet(self):
-        self.assertIn("\n## Needs attention\n\n- [ ] <item>\n  - <detail>\n",
-                      (TEMPLATES / "pr.md").read_text(encoding="utf-8"))
+    def test_the_feature_and_pr_templates_needs_attention_reads_nothing_agents_are_working(self):
+        for name in ("feature.md", "pr.md"):
+            with self.subTest(template=name):
+                self.assertIn("\n## Needs attention\n\nNothing: agents are working.\n\n",
+                              (TEMPLATES / name).read_text(encoding="utf-8"))
+
+    def test_the_feature_and_pr_templates_other_sections_show_their_format(self):
+        feature = (TEMPLATES / "feature.md").read_text(encoding="utf-8")
+        self.assertIn("\n## Tasks\n\n- [ ] <repo>#N.1 <title>: Planned\n", feature)
+        self.assertIn("\n## Decisions\n\n- **<decision>.** <outcome>\n", feature)
+        pr = (TEMPLATES / "pr.md").read_text(encoding="utf-8")
+        self.assertIn("\n## Delivers\n\n- <what the feature delivers>\n", pr)
+        self.assertIn("\n## Verification\n\n- `<command>`: <result>\n", pr)
+        self.assertIn("\n## Review\n\n- <the final review's", pr)
+        self.assertNotIn("Nothing yet.", feature + pr)
+
+    def test_the_epic_templates_features_read_nothing_yet_and_its_open_items_nothing_open(self):
+        self.assertIn("## Features\n\nNothing yet.\n\n## Open items\n\nNothing open.\n",
+                      (TEMPLATES / "epic.md").read_text(encoding="utf-8"))
 
     def test_the_skill_writes_an_item_as_a_short_line_each_further_line_of_its_text_a_sub_bullet(self):
         self.assertIn("An item is a short line, each further line of its text a sub-bullet.",

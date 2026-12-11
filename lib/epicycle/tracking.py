@@ -40,7 +40,6 @@ TASKS = "Tasks"
 LINE = re.compile(r"- \[([ xX])\] ([^\s:]+)(.*)")
 BASE_LINE = re.compile(r"\s*-\s+Base:\s*(\S+).*")
 TOP_ITEM = re.compile(r"- \S")
-IDLE = "Nothing: agents are working."
 # A commit header's summary, after its conventional type and scope.
 SUMMARY = re.compile(r"[A-Za-z]+(?:\([^)]*\))?!?: (.+)")
 PLANNED, STARTED, DONE = range(3)
@@ -94,8 +93,8 @@ def render(task, title, rank, status):
 
 def put(text, task, rank, status, title=None):
     """text with the line of task moved forward to rank and status; a task without a line gains
-    one where title is given, after the section's last task line, a body without the Tasks
-    section gaining it at its end."""
+    one where title is given, after the section's last task line, or in place of its empty-section line;
+    a body without the Tasks section gains it at its end."""
     lines, newline = body.lines_of(text)
     found = task_lines(lines)
     held = found.get(task)
@@ -111,6 +110,11 @@ def put(text, task, rank, status, title=None):
     if span is None:
         kept = body.trimmed(lines)
         return newline.join(kept + ([""] if kept else []) + [f"## {TASKS}", "", line])
+    empty = [index for index in body.unfenced(lines)
+             if span[0] < index < span[1] and body.EMPTY.fullmatch(lines[index].strip())]
+    if not found and empty:
+        lines[empty[0]] = line
+        return newline.join(lines)
     if found:
         last = max(index for index, _, _ in found.values())
         while last + 1 < span[1] and lines[last + 1].strip() and lines[last + 1][:1].isspace():
@@ -477,7 +481,7 @@ def open_pull(issues, issue, ws, repo, branch, base):
     milestone = next((held for held in session.milestones(own, "open")
                       if found and membership.key(found) in map(membership.key, epic.epics_named(held.description))),
                      None)
-    pull = session.create_pull(own, branch, base, title, "\n".join(lines + [f"## {body.NEEDS_ATTENTION}", "", IDLE]))
+    pull = session.create_pull(own, branch, base, title, "\n".join(lines + [f"## {body.NEEDS_ATTENTION}", "", body.EMPTY_NEEDS]))
     print(f"{pull.reference} opened: {'draft ' if pull.state == 'draft' else ''}PR of {branch} into {base}")
     if milestone is not None:
         try:

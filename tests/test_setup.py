@@ -38,6 +38,7 @@ CLOSING = "Ask the user all of them in one message, then run epc setup --plan wi
 PLAN_CLOSING = "Show the user this plan; once they confirm, run:"
 READY = "nothing to do"
 AGAIN = "epc setup --apply with the same JSON on stdin"
+NEEDS = "## Needs attention\n\nNothing: agents are working.\n\n"
 
 
 def no_answers(mode):
@@ -1654,6 +1655,15 @@ class AdoptTestCase(WorkspaceTestCase):
 
 
 class AdoptTest(AdoptTestCase):
+    def test_epc_setup_apply_opens_each_adoption_issue_with_needs_attention_reading_nothing_agents_are_working(self):
+        self.adoptable("lib")
+        self.adoptable("web")
+        self.apply(adopting("web,lib"))
+        for name in ("lib", "web"):
+            with self.subTest(name=name):
+                opened = next(data["body"] for path, data in self.host.writes if path == f"/repos/alice/{name}/issues")
+                self.assertEqual(opened, "## Needs attention\n\nNothing: agents are working.\n\n## Tasks\n\nNothing yet.\n")
+
     def test_epc_setup_apply_opens_an_adoption_issue_in_each_adopted_repo_titled_for_chore_epicycle_holding_needs_attention_and_one_task_line_adopt_the_epicycle_workflow_in_progress_and_naming_no_other_repo(self):
         self.adoptable("lib")
         self.adoptable("web")
@@ -1662,9 +1672,9 @@ class AdoptTest(AdoptTestCase):
             with self.subTest(name=name):
                 issue = self.issue(f"alice/{name}")
                 self.assertEqual(issue["title"], "`chore/epicycle`: adopt the epicycle workflow")
-                self.assertEqual(self.created(f"alice/{name}"), "## Needs attention\n\n## Tasks\n\n"
+                self.assertEqual(self.created(f"alice/{name}"), f"{NEEDS}## Tasks\n\n"
                                                                f"- [ ] {name}#1.1 Adopt the epicycle workflow: Planned\n")
-                self.assertEqual(issue["body"], "## Needs attention\n\n## Tasks\n\n- [ ] "
+                self.assertEqual(issue["body"], f"{NEEDS}## Tasks\n\n- [ ] "
                                                 f"{name}#1.1 Adopt the epicycle workflow: In progress "
                                                 f"(`task/chore/epicycle/{name}-1.1`)\n")
                 self.assertNotIn(other, issue["body"])
