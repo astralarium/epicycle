@@ -73,7 +73,7 @@ edits each consumer makes.
 |---|---|
 | `pre-commit` | a commit whose marked blocks differ from `blocks/`, or while `./check` fails (`epicycle.json` check.commit); a repo without check.commit passes with a warning |
 | `commit-msg` | a message outside the Git section of `AGENTS.md`; any well-formed scope passes |
-| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch |
+| `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref |
 
 `git push --no-verify`, the user's own override, skips `pre-push` and its Git LFS upload. Git LFS
 is on where a tracked `.gitattributes` sets `filter=lfs` on a non-comment line.

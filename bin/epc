@@ -56,8 +56,9 @@ epc host setup [--dry-run | --yes]
 epc worktree add <branch> [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
 epc worktree add --task <task> <feature branch> [--title <title>]
   Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers (default: all;
-  --peers names them). A new branch starts at --base (default: the feature issue's Base line, else
-  origin's default branch). --task adds the task worktree of `task/<branch>/<repo>-<n>.<k>` at
+  --peers names them). An existing branch, local or origin's, is taken as it is; a new one, named
+  `<type>/<slug>` with a commit type, starts at --base (default: the feature issue's Base line,
+  else origin's default branch). --task adds the task worktree of `task/<branch>/<repo>-<n>.<k>` at
   `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>`; --title titles its line.
 
 epc worktree squash <task> [<feature branch>] -m <message>

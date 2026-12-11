@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 
 # The header's length in lines as it stands; a change that grows the header fails here.
-HEADER_LENGTH = 143
+HEADER_LENGTH = 144
 SECTIONS = ["Install", "Usage", "Commands"]
 COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
             "worktree squash", "worktree merge", "worktree remove", "worktree list", "watch", "pr view", "issue view",
@@ -235,8 +235,9 @@ class EssentialsTest(KitTest):
                                 env=self.env, capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         text = " ".join(result.stdout.split())
-        self.assertIn("A new branch starts at --base (default: the feature issue's Base line, else origin's default "
-                      "branch).", text)
+        self.assertIn("An existing branch, local or origin's, is taken as it is; a new one, named `<type>/<slug>` "
+                      "with a commit type, starts at --base (default: the feature issue's Base line, else origin's "
+                      "default branch).", text)
         self.assertIn("checks its line on the feature issue and opens the feature's draft PR", " ".join(header().split()))
 
     def test_epc_host_setup_h_states_dry_run_and_yes_within_the_headers_recorded_length(self):

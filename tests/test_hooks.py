@@ -154,6 +154,11 @@ TRUNK_AHEAD = [*MAIN_PUSHED, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/
 # master on a remote whose HEAD names master, pushed past the hooks, with no local remote HEAD.
 MASTER_AHEAD = [["switch", "-q", "-c", "master"], *BASE, ["push", "-q", "--no-verify", "origin", "master"],
                 COMMIT]
+# main on the remote; feat/x with a commit, and its task branch checked out with one more.
+TASK_BRANCH = "task/feat/x/epicycle-1.1"
+ON_TASK = [*MAIN_PUSHED, ["switch", "-q", "-c", "feat/x"], ["commit", "-q", "--allow-empty", "-m", "feat: x"],
+           ["switch", "-q", "-c", TASK_BRANCH], ["commit", "-q", "--allow-empty", "-m", "feat: task"]]
+TASK_REFUSAL = f"pre-push: refusing refs/heads/{TASK_BRANCH} on origin"
 LFS_ATTRIBUTES = "*.bin filter=lfs diff=lfs merge=lfs -text\n"
 # FEATURE with a tracked .gitattributes setting filter=lfs in a subfolder.
 NESTED_LFS = [*FEATURE, Write("assets/.gitattributes", LFS_ATTRIBUTES), ["add", "assets/.gitattributes"],
@@ -208,6 +213,14 @@ HOOK_CASES = [
              ["push", "-q", "origin", "--delete", "main"], DEFAULT_MAIN),
     HookCase("pre-push refuses an update of the remote's default branch", FEATURE,
              ["push", "-q", "origin", "epic/01-data:main"], DEFAULT_MAIN),
+    HookCase("pre-push refuses a push whose remote ref is refs/heads/task/feat/x/epicycle-1.1, from HEAD", ON_TASK,
+             ["push", "-q", "-u", "origin", "HEAD"], TASK_REFUSAL),
+    HookCase("pre-push refuses a push whose remote ref is refs/heads/task/feat/x/epicycle-1.1, from a refspec",
+             ON_TASK, ["push", "-q", "origin", f"feat/x:refs/heads/{TASK_BRANCH}"], TASK_REFUSAL),
+    HookCase("pre-push refuses a push whose remote ref is refs/heads/task/feat/x/epicycle-1.1, from --all", ON_TASK,
+             ["push", "-q", "--all", "origin"], TASK_REFUSAL),
+    HookCase("pre-push passes a push of feat/x beside a local task branch it leaves out", ON_TASK,
+             ["push", "-q", "-u", "origin", "feat/x"], None),
     HookCase("pre-push passes an update of a feature branch", [*PUSHED, COMMIT], FEATURE_PUSH, None),
     HookCase("pre-push takes a new feature branch", FEATURE, FEATURE_PUSH, None),
     HookCase("pre-push takes a push of main into an empty remote", BASE, ["push", "-q", "origin", "main"], None),

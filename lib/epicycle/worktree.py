@@ -171,14 +171,15 @@ class Plan:
     branch   the branch it checks out; None for a peer
     name     git's name of the worktree
     start    the revision a new branch, or a peer, starts at; None to take the existing branch
+    track    the new branch tracks its start, origin's branch of the same name
     config   branch config key -> value to write
     held     the target is a clean peer the worktree takes over
     source   a peer's start, as printed
     """
 
-    def __init__(self, repo, primary, target, branch, name, start=None, config=None, source=None):
+    def __init__(self, repo, primary, target, branch, name, start=None, config=None, source=None, track=False):
         self.repo, self.primary, self.target, self.branch = repo, primary, target, branch
-        self.name, self.start, self.config = name, start, config or {}
+        self.name, self.start, self.config, self.track = name, start, config or {}, track
         self.held, self.source = False, source
 
 
@@ -275,6 +276,15 @@ def check_branch(branch, primary):
         raise Failure(f"{branch!r} is no valid branch name")
 
 
+def check_feature_name(branch):
+    """Refuses a name outside `<type>/<rest>`, the type a commit type; check_branch refuses an empty
+    rest."""
+    kind, slash, _ = branch.partition("/")
+    if kind not in commit_message.TYPES or not slash:
+        raise Failure(f"{branch} is no feature name; name it <type>/<slug>, the type one of "
+                      f"{', '.join(commit_message.TYPES)}")
+
+
 def existing(primary, repo, branch, name, target):
     """The Plan of the worktree taking repo's existing local branch; refuses one checked out."""
     held = checked_out(primary, branch)
@@ -285,10 +295,11 @@ def existing(primary, repo, branch, name, target):
 
 def feature_plan(ws, repo, branch, base, based=None):
     """The Plan of repo's feature worktree on branch, after a fetch of origin. An existing local
-    branch is taken as it is; its config takes the base the feature issue's Base line gives, else
-    base where it holds none, refusing a different held base. A new branch starts from base, else
-    the issue's line's base, else origin's default branch; its config takes that base and its start
-    commit. Refuses a new branch origin holds and a base differing from the issue's line. based: the
+    branch is taken as it is, as is one origin alone holds: it starts at origin's, tracking it, and
+    refuses a base. Its config takes the base the feature issue's Base line gives, else base where
+    it holds none, refusing a different held base. A new branch, refused outside `<type>/<slug>`,
+    starts from base, else the issue's line's base, else origin's default branch; its config takes
+    that base and its start commit. Refuses a base differing from the issue's line. based: the
     tracking.Based of the feature."""
     primary = layout.path(ws, repo)
     check_branch(branch, primary)
@@ -300,8 +311,15 @@ def feature_plan(ws, repo, branch, base, based=None):
         refusal = based.refusal(repo, base_of(primary, repo, base)[0])
         if refusal:
             raise Failure(refusal)
-    if has_ref(primary, f"refs/heads/{branch}"):
+    local, remote = f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"
+    plan = None
+    if has_ref(primary, local):
         plan = existing(primary, repo, branch, name, target)
+    elif has_ref(primary, remote):
+        if base is not None:
+            raise Failure(f"{branch} exists on origin; drop --base")
+        plan = Plan(repo, primary, target, branch, name, start=remote, track=True)
+    if plan is not None:
         if base is None and issue_base is not None:
             plan.config[BASE_KEY] = issue_base
         elif base is not None:
@@ -310,8 +328,7 @@ def feature_plan(ws, repo, branch, base, based=None):
                 raise Failure(f"{branch} of {repo} holds the base {held}; it keeps it")
             plan.config[BASE_KEY] = found
         return plan
-    if has_ref(primary, f"refs/remotes/origin/{branch}"):
-        raise Failure(f"the origin of {repo} holds a branch {branch}; name the feature another branch")
+    check_feature_name(branch)
     if base is not None:
         found = base_of(primary, repo, base)
     elif issue_base is not None:
@@ -344,7 +361,8 @@ def take_over(plan):
     if plan.start is None:
         git("switch", "-q", plan.branch, cwd=plan.target)
     else:
-        git("switch", "-q", "--no-track", "-c", plan.branch, plan.start, cwd=plan.target)
+        git("switch", "-q", "--track" if plan.track else "--no-track", "-c", plan.branch, plan.start,
+            cwd=plan.target)
     git("worktree", "unlock", str(plan.target), cwd=plan.primary)
     admin = layout.gitdir_of(plan.target)
     renamed = admin.parent / plan.name
@@ -372,7 +390,8 @@ def create(plan):
         if plan.start is None:
             git("worktree", "add", "-q", str(staged), plan.branch, cwd=plan.primary)
         else:
-            git("worktree", "add", "-q", "--no-track", "-b", plan.branch, str(staged), plan.start, cwd=plan.primary)
+            git("worktree", "add", "-q", "--track" if plan.track else "--no-track", "-b", plan.branch, str(staged),
+                plan.start, cwd=plan.primary)
         git("worktree", "move", str(staged), str(plan.target), cwd=plan.primary)
     finally:
         for folder in reversed(made):
@@ -426,7 +445,9 @@ def add_all(ws, plans, base=None):
         if plan.branch is None:
             print(f"epc: added the peer {plan.target} at {plan.source}")
         else:
-            how = f"the new branch {plan.branch} from {plan.config.get(BASE_KEY, base)}" if plan.start else plan.branch
+            how = (f"{plan.branch} from origin/{plan.branch}" if plan.track
+                   else f"the new branch {plan.branch} from {plan.config.get(BASE_KEY, base)}" if plan.start
+                   else plan.branch)
             print(f"epc: {'put the peer' if plan.held else 'added'} {plan.target} on {how}")
         sys.stdout.flush()
         try:

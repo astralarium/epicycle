@@ -77,14 +77,14 @@ What holds these rules, through the hook shims `epc install` writes:
 
 - `pre-commit` verifies the marked blocks against the kit's, then runs `check.commit` of
   `epicycle.json`; `commit-msg` checks the format above.
-- `pre-push` refuses a remote ref deletion, a non-fast-forward update and every update of the
-  remote's default branch. `git push --no-verify` is the user's override.
+- `pre-push` refuses a remote ref deletion, a non-fast-forward update, every update of the
+  remote's default branch and every push to a `task/` branch. `git push --no-verify` is the
+  user's override.
+- `epc worktree add` refuses a new feature branch outside `<type>/<slug>`.
 - The agent guard blocks, in every checkout, skipping the hooks (`commit -n`,
   `commit --no-verify`, `push --no-verify`), every `git stash` except `list` and `show` (every
-  worktree shares the stash; commit work in progress on its branch), `gh pr merge`, a new
-  branch name without `/` (`branch`, `branch -m`, `branch -c`, `switch -c`, `switch --orphan`,
-  `checkout -b`, `checkout --orphan`, `worktree add -b`, `worktree add <path>` alone), pushing a
-  `task/*` branch and the host reads `epc` serves: `gh pr view --comments` and
+  worktree shares the stash; commit work in progress on its branch), `gh pr merge`,
+  `worktree add <path>` alone and the host reads `epc` serves: `gh pr view --comments` and
   `gh issue view --comments` (`epc pr view`, `epc issue view`), `gh pr checkout` and `gh co`
   (`epc worktree add <branch>`).
 - In the primary checkout, feature worktrees and peers, which move only by fast-forward, it also

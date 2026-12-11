@@ -7,7 +7,7 @@ worktree of a workspace's repo sitting outside it: some in every checkout, some 
 that move only by fast-forward (the primary checkout, feature worktrees and peers). The layout
 names a checkout's kind from its place and its peer lock, read as files. A task worktree and a
 worktree outside the workspace take the every-checkout rules alone; a target the guard cannot
-resolve (a variable, `cd -`, `pushd +1`) takes them but for the branch-name rules. Text the shell
+resolve (a variable, `cd -`, `pushd +1`) takes them but for `git worktree add <path>`. Text the shell
 refuses to run (an unclosed quote) passes. Scope: an agent's mistakes. A command written to get
 around the guard is out of scope; the remote's ruleset and PR review are the backstop.
 """
@@ -34,27 +34,9 @@ OTHER_CHECKOUT = "other"
 FAST_FORWARD_KINDS = {"primary", "feature", "peer"}
 
 
-def option_values(found, arguments, words):
-    """The values of the options among `words`."""
-    return [value for option, value in found if option in words]
-
-
-def first_argument(found, arguments, words):
-    return arguments[:1]
-
-
-def last_argument(found, arguments, words):
-    return arguments[-1:]
-
-
 def path_folder(found, arguments, words):
     """The last folder of the path `git worktree add <path>` names its new branch after."""
     return [os.path.basename(arguments[0].rstrip("/"))] if len(arguments) == 1 else []
-
-
-def pushed(found, arguments, words):
-    """The source side of each refspec of `git push <repository> <refspec>...`."""
-    return [refspec.lstrip("+").partition(":")[0] for refspec in arguments[1:]]
 
 
 class Rule(NamedTuple):
@@ -82,27 +64,15 @@ RESUME = ("--abort", "--continue", "--quit", "--skip", "--edit-todo", "--show-cu
 # Options of `git am` resuming after a conflict, beside RESUME.
 AM_RESUME = ("--resolved", "-r", "--allow-empty", "--retry")
 DRY_RUN = ("--dry-run",)
-# A branch name lacking the `/` of `<type>/<slug>`; a name holding a variable or a substitution is
-# unknown.
-UNSLASHED = re.compile(r"[^/$`]+")
-TASK_BRANCH = re.compile(r"(refs/heads/)?task/.+")
-UNSLASHED_REASON = "names a branch without /; name it <type>/<slug>"
+# A name free of variables and substitutions.
+LITERAL = re.compile(r"[^$`]+")
 CHECKOUT_REASON = ("switches this checkout to a pull request's branch; for a branch of the repo run "
                    "epc worktree add <branch>")
 MERGE_FIX = "merge in a task worktree, or take a base into a feature: epc worktree merge <feature> [<base>]"
-# Options of `git branch` other than creating one from its first argument: list, delete, move, copy,
-# upstream, describe; and force, which mostly resets an existing branch.
-BRANCH_MODES = ("-f", "--force", "-d", "-D", "--delete", "-m", "-M", "--move", "-c", "-C", "--copy",
-                "-l", "--list", "-a", "--all", "-r", "--remotes", "-v", "--verbose", "-i", "--ignore-case",
-                "--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--format", "--sort",
-                "--column", "-u", "--set-upstream-to", "--unset-upstream", "--edit-description",
-                "--show-current") + HELP
 
 RULES = (
     Rule("git commit", ("-n", "--no-verify"), EVERY, "skips the hooks"),
     Rule("git push", ("--no-verify",), EVERY, "skips the hooks"),
-    Rule("git push", (), EVERY, "sends a task branch; task branches stay local", unless=DRY_RUN + ("-n",),
-         names=pushed, bad=TASK_BRANCH),
     Rule("git stash", (), EVERY, "uses the one stash list every worktree shares; commit work in progress on "
          "your branch", unless=HELP, allow=("list", "show")),
     Rule("gh pr", ("merge",), EVERY, "is the user's call"),
@@ -114,16 +84,8 @@ RULES = (
          unless=("--json",)),
     Rule("gh pr checkout", (), EVERY, CHECKOUT_REASON, unless=HELP),
     Rule("gh co", (), EVERY, CHECKOUT_REASON, unless=HELP),
-    Rule("git branch", (), RESOLVED, UNSLASHED_REASON, unless=BRANCH_MODES, names=first_argument, bad=UNSLASHED),
-    Rule("git branch", ("-m", "-M", "--move", "-c", "-C", "--copy"), RESOLVED, UNSLASHED_REASON,
-         names=last_argument, bad=UNSLASHED),
-    # The force forms (branch -f, switch -C, checkout -B, worktree add -B) mostly reset an existing
-    # branch: they pass.
-    Rule("git switch", ("-c", "--create", "--orphan"), RESOLVED, UNSLASHED_REASON, names=option_values, bad=UNSLASHED),
-    Rule("git checkout", ("-b", "--orphan"), RESOLVED, UNSLASHED_REASON, names=option_values, bad=UNSLASHED),
-    Rule("git worktree add", ("-b",), RESOLVED, UNSLASHED_REASON, names=option_values, bad=UNSLASHED),
-    Rule("git worktree add", (), RESOLVED, "names a new branch after the path's last folder; add -b <type>/<slug>",
-         unless=("-b", "-B", "-d", "--detach") + HELP, names=path_folder, bad=UNSLASHED),
+    Rule("git worktree add", (), RESOLVED, "names a new branch after the path's last folder; run epc worktree add "
+         "<branch>", unless=("-b", "-B", "-d", "--detach") + HELP, names=path_folder, bad=LITERAL),
     Rule("git reset", ("--hard",), FAST_FORWARD, "discards uncommitted work"),
     Rule("git checkout", ("-f", "--force"), FAST_FORWARD, "discards uncommitted work"),
     Rule("git switch", ("-f", "--force", "--discard-changes"), FAST_FORWARD, "discards uncommitted work"),
@@ -161,7 +123,6 @@ SUBCOMMAND_OPTIONS = {
         "--fixup", "--squash", "--trailer", "--cleanup", "--pathspec-from-file"})),
     "git push": Options(short="o", long=frozenset({"--repo", "--receive-pack", "--exec", "--push-option"})),
     "git switch": Options(short="cC", long=frozenset({"--create", "--force-create", "--orphan"})),
-    "git branch": Options(short="u", long=frozenset({"--set-upstream-to", "--format", "--sort", "--points-at"})),
     "git worktree add": Options(short="bB", long=frozenset({"--reason"})),
     "git merge": Options(short="mFsX", long=frozenset({
         "--message", "--file", "--strategy", "--strategy-option", "--into-name"})),
