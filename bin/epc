@@ -128,7 +128,8 @@ epc review record (<item> | <task> [<branch>]) (--senior <file> | --worker <file
 epc review view <item>
   Record a round in one comment: a task's on its feature issue, its line `Review <n>`; a feature's
   on its PR; an epic's on its issue. --round <n> --file <rulings> rules on it by lines
-  `F<n> <ruling>[: <reason>]`. View prints the range since the last round, rulings and Decisions.
+  `F<n> <ruling>[: <reason>]`, each ruling fixed, declined, upheld, overruled or the user's. View
+  prints the range since the last round, rulings and Decisions.
 
 epc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)
   Post each file (title line, blank line, body) in order as a feature issue of the repo its task ids

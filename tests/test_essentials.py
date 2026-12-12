@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 
 # The header's length in lines as it stands; a change that grows the header fails here.
-HEADER_LENGTH = 188
+HEADER_LENGTH = 189
 SECTIONS = ["Install", "Usage", "Commands"]
 COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
             "worktree merge", "worktree check", "worktree remove", "worktree list", "task add", "task edit", "task block",
@@ -253,6 +253,11 @@ class EssentialsTest(KitTest):
                      "an <answer> first writes the Decision <name>, on a feature PR's issue"):
             with self.subTest(said=said):
                 self.assertIn(said, text)
+        self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
+
+    def test_the_bin_epc_header_names_the_five_rulings(self):
+        self.assertIn("--round <n> --file <rulings> rules on it by lines `F<n> <ruling>[: <reason>]`, each ruling fixed, "
+                      "declined, upheld, overruled or the user's.", " ".join(header().split()))
         self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
 
     def test_the_header_adds_a_feature_worktree_by_its_issue_and_writes_an_item_as_a_bare_n_within_its_recorded_length(

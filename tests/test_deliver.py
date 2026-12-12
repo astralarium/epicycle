@@ -152,7 +152,7 @@ class DeliverTest(unittest.TestCase):
         self.assertTrue(step.startswith("6. **Epic review**, from `epc sync`'s first `<epic> closed: its features "
                                         "merged`, before the release,"))
         self.assertIn("each a patch or a feature", step)
-        self.assertLess(close.index("5. The user merges in base order,"), close.index(step))
+        self.assertLess(close.index("5. The user merges in base order;"), close.index(step))
         self.assertIn(["Epic review", "`reviewer`, one of each tier", "senior and worker"], role_table(self.raw))
 
     def test_the_deliver_skills_epic_review_runs_as_the_feature_review_over_the_epics_merged_range_then_its_merged_fixes_until_a_round_without_blocking_findings_a_fifth_round_its_cap(self):
@@ -188,14 +188,13 @@ class DeliverTest(unittest.TestCase):
         close = section(self.raw, "Close")
         steps = ("2. `epc worktree check <branch>`, then the feature review; after its last fix task, check again.",
                  "4. `epc pr ready <n>`; where it refuses, run the fix each gate names; on a pending check, "
-                 "`epc watch --pr <n>`, then `epc pr ready <n>` again. Once it marks the PR ready, arm the command it "
-                 "prints last.")
+                 "`epc watch --pr <n>`, then `epc pr ready <n>` again. Once ready, arm the command it prints last.")
         self.assertLess(close.index(steps[0]), close.index(steps[1]))
         self.assertEqual(self.text.count("epc watch --pr"), 1)
 
     def test_the_deliver_skills_status_board_states_the_merge_order_and_the_retarget(self):
-        self.assertIn("5. The user merges in base order, a stacked PR after its base PR; the host then retargets the "
-                      "stacked PR to the default branch. Then `epc sync`.", section(self.raw, "Close"))
+        self.assertIn("5. The user merges in base order; the host then retargets a stacked PR to the default branch.",
+                      section(self.raw, "Close"))
         self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
     def test_the_deliver_skills_feature_review_lands_the_advisory_pass_as_fix_tasks_each_with_its_task_review(self):
@@ -231,16 +230,20 @@ class DeliverTest(unittest.TestCase):
                       section(self.raw, "Stop rules"))
 
     def test_the_deliver_skill_names_epc_pr_needs_ask_name_and_done_name(self):
+        items = section(self.raw, "The user's items")
         self.assertIn("Once answered, `epc pr needs <n> --done <name> [<answer>]` or `epc issue needs` checks "
-                      "it, the answer recorded as the Decision `<name>`; `epc issue decide <n> <name> --file <file>` "
-                      "records any other Decision.", section(self.raw, "The user's items"))
+                      "it, the answer recorded as the Decision `<name>`;", items)
+        self.assertIn("`epc issue decide <n> <name> --file <file>` records each one an item leaves out.", items)
 
     def test_the_task_loop_runs_only_independent_tasks_with_disjoint_files_at_once_the_rest_in_plan_order(self):
         self.assertIn("Independent tasks with disjoint files run at once; the rest in plan order.",
                       section(self.raw, "Task loop"))
 
-    def test_each_session_runs_epc_sync_first(self):
-        self.assertTrue(section(self.raw, "Resuming").startswith("Run `epc sync` first each session."))
+    def test_the_deliver_skills_resuming_runs_the_fix_each_line_of_epc_sync_names(self):
+        self.assertTrue(section(self.raw, "Resuming").startswith(
+            "Run `epc sync` first each session, then the fix each line it prints names; a line naming several "
+            "fixes, as for a PR closed unmerged, goes to the user as an item."))
+        self.assertNotIn("Then `epc sync`.", section(self.raw, "Close"))
 
     def test_the_skill_notes_the_time_before_resumings_reads_and_then_arms_epc_watch_since_it(self):
         resuming = section(self.raw, "Resuming")
@@ -374,7 +377,7 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("A decision put to the user, in planning or on a design question mid-session, is a short table "
                       "of options, the recommendation first, each unfamiliar term explained in one line inside its "
                       "option. Each answer and ruling becomes a Decision on the narrowest issue it governs, stated as "
-                      "current ground truth.", section(self.raw, "The user's items"))
+                      "current ground truth;", section(self.raw, "The user's items"))
 
     def test_the_deliver_skill_puts_every_question_for_the_user_as_an_item_taking_a_sensible_default_and_going_on_with_work_that_depends_on_no_answer(self):
         self.assertIn("Every question for the user is an item on the feature's PR or issue once one exists, the user "
@@ -411,6 +414,13 @@ class DeliverTest(unittest.TestCase):
                       section(self.raw, "Task loop"))
         self.assertIn("Record each round: `epc review record <n> --senior <output> --worker <output>`.",
                       section(self.raw, "Feature review"))
+
+    def test_the_deliver_skill_records_each_ruling_with_epc_review_record_round(self):
+        self.assertIn("Record rulings, `epc review record <item> --round <n> --file <rulings>`: fixed or declined by "
+                      "the implementer, upheld or overruled by a dispute, the user's by an answered item.",
+                      section(self.raw, "Task loop"))
+        self.assertIn("record the ruling `the user's` on a finding it answers.", section(self.raw, "The user's items"))
+        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
     def test_the_deliver_skill_records_both_reviewers_outputs_as_one_round(self):
         review = section(self.raw, "Feature review")

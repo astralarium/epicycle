@@ -596,6 +596,11 @@ def left_words(left):
     return ", ".join(f"F{number} " + (f"ruled {ruling}" if ruling else "unruled") for number, ruling in left)
 
 
+def ruling_fix(item, number):
+    """The fix that passes blocking findings of round number of item's review without a new round."""
+    return f"rule each overruled or the user's: epc review record {item} --round {number} --file <rulings>"
+
+
 def clean_merge(primary, commit, parents):
     """Whether the tree of commit is the one git merge-tree writes for parents, merged without a
     conflict. A git error, which exits 1 as a conflict does but writes no tree, raises Failure."""
@@ -612,8 +617,8 @@ def clean_merge(primary, commit, parents):
 
 def landed_task(ws, pull, task):
     """Why the landed task of pull's feature fails the gate of epc pr ready: its task review
-    unrecorded or its last round holding a blocking finding ruled outside PASSING; None where it
-    passes."""
+    unrecorded or its last round holding a blocking finding ruled outside PASSING, with the ruling's
+    fix; None where it passes."""
     if layout.task_issue(task) == 0:
         return f"{task}, a patch's landing past the feature review"
     try:
@@ -627,7 +632,10 @@ def landed_task(ws, pull, task):
     if not rounds:
         return f"{task}, its task review unrecorded"
     left = blocking_left(rounds)
-    return f"{task}, its task review's round {len(rounds)} holding blocking {left_words(left)}" if left else None
+    if not left:
+        return None
+    fix = ruling_fix(task, len(rounds))
+    return f"{task}, its task review's round {len(rounds)} holding blocking {left_words(left)}, or {fix}"
 
 
 def unreviewed(ws, pull, primary, start):
@@ -691,7 +699,8 @@ def ready_gates(session, pull, cwd):
     last = f"round {len(rounds)} of the feature review"
     left = blocking_left(rounds)
     if left:
-        held.append(f"{last} holds blocking {left_words(left)}: review the fixes in a round: {record}")
+        held.append(f"{last} holds blocking {left_words(left)}: review the fixes in a round: {record}, or "
+                    + ruling_fix(item, len(rounds)))
     reviewed = last_heads(rounds).get(pull.repo.lower())
     if not pull.sha or not has_ref(primary, f"{pull.sha}^{{commit}}"):
         held.append(f"{primary} holds no head of {pull.head}, {short(pull.sha or '')}: fetch it: "

@@ -62,7 +62,8 @@ once; the rest in plan order. Worktrees: a feature's `epc worktree add <n>`, a p
    round: `epc review record <task> --worker|--senior <output>`, the reviewer's tier.
 4. **Settle.** The implementer answers each blocking finding; the same reviewer confirms, up to
    three rounds. Advisory findings get one pass. A disputed finding closes only on spec text, a test
-   or a measurement.
+   or a measurement. Record rulings, `epc review record <item> --round <n> --file <rulings>`: fixed
+   or declined by the implementer, upheld or overruled by a dispute, the user's by an answered item.
 5. **Land.** `epc task finish <task> -m <message>`; a patch's first landing adds its PR's goal and
    verification as `templates/pr.md` orders them, and its epic where it has one:
    `epc task finish <repo>#0.1 <branch> -m <message> --file <sections> --epic <epic>`. A failed
@@ -111,7 +112,7 @@ undoes an earlier one, or a fifth round ends with one, those left go to the user
   `epc issue needs` puts one due after it (publishing, a release, a repository setting) on the epic
   or a question issue, and one for a task held after its route on the feature issue. Once answered,
   `epc pr needs <n> --done <name> [<answer>]` or `epc issue needs` checks it, the answer recorded as
-  the Decision `<name>`; `epc issue decide <n> <name> --file <file>` records any other Decision.
+  the Decision `<name>`; record the ruling `the user's` on a finding it answers.
 - An item is a short line, each further line of its text a sub-bullet. A user-verified task runs
   the task loop; its check is an item, its sub-bullets what to try, where and what passes.
 - While a PR or issue is the user's, `epc watch` runs in the background, whatever else runs:
@@ -119,10 +120,10 @@ undoes an earlier one, or a fifth round ends with one, those left go to the user
   prints last. At each exit, act on the changed items and re-arm from the watch's last line,
   `since <time>`, until the item is done. Your own writes it reports need no action.
 - A harness without background commands, or a watch exiting 1, keeps the reads of Resuming.
-- A decision put to the user, in planning or on a design question mid-session, is a short table
-  of options, the recommendation first, each unfamiliar term explained in one line inside its
-  option. Each answer and ruling becomes a Decision on the narrowest issue it governs, stated as
-  current ground truth.
+- A decision put to the user, in planning or on a design question mid-session, is a short table of
+  options, the recommendation first, each unfamiliar term explained in one line inside its option.
+  Each answer and ruling becomes a Decision on the narrowest issue it governs, stated as current
+  ground truth; `epc issue decide <n> <name> --file <file>` records each one an item leaves out.
 - Every question for the user is an item on the feature's PR or issue once one exists, the user
   in the session or not; before, the plan skill's The user's decisions holds. With a sensible
   default, take it and raise the item to confirm; work that depends on no answer goes on.
@@ -140,10 +141,8 @@ Work on the repo's own branches. Leave the bookkeeping the conventions block lis
 3. Make the PR body final: `epc pr body <n> --file <sections>`, its sections as `templates/pr.md`
    orders them; `epc` keeps its lines and boxes and writes Review, each ruling with its reason.
 4. `epc pr ready <n>`; where it refuses, run the fix each gate names; on a pending check,
-   `epc watch --pr <n>`, then `epc pr ready <n>` again. Once it marks the PR ready, arm the
-   command it prints last.
-5. The user merges in base order, a stacked PR after its base PR; the host then retargets the
-   stacked PR to the default branch. Then `epc sync`.
+   `epc watch --pr <n>`, then `epc pr ready <n>` again. Once ready, arm the command it prints last.
+5. The user merges in base order; the host then retargets a stacked PR to the default branch.
 6. **Epic review**, from `epc sync`'s first `<epic> closed: its features merged`, before the
    release, as the feature review: round 1 over the epic's merged range, later rounds over its
    merged fixes, each a patch or a feature, until a round without blocking findings, a fifth round
@@ -152,10 +151,11 @@ Work on the repo's own branches. Leave the bookkeeping the conventions block lis
 
 ## Resuming
 
-Run `epc sync` first each session. At the start of each session and when the user says so, note the
-time (`date -u +%Y-%m-%dT%H:%M:%SZ`), then read the PRs and issues assigned to the user, the feature
-issues' task lists, `epc worktree list`, `git log --grep 'Task: '` and the standing note; while an
-item is the user's, arm `epc watch --since <time>`.
+Run `epc sync` first each session, then the fix each line it prints names; a line naming several
+fixes, as for a PR closed unmerged, goes to the user as an item. Next, and when the user says so,
+note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`), then read the PRs and issues assigned to the user,
+the feature issues' task lists, `epc worktree list`, `git log --grep 'Task: '` and the standing
+note; while an item is the user's, arm `epc watch --since <time>`.
 
 ## Notes
 
