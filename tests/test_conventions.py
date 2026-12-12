@@ -315,14 +315,15 @@ class DeliveryModelTest(unittest.TestCase):
 
     def test_the_conventions_block_lists_what_epc_does_for_agents_closing_a_feature_issue_once_its_pr_merged(self):
         self.assertIn("`epc` keeps the bookkeeping; leave it to `epc`: the feature issue's task lines, the feature's "
-                      "draft PR, the epic's lists, the issues' statuses, posting the feature issues (`epc plan post`), "
+                      "draft PR, the epic's lists, the issues' statuses, posting the feature issues (`epc plan add`), "
                       "retargeting a PR whose base merged, closing a feature issue once its PR merged.",
                       self.block)
 
-    def test_the_conventions_block_names_the_issues_statuses_and_epc_plan_post_among_epcs_bookkeeping(self):
+    def test_the_conventions_blocks_bookkeeping_names_the_issues_statuses_and_posting_the_feature_issues_with_epc_plan_add(
+            self):
         bookkeeping = self.block[self.block.index("`epc` keeps the bookkeeping"):]
         bookkeeping = bookkeeping[:bookkeeping.index(".")]
-        for named in ("the issues' statuses", "`epc plan post`"):
+        for named in ("the issues' statuses", "posting the feature issues (`epc plan add`)"):
             with self.subTest(named=named):
                 self.assertIn(named, bookkeeping)
 

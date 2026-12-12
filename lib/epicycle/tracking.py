@@ -673,13 +673,13 @@ def ahead(primary, base, ref):
     return git("rev-list", "-1", ref, "--not", base, cwd=primary) != ""
 
 
-def landings(primary, base, branch):
-    """(task, commit, summary) of each Task trailer of base..branch in the repo of primary of the
-    task id's form, oldest first; first parents alone, a merged branch's commits being another
-    feature's."""
+def landings(primary, base, branch, head=None):
+    """(task, commit, summary) of each Task trailer of base..branch, or base..head where given, in the
+    repo of primary of the task id's form, oldest first; first parents alone, a merged branch's
+    commits being another feature's."""
     log = git("log", "--reverse", "--first-parent", "--no-show-signature",
               "--format=%H%x00%(trailers:key=Task,valueonly,separator=%x2C)%x00%s%x02",
-              f"{base}..refs/heads/{branch}", cwd=primary)
+              f"{base}..{head or f'refs/heads/{branch}'}", cwd=primary)
     out = []
     for entry in log.split("\x02"):
         commit, _, rest = entry.strip("\n").partition("\x00")

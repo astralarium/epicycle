@@ -82,14 +82,16 @@ class PlanTest(unittest.TestCase):
     def test_the_plan_skill_has_the_orchestrator_adopt_a_low_stakes_recommendation_and_say_so(self):
         self.assertIn("Adopt a low-stakes recommendation yourself and say so.", section(self.raw, "The user's decisions"))
 
-    def test_the_plan_skill_has_the_orchestrator_make_a_new_epics_issue_and_milestones_with_gh_then_post_the_feature_files_with_epc_plan_post(self):
+    def test_the_plan_skill_posts_feature_files_with_epc_plan_add_after_making_a_new_epics_issue_and_milestones_with_gh(
+            self):
         posting = section(self.raw, "Posting")
         make = ("1. Make a new epic's issue from the planner's epic file, and its milestone in each repo the epic "
                 "changes, with `gh`.")
-        post = ("2. `epc plan post <epic> <file>...` posts the feature files in merge order, each in the repo its "
+        post = ("2. `epc plan add <epic> <file>...` posts the feature files in merge order, each in the repo its "
                 "task ids name, in that repo's milestone of the epic, as its sub-issues;")
         self.assertIn(make, posting)
         self.assertLess(posting.index(make), posting.index(post))
+        self.assertIn("`epc plan add --backlog <file>...` posts features outside an epic.", " ".join(posting.split()))
 
     def test_the_plan_skill_posts_each_question_file_in_its_repos_milestone_of_the_epic(self):
         self.assertIn("Post each question file in its repo's milestone of the epic with `gh issue create`.",
@@ -174,10 +176,10 @@ class PlanTest(unittest.TestCase):
                 status, usage = epc_help(*command)
                 self.assertEqual(status, 0)
                 self.assertRegex(usage, r"(?m)^%s( |$)" % re.escape(" ".join(("epc", *command))))
-        for option in ("--before", "--close"):
+        for option in ("--before <item>", "--backlog"):
             with self.subTest(option=option):
-                self.assertIn(f"`{option} <item>`", self.raw)
-                self.assertIn(option, epc_help("plan", "post")[1])
+                self.assertIn(option, self.raw)
+                self.assertIn(option, epc_help("plan", "add")[1])
 
     def test_the_feature_template_holds_needs_attention_ahead_of_tasks_and_numbers_its_tasks_repo_n_1_and_on(self):
         text = (TEMPLATES / "feature.md").read_text(encoding="utf-8")
@@ -201,8 +203,8 @@ class PlanTest(unittest.TestCase):
                       "single-repo features; a branch name may serve in several repos, each its own feature.", issues)
         self.assertNotRegex(self.raw, r"lead repo|feature across repos|merge order;")
 
-    def test_the_plan_skill_numbers_a_patchs_task_repo_0_1_and_the_task_after_its_issue_opens_repo_n_1(self):
-        self.assertIn("a patch's task is `<repo>#0.1`, the next once its issue opens `<repo>#<n>.1`.",
+    def test_the_plan_skill_numbers_a_patchs_task_repo_0_1_and_repo_n_1_once_its_issue_opens(self):
+        self.assertIn("a patch's task is `<repo>#0.1`, `<repo>#<n>.1` once its issue opens.",
                       section(self.raw, "Task ids"))
 
     def test_the_feature_template_names_each_task_by_its_repo_and_holds_no_repo_field(self):

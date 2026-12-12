@@ -18,7 +18,7 @@ TEMPLATE_SECTIONS = {
     "pr.md": ["Needs attention", "Delivers", "Verification", "Decisions", "Review"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 153
+LENGTH = 154
 SPAN = re.compile(r"`([^`]*)`")
 
 
@@ -108,7 +108,7 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_deliver_skill_holds_no_adoption_flow_and_keeps_its_no_check_item_within_its_line_limit(self):
         self.assertNotIn("adopt", self.raw.lower())
-        self.assertTrue(section(self.raw, "Sizing").endswith("`<repo>#0.1` keeps its id; the next task is `<repo>#<n>.1`."))
+        self.assertTrue(section(self.raw, "Sizing").endswith("the next task comes through `epc task add`."))
         self.assertIn("`epc` warns at each checkout it adds where a repo holds no `check.commit`; on it, raise the "
                       "`epc pr needs` item `check` per repo once the first landing opens the draft PR, proposing a "
                       "`check.commit`: the verify skill's check, where it gives one. Where neither gives a check, "
@@ -156,7 +156,7 @@ class DeliverTest(unittest.TestCase):
         steps = ("2. `check.merge`, then the final review; after its last fix task, `check.merge` on the head.", "4. `epc pr ready <n>`; where it refuses on a pending check, `epc watch --pr <n>`, then "
                  "`epc pr ready <n>` again. Once it marks the PR ready, arm the command it prints last.")
         self.assertLess(close.index(steps[0]), close.index(steps[1]))
-        self.assertEqual(self.text.count("--pr"), 1)
+        self.assertEqual(self.text.count("epc watch --pr"), 1)
 
     def test_the_skill_writes_the_final_pr_body_from_a_fresh_read_keeping_the_closes_and_epic_lines_and_the_checked_boxes(self):
         self.assertIn("read it (`epc pr view <n>`) right before the write (`gh pr edit <n> --body-file -`), keeping "
@@ -216,9 +216,10 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("<owner>/<repo>#<n> in another repo>",
                       (TEMPLATES / "pr.md").read_text(encoding="utf-8").splitlines()[1])
 
-    def test_the_deliver_skill_says_how_a_patch_opens_its_issue_and_numbers_its_next_task(self):
-        self.assertIn("A second task opens its issue: `epc plan post` in an epic, else `gh issue create` titled as a "
-                      "feature's; `<repo>#0.1` keeps its id; the next task is `<repo>#<n>.1`.", section(self.raw, "Sizing"))
+    def test_the_deliver_skills_sizing_opens_a_patchs_feature_issue_with_epc_plan_add_pr(self):
+        self.assertIn("A second task opens its issue with `epc plan add <epic> --pr <pr>`, or "
+                      "`epc plan add --backlog --pr <pr>` outside an epic: `<repo>#0.1` becomes `<repo>#<n>.1`, "
+                      "checked at its landed commit; the next task comes through `epc task add`.", " ".join(section(self.raw, "Sizing").split()))
 
     def test_the_deliver_skill_briefs_a_patch_with_its_goal_and_acceptance_tests_and_reviews_it_against_its_brief(self):
         loop = section(self.raw, "Task loop")

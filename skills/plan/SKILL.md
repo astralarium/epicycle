@@ -70,9 +70,9 @@ a feature's fields.
 1. Make a new epic's issue from the planner's epic file, and its milestone in each repo the epic
    changes, with `gh`. Post each question file in its repo's milestone of the epic with
    `gh issue create`.
-2. `epc plan post <epic> <file>...` posts the feature files in merge order, each in the repo its
+2. `epc plan add <epic> <file>...` posts the feature files in merge order, each in the repo its
    task ids name, in that repo's milestone of the epic, as its sub-issues; `--before <item>` places
-   them ahead of a sub-issue, and `--close <item>` closes an issue they supersede.
+   them ahead of a sub-issue. `epc plan add --backlog <file>...` posts features outside an epic.
 
 ## Plan review
 
@@ -88,7 +88,7 @@ rulings as Decisions. A finding that turns on the user's choice goes to the user
 ## Task ids
 
 Issue `<n>` of `<repo>` holds tasks `<repo>#<n>.1`, `<repo>#<n>.2` and on; a patch's task is
-`<repo>#0.1`, the next once its issue opens `<repo>#<n>.1`. Merge order is the epic's sub-issue
+`<repo>#0.1`, `<repo>#<n>.1` once its issue opens. Merge order is the epic's sub-issue
 order, so inserting a feature renumbers nothing.
 
 ## Open features

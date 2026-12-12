@@ -74,6 +74,6 @@ Workspace folder structure:
 | `epc pr needs`, `epc issue needs` | Raise an item for the user                       |
 | `epc issue decide`                | Record a Decision                                |
 | `epc pr ready`                    | Mark a PR ready to merge                         |
-| `epc plan post`                   | Post a plan's feature issues                     |
+| `epc plan add`                    | Post a plan's feature issues                     |
 | `epc epic refresh`                | Update epic status                               |
 | `epc hook`, `epc guard`           | Run git hooks and agent guard                    |
