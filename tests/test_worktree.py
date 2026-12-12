@@ -1,7 +1,8 @@
-"""epc worktree add, remove, squash, merge and list, and epc sync (bin/epc, lib/epicycle/worktree.py,
-lib/epicycle/listing.py, lib/epicycle/sync.py): feature and task worktrees at the layout's paths,
-each folder holding the workspace's other repos as peers; a task landing on its feature branch as
-one commit, a base as one merge commit; the list of each feature's state.
+"""epc worktree add, remove, merge and list, epc task start and finish, and epc sync (bin/epc,
+lib/epicycle/worktree.py, lib/epicycle/tasks.py, lib/epicycle/listing.py, lib/epicycle/sync.py):
+feature and task worktrees at the layout's paths, each folder holding the workspace's other repos as
+peers; a task landing on its feature branch as one commit, a base as one merge commit; the list of
+each feature's state.
 
 The fixture kit is the one tests/test_clone.py builds. Each test builds a workspace with epc clone
 from a project's bare remote, adding others with epc repo add; each project's setup and teardown
@@ -79,8 +80,8 @@ class WorktreeTestCase(unittest.TestCase):
             self.epc("repo", "add", self.remote(name), cwd=self.ws)
         return self.ws
 
-    def refused(self, *args, cwd, action="add"):
-        result = self.epc("worktree", action, *args, cwd=cwd, check=False)
+    def refused(self, *args, cwd, action="add", command="worktree"):
+        result = self.epc(command, action, *args, cwd=cwd, check=False)
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertNotIn("Traceback", result.stderr)
         return result.stderr
@@ -119,7 +120,7 @@ class WorktreeTestCase(unittest.TestCase):
         """A workspace of app holding feat/x and its task worktree task with a commit; the setup log
         emptied."""
         ws, feature = self.feature()
-        self.epc("worktree", "add", "--task", task, "feat/x", cwd=ws)
+        self.epc("task", "start", task, "feat/x", cwd=ws)
         self.log.unlink()
         checkout = ws / ".tasks" / "feat-x" / task.replace("#", "-") / "app"
         self.commit(checkout)
@@ -133,7 +134,7 @@ class WorktreeTestCase(unittest.TestCase):
         data["repos"]["plain"].update(entry)
         (self.ws / "epicycle.json").write_text(json.dumps(data))
         self.epc("worktree", "add", "feat/x", cwd=self.ws)
-        self.epc("worktree", "add", "--task", "plain#1.1", "feat/x", cwd=self.ws)
+        self.epc("task", "start", "plain#1.1", "feat/x", cwd=self.ws)
         checkout = self.ws / ".tasks" / "feat-x" / "plain-1.1" / "plain"
         self.commit(checkout)
         return self.ws, self.ws / "feat-x" / "plain", checkout
@@ -238,27 +239,25 @@ class WorktreeAddTest(WorktreeTestCase):
         self.assertEqual(self.branch_config("branch.feat/x.epicycleBase", primary), "")
         self.assertEqual(self.branch_config("branch.feat/x.epicycleStart", primary), "")
 
-    def test_epc_worktree_add_task_refuses_an_id_outside_the_form_and_an_id_naming_a_repo_outside_the_workspace_in_one_line(self):
+    def test_epc_task_start_refuses_an_id_outside_the_form_and_an_id_naming_a_repo_outside_the_workspace_in_one_line(self):
         ws, _ = self.feature()
         for task in ("1", "app-1.1", "app#1", "#1.1"):
             with self.subTest(task=task):
-                self.assertEqual(self.refused("--task", task, "feat/x", cwd=ws),
-                                 f"epc worktree add: the task {task} is outside the form <repo>#<n>.<k>; write it "
+                self.assertEqual(self.refused(task, "feat/x", cwd=ws, command="task", action="start"),
+                                 f"epc task start: the task {task} is outside the form <repo>#<n>.<k>; write it "
                                  "like app#1.1\n")
-        self.assertEqual(self.refused("--task", "web#1.1", "feat/x", cwd=ws),
-                         "epc worktree add: the task web#1.1 names no repo of the workspace; it holds app\n")
-        self.assertEqual(self.refused("--task", "app#1.1", "feat/x", "--repo", "app", cwd=ws),
-                         "epc worktree add: --task app#1.1 names its repo; drop --repo\n")
+        self.assertEqual(self.refused("web#1.1", "feat/x", cwd=ws, command="task", action="start"),
+                         "epc task start: the task web#1.1 names no repo of the workspace; it holds app\n")
         self.assertFalse((ws / ".tasks").exists())
 
-    def test_epc_worktree_add_task_creates_the_task_branch_from_the_feature_head_under_tasks(self):
+    def test_epc_task_start_creates_the_task_branch_from_the_feature_head_under_tasks(self):
         ws = self.workspace("app")
         self.epc("worktree", "add", "feat/x", cwd=ws)
         feature = ws / "feat-x" / "app"
         (feature / "work.txt").write_text("work\n")
         git("add", "-A", cwd=feature)
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: work", cwd=feature)
-        out = self.epc("worktree", "add", "--task", "app#5.1", "feat/x", cwd=feature).stdout
+        out = self.epc("task", "start", "app#5.1", "feat/x", cwd=feature).stdout
         task = ws / ".tasks" / "feat-x" / "app-5.1" / "app"
         self.assertIn(f"epc: added {task} on the new branch task/feat/x/app-5.1", out)
         self.assertEqual(git("branch", "--show-current", cwd=task), "task/feat/x/app-5.1")
@@ -436,7 +435,7 @@ class WorktreeAddTest(WorktreeTestCase):
         ws = self.workspace("app")
         self.epc("worktree", "add", "feat/x-app-1.1", cwd=ws)
         self.epc("worktree", "add", "feat/x", cwd=ws)
-        stderr = self.refused("--task", "app#1.1", "feat/x", cwd=ws / "feat-x" / "app")
+        stderr = self.refused("app#1.1", "feat/x", cwd=ws / "feat-x" / "app", command="task", action="start")
         self.assertIn(f"git's worktree name feat-x-app-1.1 is taken in {ws / 'main' / 'app'} by {ws / 'feat-x-app-1.1' / 'app'}, "
                       "the worktree of feat/x-app-1.1; feat/x-app-1.1 and task/feat/x/app-1.1 both take it", stderr)
         self.assertFalse((ws / ".tasks").exists())
@@ -450,7 +449,7 @@ class WorktreeAddTest(WorktreeTestCase):
         self.assertEqual(git("rev-parse", "--show-ref-format", cwd=ws / "main" / "app"), "reftable")
         self.epc("worktree", "add", "feat/x-app-1.1", cwd=ws)
         self.epc("worktree", "add", "feat/x", cwd=ws)
-        stderr = self.refused("--task", "app#1.1", "feat/x", cwd=ws / "feat-x" / "app")
+        stderr = self.refused("app#1.1", "feat/x", cwd=ws / "feat-x" / "app", command="task", action="start")
         self.assertIn("the worktree of feat/x-app-1.1; feat/x-app-1.1 and task/feat/x/app-1.1 both take it", stderr)
 
     def test_epc_worktree_add_refuses_a_feature_whose_branch_folder_matches_another_ignoring_case(self):
@@ -466,8 +465,8 @@ class WorktreeAddTest(WorktreeTestCase):
         (feature / "epicycle.json").write_text("{")
         git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: break the config", cwd=feature)
         task = ws / ".tasks" / "feat-x" / "app-1.1" / "app"
-        stderr = self.refused("--task", "app#1.1", "feat/x", cwd=ws)
-        self.assertIn(f"epc worktree add: cannot run checkout.setup in {task}: ", stderr)
+        stderr = self.refused("app#1.1", "feat/x", cwd=ws, command="task", action="start")
+        self.assertIn(f"epc task start: cannot run checkout.setup in {task}: ", stderr)
         self.assertNotIn("warning", stderr)
         self.assertEqual(git("branch", "--show-current", cwd=task), "task/feat/x/app-1.1")
 
@@ -480,8 +479,8 @@ class WorktreeAddTest(WorktreeTestCase):
         (checkout / "epicycle.json").write_text(json.dumps({"check": "true"}))
         git("add", "epicycle.json", cwd=checkout)
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: take epicycle", cwd=checkout)
-        self.epc("worktree", "squash", "plain#1.1", "feat/x", "-m", "feat: take epicycle", cwd=ws)
-        result = self.epc("worktree", "add", "--task", "plain#1.2", "feat/x", cwd=ws)
+        self.epc("task", "finish", "plain#1.1", "feat/x", "-m", "feat: take epicycle", cwd=ws)
+        result = self.epc("task", "start", "plain#1.2", "feat/x", cwd=ws)
         self.assertEqual(result.stderr, "")
         self.assertTrue((ws / ".tasks" / "feat-x" / "plain-1.2" / "plain" / "epicycle.json").is_file())
 
@@ -684,12 +683,12 @@ class PeerTest(WorktreeTestCase):
         self.assertEqual(sorted(self.log.read_text().splitlines()),
                          sorted(f"setup {ws / 'feat-x' / repo}" for repo in ("app", "lib", "docs")))
 
-    def test_epc_worktree_add_task_fills_the_task_folder_with_the_feature_folders_other_repos_at_the_feature_folders_heads_locked_as_peers(self):
+    def test_epc_task_start_fills_the_task_folder_with_the_feature_folders_other_repos_at_the_feature_folders_heads_locked_as_peers(self):
         ws = self.workspace("app", "lib", "docs")
         self.epc("worktree", "add", "feat/x", "--repo", "app", "--repo", "lib", cwd=ws)
         self.commit(ws / "feat-x" / "lib")
         self.push_commit("docs")
-        self.epc("worktree", "add", "--task", "app#1.1", "feat/x", cwd=ws)
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
         task = ws / ".tasks" / "feat-x" / "app-1.1"
         self.assertEqual(sorted(p.name for p in task.iterdir()), ["app", "docs", "lib"])
         for repo in ("lib", "docs"):
@@ -702,7 +701,7 @@ class PeerTest(WorktreeTestCase):
     def test_a_sibling_path_from_a_task_worktree_resolves_to_the_task_folders_own_checkout(self):
         ws = self.workspace("app", "lib")
         self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
-        self.epc("worktree", "add", "--task", "app#1.1", "feat/x", cwd=ws)
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
         task = ws / ".tasks" / "feat-x" / "app-1.1" / "app"
         self.assertEqual(git("rev-parse", "--show-toplevel", cwd=task / ".." / "lib"),
                          str(ws / ".tasks" / "feat-x" / "app-1.1" / "lib"))
@@ -773,7 +772,7 @@ class PeerTest(WorktreeTestCase):
         self.epc("worktree", "add", "feat/x", "--repo", "app", "--peers", "lib", cwd=ws)
         self.assertEqual(sorted(p.name for p in (ws / "feat-x").iterdir()), ["app", "lib"])
         self.assertEqual(self.branch_config("branch.feat/x.epicyclePeers", ws / "main" / "app"), "lib")
-        self.epc("worktree", "add", "--task", "app#1.1", "feat/x", cwd=ws)
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
         self.assertEqual(sorted(p.name for p in (ws / ".tasks" / "feat-x" / "app-1.1").iterdir()), ["app", "lib"])
         self.epc("worktree", "add", "feat/y", "--repo", "app", "--peers", "none", cwd=ws)
         self.assertEqual(sorted(p.name for p in (ws / "feat-y").iterdir()), ["app"])
@@ -782,7 +781,7 @@ class PeerTest(WorktreeTestCase):
     def test_epc_repo_add_gives_each_open_folder_made_with_the_default_a_peer_of_the_new_repo_and_leaves_a_folder_made_with_peers_none_as_it_is(self):
         ws = self.workspace("app")
         self.epc("worktree", "add", "feat/x", cwd=ws)
-        self.epc("worktree", "add", "--task", "app#1.1", "feat/x", cwd=ws)
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
         self.epc("worktree", "add", "feat/y", "--peers", "none", cwd=ws)
         self.epc("worktree", "add", "feat/z", cwd=ws)
         git("switch", "-q", "--detach", cwd=ws / "feat-z" / "app")
@@ -936,6 +935,17 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.assertTrue(feature.is_dir())
         self.assertIn("task/feat/x/app-1.1", self.branches(ws))
 
+    def test_epc_worktree_remove_refuses_a_feature_whose_task_folder_was_deleted_by_hand_after_a_task_start_on_another_feature(
+            self):
+        ws, feature, task = self.task()
+        shutil.rmtree(task.parent)
+        self.epc("worktree", "add", "feat/y", cwd=ws)
+        self.epc("task", "start", "app#2.1", "feat/y", cwd=ws)
+        self.assertEqual(self.refused("feat/x", cwd=ws, action="remove"),
+                         f"epc worktree remove: feat/x holds the task worktrees {task}; remove each first: "
+                         "epc worktree remove --task <task> feat/x\n")
+        self.assertTrue(feature.is_dir())
+
     def test_epc_worktree_remove_of_a_feature_deleted_by_hand_keeps_the_other_missing_worktrees(self):
         ws, feature = self.feature()
         self.epc("worktree", "add", "feat/y", cwd=ws)
@@ -1016,9 +1026,9 @@ class WorktreeRemoveTest(WorktreeTestCase):
                          "epc worktree remove: runs inside a workspace; make one of this checkout: epc convert\n")
 
 
-class SquashTest(WorktreeTestCase):
-    def squash(self, *args, cwd=None, ok=True):
-        result = self.epc("worktree", "squash", *args, cwd=cwd or self.ws, check=False)
+class TaskLandingTest(WorktreeTestCase):
+    def finish(self, *args, cwd=None, ok=True):
+        result = self.epc("task", "finish", *args, cwd=cwd or self.ws, check=False)
         self.assertNotIn("Traceback", result.stderr)
         self.assertEqual(result.returncode, 0 if ok else 1, result.stdout + result.stderr)
         return result
@@ -1033,7 +1043,7 @@ class SquashTest(WorktreeTestCase):
         (feature / "lines.txt").write_text("".join("\n" if n == blank else f"line {n}\n" for n in range(1, 11)))
         git("add", "-A", cwd=feature)
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: add lines", cwd=feature)
-        self.epc("worktree", "add", "--task", "app#1.1", "feat/x", cwd=ws)
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
         return ws, feature, ws / ".tasks" / "feat-x" / "app-1.1" / "app"
 
     def edit(self, checkout, line, text, amend=False):
@@ -1050,40 +1060,40 @@ class SquashTest(WorktreeTestCase):
         self.assertEqual(git("branch", "--show-current", cwd=checkout), f"task/feat/x/{task.replace('#', '-')}")
         self.assertEqual(git("status", "--porcelain", cwd=checkout), "")
         self.assertIn(f"merge feat/x into task/feat/x/{task.replace('#', '-')} in {checkout}, fix it there, then land again: "
-                      f"epc worktree squash {task} feat/x", stderr)
+                      f"epc task finish {task} feat/x -m <message>", stderr)
 
-    def test_epc_worktree_squash_makes_a_task_one_commit_on_its_feature_branch_with_its_task_trailer(self):
+    def test_epc_task_finish_makes_a_task_one_commit_on_its_feature_branch_with_its_task_trailer(self):
         ws, feature, checkout = self.task()
         self.commit(checkout, "more.txt")
         head = self.head("HEAD", feature)
-        self.squash("app#1.1", "-m", "feat: land the work", cwd=checkout)
+        self.finish("app#1.1", "-m", "feat: land the work", cwd=checkout)
         self.assertEqual(self.head("HEAD~", feature), head)
         self.assertEqual(self.message("HEAD", feature), "feat: land the work\n\nTask: app#1.1")
         self.assertEqual(git("diff", "--name-only", "HEAD~", "HEAD", cwd=feature).splitlines(), ["more.txt", "work.txt"])
         self.assertEqual(git("status", "--porcelain", cwd=feature), "")
 
-    def test_epc_worktree_squash_pushes_the_feature_branch_and_removes_the_task_worktree_and_its_branch(self):
+    def test_epc_task_finish_pushes_the_feature_branch_and_removes_the_task_worktree_and_its_branch(self):
         ws, feature, checkout = self.task()
-        self.squash("app#1.1", "feat/x", "-m", "feat: land the work")
+        self.finish("app#1.1", "feat/x", "-m", "feat: land the work")
         self.assertEqual(git("rev-parse", "feat/x", cwd=self.dir / "app.git"), self.head("HEAD", feature))
         self.assertEqual(self.log.read_text().splitlines(), [f"teardown {checkout}"])
         self.assertFalse((ws / ".tasks").exists())
         self.assertEqual(self.branches(ws), ["feat/x", "main"])
 
-    def test_epc_worktree_squash_removes_the_task_folders_locked_peers(self):
+    def test_epc_task_finish_removes_the_task_folders_locked_peers(self):
         self.workspace("app", "lib")
         ws, feature = self.feature("feat/x", "--repo", "app")
-        self.epc("worktree", "add", "--task", "app#1.1", "feat/x", cwd=ws)
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
         peer = ws / ".tasks" / "feat-x" / "app-1.1" / "lib"
         self.assertTrue(peer.is_dir())
         self.commit(ws / ".tasks" / "feat-x" / "app-1.1" / "app")
-        self.squash("app#1.1", "feat/x", "-m", "feat: land the work")
+        self.finish("app#1.1", "feat/x", "-m", "feat: land the work")
         self.assertFalse((ws / ".tasks").exists())
         self.assertNotIn(str(peer), git("worktree", "list", "--porcelain", cwd=ws / "main" / "lib"))
 
-    def test_epc_worktree_squash_prints_each_git_command_that_changes_a_ref_the_index_or_a_worktree(self):
+    def test_epc_task_finish_prints_each_git_command_that_changes_a_ref_the_index_or_a_worktree(self):
         ws, feature, checkout = self.task()
-        out = self.squash("app#1.1", "feat/x", "-m", "feat: land the work").stdout.splitlines()
+        out = self.finish("app#1.1", "feat/x", "-m", "feat: land the work").stdout.splitlines()
         primary, commit = ws / "main" / "app", self.head("HEAD", feature)
         self.assertEqual([line for line in out if line.startswith("git ")], [
             f"git -C {checkout} switch -q --detach feat/x",
@@ -1097,12 +1107,12 @@ class SquashTest(WorktreeTestCase):
         (feature / "lines.txt").write_text("".join(f"line {n}\n" for n in range(1, 11)))
         git("add", "-A", cwd=feature)
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: add lines", cwd=feature)
-        self.epc("worktree", "add", "--task", "app#1.2", "feat/x", cwd=ws)
+        self.epc("task", "start", "app#1.2", "feat/x", cwd=ws)
         checkout = ws / ".tasks" / "feat-x" / "app-1.2" / "app"
         self.edit(checkout, 5, "task")
         start = self.head("HEAD~", checkout)
         self.edit(feature, 3, "rewritten", amend=True)
-        out = self.squash("app#1.2", "feat/x", "-m", "feat: land more work").stdout.splitlines()
+        out = self.finish("app#1.2", "feat/x", "-m", "feat: land more work").stdout.splitlines()
         commit = self.head("HEAD", feature)
         self.assertEqual([line for line in out if line.startswith("git ")], [
             f"git -C {checkout} switch -q --detach feat/x",
@@ -1114,11 +1124,11 @@ class SquashTest(WorktreeTestCase):
             f"git -C {primary} branch -q -D task/feat/x/app-1.2",
         ])
 
-    def test_epc_worktree_squash_reapplies_a_task_whose_diff_ends_on_a_blank_context_line(self):
+    def test_epc_task_finish_reapplies_a_task_whose_diff_ends_on_a_blank_context_line(self):
         ws, feature, checkout = self.lines_task(blank=8)
         self.edit(checkout, 5, "task")
         self.edit(feature, 2, "rewritten", amend=True)
-        self.squash("app#1.1", "feat/x", "-m", "feat: land the work")
+        self.finish("app#1.1", "feat/x", "-m", "feat: land the work")
         lines = (feature / "lines.txt").read_text().splitlines()
         self.assertEqual((lines[1], lines[4], lines[7]), ("rewritten", "task", ""))
         self.assertFalse((ws / ".tasks").exists())
@@ -1130,91 +1140,91 @@ class SquashTest(WorktreeTestCase):
         git("-c", "core.hooksPath=/dev/null", "commit", "-q", *(["--amend"] if amend else []), "-m",
             f"feat: set {name}", cwd=checkout)
 
-    def test_epc_worktree_squash_reapplies_a_task_changing_a_file_of_crlf_line_ends(self):
+    def test_epc_task_finish_reapplies_a_task_changing_a_file_of_crlf_line_ends(self):
         ws, feature = self.feature()
         lines = [f"line {n}".encode() for n in range(1, 11)]
         self.commit_bytes(feature, "crlf.txt", b"\r\n".join(lines) + b"\r\n")
-        self.epc("worktree", "add", "--task", "app#1.1", "feat/x", cwd=ws)
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
         checkout = ws / ".tasks" / "feat-x" / "app-1.1" / "app"
         self.commit_bytes(checkout, "crlf.txt", b"\r\n".join(lines[:4] + [b"task"] + lines[5:]) + b"\r\n")
         self.commit_bytes(feature, "crlf.txt", b"\r\n".join(lines[:1] + [b"rewritten"] + lines[2:]) + b"\r\n",
                           amend=True)
-        out = self.squash("app#1.1", "feat/x", "-m", "feat: land the work").stdout
+        out = self.finish("app#1.1", "feat/x", "-m", "feat: land the work").stdout
         self.assertIn(f"| git -C {checkout} apply --3way --index", out)
         self.assertEqual((feature / "crlf.txt").read_bytes(),
                          b"\r\n".join(lines[:1] + [b"rewritten"] + lines[2:4] + [b"task"] + lines[5:]) + b"\r\n")
 
-    def test_epc_worktree_squash_lands_a_task_changing_a_file_outside_utf_8(self):
+    def test_epc_task_finish_lands_a_task_changing_a_file_outside_utf_8(self):
         ws, feature = self.feature()
         self.commit_bytes(feature, "latin.txt", b"caf\xe9\n")
-        self.epc("worktree", "add", "--task", "app#1.1", "feat/x", cwd=ws)
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
         checkout = ws / ".tasks" / "feat-x" / "app-1.1" / "app"
         self.commit_bytes(checkout, "latin.txt", b"caf\xe9 cr\xe8me\n")
-        self.squash("app#1.1", "feat/x", "-m", "feat: land the work")
+        self.finish("app#1.1", "feat/x", "-m", "feat: land the work")
         self.assertEqual((feature / "latin.txt").read_bytes(), b"caf\xe9 cr\xe8me\n")
 
-    def test_epc_worktree_squash_lands_any_message_in_a_repo_without_its_own_epicycle_json(self):
+    def test_epc_task_finish_lands_any_message_in_a_repo_without_its_own_epicycle_json(self):
         self.epc("clone", self.remote("plain", own_config=False), "--dir", "ws", cwd=self.outside)
         data = json.loads((self.ws / "epicycle.json").read_text())
         data["repos"]["plain"].update(check="true")
         (self.ws / "epicycle.json").write_text(json.dumps(data))
         self.epc("worktree", "add", "feat/x", cwd=self.ws)
-        self.epc("worktree", "add", "--task", "plain#1.1", "feat/x", cwd=self.ws)
+        self.epc("task", "start", "plain#1.1", "feat/x", cwd=self.ws)
         self.commit(self.ws / ".tasks" / "feat-x" / "plain-1.1" / "plain")
-        self.squash("plain#1.1", "feat/x", "-m", "Land the work.")
+        self.finish("plain#1.1", "feat/x", "-m", "Land the work.")
         self.assertEqual(self.message("HEAD", self.ws / "feat-x" / "plain"), "Land the work.\n\nTask: plain#1.1")
 
-    def test_epc_worktree_squash_runs_the_workspace_entrys_check_in_a_repo_without_epicycle_json_and_leaves_the_feature_branch_unchanged_when_it_fails(self):
+    def test_epc_task_finish_runs_the_workspace_entrys_check_in_a_repo_without_epicycle_json_and_leaves_the_feature_branch_unchanged_when_it_fails(self):
         ws, feature, checkout = self.plain_task(check="pwd -P >>\"$KIT_TEST_LOG\"; exit 3")
         head = self.head("HEAD", feature)
-        stderr = self.squash("plain#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
+        stderr = self.finish("plain#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
         self.assertIn("the check `pwd -P >>\"$KIT_TEST_LOG\"; exit 3` failed (exit 3); feat/x stays at", stderr)
         self.assertEqual(self.log.read_text().splitlines()[-1], str(checkout))
         self.assertEqual(self.head("HEAD", feature), head)
         self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/plain-1.1")
         self.assertEqual(git("status", "--porcelain", cwd=checkout), "")
 
-    def test_epc_worktree_squash_in_a_repo_without_a_check_warns_and_lands_the_task(self):
+    def test_epc_task_finish_in_a_repo_without_a_check_warns_and_lands_the_task(self):
         ws, feature, checkout = self.plain_task()
         head = self.head("HEAD", feature)
-        stderr = self.squash("plain#1.1", "feat/x", "-m", "feat: land the work").stderr
+        stderr = self.finish("plain#1.1", "feat/x", "-m", "feat: land the work").stderr
         self.assertIn("epc: warning: plain holds no check; declare check.commit in the workspace's entry for "
                       "plain\n", stderr)
         self.assertEqual(self.head("HEAD~", feature), head)
         self.assertEqual(self.message("HEAD", feature), "feat: land the work\n\nTask: plain#1.1")
 
-    def test_epc_worktree_squash_in_a_repo_whose_own_epicycle_json_holds_no_check_warns_and_lands_the_task(self):
+    def test_epc_task_finish_in_a_repo_whose_own_epicycle_json_holds_no_check_warns_and_lands_the_task(self):
         ws, feature, checkout = self.task()
         data = json.loads((checkout / "epicycle.json").read_text())
         del data["check"]
         (checkout / "epicycle.json").write_text(json.dumps(data))
         git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: drop the check", cwd=checkout)
         head = self.head("HEAD", feature)
-        stderr = self.squash("app#1.1", "feat/x", "-m", "feat: land the work").stderr
+        stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work").stderr
         self.assertIn("epc: warning: app holds no check; declare check.commit in its "
                       "epicycle.json\n", stderr)
         self.assertEqual(self.head("HEAD~", feature), head)
 
-    def test_epc_worktree_squash_into_a_detached_feature_worktree_names_git_switch(self):
+    def test_epc_task_finish_into_a_detached_feature_worktree_names_git_switch(self):
         ws, feature, checkout = self.task()
         git("switch", "-q", "--detach", cwd=feature)
-        stderr = self.squash("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
+        stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
         self.assertIn(f"the user switches it back: git -C {feature} switch feat/x", stderr)
         self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/app-1.1")
 
-    def test_epc_worktree_squash_reapplies_a_task_onto_a_feature_branch_rebased_under_it(self):
+    def test_epc_task_finish_reapplies_a_task_onto_a_feature_branch_rebased_under_it(self):
         ws, feature, checkout = self.lines_task()
         self.edit(checkout, 5, "task")
         self.edit(feature, 3, "rewritten", amend=True)
         head = self.head("HEAD", feature)
-        out = self.squash("app#1.1", "feat/x", "-m", "feat: land the work").stdout
+        out = self.finish("app#1.1", "feat/x", "-m", "feat: land the work").stdout
         self.assertIn(f"| git -C {checkout} apply --3way --index", out)
         self.assertEqual(self.head("HEAD~", feature), head)
         self.assertEqual(git("diff", "--name-only", "HEAD~", "HEAD", cwd=feature), "lines.txt")
         self.assertEqual((feature / "lines.txt").read_text().splitlines()[2:5], ["rewritten", "line 4", "task"])
         self.assertFalse((ws / ".tasks").exists())
 
-    def test_epc_worktree_squash_reapplies_a_task_holding_a_merge_of_its_feature_onto_the_feature_rewritten_under_it(self):
+    def test_epc_task_finish_reapplies_a_task_holding_a_merge_of_its_feature_onto_the_feature_rewritten_under_it(self):
         ws, feature, checkout = self.lines_task()
         self.commit(checkout)
         self.commit(feature, "g.txt")
@@ -1222,59 +1232,60 @@ class SquashTest(WorktreeTestCase):
         self.commit(checkout, "w2.txt")
         self.edit(feature, 3, "rewritten", amend=True)
         head = self.head("HEAD", feature)
-        self.squash("app#1.1", "feat/x", "-m", "feat: land the work")
+        self.finish("app#1.1", "feat/x", "-m", "feat: land the work")
         self.assertEqual(self.head("HEAD~", feature), head)
         self.assertEqual(git("diff", "--name-only", "HEAD~", "HEAD", cwd=feature).splitlines(), ["w2.txt", "work.txt"])
         self.assertFalse((ws / ".tasks").exists())
 
-    def test_epc_worktree_squash_refuses_a_reapplied_task_whose_diff_differs_from_the_tasks(self):
+    def test_epc_task_finish_refuses_a_reapplied_task_whose_diff_differs_from_the_tasks(self):
         ws, feature, checkout = self.lines_task()
         self.edit(checkout, 5, "task")
         self.commit(checkout, "more.txt")
         self.edit(feature, 5, "task", amend=True)
         head = self.head("HEAD", feature)
-        stderr = self.squash("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
+        stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
         self.assertIn("the change task/feat/x/app-1.1 makes on feat/x differs from the task's own", stderr)
         self.unchanged(ws, "app#1.1", checkout, head, stderr)
 
-    def test_epc_worktree_squash_refuses_a_task_whose_fork_point_is_lost_where_the_squash_differs_from_the_task(self):
+    def test_epc_task_finish_refuses_a_task_whose_fork_point_is_lost_where_the_squash_differs_from_the_task(self):
         ws, feature, _ = self.lines_task()
         self.epc("worktree", "remove", "--task", "app#1.1", "feat/x", cwd=ws)
         self.commit(feature, "feature.txt")
-        self.epc("worktree", "add", "--task", "app#1.1", "feat/x", cwd=ws)
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
         checkout = ws / ".tasks" / "feat-x" / "app-1.1" / "app"
         self.commit(checkout)
         self.edit(feature, 3, "rewritten", amend=True)
         git("reflog", "expire", "--expire=now", "--all", cwd=ws / "main" / "app")
         head = self.head("HEAD", feature)
-        stderr = self.squash("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
+        stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
         self.assertIn("differs from the task's own", stderr)
         self.unchanged(ws, "app#1.1", checkout, head, stderr)
 
-    def test_epc_worktree_squash_refuses_a_message_the_commit_message_rules_refuse_before_any_change(self):
+    def test_epc_task_finish_refuses_a_message_the_commit_message_rules_refuse_before_any_change(self):
         ws, feature, checkout = self.task()
-        result = self.squash("app#1.1", "feat/x", "-m", "Land the work.", ok=False)
+        result = self.finish("app#1.1", "feat/x", "-m", "Land the work.", ok=False)
         self.assertIn("the commit message fails its check: header must be `type(scope): summary`", result.stderr)
-        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stdout, "epc: app#1 went unread: the origin of app is on a host epc has no provider "
+                                        "for; app#1.1 lands on feat/x unchecked\n")
         self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/app-1.1")
 
-    def test_epc_worktree_squash_leaves_the_feature_branch_unchanged_when_the_squash_conflicts(self):
+    def test_epc_task_finish_leaves_the_feature_branch_unchanged_when_the_squash_conflicts(self):
         ws, feature, checkout = self.task()
         self.commit(checkout, "README.md")
         (feature / "README.md").write_text("feature\n")
         git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: change the readme", cwd=feature)
         head = self.head("HEAD", feature)
-        stderr = self.squash("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
+        stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
         self.assertIn("CONFLICT", stderr)
         self.unchanged(ws, "app#1.1", checkout, head, stderr)
 
-    def test_epc_worktree_squash_leaves_the_feature_branch_unchanged_when_the_check_fails(self):
+    def test_epc_task_finish_leaves_the_feature_branch_unchanged_when_the_check_fails(self):
         ws, feature, checkout = self.task()
         data = json.loads((checkout / "epicycle.json").read_text())
         (checkout / "epicycle.json").write_text(json.dumps(dict(data, check="exit 3")))
         git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: fail the check", cwd=checkout)
         head = self.head("HEAD", feature)
-        stderr = self.squash("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
+        stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
         self.assertIn("pre-commit: the check `exit 3` failed", stderr)
         self.unchanged(ws, "app#1.1", checkout, head, stderr)
         self.assertEqual(git("branch", "--list", cwd=self.dir / "app.git"), "* main")
@@ -1407,13 +1418,14 @@ class MergeTest(WorktreeTestCase):
         self.assertFalse((self.ws / ".tasks").exists())
         self.assertNotIn("task/feat/x/merge", self.branches(self.ws))
 
-    def test_epc_worktree_add_task_refuses_the_task_merge_as_outside_the_form_and_epc_worktree_squash_names_epc_worktree_merge(self):
+    def test_epc_task_start_and_epc_task_finish_refuse_the_task_merge_as_outside_the_form(self):
         ws, feature = self.feature()
-        self.assertEqual("epc worktree add: the task merge is outside the form <repo>#<n>.<k>; write it like app#1.1\n",
-                         self.refused("--task", "merge", "feat/x", cwd=ws))
+        refusal = "the task merge is outside the form <repo>#<n>.<k>; write it like app#1.1\n"
+        self.assertEqual(f"epc task start: {refusal}", self.refused("merge", "feat/x", cwd=ws, command="task",
+                                                                    action="start"))
         self.assertFalse((ws / ".tasks").exists())
-        self.assertIn("the task merge lands through epc worktree merge --continue <feature branch>",
-                      self.refused("merge", "feat/x", "-m", "feat: land", cwd=ws, action="squash"))
+        self.assertEqual(f"epc task finish: {refusal}", self.refused("merge", "feat/x", "-m", "feat: land", cwd=ws,
+                                                                     command="task", action="finish"))
 
     def test_epc_worktree_merge_refuses_a_feature_holding_its_base_already(self):
         ws, feature = self.feature()
@@ -1620,7 +1632,7 @@ class WorktreeListTest(WorktreeTestCase):
         ws = self.workspace("app", "lib", "docs")
         self.epc("worktree", "add", "feat/x", "--repo", "app,docs", cwd=ws)
         self.landed(ws / "feat-x" / "docs", "docs#1.1", "one.txt")
-        self.epc("worktree", "add", "--task", "app#1.2", "feat/x", cwd=ws)
+        self.epc("task", "start", "app#1.2", "feat/x", cwd=ws)
         out = self.list()
         self.assertEqual(self.row(out, "feat-x/app"), "no task landed, 0 ahead of main")
         self.assertEqual(self.row(out, "feat-x/docs"), "task docs#1.1: feat: add one.txt, 1 ahead of main")
@@ -1693,14 +1705,15 @@ class WorktreeListTest(WorktreeTestCase):
     def test_epc_worktree_list_lists_an_open_task_folder_whose_feature_has_no_folder(self):
         ws = self.workspace("app")
         primary = ws / "main" / "app"
-        git("branch", "feat/x", cwd=primary)
-        self.epc("worktree", "add", "--task", "app#1.1", "feat/x", cwd=ws)
+        self.epc("worktree", "add", "feat/x", cwd=ws)
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
+        git("worktree", "remove", ws / "feat-x" / "app", cwd=primary)
         out = self.list()
         self.assertIn("\nfeat/x\n  .tasks/feat-x/app-1.1/app", out)
         self.assertEqual(self.row(out, ".tasks/feat-x/app-1.1/app"), "task/feat/x/app-1.1, 0 ahead of feat/x")
 
         self.epc("worktree", "add", "feat/y", cwd=ws)
-        self.epc("worktree", "add", "--task", "app#1.2", "feat/y", cwd=ws)
+        self.epc("task", "start", "app#1.2", "feat/y", cwd=ws)
         shutil.rmtree(ws / "feat-y")
         out = self.list()
         self.assertIn("\nfeat/y\n  .tasks/feat-y/app-1.2/app", out)
@@ -1746,7 +1759,7 @@ class WorktreeListTest(WorktreeTestCase):
     def test_epc_worktree_list_sorts_tasks_by_their_numeric_parts_and_aligns_the_fields_across_sections(self):
         ws, feature = self.feature()
         for task in ("1.10", "1.9", "5.10", "5.9"):
-            self.epc("worktree", "add", "--task", f"app#{task}", "feat/x", cwd=ws)
+            self.epc("task", "start", f"app#{task}", "feat/x", cwd=ws)
         out = self.list()
         paths = self.feature_paths(out)
         self.assertEqual(paths, ["feat-x/app"] + [f".tasks/feat-x/app-{task}/app" for task in ("1.9", "1.10", "5.9", "5.10")])
@@ -1759,7 +1772,7 @@ class WorktreeListTest(WorktreeTestCase):
         ws = self.workspace("my-lib")
         self.epc("worktree", "add", "feat/x", cwd=ws)
         for task in ("my-lib#10.1", "my-lib#9.1"):
-            self.epc("worktree", "add", "--task", task, "feat/x", cwd=ws)
+            self.epc("task", "start", task, "feat/x", cwd=ws)
         git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", "task/feat/x/stray",
             ws / ".tasks" / "feat-x" / "stray" / "my-lib", "feat/x", cwd=ws / "main" / "my-lib")
         out = self.list()
@@ -1775,7 +1788,7 @@ class WorktreeListTest(WorktreeTestCase):
 
     def test_epc_worktree_list_lists_a_task_named_by_a_superscript_digit(self):
         ws, feature = self.feature()
-        self.epc("worktree", "add", "--task", "app#1.2", "feat/x", cwd=ws)
+        self.epc("task", "start", "app#1.2", "feat/x", cwd=ws)
         git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", "task/feat/x/\u00b2",
             ws / ".tasks" / "feat-x" / "\u00b2" / "app", "feat/x", cwd=ws / "main" / "app")
         out = self.list()
@@ -1815,8 +1828,9 @@ class WorktreeListTest(WorktreeTestCase):
     def test_epc_worktree_list_leaves_out_a_feature_heading_with_no_rows(self):
         ws = self.workspace("app")
         primary = ws / "main" / "app"
-        git("branch", "feat/x", cwd=primary)
-        self.epc("worktree", "add", "--task", "app#1.1", "feat/x", cwd=ws)
+        self.epc("worktree", "add", "feat/x", cwd=ws)
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
+        git("worktree", "remove", ws / "feat-x" / "app", cwd=primary)
         git("switch", "-q", "feat/x", cwd=ws / ".tasks" / "feat-x" / "app-1.1" / "app")
         out = self.list()
         self.assertNotIn("feat/x", out.splitlines())
@@ -1943,7 +1957,7 @@ class SyncTest(WorktreeTestCase):
     def test_epc_sync_adds_the_default_peers_a_feature_folder_lacks(self):
         ws = self.workspace("app", "lib")
         self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
-        self.epc("worktree", "add", "--task", "app#1.1", "feat/x", cwd=ws)
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
         primary = ws / "main" / "lib"
         peer, task_peer = ws / "feat-x" / "lib", ws / ".tasks" / "feat-x" / "app-1.1" / "lib"
         for target in (task_peer, peer):
@@ -1962,7 +1976,7 @@ class SyncTest(WorktreeTestCase):
         comes back locked as a peer."""
         ws = self.workspace("app", "lib")
         self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
-        self.epc("worktree", "add", "--task", "app#1.1", "feat/x", cwd=ws)
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
         primary = ws / "main" / "lib"
         peer, task_peer = ws / "feat-x" / "lib", ws / ".tasks" / "feat-x" / "app-1.1" / "lib"
         for target in (task_peer, peer):
@@ -2151,7 +2165,7 @@ class SyncTest(WorktreeTestCase):
         ws = self.workspace("app", "lib")
         self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
         self.commit(ws / "feat-x" / "app")
-        self.epc("worktree", "add", "--task", "app#1.1", "feat/x", cwd=ws)
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
         for checkout, version in ((ws / ".tasks" / "feat-x" / "app-1.1" / "app", "v0.10.0"), (ws / "feat-x" / "lib", "v0.11.0")):
             data = json.loads((checkout / "epicycle.json").read_text())
             (checkout / "epicycle.json").write_text(json.dumps(dict(data, version=version)))
@@ -2173,7 +2187,7 @@ class SyncTest(WorktreeTestCase):
         """A workspace of app and lib holding feat/x and its task 1, moved to another folder."""
         ws = self.workspace("app", "lib")
         self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
-        self.epc("worktree", "add", "--task", "app#1.1", "feat/x", cwd=ws)
+        self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
         moved = self.outside / "moved"
         ws.rename(moved)
         return moved

@@ -1,5 +1,6 @@
-"""epc task add, edit, block and unblock: a task's line under `## Tasks` of its feature issue and
-its section `## <repo>#<n>.<k> <title>`, the line's forms as lib/epicycle/tracking.py reads them.
+"""epc task add, edit, block, unblock, start and finish: a task's line under `## Tasks` of its
+feature issue and its section `## <repo>#<n>.<k> <title>`, the line's forms as
+lib/epicycle/tracking.py reads them, and its task worktree.
 
 Add lists `- [ ] <repo>#<n>.<k> <title>: Planned`, k after the largest of the issue's tasks of the
 repo, struck ones included: below the line of --after, else the last task line; with --file, the
@@ -9,19 +10,29 @@ section's text, keeping its status; block sets the status `Blocked by #<m>`; unb
 `In progress (`<task branch>`)` where the repo's primary checkout holds the task branch, else
 Planned. A checked task, a cancelled one and a patch's task, which has no line, are refused.
 
+Start reads the feature branch from the title of the task's issue, a given branch checked against
+it, and adds the task worktree from the branch's head (worktree.add_task), its line In progress; a
+given branch starts it where the issue goes unread, warning. Finish lands it (worktree.land_task).
+A patch's task, <repo>#0.1, has no issue: its branch is given, else read from its one task folder.
+
 Usage: epc task add (<item> | <branch>) [--after <task>] --title <title> [--file <section>]
        epc task edit <task> [--title <title>] [--file <section>]
        epc task block <task> <item>
        epc task unblock <task>
+       epc task start <task> [<feature branch>]
+       epc task finish <task> [<branch>] -m <message>
 
 Environment: those of epicycle.provider.
 """
 
+import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
-from . import body, config, launcher, layout, provider, tracking
+
+from . import body, config, launcher, layout, provider, tracking, worktree
 from .branches import has_ref, task_branch
 from .workspace import Failure
 from .worktree import chosen_repos, item_of, item_repo, task_repo_named
@@ -333,3 +344,128 @@ def unblock(task, cwd=None, out=sys.stdout):
     write(session, issue, Edit(unblocked))
     print(f"{issue.reference} task {task}: {status}", file=out)
     return 0
+
+
+def folder_branches(ws, repo, task):
+    """The feature branch of each task worktree of task in repo whose folder sits in its place."""
+    suffix = "/" + layout.task_folder(task)
+    out = []
+    for listed in worktree.worktrees(layout.path(ws, repo)):
+        if listed.branch is None or not listed.branch.startswith("task/") or not listed.branch.endswith(suffix):
+            continue
+        feature = listed.branch[len("task/"):-len(suffix)]
+        place = layout.path(ws, repo, feature, task)
+        if place.is_dir() and os.path.realpath(place) == listed.path:
+            out.append(feature)
+    return out
+
+
+def folder_branch(ws, repo, task, usage, missing=None):
+    """The feature branch of the one task folder of task; refuses several, naming usage with the
+    branch, and none, naming missing, else usage."""
+    found = folder_branches(ws, repo, task)
+    if not found:
+        raise Failure(f"no task folder holds {task}; " + (missing or f"name its branch: {usage}"))
+    if len(found) > 1:
+        raise Failure(f"task folders of {task} sit on the branches {', '.join(found)}; name one: {usage}")
+    return found[0]
+
+
+def unread_note(error, task, then):
+    """The line naming the feature issue of task that went unread, error a tracking.Unread; then:
+    what goes on unchecked."""
+    rerun = ": rerun epc sync once the host answers" if error.host else ""
+    return f"epc: {error.reference} went unread: {error.reason}; {then} unchecked{rerun}"
+
+
+def titled_refusal(issue, task, titled, branch):
+    if branch is not None and branch != titled:
+        raise Failure(f"{issue.reference}, the issue of {task}, names the branch {titled} in its title; "
+                      f"pass {titled} or no branch")
+
+
+def blocked(task, status):
+    if status.startswith(BLOCKED):
+        raise Failure(f"{task} is {status}; once it clears: epc task unblock {task}")
+
+
+def start_issue(ws, repo, task, branch):
+    """(session, the feature issue, its branch) of task, a given branch checked against the issue's
+    title; None where the issue goes unread and branch is given, warning. Refuses an issue unread
+    without branch."""
+    try:
+        session, issue, titled = tracking.feature_issue(ws, repo, layout.task_issue(task), command=None)
+    except tracking.Unread as error:
+        if branch is None:
+            rerun = "rerun once the host answers, or " if error.host else ""
+            raise Failure(f"{error.reference} went unread: {error.reason}; {rerun}name the feature branch: "
+                          f"epc task start {task} <feature branch>") from None
+        print(unread_note(error, task, f"{task} goes on {branch}"), flush=True)
+        return None
+    titled_refusal(issue, task, titled, branch)
+    return session, issue, titled
+
+
+def start(task, branch=None, cwd=None):
+    """Adds the task worktree of task on its feature branch, its line In progress. The exit
+    status."""
+    ws = workspace_of(Path(cwd or Path.cwd()))
+    repo = task_repo_named(ws, task)
+    found = None
+    if layout.task_issue(task) == 0:
+        branch = branch or folder_branch(ws, repo, task, f"epc task start {task} <branch>")
+        tracking.check_patch(ws, repo, branch, task)
+    else:
+        found = start_issue(ws, repo, task, branch)
+    if found is not None:
+        session, issue, branch = found
+        fix = tracking.fix_item(ws, issue)
+        try:
+            status = open_entry(issue.body, issue.reference, task, fix, "start")[3]
+        except ValueError as error:
+            raise Failure(str(error)) from None
+        blocked(task, status)
+    else:
+        fix = shlex.join([branch] if len(ws.repos) == 1 else [branch, "--repo", repo])
+    worktree.check_feature_folder(repo, branch, layout.path(ws, repo, branch), f"epc worktree add {fix}")
+    failed = worktree.add_task(ws, repo, branch, task)
+    if found is not None and (layout.path(ws, repo, branch, task) / ".git").exists():
+        tracking.start(session, issue, branch, task)
+    if failed:
+        raise Failure("; ".join(failed))
+    return 0
+
+
+def finish(task, message, branch=None, cwd=None):
+    """Lands task on its feature branch as one commit (worktree.land_task), the branch read as start
+    reads it, else from the one task folder of a patch's task or of a task whose issue went unread,
+    warning. Refuses a cancelled or blocked task and a task without its task folder. The exit
+    status."""
+    ws = workspace_of(Path(cwd or Path.cwd()))
+    repo = task_repo_named(ws, task)
+    usage = f"epc task finish {task} <branch> -m <message>"
+    start_fix = f"start it: epc task start {task}"
+    issue = None
+    if layout.task_issue(task) != 0:
+        try:
+            _, issue, titled = tracking.feature_issue(ws, repo, layout.task_issue(task), command=None)
+        except tracking.Unread as error:
+            branch = branch or folder_branch(ws, repo, task, usage, start_fix)
+            print(unread_note(error, task, f"{task} lands on {branch}"), flush=True)
+        else:
+            titled_refusal(issue, task, titled, branch)
+            branch = titled
+    else:
+        branch = branch or folder_branch(ws, repo, task, usage)
+    if issue is not None:
+        held = tracking.task_entries(body.lines_of(issue.body)[0]).get(task)
+        if held is not None and held[2] == tracking.CANCELLED:
+            raise Failure(f"{task} is {tracking.status_of(held[2], held[3])}; nothing to finish: for its work, "
+                          f"epc task add {tracking.fix_item(ws, issue)} --title <title>")
+        if held is not None:
+            blocked(task, held[3])
+    if not (layout.path(ws, repo, branch, task) / ".git").exists():
+        if issue is None and layout.task_issue(task) == 0:
+            start_fix = f"start it: {shlex.join(['epc', 'task', 'start', task, branch])}"
+        raise Failure(f"no task folder holds {task} on {branch}; {start_fix}")
+    return worktree.land_task(ws, task, message, branch)

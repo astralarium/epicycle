@@ -110,22 +110,20 @@ class DeliverTest(unittest.TestCase):
         self.assertNotIn("adopt", self.raw.lower())
         self.assertTrue(section(self.raw, "Sizing").endswith("`<repo>#0.1` keeps its id; the next task is `<repo>#<n>.1`."))
         self.assertIn("`epc` warns at each checkout it adds where a repo holds no `check.commit`; on it, raise the "
-                      "`epc pr needs` item `check` per repo once the first squash opens the draft PR, proposing a "
+                      "`epc pr needs` item `check` per repo once the first landing opens the draft PR, proposing a "
                       "`check.commit`: the verify skill's check, where it gives one. Where neither gives a check, "
                       "skip the base check; each task's check and `check.merge` are the tasks' tests.",
                       section(self.raw, "Task loop"))
         self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
-    def test_the_skill_adds_a_task_worktree_by_its_id_and_briefs_name_the_task_and_its_repos_issue(self):
-        loop = section(self.raw, "Task loop")
-        self.assertIn("`epc worktree add --task <repo>#<n>.<k> <branch> [--title <title>]`", loop)
+    def test_the_deliver_skill_starts_a_task_with_epc_task_start_and_lands_it_with_epc_task_finish(self):
+        loop = flat(section(self.raw, "Task loop"))
+        self.assertIn("a task's `epc task start <repo>#<n>.<k>`, a patch's `epc task start <repo>#0.1 <branch>`; a fix "
+                      "task takes its line from `epc task add` first.", loop)
         self.assertIn("Briefs name the task, `<repo>#<n>.<k>`, and its repo's issue", loop)
-
-    def test_the_skill_lands_a_task_with_epc_worktree_squash(self):
-        loop = section(self.raw, "Task loop")
-        self.assertIn("**Land.** `epc worktree squash <task> <branch> -m <message>`. A failed squash leaves the "
-                      "feature branch unchanged", loop)
-        self.assertIn("the reviewer confirms once, and the squash reruns.", loop)
+        self.assertIn("**Land.** `epc task finish <task> -m <message>`. A failed landing leaves the feature branch "
+                      "unchanged", loop)
+        self.assertIn("the reviewer confirms once, and the landing reruns.", loop)
 
     def test_the_skill_states_the_final_review_a_senior_and_a_worker_reviewer_each_iteration_and_the_fix_range_after_the_first(self):
         review = section(self.raw, "Final review")
@@ -227,9 +225,9 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("A patch's brief carries its goal and acceptance tests.", loop)
         self.assertIn("against the current feature issue; a patch, against its brief.", loop)
 
-    def test_the_deliver_skill_writes_a_patchs_goal_verification_and_epic_line_into_its_pr_right_after_the_squash(self):
-        self.assertIn("Right after the squash opens a patch's PR, write into its body the goal, verification and, "
-                      "where it belongs to an epic, its Epic line.", section(self.raw, "Task loop"))
+    def test_the_deliver_skill_writes_a_patchs_goal_verification_and_epic_line_into_its_pr_right_after_the_landing(self):
+        self.assertIn("Right after the landing opens a patch's PR, write into its body the goal, verification and, "
+                      "where it belongs to an epic, its Epic line.", flat(section(self.raw, "Task loop")))
 
     def test_the_deliver_skill_has_a_patchs_fix_task_or_re_plan_open_its_feature_issue(self):
         self.assertIn("into fix tasks; a patch opens its issue before its first fix task.", section(self.raw, "Final review"))

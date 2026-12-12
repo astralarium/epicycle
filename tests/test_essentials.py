@@ -14,11 +14,11 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 
 # The header's length in lines as it stands; a change that grows the header fails here.
-HEADER_LENGTH = 157
+HEADER_LENGTH = 158
 SECTIONS = ["Install", "Usage", "Commands"]
 COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
-            "worktree squash", "worktree merge", "worktree remove", "worktree list", "task add",
-            "task edit", "task block", "task unblock", "watch", "pr view", "issue view",
+            "worktree merge", "worktree remove", "worktree list", "task add", "task edit", "task block",
+            "task unblock", "task start", "task finish", "watch", "pr view", "issue view",
             "pr needs", "issue needs", "issue decide", "pr ready", "plan post", "epic refresh", "hook", "guard")
 # The verbs a summary opens with, in the imperative.
 VERBS = {"Add", "Apply", "Block", "Check", "Clone", "Convert", "Edit", "Initialize", "Install", "Land", "List", "Mark", "Merge",
@@ -239,7 +239,7 @@ class EssentialsTest(KitTest):
         self.assertIn("An existing branch, local or origin's, is taken as it is; a new one, named `<type>/<slug>` "
                       "with a commit type, starts at --base (default: the feature issue's Base line, else origin's "
                       "default branch).", text)
-        self.assertIn("checks its line on the feature issue and opens the feature's draft PR", " ".join(header().split()))
+        self.assertIn("checks its line, pushes the branch, opens the feature's draft PR", " ".join(header().split()))
 
     def test_the_header_names_ask_done_name_answer_and_issue_decide_within_its_recorded_length(self):
         text = " ".join(header().split())

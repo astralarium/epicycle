@@ -599,7 +599,7 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stderr.strip(), "Blocked by epc guard: git reset --hard discards uncommitted "
                                                 "work in the primary checkout; commit work in a task worktree: "
-                                                "epc worktree add --task <task> <feature> (AGENTS.md, Git).")
+                                                "epc task start <task> (AGENTS.md, Git).")
 
 
 class RuleTest(unittest.TestCase):
@@ -854,9 +854,14 @@ class RuleTest(unittest.TestCase):
                               (0, f"git worktree remove --force {TASK / 'src'}", MAIN),
                               (0, 'git worktree remove --force "$wt"', MAIN)])
 
-    def test_the_guard_blocks_git_commit_in_the_primary_checkout_naming_epc_worktree_add_task_task_feature(self):
+    def test_the_guard_blocks_git_commit_in_the_primary_checkout_naming_epc_task_start_task(self):
         self.assert_blocked_naming("git commit -m x", MAIN, "git commit adds a commit in the primary checkout; "
-                                                            "run epc worktree add --task <task> <feature>")
+                                                            "run epc task start <task>")
+
+    def test_the_guard_blocks_git_stash_in_the_primary_checkout_naming_epc_task_start_task(self):
+        self.assert_blocked_naming("git stash", MAIN, "git stash uses the one stash list every worktree shares in the "
+                                                      "primary checkout; commit work in a task worktree: "
+                                                      "epc task start <task>")
 
     def test_the_guard_blocks_git_pull_in_the_primary_checkout_naming_git_pull_ff_only_and_in_a_feature_worktree_naming_epc_worktree_merge(self):
         self.assert_blocked_naming("git pull", MAIN, "in the primary checkout; run git pull --ff-only")
@@ -871,9 +876,9 @@ class RuleTest(unittest.TestCase):
         self.assert_blocked_naming("git checkout main", MAIN, "in the primary checkout; run epc worktree add <branch> "
                                                               "(AGENTS.md")
 
-    def test_the_guard_blocks_git_stash_in_a_feature_worktree_naming_epc_worktree_add_task_task_feature_and_in_a_task_worktree_naming_a_commit_on_its_branch(self):
+    def test_the_guard_blocks_git_stash_in_a_feature_worktree_naming_epc_task_start_task_and_in_a_task_worktree_naming_a_commit_on_its_branch(self):
         self.assert_blocked_naming("git stash", FEATURE, "in a feature worktree; commit work in a task worktree: "
-                                                         "epc worktree add --task <task> <feature>")
+                                                         "epc task start <task>")
         self.assert_blocked_naming("git stash", TASK, "in a task worktree; commit work in progress on its branch")
 
     def test_the_guard_blocks_git_stash_git_reset_hard_git_checkout_f_and_git_switch_f_in_a_peer_naming_the_users_discard(self):

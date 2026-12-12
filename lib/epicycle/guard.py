@@ -123,8 +123,8 @@ AM_RESUME = ("--resolved", "-r", "--allow-empty", "--retry")
 DRY_RUN = ("--dry-run",)
 # A name free of variables and substitutions.
 LITERAL = re.compile(r"[^$`]+")
-TASK_FIX = "run epc worktree add --task <task> <feature>"
-DISCARD_FIX = "commit work in a task worktree: epc worktree add --task <task> <feature>"
+TASK_FIX = "run epc task start <task>"
+DISCARD_FIX = "commit work in a task worktree: epc task start <task>"
 PEER_DISCARD = "the user discards it"
 DISCARD_FIXES = {"peer": PEER_DISCARD, OTHERWISE: DISCARD_FIX}
 WORKTREE_FIX = "run epc worktree add <branch>"

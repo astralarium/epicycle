@@ -1735,10 +1735,15 @@ class AdoptTestCase(WorkspaceTestCase):
         prefix = f"  the {whose}: "
         return [line[len(prefix):] for line in result.stdout.splitlines() if line.startswith(prefix)]
 
-    def squash(self, task, check=True):
+    def finish(self, task, check=True):
         """The deliver skill's landing of the adoption's task, opening the repo's draft PR."""
-        return run(EPC, "worktree", "squash", task, setup.FEATURE, "-m", setup.INSTALLED, cwd=self.ws, env=self.env,
+        return run(EPC, "task", "finish", task, setup.FEATURE, "-m", setup.INSTALLED, cwd=self.ws, env=self.env,
                    check=check)
+
+    def start_fix(self, name, title):
+        """The fix task <name>#1.2 of name's adoption issue alice/<name>#1, its line added, started."""
+        run(EPC, "task", "add", f"alice/{name}#1", "--title", title, cwd=self.ws, env=self.env)
+        return run(EPC, "task", "start", f"{name}#1.2", setup.FEATURE, cwd=self.ws, env=self.env)
 
     def task(self, name, task):
         """The task worktree of name's task <name>#<task>, or of the task merge."""
@@ -1794,6 +1799,16 @@ class AdoptTest(AdoptTestCase):
                 self.assertNotIn(other, issue["body"])
                 self.assertIn(f"opened {name}'s adoption issue https://github.com/alice/{name}/issues/1\n",
                               result.stdout)
+
+    def test_epc_setup_apply_starts_each_adoption_task_through_epc_task_start_its_line_in_progress(self):
+        self.adoptable("lib")
+        self.adoptable("web")
+        result = self.apply(adopting("lib,web"))
+        for name in ("lib", "web"):
+            with self.subTest(name=name):
+                self.assertIn(f"run: epc task start '{name}#1.1' chore/epicycle", self.ran(result))
+                self.assertIn(f"- [ ] {name}#1.1 Adopt the epicycle workflow: In progress "
+                              f"(`task/chore/epicycle/{name}-1.1`)", self.issue(f"alice/{name}")["body"])
 
     def test_epc_setup_apply_adopting_two_repos_whose_issues_are_each_1_adds_the_task_folders_lib_1_1_and_web_1_1(self):
         self.adoptable("lib")
@@ -2185,7 +2200,7 @@ class AdoptTest(AdoptTestCase):
         for run_number in (1, 2):
             with self.subTest(run=run_number):
                 result = self.apply(adopting("lib,web", lib="true"))
-                self.assertFalse(any("squash" in line or "push" in line for line in self.ran(result)))
+                self.assertFalse(any("finish" in line or "push" in line for line in self.ran(result)))
         for name in ("lib", "web"):
             with self.subTest(name=name):
                 primary = self.ws / "main" / name
@@ -2232,12 +2247,11 @@ class AdoptTest(AdoptTestCase):
         self.assertIn("run: epc install", result.stdout)
         self.assertNotIn("holds no check", result.stdout + result.stderr)
 
-    def test_epc_worktree_add_in_a_repo_without_a_check_still_warns(self):
+    def test_epc_task_start_in_a_repo_without_a_check_still_warns(self):
         self.adoptable("lib")
         self.apply(adopting("lib"))
-        self.squash("lib#1.1")
-        result = run(EPC, "worktree", "add", "--task", "lib#1.2", setup.FEATURE, "--title", "Two",
-                     cwd=self.ws, env=self.env)
+        self.finish("lib#1.1")
+        result = self.start_fix("lib", "Two")
         self.assertIn(f"epc: warning: {config.no_check('lib', self.task('lib', '1.2'))}\n", result.stderr)
 
     def test_epc_setup_names_each_adopted_repo_without_its_check(self):
@@ -2256,7 +2270,7 @@ class AdoptTest(AdoptTestCase):
                    "merges, run epc setup")
         self.assertEqual(self.last(result), deliver)
         self.assertEqual(self.setup().splitlines()[-1], deliver)
-        self.squash("lib#1.1")
+        self.finish("lib#1.1")
         self.assertEqual(self.setup().splitlines()[-1],
                          "Next, run the deliver skill on chore/epicycle; after the merges, run epc setup")
 
@@ -2291,7 +2305,7 @@ class FinishTest(AdoptTestCase):
             self.adoptable(name)
         self.apply(adopting(",".join(names), **({name: "true" for name in names} if checks else {})))
         for name in names:
-            self.squash(f"{name}#1.1")
+            self.finish(f"{name}#1.1")
 
     def check_run(self, repo, number, conclusion="failure", status="completed", ref=None):
         """The check ci of the PR repo#number, or of ref, in the state given."""
@@ -2311,9 +2325,9 @@ class FinishTest(AdoptTestCase):
         self.adoptable("lib")
         self.adoptable("web")
         self.apply(adopting("lib,web"))
-        self.squash("lib#1.1")
+        self.finish("lib#1.1")
         self.host.refuse("/repos/alice/web/pulls", 500)
-        self.squash("web#1.1", check=False)
+        self.finish("web#1.1", check=False)
         self.host.refuse("/repos/alice/web/pulls", None)
         self.check_run("alice/lib", 2, status="in_progress")
         out = self.setup()
@@ -2545,8 +2559,8 @@ class FinishTest(AdoptTestCase):
         for name in ("lib", "web", "app"):
             self.adoptable(name)
         self.apply(adopting("lib,web,app"))
-        self.squash("lib#1.1")
-        self.squash("web#1.1")
+        self.finish("lib#1.1")
+        self.finish("web#1.1")
         self.close("web", 2)
         writes = len(self.host.writes)
         for name in ("web", "app"):
@@ -2580,8 +2594,7 @@ class FinishTest(AdoptTestCase):
 
     def test_epc_setup_end_removes_the_ended_repos_fix_task_worktree_its_peers_and_its_branch_and_epc_sync_then_removes_the_merged_feature_folder(self):
         self.landed("lib", "web")
-        run(EPC, "worktree", "add", "--task", "web#1.2", "chore/epicycle", "--title", "Fix web's checks",
-            cwd=self.ws, env=self.env)
+        self.start_fix("web", "Fix web's checks")
         fix = self.task("web", "1.2").parent
         self.assertTrue((fix / "lib" / ".git").exists())
         self.close("web", 2)
@@ -2604,8 +2617,7 @@ class FinishTest(AdoptTestCase):
 
     def test_epc_setup_end_rerun_after_a_fix_task_peers_teardown_failed_removes_that_folder(self):
         self.landed("lib", "web")
-        run(EPC, "worktree", "add", "--task", "web#1.2", "chore/epicycle", "--title", "Fix web's checks",
-            cwd=self.ws, env=self.env)
+        self.start_fix("web", "Fix web's checks")
         fix = self.task("web", "1.2").parent
         flag = self.dir / "teardown-fails"
         flag.write_text("")
@@ -2628,8 +2640,7 @@ class FinishTest(AdoptTestCase):
 
     def test_epc_setup_end_rerun_after_a_fix_task_branchs_deletion_failed_deletes_that_branch(self):
         self.landed("lib", "web")
-        run(EPC, "worktree", "add", "--task", "web#1.2", "chore/epicycle", "--title", "Fix web's checks",
-            cwd=self.ws, env=self.env)
+        self.start_fix("web", "Fix web's checks")
         web = self.ws / "main" / "web"
         lock = web / ".git" / "refs" / "heads" / "task" / "chore" / "epicycle" / "web-1.2.lock"
         lock.write_text("")
@@ -2644,8 +2655,7 @@ class FinishTest(AdoptTestCase):
 
     def test_epc_setup_end_names_only_the_fix_task_lines_it_marked_ended(self):
         self.landed("lib", "web")
-        run(EPC, "worktree", "add", "--task", "web#1.2", "chore/epicycle", "--title", "Fix web's checks",
-            cwd=self.ws, env=self.env)
+        self.start_fix("web", "Fix web's checks")
         web = self.ws / "main" / "web"
         for task in (worktree.MERGE_TASK, "1.4"):
             git("worktree", "add", "-q", "-b", f"task/chore/epicycle/{self.task('web', task).parent.name}",
@@ -2662,8 +2672,7 @@ class FinishTest(AdoptTestCase):
 
     def test_epc_setup_end_refuses_a_fix_task_worktree_of_the_ended_repo_holding_another_branch(self):
         self.landed("lib", "web")
-        run(EPC, "worktree", "add", "--task", "web#1.2", "chore/epicycle", "--title", "Fix web's checks",
-            cwd=self.ws, env=self.env)
+        self.start_fix("web", "Fix web's checks")
         fix = self.task("web", "1.2")
         git("switch", "-q", "-c", "feat/precious", cwd=fix)
         self.close("web", 2)
@@ -2745,7 +2754,7 @@ class FinishTest(AdoptTestCase):
         result = self.apply(adopting("lib"))
         self.assertIn("opened lib's adoption issue https://github.com/alice/lib/issues/3\n", result.stdout)
         self.assertEqual(self.last(result), f"Next, {setup.REVIEW_DELIVER}")
-        self.squash("lib#3.1")
+        self.finish("lib#3.1")
         result = self.apply(adopting("lib"))
         self.assertIn("  lib (https://github.com/alice/lib.git): PR https://github.com/alice/lib/pull/4 open; adoption "
                       "issue https://github.com/alice/lib/issues/3\n", result.stdout)
@@ -2923,8 +2932,8 @@ class RefusedWriteTest(AdoptTestCase):
         self.adoptable("lib")
         self.adoptable("web")
         self.apply(adopting("lib,web"))
-        self.squash("lib#1.1")
-        self.squash("web#1.1")
+        self.finish("lib#1.1")
+        self.finish("web#1.1")
 
     def test_epc_setup_end_rerun_after_a_refused_step_completes_it(self):
         self.landed_pair()

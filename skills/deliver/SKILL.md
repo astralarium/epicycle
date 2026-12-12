@@ -47,11 +47,12 @@ passes in its worktree and the epic preconditions `AGENTS.md` names hold. Each s
 feature needs is accepted, where `AGENTS.md` names accepted designs; else the design skill
 proposes it and its acceptance goes to the user as an item. `epc` warns at each checkout it adds
 where a repo holds no `check.commit`; on it, raise the `epc pr needs` item `check` per repo once
-the first squash opens the draft PR, proposing a `check.commit`: the verify skill's check, where it
+the first landing opens the draft PR, proposing a `check.commit`: the verify skill's check, where it
 gives one. Where neither gives a check, skip the base check; each task's check and `check.merge`
 are the tasks' tests. Independent tasks with disjoint files run at once; the rest in plan order.
 Worktrees: a feature's `epc worktree add <n>`, a patch's `epc worktree add <branch>`; a task's
-`epc worktree add --task <repo>#<n>.<k> <branch> [--title <title>]`, the title for a fix task.
+`epc task start <repo>#<n>.<k>`, a patch's `epc task start <repo>#0.1 <branch>`; a fix task takes
+its line from `epc task add` first.
 
 1. **Implement.** A worker-tier `implementer` commits each step on the task branch; where the
    pre-commit hook runs `check.commit`, each commit, the landing's included, runs the check.
@@ -61,11 +62,10 @@ Worktrees: a feature's `epc worktree add <n>`, a patch's `epc worktree add <bran
 4. **Settle.** The implementer answers each blocking finding; the same reviewer confirms,
    up to three rounds. Advisory findings get one pass. A disputed finding closes only on
    spec text, a test or a measurement.
-5. **Land.** `epc worktree squash <task> <branch> -m <message>`. A failed squash leaves the
-   feature branch unchanged: the implementer merges the feature branch into the task branch and
-   fixes it there, the reviewer confirms once, and the squash reruns. Right after the squash
-   opens a patch's PR, write into its body the goal, verification and, where it belongs to an
-   epic, its Epic line.
+5. **Land.** `epc task finish <task> -m <message>`. A failed landing leaves the feature branch
+   unchanged: the implementer merges the feature branch into the task branch and fixes it there,
+   the reviewer confirms once, and the landing reruns. Right after the landing opens a patch's
+   PR, write into its body the goal, verification and, where it belongs to an epic, its Epic line.
 
 Briefs name the task, `<repo>#<n>.<k>`, and its repo's issue, and point at files; a fix brief
 adds the findings by ID. A patch's brief carries its goal and acceptance tests. A review brief

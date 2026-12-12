@@ -98,7 +98,7 @@ What holds these rules:
 - The agent guard blocks, in every checkout: skipping the hooks (`commit -n`,
   `commit --no-verify`, `push --no-verify`); every `git stash` except `list` and `show` (every
   worktree shares the stash; in a task worktree commit work in progress on its branch, in a peer
-  the user discards it, elsewhere `epc worktree add --task <task> <feature>`); `gh pr merge` and
+  the user discards it, elsewhere `epc task start <task>`); `gh pr merge` and
   `gh pr ready` (the merge is the user's: `epc pr ready <n>`); `gh pr create` without `--draft`;
   the host reads `epc` serves: `gh pr view --comments`, `gh issue view --comments` and a `--json`
   naming `comments`, `reviews` or `latestReviews` (`epc pr view`, `epc issue view`);
@@ -109,11 +109,10 @@ What holds these rules:
   blocks discarding uncommitted work (`reset --hard`, `checkout -f`, `switch -f` or
   `--discard-changes`, `clean -f`), `commit`, `revert`, `cherry-pick`, `am`, `rebase`, `switch`,
   a `checkout` that changes the branch, and `merge` or `pull` without `--ff-only`; resuming an
-  operation (`--abort`, `--continue`, …) passes. Commit in a task worktree
-  (`epc worktree add --task <task> <feature>`); take a base into a feature with
-  `epc worktree merge`; move the primary checkout with `git pull --ff-only`; move a peer with
-  `epc worktree add <branch> --repo <repo>`. Uncommitted work in a feature worktree or a peer is
-  the user's.
+  operation (`--abort`, `--continue`, …) passes. Commit in a task worktree (`epc task start <task>`);
+  take a base into a feature with `epc worktree merge`; move the primary checkout with
+  `git pull --ff-only`; move a peer with `epc worktree add <branch> --repo <repo>`. Uncommitted work
+  in a feature worktree or a peer is the user's.
 - The remote's branch protection keeps `main`; the settings the kit expects: the kit's
   `DEVELOPMENT.md`, Repository settings. `epc host setup` applies them on the user's word alone:
   run `epc host setup --dry-run`, show the user its changes, and once the user confirms them,

@@ -34,11 +34,11 @@ Statuses, best effort and silent: a feature issue turns In progress at its first
 In progress with it (epic.start); closing it as merged sets its status Done.
 
 Usage: issue_branch(ws, repo, number) for epc worktree add <n>; feature_issue(ws, repo, number) and
-       the task lines' reads and render for epc task;
-       Start(ws, repo, branch, task, title) before epc worktree add --task makes the worktree,
-       then .write(); Based(ws, repos, branch, base) before epc worktree add <branch> makes the
-       worktrees, then .write(repo, base) per repo; land(ws, repo, branch, task, commit, summary)
-       after epc worktree squash's push; sync_features(ws, session, repos, features) in epc sync.
+       the task lines' reads and render for epc task; check_patch(ws, repo, branch, task) before
+       epc task start makes a patch's worktree, start(session, issue, branch, task) after it;
+       Based(ws, repos, branch, base) before epc worktree add <branch> makes the worktrees, then
+       .write(repo, base) per repo; land(ws, repo, branch, task, commit, summary) after
+       epc task finish's push; sync_features(ws, session, repos, features) in epc sync.
 
 Environment: those of epicycle.provider.
 """
@@ -226,6 +226,15 @@ class Issues:
         return found[0] if found else None
 
 
+class Unread(Failure):
+    """A feature issue the host leaves unread, or whose repo's origin has no provider: reference
+    names the issue, reason why it went unread; host: the host failed, so a rerun may read it."""
+
+    def __init__(self, text, reference, reason, host):
+        super().__init__(text)
+        self.reference, self.reason, self.host = reference, reason, host
+
+
 def issue_branch(ws, repo, number, bare=True):
     """The branch named by the title of issue number of ws's repo, an open feature issue its
     writer opened; refusals as feature_issue's for epc worktree add."""
@@ -240,18 +249,22 @@ def feature_issue(ws, repo, number, bare=True, command="worktree add"):
     epc command a fix names; None for a task's issue, which takes no fix of another item."""
     host, own = served(ws, repo)
     if host is None:
-        raise Failure(f"the origin of {repo} is on a host epc has no provider for; "
-                      + ("name the feature's branch: epc worktree add <branch>" if command == "worktree add"
-                         else NO_PROVIDER))
+        reason = f"the origin of {repo} is on a host epc has no provider for"
+        raise Unread(f"{reason}; " + ("name the feature's branch: epc worktree add <branch>" if command == "worktree add"
+                                      else NO_PROVIDER), f"{repo}#{number}", reason, host=False)
     try:
         session = provider.session_of(host)
         found = session.details(own, number)
         trusted = session.trusted(own, found.author)
     except provider.HostError as error:
         if error.status == 404:
-            raise Failure(f"{own} holds no issue {number}: name the feature issue"
-                          + (f", or its repo: epc {command} <owner>/<repo>#{number}" if command else "")) from None
-        raise Failure(f"{own}#{number} went unread: {error}; rerun once the host answers") from None
+            if command is None:
+                raise Failure(f"{own} holds no issue {number}, which a task's id names; add the task to its feature "
+                              "issue: epc task add <n> --title <title>") from None
+            raise Failure(f"{own} holds no issue {number}: name the feature issue, or its repo: "
+                          f"epc {command} <owner>/<repo>#{number}") from None
+        raise Unread(f"{own}#{number} went unread: {error}; rerun once the host answers", f"{own}#{number}",
+                     str(error), host=True) from None
     if not trusted:
         shown = "pr (fork)" if found.fork else found.kind
         raise Failure(f"{found.reference} {shown} {found.state} {found.author}: opened by an author without write "
@@ -312,55 +325,42 @@ def patch_landed(issues, ws, repo, branch):
         return False
 
 
-class Start:
-    """The In progress line of the task epc worktree add --task makes: the issue read and the
-    line's refusals before the worktree, the line written after. A host failure warns."""
+def check_patch(ws, repo, branch, task):
+    """Refuses to start task, a patch's task <repo>#0.<k>, on branch of ws's repo where branch has a
+    feature issue, the task is other than <repo>#0.1, or <repo>#0.1 landed on branch. A host
+    failure warns."""
+    host, own = served(ws, repo)
+    if host is None:
+        return
+    try:
+        issues = Issues(provider.session_of(host), [own])
+        issue = issues.feature(branch, own)
+    except provider.HostError as error:
+        print(unread(branch, error, f"starting {task} unchecked"), flush=True)
+        return
+    titled = f"open one titled \"`{branch}`: <summary>\""
+    if issue is not None:
+        held = [named for named, (_, _, rank, status) in task_entries(body.lines_of(issue.body)[0]).items()
+                if rank in (PLANNED, STARTED) and not status.startswith("Blocked by ") and of_repo(named, repo)
+                and of_issue(issue, named)]
+        listed = f"start one of its open tasks, {', '.join(held)}, or add one" if held else "add its task"
+        raise Failure(f"{branch} has the feature issue {issue.reference}; {listed}: "
+                      f"epc task add {fix_item(ws, issue)} --title <title>")
+    if task != patch_task(repo):
+        raise Failure(f"{branch} has no feature issue in {own}, so its one task is {patch_task(repo)}; "
+                      f"for {task}, {titled}")
+    if patch_landed(issues, ws, repo, branch):
+        raise Failure(f"{task} of {branch} landed; a second task needs a feature issue in {own}: {titled}")
 
-    def __init__(self, ws, repo, branch, task, title):
-        if title is not None and (not title.strip() or "\n" in title):
-            raise Failure("--title takes the task's title, one line")
-        self.branch, self.task, self.title, self.issue = branch, task, title, None
-        host, own = served(ws, repo)
-        if host is None:
-            return
-        try:
-            self.session = provider.session_of(host)
-            issues = Issues(self.session, [own])
-            issue = issues.feature(branch, own)
-        except provider.HostError as error:
-            print(unread(branch, error), flush=True)
-            return
-        if issue is None:
-            titled = f"open one titled \"`{branch}`: <summary>\""
-            if layout.task_issue(task) != 0:
-                raise Failure(f"{no_issue(branch, own)}; or land it as the patch's task {patch_task(repo)}")
-            if task != patch_task(repo):
-                raise Failure(f"{branch} has no feature issue in {own}, so its one task is {patch_task(repo)}; "
-                              f"for {task}, {titled}")
-            if patch_landed(issues, ws, repo, branch):
-                raise Failure(f"{task} of {branch} landed; a second task needs a feature issue in {own}: {titled}")
-            return
-        number = layout.task_issue(task)
-        if number != issue.number:
-            raise Failure(f"the task {task} names issue #{number}; {branch}'s issue in {repo} is #{issue.number}: "
-                          f"name it {repo}#{issue.number}.{next_k(issue, repo)}")
-        held = task_entries(body.lines_of(issue.body)[0]).get(task)
-        if held is not None and held[2] == CANCELLED:
-            raise Failure(f"{task} is {status_of(CANCELLED, held[3])}; for its work, "
-                          f"epc task add {fix_item(ws, issue)} --title <title>")
-        if held is None and title is None:
-            raise Failure(f"{issue.reference} lists no task {task} under ## {TASKS}; add its line, or pass "
-                          "--title <title>")
-        self.issue = issue
 
-    def write(self):
-        if self.issue is None:
-            return
-        try:
-            write(self.session, self.issue, [(self.task, STARTED, started(self.branch, self.task), self.title)])
-        except provider.HostError as error:
-            unwritten(self.issue, self.task, error)
-        progress(self.session, self.issue)
+def start(session, issue, branch, task):
+    """Moves the line of task on issue In progress on branch, and issue's status; a host failure
+    warns."""
+    try:
+        write(session, issue, [(task, STARTED, started(branch, task), None)])
+    except provider.HostError as error:
+        unwritten(issue, task, error)
+    progress(session, issue)
 
 
 def progress(session, issue):

@@ -54,21 +54,16 @@ epc host setup [--dry-run | --yes]
   confirmed; --dry-run prints each change, --yes makes them unasked.
 
 epc worktree add (<item> | <branch>) [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
-epc worktree add --task <task> <feature branch> [--title <title>]
   Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers (default: all;
   --peers names them). An <item>, an open feature issue, gives the branch its title names in its
   repo. An existing branch, local or origin's, is taken as it is; a new one, named `<type>/<slug>`
   with a commit type, starts at --base (default: the feature issue's Base line, else origin's
-  default branch). --task adds the task worktree of `task/<branch>/<repo>-<n>.<k>` at
-  `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>`; --title titles its line.
+  default branch).
 
-epc worktree squash <task> [<feature branch>] -m <message>
 epc worktree merge [--continue] <feature branch> [<base>] [--repo <name>]
-  Squash lands <task> as one checked commit of <message> with `Task: <task>`, checks its line on the
-  feature issue and opens the feature's draft PR; a patch, a branch without an issue, takes
-  `<repo>#0.1` alone. Merge lands a checked merge of <base> (default: the PR's base, else the
-  feature's); on a conflict, commit the resolution and rerun with --continue. Each pushes the branch
-  and removes the task folder; a failure leaves it as is.
+  Land a checked merge of <base> (default: the PR's base, else the feature's) through a task folder;
+  on a conflict, commit the resolution and rerun with --continue. It pushes the branch and removes
+  the task folder; a failure leaves it as is.
 
 epc worktree remove <branch>...
 epc worktree remove --task <task> <feature branch>
@@ -79,7 +74,13 @@ epc task add (<item> | <branch>) [--after <task>] --title <title> [--file <secti
 epc task edit <task> [--title <title>] [--file <section>]
 epc task block <task> <item>
 epc task unblock <task>
+epc task start <task> [<feature branch>]
+epc task finish <task> [<branch>] -m <message>
   Add lists a Planned task after --after's, else the last, with --file's section; edit rewrites it.
+  Start adds `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>` from
+  the head of the branch its issue's title names, its line In progress. Finish lands it as one
+  checked commit of <message> with `Task: <task>`, checks its line, pushes the branch, opens the
+  feature's draft PR and removes the task folder. A patch's `<repo>#0.1` takes its <branch>.
 
 epc worktree list
   Print each feature folder's branch, last landed task, commits ahead of its base and open PR by a
@@ -180,8 +181,7 @@ SUMMARIES = (
     (("update",), "Update the epicycle workflow"),
     (("doctor",), "Check workflow setup"),
     (("host setup",), "Apply the repository settings on the git host"),
-    (("worktree add",), "Start a feature or task worktree"),
-    (("worktree squash",), "Land a task onto the feature"),
+    (("worktree add",), "Start a feature worktree"),
     (("worktree merge",), "Merge the base into the worktree"),
     (("worktree remove",), "Remove a worktree"),
     (("worktree list",), "List features and their state"),
@@ -189,6 +189,8 @@ SUMMARIES = (
     (("task edit",), "Edit a task's title and section"),
     (("task block",), "Block a task on an issue"),
     (("task unblock",), "Unblock a task"),
+    (("task start",), "Start a task worktree"),
+    (("task finish",), "Land a task onto the feature"),
     (("watch",), "Wait for changes on the git host"),
     (("pr view", "issue view"), "View PRs or issues"),
     (("pr needs", "issue needs"), "Raise an item for the user"),
@@ -589,7 +591,7 @@ def checkout_config(place):
         return kit_config.read(place.root)
     if place.kind != "task":
         raise Failure(f"{place.repo} holds no {CONFIG}; run epc install in a task worktree: "
-                      "epc worktree add --task <task> <feature branch>")
+                      "epc task start <task>")
     entry = place.workspace.repos.get(place.repo) or {}
     return None, {group: entry[group] for group in kit_config.GROUPS if group in entry}
 
@@ -1269,15 +1271,9 @@ def main():
     sub.add_argument("branch")
     sub.add_argument("base", nargs="?")
     sub.add_argument("--repo", dest="repos", action="append", default=[], metavar="NAME")
-    sub = actions.add_parser("squash")
-    sub.add_argument("task")
-    sub.add_argument("branch", nargs="?")
-    sub.add_argument("-m", "--message", required=True)
     actions.add_parser("list")
     sub = actions.add_parser("add")
     sub.add_argument("branch")
-    sub.add_argument("--task")
-    sub.add_argument("--title")
     sub.add_argument("--base")
     sub.add_argument("--repo", dest="repos", action="append", default=[], metavar="NAME")
     sub.add_argument("--peers", metavar="NAME,…|none")
@@ -1295,6 +1291,13 @@ def main():
     sub.add_argument("task")
     sub.add_argument("item")
     actions.add_parser("unblock").add_argument("task")
+    sub = actions.add_parser("start")
+    sub.add_argument("task")
+    sub.add_argument("branch", nargs="?")
+    sub = actions.add_parser("finish")
+    sub.add_argument("task")
+    sub.add_argument("branch", nargs="?")
+    sub.add_argument("-m", "--message", required=True)
     sub = commands.add_parser("watch")
     sub.add_argument("--pr", dest="prs", nargs="+", action="extend", default=[], metavar="ITEM")
     sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
@@ -1350,8 +1353,6 @@ def main():
             return workspace.convert(args.paths, args.dir, args.dry_run, args.worktrees)
         if args.command == "repo":
             return workspace.repo_add(args.urls)
-        if args.command == "worktree" and args.action == "squash":
-            return worktree.squash(args.task, args.message, args.branch)
         if args.command == "worktree" and args.action == "merge":
             return worktree.merge(args.branch, args.base, args.repos, args.resume)
         if args.command == "worktree" and args.action == "list":
@@ -1359,7 +1360,7 @@ def main():
         if args.command == "worktree" and args.action == "remove":
             return worktree.remove(args.branches, args.task)
         if args.command == "worktree":
-            return worktree.add(args.branch, args.repos, args.base, args.task, args.peers, title=args.title)
+            return worktree.add(args.branch, args.repos, args.base, args.peers)
         if args.command == "task":
             from epicycle import tasks
             if args.action == "add":
@@ -1368,6 +1369,10 @@ def main():
                 return tasks.edit(args.task, args.title, args.file)
             if args.action == "block":
                 return tasks.block(args.task, args.item)
+            if args.action == "start":
+                return tasks.start(args.task, args.branch)
+            if args.action == "finish":
+                return tasks.finish(args.task, args.message, args.branch)
             return tasks.unblock(args.task)
         if args.command == "watch":
             from epicycle import watch

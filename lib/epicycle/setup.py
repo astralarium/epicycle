@@ -1582,7 +1582,7 @@ def adopt(state, repos, answers, host, rerun):
         run_epc(["worktree", "add", FEATURE, "--repo", ",".join(missing)], root, rerun)
     for repo in built:
         if not (repo.task_worktree / ".git").exists():
-            run_epc(["worktree", "add", "--task", repo.task, FEATURE], root, rerun)
+            run_epc(["task", "start", repo.task, FEATURE], root, rerun)
     for repo in built:
         if not holds(repo, f"refs/heads/{repo.task_branch}"):
             path = repo.task_worktree
