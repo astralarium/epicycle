@@ -21,8 +21,10 @@ from test_epicycle import git_reporting  # noqa: E402
 from epicycle import watch  # noqa: E402
 
 REPO, LIB = "owner/repo", "owner/lib"
-# Git's settings for the repos a test builds.
-GIT_ENV = {"GIT_CONFIG_GLOBAL": str(ROOT / "tests" / "fixtures" / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
+# Git's settings for the repos a test builds, with the tests' identity.
+GIT_ENV = {"GIT_CONFIG_GLOBAL": str(ROOT / "tests" / "fixtures" / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.invalid",
+           "GIT_COMMITTER_NAME": "test", "GIT_COMMITTER_EMAIL": "test@example.invalid"}
 # The host's time at the start.
 T0 = "2026-03-01T12:00:00Z"
 
