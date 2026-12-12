@@ -66,8 +66,8 @@ epc worktree merge [--continue | --abort] <feature branch> [<base>] [--repo <nam
   It pushes the branch and removes the task folder; a failure leaves it as is.
 
 epc worktree remove (<branch>... | <task> [<branch>])
-  Remove each feature folder, or the task folder, with its peers and branch; a <branch> follows a
-  patch's `<repo>#0.1` alone. Refuses uncommitted work and unmerged commits.
+  Remove each feature folder, or the task folder, with its peers and branch, a patch's `<repo>#0.1`
+  taking its <branch>. Refuses uncommitted work, and unmerged commits unless its PR closed unmerged.
 
 epc task add (<item> | <branch>) [--after <task>] --title <title> [--file <section>]
 epc task edit <task> [--title <title>] [--file <section>]
@@ -119,6 +119,12 @@ epc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)
   posts with no milestone, Epic line or sub-issue, status Backlog. --pr opens the feature issue of a
   patch's open PR, its task `<repo>#<n>.1` checked at the landed commit, holding the PR's Decisions;
   the PR gains its Closes line and drops its Decisions. Rerun to finish a failed post.
+epc plan move <item> (--epic <epic> [--before <item>] | --backlog)
+epc plan cancel <item> --reason <text>
+  Move places a feature as add does, status Todo (Backlog in a Backlog epic), its Base the repo's
+  base branch outside its own epic, then refreshes each epic it leaves or joins. Cancel makes
+  --backlog's edits, comments <text>, drops its local worktrees and branch and closes it as not
+  planned. Both refuse an open PR and a feature another's Base names; move, a local worktree.
 
 epc epic refresh <item> [-R <owner>/<repo>]
   Rewrite the epic's lists, its features with their PRs and its milestones' other open issues, and
@@ -202,6 +208,8 @@ SUMMARIES = (
     (("issue decide",), "Record a Decision"),
     (("pr ready",), "Mark a PR ready to merge"),
     (("plan add",), "Post a plan's feature issues"),
+    (("plan move",), "Move a feature to an epic or the backlog"),
+    (("plan cancel",), "Cancel a feature"),
     (("epic refresh",), "Update epic status"),
     (("hook", "guard"), "Run git hooks and agent guard"),
 )
@@ -1335,12 +1343,22 @@ def main():
             sub = actions.add_parser("ready")
             sub.add_argument("item")
             sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
-    sub = commands.add_parser("plan").add_subparsers(dest="action", required=True).add_parser("add")
+    actions = commands.add_parser("plan").add_subparsers(dest="action", required=True)
+    sub = actions.add_parser("add")
     sub.add_argument("epic", nargs="?")
     sub.add_argument("files", nargs="*", metavar="file")
     sub.add_argument("--before", metavar="ITEM")
     sub.add_argument("--backlog", action="store_true")
     sub.add_argument("--pr", metavar="PR")
+    sub = actions.add_parser("move")
+    sub.add_argument("item")
+    mode = sub.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--epic", metavar="ITEM")
+    mode.add_argument("--backlog", action="store_true")
+    sub.add_argument("--before", metavar="ITEM")
+    sub = actions.add_parser("cancel")
+    sub.add_argument("item")
+    sub.add_argument("--reason", required=True)
     sub = commands.add_parser("epic").add_subparsers(dest="action", required=True).add_parser("refresh")
     sub.add_argument("item")
     sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
@@ -1404,6 +1422,10 @@ def main():
         if args.command == "plan":
             from epicycle import items, plan
             try:
+                if args.action == "move":
+                    return plan.move(args.item, args.epic, args.before, args.backlog)
+                if args.action == "cancel":
+                    return plan.cancel(args.item, args.reason)
                 return plan.main(args.epic, args.before, args.files, args.backlog, args.pr)
             except items.Failure as error:
                 raise Failure(str(error)) from None

@@ -14,15 +14,16 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 
 # The header's length in lines as it stands; a change that grows the header fails here.
-HEADER_LENGTH = 162
+HEADER_LENGTH = 168
 SECTIONS = ["Install", "Usage", "Commands"]
 COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
             "worktree merge", "worktree remove", "worktree list", "task add", "task edit", "task block",
             "task unblock", "task start", "task finish", "task cancel", "watch", "pr view", "issue view",
-            "pr needs", "issue needs", "issue decide", "pr ready", "plan add", "epic refresh", "hook", "guard")
+            "pr needs", "issue needs", "issue decide", "pr ready", "plan add", "plan move", "plan cancel", "epic refresh",
+            "hook", "guard")
 # The verbs a summary opens with, in the imperative.
 VERBS = {"Add", "Apply", "Block", "Cancel", "Check", "Clone", "Convert", "Edit", "Initialize", "Install", "Land", "List", "Mark", "Merge",
-         "Post", "Raise", "Record", "Remove", "Run", "Set", "Start", "Sync", "Unblock", "Update", "View", "Wait"}
+         "Move", "Post", "Raise", "Record", "Remove", "Run", "Set", "Start", "Sync", "Unblock", "Update", "View", "Wait"}
 # The options parsed outside the parser of bin/epc: the launcher's and the guard's.
 OUTSIDE_OPTIONS = ("--kit", "--cwd")
 # Variables epc reads that git defines; the header leaves them to git.

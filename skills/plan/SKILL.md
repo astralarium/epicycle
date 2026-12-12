@@ -73,6 +73,9 @@ a feature's fields.
 2. `epc plan add <epic> <file>...` posts the feature files in merge order, each in the repo its
    task ids name, in that repo's milestone of the epic, as its sub-issues; `--before <item>` places
    them ahead of a sub-issue. `epc plan add --backlog <file>...` posts features outside an epic.
+3. `epc plan move <n> (--epic <epic> [--before <item>] | --backlog)` re-places a posted feature;
+   `epc plan cancel <n> --reason <text>` ends one, closed as not planned. The epic's prose naming
+   the feature stays yours to edit.
 
 ## Plan review
 

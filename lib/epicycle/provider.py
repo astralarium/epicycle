@@ -1119,6 +1119,10 @@ class Session:
         """Puts the PR or issue in the repo's milestone number."""
         self.get(self.host.item_url(repo, number), "PATCH", {"milestone": milestone})
 
+    def clear_milestone(self, repo, number):
+        """Takes the PR or issue out of its milestone."""
+        self.get(self.host.item_url(repo, number), "PATCH", {"milestone": None})
+
     def set_title(self, repo, number, title):
         self.get(self.host.item_url(repo, number), "PATCH", {"title": title})
 
@@ -1179,6 +1183,14 @@ class Session:
             self.get(self.host.item_url(issue.repo, issue.number), "PATCH", {"status": status})
         except HostError:
             return False
+        return True
+
+    def set_status(self, issue, status):
+        """Sets issue's status to status, of STATUSES, forward or backward; an issue at status keeps it.
+        Whether it wrote."""
+        if issue.status == status:
+            return False
+        self.get(self.host.item_url(issue.repo, issue.number), "PATCH", {"status": status})
         return True
 
     def reopen(self, issue, status):

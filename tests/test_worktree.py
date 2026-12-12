@@ -24,6 +24,8 @@ from test_epicycle import ENV, EPC, ROOT, git, git_reporting, run
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
 from hoststub import HostStub  # noqa: E402
+from test_tracking import HostCase  # noqa: E402
+from test_tracking import git as host_git  # noqa: E402
 
 TEARDOWN = 'echo "teardown $(pwd -P)" >>"$KIT_TEST_LOG"'
 # The fixes of a task yet to land.
@@ -1086,6 +1088,55 @@ class WorktreeRemoveTest(WorktreeTestCase):
     def test_epc_worktree_remove_outside_a_workspace_refuses_naming_epc_convert(self):
         self.assertEqual(self.refused("feat/x", cwd=self.outside, action="remove"),
                          "epc worktree remove: runs inside a workspace; make one of this checkout: epc convert\n")
+
+
+class WorktreeRemoveClosedPullTest(HostCase):
+    """A workspace of repo whose origin the stub host serves, holding feat/x with an unmerged commit."""
+
+    def setUp(self):
+        super().setUp()
+        self.workspace("repo")
+        self.epc("worktree", "add", "feat/x")
+        self.checkout = self.ws / "feat-x" / "repo"
+        self.head = self.commit(self.checkout, "feat: x")
+
+    def branches(self):
+        return host_git("branch", "--format=%(refname:short)", cwd=self.ws / "main" / "repo").splitlines()
+
+    def test_epc_worktree_remove_removes_a_branch_whose_pr_closed_unmerged(self):
+        self.host.pull("owner/repo", 40, "alice", head="feat/x", state="closed", title="feat: x", sha=self.head)
+        run = self.epc("worktree", "remove", "feat/x")
+        self.assertIn(f"epc: dropping feat/x of repo at {self.head}, its PR owner/repo#40 closed unmerged\n", run.stdout)
+        self.assertFalse((self.ws / "feat-x").exists())
+        self.assertEqual(self.branches(), ["main"])
+
+    def test_epc_worktree_remove_refuses_a_branch_holding_commits_past_its_closed_prs_head_naming_them(self):
+        self.host.pull("owner/repo", 40, "alice", head="feat/x", state="closed", title="feat: x", sha=self.head)
+        later = self.commit(self.checkout, "feat: later", name="later.txt")
+        primary = self.ws / "main" / "repo"
+        run = self.epc("worktree", "remove", "feat/x", ok=False)
+        self.assertEqual(run.stderr, f"epc worktree remove: feat/x holds the commits {later[:12]} past the head "
+                                     f"{self.head[:12]} of owner/repo#40, closed unmerged; open a PR for them, or "
+                                     f"drop them by hand: git -C {primary} worktree remove {self.checkout}, then "
+                                     f"git -C {primary} branch -D feat/x\n")
+        self.assertEqual(self.branches(), ["feat/x", "main"])
+
+    def test_epc_sync_keeps_a_folder_whose_pr_closed_unmerged(self):
+        self.host.pull("owner/repo", 40, "alice", head="feat/x", state="closed", title="feat: x", sha=self.head)
+        self.epc("sync")
+        self.assertTrue((self.checkout / ".git").exists())
+        self.assertEqual(self.branches(), ["feat/x", "main"])
+
+    def test_epc_worktree_remove_refuses_unmerged_commits_of_a_branch_whose_pr_is_open_or_absent(self):
+        for state in (None, "open"):
+            with self.subTest(state=state):
+                if state:
+                    self.host.pull("owner/repo", 40, "alice", head="feat/x", state=state, title="feat: x",
+                                   sha=self.head)
+                run = self.epc("worktree", "remove", "feat/x", ok=False)
+                self.assertEqual(run.stderr, "epc worktree remove: feat/x of repo holds commits outside origin/main; "
+                                             "merge them first\n")
+                self.assertEqual(self.branches(), ["feat/x", "main"])
 
 
 class TaskLandingTest(WorktreeTestCase):

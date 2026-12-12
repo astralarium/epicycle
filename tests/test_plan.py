@@ -23,7 +23,7 @@ TEMPLATE_SECTIONS = {
     "question.md": ["Options", "Decides"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 99
+LENGTH = 102
 
 
 class PlanTest(unittest.TestCase):
@@ -92,6 +92,12 @@ class PlanTest(unittest.TestCase):
         self.assertIn(make, posting)
         self.assertLess(posting.index(make), posting.index(post))
         self.assertIn("`epc plan add --backlog <file>...` posts features outside an epic.", " ".join(posting.split()))
+
+    def test_the_plan_skill_moves_and_cancels_features_with_epc_plan_move_and_epc_plan_cancel(self):
+        posting = section(self.raw, "Posting")
+        self.assertIn("3. `epc plan move <n> (--epic <epic> [--before <item>] | --backlog)` re-places a posted "
+                      "feature; `epc plan cancel <n> --reason <text>` ends one, closed as not planned.", posting)
+        self.assertIn("The epic's prose naming the feature stays yours to edit.", posting)
 
     def test_the_plan_skill_posts_each_question_file_in_its_repos_milestone_of_the_epic(self):
         self.assertIn("Post each question file in its repo's milestone of the epic with `gh issue create`.",

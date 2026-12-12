@@ -11,8 +11,9 @@ a folder sits in it as a peer: detached, locked with the reason `epicycle peer`,
 default branch in a feature folder, at the feature folder's HEAD for that repo in a task folder.
 Git names each worktree after its branch folder, a task's adding its task folder; a peer's name
 opens with -, a task folder's with --, which no branch folder does. A feature goes once origin's
-default branch and its base hold its commits, a task once its feature branch holds them; each goes
-with its branch, its folder's peers and the folders it leaves empty. A cancelled task, or a dropped
+default branch and its base hold its commits, or, through `epc worktree remove <branch>`, once the
+head of its PR closed unmerged holds them; a task once its feature branch holds them. Each goes with
+its branch, its folder's peers and the folders it leaves empty. A cancelled task, or a dropped
 merge, goes with its work (discard). A landing builds and commits the task's one commit in the task
 worktree, then fast-forwards the feature worktree to it; a merge builds its merge commit alike, in
 the task worktree of the task `merge`.
@@ -679,11 +680,12 @@ class Removal:
     branch   the branch it goes with; None for a peer
     peer     it is a peer, unlocked before its removal
     force    its uncommitted changes go with it
+    closed   the PR of branch closed unmerged, whose unmerged commits go with it; None
     """
 
-    def __init__(self, repo, primary, target, branch, peer=False, force=False):
+    def __init__(self, repo, primary, target, branch, peer=False, force=False, closed=None):
         self.repo, self.primary, self.target, self.branch, self.peer = repo, primary, target, branch, peer
-        self.force = force
+        self.force, self.closed = force, closed
 
 
 def has_origin(primary):
@@ -730,15 +732,17 @@ def checked_out_submodules(target):
     return out
 
 
-def removal(ws, repo, feature, task, listed, fetch=True, remote_base=False, landed=False):
+def removal(ws, repo, feature, task, listed, fetch=True, remote_base=False, landed=False, closed=False):
     """The Removal of repo's worktree of feature, or with task of the feature's task, a peer
     included; None where the folder holds none. listed: the Listed of each worktree of repo;
     fetch: fetch origin before a feature's test; remote_base: as for landed_refs; landed: the
-    task's change is known to sit on its feature branch, its branch's merge test skipped.
+    task's change is known to sit on its feature branch, its branch's merge test skipped; closed: a
+    feature whose PR closed unmerged goes with the commits that PR's head holds.
     Refuses a worktree holding another branch, uncommitted changes, a lock other than a peer's or
     checked-out submodules; a peer holding commits no branch holds; a feature whose HEAD or branch
-    holds commits outside origin's default branch and its base; a task whose HEAD sits outside its
-    feature branch, a squash leaving its branch unmerged."""
+    holds commits outside origin's default branch and its base, with closed those past its closed
+    PR's head; a task whose HEAD sits outside its feature branch, a squash leaving its branch
+    unmerged."""
     primary = layout.path(ws, repo)
     target = layout.path(ws, repo, feature, task)
     branch = feature if task is None else task_branch(feature, task)
@@ -774,10 +778,45 @@ def removal(ws, repo, feature, task, listed, fetch=True, remote_base=False, land
         if task is not None:
             raise Failure(f"task {task} of {repo} has yet to land: its HEAD sits outside {holders}; "
                           f"{task_fixes(task, feature)}")
-        raise Failure(f"{branch} of {repo} holds commits outside {holders}; merge them first")
+        pull = closed_pull(ws, repo, branch) if closed else None
+        if pull is None:
+            raise Failure(f"{branch} of {repo} holds commits outside {holders}; merge them first")
+        check_past(primary, target, branch, revs, pull)
+        return Removal(repo, primary, target, branch, closed=pull)
     if task is not None and not landed and has_ref(primary, f"refs/heads/{branch}"):
         check_squashed(primary, repo, feature, task, branch)
     return Removal(repo, primary, target, branch)
+
+
+def closed_pull(ws, repo, branch):
+    """The newest PR of branch in ws's repo by a writer where it closed unmerged and none is open; None
+    for none, a host failure or an origin without a provider."""
+    host, own = tracking.served(ws, repo)
+    if host is None:
+        return None
+    try:
+        session = provider.session_of(host)
+        pulls = [pull for pull in session.head_pulls(own, branch) if session.trusted(pull.repo, pull.author)]
+    except provider.HostError:
+        return None
+    if not pulls or pulls[-1].state != "closed" or any(pull.state in ("open", "draft") for pull in pulls):
+        return None
+    return pulls[-1]
+
+
+def check_past(primary, target, branch, revs, pull):
+    """Refuses revs, the HEAD of the worktree target and its branch, holding commits past the head of
+    pull, branch's PR closed unmerged, or where the checkout of primary lacks that head."""
+    if not has_ref(primary, f"{pull.sha}^{{commit}}"):
+        raise Failure(f"{pull.reference}, the PR of {branch} closed unmerged, has its head {pull.sha[:12]} outside "
+                      f"{primary}; fetch it: git -C {shlex.quote(str(primary))} fetch origin pull/{pull.number}/head")
+    past = git("rev-list", *revs, "--not", pull.sha, cwd=primary).split()
+    if past:
+        named = shlex.quote(branch)
+        raise Failure(f"{branch} holds the commits {', '.join(commit[:12] for commit in past)} past the head "
+                      f"{pull.sha[:12]} of {pull.reference}, closed unmerged; open a PR for them, or drop them by "
+                      f"hand: git -C {shlex.quote(str(primary))} worktree remove {shlex.quote(str(target))}, then "
+                      f"git -C {shlex.quote(str(primary))} branch -D {named}")
 
 
 def check_squashed(primary, repo, feature, task, branch):
@@ -844,6 +883,10 @@ def remove_all(ws, removals, rerun, echo=False):
     removed by rerun. echo prints each git command. Returns the failures."""
     failed = []
     for plan in removals:
+        if plan.closed is not None:
+            head = git("rev-parse", f"refs/heads/{plan.branch}", cwd=plan.primary)
+            print(f"epc: dropping {plan.branch} of {plan.repo} at {head}, its PR {plan.closed.reference} closed "
+                  "unmerged", flush=True)
         try:
             workspace.teardown(ws, plan.repo, plan.target)
         except Failure as error:
@@ -995,7 +1038,7 @@ def remove(names, cwd=None):
         raise Failure("a call names feature branches or one task: epc worktree remove <branch>..., or "
                       "epc worktree remove <task>, a patch's <repo>#0.1 followed by its branch")
     if task is None:
-        return remove_folders(ws, names)
+        return remove_folders(ws, names, closed=True)
     repo = task_repo_named(ws, task)
     if len(names) > 1:
         return remove_folders(ws, names[1:], task)
@@ -1050,10 +1093,10 @@ def load(cwd):
     return config.load_workspace(root)
 
 
-def folder_removals(ws, branch, task, listed, landed=False):
+def folder_removals(ws, branch, task, listed, landed=False, closed=False):
     """(the folder, the Removal of each of its worktrees) of the feature folder of branch, or with
     task of its task folder; refuses with every reason a worktree stays. listed: repo -> the Listed
-    of each of its worktrees; landed: as for removal."""
+    of each of its worktrees; landed and closed: as for removal."""
     name = branch if task is None else task_branch(branch, task)
     folder = layout.path(ws, next(iter(ws.repos)), branch, task).parent if ws.repos else ws.root
     refusals, removals = [], []
@@ -1064,7 +1107,7 @@ def folder_removals(ws, branch, task, listed, landed=False):
                             "epc worktree remove <task>")
     for repo in listed:
         try:
-            found = removal(ws, repo, branch, task, listed[repo], landed=landed)
+            found = removal(ws, repo, branch, task, listed[repo], landed=landed, closed=closed)
         except Failure as error:
             refusals.append(str(error))
             continue
@@ -1077,13 +1120,13 @@ def folder_removals(ws, branch, task, listed, landed=False):
     return folder, removals
 
 
-def remove_folders(ws, branches, task=None, echo=False, landed=False):
-    """remove in ws; echo prints each git command; landed: as for removal."""
+def remove_folders(ws, branches, task=None, echo=False, landed=False, closed=False):
+    """remove in ws; echo prints each git command; landed and closed: as for removal."""
     listed = {repo: worktrees(layout.path(ws, repo)) for repo in ws.repos if (layout.path(ws, repo) / ".git").is_dir()}
     refusals, folders = [], []
     for branch in dict.fromkeys(branches):
         try:
-            folders.append(folder_removals(ws, branch, task, listed, landed))
+            folders.append(folder_removals(ws, branch, task, listed, landed, closed))
         except Failure as error:
             refusals.append(str(error))
     if refusals:
