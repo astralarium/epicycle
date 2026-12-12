@@ -105,8 +105,8 @@ epc watch [--pr <item>...] [-R <owner>/<repo>] [--since <time>]
 
 epc pr view <item> [-R <owner>/<repo>] [--untrusted]
 epc issue view <item> [-R <owner>/<repo>] [--untrusted]
-  Print <item> with its comments and reviews. Text by authors without write access is counted;
-  --untrusted prints it fenced.
+  Print <item> with its comments and reviews. Text by authors besides writers, the user and bots of
+  their apps is counted; --untrusted prints it fenced.
 
 epc pr needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])
 epc issue needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])
@@ -157,6 +157,8 @@ epc agent token [-R <owner>/<repo>]
   Print the token of the agents' app for the repo (default: the checkout's origin, else the
   workspace's first repo), reused until five minutes before its expiry. The app: EPICYCLE_APP and
   EPICYCLE_APP_KEY, its ID and key's text, else the workspace's agent, else the user's agent.json.
+  epc's host requests take its token, the user's for a read of a repo it leaves out; an agent
+  session without it writes nothing to the host.
 
 epc hook <name> [<git's arguments>]
   Run the kit's git hook <name>; the hook shims call it.
@@ -193,9 +195,10 @@ The workspace's `epicycle.json`, in its folder:
   [agent]            {"app": <ID>, "key": <path>} over $XDG_CONFIG_HOME/epicycle/agent.json
 
 Environment: EPICYCLE_REMOTE (kit git URL), EPICYCLE_ARCHIVE (archive URL with {commit}),
-EPICYCLE_CACHE (cache folder; default: ${XDG_CACHE_HOME:-~/.cache}/epicycle), GH_TOKEN (default:
-`gh auth token`), EPICYCLE_GITHUB_API (API base URL), EPICYCLE_USER (default: the token's login);
-setup's restart step reads CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, CODEX_SESSION_ID and CODEX_THREAD_ID.
+EPICYCLE_CACHE (cache folder; default: ${XDG_CACHE_HOME:-~/.cache}/epicycle), EPICYCLE_GITHUB_API
+(API base URL), GH_TOKEN (the user's token; default, and in an agent session: `gh auth token`),
+EPICYCLE_USER (default: the agents' app's owner, else the token's login); setup's restart step reads
+CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, CODEX_SESSION_ID and CODEX_THREAD_ID.
 """
 
 import os
@@ -1059,7 +1062,7 @@ def repo_settings(workspace, repo, sessions):
         return None
     if host.name not in sessions:
         try:
-            sessions[host.name] = provider.session_of(host)
+            sessions[host.name] = provider.user_session(host)
         except provider.HostError as error:
             sessions[host.name] = str(error)
     try:
@@ -1424,6 +1427,21 @@ def main():
     sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
     args = parser.parse_args()
     label = " ".join(filter(None, (args.command, getattr(args, "action", None))))
+    return refused_writes(label, dispatch(args, label))
+
+
+def refused_writes(label, status):
+    """status, or 1 after a command that exited 0 past a host write the agents' app's tokens refused,
+    printing that refusal."""
+    agent = sys.modules.get("epicycle.agent")
+    if status == 0 and agent is not None and agent.REFUSED:
+        refuse(label, agent.REFUSED[0])
+        return 1
+    return status
+
+
+def dispatch(args, label):
+    """Runs the command args names, label its words; the exit status."""
     try:
         if label not in READ_ONLY:
             kit_config.require_git()

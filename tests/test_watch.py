@@ -18,7 +18,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import HostStub  # noqa: E402
 from test_epicycle import git_reporting  # noqa: E402
-from epicycle import watch  # noqa: E402
+from epicycle import agent, provider, watch  # noqa: E402
 
 REPO, LIB = "owner/repo", "owner/lib"
 # Git's settings for the repos a test builds.
@@ -31,6 +31,11 @@ def at(minutes, start=T0):
     """The host's time minutes after start."""
     return (datetime.datetime.strptime(start, "%Y-%m-%dT%H:%M:%SZ") + datetime.timedelta(minutes=minutes)).strftime(
         "%Y-%m-%dT%H:%M:%SZ")
+
+
+def epoch(stamp):
+    """The epoch seconds of a time in the host's format."""
+    return datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp()
 
 
 class Quiet(Exception):
@@ -59,9 +64,9 @@ class WatchTest(unittest.TestCase):
             for name, repo in origins.items()}}))
 
     def watch(self, *steps, prs=(), repo=None, since=None, polls=3, synced=None):
-        """Runs epc watch at the workspace's root: each wait moves the host's clock 30 s on, runs
-        the next of steps, then moves it 30 s more; polls more waits end a quiet watch;
-        synced(cwd, out) stands for epc sync, by default recording cwd in self.synced.
+        """Runs epc watch at the workspace's root, its current directory: each wait moves the host's
+        clock 30 s on, runs the next of steps, then moves it 30 s more; polls more waits end a quiet
+        watch; synced(cwd, out) stands for epc sync, by default recording cwd in self.synced.
         (the status, stdout's lines, or None for a watch still waiting, stderr)."""
         out, err, waits, start = io.StringIO(), io.StringIO(), [], self.host.now
 
@@ -77,13 +82,17 @@ class WatchTest(unittest.TestCase):
             waits.append(seconds)
             self.host.now = at(len(waits), start)
 
-        with mock.patch.dict(os.environ, self.host.env()):
-            try:
+        held = os.getcwd()
+        os.chdir(self.ws)
+        try:
+            with mock.patch.dict(os.environ, self.host.env()):
                 status = watch.main(list(prs), repo, since and watch.stamp(since), str(self.ws), out=out, err=err,
                                     sleep=sleep, clock=lambda: 0.0,
                                     synced=lambda cwd: (synced or record)(cwd, out))
-            except Quiet:
-                return None, None, err.getvalue()
+        except Quiet:
+            return None, None, err.getvalue()
+        finally:
+            os.chdir(held)
         return status, out.getvalue().splitlines(), err.getvalue()
 
     def changes(self, *steps, **options):
@@ -526,6 +535,24 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(lines, ["owner/repo#3 pr draft: checked Try the login page", f"since {at(1)}"])
         self.assertEqual(err.count("epc watch: retrying after"), 1)
         self.assertIn("rate limited", err)
+
+    def test_epc_watch_renews_the_apps_token_as_it_nears_its_expiry(self):
+        self.host.app(installed=[REPO], expires=600)
+        self.host.issue(REPO, 1, "alice", created=at(-60))
+        with mock.patch.dict(os.environ, self.host.app_env()), \
+                mock.patch.object(agent.time, "time", lambda: epoch(self.host.now)):
+            self.assertWaits(polls=8)
+        self.assertEqual(self.host.minted, ["ghs_minted1", "ghs_minted2"])
+        reads = [auth for _, path, auth in self.host.authorizations if path.startswith(f"/repos/{REPO}/issues")]
+        self.assertEqual((reads[0], reads[-1]), ("Bearer ghs_minted1", "Bearer ghs_minted2"))
+
+    def test_a_bodys_edit_history_names_a_bot_editor_with_bot(self):
+        self.host.pull(REPO, 3, "alice", draft=True, body="Old.", created=at(-60))
+        self.host.edit(REPO, 3, at(-30), body="New.", editor="agents[bot]")
+        with mock.patch.dict(os.environ, self.host.env()):
+            body, edits = provider.Session(provider.GitHub(), "token").body_edits(REPO, 3)
+        self.assertEqual([(edit.time, edit.editor, edit.body) for edit in edits],
+                         [(at(-60), "alice", "Old."), (at(-30), "agents[bot]", "New.")])
 
     def test_epc_watch_exits_1_on_an_answer_without_a_date(self):
         self.host.dateless = True

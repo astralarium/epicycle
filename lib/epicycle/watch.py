@@ -345,7 +345,7 @@ def main(prs=(), repo_option=None, since=None, cwd=".", out=sys.stdout, err=sys.
         found = targets_of(prs, repo_option, cwd, err)
         if not found:
             raise Failure("no repo left to watch; run in a workspace holding a GitHub repo, or pass -R <owner>/<repo>")
-        session = provider.session_of(found[0][0])
+        session = provider.session_of(found[0][0], cwd)
         watch = Watch(session, since)
         for _, target in found:
             try:

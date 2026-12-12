@@ -3,6 +3,7 @@ against a stub GitHub API on 127.0.0.1; the repo is test_epicycle's fixture cons
 checkout of a one-repo workspace that passes epc doctor, its origin on GitHub."""
 
 import json
+import os
 import subprocess
 import unittest
 
@@ -178,6 +179,20 @@ class HostSetupTest(HostCase):
             f"epc host setup: made: {self.CHECKS}: ruleset 3"])
         del self.host.writes[:]
         self.assertEqual(self.doctor(), [])
+
+    def test_epc_host_setup_reads_and_changes_settings_with_the_users_token_where_an_app_is_configured(self):
+        self.differing()
+        self.host.app(installed=[REPO])
+        stubs = self.dir / "stubs"
+        stubs.mkdir()
+        self.host.cli(stubs)
+        self.host.stored = "gho_stored"
+        self.env = dict(self.env, **self.host.app_env(), EPICYCLE_AGENT="1", GH_TOKEN="ghs_other",
+                        PATH=f"{stubs}{os.pathsep}{self.env['PATH']}")
+        self.assertIn(f"epc host setup: made: {self.CHECKS}: ruleset 3", self.setup("--yes").stdout)
+        self.assertEqual(self.host.minted, [])
+        self.assertEqual({auth for _, path, auth in self.host.authorizations if path.startswith("/repos/")},
+                         {"Bearer gho_stored"})
 
     def test_epc_host_setup_without_yes_still_asks_before_making_a_change(self):
         self.differing()

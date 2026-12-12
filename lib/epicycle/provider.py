@@ -4,8 +4,9 @@ The seam rests on what GitHub, GitLab and Codeberg/Forgejo share: a PR or MR, it
 assignees, issues, comments, reviews, an author's permission and a CLI. GitHub is the one provider.
 
 Environment: EPICYCLE_GITHUB_API (the GitHub API's base URL; default https://api.github.com),
-GH_TOKEN (the GitHub token; default: `gh auth token`), EPICYCLE_USER (the user's login; default: the
-token's).
+GH_TOKEN (the user's GitHub token outside an agent session; default: `gh auth token`), EPICYCLE_USER
+(the user's login; default: the agents' app's owner, else the token's), EPICYCLE_AGENT (set in an
+agent session); those of epicycle.agent.
 """
 
 import datetime
@@ -13,7 +14,6 @@ import functools
 import json
 import os
 import re
-import shlex
 import subprocess
 import urllib.parse
 from dataclasses import dataclass
@@ -56,6 +56,7 @@ class Details:
     created: str = ""  # ISO 8601 UTC
     id: int = 0  # an issue's id on the host, which its sub-issue calls take; 0 for a PR read from its pulls entry
     status: str = ""  # an issue's status, of STATUSES or past them; empty where the host gives none
+    node: str = ""  # a PR's GraphQL node id; empty for an issue, or a PR read from the issues list
 
     @property
     def reference(self):
@@ -91,6 +92,15 @@ class Event:
     kind: str  # the host's event name: closed, reopened, merged, assigned, renamed, …
     time: str  # ISO 8601 UTC
     rename: tuple = ()  # a renamed event's (old title, new title)
+
+
+@dataclass(frozen=True)
+class Edit:
+    """An edit of an item's body: the body it left."""
+
+    time: str  # ISO 8601 UTC
+    editor: str  # the editor's login, a bot's ending in [bot]; ghost for a deleted account
+    body: str
 
 
 @dataclass(frozen=True)
@@ -188,13 +198,31 @@ class GitHub:
         match = self.ITEM_URL.match(url)
         return (match.group(1), int(match.group(2))) if match else None
 
-    def draft_command(self, repo, number):
-        """Returns the open PR to draft."""
-        return ["gh", "pr", "ready", "--undo", str(number), "--repo", repo]
+    def ready_mutation(self, node, ready):
+        """(the GraphQL URL, the mutation marking the PR of node ready where ready, else returning it to
+        draft)."""
+        name = "markPullRequestReadyForReview" if ready else "convertPullRequestToDraft"
+        return f"{self.base()}/graphql", {
+            "query": f"mutation($id: ID!) {{ {name}(input: {{pullRequestId: $id}}) {{ pullRequest {{ isDraft }} }} }}",
+            "variables": {"id": node}}
 
-    def ready_command(self, repo, number):
-        """Marks the draft PR ready."""
-        return ["gh", "pr", "ready", str(number), "--repo", repo]
+    # The owner of the host's own apps, whose bots no trust reaches.
+    HOST_APPS = "github"
+
+    def app_url(self, slug):
+        """The app of slug, its owner included."""
+        return f"{self.base()}/apps/{urllib.parse.quote(slug)}"
+
+    def request_repo(self, url):
+        """The owner/repo of a request's URL under /repos/; None for another."""
+        match = re.match(re.escape(self.base()) + r"/repos/([^/?#]+/[^/?#]+)", url)
+        return match.group(1) if match else None
+
+    def request_writes(self, url, method, data):
+        """Whether a request writes: a GraphQL mutation, any other method than GET elsewhere."""
+        if url.partition("?")[0] == f"{self.base()}/graphql":
+            return str((data or {}).get("query", "")).lstrip().startswith("mutation")
+        return method != "GET"
 
     def issues_url(self, repo, since):
         """The repo's PRs and issues updated at or after since (ISO 8601 UTC), oldest first."""
@@ -517,8 +545,8 @@ class GitHub:
         return checks | set(names)
 
     def refuses_drafts(self, detail):
-        """Whether a failure's detail, an API answer or gh's output, is the host refusing a draft
-        in the repo. gh's wording for draft_command is unconfirmed on a repo refusing drafts."""
+        """Whether a failure's detail, an API answer or a GraphQL error, is the host refusing a draft
+        in the repo."""
         detail = detail.lower()
         return "draft" in detail and "not supported" in detail
 
@@ -604,7 +632,7 @@ class GitHub:
         first, after the cursor after)."""
         owner, name = repo.split("/", 1)
         fields = ("body userContentEdits(first: 100, after: $after) "
-                  "{ nodes { editedAt diff } pageInfo { hasNextPage endCursor } }")
+                  "{ nodes { editedAt diff editor { login __typename } } pageInfo { hasNextPage endCursor } }")
         query = ("query($owner: String!, $name: String!, $number: Int!, $after: String) "
                  "{ repository(owner: $owner, name: $name) "
                  f"{{ issueOrPullRequest(number: $number) {{ ... on Issue {{ {fields} }} "
@@ -613,25 +641,46 @@ class GitHub:
             "owner": owner, "name": name, "number": number, "after": after}}
 
     def history_page(self, data):
-        """(the body, the edits, the next page's cursor or None) of a body_history answer."""
+        """(the body, the edits as Edit, newest first, the next page's cursor or None) of a body_history
+        answer."""
         item = ((data.get("data") or {}).get("repository") or {}).get("issueOrPullRequest") or {}
         edits = item.get("userContentEdits") or {}
         info = edits.get("pageInfo") or {}
-        return (item.get("body") or "", [edit for edit in edits.get("nodes") or () if edit],
+        return (item.get("body") or "", [Edit(edit.get("editedAt") or "", self.editor(edit.get("editor")),
+                                              edit.get("diff") or "") for edit in edits.get("nodes") or () if edit],
                 info.get("endCursor") if info.get("hasNextPage") else None)
 
+    def editor(self, actor):
+        """The login of a GraphQL actor, a bot's taking [bot] as REST names it; ghost for none."""
+        found = login(actor)
+        return f"{found}[bot]" if isinstance(actor, dict) and actor.get("__typename") == "Bot" else found
+
     def graphql_error(self, url, errors):
-        """The HostError of a GraphQL answer's errors: a rate limit is retried as REST's is."""
+        """The HostError of a GraphQL answer's errors, their messages its detail: a rate limit is retried
+        as REST's is."""
         if any(error.get("type") == "RATE_LIMITED" for error in errors):
             return HostError(f"{url}: rate limited", 429)
-        return HostError(f"{url}: {errors[0].get('message', 'GraphQL error')}", 200)
+        message = errors[0].get("message", "GraphQL error")
+        return HostError(f"{url}: {message}", 200, "\n".join(str(error.get("message", "")) for error in errors))
+
+    def no_token(self):
+        """The refusal without the user's token, naming its fix: in an agent session gh's login."""
+        if os.environ.get("EPICYCLE_AGENT", "").strip():
+            return f"no {self.name} token; run gh auth login"
+        return f"no {self.name} token; set GH_TOKEN or run gh auth login"
 
     def token(self):
-        """The API token, or None."""
-        if os.environ.get("GH_TOKEN"):
+        """The user's token, or None: GH_TOKEN outside an agent session, else `gh auth token`, in an
+        agent session with GH_TOKEN, GITHUB_TOKEN and GH_ENTERPRISE_TOKEN unset."""
+        session = bool(os.environ.get("EPICYCLE_AGENT", "").strip())
+        if os.environ.get("GH_TOKEN") and not session:
             return os.environ["GH_TOKEN"]
+        env = cli_env()
+        if session:
+            for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"):
+                env.pop(name, None)
         try:
-            run = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True,
+            run = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, env=env,
                                  stdin=subprocess.DEVNULL, timeout=TIMEOUT)
         except (OSError, subprocess.TimeoutExpired):
             return None
@@ -672,7 +721,8 @@ class GitHub:
                        milestone=milestone.get("title") or "",
                        base=((pull or {}).get("base") or {}).get("ref", ""), head=head.get("ref", ""), fork=fork,
                        sha=head.get("sha", ""), created=issue.get("created_at", ""), id=issue.get("id") or 0,
-                       status=self.status_name(issue) if "pull_request" not in issue else "")
+                       status=self.status_name(issue) if "pull_request" not in issue else "",
+                       node=(pull or {}).get("node_id") or "")
 
     def status_name(self, issue):
         """The name of an issues entry's status; empty for none or one of another shape."""
@@ -691,7 +741,7 @@ class GitHub:
                        milestone=(pull.get("milestone") or {}).get("title") or "",
                        base=(pull.get("base") or {}).get("ref", ""), head=head.get("ref", ""),
                        fork=(head.get("repo") or {}).get("full_name", "").lower() != repo.lower(),
-                       sha=head.get("sha", ""), created=pull.get("created_at", ""))
+                       sha=head.get("sha", ""), created=pull.get("created_at", ""), node=pull.get("node_id") or "")
 
     def entry_repo(self, data):
         """The owner/repo of an issues entry."""
@@ -754,6 +804,18 @@ class GitHub:
         return None if data.get("type") == "Bot" or found.endswith("[bot]") or not found else found
 
 
+# The folder of the kit's gh shim, under a workspace: <ws>/.claude/shims.
+SHIMS = os.path.join(".claude", "shims")
+
+
+def cli_env():
+    """The environment epc runs the provider's CLI with: the shim's folder off PATH."""
+    env = dict(os.environ)
+    env["PATH"] = os.pathsep.join(folder for folder in env.get("PATH", "").split(os.pathsep)
+                                  if not os.path.normpath(folder).endswith(os.sep + SHIMS))
+    return env
+
+
 def contexts(checks):
     """The context of each required check object of checks; None where one is malformed."""
     checks = list(checks) if not isinstance(checks, (str, dict)) else None
@@ -792,38 +854,57 @@ def parse_name(text):
 
 
 class Session:
-    """Calls of one host's API with one token; each author's permission and each repo's
-    answer is asked once. now is the host's time at its last answer, started at its first;
-    None for an answer without a Date."""
+    """Calls of one host's API, each with token, else with the token tokens (an agent.Tokens) gives its
+    repo; each author's trust, each app's owner and each repo's answer is asked once. now is the host's
+    time at its last answer, started at its first; None for an answer without a Date."""
 
-    def __init__(self, host, token):
-        self.host, self.headers, self.permissions, self.repos = host, host.headers(token), {}, {}
-        self.now, self.started, self.heads = None, None, {}
+    def __init__(self, host, token=None, tokens=None):
+        self.host, self.token, self.tokens, self.permissions, self.repos = host, token, tokens, {}, {}
+        self.now, self.started, self.heads, self.apps = None, None, {}, {}
 
-    def get(self, url, method="GET", data=None):
-        """The decoded answer and its next page's URL, or None; data goes as the JSON body."""
+    def get(self, url, method="GET", data=None, repo=None, token=None):
+        """The decoded answer and its next page's URL, or None; data goes as the JSON body; repo: the
+        repo of a request whose URL names none; token, where given, the request's own. A 401 of the
+        app's token renews it, and the request runs once more."""
         # Loaded at the first request: importers of this module stay off the network modules.
         import http.client
         import urllib.error
         import urllib.request
-        headers = dict(self.headers, **({"Content-Type": "application/json"} if data is not None else {}))
-        request = urllib.request.Request(url, headers=headers, method=method,
-                                         data=None if data is None else json.dumps(data).encode())
-        try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-                self.clock(response.headers)
-                data = json.load(response)
-                link = re.search(r'<([^>]+)>;\s*rel="next"', response.headers.get("Link") or "")
-        except urllib.error.HTTPError as error:
+        repo = repo or self.host.request_repo(url)
+        for renewed in (False, True):
+            held = token or (self.token if self.tokens is None else
+                             self.tokens.token(repo, self.host.request_writes(url, method, data)))
+            headers = dict(self.host.headers(held), **({"Content-Type": "application/json"} if data is not None else {}))
+            request = urllib.request.Request(url, headers=headers, method=method,
+                                             data=None if data is None else json.dumps(data).encode())
             try:
-                detail = error.read().decode(errors="replace")
-            except (OSError, http.client.HTTPException):
-                detail = ""
-            error.close()
-            raise HostError(f"{error.code} {error.reason} from {url}", error.code, detail, error.headers) from error
-        except (OSError, ValueError, http.client.HTTPException) as error:
-            raise HostError(f"{url}: {' '.join(str(error).split())}") from error
-        return data, link.group(1) if link else None
+                with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+                    self.clock(response.headers)
+                    answer = json.load(response)
+                    link = re.search(r'<([^>]+)>;\s*rel="next"', response.headers.get("Link") or "")
+                return answer, link.group(1) if link else None
+            except urllib.error.HTTPError as error:
+                try:
+                    detail = error.read().decode(errors="replace")
+                except (OSError, http.client.HTTPException):
+                    detail = ""
+                error.close()
+                if error.code == 401 and not renewed and token is None and self.tokens is not None \
+                        and self.tokens.renew(repo):
+                    continue
+                raise HostError(f"{error.code} {error.reason} from {url}", error.code, detail,
+                                error.headers) from error
+            except (OSError, ValueError, http.client.HTTPException) as error:
+                raise HostError(f"{url}: {' '.join(str(error).split())}") from error
+
+    def graphql(self, repo, request):
+        """The answer of request, (the GraphQL URL, its query), which takes the token of repo; raises
+        graphql_error's HostError for an answer holding errors."""
+        url, query = request
+        data = self.get(url, "POST", query, repo=repo)[0]
+        if data.get("errors"):
+            raise self.host.graphql_error(url, data["errors"])
+        return data
 
     def clock(self, headers):
         """Sets now, and started at the first answer, from an answer's Date header."""
@@ -836,24 +917,13 @@ class Session:
         if self.started is None:
             self.started = self.now
 
-    def cli(self, command):
-        """Runs the provider's CLI; raises HostError, its output the detail, where it fails."""
-        try:
-            run = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=TIMEOUT)
-        except OSError as error:
-            raise HostError(f"{command[0]} cannot run ({error.strerror})") from error
-        except subprocess.TimeoutExpired as error:
-            raise HostError(f"{command[0]} ran past {TIMEOUT}s") from error
-        if run.returncode != 0:
-            output = (run.stderr or run.stdout).strip()
-            last = output.splitlines()[-1] if output else f"exited {run.returncode}"
-            raise HostError(f"{shlex.join(command)}: {last}", detail=output)
-
-    def pages(self, url, key=None):
-        """Every entry of a paged list; key names the list inside each page's object."""
+    def pages(self, url, key=None, repo=None):
+        """Every entry of a paged list; key names the list inside each page's object. Each page takes
+        the token of repo, by default the first URL's: the host's next pages name the repo by its id."""
+        repo = repo or self.host.request_repo(url)
         out = []
         while url:
-            data, url = self.get(url)
+            data, url = self.get(url, repo=repo)
             out += data if key is None else data.get(key) or []
         return out
 
@@ -872,7 +942,7 @@ class Session:
         data, url = self.get(self.host.issues_url(repo, since))
         at = self.now
         return [(self.host.details(repo, entry, None), entry.get("updated_at") or "")
-                for entry in data + (self.pages(url) if url else [])], at
+                for entry in data + (self.pages(url, repo=repo) if url else [])], at
 
     def open_items(self, repo):
         """The Details of the repo's open issues and PRs, each PR from its pulls entry."""
@@ -883,25 +953,28 @@ class Session:
     def events(self, repo, number):
         return [self.host.event(data) for data in self.pages(self.host.events_url(repo, number))]
 
+    def body_edits(self, repo, number, until=None):
+        """(the item's body, its edits as Edit, oldest first, the earliest the original body where it
+        was edited). Pages the edits, newest first, until one precedes until (ISO 8601 UTC) where
+        given, else to the first."""
+        edits, after = [], None
+        while True:
+            body, page, after = self.host.history_page(
+                self.graphql(repo, self.host.body_history(repo, number, after)))
+            edits += page
+            if after is None or until is not None and any(edit.time < until for edit in page):
+                break
+        return body, sorted(edits, key=lambda edit: edit.time)
+
     def bodies_at(self, repo, number, *times):
         """The item's body as it stood at each of times (ISO 8601 UTC), from its edit history: the
         last edit's before the time, else the original, the earliest edit's where the body was
-        edited. Pages the edits, newest first, until one precedes every time."""
-        edits, after = [], None
-        while True:
-            url, query = self.host.body_history(repo, number, after)
-            data = self.get(url, "POST", query)[0]
-            if data.get("errors"):
-                raise self.host.graphql_error(url, data["errors"])
-            body, page, after = self.host.history_page(data)
-            edits += page
-            if after is None or any((edit.get("editedAt") or "") < min(times) for edit in page):
-                break
-        edits.sort(key=lambda edit: edit.get("editedAt") or "")
+        edited."""
+        body, edits = self.body_edits(repo, number, min(times))
         out = []
         for time in times:
-            before = [edit for edit in edits if (edit.get("editedAt") or "") < time]
-            out.append((before[-1] if before else edits[0]).get("diff") or "" if edits else body)
+            before = [edit for edit in edits if edit.time < time]
+            out.append((before[-1] if before else edits[0]).body if edits else body)
         return out
 
     def checks(self, repo, pull):
@@ -1097,10 +1170,10 @@ class Session:
         return self.host.pull_details(repo, answer)
 
     def to_draft(self, details):
-        """Returns the open PR to draft; a host refusing drafts gets DRAFT_PREFIX on its title.
-        Whether the title took the prefix."""
+        """Returns the open PR, Details with its node, to draft; a host refusing drafts gets DRAFT_PREFIX
+        on its title. Whether the title took the prefix."""
         try:
-            self.cli(self.host.draft_command(details.repo, details.number))
+            self.graphql(details.repo, self.host.ready_mutation(details.node, False))
         except HostError as error:
             if not self.host.refuses_drafts(error.detail):
                 raise
@@ -1109,11 +1182,11 @@ class Session:
         return False
 
     def ready(self, repo, number):
-        """Marks the PR ready, read right before: a draft through the CLI, a title opening with
+        """Marks the PR ready, read right before: a draft by its mutation, a title opening with
         DRAFT_PREFIX without it. Whether the title lost the prefix."""
         data = self.get(self.host.pull_url(repo, number))[0]
         if data.get("draft"):
-            self.cli(self.host.ready_command(repo, number))
+            self.graphql(repo, self.host.ready_mutation(data.get("node_id") or "", True))
         if drafted(data):
             self.set_title(repo, number, data["title"][len(DRAFT_PREFIX):])
             return True
@@ -1288,22 +1361,58 @@ class Session:
         return sorted((part for part in found if part is not None), key=lambda part: part.time)
 
     def trusted(self, repo, author):
-        """Whether the host gives author write access or more in repo, or author is the token's own
-        login, a bot's included."""
+        """Whether author is trusted in repo: the host gives it write access or more, it is the user or,
+        without the agents' app, the token's own login, a bot's included; or it is a bot whose app's
+        owner is trusted, the host's own apps aside."""
         key = (repo.lower(), author.lower())
         if key not in self.permissions:
-            url = self.host.permission_url(repo, author)
+            self.permissions[key] = self.judged(repo, author)
+        return self.permissions[key]
+
+    def judged(self, repo, author):
+        name = author.lower()
+        if name.endswith("[bot]"):
+            if name == self.own_login() or self.app() and name == self.tokens.bot().lower():
+                return True
+            owner = self.app_owner(author[:-len("[bot]")])
+            return owner is not None and owner.lower() != self.host.HOST_APPS and self.trusted(repo, owner)
+        url = self.host.permission_url(repo, author)
+        try:
+            data = self.get(url)[0]
+        except HostError as error:
+            if error.status != 404:
+                raise
+            data = {}
+        if not isinstance(data, dict):
+            raise HostError(f"{url}: malformed answer", 200)
+        return self.host.writes(data) or name == self.own_login() or name == (self.user or "").lower()
+
+    def app(self):
+        """Whether the agents' app serves this Session's requests."""
+        return self.tokens is not None and self.tokens.app is not None
+
+    def own_login(self):
+        """The token's login, lowered; None with the agents' app, whose tokens are its bot's."""
+        if self.app():
+            return None
+        return (self.token_user.get("login") or "").lower()
+
+    def app_owner(self, slug):
+        """The login of the owner of the app of slug, read with the agents' app's JWT where it serves
+        this Session; None for an app the host lacks."""
+        if slug.lower() not in self.apps:
+            url = self.host.app_url(slug)
             try:
-                data = self.get(url)[0]
+                data = self.get(url, token=self.tokens.jwt() if self.app() else None)[0]
             except HostError as error:
                 if error.status != 404:
                     raise
-                data = {}
+                data = {"owner": None}
             if not isinstance(data, dict):
                 raise HostError(f"{url}: malformed answer", 200)
-            self.permissions[key] = (self.host.writes(data)
-                                     or author.lower() == (self.token_user.get("login") or "").lower())
-        return self.permissions[key]
+            found = login(data.get("owner"))
+            self.apps[slug.lower()] = None if found == "ghost" else found
+        return self.apps[slug.lower()]
 
     @functools.cached_property
     def token_user(self):
@@ -1321,20 +1430,28 @@ class Session:
 
     @functools.cached_property
     def user(self):
-        """The user's login: EPICYCLE_USER, else the token's; None for a bot's token and one with
-        no login."""
+        """The user's login: EPICYCLE_USER, else the agents' app's owner, else the token's; None for a
+        bot's token and one with no login."""
         held = os.environ.get("EPICYCLE_USER", "").strip()
-        return held or self.host.person(self.token_user)
+        owner = None if held or self.tokens is None else self.tokens.owner()
+        return held or owner or self.host.person(self.token_user)
 
 
 PROVIDERS = (GitHub(),)
 
 
-def session_of(host):
-    """A Session of host with its token; raises HostError without one."""
+def session_of(host, cwd=None):
+    """A Session of host whose requests take agent.Tokens' tokens, the agents' app found from cwd
+    (default: the current directory); raises HostError without a token or for a broken app."""
+    from epicycle import agent
+    return Session(host, tokens=agent.Tokens(host, cwd))
+
+
+def user_session(host):
+    """A Session of host with the user's token alone; raises HostError without one."""
     token = host.token()
     if token is None:
-        raise HostError(f"no {host.name} token; set GH_TOKEN or run gh auth login")
+        raise HostError(host.no_token())
     return Session(host, token)
 
 

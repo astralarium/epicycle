@@ -1,4 +1,5 @@
-"""The agents' app on GitHub: where it is configured, its installation tokens and their cache.
+"""The agents' app on GitHub: where it is configured, its installation tokens and their cache, and
+the token of each host request of epc.
 
 The app: EPICYCLE_APP and EPICYCLE_APP_KEY, else the workspace's epicycle.json field agent, else
 the user's config, agent.json in ${XDG_CONFIG_HOME:-~/.config}/epicycle/. A token is the
@@ -41,14 +42,27 @@ USER_CONFIG = "agent.json"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 NO_APP = ("no agents' app; run epc agent setup, or in a cloud environment set the secrets EPICYCLE_APP "
           "and EPICYCLE_APP_KEY")
+# Seconds a Tokens reuses the app's JWT, well within JWT_LIFE.
+JWT_REUSE = 300
+# The refusal of each host write a Tokens refused in this process, in order.
+REFUSED = []
 
 
 class Failure(config.ConfigError):
-    """A refusal or a host failure; the command exits 1."""
+    """A refusal or a host failure; the command exits 1. status: the host's HTTP status, None for a
+    request that got no answer, 200 for a refusal of epc's own; headers: the host's answer's."""
+
+    def __init__(self, message, status=200, headers=None):
+        super().__init__(message)
+        self.status, self.headers = status, headers
 
 
 class NoApp(Failure):
     """No source names the agents' app."""
+
+
+class NotInstalled(Failure):
+    """The installation of the agents' app leaves the repo out."""
 
 
 def in_session():
@@ -90,6 +104,22 @@ def workspace_config(cwd):
         return None, {}
     data = config.read_object(root)
     problems = config.workspace_problems(data)
+    if problems:
+        raise Failure(f"{Path(root) / config.CONFIG}: " + "; ".join(problems))
+    return root, data
+
+
+def workspace_agent(cwd):
+    """(root, the parsed epicycle.json) of the workspace holding cwd, its agent field checked; (None, {})
+    outside one, and {} for a config that fails to parse, which the command's own read refuses."""
+    root = layout.find_workspace(Path(cwd))
+    if root is None:
+        return None, {}
+    try:
+        data = config.read_object(root)
+    except config.ConfigError:
+        return root, {}
+    problems = config.agent_problems(data["agent"]) if "agent" in data else []
     if problems:
         raise Failure(f"{Path(root) / config.CONFIG}: " + "; ".join(problems))
     return root, data
@@ -201,8 +231,9 @@ def answer(error):
 def failed(error, what):
     """The refusal of a HostError: a 401 refuses the app's JWT; else the host gave no what."""
     if error.status == 401:
-        return Failure(f"the host refused the app's JWT: {answer(error)}; check the app's ID and key")
-    return Failure(f"the host gave no {what}: {answer(error)}")
+        return Failure(f"the host refused the app's JWT: {answer(error)}; check the app's ID and key", 401,
+                       error.headers)
+    return Failure(f"the host gave no {what}: {answer(error)}", error.status, error.headers)
 
 
 def app_session(app):
@@ -277,14 +308,14 @@ def mint(app, repo):
         if error.status != 404:
             raise failed(error, f"installation for {repo}") from None
         slug = app_entry(session)["slug"]
-        raise Failure(f"the agents' app {slug} is not installed on {repo}; install it at "
-                      f"https://github.com/apps/{slug}/installations/new") from None
+        raise NotInstalled(f"the agents' app {slug} is not installed on {repo}; install it at "
+                           f"https://github.com/apps/{slug}/installations/new") from None
     try:
         data = session.get(f"{base}/app/installations/{installation['id']}/access_tokens", method="POST")[0]
         minted, expires_at = data["token"], data["expires_at"]
         expiry(expires_at)
     except provider.HostError as error:
-        raise Failure(f"the host minted no token for {repo}: {answer(error)}") from None
+        raise Failure(f"the host minted no token for {repo}: {answer(error)}", error.status, error.headers) from None
     except (KeyError, TypeError, ValueError):
         minted = None
     if not isinstance(minted, str) or not minted:
@@ -300,7 +331,7 @@ def bot_author(app, token):
     try:
         number = session.get(f"{session.host.base()}/users/{urllib.parse.quote(login)}")[0].get("id")
     except provider.HostError as error:
-        raise Failure(f"the host gave no user {login}: {answer(error)}") from None
+        raise Failure(f"the host gave no user {login}: {answer(error)}", error.status, error.headers) from None
     except AttributeError:
         number = None
     if not isinstance(number, int):
@@ -330,6 +361,131 @@ def credentials(repo, cwd, author=False):
     named = bot_author(app, minted) if author else None
     store(app, repo, minted, expires_at, named)
     return minted, named
+
+
+def installation_token(app, repo, renew=False):
+    """(token, expires_at) of repo good for more than RENEW seconds: the cache's, else a new one,
+    stored; renew mints a new one whatever the cache holds."""
+    held = None if renew else cached(app, repo, time.time())
+    if held:
+        return held["token"], held["expires_at"]
+    minted, expires_at = mint(app, repo)
+    store(app, repo, minted, expires_at, cached_author(app, repo))
+    return minted, expires_at
+
+
+def cached_author(app, repo):
+    """The bot's [name, email] the cache's entry of repo holds, its token expired or not; None for none."""
+    try:
+        found = json.loads(cache_file(app, repo).read_text(encoding="utf-8")).get("author")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return found if is_author(found) else None
+
+
+def host_error(error):
+    """The provider.HostError of a Failure, keeping its status and headers."""
+    return provider.HostError(str(error), error.status, headers=error.headers)
+
+
+class Tokens:
+    """The token of each host request of epc. With the agents' app: the installation token of the
+    request's repo, renewed RENEW seconds before its expiry; the user's token for a request naming no
+    repo and for a read of a repo the installation leaves out, a write there refused naming the
+    install page. Without it: the user's token, each write refused in an agent session. Each
+    refusal and failure raises provider.HostError."""
+
+    def __init__(self, host, cwd=None):
+        self.host = host
+        # repo, lowered -> (its token, its expiry in epoch seconds), or the NotInstalled refusing it.
+        self.held = {}
+        # The user's token; (the bot's login, the owner's login) of GET /app; (the app's JWT, when signed).
+        self.user, self.names, self.signed = None, None, None
+        try:
+            self.app = find_app(*workspace_agent(cwd or os.getcwd()))
+            check_key(self.app)
+        except NoApp:
+            self.app = None
+        except Failure as error:
+            raise host_error(error) from None
+        if self.app is None:
+            self.user_token()
+
+    def user_token(self):
+        """The user's token, read once; refuses without one."""
+        if self.user is None:
+            self.user = self.host.token()
+            if self.user is None:
+                raise provider.HostError(self.host.no_token(), 200)
+        return self.user
+
+    @staticmethod
+    def refused(message):
+        """The HostError refusing a host write, recorded in REFUSED."""
+        REFUSED.append(message)
+        return provider.HostError(message, 403)
+
+    def token(self, repo, write):
+        """The token of a request to repo, None for one naming no repo; write: whether it writes."""
+        if self.app is None:
+            if write and in_session():
+                raise self.refused(f"writes nothing to {repo or 'the host'}: {NO_APP}")
+            return self.user_token()
+        if repo is None:
+            return self.user_token()
+        held = self.held.get(repo.lower())
+        if held is None or not isinstance(held, NotInstalled) and held[1] - time.time() <= RENEW:
+            held = self.mint(repo)
+        if isinstance(held, NotInstalled):
+            if write:
+                raise self.refused(str(held))
+            return self.user_token()
+        return held[0]
+
+    def mint(self, repo, renew=False):
+        """repo's entry of held, minted where renew or the cache holds no token for it."""
+        try:
+            token, expires_at = installation_token(self.app, repo, renew)
+            self.held[repo.lower()] = token, expiry(expires_at)
+        except NotInstalled as error:
+            self.held[repo.lower()] = error
+        except Failure as error:
+            raise host_error(error) from None
+        return self.held[repo.lower()]
+
+    def renew(self, repo):
+        """Mints a new token for repo after the host refused its token; whether repo takes the app's
+        token."""
+        if self.app is None or repo is None or isinstance(self.held.get(repo.lower()), NotInstalled):
+            return False
+        self.mint(repo, renew=True)
+        return True
+
+    def identity(self):
+        """(the agents' bot login, the login of the app's owner), read once; None without the app."""
+        if self.app is not None and self.names is None:
+            try:
+                self.names = identity(self.app)
+            except Failure as error:
+                raise host_error(error) from None
+        return self.names
+
+    def bot(self):
+        """The agents' bot login."""
+        return self.identity()[0]
+
+    def owner(self):
+        """The login of the app's owner; None without the app."""
+        return self.identity()[1] if self.app is not None else None
+
+    def jwt(self):
+        """The app's JWT, signed anew after JWT_REUSE seconds."""
+        if self.signed is None or time.time() - self.signed[1] > JWT_REUSE:
+            try:
+                self.signed = jwt(self.app), time.time()
+            except Failure as error:
+                raise host_error(error) from None
+        return self.signed[0]
 
 
 def token(repo, cwd):
