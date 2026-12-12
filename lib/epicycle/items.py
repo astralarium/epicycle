@@ -4,9 +4,9 @@ user, a named box under Needs attention and an assignment, and the epc watch tha
 answer a Decision. epc issue decide: a Decision of an issue. epc pr body: a PR's Delivers,
 Verification and Decisions from a file, its Review from the feature review's record. epc pr ready: a
 PR whose checks passed, or are pending and required by its base branch, whose Needs attention holds
-no unchecked item and whose records pass review.ready_gates, marked ready, a PR into a branch
-besides the default after that branch's open PR, its feature issue's status In review, and the epc
-watch that waits on it.
+no unchecked item and whose records pass review.ready_gates, marked ready, its Review from those
+records, a PR into a branch besides the default after that branch's open PR, its feature issue's
+status In review, and the epc watch that waits on it.
 
 Usage: epc pr view <item> [-R <owner>/<repo>] [--untrusted]
        epc issue view <item> [-R <owner>/<repo>] [--untrusted]
@@ -444,12 +444,22 @@ class Sections:
                 *(f"Decision {name}" for name in self.decisions)]
 
 
-def review_lines(session, pull):
-    """The lines of pull's Review: the rounds of its feature review's record, each ruling with its
-    reason."""
+def feature_rounds(session, pull):
+    """The rounds of pull's feature review, as its record holds them."""
     from epicycle import review
     _, data, _ = review.held_record(review.Review(session, pull, "feature", pull.reference))
-    return review.round_lines(data["rounds"] if data else [], item="- ")
+    return data["rounds"] if data else []
+
+
+def review_lines(rounds):
+    """The lines of a PR's Review: rounds, a feature review's, each ruling with its reason."""
+    from epicycle import review
+    return review.round_lines(rounds, item="- ")
+
+
+def review_words(rounds):
+    """The Review of rounds, as words."""
+    return f"Review of {plural(len(rounds), 'round')}" if rounds else "no Review"
 
 
 def pr_body(item, path, topic=None, repo_option=None, cwd=".", out=sys.stdout):
@@ -467,12 +477,11 @@ def pr_body(item, path, topic=None, repo_option=None, cwd=".", out=sys.stdout):
             raise Failure(f"{pull.reference} is the PR of {holder.reference}, whose Decisions sit on the issue; drop "
                           f"## Decisions from {path} and write each there: epc issue decide {fix_item(holder, cwd)} "
                           "<name> --file <file>")
-        review = review_lines(session, pull)
-        written = session.edit_body(repo, number, Edit(pull.reference, sections, review, topic))
+        rounds = feature_rounds(session, pull)
+        written = session.edit_body(repo, number, Edit(pull.reference, sections, review_lines(rounds), topic))
     except provider.HostError as error:
         raise Failure(f"{error}; rerun once the host answers") from None
-    rounds = sum(1 for line in review if not line.startswith(" "))
-    parts = [*sections.names(), f"Review of {plural(rounds, 'round')}" if rounds else "no Review"]
+    parts = [*sections.names(), review_words(rounds)]
     print(f"{pull.reference} {'wrote' if written else 'already holds'}: {', '.join(parts)}", file=out)
     return 0
 
@@ -512,8 +521,9 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     """Marks the PR named item ready, where its head's checks passed, or none failed and each
     pending one is a required check of its base branch, its Needs attention holds no unchecked item
     and its records pass review.ready_gates, read in the workspace holding cwd, and a base branch
-    besides the default holds an open PR: a draft or DRAFT_PREFIX title is made ready, then a Needs
-    attention ends in body.ready_line, naming that base PR, and the user is unassigned;
+    besides the default holds an open PR: a draft or DRAFT_PREFIX title is made ready, then one body
+    edit ends Needs attention in body.ready_line, naming that base PR, and writes Review of the
+    rounds the gates read, and the user is unassigned;
     its feature issue's status turns In review, best effort; then refreshes the lists of its epic.
     Once the PR is ready, prints the epc watch that waits on it from before the writes, last, a
     later failure included. The exit status."""
@@ -531,7 +541,7 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
             raise Failure(f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
                           "without write access; epc writes nothing there")
         from epicycle import review
-        held = review.ready_gates(session, details, cwd)
+        held, rounds = review.ready_gates(session, details, cwd)
         base, default = base_pull(session, details), session.default_branch(repo)
         if base is None and default and details.base != default:
             held.append(unopened_base(session, details))
@@ -559,8 +569,19 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
                                               if unprefixed else ""), file=out)
         try:
             line = body.ready_line(base and base.number)
-            if session.edit_body(repo, number, lambda text: body.put_ready(text, line)):
-                print(f"{details.reference} needs attention: {line}", file=out)
+            wrote = []
+
+            def edit(text):
+                readied = body.put_ready(text, line)
+                reviewed = body.with_section(readied, REVIEW, review_lines(rounds))
+                wrote[:] = [readied != text, reviewed != readied]
+                return reviewed
+
+            if session.edit_body(repo, number, edit):
+                if wrote[0]:
+                    print(f"{details.reference} needs attention: {line}", file=out)
+                if wrote[1]:
+                    print(f"{details.reference} wrote: {review_words(rounds)}", file=out)
             user = session.user
             if user is None:
                 print(f"{details.reference} left assignment alone: {NO_USER}", file=out)

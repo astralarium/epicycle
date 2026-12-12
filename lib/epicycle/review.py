@@ -709,9 +709,10 @@ def unreviewed(ws, pull, primary, start):
 
 
 def ready_gates(session, pull, cwd):
-    """The unmet gates of epc pr ready on pull, each naming its fix, read from epc's records alone:
-    check.merge passed on its head; its feature review's last round holding no blocking finding
-    ruled outside PASSING; each first-parent commit past that round passing unreviewed."""
+    """(the unmet gates of epc pr ready on pull, each naming its fix, the rounds of its feature
+    review they read), read from epc's records alone: check.merge passed on its head; its feature
+    review's last round holding no blocking finding ruled outside PASSING; each first-parent commit
+    past that round passing unreviewed."""
     root = layout.find_workspace(Path(cwd))
     if root is None:
         raise Failure(f"epc pr ready reads the records of the workspace holding {pull.repo}; run it there")
@@ -748,7 +749,7 @@ def ready_gates(session, pull, cwd):
     _, data, _ = held_record(Review(session, pull, "feature", item))
     rounds = data["rounds"] if data else []
     if not rounds:
-        return held + [f"no feature review round: record one: {record}"]
+        return held + [f"no feature review round: record one: {record}"], rounds
     last = f"round {len(rounds)} of the feature review"
     left = blocking_left(rounds)
     if left:
@@ -764,4 +765,4 @@ def ready_gates(session, pull, cwd):
         found = unreviewed(ws, pull, primary, reviewed)
         if found:
             held.append(f"commits past {last}: {', '.join(found)}: review them in a round: {record}")
-    return held
+    return held, rounds
