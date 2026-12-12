@@ -364,6 +364,15 @@ class HookCaseTest(unittest.TestCase):
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config as kit_config  # noqa: E402
+from epicycle import hooks as kit_hooks  # noqa: E402
+
+
+class PushRefusalTest(unittest.TestCase):
+    def test_pre_push_refuses_a_push_of_a_task_branch_naming_epc_task_finish(self):
+        refs = f"refs/heads/{TASK_BRANCH} {'1' * 40} refs/heads/{TASK_BRANCH} {'0' * 40}\n"
+        self.assertEqual(kit_hooks.push_refusals("origin", refs, lambda: "main"),
+                         [f"refusing refs/heads/{TASK_BRANCH} on origin: task branches stay local; land the task "
+                          "with epc task finish"])
 
 
 class ConfigTest(unittest.TestCase):

@@ -58,15 +58,24 @@ Workspace folder structure:
 | `epc update`                      | Update the epicycle workflow                     |
 | `epc doctor`                      | Check workflow setup                             |
 | `epc host setup`                  | Apply the repository settings on the git host    |
-| `epc worktree add`                | Start a feature or task worktree                 |
-| `epc worktree squash`             | Land a task onto the feature                     |
+| `epc worktree add`                | Start a feature worktree                         |
 | `epc worktree merge`              | Merge the base into the worktree                 |
 | `epc worktree remove`             | Remove a worktree                                |
 | `epc worktree list`               | List features and their state                    |
+| `epc task add`                    | Add a task to a feature issue                    |
+| `epc task edit`                   | Edit a task's title and section                  |
+| `epc task block`                  | Block a task on an issue                         |
+| `epc task unblock`                | Unblock a task                                   |
+| `epc task start`                  | Start a task worktree                            |
+| `epc task finish`                 | Land a task onto the feature                     |
+| `epc task cancel`                 | Cancel a task                                    |
 | `epc watch`                       | Wait for changes on the git host                 |
 | `epc pr view`, `epc issue view`   | View PRs or issues                               |
 | `epc pr needs`, `epc issue needs` | Raise an item for the user                       |
+| `epc issue decide`                | Record a Decision                                |
 | `epc pr ready`                    | Mark a PR ready to merge                         |
-| `epc plan post`                   | Post a plan's feature issues                     |
+| `epc plan add`                    | Post a plan's feature issues                     |
+| `epc plan move`                   | Move a feature to an epic or the backlog         |
+| `epc plan cancel`                 | Cancel a feature                                 |
 | `epc epic refresh`                | Update epic status                               |
 | `epc hook`, `epc guard`           | Run git hooks and agent guard                    |

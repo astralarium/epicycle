@@ -1,6 +1,6 @@
 """epc install in a task worktree of a repo new to the kit (bin/epc): the starter epicycle.json,
 the conventions block in AGENTS.md, the AGENTS.md import in CLAUDE.md and the hook shims, landed
-through epc worktree squash.
+through epc task finish.
 
 The kit is the working tree's bin/, lib/, hooks/, blocks/, agents/ and skills/ committed to a
 throwaway repository, tagged v0.1.0 and served by a local bare remote and file:// archives. Each
@@ -69,10 +69,10 @@ class InstallScaffoldTest(unittest.TestCase):
         config["repos"]["plain"].update(entry)
         (self.ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         self.epc("worktree", "add", "feat/x", cwd=self.ws)
-        self.epc("worktree", "add", "--task", "plain#1.1", "feat/x", cwd=self.ws)
+        self.epc("task", "start", "plain#1.1", "feat/x", cwd=self.ws)
         return self.ws / ".tasks" / "feat-x" / "plain-1.1" / "plain"
 
-    def test_a_repo_without_epicycle_json_lands_a_task_holding_its_epicycle_json_agents_md_block_and_claude_md_through_epc_worktree_add_epc_install_and_epc_worktree_squash(self):
+    def test_a_repo_without_epicycle_json_lands_a_task_holding_its_epicycle_json_agents_md_block_and_claude_md_through_epc_task_start_epc_install_and_epc_task_finish(self):
         checkout = self.task(check="true")
         result = self.epc("install", cwd=checkout)
         self.assertIn("epc: created epicycle.json\n", result.stdout)
@@ -83,7 +83,7 @@ class InstallScaffoldTest(unittest.TestCase):
             self.assertEqual((shims / name).read_text(), hooks.shim(name))
         git("add", "-A", cwd=checkout)
         git("commit", "-qm", "chore: take epicycle", cwd=checkout)
-        self.epc("worktree", "squash", "plain#1.1", "feat/x", "-m", "chore: take epicycle", cwd=self.ws)
+        self.epc("task", "finish", "plain#1.1", "-m", "chore: take epicycle", cwd=self.ws)
         feature = self.ws / "feat-x" / "plain"
         self.assertEqual(git("log", "-1", "--format=%B", cwd=feature), "chore: take epicycle\n\nTask: plain#1.1")
         self.assertEqual(git("show", "--name-only", "--format=", "HEAD", cwd=feature).split(),
@@ -99,15 +99,15 @@ class InstallScaffoldTest(unittest.TestCase):
         primary = self.ws / "main" / "plain"
         result = self.epc("install", cwd=primary, ok=False)
         self.assertEqual(result.stderr, "epc install: plain holds no epicycle.json; run epc install in a task "
-                                        "worktree: epc worktree add --task <task> <feature branch>\n")
+                                        "worktree: epc task start <task>\n")
         self.assertFalse((primary / "epicycle.json").exists())
 
-    def test_epc_install_in_a_feature_worktree_without_epicycle_json_refuses_and_names_epc_worktree_add_task(self):
+    def test_epc_install_in_a_feature_worktree_without_epicycle_json_names_epc_task_start_task(self):
         self.task(check="true")
         feature = self.ws / "feat-x" / "plain"
         result = self.epc("install", cwd=feature, ok=False)
         self.assertEqual(result.stderr, "epc install: plain holds no epicycle.json; run epc install in a task "
-                                        "worktree: epc worktree add --task <task> <feature branch>\n")
+                                        "worktree: epc task start <task>\n")
         self.assertEqual(git("status", "--porcelain", cwd=feature), "")
 
     def test_epc_install_carries_the_workspace_entrys_check_into_the_starter_epicycle_json(self):

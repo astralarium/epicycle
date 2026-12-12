@@ -3,7 +3,8 @@
 Usage: with HostStub() as host: host.issue("owner/repo", 7, "alice", ...); then run epc with
 host.env(), and with host.cli(folder) for a stub gh. host.requests holds each GET's path,
 host.writes each PATCH's, POST's, PUT's and DELETE's (path, data);
-host.down() answers every request 503 until host.down(False); host.refuse(path, status) answers
+host.down() answers every request 503 until host.down(False); host.cut() closes each answered GET's body
+halfway until host.cut(False); host.refuse(path, status) answers
 each PATCH, POST, PUT and DELETE of path status until host.refuse(path, None); host.deny(path, status, message)
 answers each GET of path status and message until host.deny(path, None). host.now, an ISO 8601 UTC time,
 is the host's clock: each answer's Date and each write's stamp; None follows the real clock.
@@ -44,7 +45,8 @@ class Handler(BaseHTTPRequestHandler):
     called with its data, (status, answer); a PUT and a DELETE answer server.puts[path] and
     server.deletes[path] alike.
     server.after[path] runs once after the next GET of
-    path; server.down answers 503; server.refused[path] answers each write of path its status;
+    path; server.down answers 503; server.cut closes each answered GET's body halfway;
+    server.refused[path] answers each write of path its status;
     server.status_refused, paths, a PATCH of its status 422; server.denied[path] each GET of path past
     its first answered ones."""
 
@@ -97,7 +99,8 @@ class Handler(BaseHTTPRequestHandler):
         if link:
             self.send_header("Link", link)
         self.end_headers()
-        self.wfile.write(body)
+        if self.send_body(body):
+            return
         for action in self.server.after.pop(path, ()):
             action()
 
@@ -148,7 +151,15 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        self.send_body(body)
+
+    def send_body(self, body):
+        """Writes body, a GET's half of it and closes the connection while server.cut; True where cut."""
+        cut = self.server.cut and self.command == "GET"
+        self.wfile.write(body[:len(body) // 2] if cut else body)
+        if cut:
+            self.close_connection = True
+        return cut
 
     def log_message(self, *args):
         pass
@@ -166,6 +177,7 @@ class HostStub:
         self.server = Server(("127.0.0.1", 0), Handler)
         self.server.answers, self.server.requests, self.server.writes, self.server.after = {}, [], [], {}
         self.server.down, self.server.posts, self.server.refused, self.server.deletes = False, {}, {}, {}
+        self.server.cut = False
         self.server.denied, self.server.puts, self.server.patches = {}, {}, {}
         self.server.status_refused = set()
         self.server.patch, self.server.stub = self.patch, self
@@ -202,6 +214,10 @@ class HostStub:
     def down(self, down=True):
         """Answers every request 503 while down."""
         self.server.down = down
+
+    def cut(self, cut=True):
+        """Closes each GET's answer halfway through its body while cut."""
+        self.server.cut = cut
 
     def refuse(self, path, status=500):
         """Answers each PATCH, POST, PUT and DELETE of path status; None answers them again."""

@@ -21,11 +21,12 @@ current. A result a subagent reports counts once you, or your landing's hook, re
 
 ## Sizing
 
-The plan skill sizes scope. A change is a feature of one task, `<repo>#0.1`, and opens no feature
+The plan skill sizes scope. A patch is a feature of one task, `<repo>#0.1`, and opens no feature
 issue: its PR is its record, with an `Epic: #<n>` line where it belongs to an epic,
-`Epic: <owner>/<repo>#<n>` for an epic in another repo. A second task opens its issue:
-`epc plan post` in an epic, else `gh issue create` titled as a feature's; `<repo>#0.1` keeps its
-id; the next task is `<repo>#<n>.1`.
+`Epic: <owner>/<repo>#<n>` for an epic in another repo. A second task opens its issue with
+`epc plan add <epic> --pr <pr>`, or `epc plan add --backlog --pr <pr>` outside an epic:
+`<repo>#0.1` becomes `<repo>#<n>.1`, checked at its landed commit; the next task comes through
+`epc task add`.
 
 ## Plan
 
@@ -36,8 +37,8 @@ question goes back to the planner, as the plan skill's Sizing says.
 ## Stacking
 
 A feature waiting on review or merge blocks nothing: the next feature stacks on its branch
-(`epc worktree add <branch> --base <parent>`). It takes the parent's new landings through
-`epc worktree merge <branch>`; a moved `main` reaches it through its parent:
+(`epc worktree add <n>`, its Base line naming the parent). It takes the parent's new landings
+through `epc worktree merge <branch>`; a moved `main` reaches it through its parent:
 `epc worktree merge <parent>` first. Wait only when all planned work is the user's.
 
 ## Task loop
@@ -46,29 +47,29 @@ Run `epc sync` at the start of each session. Before a feature's first task, the 
 passes in its worktree and the epic preconditions `AGENTS.md` names hold. Each screen the
 feature needs is accepted, where `AGENTS.md` names accepted designs; else the design skill
 proposes it and its acceptance goes to the user as an item. `epc` warns at each checkout it adds
-where a repo holds no `check.commit`; on it, raise one `epc pr needs` item per repo once the
-first squash opens the draft PR, proposing a `check.commit`: the verify skill's check, where it
+where a repo holds no `check.commit`; on it, raise the `epc pr needs` item `check` per repo once
+the first landing opens the draft PR, proposing a `check.commit`: the verify skill's check, where it
 gives one. Where neither gives a check, skip the base check; each task's check and `check.merge`
 are the tasks' tests. Independent tasks with disjoint files run at once; the rest in plan order.
-Worktrees: a feature's `epc worktree add <branch> [--base <ref>] [--repo <name>]`; a task's
-`epc worktree add --task <repo>#<n>.<k> <branch> [--title <title>]`, the title for a fix task.
+Worktrees: a feature's `epc worktree add <n>`, a patch's `epc worktree add <branch>`; a task's
+`epc task start <repo>#<n>.<k>`, a patch's `epc task start <repo>#0.1 <branch>`; a fix task takes
+its line from `epc task add` first.
 
 1. **Implement.** A worker-tier `implementer` commits each step on the task branch; where the
    pre-commit hook runs `check.commit`, each commit, the landing's included, runs the check.
 2. **Check.** Rerun any other check on the task's head; the implementer gets a failure verbatim.
 3. **Review.** A fresh worker-tier `reviewer` reviews the task branch's range against the
-   current feature issue; a change, against its brief.
+   current feature issue; a patch, against its brief.
 4. **Settle.** The implementer answers each blocking finding; the same reviewer confirms,
    up to three rounds. Advisory findings get one pass. A disputed finding closes only on
    spec text, a test or a measurement.
-5. **Land.** `epc worktree squash <task> <branch> -m <message>`. A failed squash leaves the
-   feature branch unchanged: the implementer merges the feature branch into the task branch and
-   fixes it there, the reviewer confirms once, and the squash reruns. Right after the squash
-   opens a change's PR, write into its body the goal, verification and, where it belongs to an
-   epic, its Epic line.
+5. **Land.** `epc task finish <task> -m <message>`. A failed landing leaves the feature branch
+   unchanged: the implementer merges the feature branch into the task branch and fixes it there,
+   the reviewer confirms once, and the landing reruns. Right after the landing opens a patch's
+   PR, write into its body the goal, verification and, where it belongs to an epic, its Epic line.
 
 Briefs name the task, `<repo>#<n>.<k>`, and its repo's issue, and point at files; a fix brief
-adds the findings by ID. A change's brief carries its goal and acceptance tests. A review brief
+adds the findings by ID. A patch's brief carries its goal and acceptance tests. A review brief
 sets goal and scope and lets the reviewer explore.
 
 ## Stop rules
@@ -81,29 +82,33 @@ Each route runs once per task:
   or a fix undoes an earlier one. A fresh senior-tier `reviewer` rules on the goal, the spec
   text and both positions; the implementer fixes what it upholds; that reviewer confirms once.
 - **Stuck check**: a repeated failure or a third red check. One senior-tier `implementer` pass.
-- **Re-plan**: the implementer needs files outside the task. Re-scope or split the task in
-  the feature issue, which a change opens first, and restart it.
+- **Re-plan**: the implementer needs files outside the task. Re-scope it with `epc task edit` or
+  split it with `epc task add` and restart it; a patch splits after `epc task finish`, then
+  `epc plan add <epic> --pr <pr>`; `epc task cancel <task> --reason <text>` ends a dropped task.
 
-A task open after its route keeps its folder, branch and In progress line; `epc issue needs`
-on the feature issue puts the open finding to the user. Tasks independent of it go on.
+A task open after its route keeps its folder, branch and In progress line; `epc issue needs` on the
+feature issue puts the open finding to the user. Tasks independent of it go on. A task waiting on
+another issue or PR takes `epc task block <task> <item>`, `epc task unblock <task>` once it clears.
 
 ## Final review
 
 At each feature's end, after `check.merge`, before the PR is marked ready. Each iteration runs a
-senior-tier and a worker-tier `reviewer` in parallel at high effort. Merge their blocking
-findings by root cause into fix tasks; a change opens its issue before its first fix task.
-Advisory findings get one pass. Each fix task, the advisory pass's included, runs the task loop
-with a senior-tier `reviewer` given the finding and the feature's Decisions. The first iteration
-reviews `<base>..<branch>`; each later one the previous iteration's fix range and what it
-touches. The review ends at an iteration with no blocking findings. Once their count stops
-falling, a finding reopens, a fix undoes an earlier one, or a fifth iteration ends with one,
-those left go to the user as an item in the PR.
+senior-tier and a worker-tier `reviewer` in parallel at high effort. Merge their blocking findings
+by root cause into fix tasks; a patch opens its issue with `epc plan add <epic> --pr <pr>` before
+its first fix task. Advisory findings get one pass. Each fix task, the advisory pass's included,
+runs the task loop with a senior-tier `reviewer` given the finding and the feature's Decisions. The
+first iteration reviews `<base>..<branch>`; each later one the previous iteration's fix range and
+what it touches. The review ends at an iteration with no blocking findings. Once their count stops
+falling, a finding reopens, a fix undoes an earlier one, or a fifth iteration ends with one, those
+left go to the user as an item in the PR.
 
 ## The user's items
 
-- `epc pr needs <n> <item>` puts an item due before the merge to the user; `epc issue needs`
-  one due after it (publishing, a release, a repository setting) or a blocked task's.
-  `epc pr needs <n> --done` and `epc issue needs <n> --done` check an item once answered.
+- `epc pr needs <n> --ask <name> <text>` puts an item due before the merge to the user;
+  `epc issue needs` puts one due after it (publishing, a release, a repository setting) on the epic
+  or a question issue, and one for a task held after its route on the feature issue. Once answered,
+  `epc pr needs <n> --done <name> [<answer>]` or `epc issue needs` checks it, the answer recorded as
+  the Decision `<name>`; `epc issue decide <n> <name> --file <file>` records any other Decision.
 - An item is a short line, each further line of its text a sub-bullet. A user-verified task runs
   the task loop; its check is an item, its sub-bullets what to try, where and what passes.
 - While a PR or issue is the user's, `epc watch` runs in the background, whatever else runs:
@@ -130,8 +135,8 @@ Work on the repo's own branches. Leave the bookkeeping the conventions block lis
    or into the epic's Decisions, so briefs point at open issues and docs.
 2. `check.merge`, then the final review; after its last fix task, `check.merge` on the head.
 3. Make the PR body final from `templates/pr.md`: read it (`epc pr view <n>`) right before
-   the write (`gh pr edit <n> --body-file -`), keeping its Epic line, `epc`'s Feature line and
-   its checked boxes. Its Review section holds each ruling with its evidence.
+   the write (`gh pr edit <n> --body-file -`), keeping its Closes and Epic lines, which open it,
+   and its checked boxes. Its Review section holds each ruling with its evidence.
 4. `epc pr ready <n>`; where it refuses on a pending check, `epc watch --pr <n>`, then
    `epc pr ready <n>` again. Once it marks the PR ready, arm the command it prints last.
 5. The user merges; then `epc sync`. Its line `<epic> closed: its features merged` closes the

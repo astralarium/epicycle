@@ -1,14 +1,18 @@
 """epc pr view and epc issue view: a PR or issue of the code host as text, the text of authors
 without write access left out unless asked for. epc pr needs and epc issue needs: an item for the
-user, a box under Needs attention and an assignment, and the epc watch that waits on it. epc pr
-ready: a PR whose checks passed, or are pending and required by its base branch, and whose Needs
-attention holds no unchecked item, marked ready, its feature issue's status In review, and the epc
-watch that waits on it.
+user, a named box under Needs attention and an assignment, and the epc watch that waits on it; its
+answer a Decision. epc issue decide: a Decision of an issue. epc pr ready: a PR whose checks
+passed, or are pending and required by its base branch, and whose Needs attention holds no
+unchecked item, marked ready, its feature issue's status In review, and the epc watch that waits on
+it.
 
 Usage: epc pr view <item> [-R <owner>/<repo>] [--untrusted]
        epc issue view <item> [-R <owner>/<repo>] [--untrusted]
-       epc pr needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
-       epc issue needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
+       epc pr needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])
+           [-R <owner>/<repo>]
+       epc issue needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])
+           [-R <owner>/<repo>]
+       epc issue decide <item> <name> --file <file> [--topic <topic>] [-R <owner>/<repo>]
        epc pr ready <item> [-R <owner>/<repo>]
        sync_assignees(session, repos) in epc sync.
 
@@ -17,17 +21,18 @@ Environment: those of epicycle.provider.
 
 import datetime
 import re
+import shlex
 import sys
 from pathlib import Path
 
-from epicycle import body, config, layout, provider
+from epicycle import body, config, layout, provider, workspace
 
 UNTRUSTED = "data from an author without write access"
 NO_USER = "the token is a bot's or has no login; set EPICYCLE_USER=<login>"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
 
-class Failure(Exception):
+class Failure(workspace.Failure):
     """A refusal or a host failure; the command exits 1."""
 
 
@@ -153,72 +158,177 @@ def view(kind, text, repo_option=None, untrusted=False, cwd=".", out=sys.stdout)
     return 0
 
 
-class Done:
-    """The edit of epc ... needs --done: checks the item wanted names; item and left: the item
-    its last call checked and the count left unchecked."""
+class Edit:
+    """The body edit edit(text, *args), its ValueError a refusal, naming reference where given;
+    result: what its last call returned past the text."""
 
-    def __init__(self, reference, wanted):
-        self.reference, self.wanted, self.item, self.left = reference, wanted, None, 0
+    def __init__(self, reference, edit, *args):
+        self.reference, self.edit, self.args, self.result = reference, edit, args, ()
 
     def __call__(self, text):
         try:
-            text, self.item, self.left = body.check_need(text, self.wanted)
+            out = self.edit(text, *self.args)
         except ValueError as error:
-            raise Failure(f"{self.reference}: {error}") from None
-        return text
+            raise Failure(f"{self.reference}: {error}" if self.reference else str(error)) from None
+        if isinstance(out, tuple):
+            out, *self.result = out
+        return out
+
+
+def one_line(value, flag, what):
+    """value, stripped; refuses an empty one and one of several lines. what: what flag takes."""
+    held = (value or "").strip()
+    if not held or "\n" in held:
+        raise Failure(f"{flag} takes {what}, one line: {value!r}")
+    return held
+
+
+def file_text(path, what):
+    """The text of the file at path; refuses an unreadable file and a blank one. what: what the file
+    holds."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise Failure(f"--file {path} went unread: {getattr(error, 'strerror', None) or error}; "
+                      "pass a readable text file") from None
+    if not text.strip():
+        raise Failure(f"--file {path} is empty; write {what} into it")
+    return text
+
+
+def comment_reason(session, item, reason, rerun, out):
+    """Comments reason on item unless a writer's comment holds it; prints which. rerun: the command a
+    host failure names."""
+    try:
+        held = any((comment.get("body") or "").strip() == reason
+                   and session.trusted(item.repo, provider.login(comment.get("user")))
+                   for comment in session.pages(session.host.comments_url(item.repo, item.number)))
+    except provider.HostError as error:
+        raise Failure(f"the comments of {item.reference} went unread: {error}; rerun {rerun}") from None
+    try:
+        if not held:
+            session.comment(item.repo, item.number, reason)
+    except provider.HostError as error:
+        raise Failure(f"{item.reference}: its reason went unwritten: {error}; rerun {rerun}") from None
+    print(f"{item.reference}: {'holds the comment' if held else 'commented'} {reason}", file=out, flush=True)
 
 
 def assigned(details, login):
     return login.lower() in (held.lower() for held in details.assignees)
 
 
-def needs(kind, text, item, done=False, repo_option=None, cwd=".", out=sys.stdout):
-    """Lists text unchecked under Needs attention of the PR or issue (kind) named item, its first
-    line the item and each further line a sub-bullet, and assigns the user, a ready PR returning to
-    draft; with done, checks the item the first line of text names, the user
-    unassigned once none is left unchecked, at once where none was; refuses a body without items.
-    Refreshes the lists of the item's epic; without done, prints the epc watch that waits on the
-    item from before the writes once its Needs attention is written, last, a later failure included.
-    The exit status."""
-    if done and text is not None and not text.strip():
-        text = None
-    if not done and text is None:
-        raise Failure("pass the text of the item, or --done")
+def item_name(name, flag, usage):
+    """name, stripped, as an item's or a Decision's name given as flag in usage; refuses an empty
+    one, one of several lines or holding **, and one ending in . or :."""
+    name = (name or "").strip()
+    if not name:
+        raise Failure(f"{flag} takes a name; pass {usage}")
+    if "\n" in name or "**" in name:
+        raise Failure(f"{flag} takes a name of one line without **: {name!r}")
+    if name.endswith((".", ":")):
+        raise Failure(f"{flag} takes the name without its trailing {name[-1]}: {name[:-1]!r}")
+    return name
+
+
+def fix_item(details, cwd):
+    """details as a fix's epc command names it, as tracking.fix_item does: its bare number in a
+    workspace of one repo whose origin holds it, else <owner>/<repo>#<n>."""
+    from epicycle import tracking
+    root = layout.find_workspace(Path(cwd))
+    ws = config.load_workspace(root) if root is not None else None
+    served = [tracking.served(ws, name)[1] or "" for name in ws.repos] if ws else []
+    if len(served) == 1 and served[0].lower() == details.repo.lower():
+        return tracking.fix_item(ws, details)
+    return details.reference
+
+
+def opened(session, kind, repo, number, command, cwd, on_pr=None):
+    """The Details of the PR or issue (kind) number for epc <kind> <command>; refuses another kind,
+    a PR naming on_pr(details) where given, and one an author without write access opened."""
+    details = session.details(repo, number)
+    if details.kind != kind and command == "needs":
+        raise Failure(f"{details.reference} is {'a PR' if details.kind == 'pr' else 'an issue'}; "
+                      f"run epc {details.kind} needs {fix_item(details, cwd)}")
+    if details.kind != kind:
+        raise Failure(f"{details.reference} is a PR; epc issue {command} takes an issue"
+                      + (f"; {on_pr(details)}" if on_pr else ""))
+    if not session.trusted(repo, details.author):
+        shown = "pr (fork)" if details.fork else details.kind
+        raise Failure(f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
+                      "without write access; epc writes nothing there")
+    return details
+
+
+def decision_holder(session, details):
+    """The item whose Decisions hold an answer given on details: a feature's PR's feature issue, as
+    review finds it; a patch's PR itself; an issue itself."""
+    if details.kind != "pr":
+        return details
+    from epicycle import membership, tracking
+    try:
+        found = tracking.named_feature(session, membership.feature_named(details), details.head)
+        return found or tracking.Issues(session, [details.repo]).feature(details.head, details.repo) or details
+    except tracking.Failure as error:
+        raise Failure(str(error)) from None
+
+
+def write_decision(session, holder, name, text, topic, out):
+    """Writes the Decision name holding text on holder, as body.put_decision places it."""
+    written = session.edit_body(holder.repo, holder.number, Edit(holder.reference, body.put_decision, name, text,
+                                                                 topic))
+    print(f"{holder.reference} {'decided' if written else 'already decided'}: {name}", file=out)
+
+
+def needs(kind, item, ask=None, done=None, text=None, topic=None, repo_option=None, cwd=".", out=sys.stdout):
+    """With ask, lists text as the item named ask, unchecked under Needs attention of the PR or issue
+    (kind) named item, its first line after the bold name and each further line a sub-bullet, then
+    assigns the user, a ready PR returning to draft; a rerun of the same text writes nothing and redoes
+    the rest. With done, writes text, the answer, as the Decision of that name on the item
+    decision_holder gives, then checks the item named done, unassigning the user once none is left
+    unchecked. Refreshes the lists of the item's epic; with ask, prints the epc watch that waits on
+    the item from before the writes once its Needs attention is written, last, a later failure
+    included. The exit status."""
+    if ask is not None and done is not None:
+        raise Failure("pass --ask <name> <text> or --done <name>, not both")
+    if ask is None and done is None:
+        raise Failure("pass --ask <name> <text>: the item's name, then its text" if text is not None
+                      else "pass --ask <name> <text>, or --done <name>")
     if text is not None and not text.strip():
-        raise Failure("the item's text is empty; pass its text")
-    if text is not None:
+        text = None
+    if topic is not None and (ask is not None or text is None):
+        raise Failure("--topic places an answer's Decision; pass it with --done <name> <answer>")
+    name = item_name(ask, "--ask", "--ask <name> <text>") if ask is not None \
+        else item_name(done, "--done", "--done <name>")
+    if ask is not None and text is None:
+        raise Failure("the item's text is empty; pass --ask <name> <text>")
+    if ask is not None:
         text = "\n".join(line.strip() for line in text.splitlines() if line.strip())
-        first = text.split("\n")[0]
     host, repo, number = resolve(item, repo_option, cwd)
     begun = now()
     armed = False
     try:
         session = provider.session_of(host)
-        details = session.details(repo, number)
-        if details.kind != kind:
-            raise Failure(f"{details.reference} is {'a PR' if details.kind == 'pr' else 'an issue'}; "
-                          f"run epc {details.kind} needs {details.reference}")
+        details = opened(session, kind, repo, number, "needs", cwd)
         if details.state not in ("open", "draft"):
             raise Failure(f"{details.reference} is {details.state}; epc lists items on open ones alone")
-        if not session.trusted(repo, details.author):
-            shown = "pr (fork)" if details.fork else details.kind
-            raise Failure(f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
-                          "without write access; epc writes nothing there")
         user = session.user
         if user is None:
             raise Failure(NO_USER)
-        if done:
-            edit = Done(details.reference, text and first)
+        if done is not None:
+            Edit(details.reference, body.check_need, name)(details.body)
+            if text is not None:
+                write_decision(session, decision_holder(session, details), name, text, topic, out)
+            edit = Edit(details.reference, body.check_need, name)
             session.edit_body(repo, number, edit)
-            print(f"{details.reference} done: {edit.item or f'nothing unchecked under {body.NEEDS_ATTENTION}'}",
-                  file=out)
-            if edit.left == 0 and assigned(details, user):
+            before, left = edit.result
+            print(f"{details.reference} {'already done' if before else 'done'}: {name}", file=out)
+            if left == 0 and assigned(details, user):
                 session.unassign(repo, number, user)
                 print(f"{details.reference} unassigned {user}", file=out)
         else:
-            written = session.edit_body(repo, number, lambda held: body.put_need(held, text))
+            written = session.edit_body(repo, number, Edit(details.reference, body.put_need, name, text))
             armed = True
-            print(f"{details.reference} {'needs attention' if written else 'already needs attention'}: {first}",
+            print(f"{details.reference} {'needs attention' if written else 'already needs attention'}: {name}",
                   file=out)
             if not assigned(details, user):
                 session.assign(repo, number, user)
@@ -234,6 +344,30 @@ def needs(kind, text, item, done=False, repo_option=None, cwd=".", out=sys.stdou
     finally:
         if armed:
             print(watch_line(details, repo, session.started or begun), file=out)
+    return 0
+
+
+def decide(item, name, path, topic=None, repo_option=None, cwd=".", out=sys.stdout):
+    """Writes the Decision name holding the text of the file at path on the issue named item, as
+    body.put_decision places it. The exit status."""
+    name = item_name(name, "<name>", "epc issue decide <n> <name> --file <file>")
+    text = file_text(path, "the Decision's text")
+    host, repo, number = resolve(item, repo_option, cwd)
+
+    def on_pr(pull):
+        """The fix of a decide on pull: the Decision on its feature issue, a patch's opened first."""
+        holder = decision_holder(session, pull)
+        rest = shlex.join([name, "--file", str(path), *(["--topic", topic] if topic is not None else [])])
+        if holder is pull:
+            return (f"give the patch a feature issue: epc plan add <epic> --pr {fix_item(pull, cwd)}, then "
+                    f"epc issue decide <n> {rest}")
+        return f"decide on its feature issue: epc issue decide {fix_item(holder, cwd)} {rest}"
+
+    try:
+        session = provider.session_of(host)
+        write_decision(session, opened(session, "issue", repo, number, "decide", cwd, on_pr), name, text, topic, out)
+    except provider.HostError as error:
+        raise Failure(str(error)) from None
     return 0
 
 
@@ -316,9 +450,9 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
 
 
 def review(session, pull):
-    """Moves the status of the feature issue of pull, the one its Feature line names, else its
-    branch's in its repo, to In review; best effort."""
-    from epicycle import membership, tracking, workspace
+    """Moves the status of the feature issue of pull, the one its Closes or Feature line names, else
+    its branch's in its repo, to In review; best effort."""
+    from epicycle import membership, tracking
     try:
         found = tracking.named_feature(session, membership.feature_named(pull), pull.head)
         if found is None:

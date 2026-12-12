@@ -179,13 +179,14 @@ class Releases:
             (self.cache / f"{commit}.tar.gz").unlink()
 
     def download(self, commit):
+        import http.client
         import urllib.error
         import urllib.request
         url = self.archive.format(commit=commit)
         try:
             with urllib.request.urlopen(url, timeout=120) as response:
                 return response.read()
-        except (urllib.error.URLError, OSError, ValueError) as error:
+        except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as error:
             raise Failure(f"cannot download {url}: {error}")
 
     def store(self, name, data):

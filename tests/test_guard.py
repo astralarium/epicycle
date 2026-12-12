@@ -599,7 +599,7 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stderr.strip(), "Blocked by epc guard: git reset --hard discards uncommitted "
                                                 "work in the primary checkout; commit work in a task worktree: "
-                                                "epc worktree add --task <task> <feature> (AGENTS.md, Git).")
+                                                "epc task start <task> (AGENTS.md, Git).")
 
 
 class RuleTest(unittest.TestCase):
@@ -807,12 +807,20 @@ class RuleTest(unittest.TestCase):
         for command in ("git merge main", "git pull origin main"):
             self.assert_blocked_naming(command, FEATURE, "epc worktree merge <feature> [<base>]")
 
-    def test_the_guard_blocks_git_checkout_main_git_checkout_dash_git_checkout_b_fix_x_and_git_checkout_detach_in_the_primary_checkout_a_feature_worktree_and_a_peer_naming_epc_worktree_add_branch(self):
-        for cwd in (MAIN, FEATURE, FEATURE_PEER):
+    def test_the_guard_blocks_git_checkout_main_git_checkout_dash_git_checkout_b_fix_x_and_git_checkout_detach_in_the_primary_checkout_and_a_feature_worktree_naming_epc_worktree_add_branch(self):
+        for cwd in (MAIN, FEATURE):
             for command in ("git checkout main", "git checkout -", "git checkout -b fix/x", "git checkout --detach"):
                 with self.subTest(command=command, cwd=str(cwd.relative_to(TMP))):
                     self.assert_blocked_naming(command, cwd, "changes the checkout's branch in ")
                     self.assert_blocked_naming(command, cwd, "; run epc worktree add <branch>")
+
+    def test_the_guard_blocks_git_switch_main_and_git_checkout_main_in_a_peer_naming_epc_worktree_add_branch_repo_repo(self):
+        for peer in (FEATURE_PEER, TASK_PEER):
+            for command in ("git switch main", "git checkout main", "git checkout -b fix/x",
+                            "git checkout --detach", "git checkout -"):
+                with self.subTest(command=command, cwd=str(peer.relative_to(TMP))):
+                    self.assert_blocked_naming(command, peer, "changes the checkout's branch in a peer; "
+                                                              "run epc worktree add <branch> --repo <repo> (")
 
     def test_the_guard_passes_git_checkout_main_in_a_task_worktree(self):
         self.assert_verdicts([(0, "git checkout main", TASK), (0, "git checkout -b fix/x", TASK)])
@@ -840,12 +848,13 @@ class RuleTest(unittest.TestCase):
         self.assert_blocked_naming("gh issue view 3 --json latestReviews", TASK, "run epc issue view <n>")
         self.assert_verdicts([(0, "gh pr view 12 --json title,body", cwd) for cwd in self.checkouts()])
 
-    def test_the_guard_blocks_git_worktree_remove_force_of_a_task_worktree_as_discarding_the_removed_checkouts_uncommitted_work_and_passes_git_worktree_remove_force_of_a_folder_outside_the_workspace_and_git_worktree_remove_of_a_task_worktree(self):
+    def test_the_guard_blocks_git_worktree_remove_force_of_a_task_worktree_naming_epc_worktree_remove(self):
         self.assert_blocked_naming(f"git worktree remove --force {TASK}", MAIN,
                                    "git worktree remove --force of a task worktree discards the removed checkout's "
-                                   "uncommitted work in "
-                                   "the primary checkout; run epc worktree remove <branch>, or --task <task> "
-                                   "<feature>")
+                                   "uncommitted work in the primary checkout; run epc worktree remove <branch> or "
+                                   "<task>")
+
+    def test_the_guard_blocks_git_worktree_remove_force_of_a_workspace_checkout_and_passes_one_outside_the_workspace_and_one_without_force(self):
         self.assert_verdicts([(2, "git worktree remove -f ../../.tasks/epic-01-data/1/app", MAIN),
                               (2, f"git worktree remove --force {FEATURE_PEER}", LIB),
                               (0, f"git worktree remove --force {PLAIN}", MAIN),
@@ -854,9 +863,14 @@ class RuleTest(unittest.TestCase):
                               (0, f"git worktree remove --force {TASK / 'src'}", MAIN),
                               (0, 'git worktree remove --force "$wt"', MAIN)])
 
-    def test_the_guard_blocks_git_commit_in_the_primary_checkout_naming_epc_worktree_add_task_task_feature(self):
+    def test_the_guard_blocks_git_commit_in_the_primary_checkout_naming_epc_task_start_task(self):
         self.assert_blocked_naming("git commit -m x", MAIN, "git commit adds a commit in the primary checkout; "
-                                                            "run epc worktree add --task <task> <feature>")
+                                                            "run epc task start <task>")
+
+    def test_the_guard_blocks_git_stash_in_the_primary_checkout_naming_epc_task_start_task(self):
+        self.assert_blocked_naming("git stash", MAIN, "git stash uses the one stash list every worktree shares in the "
+                                                      "primary checkout; commit work in a task worktree: "
+                                                      "epc task start <task>")
 
     def test_the_guard_blocks_git_pull_in_the_primary_checkout_naming_git_pull_ff_only_and_in_a_feature_worktree_naming_epc_worktree_merge(self):
         self.assert_blocked_naming("git pull", MAIN, "in the primary checkout; run git pull --ff-only")
@@ -871,15 +885,38 @@ class RuleTest(unittest.TestCase):
         self.assert_blocked_naming("git checkout main", MAIN, "in the primary checkout; run epc worktree add <branch> "
                                                               "(AGENTS.md")
 
-    def test_the_guard_blocks_git_stash_in_a_feature_worktree_naming_epc_worktree_add_task_task_feature_and_in_a_task_worktree_naming_a_commit_on_its_branch(self):
-        self.assert_blocked_naming("git stash", FEATURE, "in a feature worktree; commit work in a task worktree: "
-                                                         "epc worktree add --task <task> <feature>")
+    def test_the_guard_blocks_git_stash_in_a_task_worktree_naming_a_commit_on_its_branch(self):
         self.assert_blocked_naming("git stash", TASK, "in a task worktree; commit work in progress on its branch")
 
-    def test_the_guard_blocks_git_stash_git_reset_hard_git_checkout_f_and_git_switch_f_in_a_peer_naming_the_users_discard(self):
+    def test_the_guard_blocks_git_stash_git_reset_hard_git_checkout_f_and_git_switch_f_in_a_feature_worktree_as_the_users_to_move_or_discard(self):
+        for command in ("git stash", "git reset --hard", "git checkout -f", "git switch -f"):
+            with self.subTest(command=command):
+                self.assert_blocked_naming(command, FEATURE, "in a feature worktree; its uncommitted work is "
+                                                             "the user's to move or discard (")
+
+    def test_the_guard_blocks_git_clean_f_in_a_peer_and_in_a_feature_worktree_naming_the_files_as_the_users(self):
+        for cwd, kind in ((FEATURE, "a feature worktree"), (FEATURE_PEER, "a peer"), (TASK_PEER, "a peer")):
+            for command in ("git clean -f", "git clean -fdx"):
+                with self.subTest(command=command, cwd=str(cwd.relative_to(TMP))):
+                    self.assert_blocked_naming(command, cwd, f"git clean -f deletes untracked files in {kind}; "
+                                                             "the files are the user's to delete (")
+
+    def test_the_guard_blocks_git_clean_f_in_the_primary_checkout_naming_git_clean_n(self):
+        self.assert_blocked_naming("git clean -f", MAIN, "in the primary checkout; list the files with git clean -n (")
+
+    def test_the_guard_blocks_git_stash_in_a_peer_naming_the_peers_uncommitted_work_as_the_users_to_discard(self):
         for peer in (FEATURE_PEER, TASK_PEER):
-            for command in ("git stash", "git reset --hard", "git checkout -f", "git switch -f"):
-                self.assert_blocked_naming(command, peer, "in a peer; the user discards it (")
+            with self.subTest(cwd=str(peer.relative_to(TMP))):
+                self.assert_blocked_naming("git stash", peer, "git stash uses the one stash list every worktree shares "
+                                                              "in a peer; its uncommitted work is the user's to "
+                                                              "discard (")
+
+    def test_the_guard_blocks_git_reset_hard_git_checkout_f_and_git_switch_f_in_a_peer_naming_the_peers_uncommitted_work_as_the_users_to_discard(self):
+        for peer in (FEATURE_PEER, TASK_PEER):
+            for command in ("git reset --hard", "git checkout -f", "git switch -f"):
+                with self.subTest(command=command, cwd=str(peer.relative_to(TMP))):
+                    self.assert_blocked_naming(command, peer, "in a peer; its uncommitted work is the user's "
+                                                              "to discard (")
 
     def test_the_guard_blocks_git_merge_feat_x_in_the_primary_checkout_naming_epc_pr_ready_n(self):
         self.assert_blocked_naming("git merge feat/x", MAIN, "in the primary checkout; the merge is the user's: "
@@ -922,10 +959,10 @@ class RuleTest(unittest.TestCase):
                                               f"epc setup --apply <<'EOF'\n{answers}\nEOF",
                                               f"echo '{answers}' | epc setup --apply", "epc setup --end lib")])
 
-    def test_the_guard_passes_epc_plan_post(self):
+    def test_the_guard_passes_epc_plan_add(self):
         self.assert_verdicts([(0, command, cwd) for cwd in (*self.checkouts(), WS, PLAIN)
-                              for command in ("epc plan post 33 a.md b.md",
-                                              "epc plan post owner/repo#33 --before 12 --close 9 --close 10 a.md")])
+                              for command in ("epc plan add 33 a.md b.md", "epc plan add owner/repo#33 --before 12 a.md",
+                                              "epc plan add --backlog a.md", "epc plan add 33 --pr 40")])
 
     def test_the_guard_blocks_gh_pr_checkout_and_gh_co(self):
         for command in ("gh pr checkout 12", "gh co 12"):

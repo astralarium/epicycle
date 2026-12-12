@@ -14,14 +14,16 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 
 # The header's length in lines as it stands; a change that grows the header fails here.
-HEADER_LENGTH = 147
+HEADER_LENGTH = 169
 SECTIONS = ["Install", "Usage", "Commands"]
 COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
-            "worktree squash", "worktree merge", "worktree remove", "worktree list", "watch", "pr view", "issue view",
-            "pr needs", "issue needs", "pr ready", "plan post", "epic refresh", "hook", "guard")
+            "worktree merge", "worktree remove", "worktree list", "task add", "task edit", "task block",
+            "task unblock", "task start", "task finish", "task cancel", "watch", "pr view", "issue view",
+            "pr needs", "issue needs", "issue decide", "pr ready", "plan add", "plan move", "plan cancel", "epic refresh",
+            "hook", "guard")
 # The verbs a summary opens with, in the imperative.
-VERBS = {"Add", "Apply", "Check", "Clone", "Convert", "Initialize", "Install", "Land", "List", "Mark", "Merge", "Post", "Raise",
-         "Remove", "Run", "Set", "Start", "Sync", "Update", "View", "Wait"}
+VERBS = {"Add", "Apply", "Block", "Cancel", "Check", "Clone", "Convert", "Edit", "Initialize", "Install", "Land", "List", "Mark", "Merge",
+         "Move", "Post", "Raise", "Record", "Remove", "Run", "Set", "Start", "Sync", "Unblock", "Update", "View", "Wait"}
 # The options parsed outside the parser of bin/epc: the launcher's and the guard's.
 OUTSIDE_OPTIONS = ("--kit", "--cwd")
 # Variables epc reads that git defines; the header leaves them to git.
@@ -238,7 +240,29 @@ class EssentialsTest(KitTest):
         self.assertIn("An existing branch, local or origin's, is taken as it is; a new one, named `<type>/<slug>` "
                       "with a commit type, starts at --base (default: the feature issue's Base line, else origin's "
                       "default branch).", text)
-        self.assertIn("checks its line on the feature issue and opens the feature's draft PR", " ".join(header().split()))
+        self.assertIn("checks its line, pushes the branch, opens the feature's draft PR", " ".join(header().split()))
+
+    def test_the_header_names_ask_done_name_answer_and_issue_decide_within_its_recorded_length(self):
+        text = " ".join(header().split())
+        for said in ("epc pr needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])",
+                     "epc issue needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])",
+                     "epc issue decide <item> <name> --file <file> [--topic <topic>]",
+                     "--ask lists `- [ ] **<name>.** <text>` under Needs attention",
+                     "an <answer> first writes the Decision <name>, on a feature PR's issue"):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+        self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
+
+    def test_the_header_adds_a_feature_worktree_by_its_issue_and_writes_an_item_as_a_bare_n_within_its_recorded_length(
+            self):
+        text = " ".join(header().split())
+        for said in ("epc worktree add (<item> | <branch>) [--base <ref>]",
+                     "An <item>, an open feature issue, gives the branch its title names in its repo.",
+                     "An <item> is <n>, <owner>/<repo>#<n> or its URL, on GitHub."):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+        self.assertNotRegex(header(), r"(?<![\w/>])#<n>")
+        self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
 
     def test_epc_host_setup_h_states_dry_run_and_yes_within_the_headers_recorded_length(self):
         result = subprocess.run([sys.executable, "-B", str(EPC), "host", "setup", "-h"], cwd=self.dir, env=self.env,

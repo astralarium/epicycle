@@ -142,8 +142,8 @@ publishes from a run on `main`.
 Before each release, check the GitHub previews the kit uses: a preview that reached general
 availability leaves this list; a changed one is fixed first.
 
-- Issue statuses: the update-issue endpoint's `status` field, which `Session.advance` of
-  `lib/epicycle/provider.py` writes.
+- Issue statuses: the update-issue endpoint's `status` field, which `Session.advance`,
+  `Session.set_status` and `Session.reopen` of `lib/epicycle/provider.py` write.
 
 Check too the conventions block's rules working around a habit of current models:
 

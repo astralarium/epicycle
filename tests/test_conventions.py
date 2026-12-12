@@ -297,16 +297,33 @@ class DeliveryModelTest(unittest.TestCase):
                       "`task/<feature branch>/<repo>-<n>.<k>`, landing on its feature as one squashed commit with a "
                       "`Task: <repo>#<n>.<k>` trailer", self.block)
 
+    def test_the_conventions_block_names_a_feature_worktrees_and_a_peers_uncommitted_work_as_the_users(self):
+        self.assertIn("Uncommitted work in a feature worktree or a peer is the user's.", self.block)
+        self.assertIn("in a feature worktree or a peer the uncommitted work is the user's", self.block)
+
+    def test_the_conventions_block_names_a_patch_a_branch_without_a_feature_issue_with_one_task_repo_0_1(self):
+        self.assertIn("A patch, a branch without a feature issue, has one task, `<repo>#0.1`.", self.block)
+
+    def test_no_file_of_bin_lib_skills_agents_or_blocks_names_a_changes_pr_task_or_brief_or_a_one_task_change(self):
+        names = re.compile(r"\bchange's (?:PR|task|brief)\b|\bone-task change\b", re.IGNORECASE)
+        files = [path for folder in ("bin", "lib", "skills", "agents", "blocks")
+                 for path in sorted((ROOT / folder).rglob("*")) if path.is_file() and "__pycache__" not in path.parts]
+        self.assertIn(ROOT / "lib" / "epicycle" / "tracking.py", files)
+        found = [(path.relative_to(ROOT).as_posix(), match.group())
+                 for path in files for match in names.finditer(" ".join(path.read_text(errors="replace").split()))]
+        self.assertEqual(found, [])
+
     def test_the_conventions_block_lists_what_epc_does_for_agents_closing_a_feature_issue_once_its_pr_merged(self):
         self.assertIn("`epc` keeps the bookkeeping; leave it to `epc`: the feature issue's task lines, the feature's "
-                      "draft PR, the epic's lists, the issues' statuses, posting the feature issues (`epc plan post`), "
+                      "draft PR, the epic's lists, the issues' statuses, posting the feature issues (`epc plan add`), "
                       "retargeting a PR whose base merged, closing a feature issue once its PR merged.",
                       self.block)
 
-    def test_the_conventions_block_names_the_issues_statuses_and_epc_plan_post_among_epcs_bookkeeping(self):
+    def test_the_conventions_blocks_bookkeeping_names_the_issues_statuses_and_posting_the_feature_issues_with_epc_plan_add(
+            self):
         bookkeeping = self.block[self.block.index("`epc` keeps the bookkeeping"):]
         bookkeeping = bookkeeping[:bookkeeping.index(".")]
-        for named in ("the issues' statuses", "`epc plan post`"):
+        for named in ("the issues' statuses", "posting the feature issues (`epc plan add`)"):
             with self.subTest(named=named):
                 self.assertIn(named, bookkeeping)
 
@@ -318,6 +335,12 @@ class DeliveryModelTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIn(f"`{command}`", host)
         self.assertIn("`gh` does the rest.", host)
+
+    def test_the_conventions_block_names_epc_pr_needs_ask_name_and_done_name(self):
+        host = " ".join(section_text(CONVENTIONS, "### The host").split())
+        self.assertIn("`epc pr needs` and `epc issue needs` (an item for the user: `--ask <name> <text>` raises it, "
+                      "`--done <name> [<answer>]` checks it, the answer its Decision), `epc issue decide` (a Decision)",
+                      host)
 
     def test_the_conventions_block_keeps_untrusted_for_an_item_the_user_or_a_trusted_item_names(self):
         self.assertIn("`--untrusted` prints the rest for an item the user or a trusted item asks you to work on; "

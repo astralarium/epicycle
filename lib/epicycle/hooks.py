@@ -93,7 +93,7 @@ def push_refusals(remote, refs, default):
                        f"the user's override is `git push --no-verify`")
         elif remote_ref.startswith("refs/heads/task/"):
             out.append(f"refusing {remote_ref} on {remote}: task branches stay local; land the task with "
-                       "epc worktree squash")
+                       "epc task finish")
         elif ZERO.fullmatch(local_sha):
             out.append(f"refusing to delete {remote_ref} on {remote}")
         elif not ZERO.fullmatch(remote_sha) and not is_ancestor(remote_sha, local_sha):

@@ -21,10 +21,10 @@ An epic is features planned together: an increment, where `AGENTS.md` names incr
 work the user asks to plan as one. A task is one implementer pass: one set of files or one
 vertical slice.
 
-You write a Decision, a task in an open feature and a one-task change where the task's rule is
-settled. A task introducing a rule with conditions goes to the planner, however small, as do a
-new feature and an epic. A task whose review reaches a second round on a design question, a
-code slip aside, goes back to the planner.
+You write a Decision, a task in an open feature and a patch where the task's rule is settled.
+A task introducing a rule with conditions goes to the planner, however small, as do a new
+feature and an epic. A task whose review reaches a second round on a design question, a code
+slip aside, goes back to the planner.
 
 ## Research
 
@@ -70,16 +70,19 @@ a feature's fields.
 1. Make a new epic's issue from the planner's epic file, and its milestone in each repo the epic
    changes, with `gh`. Post each question file in its repo's milestone of the epic with
    `gh issue create`.
-2. `epc plan post <epic> <file>...` posts the feature files in merge order, each in the repo its
+2. `epc plan add <epic> <file>...` posts the feature files in merge order, each in the repo its
    task ids name, in that repo's milestone of the epic, as its sub-issues; `--before <item>` places
-   them ahead of a sub-issue, and `--close <item>` closes an issue they supersede.
+   them ahead of a sub-issue. `epc plan add --backlog <file>...` posts features outside an epic.
+3. `epc plan move <n> (--epic <epic> [--before <item>] | --backlog)` re-places a posted feature;
+   `epc plan cancel <n> --reason <text>` ends one, closed as not planned. The epic's prose naming
+   the feature stays yours to edit.
 
 ## Plan review
 
 After an epic is planned, its rest re-planned or a feature added to it, and before its
 implementation, two senior-tier `reviewer`s review the posted feature issues in parallel at high
 effort in plan mode, each on a different model family where the harness offers two, else both on the
-senior model. A one-task change and a task added to an open feature take no plan review. Each brief
+senior model. A patch and a task added to an open feature take no plan review. Each brief
 names the epic, its feature issues and a checkout of each repo the epic changes, at its base branch.
 
 One pass: merge the findings by root cause, write the fixes into the issues and record your
@@ -87,12 +90,14 @@ rulings as Decisions. A finding that turns on the user's choice goes to the user
 
 ## Task ids
 
-Issue `<n>` of `<repo>` holds tasks `<repo>#<n>.1`, `<repo>#<n>.2` and on; a change's task is
-`<repo>#0.1`, the next once its issue opens `<repo>#<n>.1`. Merge order is the epic's sub-issue
+Issue `<n>` of `<repo>` holds tasks `<repo>#<n>.1`, `<repo>#<n>.2` and on; a patch's task is
+`<repo>#0.1`, `<repo>#<n>.1` once its issue opens. Merge order is the epic's sub-issue
 order, so inserting a feature renumbers nothing.
 
 ## Open features
 
 A task added to an open feature is a new numbered task section and a Planned task line in its
-issue. Work folds into an open task where it fits; a Planned task a later one covers goes, its
-line and section with it.
+issue: `epc task add <n> --title <title> --file <section>` writes both and prints the task.
+`epc task edit <task> [--title <title>] [--file <section>]` re-plans a task. Work folds into an
+open task where it fits; a Planned task a later one covers ends with
+`epc task cancel <task> --reason <text>`.

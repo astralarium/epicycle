@@ -784,7 +784,7 @@ def parse_name(text):
         found = host.item_page(text.strip())
         if found:
             return (host, *found)
-    raise ValueError(f"{text!r} names no item: give <n>, #<n>, <owner>/<repo>#<n> or the item's URL")
+    raise ValueError(f"{text!r} names no item: give <n>, <owner>/<repo>#<n> or the item's URL")
 
 
 class Session:
@@ -799,6 +799,7 @@ class Session:
     def get(self, url, method="GET", data=None):
         """The decoded answer and its next page's URL, or None; data goes as the JSON body."""
         # Loaded at the first request: importers of this module stay off the network modules.
+        import http.client
         import urllib.error
         import urllib.request
         headers = dict(self.headers, **({"Content-Type": "application/json"} if data is not None else {}))
@@ -812,12 +813,12 @@ class Session:
         except urllib.error.HTTPError as error:
             try:
                 detail = error.read().decode(errors="replace")
-            except OSError:
+            except (OSError, http.client.HTTPException):
                 detail = ""
             error.close()
             raise HostError(f"{error.code} {error.reason} from {url}", error.code, detail, error.headers) from error
-        except (OSError, ValueError) as error:
-            raise HostError(f"{url}: {error}") from error
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            raise HostError(f"{url}: {' '.join(str(error).split())}") from error
         return data, link.group(1) if link else None
 
     def clock(self, headers):
@@ -1118,6 +1119,10 @@ class Session:
         """Puts the PR or issue in the repo's milestone number."""
         self.get(self.host.item_url(repo, number), "PATCH", {"milestone": milestone})
 
+    def clear_milestone(self, repo, number):
+        """Takes the PR or issue out of its milestone."""
+        self.get(self.host.item_url(repo, number), "PATCH", {"milestone": None})
+
     def set_title(self, repo, number, title):
         self.get(self.host.item_url(repo, number), "PATCH", {"title": title})
 
@@ -1178,6 +1183,14 @@ class Session:
             self.get(self.host.item_url(issue.repo, issue.number), "PATCH", {"status": status})
         except HostError:
             return False
+        return True
+
+    def set_status(self, issue, status):
+        """Sets issue's status to status, of STATUSES, forward or backward; an issue at status keeps it.
+        Whether it wrote."""
+        if issue.status == status:
+            return False
+        self.get(self.host.item_url(issue.repo, issue.number), "PATCH", {"status": status})
         return True
 
     def reopen(self, issue, status):

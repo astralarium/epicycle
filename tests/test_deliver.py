@@ -18,7 +18,7 @@ TEMPLATE_SECTIONS = {
     "pr.md": ["Needs attention", "Delivers", "Verification", "Decisions", "Review"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 150
+LENGTH = 155
 SPAN = re.compile(r"`([^`]*)`")
 
 
@@ -48,7 +48,12 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_skill_stacks_the_next_feature_on_one_waiting_for_its_merge(self):
         self.assertIn("A feature waiting on review or merge blocks nothing: the next feature stacks on its branch "
-                      "(`epc worktree add <branch> --base <parent>`).", section(self.raw, "Stacking"))
+                      "(`epc worktree add <n>`, its Base line naming the parent).", section(self.raw, "Stacking"))
+
+    def test_the_deliver_skills_stacking_and_task_loop_add_a_features_worktree_with_epc_worktree_add_n(self):
+        self.assertIn("Worktrees: a feature's `epc worktree add <n>`, a patch's `epc worktree add <branch>`",
+                      section(self.raw, "Task loop"))
+        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
     def test_the_skill_takes_a_parents_new_landings_through_epc_worktree_merge_and_a_moved_main_through_the_parent(self):
         self.assertIn("It takes the parent's new landings through `epc worktree merge <branch>`; a moved `main` reaches it "
@@ -84,9 +89,13 @@ class DeliverTest(unittest.TestCase):
                 for option in (w for w in words if w.startswith("-")):
                     self.assertRegex(usage, r"(?<![\w-])%s(?![\w-])" % re.escape(option))
 
-    def test_the_deliver_skill_leaves_the_size_kinds_to_the_plan_skill_keeping_its_change_rule(self):
+    def test_the_deliver_skills_sizing_opens_the_plan_skill_sizes_scope_a_patch_is_a_feature_of_one_task_repo_0_1_and_opens_no_feature_issue(self):
         sizing = section(self.raw, "Sizing")
-        self.assertTrue(sizing.startswith("The plan skill sizes scope. A change is a feature of one task"), sizing)
+        self.assertTrue(sizing.startswith("The plan skill sizes scope. A patch is a feature of one task, `<repo>#0.1`, "
+                                          "and opens no feature issue"), sizing)
+
+    def test_the_deliver_skill_leaves_the_size_kinds_to_the_plan_skill(self):
+        sizing = section(self.raw, "Sizing")
         for kind in ("An epic is", "A task is", "A feature's issue"):
             with self.subTest(kind=kind):
                 self.assertNotIn(kind, sizing)
@@ -99,24 +108,22 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_deliver_skill_holds_no_adoption_flow_and_keeps_its_no_check_item_within_its_line_limit(self):
         self.assertNotIn("adopt", self.raw.lower())
-        self.assertTrue(section(self.raw, "Sizing").endswith("`<repo>#0.1` keeps its id; the next task is `<repo>#<n>.1`."))
-        self.assertIn("`epc` warns at each checkout it adds where a repo holds no `check.commit`; on it, raise one "
-                      "`epc pr needs` item per repo once the first squash opens the draft PR, proposing a "
+        self.assertTrue(section(self.raw, "Sizing").endswith("the next task comes through `epc task add`."))
+        self.assertIn("`epc` warns at each checkout it adds where a repo holds no `check.commit`; on it, raise the "
+                      "`epc pr needs` item `check` per repo once the first landing opens the draft PR, proposing a "
                       "`check.commit`: the verify skill's check, where it gives one. Where neither gives a check, "
                       "skip the base check; each task's check and `check.merge` are the tasks' tests.",
                       section(self.raw, "Task loop"))
         self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
-    def test_the_skill_adds_a_task_worktree_by_its_id_and_briefs_name_the_task_and_its_repos_issue(self):
-        loop = section(self.raw, "Task loop")
-        self.assertIn("`epc worktree add --task <repo>#<n>.<k> <branch> [--title <title>]`", loop)
+    def test_the_deliver_skill_starts_a_task_with_epc_task_start_and_lands_it_with_epc_task_finish(self):
+        loop = flat(section(self.raw, "Task loop"))
+        self.assertIn("a task's `epc task start <repo>#<n>.<k>`, a patch's `epc task start <repo>#0.1 <branch>`; a fix "
+                      "task takes its line from `epc task add` first.", loop)
         self.assertIn("Briefs name the task, `<repo>#<n>.<k>`, and its repo's issue", loop)
-
-    def test_the_skill_lands_a_task_with_epc_worktree_squash(self):
-        loop = section(self.raw, "Task loop")
-        self.assertIn("**Land.** `epc worktree squash <task> <branch> -m <message>`. A failed squash leaves the "
-                      "feature branch unchanged", loop)
-        self.assertIn("the reviewer confirms once, and the squash reruns.", loop)
+        self.assertIn("**Land.** `epc task finish <task> -m <message>`. A failed landing leaves the feature branch "
+                      "unchanged", loop)
+        self.assertIn("the reviewer confirms once, and the landing reruns.", loop)
 
     def test_the_skill_states_the_final_review_a_senior_and_a_worker_reviewer_each_iteration_and_the_fix_range_after_the_first(self):
         review = section(self.raw, "Final review")
@@ -149,11 +156,11 @@ class DeliverTest(unittest.TestCase):
         steps = ("2. `check.merge`, then the final review; after its last fix task, `check.merge` on the head.", "4. `epc pr ready <n>`; where it refuses on a pending check, `epc watch --pr <n>`, then "
                  "`epc pr ready <n>` again. Once it marks the PR ready, arm the command it prints last.")
         self.assertLess(close.index(steps[0]), close.index(steps[1]))
-        self.assertEqual(self.text.count("--pr"), 1)
+        self.assertEqual(self.text.count("epc watch --pr"), 1)
 
-    def test_the_skill_writes_the_final_pr_body_from_a_fresh_read_keeping_the_feature_or_epic_line_and_the_checked_boxes(self):
+    def test_the_skill_writes_the_final_pr_body_from_a_fresh_read_keeping_the_closes_and_epic_lines_and_the_checked_boxes(self):
         self.assertIn("read it (`epc pr view <n>`) right before the write (`gh pr edit <n> --body-file -`), keeping "
-                      "its Epic line, `epc`'s Feature line and its checked boxes.", section(self.raw, "Close"))
+                      "its Closes and Epic lines, which open it, and its checked boxes.", section(self.raw, "Close"))
 
     def test_the_skill_keeps_the_reads_of_resuming_for_a_harness_without_background_commands(self):
         self.assertIn("A harness without background commands, or a watch exiting 1, keeps the reads of Resuming.",
@@ -171,11 +178,15 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_skill_puts_an_item_to_the_user_with_epc_pr_needs_or_epc_issue_needs(self):
         items = section(self.raw, "The user's items")
-        self.assertIn("`epc pr needs <n> <item>` puts an item due before the merge to the user; `epc issue needs` one "
-                      "due after it", items)
-        self.assertIn("`epc pr needs <n> --done` and `epc issue needs <n> --done` check an item once answered.", items)
+        self.assertIn("`epc pr needs <n> --ask <name> <text>` puts an item due before the merge to the user; "
+                      "`epc issue needs` puts one due after it", items)
         self.assertIn("`epc issue needs` on the feature issue puts the open finding to the user.",
                       section(self.raw, "Stop rules"))
+
+    def test_the_deliver_skill_names_epc_pr_needs_ask_name_and_done_name(self):
+        self.assertIn("Once answered, `epc pr needs <n> --done <name> [<answer>]` or `epc issue needs` checks "
+                      "it, the answer recorded as the Decision `<name>`; `epc issue decide <n> <name> --file <file>` "
+                      "records any other Decision.", section(self.raw, "The user's items"))
 
     def test_the_skill_notes_the_time_before_resumings_reads_and_then_arms_epc_watch_since_it(self):
         resuming = section(self.raw, "Resuming")
@@ -184,13 +195,19 @@ class DeliverTest(unittest.TestCase):
         self.assertLess(resuming.index("the standing note"),
                         resuming.index("while an item is the user's, arm `epc watch --since <time>`."))
 
-    def test_the_pr_template_writes_the_feature_line_epc_writes_naming_the_repos_own_issue(self):
-        first = (TEMPLATES / "pr.md").read_text().splitlines()[0]
-        self.assertEqual("- Feature: <epc's line: #<n>>", first)
+    def test_the_pr_template_opens_with_epcs_closes_and_epic_lines(self):
+        first, second = (TEMPLATES / "pr.md").read_text(encoding="utf-8").splitlines()[:2]
+        self.assertEqual("- Closes <epc's line: #<n>, the feature issue>", first)
+        self.assertTrue(second.startswith("- Epic: <epc's line; a patch's own, where it belongs to an epic:"))
 
-    def test_the_deliver_skill_has_a_change_open_no_feature_issue(self):
+    def test_the_deliver_skill_puts_an_item_due_after_the_merge_on_the_epic_or_a_question_issue(self):
+        self.assertIn("`epc issue needs` puts one due after it (publishing, a release, a repository setting) on the epic "
+                      "or a question issue, and one for a task held after its route on the feature issue.",
+                      section(self.raw, "The user's items"))
+
+    def test_the_deliver_skill_has_a_patch_open_no_feature_issue(self):
         sizing = section(self.raw, "Sizing")
-        self.assertIn("A change is a feature of one task, `<repo>#0.1`, and opens no feature issue: its PR is its "
+        self.assertIn("A patch is a feature of one task, `<repo>#0.1`, and opens no feature issue: its PR is its "
                       "record, with an `Epic: #<n>` line where it belongs to an epic,", sizing)
 
     def test_the_deliver_skill_and_the_pr_template_give_the_epic_lines_form_across_repos(self):
@@ -199,28 +216,44 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("<owner>/<repo>#<n> in another repo>",
                       (TEMPLATES / "pr.md").read_text(encoding="utf-8").splitlines()[1])
 
-    def test_the_deliver_skill_says_how_a_change_opens_its_issue_and_numbers_its_next_task(self):
-        self.assertIn("A second task opens its issue: `epc plan post` in an epic, else `gh issue create` titled as a "
-                      "feature's; `<repo>#0.1` keeps its id; the next task is `<repo>#<n>.1`.", section(self.raw, "Sizing"))
+    def test_the_deliver_skills_sizing_opens_a_patchs_feature_issue_with_epc_plan_add_pr(self):
+        self.assertIn("A second task opens its issue with `epc plan add <epic> --pr <pr>`, or "
+                      "`epc plan add --backlog --pr <pr>` outside an epic: `<repo>#0.1` becomes `<repo>#<n>.1`, "
+                      "checked at its landed commit; the next task comes through `epc task add`.", " ".join(section(self.raw, "Sizing").split()))
 
-    def test_the_deliver_skill_briefs_a_change_with_its_goal_and_acceptance_tests_and_reviews_it_against_its_brief(self):
+    def test_the_deliver_skill_briefs_a_patch_with_its_goal_and_acceptance_tests_and_reviews_it_against_its_brief(self):
         loop = section(self.raw, "Task loop")
-        self.assertIn("A change's brief carries its goal and acceptance tests.", loop)
-        self.assertIn("against the current feature issue; a change, against its brief.", loop)
+        self.assertIn("A patch's brief carries its goal and acceptance tests.", loop)
+        self.assertIn("against the current feature issue; a patch, against its brief.", loop)
 
-    def test_the_deliver_skill_writes_a_changes_goal_verification_and_epic_line_into_its_pr_right_after_the_squash(self):
-        self.assertIn("Right after the squash opens a change's PR, write into its body the goal, verification and, "
-                      "where it belongs to an epic, its Epic line.", section(self.raw, "Task loop"))
+    def test_the_deliver_skill_writes_a_patchs_goal_verification_and_epic_line_into_its_pr_right_after_the_landing(self):
+        self.assertIn("Right after the landing opens a patch's PR, write into its body the goal, verification and, "
+                      "where it belongs to an epic, its Epic line.", flat(section(self.raw, "Task loop")))
 
-    def test_the_deliver_skill_has_a_changes_fix_task_or_re_plan_open_its_feature_issue(self):
-        self.assertIn("into fix tasks; a change opens its issue before its first fix task.", section(self.raw, "Final review"))
-        self.assertIn("Re-scope or split the task in the feature issue, which a change opens first, and restart it.",
+    def test_the_deliver_skill_has_a_patch_open_its_feature_issue_with_epc_plan_add_pr_before_its_first_fix_task(self):
+        self.assertIn("into fix tasks; a patch opens its issue with `epc plan add <epic> --pr <pr>` before its first fix "
+                      "task.", flat(section(self.raw, "Final review")))
+
+    def test_the_deliver_skills_re_plan_opens_a_patchs_feature_issue_with_epc_task_finish_then_epc_plan_add_pr(self):
+        self.assertIn("split it with `epc task add` and restart it; a patch splits after `epc task finish`, then "
+                      "`epc plan add <epic> --pr <pr>`;", section(self.raw, "Stop rules"))
+
+    def test_the_deliver_skills_stop_rules_block_a_waiting_task_with_epc_task_block(self):
+        self.assertIn("Tasks independent of it go on. A task waiting on another issue or PR takes "
+                      "`epc task block <task> <item>`, `epc task unblock <task>` once it clears.",
                       section(self.raw, "Stop rules"))
 
-    def test_the_pr_template_holds_a_changes_epic_line_and_decisions(self):
+    def test_the_deliver_skills_re_plan_re_scopes_a_task_with_epc_task_edit(self):
+        self.assertIn("Re-scope it with `epc task edit` or split it with `epc task add`", section(self.raw, "Stop rules"))
+
+    def test_the_deliver_skills_re_plan_cancels_a_task_the_re_plan_drops_with_epc_task_cancel(self):
+        self.assertIn("`epc task cancel <task> --reason <text>` ends a dropped task.", section(self.raw, "Stop rules"))
+        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
+
+    def test_the_pr_template_holds_a_patchs_epic_line_and_decisions(self):
         text = (TEMPLATES / "pr.md").read_text(encoding="utf-8")
-        self.assertTrue(text.splitlines()[1].startswith("- Epic: <a change's line, where it belongs to an epic:"))
-        self.assertIn("\n## Decisions\n\n- **<decision>.** <outcome; a change holds its Decisions here, a feature on its issue>\n", text)
+        self.assertIn("a patch's own, where it belongs to an epic", text.splitlines()[1])
+        self.assertIn("\n## Decisions\n\n- **<decision>.** <outcome; a patch holds its Decisions here, a feature on its issue>\n", text)
 
     def test_the_pr_templates_needs_attention_reads_nothing_agents_are_working(self):
         self.assertIn("\n## Needs attention\n\nNothing: agents are working.\n\n",

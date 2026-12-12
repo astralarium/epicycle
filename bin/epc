@@ -53,26 +53,37 @@ epc host setup [--dry-run | --yes]
   settings of adopted repos and forks; it writes nothing. Host setup applies those settings once
   confirmed; --dry-run prints each change, --yes makes them unasked.
 
-epc worktree add <branch> [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
-epc worktree add --task <task> <feature branch> [--title <title>]
+epc worktree add (<item> | <branch>) [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
   Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers (default: all;
-  --peers names them). An existing branch, local or origin's, is taken as it is; a new one, named
-  `<type>/<slug>` with a commit type, starts at --base (default: the feature issue's Base line,
-  else origin's default branch). --task adds the task worktree of `task/<branch>/<repo>-<n>.<k>` at
-  `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>`; --title titles its line.
+  --peers names them). An <item>, an open feature issue, gives the branch its title names in its
+  repo. An existing branch, local or origin's, is taken as it is; a new one, named `<type>/<slug>`
+  with a commit type, starts at --base (default: the feature issue's Base line, else origin's
+  default branch).
 
-epc worktree squash <task> [<feature branch>] -m <message>
-epc worktree merge [--continue] <feature branch> [<base>] [--repo <name>]
-  Squash lands <task> as one checked commit of <message> with `Task: <task>`, checks its line on the
-  feature issue and opens the feature's draft PR; a change, a branch without an issue, takes
-  `<repo>#0.1` alone. Merge lands a checked merge of <base> (default: the PR's base, else the
-  feature's); on a conflict, commit the resolution and rerun with --continue. Each pushes the branch
-  and removes the task folder; a failure leaves it as is.
+epc worktree merge [--continue | --abort] <feature branch> [<base>] [--repo <name>]
+  Land a checked merge of <base> (default: the PR's base, else the feature's) through a task folder;
+  on a conflict, commit the resolution and rerun with --continue, or drop the merge with --abort.
+  It pushes the branch and removes the task folder; a failure leaves it as is.
 
-epc worktree remove <branch>...
-epc worktree remove --task <task> <feature branch>
-  Remove each feature folder, or the task folder, with its peers and branch. Refuses uncommitted
-  work and unmerged commits.
+epc worktree remove (<branch>... | <task> [<branch>])
+  Remove each feature folder, or the task folder, with its peers and branch, a patch's `<repo>#0.1`
+  taking its <branch>. Refuses uncommitted work, and unmerged commits unless its PR closed unmerged.
+
+epc task add (<item> | <branch>) [--after <task>] --title <title> [--file <section>]
+epc task edit <task> [--title <title>] [--file <section>]
+epc task block <task> <item>
+epc task unblock <task>
+epc task start <task> [<feature branch>]
+epc task finish <task> [<branch>] -m <message>
+epc task cancel <task> [<branch>] --reason <text>
+  Add lists a Planned task after --after's, else the last, with --file's section; edit rewrites it.
+  Block sets its line `Blocked by <item>`; unblock clears it.
+  Start adds `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>` from
+  the head of the branch its issue's title names, its line In progress. Finish lands it as one
+  checked commit of <message> with `Task: <task>`, checks its line, pushes the branch, opens the
+  feature's draft PR and removes the task folder. Cancel drops the task folder and branch with their
+  work and strikes its line, `Cancelled: <reason>`. A patch's `<repo>#0.1` takes its <branch>. Its
+  cancel drops the patch, commenting the reason on its PR closed unmerged.
 
 epc worktree list
   Print each feature folder's branch, last landed task, commits ahead of its base and open PR by a
@@ -87,23 +98,34 @@ epc issue view <item> [-R <owner>/<repo>] [--untrusted]
   Print <item> with its comments and reviews. Text by authors without write access is counted;
   --untrusted prints it fenced.
 
-epc pr needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
-epc issue needs <item> (<text> | --done [<text>]) [-R <owner>/<repo>]
-  List <text> under Needs attention, each further line a sub-bullet, and assign the user; a ready
-  PR returns to draft. --done checks the item its first line names, unassigning the user at the
-  last. Ends with its epc watch.
+epc pr needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])
+epc issue needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])
+epc issue decide <item> <name> --file <file> [--topic <topic>]
+  Each takes -R <owner>/<repo>. --ask lists `- [ ] **<name>.** <text>` under Needs attention, each
+  further line a sub-bullet, and assigns the user, a ready PR returning to draft; ends with its epc
+  watch. --done checks it, unassigning the user at the last; an <answer> first writes the Decision
+  <name>, on a feature PR's issue. Decide writes `- **<name>.** <file's text>` under Decisions in
+  place of <name>'s, else last, in the <details> group --topic names where the Decisions hold some.
 
 epc pr ready <item> [-R <owner>/<repo>]
   Mark the PR ready to merge, its issue In review; ends with its epc watch. Refuses on a failed
   check, a pending check outside the base's required checks, or an unchecked Needs attention item.
 
-epc plan post <epic> [--before <item>] [--close <item>]... <file>...
+epc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)
   Post each file (title line, blank line, body) in order as a feature issue of the repo its task ids
   <repo>#N.<k> name, else the epic's repo: in that repo's milestone of the epic, typed Feature where
   offered, as the epic's last sub-issue or ahead of --before, with an Epic line. The issue's number
   fills its task ids and a later file's Base naming its branch in that repo. Refuses, before any
-  post, each file it can't post, naming the file and the fix. Each --close item closes as not
-  planned. Rerun the files to finish a failed post.
+  post, each file it can't post, naming the file and the fix; a branch is `<type>/<slug>`. --backlog
+  posts with no milestone, Epic line or sub-issue, status Backlog. --pr opens the feature issue of a
+  patch's open PR, its task `<repo>#<n>.1` checked at the landed commit, holding the PR's Decisions;
+  the PR gains its Closes line and drops its Decisions. Rerun to finish a failed post.
+epc plan move <item> (--epic <epic> [--before <item>] | --backlog)
+epc plan cancel <item> --reason <text>
+  Move places a feature as add does, status Todo (Backlog in a Backlog epic), its Base the repo's
+  base branch outside its own epic, then refreshes each epic it leaves or joins. Cancel makes
+  --backlog's edits, comments <text>, drops its local worktrees and branch and closes it as not
+  planned. Both refuse an open PR and a feature another's Base names; move, a local worktree.
 
 epc epic refresh <item> [-R <owner>/<repo>]
   Rewrite the epic's lists, its features with their PRs and its milestones' other open issues, and
@@ -120,7 +142,7 @@ epc guard --cwd <dir> -- <command>
   workspace's repo, and an unresolved target is guarded. A workspace whose epicycle.json or pin
   fails passes every command with a warning; the guard failing to run blocks.
 
-An <item> is <n>, #<n>, <owner>/<repo>#<n> or its URL, on GitHub. A <task> is `<repo>#<n>.<k>`:
+An <item> is <n>, <owner>/<repo>#<n> or its URL, on GitHub. A <task> is `<repo>#<n>.<k>`:
 task `<k>` of the repo's feature issue `<n>`. A <version> is a release, a tag vMAJOR.MINOR.PATCH
 annotated with its notes; 1.2.3 means v1.2.3. In a workspace, epc runs its pinned release from
 `.epicycle/<version>/`. Commands that change a workspace need git 2.39+.
@@ -170,16 +192,25 @@ SUMMARIES = (
     (("update",), "Update the epicycle workflow"),
     (("doctor",), "Check workflow setup"),
     (("host setup",), "Apply the repository settings on the git host"),
-    (("worktree add",), "Start a feature or task worktree"),
-    (("worktree squash",), "Land a task onto the feature"),
+    (("worktree add",), "Start a feature worktree"),
     (("worktree merge",), "Merge the base into the worktree"),
     (("worktree remove",), "Remove a worktree"),
     (("worktree list",), "List features and their state"),
+    (("task add",), "Add a task to a feature issue"),
+    (("task edit",), "Edit a task's title and section"),
+    (("task block",), "Block a task on an issue"),
+    (("task unblock",), "Unblock a task"),
+    (("task start",), "Start a task worktree"),
+    (("task finish",), "Land a task onto the feature"),
+    (("task cancel",), "Cancel a task"),
     (("watch",), "Wait for changes on the git host"),
     (("pr view", "issue view"), "View PRs or issues"),
     (("pr needs", "issue needs"), "Raise an item for the user"),
+    (("issue decide",), "Record a Decision"),
     (("pr ready",), "Mark a PR ready to merge"),
-    (("plan post",), "Post a plan's feature issues"),
+    (("plan add",), "Post a plan's feature issues"),
+    (("plan move",), "Move a feature to an epic or the backlog"),
+    (("plan cancel",), "Cancel a feature"),
     (("epic refresh",), "Update epic status"),
     (("hook", "guard"), "Run git hooks and agent guard"),
 )
@@ -574,7 +605,7 @@ def checkout_config(place):
         return kit_config.read(place.root)
     if place.kind != "task":
         raise Failure(f"{place.repo} holds no {CONFIG}; run epc install in a task worktree: "
-                      "epc worktree add --task <task> <feature branch>")
+                      "epc task start <task>")
     entry = place.workspace.repos.get(place.repo) or {}
     return None, {group: entry[group] for group in kit_config.GROUPS if group in entry}
 
@@ -1246,26 +1277,45 @@ def main():
     sub = commands.add_parser("repo").add_subparsers(dest="action", required=True).add_parser("add")
     sub.add_argument("urls", nargs="+", metavar="[NAME=]URL")
     actions = commands.add_parser("worktree").add_subparsers(dest="action", required=True)
-    sub = actions.add_parser("remove")
-    sub.add_argument("branches", nargs="+", metavar="branch")
-    sub.add_argument("--task")
+    actions.add_parser("remove").add_argument("names", nargs="+", metavar="branch|task")
     sub = actions.add_parser("merge")
-    sub.add_argument("--continue", dest="resume", action="store_true")
+    mode = sub.add_mutually_exclusive_group()
+    mode.add_argument("--continue", dest="resume", action="store_true")
+    mode.add_argument("--abort", action="store_true")
     sub.add_argument("branch")
     sub.add_argument("base", nargs="?")
     sub.add_argument("--repo", dest="repos", action="append", default=[], metavar="NAME")
-    sub = actions.add_parser("squash")
-    sub.add_argument("task")
-    sub.add_argument("branch", nargs="?")
-    sub.add_argument("-m", "--message", required=True)
     actions.add_parser("list")
     sub = actions.add_parser("add")
     sub.add_argument("branch")
-    sub.add_argument("--task")
-    sub.add_argument("--title")
     sub.add_argument("--base")
     sub.add_argument("--repo", dest="repos", action="append", default=[], metavar="NAME")
     sub.add_argument("--peers", metavar="NAME,…|none")
+    actions = commands.add_parser("task").add_subparsers(dest="action", required=True)
+    sub = actions.add_parser("add")
+    sub.add_argument("feature")
+    sub.add_argument("--after", metavar="TASK")
+    sub.add_argument("--title", required=True)
+    sub.add_argument("--file")
+    sub = actions.add_parser("edit")
+    sub.add_argument("task")
+    sub.add_argument("--title")
+    sub.add_argument("--file")
+    sub = actions.add_parser("block")
+    sub.add_argument("task")
+    sub.add_argument("item")
+    actions.add_parser("unblock").add_argument("task")
+    sub = actions.add_parser("start")
+    sub.add_argument("task")
+    sub.add_argument("branch", nargs="?")
+    sub = actions.add_parser("finish")
+    sub.add_argument("task")
+    sub.add_argument("branch", nargs="?")
+    sub.add_argument("-m", "--message", required=True)
+    sub = actions.add_parser("cancel")
+    sub.add_argument("task")
+    sub.add_argument("branch", nargs="?")
+    sub.add_argument("--reason", required=True)
     sub = commands.add_parser("watch")
     sub.add_argument("--pr", dest="prs", nargs="+", action="extend", default=[], metavar="ITEM")
     sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
@@ -1279,17 +1329,37 @@ def main():
         sub = actions.add_parser("needs")
         sub.add_argument("item")
         sub.add_argument("text", nargs="?")
-        sub.add_argument("--done", nargs="?", const=True, metavar="TEXT")
+        sub.add_argument("--ask", metavar="NAME")
+        sub.add_argument("--done", metavar="NAME")
+        sub.add_argument("--topic")
         sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
+        if kind == "issue":
+            sub = actions.add_parser("decide")
+            sub.add_argument("item")
+            sub.add_argument("name")
+            sub.add_argument("--file", required=True)
+            sub.add_argument("--topic")
+            sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
         if kind == "pr":
             sub = actions.add_parser("ready")
             sub.add_argument("item")
             sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
-    sub = commands.add_parser("plan").add_subparsers(dest="action", required=True).add_parser("post")
-    sub.add_argument("epic")
-    sub.add_argument("files", nargs="+", metavar="file")
+    actions = commands.add_parser("plan").add_subparsers(dest="action", required=True)
+    sub = actions.add_parser("add")
+    sub.add_argument("epic", nargs="?")
+    sub.add_argument("files", nargs="*", metavar="file")
     sub.add_argument("--before", metavar="ITEM")
-    sub.add_argument("--close", dest="closes", action="append", default=[], metavar="ITEM")
+    sub.add_argument("--backlog", action="store_true")
+    sub.add_argument("--pr", metavar="PR")
+    sub = actions.add_parser("move")
+    sub.add_argument("item")
+    mode = sub.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--epic", metavar="ITEM")
+    mode.add_argument("--backlog", action="store_true")
+    sub.add_argument("--before", metavar="ITEM")
+    sub = actions.add_parser("cancel")
+    sub.add_argument("item")
+    sub.add_argument("--reason", required=True)
     sub = commands.add_parser("epic").add_subparsers(dest="action", required=True).add_parser("refresh")
     sub.add_argument("item")
     sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
@@ -1312,29 +1382,39 @@ def main():
             return workspace.convert(args.paths, args.dir, args.dry_run, args.worktrees)
         if args.command == "repo":
             return workspace.repo_add(args.urls)
-        if args.command == "worktree" and args.action == "squash":
-            return worktree.squash(args.task, args.message, args.branch)
         if args.command == "worktree" and args.action == "merge":
-            return worktree.merge(args.branch, args.base, args.repos, args.resume)
+            return worktree.merge(args.branch, args.base, args.repos, args.resume, abort=args.abort)
         if args.command == "worktree" and args.action == "list":
             return listing.list_worktrees()
         if args.command == "worktree" and args.action == "remove":
-            return worktree.remove(args.branches, args.task)
+            return worktree.remove(args.names)
         if args.command == "worktree":
-            return worktree.add(args.branch, args.repos, args.base, args.task, args.peers, title=args.title)
+            return worktree.add(args.branch, args.repos, args.base, args.peers)
+        if args.command == "task":
+            from epicycle import tasks
+            if args.action == "add":
+                return tasks.add(args.feature, args.title, args.file, args.after)
+            if args.action == "edit":
+                return tasks.edit(args.task, args.title, args.file)
+            if args.action == "block":
+                return tasks.block(args.task, args.item)
+            if args.action == "start":
+                return tasks.start(args.task, args.branch)
+            if args.action == "finish":
+                return tasks.finish(args.task, args.message, args.branch)
+            if args.action == "cancel":
+                return tasks.cancel(args.task, args.reason, args.branch)
+            return tasks.unblock(args.task)
         if args.command == "watch":
             from epicycle import watch
             return watch.main(args.prs, args.repo, args.since, Path.cwd())
         if args.command in ("pr", "issue"):
             from epicycle import items
             try:
-                if args.action == "needs" and args.done is not None:
-                    if args.text is not None and args.done is not True:
-                        raise items.Failure("pass the text once: --done <text>")
-                    text = args.text if args.done is True else args.done
-                    return items.needs(args.command, text, args.item, True, args.repo)
                 if args.action == "needs":
-                    return items.needs(args.command, args.text, args.item, False, args.repo)
+                    return items.needs(args.command, args.item, args.ask, args.done, args.text, args.topic, args.repo)
+                if args.action == "decide":
+                    return items.decide(args.item, args.name, args.file, args.topic, args.repo)
                 if args.action == "ready":
                     return items.ready(args.item, args.repo)
                 return items.view(args.command, args.item, args.repo, args.untrusted)
@@ -1343,7 +1423,11 @@ def main():
         if args.command == "plan":
             from epicycle import items, plan
             try:
-                return plan.main(args.epic, args.before, args.closes, args.files)
+                if args.action == "move":
+                    return plan.move(args.item, args.epic, args.before, args.backlog)
+                if args.action == "cancel":
+                    return plan.cancel(args.item, args.reason)
+                return plan.main(args.epic, args.before, args.files, args.backlog, args.pr)
             except items.Failure as error:
                 raise Failure(str(error)) from None
         if args.command == "epic":

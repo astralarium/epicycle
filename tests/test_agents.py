@@ -195,8 +195,8 @@ class AgentsTest(unittest.TestCase):
     def test_the_reviewer_agent_reads_the_current_feature_issue_through_epc_issue_view(self):
         self.assertRegex(flat(body(REVIEWER)), REVIEWER_DUTIES["reads the current feature issue through epc issue view"])
 
-    def test_the_reviewer_agent_reviews_a_change_against_the_goal_and_acceptance_tests_its_brief_carries(self):
-        self.assertIn("A change's brief carries its plan: its goal and acceptance tests.", flat(body(REVIEWER)))
+    def test_the_reviewer_agent_reviews_a_patch_against_the_goal_and_acceptance_tests_its_brief_carries(self):
+        self.assertIn("A patch's brief carries its plan: its goal and acceptance tests.", flat(body(REVIEWER)))
 
     def test_the_reviewer_agent_runs_nothing_of_a_fork_pr(self):
         self.assertRegex(flat(body(REVIEWER)), REVIEWER_DUTIES["runs nothing of a fork PR"])

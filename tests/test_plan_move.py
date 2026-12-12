@@ -1,0 +1,323 @@
+"""epc plan move and epc plan cancel against a stub GitHub API on 127.0.0.1."""
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+from test_tracking import REPO, HostCase, git  # noqa: E402
+
+MARK = "<!-- epc-lists -->"
+TASKS = "## Tasks\n\n- [ ] repo#{n}.1 First: Planned\n"
+
+
+class PlanMoveCase(HostCase):
+    """Epics 33, holding 11, 12 and 13 in the milestone 01 Kit, and 34, holding 14 in 02 Next; 20 in
+    the backlog. 12's Base names 11."""
+
+    def setUp(self):
+        super().setUp()
+        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
+        self.host.milestone(REPO, 2, "02 Next", f"Epic: {REPO}#34")
+        self.host.issue(REPO, 33, "alice", title="The epic", body="## Aim\n\nOne.", milestone="01 Kit")
+        self.host.issue(REPO, 34, "alice", title="The next epic", body="## Aim\n\nTwo.", milestone="02 Next")
+        bases = {11: "`main`", 12: "#11", 13: "`main`"}
+        for number, branch in ((11, "feat/w"), (12, "feat/x"), (13, "feat/y")):
+            self.feature(number, branch, f"- Epic: #33\n- Base: {bases[number]}\n\n{TASKS.format(n=number)}", "01 Kit")
+        self.feature(14, "feat/z", f"- Epic: #34\n- Base: `main`\n\n{TASKS.format(n=14)}", "02 Next")
+        self.feature(20, "feat/b", f"- Base: `feat/elsewhere`\n\n{TASKS.format(n=20)}", None, "Backlog")
+        self.host.sub_issues(REPO, 33, (REPO, 11), (REPO, 12), (REPO, 13))
+        self.host.sub_issues(REPO, 34, (REPO, 14))
+
+    def feature(self, number, branch, body, milestone, status="Todo"):
+        self.host.issue(REPO, number, "alice", title=f"`{branch}`: feature {number}", body=body, milestone=milestone)
+        self.host.set_status(REPO, number, status)
+
+    def hosted(self):
+        """The workspace of repo, its primary checkout absent."""
+        (self.ws / "epicycle.json").write_text(json.dumps({"repos": {
+            "repo": {"remotes": {"origin": f"https://github.com/{REPO}.git"}}}}))
+
+    def entry(self, number):
+        return self.host.issues[REPO][number]
+
+    def subs(self, epic=33):
+        return [number for _, number in self.host.subs[(REPO, epic)]]
+
+    def milestone(self, number):
+        return (self.entry(number)["milestone"] or {}).get("title")
+
+    def refused(self, *args, said):
+        run = self.epc("plan", *args, ok=False)
+        self.assertEqual((run.returncode, run.stderr), (1, f"epc plan {args[0]}: {said}\n"), run.stdout)
+        return run
+
+    def epic_writes(self):
+        return [path for path, _ in self.host.writes if path.startswith(f"/repos/{REPO}/issues/")]
+
+
+class PlanMoveTest(PlanMoveCase):
+    def setUp(self):
+        super().setUp()
+        self.hosted()
+
+    def test_epc_plan_move_20_epic_33_makes_it_33s_last_sub_issue_in_its_milestone_with_epic_33_base_the_repos_base_branch_and_status_todo_and_refreshes_33(
+            self):
+        run = self.epc("plan", "move", "20", "--epic", "33")
+        self.assertEqual(self.subs(), [11, 12, 13, 20])
+        self.assertEqual(self.milestone(20), "01 Kit")
+        self.assertEqual(self.entry(20)["body"], f"- Epic: #33\n- Base: `main`\n\n{TASKS.format(n=20)}")
+        self.assertEqual(self.host.status_name(REPO, 20), "Todo")
+        self.assertIn(MARK, self.entry(33)["body"])
+        self.assertIn(f"{REPO}#33 refreshed\n", run.stdout)
+        self.assertTrue(run.stdout.endswith(f"{REPO}#20 moved to {REPO}#33\n"), run.stdout)
+
+    def test_epc_plan_move_20_epic_33_before_13_makes_it_33s_sub_issue_ahead_of_13(self):
+        self.epc("plan", "move", "20", "--epic", "33", "--before", "13")
+        self.assertEqual(self.subs(), [11, 12, 20, 13])
+
+    def test_epc_plan_move_into_an_epic_in_backlog_sets_status_backlog(self):
+        self.host.set_status(REPO, 34, "Backlog")
+        self.host.set_status(REPO, 14, "Backlog")
+        self.epc("plan", "move", "20", "--epic", "34")
+        self.assertEqual(self.subs(34), [14, 20])
+        self.assertEqual(self.host.status_name(REPO, 20), "Backlog")
+
+    def test_epc_plan_move_12_epic_34_of_a_sub_issue_of_33_refreshes_33_and_34(self):
+        run = self.epc("plan", "move", "12", "--epic", "34")
+        self.assertEqual((self.subs(), self.subs(34)), ([11, 13], [14, 12]))
+        self.assertEqual(self.milestone(12), "02 Next")
+        self.assertEqual(self.entry(12)["body"], f"- Epic: #34\n- Base: `main`\n\n{TASKS.format(n=12)}")
+        self.assertIn(f"{REPO}#33 refreshed\n", run.stdout)
+        self.assertIn(f"{REPO}#34 refreshed\n", run.stdout)
+        self.assertIn("## Features\n\n1. #14\n2. #12\n", self.entry(34)["body"])
+        self.assertIn("## Features\n\n1. #11\n2. #13\n", self.entry(33)["body"])
+
+    def test_epc_plan_move_within_its_own_epic_keeps_its_base_and_refuses_a_place_ahead_of_its_base(self):
+        body = self.entry(12)["body"]
+        self.epc("plan", "move", "12", "--epic", "33")
+        self.assertEqual(self.subs(), [11, 13, 12])
+        self.assertEqual(self.entry(12)["body"], body)
+        writes = len(self.host.writes)
+        self.refused("move", "12", "--epic", "33", "--before", "11",
+                     said=f"--before {REPO}#11 places {REPO}#12 ahead of its Base {REPO}#11 among {REPO}#33's "
+                          f"sub-issues; name a sub-issue after {REPO}#11, or drop --before")
+        self.assertEqual(self.host.writes[writes:], [])
+
+    def test_epc_plan_move_12_backlog_drops_its_sub_issue_milestone_and_epic_line_and_sets_backlog(self):
+        run = self.epc("plan", "move", "12", "--backlog")
+        self.assertEqual(self.subs(), [11, 13])
+        self.assertIsNone(self.milestone(12))
+        self.assertEqual(self.entry(12)["body"], f"- Base: `main`\n\n{TASKS.format(n=12)}")
+        self.assertEqual(self.host.status_name(REPO, 12), "Backlog")
+        self.assertIn(f"{REPO}#33 refreshed\n", run.stdout)
+        self.assertTrue(run.stdout.endswith(f"{REPO}#12 moved to the backlog\n"), run.stdout)
+
+    def test_epc_plan_move_and_epc_plan_cancel_refuse_an_open_pr_and_a_feature_another_open_features_base_names_each_naming_the_item(
+            self):
+        self.host.pull(REPO, 40, "alice", head="feat/y", draft=True, title="feat: y")
+        cases = ((("move", "13", "--backlog"), f"{REPO}#40, the PR of feat/y, is open; close it first: "
+                                                f"gh pr close 40 -R {REPO}"),
+                 (("cancel", "13", "--reason", "x"), f"{REPO}#40, the PR of feat/y, is open; close it first: "
+                                                      f"gh pr close 40 -R {REPO}"),
+                 (("move", "11", "--epic", "34"), f"the Base line of {REPO}#12 names {REPO}#11; move it off first: "
+                                                  "epc plan move 12 --backlog, or epc plan cancel 12 --reason <text>"),
+                 (("cancel", "11", "--reason", "x"), f"the Base line of {REPO}#12 names {REPO}#11; move it off "
+                                                     "first: epc plan move 12 --backlog, or epc plan cancel 12 "
+                                                     "--reason <text>"))
+        for args, said in cases:
+            with self.subTest(args=args):
+                self.refused(*args, said=said)
+        self.assertEqual(self.epic_writes(), [])
+
+    def test_epc_plan_move_refuses_a_feature_another_open_features_base_names_by_its_branch(self):
+        self.host.edit(REPO, 13, body=f"- Epic: #33\n- Base: `feat/x`\n\n{TASKS.format(n=13)}")
+        self.refused("move", "12", "--backlog", said=f"the Base line of {REPO}#13 names {REPO}#12; move it off first: "
+                                                     "epc plan move 13 --backlog, or epc plan cancel 13 --reason <text>")
+
+    def test_epc_plan_move_20_epic_33_rerun_after_its_sub_issue_write_failed_adds_the_sub_issue_milestone_and_status_and_keeps_the_base_it_wrote(
+            self):
+        path = f"/repos/{REPO}/issues/33/sub_issues"
+        self.host.refuse(path)
+        run = self.epc("plan", "move", "20", "--epic", "33", ok=False)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertIn(f"epc plan move: {REPO}#20: its sub-issue failed: 500 ", run.stderr)
+        self.assertTrue(run.stderr.endswith("; rerun epc plan move 20 --epic 33\n"), run.stderr)
+        written = f"- Epic: #33\n- Base: `main`\n\n{TASKS.format(n=20)}"
+        self.assertEqual(self.entry(20)["body"], written)
+        self.assertEqual((self.subs(), self.milestone(20), self.host.status_name(REPO, 20)),
+                         ([11, 12, 13], None, "Backlog"))
+        self.host.refuse(path, None)
+        self.epc("plan", "move", "20", "--epic", "33")
+        self.assertEqual((self.subs(), self.milestone(20), self.host.status_name(REPO, 20)),
+                         ([11, 12, 13, 20], "01 Kit", "Todo"))
+        self.assertEqual(self.entry(20)["body"], written)
+
+    def test_epc_plan_move_from_one_epic_names_the_left_epics_refresh_where_a_later_step_fails(self):
+        self.host.refuse(f"/repos/{REPO}/issues/34/sub_issues")
+        run = self.epc("plan", "move", "12", "--epic", "34", ok=False)
+        self.assertTrue(run.stderr.endswith("; rerun epc plan move 12 --epic 34, then epc epic refresh 33\n"),
+                        run.stderr)
+
+    def test_epc_plan_move_into_an_epic_whose_repo_lacks_its_milestone_names_the_milestone_to_open(self):
+        self.host.issue(REPO, 35, "alice", title="A third epic", body="## Aim\n\nThree.")
+        self.refused("move", "20", "--epic", "35",
+                     said=f"{REPO}#20: {REPO} has no open milestone naming {REPO}#35; open one whose description "
+                          f"holds Epic: {REPO}#35")
+        self.assertEqual(self.epic_writes(), [])
+
+    def test_epc_plan_move_names_a_status_left_unwritten_and_its_rerun_exiting_0(self):
+        self.host.set_status(REPO, 20, "Backlog", refused=True)
+        run = self.epc("plan", "move", "20", "--epic", "33")
+        self.assertIn(f"{REPO}#20: its status Todo went unwritten: 422 ", run.stdout)
+        self.assertIn("; rerun epc plan move 20 --epic 33\n", run.stdout)
+        self.assertEqual(self.subs(), [11, 12, 13, 20])
+
+    def test_epc_plan_move_refuses_before_with_backlog_a_before_outside_the_epic_and_a_closed_issue(self):
+        self.host.edit(REPO, 13, state="closed")
+        for args, said in ((("20", "--backlog", "--before", "13"), "--before places features among an epic's "
+                                                                    "sub-issues; drop it, or name the epic in place "
+                                                                    "of --backlog"),
+                           (("20", "--epic", "33", "--before", "14"), f"--before {REPO}#14 names no other sub-issue "
+                                                                      f"of {REPO}#33; name one of its sub-issues "
+                                                                      f"besides {REPO}#20"),
+                           (("13", "--backlog"), f"{REPO}#13 is closed; a move takes an open feature issue: "
+                                                 f"gh issue reopen 13 -R {REPO}")):
+            with self.subTest(args=args):
+                self.refused("move", *args, said=said)
+        self.assertEqual(self.epic_writes(), [])
+
+
+class PlanCancelTest(PlanMoveCase):
+    def setUp(self):
+        super().setUp()
+        self.hosted()
+
+    def test_epc_plan_cancel_13_reason_x_makes_the_backlogs_edits_comments_x_and_closes_it_as_not_planned(self):
+        run = self.epc("plan", "cancel", "13", "--reason", "x")
+        self.assertEqual(self.subs(), [11, 12])
+        self.assertIsNone(self.milestone(13))
+        self.assertEqual(self.entry(13)["body"], f"- Base: `main`\n\n{TASKS.format(n=13)}")
+        self.assertEqual([comment["body"] for comment in self.host.answers[f"/repos/{REPO}/issues/13/comments"]],
+                         ["x"])
+        self.assertEqual((self.entry(13)["state"], self.entry(13)["state_reason"]), ("closed", "not_planned"))
+        self.assertEqual(self.host.status_name(REPO, 13), "Not planned")
+        self.assertIn(f"{REPO}#33 refreshed\n", run.stdout)
+        self.assertTrue(run.stdout.endswith(f"{REPO}#13: commented x\n{REPO}#13 closed as not planned\n"), run.stdout)
+
+    def test_epc_plan_cancel_rerun_on_an_open_issue_redoes_the_rest_and_closes_it(self):
+        comments = f"/repos/{REPO}/issues/13/comments"
+        self.host.refuse(comments)
+        run = self.epc("plan", "cancel", "13", "--reason", "x", ok=False)
+        self.assertRegex(run.stderr, r"^epc plan cancel: owner/repo#13: its reason went unwritten: 500 .*; rerun epc plan "
+                                     r"cancel 13 --reason x\n$")
+        self.assertEqual((self.entry(13)["state"], self.subs()), ("open", [11, 12]))
+        self.host.refuse(comments, None)
+        self.epc("plan", "cancel", "13", "--reason", "x")
+        self.assertEqual(self.entry(13)["state"], "closed")
+        self.assertEqual([comment["body"] for comment in self.host.answers[comments]], ["x"])
+        run = self.epc("plan", "cancel", "13", "--reason", "x")
+        self.assertEqual(run.stdout, f"{REPO}#13 is closed, already\n")
+        self.assertEqual([comment["body"] for comment in self.host.answers[comments]], ["x"])
+
+    def test_epc_plan_cancel_comments_its_reason_where_only_an_author_without_write_access_wrote_it(self):
+        self.host.permission(REPO, "mallory", "read")
+        self.host.comment(REPO, 13, "mallory", "x", "2026-01-01T00:00:00Z")
+        run = self.epc("plan", "cancel", "13", "--reason", "x")
+        self.assertIn(f"{REPO}#13: commented x\n", run.stdout)
+        self.assertEqual([(comment["user"]["login"], comment["body"])
+                          for comment in self.host.answers[f"/repos/{REPO}/issues/13/comments"]],
+                         [("mallory", "x"), ("alice", "x")])
+
+    def test_epc_plan_cancel_refuses_a_feature_whose_pr_merged_naming_epc_sync(self):
+        self.host.pull(REPO, 40, "alice", head="feat/y", merged=True, title="feat: y", body="- Closes #13\n")
+        self.refused("cancel", "13", "--reason", "x",
+                     said=f"{REPO}#40, the PR of feat/y, merged; its feature landed: close {REPO}#13 with epc sync")
+        self.assertEqual((self.entry(13)["state"], self.subs()), ("open", [11, 12, 13]))
+        self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/13/comments"], [])
+        run = self.epc("sync", ok=False)
+        self.assertIn(f"{REPO}#13 closed: its PR merged\n", run.stdout)
+        self.assertEqual(self.entry(13)["state"], "closed")
+
+    def test_epc_plan_cancel_of_a_feature_whose_pr_merged_holding_open_items_names_epc_issue_needs_done_then_epc_sync(
+            self):
+        self.feature(13, "feat/y", f"- Epic: #33\n\n## Needs attention\n\n- [ ] **check.** Try it.\n\n"
+                                   f"{TASKS.format(n=13)}", "01 Kit")
+        self.host.pull(REPO, 40, "alice", head="feat/y", merged=True, title="feat: y", body="- Closes #13\n")
+        self.refused("cancel", "13", "--reason", "x",
+                     said=f"{REPO}#40, the PR of feat/y, merged; its feature landed: check its open items: "
+                          f"epc issue needs 13 --done <name>, then close {REPO}#13 with epc sync")
+        self.assertEqual(self.entry(13)["state"], "open")
+
+    def test_epc_plan_cancel_takes_a_feature_whose_merged_pr_belongs_to_another_issue(self):
+        self.host.pull(REPO, 40, "alice", head="feat/y", merged=True, title="feat: y", body="- Closes #99\n")
+        self.epc("plan", "cancel", "13", "--reason", "x")
+        self.assertEqual(self.entry(13)["state"], "closed")
+
+    def test_epc_plan_cancel_refuses_an_empty_reason(self):
+        for reason in ("", "  ", "two\nlines"):
+            with self.subTest(reason=reason):
+                self.refused("cancel", "13", "--reason", reason,
+                             said=f"--reason takes why the feature ends, one line: {reason!r}")
+        self.assertEqual(self.epic_writes(), [])
+
+
+class PlanLocalTest(PlanMoveCase):
+    """A workspace of repo, its primary cloned, holding the worktree of feat/y."""
+
+    def setUp(self):
+        super().setUp()
+        self.workspace("repo")
+        self.epc("worktree", "add", "feat/y")
+        self.checkout = self.ws / "feat-y" / "repo"
+
+    def test_epc_plan_move_refusing_one_local_worktree_reads_holds_naming_epc_worktree_remove_branch(self):
+        self.refused("move", "13", "--backlog",
+                     said=f"{self.checkout} holds feat/y or its tasks; remove them first: epc worktree remove feat/y")
+        self.assertEqual(self.subs(), [11, 12, 13])
+
+    def test_epc_plan_move_of_a_feature_with_a_merge_under_way_names_epc_worktree_merge_abort(self):
+        self.commit(self.checkout, "feat: y")
+        source = self.ws / ".remotes" / "repo-source"
+        self.commit(source, "fix: main")
+        git("push", "-q", str(self.ws / ".remotes" / "repo.git"), "main", cwd=source)
+        self.assertEqual(self.epc("worktree", "merge", "feat/y", ok=False).returncode, 1)
+        merge = self.ws / ".tasks" / "feat-y" / "merge" / "repo"
+        self.refused("move", "13", "--backlog",
+                     said=f"{merge}, {self.checkout} hold feat/y or its tasks; remove them first: "
+                          "epc worktree merge --abort feat/y, then epc worktree remove feat/y")
+        self.epc("worktree", "merge", "--abort", "feat/y")
+        self.refused("move", "13", "--backlog",
+                     said=f"{self.checkout} holds feat/y or its tasks; remove them first: epc worktree remove feat/y")
+        self.assertEqual(self.subs(), [11, 12, 13])
+
+    def test_epc_plan_move_refuses_a_task_worktree_naming_epc_worktree_remove_of_each_task_before_its_feature(self):
+        self.epc("task", "start", "repo#13.1")
+        task = self.ws / ".tasks" / "feat-y" / "repo-13.1" / "repo"
+        self.refused("move", "13", "--backlog",
+                     said=f"{task}, {self.checkout} hold feat/y or its tasks; remove them first: "
+                          "epc worktree remove repo#13.1, then epc worktree remove feat/y")
+
+    def test_epc_plan_cancel_of_a_feature_whose_pr_closed_unmerged_removes_its_worktree_and_branch_and_closes_the_issue(
+            self):
+        head = self.commit(self.checkout, "feat: y")
+        self.host.pull(REPO, 40, "alice", head="feat/y", state="closed", title="feat: y", sha=head)
+        run = self.epc("plan", "cancel", "13", "--reason", "x")
+        self.assertFalse((self.ws / "feat-y").exists())
+        self.assertEqual(git("branch", "--format=%(refname:short)", cwd=self.ws / "main" / "repo"), "main")
+        self.assertIn(f"epc: dropping feat/y of repo at {head}\n", run.stdout)
+        self.assertEqual(self.entry(13)["state"], "closed")
+
+    def test_epc_plan_cancel_refuses_a_feature_worktree_holding_uncommitted_changes_closing_nothing(self):
+        (self.checkout / "draft.txt").write_text("draft\n")
+        run = self.epc("plan", "cancel", "13", "--reason", "x", ok=False)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertIn(f"{self.checkout} holds uncommitted changes", run.stderr)
+        self.assertEqual((self.entry(13)["state"], self.subs()), ("open", [11, 12, 13]))
+        self.assertTrue((self.checkout / "draft.txt").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
