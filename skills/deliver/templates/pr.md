@@ -1,5 +1,5 @@
 - Closes <epc's line: #<n>, the feature issue>
-- Epic: <epc's line; a patch's own, where it belongs to an epic: #<n>; <owner>/<repo>#<n> in another repo>
+- Epic: <epc's line: the feature's epic, or a patch's --epic>
 
 ## Needs attention
 
@@ -19,6 +19,4 @@ Nothing: agents are working.
 
 ## Review
 
-- <the final review's iterations, each ruling with its evidence, findings left to the user>
-
-Merge with a merge commit, never a squash, so stacked branches stay valid.
+- <epc's: the feature review's rounds from its records, each finding with its ruling and reason>

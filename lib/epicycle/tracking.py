@@ -368,8 +368,8 @@ def patch_fix(ws, repo, branch=None, landed=None, held=None):
             landed = landed or False
     pr = fix_item(ws, pull) if pull is not None else "<pr>"
     if held:
-        return (f"land the patch's work: epc task finish {task} {named} -m <message>, then give the patch a "
-                f"feature issue: {add}{pr}")
+        return (f"land the patch's work: epc task finish {task} {named} -m <message> --file <sections>, then "
+                f"give the patch a feature issue: {add}{pr}")
     if landed:
         opened = "" if pull is not None or branch is None else "open the patch's PR: epc sync, then "
         return f"{opened}give the patch a feature issue: {add}{pr}"
@@ -429,11 +429,11 @@ def progress(session, issue):
         pass
 
 
-def land(ws, repo, branch, task, commit, title):
+def land(ws, repo, branch, task, commit, title, opening=None):
     """Checks the line of task on the feature issue of branch in ws's repo with commit, the branch's
     head, a task without a line gaining one, title its title; then opens the feature's PR where none
     belongs to it (open_pull), refreshing the lists of the issue's epic. A patch's task opens the
-    patch's PR alone, titled by title. A failure warns."""
+    patch's PR alone, titled by title, its body and epic as opening gives them. A failure warns."""
     host, own = served(ws, repo)
     if host is None:
         return
@@ -456,8 +456,8 @@ def land(ws, repo, branch, task, commit, title):
         unwritten(issue, task, error)
     try:
         pull = open_pull(issues, issue, ws, repo, branch, base_branch(issues, issue, ws, repo, branch),
-                         head=commit, title=title)
-        found = pull and issue and epic_of(session, issue)
+                         head=commit, title=title, opening=opening)
+        found = pull and (epic_of(session, issue) if issue is not None else opening and opening.epic)
     except (provider.HostError, Failure) as error:
         print(f"epc: {unmade(branch, own, error)}", flush=True)
         return
@@ -675,12 +675,14 @@ def epic_of(session, item):
     return named[0] if named else None
 
 
-def open_pull(issues, issue, ws, repo, branch, base, head, title=None, make=True):
+def open_pull(issues, issue, ws, repo, branch, base, head, title=None, make=True, opening=None):
     """The feature's draft PR of branch, head its head commit, into base in ws's repo, issue's repo,
     made where make and no PR of the repo belongs to issue; None for one that belongs, for the
     patch's PR (membership.patch_pull) and for an untrusted author's open PR of branch into base,
     which it names. An open patch's PR, epc's own included, gains issue's Closes line; it belongs.
-    Prints the PR made. issue None: a patch's PR, titled by title, made where the branch has none."""
+    Prints the PR made, in the open milestone of its repo naming its epic. issue None: a patch's PR,
+    titled by title, made where the branch has none; opening, an Opening, gives its epic and
+    sections."""
     session, own = issues.session, served(ws, repo)[1]
     pulls = session.head_pulls(own, branch)
     lineless = [pull for pull in pulls if membership.feature_named(pull) is None]
@@ -702,12 +704,14 @@ def open_pull(issues, issue, ws, repo, branch, base, head, title=None, make=True
     if issue is not None:
         title = issue.title[epic.FEATURE_TITLE.match(issue.title).end():].strip()
     title = f"{branch.partition('/')[0]}: {title}"
-    found = issue and epic_of(session, issue)
-    lines = [] if issue is None else [f"- Closes #{issue.number}", *epic_line(session, own, found), ""]
+    found = epic_of(session, issue) if issue is not None else opening and opening.epic
+    lines = [*([f"- Closes #{issue.number}"] if issue is not None else []), *epic_line(session, own, found)]
     milestone = next((held for held in session.milestones(own, "open")
                       if found and membership.key(found) in map(membership.key, epic.epics_named(held.description))),
                      None)
-    pull = session.create_pull(own, branch, base, title, "\n".join(lines + [f"## {body.NEEDS_ATTENTION}", "", body.EMPTY_NEEDS]))
+    text = "\n".join([*lines, *([""] if lines else []), f"## {body.NEEDS_ATTENTION}", "", body.EMPTY_NEEDS])
+    pull = session.create_pull(own, branch, base, title,
+                               opening.sections(text) if issue is None and opening is not None else text)
     print(f"{pull.reference} opened: {'draft ' if pull.state == 'draft' else ''}PR of {branch} into {base}")
     if milestone is not None:
         try:
@@ -716,6 +720,14 @@ def open_pull(issues, issue, ws, repo, branch, base, head, title=None, make=True
             print(f"{pull.reference}: its milestone went unset: {error}; set it to {milestone.title}")
     sys.stdout.flush()
     return pull
+
+
+class Opening:
+    """The body of a patch's PR its landing opens: epic, (owner/repo, number) or None, names its Epic
+    line; sections, an items.Sections, writes its sections."""
+
+    def __init__(self, epic, sections):
+        self.epic, self.sections = epic, sections
 
 
 def unmade(branch, repo, error):

@@ -61,9 +61,11 @@ epc worktree add (<item> | <branch>) [--base <ref>] [--repo <name>[,…]]… [--
   default branch).
 
 epc worktree merge [--continue | --abort] <feature branch> [<base>] [--repo <name>]
+epc worktree check <branch> [--repo <name>[,…]]…
   Land a checked merge of <base> (default: the PR's base, else the feature's) through a task folder;
   on a conflict, commit the resolution and rerun with --continue, or drop the merge with --abort.
-  It pushes the branch and removes the task folder; a failure leaves it as is.
+  It pushes the branch and removes the task folder; a failure leaves it as is. Check runs check.merge
+  in each feature worktree of <branch> (default: each repo's), clean and on it, recording its head.
 
 epc worktree remove (<branch>... | <task> [<branch>])
   Remove each feature folder, or the task folder, with its peers and branch, a patch's `<repo>#0.1`
@@ -74,16 +76,20 @@ epc task edit <task> [--title <title>] [--file <section>]
 epc task block <task> <item>
 epc task unblock <task>
 epc task start <task> [<feature branch>]
-epc task finish <task> [<branch>] -m <message>
+epc task finish <task> [<branch>] -m <message> [--file <sections>] [--epic <item>]
 epc task cancel <task> [<branch>] --reason <text>
+epc task view <task> [<branch>]
   Add lists a Planned task after --after's, else the last, with --file's section; edit rewrites it.
-  Block sets its line `Blocked by <item>`; unblock clears it.
+  Block sets its line `Blocked by <item>`; unblock clears it. View prints its line, section, base,
+  worktree, branch, range since its last review round, rulings and Decisions of its feature and
+  epic; a checked task's commit; a patch's PR and the Decisions of the epic the PR names.
   Start adds `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>` from
   the head of the branch its issue's title names, its line In progress. Finish lands it as one
   checked commit of <message> with `Task: <task>`, checks its line, pushes the branch, opens the
   feature's draft PR and removes the task folder. Cancel drops the task folder and branch with their
   work and strikes its line, `Cancelled: <reason>`. A patch's `<repo>#0.1` takes its <branch>. Its
-  cancel drops the patch, commenting the reason on its PR closed unmerged.
+  first finish opens its PR with --file's sections, as pr body writes them, and --epic's Epic line;
+  its cancel drops the patch, commenting the reason on its PR closed unmerged.
 
 epc worktree list
   Print each feature folder's branch, last landed task, commits ahead of its base and open PR by a
@@ -108,8 +114,19 @@ epc issue decide <item> <name> --file <file> [--topic <topic>]
   place of <name>'s, else last, in the <details> group --topic names where the Decisions hold some.
 
 epc pr ready <item> [-R <owner>/<repo>]
+epc pr body <item> --file <sections> [--topic <topic>] [-R <owner>/<repo>]
   Mark the PR ready to merge, its issue In review; ends with its epc watch. Refuses on a failed
-  check, a pending check outside the base's required checks, or an unchecked Needs attention item.
+  check, a pending one outside the base's required checks, an unchecked Needs attention item, a head
+  epc worktree check passed on none, no feature review round or a last one holding a blocking finding
+  not overruled or the user's, or a later commit but a task its review clears or a clean base merge.
+  Body writes the file's Delivers and Verification and each Decision by name, as decide does,
+  keeping epc's lines, Needs attention and the other Decisions; Review comes from the records.
+
+epc review record (<item> | <task> [<branch>]) (--senior <file> | --worker <file>)...
+epc review view <item>
+  Record a round in one comment: a task's on its feature issue, its line `Review <n>`; a feature's
+  on its PR; an epic's on its issue. --round <n> --file <rulings> rules on it by lines
+  `F<n> <ruling>[: <reason>]`. View prints the range since the last round, rulings and Decisions.
 
 epc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)
   Post each file (title line, blank line, body) in order as a feature issue of the repo its task ids
@@ -194,6 +211,7 @@ SUMMARIES = (
     (("host setup",), "Apply the repository settings on the git host"),
     (("worktree add",), "Start a feature worktree"),
     (("worktree merge",), "Merge the base into the worktree"),
+    (("worktree check",), "Run the merge check and record its head"),
     (("worktree remove",), "Remove a worktree"),
     (("worktree list",), "List features and their state"),
     (("task add",), "Add a task to a feature issue"),
@@ -203,11 +221,15 @@ SUMMARIES = (
     (("task start",), "Start a task worktree"),
     (("task finish",), "Land a task onto the feature"),
     (("task cancel",), "Cancel a task"),
+    (("task view",), "View a task's context"),
     (("watch",), "Wait for changes on the git host"),
     (("pr view", "issue view"), "View PRs or issues"),
     (("pr needs", "issue needs"), "Raise an item for the user"),
     (("issue decide",), "Record a Decision"),
+    (("pr body",), "Write a PR's sections"),
     (("pr ready",), "Mark a PR ready to merge"),
+    (("review record",), "Record a review round"),
+    (("review view",), "View a review's context"),
     (("plan add",), "Post a plan's feature issues"),
     (("plan move",), "Move a feature to an epic or the backlog"),
     (("plan cancel",), "Cancel a feature"),
@@ -1243,7 +1265,7 @@ class Parser(argparse.ArgumentParser):
 
 
 # The commands that change nothing; each other one refuses a git below kit_config.GIT_FLOOR.
-READ_ONLY = ("doctor", "watch", "worktree list", "pr view", "issue view")
+READ_ONLY = ("doctor", "watch", "worktree list", "task view", "pr view", "issue view", "review view")
 
 
 def main():
@@ -1286,6 +1308,9 @@ def main():
     sub.add_argument("base", nargs="?")
     sub.add_argument("--repo", dest="repos", action="append", default=[], metavar="NAME")
     actions.add_parser("list")
+    sub = actions.add_parser("check")
+    sub.add_argument("branch")
+    sub.add_argument("--repo", dest="repos", action="append", default=[], metavar="NAME")
     sub = actions.add_parser("add")
     sub.add_argument("branch")
     sub.add_argument("--base")
@@ -1312,10 +1337,15 @@ def main():
     sub.add_argument("task")
     sub.add_argument("branch", nargs="?")
     sub.add_argument("-m", "--message", required=True)
+    sub.add_argument("--file")
+    sub.add_argument("--epic", metavar="ITEM")
     sub = actions.add_parser("cancel")
     sub.add_argument("task")
     sub.add_argument("branch", nargs="?")
     sub.add_argument("--reason", required=True)
+    sub = actions.add_parser("view")
+    sub.add_argument("task")
+    sub.add_argument("branch", nargs="?")
     sub = commands.add_parser("watch")
     sub.add_argument("--pr", dest="prs", nargs="+", action="extend", default=[], metavar="ITEM")
     sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
@@ -1341,9 +1371,24 @@ def main():
             sub.add_argument("--topic")
             sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
         if kind == "pr":
+            sub = actions.add_parser("body")
+            sub.add_argument("item")
+            sub.add_argument("--file", required=True)
+            sub.add_argument("--topic")
+            sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
             sub = actions.add_parser("ready")
             sub.add_argument("item")
             sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
+    actions = commands.add_parser("review").add_subparsers(dest="action", required=True)
+    sub = actions.add_parser("record")
+    sub.add_argument("item", metavar="item|task")
+    sub.add_argument("branch", nargs="?")
+    for tier in ("senior", "worker"):
+        sub.add_argument(f"--{tier}", dest="outputs", action="append", default=[], metavar="FILE",
+                         type=lambda path, tier=tier: (tier, path))
+    sub.add_argument("--file", dest="files", action="append", default=[], metavar="FILE")
+    sub.add_argument("--round", type=int, metavar="N")
+    actions.add_parser("view").add_argument("item")
     actions = commands.add_parser("plan").add_subparsers(dest="action", required=True)
     sub = actions.add_parser("add")
     sub.add_argument("epic", nargs="?")
@@ -1384,6 +1429,8 @@ def main():
             return workspace.repo_add(args.urls)
         if args.command == "worktree" and args.action == "merge":
             return worktree.merge(args.branch, args.base, args.repos, args.resume, abort=args.abort)
+        if args.command == "worktree" and args.action == "check":
+            return worktree.check(args.branch, args.repos)
         if args.command == "worktree" and args.action == "list":
             return listing.list_worktrees()
         if args.command == "worktree" and args.action == "remove":
@@ -1401,9 +1448,11 @@ def main():
             if args.action == "start":
                 return tasks.start(args.task, args.branch)
             if args.action == "finish":
-                return tasks.finish(args.task, args.message, args.branch)
+                return tasks.finish(args.task, args.message, args.branch, args.file, args.epic)
             if args.action == "cancel":
                 return tasks.cancel(args.task, args.reason, args.branch)
+            if args.action == "view":
+                return tasks.view(args.task, args.branch)
             return tasks.unblock(args.task)
         if args.command == "watch":
             from epicycle import watch
@@ -1417,9 +1466,16 @@ def main():
                     return items.decide(args.item, args.name, args.file, args.topic, args.repo)
                 if args.action == "ready":
                     return items.ready(args.item, args.repo)
+                if args.action == "body":
+                    return items.pr_body(args.item, args.file, args.topic, args.repo)
                 return items.view(args.command, args.item, args.repo, args.untrusted)
             except items.Failure as error:
                 raise Failure(str(error)) from None
+        if args.command == "review":
+            from epicycle import review
+            if args.action == "record":
+                return review.record(args.item, args.outputs, args.files, args.branch, args.round)
+            return review.view(args.item)
         if args.command == "plan":
             from epicycle import items, plan
             try:

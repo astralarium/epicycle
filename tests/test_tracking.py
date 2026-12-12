@@ -263,7 +263,8 @@ class TrackingTest(HostCase):
         self.epc("task", "start", "repo#0.1", "feat/x")
         run = self.epc("task", "start", "repo#0.2", "feat/x", ok=False)
         self.assertEqual(run.stderr, "epc task start: feat/x has no feature issue in owner/repo, so its one task is "
-                                     "repo#0.1; land the patch's work: epc task finish repo#0.1 feat/x -m <message>, "
+                                     "repo#0.1; land the patch's work: epc task finish repo#0.1 feat/x -m <message> --file "
+                                     "<sections>, "
                                      "then give the patch a feature issue: epc plan add <epic> --pr <pr>\n")
         self.assertFalse((self.ws / ".tasks" / "feat-x" / "repo-0.2").exists())
 
@@ -527,6 +528,12 @@ class BaseLineTest(unittest.TestCase):
                          "## Tasks\n\n- Base: #3")
 
 
+# A patch's PR sections; the body they open.
+PATCH_SECTIONS = "## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n"
+PATCH_BODY = ("## Needs attention\n\nNothing: agents are working.\n\n## Delivers\n\n- The fix.\n\n## Verification\n\n"
+              "- `./check`: passes")
+
+
 class FeaturePullTest(HostCase):
     def pulls(self, repo=REPO):
         """{number: pulls entry} of repo's PRs."""
@@ -538,9 +545,17 @@ class FeaturePullTest(HostCase):
         self.assertEqual(len(posted), 1, self.host.writes)
         return max(self.host.pulls[repo].values(), key=lambda entry: entry["number"])
 
-    def land(self, k="1", repo="repo", ok=True, number=18):
+    def land(self, k="1", repo="repo", ok=True, number=18, sections=True):
+        """Lands <repo>#<number>.<k> on feat/x; a patch's task with the sections of PATCH_SECTIONS where
+        sections."""
         self.task(k, repo, number=number)
-        return self.epc("task", "finish", f"{repo}#{number}.{k}", "feat/x", "-m", f"feat: add task {k}", ok=ok)
+        given = ["--file", self.sections()] if number == 0 and sections else []
+        return self.epc("task", "finish", f"{repo}#{number}.{k}", "feat/x", "-m", f"feat: add task {k}", *given, ok=ok)
+
+    def sections(self):
+        path = self.ws / "sections.md"
+        path.write_text(PATCH_SECTIONS)
+        return str(path)
 
     def epic(self, *repos):
         """Epic owner/repo#33 holding #18 as its sub-issue; each repo's milestone names it, the
@@ -624,7 +639,7 @@ class FeaturePullTest(HostCase):
         self.land(number=0)
         body = self.made()["body"]
         self.assertNotRegex(body, r"(?i)\bcloses\b")
-        self.assertEqual(body, "## Needs attention\n\nNothing: agents are working.")
+        self.assertEqual(body, PATCH_BODY)
 
     def test_epc_task_finish_opens_the_repos_draft_pr_its_closes_line_naming_the_repos_own_issue(self):
         self.workspace("repo", "lib")
@@ -879,7 +894,7 @@ class FeaturePullTest(HostCase):
                          "feat: add task 1\n\nTask: repo#0.1")
         pull = self.made()
         self.assertEqual(pull["title"], "feat: add task 1")
-        self.assertEqual(pull["body"], "## Needs attention\n\nNothing: agents are working.")
+        self.assertEqual(pull["body"], PATCH_BODY)
         self.assertEqual((pull["head"]["ref"], pull["base"]["ref"]), ("feat/x", "main"))
         self.assertIn("owner/repo#1 opened: draft PR of feat/x into main", run.stdout)
         self.assertNotIn("feature issue", run.stdout)
@@ -888,16 +903,31 @@ class FeaturePullTest(HostCase):
     def test_epc_task_finish_of_a_patch_leaves_its_open_pr_as_it_is_and_makes_no_second(self):
         self.workspace("repo")
         self.host.pull(REPO, 30, "alice", head="feat/x", body="- Epic: #33")
-        self.land(number=0)
+        self.land(number=0, sections=False)
         self.assertEqual(list(self.pulls()), [30])
         self.assertEqual(self.host.writes, [])
+
+    def test_epc_task_finish_of_a_patchs_first_landing_refuses_while_the_host_goes_unread_landing_nothing(self):
+        self.workspace("repo")
+        self.task(number=0)
+        head = self.landed()
+        self.host.down()
+        run = self.epc("task", "finish", "repo#0.1", "feat/x", "-m", "fix: mend the parser", "--file", self.sections(),
+                       ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertRegex(run.stderr, r"^epc task finish: the PRs of feat/x went unread: .*; nothing landed: rerun "
+                                     r"epc task finish repo#0\.1 feat/x -m <message> --file <sections> once the host "
+                                     r"answers\n$")
+        self.assertEqual(self.landed(), head)
+        self.assertTrue((self.ws / ".tasks" / "feat-x" / "repo-0.1" / "repo" / ".git").exists())
 
     def test_epc_sync_names_no_missing_feature_issue_for_a_branch_of_one_task(self):
         self.workspace("repo")
         self.task(number=0)
-        self.host.down()
-        self.epc("task", "finish", "repo#0.1", "feat/x", "-m", "fix: mend the parser")
-        self.host.down(False)
+        self.host.refuse(f"/repos/{REPO}/pulls")
+        self.epc("task", "finish", "repo#0.1", "feat/x", "-m", "fix: mend the parser", "--file", self.sections())
+        self.host.refuse(f"/repos/{REPO}/pulls", None)
+        self.host.writes.clear()
         run = self.epc("sync")
         self.assertNotIn("feature issue", run.stdout + run.stderr)
         self.assertEqual(self.made()["title"], "feat: mend the parser")

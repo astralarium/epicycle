@@ -16,10 +16,14 @@ GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import HostStub  # noqa: E402
-from epicycle import body, items  # noqa: E402
+from epicycle import body, items, review  # noqa: E402
+from test_review import FINDINGS, ReviewCase  # noqa: E402
+from test_tracking import git  # noqa: E402
 
 REPO = "owner/repo"
 T1, T2, T3, T4 = (f"2026-01-0{day}T00:00:00Z" for day in range(1, 5))
+# A reviewer's output without findings.
+CLEAN = "Blocking: 0, advisory: 0\n"
 
 
 class HostCase(unittest.TestCase):
@@ -730,15 +734,162 @@ class DecideTest(WriteCase):
         self.assertEqual(self.body(ISSUE), "## Tasks\n\n## Decisions\n\n- **a.** A\n")
 
 
+SECTIONS = "## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n"
+# A PR's opening lines and Needs attention with a checked box.
+OPENING = "- Closes #7\n- Epic: #33\n\n## Needs attention\n\n- [x] **name.** Choose the name\n  - Two words\n"
+
+
+def record(*rounds):
+    """The comment of a feature review's record holding rounds."""
+    return f"<!-- epc-review {json.dumps({'review': 'feature', 'rounds': list(rounds)})} -->\n### Feature review\n"
+
+
+def span(start, end):
+    return [{"repo": REPO, "from": start * 40, "to": end * 40}]
+
+
+class PrBodyTest(WriteCase):
+    def write(self, text, *args, item=f"{REPO}#8", ok=True):
+        path = self.scratch / "sections.md"
+        path.write_text(text)
+        run = self.epc("pr", "body", item, "--file", str(path), *args, env={"PATH": self.path})
+        self.assertEqual(run.returncode, 0 if ok else 1, run.stdout + run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+        return run
+
+    def test_epc_pr_body_writes_delivers_and_verification_after_needs_attention_keeping_the_closes_and_epic_lines_and_the_checked_boxes(
+            self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=OPENING)
+        run = self.write(SECTIONS)
+        self.assertEqual(self.body(), OPENING + "\n## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n")
+        self.assertEqual(run.stdout, "owner/repo#8 wrote: Delivers, Verification, no Review\n")
+
+    def test_epc_pr_body_replaces_delivers_and_verification_on_a_rerun(self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=OPENING)
+        self.write(SECTIONS)
+        self.write("## Verification\n\n- `./check --full`: passes\n\n## Delivers\n\n- The fix, named.\n")
+        self.assertEqual(self.body(), OPENING + "\n## Delivers\n\n- The fix, named.\n\n## Verification\n\n"
+                                                "- `./check --full`: passes\n")
+        self.host.writes.clear()
+        run = self.write("## Delivers\n\n- The fix, named.\n")
+        self.assertEqual(run.stdout, "owner/repo#8 already holds: Delivers, no Review\n")
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_pr_body_keeps_a_decision_an_answered_item_wrote_on_a_rerun_whose_file_omits_it(self):
+        self.host.pull(REPO, 8, "alice", head="fix/y", draft=True,
+                       body="- Epic: #33\n\n## Needs attention\n\n- [ ] **name.** Choose the name\n")
+        self.write(SECTIONS + "\n## Decisions\n\n- **Scope.** The parser alone.\n")
+        run = self.epc("pr", "needs", "8", "--done", "name", "Two words", "-R", REPO, env={"PATH": self.path})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.write(SECTIONS + "\n## Decisions\n\n- **Scope.** The parser and its tests.\n")
+        self.assertEqual(self.body(), "- Epic: #33\n\n## Needs attention\n\n- [x] **name.** Choose the name\n\n"
+                                      "## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n\n"
+                                      "## Decisions\n\n- **Scope.** The parser and its tests.\n- **name.** Two words\n")
+
+    def test_epc_pr_body_writes_review_from_the_feature_reviews_rounds_with_each_ruling(self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=OPENING + "\n## Review\n\n- Written by hand.\n")
+        rounds = [{"ranges": span("a", "b"), "findings": [
+                       {"kind": "blocking", "ruling": "fixed", "reason": "the parser checks it"},
+                       {"kind": "advisory", "ruling": "declined", "reason": "out of scope"}]},
+                  {"ranges": span("b", "c"), "findings": [
+                       {"kind": "advisory", "tier": "senior", "own": 1, "at": "lib/a.py:3", "ruling": "the user's",
+                        "reason": "left to the user"}]}]
+        self.host.comment(REPO, 8, "alice", record(*rounds), T1)
+        self.host.comment(REPO, 8, "mallory", record({"ranges": span("c", "d"), "findings": []}), T2)
+        run = self.write(SECTIONS)
+        self.assertEqual(self.body(), OPENING + "\n## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n\n"
+                                                "## Review\n\n"
+                                                f"- round 1 (`{'a' * 12}..{'b' * 12}`):\n"
+                                                "  - F1 blocking: fixed: the parser checks it\n"
+                                                "  - F2 advisory: declined: out of scope\n"
+                                                f"- round 2 (`{'b' * 12}..{'c' * 12}`):\n"
+                                                "  - F1 advisory lib/a.py:3: the user's: left to the user\n")
+        self.assertEqual(run.stdout, "owner/repo#8 wrote: Delivers, Verification, Review of 2 rounds\n")
+
+    def test_epc_pr_body_refuses_a_file_holding_needs_attention_review_a_closes_feature_or_epic_line_or_an_unknown_section(
+            self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=OPENING)
+        path = self.scratch / "sections.md"
+        for text, said in (
+                (SECTIONS + "\n## Needs attention\n\n- [ ] x\n", "holds the section Needs attention, which epc writes; drop it"),
+                (SECTIONS + "\n## Review\n\n- none\n", "holds the section Review, which epc writes; drop it"),
+                ("- Closes #7\n\n" + SECTIONS, "holds the line '- Closes #7', which epc writes; drop it"),
+                (SECTIONS + "- Feature: #7\n", "holds the line '- Feature: #7', which epc writes; drop it"),
+                (SECTIONS + "\n- Epic: #33\n", "holds the line '- Epic: #33', which epc writes; drop it"),
+                (SECTIONS + "\n## Notes\n\n- x\n", "holds the section 'Notes'; name it Delivers, Verification, "
+                                                     "Decisions or drop it"),
+                ("The fix.\n\n" + SECTIONS, "holds text ahead of its first section; put it under ## Delivers or "
+                                             "## Verification"),
+                (SECTIONS + "\n## Decisions\n\n- Unnamed.\n", "holds the Decision '- Unnamed.' without a name; open it "
+                                                                "- **<name>.** <text>"),
+                (SECTIONS + "\n## Decisions\n\n- **a.** A\n- **a.** B\n", "holds the Decision a twice; merge them"),
+                (SECTIONS + "\n## Delivers\n\n- More.\n", "holds the section Delivers twice; merge them")):
+            with self.subTest(said=said):
+                run = self.write(text, ok=False)
+                self.assertEqual(run.stderr, f"epc pr body: --file {path} {said}\n")
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_pr_body_puts_a_new_decision_into_the_topic_group_topic_names(self):
+        groups = "## Decisions\n\n<details><summary><b>Kit</b></summary>\n\n- **a.** A\n\n</details>\n"
+        self.host.pull(REPO, 8, "alice", head="fix/y", draft=True, body="- Epic: #33\n\n" + NEEDS + "Nothing.\n\n" + groups)
+        text = SECTIONS + "\n## Decisions\n\n- **b.** B\n"
+        run = self.write(text, ok=False)
+        self.assertEqual(run.stderr, "epc pr body: owner/repo#8: the Decisions hold the topic groups Kit; pass --topic "
+                                     "<topic>\n")
+        self.write(text, "--topic", "Kit")
+        self.assertEqual(self.body(), "- Epic: #33\n\n" + NEEDS + "Nothing.\n\n## Delivers\n\n- The fix.\n\n"
+                                      "## Verification\n\n- `./check`: passes\n\n## Decisions\n\n"
+                                      "<details><summary><b>Kit</b></summary>\n\n- **a.** A\n- **b.** B\n\n</details>\n")
+
+    def test_epc_pr_body_refuses_a_pr_an_author_without_write_access_opened(self):
+        self.host.pull(REPO, 8, "mallory", draft=True, body="Secret body")
+        run = self.write(SECTIONS, ok=False)
+        self.assertEqual(run.stderr, "epc pr body: owner/repo#8 pr draft mallory: opened by an author without write "
+                                     "access; epc writes nothing there\n")
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_pr_body_refuses_decisions_on_a_features_pr_naming_epc_issue_decide_of_its_issue_and_an_issue(self):
+        self.workspace("repo")
+        self.host.issue(REPO, 7, "alice", title="`feat/x`: a feature", body="## Tasks\n")
+        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, body=OPENING)
+        path = self.scratch / "sections.md"
+        run = self.write(SECTIONS + "\n## Decisions\n\n- **Scope.** The parser.\n", item="8", ok=False)
+        self.assertEqual(run.stderr, f"epc pr body: owner/repo#8 is the PR of owner/repo#7, whose Decisions sit on the "
+                                     f"issue; drop ## Decisions from {path} and write each there: epc issue decide 7 "
+                                     "<name> --file <file>\n")
+        run = self.write(SECTIONS, item="7", ok=False)
+        self.assertEqual(run.stderr, f"epc pr body: owner/repo#7 is an issue; epc pr body takes a PR: epc pr body <n> "
+                                     f"--file {path}\n")
+        self.assertEqual(self.host.writes, [])
+
+
 def minutes(count):
     """T1 plus count minutes, ISO 8601 UTC."""
     return f"2026-01-01T{count // 60:02d}:{count % 60:02d}:00Z"
 
 
-SHA = f"{8:040x}"
-
 
 class ReadyTest(WriteCase):
+    """PRs of the workspace of repo, its primary checkout holding the commit self.sha."""
+
+    def setUp(self):
+        super().setUp()
+        self.workspace("repo")
+        self.primary = self.scratch / "main" / "repo"
+        git("init", "-q", "-b", "main", str(self.primary), cwd=self.scratch)
+        git("remote", "add", "origin", f"https://github.com/{REPO}.git", cwd=self.primary)
+        git("commit", "-q", "--allow-empty", "-m", "chore: start", cwd=self.primary)
+        self.sha = git("rev-parse", "HEAD", cwd=self.primary)
+
+    def pull(self, number, head="feature", **fields):
+        """alice's PR number of head at self.sha, its head checked and its feature review's one
+        round recorded without findings."""
+        self.host.pull(REPO, number, "alice", head=head, sha=self.sha, **fields)
+        git("config", f"branch.{head}.epc-checked", self.sha, cwd=self.primary)
+        data = {"review": "feature", "rounds": [{"ranges": [{"repo": REPO, "from": self.sha, "to": self.sha}],
+                                                 "findings": []}]}
+        self.host.comment(REPO, number, "alice", f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n", T1)
+
     def ready(self, *args, ok=True, **env):
         run = self.epc("pr", "ready", *args, env={"PATH": self.path, **env})
         if ok:
@@ -751,7 +902,7 @@ class ReadyTest(WriteCase):
         return self.host.pulls[REPO][8]["draft"]
 
     def test_epc_pr_ready_refuses_while_an_item_under_needs_attention_is_unchecked_naming_it(self):
-        self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}- [x] Old\n- [ ] Choose the name")
+        self.pull(8, draft=True, body=f"{NEEDS}- [x] Old\n- [ ] Choose the name")
         run = self.ready(f"{REPO}#8", ok=False)
         self.assertIn("unchecked under Needs attention: Choose the name;", run.stderr)
         self.assertNotIn("Old", run.stderr)
@@ -759,18 +910,18 @@ class ReadyTest(WriteCase):
         self.assertEqual(self.host.writes, [])
 
     def test_epc_pr_ready_refuses_a_pr_whose_check_failed_naming_the_job(self):
-        self.host.pull(REPO, 8, "alice", draft=True)
-        self.host.check_run(REPO, SHA, "build", time=T1)
-        self.host.check_run(REPO, SHA, "lint", conclusion="failure", time=T1)
+        self.pull(8, draft=True)
+        self.host.check_run(REPO, self.sha, "build", time=T1)
+        self.host.check_run(REPO, self.sha, "lint", conclusion="failure", time=T1)
         run = self.ready(f"{REPO}#8", ok=False)
         self.assertIn("checks failed: lint failure;", run.stderr)
         self.assertTrue(self.draft())
         self.assertEqual(self.host.writes, [])
 
     def test_epc_pr_ready_refuses_a_pr_whose_check_is_pending_naming_the_job_and_returns_at_once(self):
-        self.host.pull(REPO, 8, "alice", draft=True)
-        self.host.check_run(REPO, SHA, "build", status="in_progress")
-        self.host.check_run(REPO, SHA, "lint", time=T1)
+        self.pull(8, draft=True)
+        self.host.check_run(REPO, self.sha, "build", status="in_progress")
+        self.host.check_run(REPO, self.sha, "lint", time=T1)
         started = time.monotonic()
         run = self.ready(f"{REPO}#8", ok=False)
         self.assertLess(time.monotonic() - started, 15)
@@ -778,11 +929,12 @@ class ReadyTest(WriteCase):
         self.assertTrue(self.draft())
 
     def test_epc_pr_ready_marks_the_pr_ready_with_pending_checks_the_base_branchs_rules_require(self):
-        self.host.pull(REPO, 8, "alice", draft=True, base="feat/x")
-        self.host.check_run(REPO, SHA, "build", status="in_progress")
-        self.host.check_run(REPO, SHA, "lint", status="queued")
-        self.host.status(REPO, SHA, "deploy", "pending")
-        self.host.check_run(REPO, SHA, "docs", time=T1)
+        self.host.pull(REPO, 7, "alice", head="feat/x", draft=True)
+        self.pull(8, draft=True, base="feat/x")
+        self.host.check_run(REPO, self.sha, "build", status="in_progress")
+        self.host.check_run(REPO, self.sha, "lint", status="queued")
+        self.host.status(REPO, self.sha, "deploy", "pending")
+        self.host.check_run(REPO, self.sha, "docs", time=T1)
         self.host.required(REPO, "feat/x", ruleset=["build"], protection=["deploy"], protection_checks=["lint"])
         run = self.ready(f"{REPO}#8")
         self.assertFalse(self.draft())
@@ -792,9 +944,9 @@ class ReadyTest(WriteCase):
         self.assertTrue(run.stdout.splitlines()[-1].startswith("owner/repo#8 watch: epc watch --pr 8 -R owner/repo"))
 
     def test_epc_pr_ready_refuses_a_pending_check_the_base_branch_does_not_require(self):
-        self.host.pull(REPO, 8, "alice", draft=True)
-        self.host.check_run(REPO, SHA, "build", status="in_progress")
-        self.host.check_run(REPO, SHA, "lint", status="in_progress")
+        self.pull(8, draft=True)
+        self.host.check_run(REPO, self.sha, "build", status="in_progress")
+        self.host.check_run(REPO, self.sha, "lint", status="in_progress")
         self.host.required(REPO, "main", ruleset=["build"])
         run = self.ready(f"{REPO}#8", ok=False)
         self.assertIn("checks pending: build in_progress, lint in_progress;", run.stderr)
@@ -802,8 +954,8 @@ class ReadyTest(WriteCase):
         self.assertEqual(self.host.writes, [])
 
     def test_epc_pr_ready_refuses_pending_checks_where_the_base_branchs_rules_cannot_be_read(self):
-        self.host.pull(REPO, 8, "alice", draft=True)
-        self.host.check_run(REPO, SHA, "build", status="in_progress")
+        self.pull(8, draft=True)
+        self.host.check_run(REPO, self.sha, "build", status="in_progress")
         self.host.required(REPO, "main", ruleset=["build"], protection=["build"])
         self.host.deny(f"/repos/{REPO}/rules/branches/main", 403)
         self.host.deny(f"/repos/{REPO}/branches/main", 404)
@@ -813,8 +965,8 @@ class ReadyTest(WriteCase):
         self.assertEqual(self.host.writes, [])
 
     def test_epc_pr_ready_refuses_pending_checks_where_the_base_branchs_rules_answer_is_malformed(self):
-        self.host.pull(REPO, 8, "alice", draft=True)
-        self.host.check_run(REPO, SHA, "build", status="in_progress")
+        self.pull(8, draft=True)
+        self.host.check_run(REPO, self.sha, "build", status="in_progress")
         self.host.answers[f"/repos/{REPO}/rules/branches/main"] = [
             {"type": "required_status_checks", "parameters": {"required_status_checks": ["build"]}}]
         self.host.answers[f"/repos/{REPO}/branches/main"] = {"protection": {"required_status_checks": {
@@ -824,9 +976,9 @@ class ReadyTest(WriteCase):
         self.assertTrue(self.draft())
 
     def test_epc_pr_ready_refuses_a_failed_check_the_base_branch_requires_beside_a_required_pending_one(self):
-        self.host.pull(REPO, 8, "alice", draft=True)
-        self.host.check_run(REPO, SHA, "build", status="in_progress")
-        self.host.check_run(REPO, SHA, "lint", conclusion="failure", time=T1)
+        self.pull(8, draft=True)
+        self.host.check_run(REPO, self.sha, "build", status="in_progress")
+        self.host.check_run(REPO, self.sha, "lint", conclusion="failure", time=T1)
         self.host.required(REPO, "main", ruleset=["build", "lint"])
         run = self.ready(f"{REPO}#8", ok=False)
         self.assertIn("checks failed: lint failure; checks pending: build in_progress;", run.stderr)
@@ -834,26 +986,26 @@ class ReadyTest(WriteCase):
         self.assertEqual(self.host.writes, [])
 
     def test_epc_pr_ready_refuses_a_pr_whose_check_was_cancelled(self):
-        self.host.pull(REPO, 8, "alice", draft=True)
-        self.host.check_run(REPO, SHA, "build", conclusion="cancelled", time=T1)
+        self.pull(8, draft=True)
+        self.host.check_run(REPO, self.sha, "build", conclusion="cancelled", time=T1)
         run = self.ready(f"{REPO}#8", ok=False)
         self.assertIn("checks failed: build cancelled;", run.stderr)
         self.assertTrue(self.draft())
 
     def test_epc_pr_ready_marks_ready_a_pr_whose_checks_had_all_passed_before_it_ran(self):
-        self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}- [x] Choose the name")
-        self.host.check_run(REPO, SHA, "build", time=T1)
-        self.host.status(REPO, SHA, "deploy", "success", T1)
+        self.pull(8, draft=True, body=f"{NEEDS}- [x] Choose the name")
+        self.host.check_run(REPO, self.sha, "build", time=T1)
+        self.host.status(REPO, self.sha, "deploy", "success", T1)
         run = self.ready("8", "-R", REPO)
         self.assertFalse(self.draft())
-        self.assertEqual(self.body(), f"{NEEDS}- [x] Choose the name")
+        self.assertEqual(self.body(), f"{NEEDS}- [x] Choose the name\n\nNothing: ready to merge.")
         self.assertEqual(run.stdout.splitlines()[:2], ["owner/repo#8 checks passed (build success, deploy success)",
                                                        "owner/repo#8 ready"])
 
     def test_epc_pr_ready_prints_the_epc_watch_command_for_its_pr_from_before_its_writes(self):
         self.host.now = T2
-        self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}- [x] Choose the name")
-        self.host.check_run(REPO, SHA, "build", time=T1)
+        self.pull(8, draft=True, body=f"{NEEDS}- [x] Choose the name")
+        self.host.check_run(REPO, self.sha, "build", time=T1)
         self.host.after_read(PULL, lambda: setattr(self.host, "now", T3))
         run = self.ready(f"{REPO}#8")
         self.assertFalse(self.draft())
@@ -862,8 +1014,8 @@ class ReadyTest(WriteCase):
 
     def test_epc_pr_ready_refuses_a_pr_with_no_checks_whose_head_holds_a_workflow_file_and_is_under_10_minutes_old_naming_the_checks_as_pending(self):
         self.host.now = minutes(0)
-        self.host.pull(REPO, 8, "alice", draft=True)
-        self.host.commit(REPO, SHA, minutes(0), workflows=["ci.yml"])
+        self.pull(8, draft=True)
+        self.host.commit(REPO, self.sha, minutes(0), workflows=["ci.yml"])
         self.host.now = minutes(9)
         run = self.ready(f"{REPO}#8", ok=False)
         self.assertIn("checks pending: none yet; workflows .github/workflows/ci.yml;", run.stderr)
@@ -871,8 +1023,8 @@ class ReadyTest(WriteCase):
 
     def test_epc_pr_ready_marks_ready_a_pr_with_no_checks_10_minutes_after_its_head_commit_in_a_repo_whose_workflows_run_on_workflow_dispatch_alone_with_a_note_naming_the_heads_workflow_files(self):
         self.host.now = minutes(0)
-        self.host.pull(REPO, 8, "alice", draft=True)
-        self.host.commit(REPO, SHA, minutes(0), workflows={
+        self.pull(8, draft=True)
+        self.host.commit(REPO, self.sha, minutes(0), workflows={
             "dispatch.yml": "name: release\non: workflow_dispatch\njobs:\n  release:\n    runs-on: ubuntu-latest\n"
                             "    steps:\n      - run: true\n"})
         self.host.now = minutes(10)
@@ -883,8 +1035,8 @@ class ReadyTest(WriteCase):
 
     def test_epc_pr_ready_counts_the_10_minutes_from_the_prs_creation_and_from_its_reopening_where_that_is_later_than_the_head_commit(self):
         self.host.now = minutes(20)
-        self.host.pull(REPO, 8, "alice", draft=True)
-        self.host.commit(REPO, SHA, minutes(0), workflows=["ci.yml"])
+        self.pull(8, draft=True)
+        self.host.commit(REPO, self.sha, minutes(0), workflows=["ci.yml"])
         self.host.now = minutes(25)
         self.assertIn("checks pending: none yet", self.ready(f"{REPO}#8", ok=False).stderr)
         self.host.event(REPO, 8, "reopened", minutes(30))
@@ -896,55 +1048,103 @@ class ReadyTest(WriteCase):
 
     def test_epc_pr_ready_marks_ready_at_once_a_pr_with_no_checks_whose_head_holds_no_workflow_file(self):
         self.host.now = minutes(0)
-        self.host.pull(REPO, 8, "alice", draft=True)
+        self.pull(8, draft=True)
         run = self.ready(f"{REPO}#8")
         self.assertFalse(self.draft())
         self.assertIn("owner/repo#8 checks passed (none; the head holds no workflow file)", run.stdout)
 
     def test_epc_pr_ready_refuses_a_pr_whose_commit_status_failed_naming_it(self):
-        self.host.pull(REPO, 8, "alice", draft=True)
-        self.host.check_run(REPO, SHA, "build", time=T1)
-        self.host.status(REPO, SHA, "deploy", "failure", T1)
+        self.pull(8, draft=True)
+        self.host.check_run(REPO, self.sha, "build", time=T1)
+        self.host.status(REPO, self.sha, "deploy", "failure", T1)
         run = self.ready(f"{REPO}#8", ok=False)
         self.assertIn("checks failed: deploy failure;", run.stderr)
         self.assertTrue(self.draft())
 
     def test_epc_pr_ready_removes_draft_from_the_title_of_a_ready_pr_where_the_host_refuses_drafts(self):
         self.host.no_drafts.add(REPO)
-        self.host.pull(REPO, 8, "alice", title="Draft: feat: x")
+        self.pull(8, title="Draft: feat: x")
         run = self.ready(f"{REPO}#8")
         self.assertEqual(self.host.pulls[REPO][8]["title"], "feat: x")
         self.assertIn("owner/repo#8 ready, its title without Draft:", run.stdout)
 
     def test_epc_pr_ready_unassigns_the_user(self):
-        self.host.pull(REPO, 8, "alice", draft=True, assignees=["alice", "bob"])
+        self.pull(8, draft=True, assignees=["alice", "bob"])
         run = self.ready(f"{REPO}#8")
         self.assertEqual(self.assignees(), ["bob"])
         self.assertIn("owner/repo#8 unassigned alice", run.stdout)
 
     def test_epc_pr_ready_prints_needs_attention_with_the_item_it_adds(self):
-        self.host.pull(REPO, 8, "alice", draft=True, body="## Needs attention\n\nNothing: agents are working.")
+        self.pull(8, draft=True, body="## Needs attention\n\nNothing: agents are working.")
         run = self.ready(f"{REPO}#8")
         self.assertIn("owner/repo#8 needs attention: Nothing: ready to merge.\n", run.stdout)
 
     def test_epc_pr_ready_writes_nothing_ready_to_merge_where_needs_attention_holds_no_list(self):
-        self.host.pull(REPO, 8, "alice", draft=True, body=f"- Feature: #18\n\n{NEEDS}Nothing: agents are working.\n")
-        self.host.pull(REPO, 9, "alice", draft=True, body="- Feature: #18\n\n## Notes\n\nText.")
+        self.pull(8, draft=True, body=f"- Feature: #18\n\n{NEEDS}Nothing: agents are working.\n")
+        self.pull(9, draft=True, body="- Feature: #18\n\n## Notes\n\nText.")
         self.ready(f"{REPO}#8")
         self.ready(f"{REPO}#9")
         self.assertEqual(self.body(), f"- Feature: #18\n\n{NEEDS}Nothing: ready to merge.\n")
         self.assertEqual(self.body(f"/repos/{REPO}/issues/9"),
                          f"- Feature: #18\n\n{NEEDS}Nothing: ready to merge.\n\n## Notes\n\nText.")
 
+    def test_epc_pr_ready_of_a_pr_into_feat_a_whose_pr_is_40_writes_nothing_ready_to_merge_after_40(self):
+        self.host.pull(REPO, 40, "alice", head="feat/a", draft=True)
+        self.pull(41, head="feat/b", base="feat/a", draft=True, body=f"{NEEDS}Nothing: agents are working.\n")
+        run = self.ready("41", "-R", REPO)
+        self.assertFalse(self.host.pulls[REPO][41]["draft"])
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/41"), f"{NEEDS}Nothing: ready to merge after #40.\n")
+        self.assertIn("owner/repo#41 needs attention: Nothing: ready to merge after #40.\n", run.stdout)
+
+    def test_epc_pr_ready_after_needs_and_done_on_a_stacked_pr_writes_the_after_line_below_the_checked_item_and_a_new_ask_drops_it(
+            self):
+        self.host.pull(REPO, 40, "alice", head="feat/a", draft=True)
+        self.pull(41, head="feat/b", base="feat/a", draft=True, body=f"{NEEDS}Nothing: agents are working.\n")
+        for args in (("--ask", "q", "Which?"), ("--done", "q")):
+            run = self.epc("pr", "needs", "41", "-R", REPO, *args, env={"PATH": self.path})
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        ready = f"{NEEDS}- [x] **q.** Which?\n\nNothing: ready to merge after #40.\n"
+        self.ready("41", "-R", REPO)
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/41"), ready)
+        run = self.ready("41", "-R", REPO)
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/41"), ready)
+        self.assertNotIn("needs attention:", run.stdout)
+        run = self.epc("pr", "needs", "41", "-R", REPO, "--ask", "r", "Another", env={"PATH": self.path})
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/41"), f"{NEEDS}- [x] **q.** Which?\n- [ ] **r.** Another\n")
+
+    def test_epc_pr_ready_of_a_pr_into_main_writes_nothing_ready_to_merge(self):
+        self.host.pull(REPO, 40, "alice", head="main", draft=True)
+        self.pull(41, head="feat/b", draft=True, body=f"{NEEDS}Nothing: agents are working.\n")
+        self.ready("41", "-R", REPO)
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/41"), f"{NEEDS}Nothing: ready to merge.\n")
+
+    def test_epc_pr_ready_refuses_a_pr_into_feat_a_where_feat_a_has_no_open_pr_naming_feat_as_feature_issue(self):
+        self.host.issue(REPO, 12, "alice", title="`feat/a`: a feature")
+        self.host.pull(REPO, 40, "alice", head="feat/a", state="closed")
+        self.host.pull(REPO, 39, "mallory", head="feat/a")
+        self.pull(41, head="feat/b", base="feat/a", draft=True)
+        run = self.ready("41", "-R", REPO, ok=False)
+        self.assertEqual(run.stderr, "epc pr ready: owner/repo#41 stays as it is: its base feat/a has no open PR: land "
+                                     "a task of owner/repo#12 to open it; rerun once these clear\n")
+        self.assertTrue(self.host.pulls[REPO][41]["draft"])
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_pr_ready_refuses_a_pr_whose_base_branch_has_no_open_pr_and_no_feature_issue_naming_the_retarget(self):
+        self.pull(41, head="feat/b", base="feat/a", draft=True)
+        run = self.ready("41", "-R", REPO, ok=False)
+        self.assertIn("its base feat/a has no open PR and no feature issue: retarget it: gh pr edit 41 -R owner/repo "
+                      "--base main;", run.stderr)
+
     def test_epc_pr_ready_refreshes_its_epics_lists(self):
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.", milestone="01 Kit")
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit")
         self.host.sub_issues(REPO, 33, (REPO, 18))
-        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, milestone="01 Kit", assignees=["alice"],
+        self.pull(8, head="feat/x", draft=True, milestone="01 Kit", assignees=["alice"],
                        body=f"- Feature: #18\n\n{NEEDS}- [x] Choose the name")
         run = self.ready(f"{REPO}#8")
-        self.assertIn("1. #18\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
+        self.assertIn("1. #18\n   - #8 ready\n", self.body(f"/repos/{REPO}/issues/33"))
         self.assertIn("owner/repo#33 refreshed", run.stdout)
 
     def patch(self):
@@ -956,12 +1156,12 @@ class ReadyTest(WriteCase):
         self.host.sub_issues(REPO, 33, (REPO, 18))
         self.host.set_status(REPO, 33)
         self.host.set_status(REPO, 18, "Done")
-        self.host.pull(REPO, 8, "alice", head="fix/y", draft=True, body=f"- Epic: #33\n\n{NEEDS}Nothing.")
+        self.pull(8, head="fix/y", draft=True, body=f"- Epic: #33\n\n{NEEDS}Nothing.")
 
     def test_epc_pr_ready_refreshes_the_epic_a_patchs_epic_line_names(self):
         self.patch()
         run = self.ready(f"{REPO}#8")
-        self.assertIn("1. #18\n2. #8\n", self.body(f"/repos/{REPO}/issues/33"))
+        self.assertIn("1. #18\n2. #8 ready\n", self.body(f"/repos/{REPO}/issues/33"))
         self.assertIn("owner/repo#33 refreshed", run.stdout)
 
     def test_epc_pr_needs_refreshes_the_epic_a_patchs_epic_line_names(self):
@@ -991,7 +1191,7 @@ class ReadyTest(WriteCase):
     def test_a_feature_issue_turns_in_review_once_its_pr_is_marked_ready(self):
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
         self.host.set_status(REPO, 18, "In progress")
-        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, body=f"- Feature: #18\n\n{NEEDS}Nothing.")
+        self.pull(8, head="feat/x", draft=True, body=f"- Feature: #18\n\n{NEEDS}Nothing.")
         self.ready(f"{REPO}#8")
         self.assertEqual(self.host.status_name(REPO, 18), "In review")
 
@@ -999,7 +1199,7 @@ class ReadyTest(WriteCase):
         for number in (12, 13):
             self.host.issue(REPO, number, "alice", title="`feat/x`: a feature")
             self.host.set_status(REPO, number, "In progress")
-        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, body=f"- Closes #12\n- Epic: #33\n\n{NEEDS}Nothing.")
+        self.pull(8, head="feat/x", draft=True, body=f"- Closes #12\n- Epic: #33\n\n{NEEDS}Nothing.")
         self.ready(f"{REPO}#8")
         self.assertEqual(self.host.status_name(REPO, 12), "In review")
         self.assertEqual(self.host.status_name(REPO, 13), "In progress")
@@ -1008,14 +1208,14 @@ class ReadyTest(WriteCase):
         self.workspace("repo")
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
         self.host.set_status(REPO, 18, "In progress")
-        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, body=f"{NEEDS}Nothing.")
+        self.pull(8, head="feat/x", draft=True, body=f"{NEEDS}Nothing.")
         self.ready(f"{REPO}#8")
         self.assertEqual(self.host.status_name(REPO, 18), "In review")
 
     def test_a_done_feature_issue_keeps_its_status_when_a_pr_of_it_is_marked_ready(self):
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", state="closed")
         self.host.set_status(REPO, 18, "Done")
-        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, body=f"- Feature: #18\n\n{NEEDS}Nothing.")
+        self.pull(8, head="feat/x", draft=True, body=f"- Feature: #18\n\n{NEEDS}Nothing.")
         self.ready(f"{REPO}#8")
         self.assertEqual(self.host.status_name(REPO, 18), "Done")
 
@@ -1025,7 +1225,7 @@ class ReadyTest(WriteCase):
         for number, pull, refused in ((18, 8, False), (19, 9, True)):
             self.host.issue(REPO, number, "alice", title=f"`feat/{number}`: a feature")
             self.host.set_status(REPO, number, "In progress", refused=refused)
-            self.host.pull(REPO, pull, "alice", head=f"feat/{number}", draft=True,
+            self.pull(pull, head=f"feat/{number}", draft=True,
                            body=f"- Feature: #{number}\n\n{NEEDS}Nothing.")
             run = self.ready(f"{REPO}#{pull}")
             shown = run.stdout.replace(f"#{pull}", "#<n>").replace(f"--pr {pull}", "--pr <n>")
@@ -1041,7 +1241,7 @@ class ReadyTest(WriteCase):
         self.host.issue(REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.", milestone="01 Kit")
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit")
         self.host.sub_issues(REPO, 33, (REPO, 18))
-        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, milestone="01 Kit", assignees=["alice"],
+        self.pull(8, head="feat/x", draft=True, milestone="01 Kit", assignees=["alice"],
                        body=f"- Feature: #18\n\n{NEEDS}- [x] Choose the name")
         self.host.refuse(f"/repos/{REPO}/issues/33", 502)
         run = self.ready(f"{REPO}#8", ok=False)
@@ -1055,7 +1255,7 @@ class ReadyTest(WriteCase):
         self.host.issue(REPO, 33, "mallory", title="The epic", body="## Aim", milestone="01 Kit")
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit")
         self.host.sub_issues(REPO, 33, (REPO, 18))
-        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, milestone="01 Kit", assignees=["alice"],
+        self.pull(8, head="feat/x", draft=True, milestone="01 Kit", assignees=["alice"],
                        body=f"- Feature: #18\n\n{NEEDS}- [x] Choose the name")
         run = self.ready(f"{REPO}#8")
         self.assertIn("owner/repo#8 ready", run.stdout)
@@ -1065,14 +1265,14 @@ class ReadyTest(WriteCase):
 
     def test_epc_pr_ready_with_a_bots_token_and_no_epicycle_user_marks_the_pr_ready_and_leaves_assignment_alone(self):
         self.host.login = "ci[bot]"
-        self.host.pull(REPO, 8, "alice", draft=True, assignees=["alice"])
+        self.pull(8, draft=True, assignees=["alice"])
         run = self.ready(f"{REPO}#8")
         self.assertFalse(self.draft())
         self.assertEqual(self.assignees(), ["alice"])
         self.assertIn("owner/repo#8 left assignment alone: the token is a bot's or has no login", run.stdout)
 
     def test_epc_pr_ready_refuses_a_merged_pr_naming_its_state(self):
-        self.host.pull(REPO, 8, "alice", merged=True)
+        self.pull(8, merged=True)
         run = self.ready(f"{REPO}#8", ok=False)
         self.assertIn("owner/repo#8 is merged", run.stderr)
         self.assertEqual(self.host.writes, [])
@@ -1091,6 +1291,256 @@ class ReadyTest(WriteCase):
         self.assertEqual(self.host.writes, [])
 
 
+class ReadyRecordsTest(ReviewCase):
+    """epc pr ready on the draft PR 13 of feat/x, the feature of issue 12, through epc's records."""
+
+    def setUp(self):
+        super().setUp()
+        self.host.permission(REPO, "mallory", "read")
+        stubs = Path(tempfile.mkdtemp(prefix="epicycle-"))
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(stubs)])
+        self.path = self.host.cli(stubs)
+        self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature",
+                        body="## Tasks\n\n- [ ] repo#12.2 Second: Planned\n- [ ] repo#12.3 Third: Planned\n")
+        self.host.pull(REPO, 13, "alice", head="feat/x", base="main", draft=True,
+                       body=f"- Closes #12\n\n{NEEDS}Nothing: agents are working.\n")
+        self.epc("worktree", "add", "feat/x")
+        self.feature = self.ws / "feat-x" / "repo"
+        self.start = self.head("main")
+        self.commit(self.feature, "feat: work", name="feature.txt")
+
+    def round(self, *outputs):
+        """Records a feature review round of outputs, each (tier, text); default: a worker's without
+        findings."""
+        args = [arg for at, (tier, text) in enumerate(outputs or [("worker", CLEAN)])
+                for arg in (f"--{tier}", self.file(f"{tier}-{at}", text))]
+        self.epc("review", "record", "12", *args)
+
+    def checked(self):
+        """Runs epc worktree check feat/x and moves the PR's head to feat/x's; that head."""
+        self.epc("worktree", "check", "feat/x")
+        head = self.head("feat/x")
+        self.host.pulls[REPO][13]["head"]["sha"] = head
+        self.host.commit(REPO, head, T1)
+        return head
+
+    def ready(self, ok=True):
+        run = self.epc("pr", "ready", "13", ok=ok, env={"PATH": self.path})
+        self.assertEqual(run.returncode, 0 if ok else 1, run.stdout + run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+        return run
+
+    def refused(self):
+        """epc pr ready's refusal, the PR left a draft."""
+        stderr = self.ready(ok=False).stderr
+        self.assertTrue(self.host.pulls[REPO][13]["draft"])
+        return stderr
+
+    def land(self, k, output=None):
+        """Lands the task repo#12.<k>, its task review recorded of output where given; its commit."""
+        self.task(k, number=12)
+        if output is not None:
+            self.epc("review", "record", f"repo#12.{k}", "--worker", self.file(f"task-{k}", output))
+        self.epc("task", "finish", f"repo#12.{k}", "-m", f"feat: task {k}")
+        return self.head("feat/x")
+
+    def main_moves(self):
+        """main of origin gains a commit changing feature.txt."""
+        self.commit(self.primary, "chore: main moves", name="feature.txt")
+        git("push", "-q", "origin", "main", cwd=self.primary)
+
+    def test_epc_pr_ready_refuses_a_head_differing_from_the_record_naming_epc_worktree_check(self):
+        self.round()
+        head = self.checked()
+        git("config", "branch.feat/x.epc-checked", self.start, cwd=self.primary)
+        self.assertEqual(self.refused(), f"epc pr ready: owner/repo#13 stays as it is: check.merge passed on "
+                                         f"{self.start[:12]}, not the head {head[:12]}: run epc worktree check feat/x; "
+                                         "rerun once these clear\n")
+
+    def test_epc_pr_ready_names_the_push_where_the_record_holds_the_local_head_and_the_pr_an_older_one(self):
+        self.round()
+        self.epc("worktree", "check", "feat/x")
+        head = self.head("feat/x")
+        self.host.pulls[REPO][13]["head"]["sha"] = self.start
+        self.host.commit(REPO, self.start, T1)
+        self.assertIn(f"stays as it is: check.merge passed on {head[:12]}, the head of feat/x here, not the PR's "
+                      f"{self.start[:12]}: push it: git -C {self.feature} push origin feat/x;", self.refused())
+
+    def test_epc_pr_ready_names_epc_worktree_check_where_the_prs_head_is_no_ancestor_of_the_checked_local_head(self):
+        self.round()
+        self.epc("worktree", "check", "feat/x")
+        head = self.head("feat/x")
+        stderr = self.refused()
+        self.assertIn(f"stays as it is: check.merge passed on {head[:12]}, not the head {'0' * 12}: run epc worktree "
+                      "check feat/x;", stderr)
+        self.assertNotIn("push it", stderr)
+
+    def test_epc_pr_ready_refuses_a_feature_without_a_review_round_naming_epc_review_record(self):
+        self.checked()
+        self.assertIn("stays as it is: no feature review round: record one: epc review record 13 --senior <file> "
+                      "--worker <file>;", self.refused())
+
+    def test_epc_pr_ready_refuses_a_last_round_holding_an_unruled_blocking_finding(self):
+        self.round(("senior", FINDINGS))
+        self.checked()
+        self.assertIn("round 1 of the feature review holds blocking F1 unruled: review the fixes in a round: "
+                      "epc review record 13 --senior <file> --worker <file>;", self.refused())
+
+    def test_epc_pr_ready_refuses_a_last_round_whose_blocking_finding_is_ruled_fixed_naming_epc_review_record_n(self):
+        self.round(("senior", FINDINGS))
+        self.epc("review", "record", "12", "--round", "1", "--file", self.file("rulings", "F1 fixed\n"))
+        self.checked()
+        self.assertIn("round 1 of the feature review holds blocking F1 ruled fixed: review the fixes in a round: "
+                      "epc review record 13 --senior <file> --worker <file>;", self.refused())
+
+    def test_epc_pr_ready_passes_a_landed_task_past_the_reviewed_range_whose_task_review_is_recorded_with_nothing_blocking_left(
+            self):
+        self.round()
+        self.land("2", CLEAN)
+        self.land("3", FINDINGS)
+        self.epc("review", "record", "repo#12.3", "--round", "1", "--file", self.file("rulings", "F1 overruled: moot\n"))
+        self.checked()
+        self.ready()
+        self.assertFalse(self.host.pulls[REPO][13]["draft"])
+
+    def test_epc_pr_ready_refuses_a_landed_task_past_the_reviewed_range_whose_task_review_is_unrecorded_or_holds_a_blocking_finding(
+            self):
+        self.round()
+        second = self.land("2")
+        third = self.land("3", FINDINGS)
+        self.checked()
+        self.assertIn(f"commits past round 1 of the feature review: {second[:12]} (repo#12.2, its task review "
+                      f"unrecorded), {third[:12]} (repo#12.3, its task review's round 1 holding blocking F1 unruled): "
+                      "review them in a round: epc review record 13 --senior <file> --worker <file>;", self.refused())
+
+    def test_epc_pr_ready_passes_a_merge_of_the_base_whose_tree_equals_git_merge_tree_of_its_parents(self):
+        self.round()
+        self.commit(self.primary, "chore: main moves", name="main.txt")
+        git("push", "-q", "origin", "main", cwd=self.primary)
+        self.epc("worktree", "merge", "feat/x")
+        self.checked()
+        self.ready()
+        self.assertFalse(self.host.pulls[REPO][13]["draft"])
+
+    def test_epc_pr_ready_passes_a_merge_of_origins_base_where_the_primarys_local_base_lags_behind(self):
+        self.round()
+        clone = self.ws / ".remotes" / "repo-clone"
+        git("clone", "-q", str(self.ws / ".remotes" / "repo.git"), str(clone), cwd=self.ws)
+        self.commit(clone, "chore: main moves", name="main.txt")
+        git("push", "-q", "origin", "main", cwd=clone)
+        self.epc("worktree", "merge", "feat/x")
+        self.assertNotEqual(self.head("main"), self.head("origin/main"))
+        self.checked()
+        self.ready()
+        self.assertFalse(self.host.pulls[REPO][13]["draft"])
+
+    def test_epc_pr_ready_passes_a_stacked_childs_merge_of_its_parent_once_the_parent_merged_and_the_pr_retargeted_main(
+            self):
+        git("push", "-q", "origin", "feat/x", cwd=self.feature)
+        self.host.pull(REPO, 14, "alice", head="feat/y", base="feat/x", draft=True, body=f"{NEEDS}Nothing.\n")
+        self.epc("worktree", "add", "feat/y", "--base", "feat/x")
+        child = self.ws / "feat-y" / "repo"
+        self.commit(child, "feat: child", name="child.txt")
+        self.epc("review", "record", "14", "--worker", self.file("child", CLEAN))
+        self.commit(self.feature, "feat: more", name="more.txt")
+        git("push", "-q", "origin", "feat/x", cwd=self.feature)
+        self.epc("worktree", "merge", "feat/y")
+        clone = self.ws / ".remotes" / "repo-clone"
+        git("clone", "-q", str(self.ws / ".remotes" / "repo.git"), str(clone), cwd=self.ws)
+        git("merge", "-q", "--no-ff", "-m", "Merge feat/x", "origin/feat/x", cwd=clone)
+        git("push", "-q", "origin", "main", cwd=clone)
+        git("fetch", "-q", "origin", cwd=self.primary)
+        self.host.pulls[REPO][14]["base"]["ref"] = "main"
+        self.epc("worktree", "check", "feat/y")
+        head = self.head("feat/y")
+        self.host.pulls[REPO][14]["head"]["sha"] = head
+        self.host.commit(REPO, head, T1)
+        run = self.epc("pr", "ready", "14", env={"PATH": self.path})
+        self.assertIn("owner/repo#14 ready\n", run.stdout)
+
+    def test_epc_pr_ready_refuses_a_merge_of_the_base_whose_tree_differs_from_git_merge_tree_of_its_parents_naming_epc_review_record_n(
+            self):
+        self.round()
+        self.main_moves()
+        self.assertEqual(self.epc("worktree", "merge", "feat/x", ok=False).returncode, 1)
+        checkout = self.ws / ".tasks" / "feat-x" / "merge" / "repo"
+        (checkout / "feature.txt").write_text("both\n")
+        git("add", "feature.txt", cwd=checkout)
+        git("commit", "-q", "--no-edit", cwd=checkout)
+        self.epc("worktree", "merge", "--continue", "feat/x")
+        head = self.checked()
+        self.assertIn(f"commits past round 1 of the feature review: {head[:12]} (a merge of main unlike git "
+                      "merge-tree's): review them in a round: epc review record 13 --senior <file> --worker <file>;",
+                      self.refused())
+
+    def test_epc_pr_ready_refuses_a_commit_past_the_reviewed_range_that_is_neither_a_landed_task_nor_a_merge_of_the_base(
+            self):
+        self.round()
+        head = self.commit(self.feature, "feat: more", name="more.txt")
+        self.checked()
+        self.assertIn(f"commits past round 1 of the feature review: {head[:12]} (neither a landed task nor a merge of "
+                      "main): review them in a round:", self.refused())
+
+    def test_epc_pr_ready_marks_the_pr_ready_where_blocking_findings_are_overruled_or_the_users_and_every_item_is_checked(
+            self):
+        self.round(("senior", FINDINGS), ("worker", "F1 blocking  lib/z.py:9\nClaim: z.\n\nBlocking: 1, advisory: 0\n"))
+        self.epc("review", "record", "12", "--round", "1", "--file",
+                 self.file("rulings", "F1 overruled: out of scope\nF3 the user's: kept\n"))
+        self.host.edit(REPO, 13, body=f"- Closes #12\n\n{NEEDS}- [x] **name.** Choose the name\n")
+        self.checked()
+        self.assertIn("owner/repo#13 ready\n", self.ready().stdout)
+        self.assertFalse(self.host.pulls[REPO][13]["draft"])
+
+    def test_epc_pr_ready_reads_no_review_section_an_agent_wrote(self):
+        head = self.checked()
+        self.host.edit(REPO, 13, body=f"- Closes #12\n\n{NEEDS}Nothing.\n\n## Review\n\n"
+                                      f"- round 1 (`{self.start[:12]}..{head[:12]}`): no findings\n")
+        data = {"review": "feature", "rounds": [{"ranges": [{"repo": REPO, "from": self.start, "to": head}],
+                                                 "findings": []}]}
+        self.host.comment(REPO, 13, "mallory", f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n", T1)
+        self.assertIn("stays as it is: no feature review round: record one:", self.refused())
+
+    def test_epc_pr_ready_marks_a_patchs_pr_ready_whose_feature_review_on_its_pr_holds_nothing_blocking(self):
+        self.task("1", branch="fix/y", number=0)
+        sections = self.file("sections", "## Delivers\n\nA fix.\n\n## Verification\n\nIts test.\n")
+        self.epc("task", "finish", "repo#0.1", "fix/y", "-m", "fix: y", "--file", sections)
+        number = max(self.host.pulls[REPO])
+        self.assertEqual(self.host.pulls[REPO][number]["head"]["ref"], "fix/y")
+        self.assertEqual(self.epc("review", "record", "repo#0.1", "fix/y", "--worker", self.file("task", CLEAN),
+                                  ok=False).returncode, 1)
+        self.epc("review", "record", str(number), "--worker", self.file("feature", CLEAN))
+        self.epc("worktree", "check", "fix/y")
+        head = self.head("fix/y")
+        self.host.pulls[REPO][number]["head"]["sha"] = head
+        self.host.commit(REPO, head, T1)
+        run = self.epc("pr", "ready", str(number), env={"PATH": self.path})
+        self.assertIn(f"owner/repo#{number} ready\n", run.stdout)
+        self.assertFalse(self.host.pulls[REPO][number]["draft"])
+
+    def test_epc_pr_ready_refuses_an_unchecked_item_and_a_failed_check(self):
+        self.round()
+        head = self.checked()
+        self.host.edit(REPO, 13, body=f"- Closes #12\n\n{NEEDS}- [ ] **name.** Choose the name\n")
+        self.host.check_run(REPO, head, "lint", conclusion="failure", time=T1)
+        self.assertEqual(self.refused(), "epc pr ready: owner/repo#13 stays as it is: unchecked under Needs attention: "
+                                         "**name.** Choose the name; checks failed: lint failure; rerun once these "
+                                         "clear\n")
+
+
+class GateTest(unittest.TestCase):
+    def test_a_patchs_landing_past_the_feature_review_is_named_as_one(self):
+        self.assertEqual(review.landed_task(None, None, "repo#0.1"),
+                         "repo#0.1, a patch's landing past the feature review")
+
+    def test_a_git_error_of_git_merge_tree_refuses_with_gits_error_apart_from_a_conflict(self):
+        with tempfile.TemporaryDirectory(prefix="epicycle-") as scratch:
+            git("init", "-q", "-b", "main", scratch, cwd=scratch)
+            git("commit", "-q", "--allow-empty", "-m", "chore: start", cwd=scratch)
+            head = git("rev-parse", "HEAD", cwd=scratch)
+            with self.assertRaisesRegex(items.Failure, r"^git merge-tree --write-tree .*: [^\n]+$"):
+                review.clean_merge(Path(scratch), head, [head, "f" * 40])
+
+
 class NeedsBodyTest(unittest.TestCase):
     def test_a_body_without_a_heading_gains_needs_attention_at_its_end(self):
         self.assertEqual(body.put_need("Text.", "a", "A"), f"Text.\n\n{NEEDS}- [ ] **a.** A")
@@ -1107,10 +1557,20 @@ class NeedsBodyTest(unittest.TestCase):
                          f"{NEEDS}- [ ] **a.** A\n\n## Next\nx")
 
     def test_a_list_drops_each_empty_sections_line_at_its_first_entry(self):
-        for empty in ("Nothing: agents are working.", "Nothing yet.", "Nothing open."):
+        for empty in ("Nothing: agents are working.", "Nothing yet.", "Nothing open.",
+                      "Nothing: ready to merge after #40."):
             with self.subTest(empty=empty):
                 self.assertEqual(body.put_need(f"{NEEDS}{empty}\n\n## Next", "a", "A"),
                                  f"{NEEDS}- [ ] **a.** A\n\n## Next")
+
+    def test_the_ready_line_follows_a_checked_list_once_and_gives_way_to_a_new_item(self):
+        checked = f"{NEEDS}- [x] **a.** A\n\n## Next"
+        after = f"{NEEDS}- [x] **a.** A\n\nNothing: ready to merge after #40.\n\n## Next"
+        self.assertEqual(body.put_ready(checked, body.ready_line(40)), after)
+        self.assertEqual(body.put_ready(after, body.ready_line(40)), after)
+        self.assertEqual(body.put_ready(after, body.ready_line()),
+                         f"{NEEDS}- [x] **a.** A\n\nNothing: ready to merge.\n\n## Next")
+        self.assertEqual(body.put_need(after, "b", "B"), f"{NEEDS}- [x] **a.** A\n- [ ] **b.** B\n\n## Next")
 
     def test_an_empty_section_line_inside_a_fenced_block_stays(self):
         fenced = "```\nNothing yet.\n```"

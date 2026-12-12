@@ -1,4 +1,4 @@
-"""`epc worktree add`, `remove` and `merge`, and the task worktrees of `epc task start`, `finish`
+"""`epc worktree add`, `remove`, `merge` and `check`, and the task worktrees of `epc task start`, `finish`
 and `cancel`: feature and task folders at the layout's paths, each checkout with its setup run after
 its creation and its teardown before its removal; a task lands on its feature branch as one commit,
 a base's new commits as one merge commit.
@@ -16,7 +16,8 @@ head of its PR closed unmerged holds them; a task once its feature branch holds 
 its branch, its folder's peers and the folders it leaves empty. A cancelled task, or a dropped
 merge, goes with its work (discard). A landing builds and commits the task's one commit in the task
 worktree, then fast-forwards the feature worktree to it; a merge builds its merge commit alike, in
-the task worktree of the task `merge`.
+the task worktree of the task `merge`. A check runs check.merge in a feature worktree and records the
+head it passed on in the branch's config.
 """
 
 import contextlib
@@ -38,6 +39,8 @@ START_KEY = "epicycleStart"
 # Branch config key of a feature: the --peers choice its folder was made with; unset for every repo.
 PEERS_KEY = "epicyclePeers"
 NO_PEERS = "none"
+# Branch config key of a feature: the head its check.merge passed on, which epc pr ready reads.
+CHECKED_KEY = "epc-checked"
 # The task of a merge of a feature's base into it.
 MERGE_TASK = "merge"
 # The folder beside a new worktree's place where git creates it under its worktree name.
@@ -843,8 +846,10 @@ def task_fixes(task, feature):
     """The fixes of task of feature yet to land: land it, or drop it."""
     if task == MERGE_TASK:
         return f"land it: epc worktree merge --continue {shlex.quote(feature)}, or drop it: {abort_fix(feature)}"
-    named = f"{task} {shlex.quote(feature)}" if layout.task_issue(task) == 0 else task
-    return f"land it: epc task finish {named} -m <message>, or drop it: epc task cancel {named} --reason <text>"
+    patch = layout.task_issue(task) == 0
+    named = f"{task} {shlex.quote(feature)}" if patch else task
+    return (f"land it: epc task finish {named} -m <message>{' --file <sections>' if patch else ''}, or drop it: "
+            f"epc task cancel {named} --reason <text>")
 
 
 def open_tasks(ws, feature, listed):
@@ -1234,11 +1239,16 @@ def hook_checks(checkout):
     return (checkout / layout.CONFIG).is_file() and hooks.is_shim(Path(path), "pre-commit")
 
 
-def run_check(ws, repo, checkout, always=False):
-    """Runs the check.commit of the checkout of repo at checkout where the commit's pre-commit
-    hook leaves it out, or always; warns where it holds no check. A failing check raises Failure."""
+class CheckFailed(Failure):
+    """A check that ran and failed."""
+
+
+def run_check(ws, repo, checkout, always=False, kind="commit"):
+    """Runs the check.<kind>, commit or merge, of the checkout of repo at checkout where the commit's
+    pre-commit hook leaves it out, or always; warns where it holds no check. A failing check raises
+    CheckFailed."""
     try:
-        command = config.checkout_commands(ws, repo, checkout).check_commit
+        command = getattr(config.checkout_commands(ws, repo, checkout), f"check_{kind}")
     except config.ConfigError as error:
         raise Failure(f"cannot read the {layout.CONFIG} of {checkout}: {error}") from None
     if command is None:
@@ -1250,7 +1260,7 @@ def run_check(ws, repo, checkout, always=False):
     sys.stdout.flush()
     status = subprocess.run(command, shell=True, cwd=checkout, env=config.project_env()).returncode
     if status != 0:
-        raise Failure(f"the check `{command}` failed (exit {status})")
+        raise CheckFailed(f"the check `{command}` failed (exit {status})")
 
 
 def build(ws, repo, primary, checkout, feature, branch, paragraphs):
@@ -1322,18 +1332,19 @@ def push(primary, feature, landing_at):
     return []
 
 
-def land_task(ws, task, message, feature):
+def land_task(ws, task, message, feature, opening=None):
     """Lands task on its feature branch as one commit with the trailer Task: <task>: builds it in
     the task worktree, fast-forwards the feature worktree to it, pushes the feature branch, checks
     the task's line on the feature issue, opens the feature's PR where it has none, a patch's
-    without the issue, and removes the task folder as remove does. A feature that moves during the
-    build takes one rebuild onto its new head. A failed build puts the task worktree back on its
-    branch, the feature branch unchanged. Prints each git command that changes a ref, the index or a
-    worktree."""
+    without the issue, its body as opening gives it, and removes the task folder as remove does. A
+    feature that moves during the build takes one rebuild onto its new head. A failed build puts the
+    task worktree back on its branch, the feature branch unchanged. Prints each git command that
+    changes a ref, the index or a worktree."""
     repo = task_repo(ws, feature, task)
     primary = layout.path(ws, repo)
     checkout, landing_at = layout.path(ws, repo, feature, task), layout.path(ws, repo, feature)
     branch = task_branch(feature, task)
+    rerun = f"epc task finish {task} {feature} -m <message>" + (" --file <sections>" if opening else "")
     paragraphs = [message, f"Task: {task}"]
     errors = commit_message.check("\n\n".join(paragraphs)) if (checkout / layout.CONFIG).is_file() else []
     if errors:
@@ -1352,22 +1363,21 @@ def land_task(ws, task, message, feature):
             if not isinstance(error, Failure):
                 raise
             raise Failure(f"{error}; {feature} stays at {head[:12]}: merge {feature} into {branch} in {checkout}, "
-                          f"fix it there, then land again: epc task finish {task} {feature} -m <message>") from None
+                          f"fix it there, then land again: {rerun}") from None
         try:
             shown("merge", "-q", "--ff-only", commit, cwd=landing_at, echo=True)
             break
         except Failure as error:
             restore(checkout, branch)
             if rebuild:
-                raise Failure(f"{error}; {feature} moved again: land again: "
-                              f"epc task finish {task} {feature} -m <message>") from None
+                raise Failure(f"{error}; {feature} moved again: land again: {rerun}") from None
             print(f"epc: {feature} moved; building the task again onto its new head")
     print(f"epc: landed task {task} on {feature} as {commit[:12]}")
     failed = push(primary, feature, landing_at)
     if failed:
         print(f"epc: task {task}'s line waits for the push of {feature}; push it, then run epc sync")
     else:
-        tracking.land(ws, repo, feature, task, commit, tracking.summary(message))
+        tracking.land(ws, repo, feature, task, commit, tracking.summary(message), opening)
     try:
         remove_folders(ws, [feature], task, echo=True, landed=True)
     except Failure as error:
@@ -1522,4 +1532,35 @@ def land_merge(ws, repo, feature, checked):
         failed.append(str(error))
     if failed:
         raise Failure("; ".join(failed))
+    return 0
+
+
+def check(feature, repos=(), cwd=None):
+    """Runs check.merge in the feature worktree of feature in each repo named, else in each repo
+    holding the branch, and records the head it passed on as branch.<feature>.epc-checked. Refuses,
+    before any check runs, a worktree missing, detached, off feature or holding uncommitted changes.
+    A repo without a check warns and records its head. The exit status."""
+    ws = load(cwd)
+    if repos:
+        chosen = chosen_repos(ws, list(repos), cwd or Path.cwd())
+    else:
+        chosen = [repo for repo in ws.repos if (layout.path(ws, repo) / ".git").is_dir()
+                  and has_ref(layout.path(ws, repo), f"refs/heads/{feature}")]
+    if not chosen:
+        raise Failure(f"no repo holds the branch {feature}; add its feature worktree: epc worktree add {feature}")
+    for repo in chosen:
+        fix = shlex.join(["epc", "worktree", "add", feature, "--repo", repo])
+        if not has_ref(layout.path(ws, repo), f"refs/heads/{feature}"):
+            raise Failure(f"{repo} holds no branch {feature}; add it: {fix}")
+        check_feature_worktree(repo, feature, layout.path(ws, repo, feature))
+    for repo in chosen:
+        at = layout.path(ws, repo, feature)
+        head = git("rev-parse", "HEAD", cwd=at)
+        try:
+            run_check(ws, repo, at, always=True, kind="merge")
+        except CheckFailed as error:
+            raise Failure(f"{error} on {head[:12]} of {feature} in {repo}, which stays unchecked; land a fix, then "
+                          f"rerun epc worktree check {shlex.quote(feature)}") from None
+        git("config", f"branch.{feature}.{CHECKED_KEY}", head, cwd=layout.path(ws, repo))
+        print(f"epc: checked {feature} of {repo} at {head[:12]}")
     return 0

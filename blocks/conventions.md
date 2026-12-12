@@ -129,8 +129,9 @@ Utilize subagents for self-contained tasks.
 Wait on background work through its completion notice; a loop that must poll has a timeout.
 Pick the model tier by role; the orchestrator picks the real models at launch:
 
-- worker, the session's default model: the orchestrator, implementation, review rounds,
-  sweeps, lookups;
+- worker, the session's default model: the orchestrator, implementation, task reviews, sweeps,
+  lookups, a reviewer of each feature and epic review;
 - senior, the most capable model available, as subagents: research, planning, plan reviews (two,
-  on different model families where the harness offers them), final reviews and their fixes'
-  reviews, dispute rulings, a stuck check after two failed worker attempts.
+  on different model families where the harness offers them), a reviewer of each feature and epic
+  review, feature-review fixes' reviews, dispute rulings, a stuck check after two failed worker
+  attempts.
