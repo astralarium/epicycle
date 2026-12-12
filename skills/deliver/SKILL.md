@@ -43,26 +43,26 @@ through `epc worktree merge <branch>`; a moved `main` reaches it through its par
 
 ## Task loop
 
-Run `epc sync` at the start of each session. Before a feature's first task, the base check
-passes in its worktree and the epic preconditions `AGENTS.md` names hold. Each screen the
-feature needs is accepted, where `AGENTS.md` names accepted designs; else the design skill
-proposes it and its acceptance goes to the user as an item. `epc` warns at each checkout it adds
-where a repo holds no `check.commit`; on it, raise the `epc pr needs` item `check` per repo once
-the first landing opens the draft PR, proposing a `check.commit`: the verify skill's check, where it
-gives one. Where neither gives a check, skip the base check; each task's check and `check.merge`
-are the tasks' tests. Independent tasks with disjoint files run at once; the rest in plan order.
-Worktrees: a feature's `epc worktree add <n>`, a patch's `epc worktree add <branch>`; a task's
-`epc task start <repo>#<n>.<k>`, a patch's `epc task start <repo>#0.1 <branch>`; a fix task takes
-its line from `epc task add` first.
+Before a feature's first task, the base check passes in its worktree and the epic preconditions
+`AGENTS.md` names hold. Each screen the feature needs is accepted, where `AGENTS.md` names accepted
+designs; else the design skill proposes it and its acceptance goes to the user as an item. `epc`
+warns at each checkout it adds where a repo holds no `check.commit`; on it, raise the `epc pr needs`
+item `check` per repo once the first landing opens the draft PR, proposing a `check.commit`: the
+verify skill's check, where it gives one. Where neither gives a check, skip the base check; each
+task's check and `check.merge` are the tasks' tests. Independent tasks with disjoint files run at
+once; the rest in plan order. Worktrees: a feature's `epc worktree add <n>`, a patch's
+`epc worktree add <branch>`; a task's `epc task start <repo>#<n>.<k>`, a patch's
+`epc task start <repo>#0.1 <branch>`; a fix task takes its line from `epc task add` first.
 
 1. **Implement.** A worker-tier `implementer` commits each step on the task branch; where the
    pre-commit hook runs `check.commit`, each commit, the landing's included, runs the check.
 2. **Check.** Rerun any other check on the task's head; the implementer gets a failure verbatim.
 3. **Review.** A fresh worker-tier `reviewer` reviews the task branch's range against the current
-   feature issue; a patch, against its brief. Rounds count from 1, findings from `F1`.
-4. **Settle.** The implementer answers each blocking finding; the same reviewer confirms,
-   up to three rounds. Advisory findings get one pass. A disputed finding closes only on
-   spec text, a test or a measurement.
+   feature issue; a patch, against its brief. Rounds count from 1, findings from `F1`. Record each
+   round: `epc review record <task> --worker|--senior <output>`, the reviewer's tier.
+4. **Settle.** The implementer answers each blocking finding; the same reviewer confirms, up to
+   three rounds. Advisory findings get one pass. A disputed finding closes only on spec text, a test
+   or a measurement.
 5. **Land.** `epc task finish <task> -m <message>`. A failed landing leaves the feature branch
    unchanged: the implementer merges the feature branch into the task branch and fixes it there,
    the reviewer confirms once, and the landing reruns. Right after the landing opens a patch's
@@ -94,13 +94,14 @@ another issue or PR takes `epc task block <task> <item>`, `epc task unblock <tas
 ## Feature review
 
 At each feature's end, after `check.merge`, before the PR is marked ready. Each round runs a
-senior-tier and a worker-tier `reviewer` in parallel at high effort. Merge their blocking findings
-by root cause into fix tasks; a patch opens its issue with `epc plan add <epic> --pr <pr>` before
-its first fix task. Advisory findings get one pass. Each fix task, the advisory pass's included,
-runs the task loop with a senior-tier `reviewer` given the finding and the feature's Decisions.
-Round 1 reviews `<base>..<branch>`, later rounds the last round's fixes and what they touch. It ends
-at a round without blocking findings. Once their count stops falling, a finding reopens, a fix
-undoes an earlier one, or a fifth round ends with one, those left go to the user as a PR item.
+senior-tier and a worker-tier `reviewer` in parallel at high effort. Record each round:
+`epc review record <n> --senior <output> --worker <output>`. Merge their blocking findings by root
+cause into fix tasks; a patch opens its issue with `epc plan add <epic> --pr <pr>` before its first
+fix task. Advisory findings get one pass. Each fix task, the advisory pass's included, runs the task
+loop with a senior-tier `reviewer` given the finding and the feature's Decisions. Round 1 reviews
+`<base>..<branch>`, later rounds the last round's fixes and what they touch. It ends at a round
+without blocking findings. Once their count stops falling, a finding reopens, a fix undoes an
+earlier one, or a fifth round ends with one, those left go to the user as a PR item.
 
 ## The user's items
 
@@ -148,10 +149,10 @@ Work on the repo's own branches. Leave the bookkeeping the conventions block lis
 
 ## Resuming
 
-At the start of each session and when the user says so, note the time
-(`date -u +%Y-%m-%dT%H:%M:%SZ`), then read the PRs and issues assigned to the user, the feature
-issues' task lists, `epc worktree list`, `git log --grep 'Task: '` and the standing note;
-while an item is the user's, arm `epc watch --since <time>`.
+Run `epc sync` first each session. At the start of each session and when the user says so, note the
+time (`date -u +%Y-%m-%dT%H:%M:%SZ`), then read the PRs and issues assigned to the user, the feature
+issues' task lists, `epc worktree list`, `git log --grep 'Task: '` and the standing note; while an
+item is the user's, arm `epc watch --since <time>`.
 
 ## Notes
 

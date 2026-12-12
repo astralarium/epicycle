@@ -18,7 +18,7 @@ TEMPLATE_SECTIONS = {
     "pr.md": ["Needs attention", "Delivers", "Verification", "Decisions", "Review"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 159
+LENGTH = 160
 SPAN = re.compile(r"`([^`]*)`")
 
 
@@ -86,7 +86,7 @@ class DeliverTest(unittest.TestCase):
                 status, usage = epc_help(*command)
                 self.assertEqual(status, 0)
                 self.assertRegex(usage, r"(?m)^%s( |$)" % re.escape(" ".join(("epc", *command))))
-                for option in (w for w in words if w.startswith("-")):
+                for option in (o for w in words for o in w.split("|") if o.startswith("-")):
                     self.assertRegex(usage, r"(?<![\w-])%s(?![\w-])" % re.escape(option))
 
     def test_the_deliver_skills_sizing_opens_the_plan_skill_sizes_scope_a_patch_is_a_feature_of_one_task_repo_0_1_and_opens_no_feature_issue(self):
@@ -220,6 +220,13 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("Once answered, `epc pr needs <n> --done <name> [<answer>]` or `epc issue needs` checks "
                       "it, the answer recorded as the Decision `<name>`; `epc issue decide <n> <name> --file <file>` "
                       "records any other Decision.", section(self.raw, "The user's items"))
+
+    def test_the_task_loop_runs_only_independent_tasks_with_disjoint_files_at_once_the_rest_in_plan_order(self):
+        self.assertIn("Independent tasks with disjoint files run at once; the rest in plan order.",
+                      section(self.raw, "Task loop"))
+
+    def test_each_session_runs_epc_sync_first(self):
+        self.assertTrue(section(self.raw, "Resuming").startswith("Run `epc sync` first each session."))
 
     def test_the_skill_notes_the_time_before_resumings_reads_and_then_arms_epc_watch_since_it(self):
         resuming = section(self.raw, "Resuming")
@@ -378,6 +385,17 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("2. **Check.** Rerun any other check on the task's head; the implementer gets a failure "
                       "verbatim.", loop)
         self.assertNotIn("Rerun the task's check on its head", loop)
+
+    def test_the_deliver_skill_records_each_task_and_feature_review_round_with_epc_review_record(self):
+        self.assertIn("Record each round: `epc review record <task> --worker|--senior <output>`, the reviewer's tier.",
+                      section(self.raw, "Task loop"))
+        self.assertIn("Record each round: `epc review record <n> --senior <output> --worker <output>`.",
+                      section(self.raw, "Feature review"))
+
+    def test_the_deliver_skill_records_both_reviewers_outputs_as_one_round(self):
+        review = section(self.raw, "Feature review")
+        self.assertIn("Each round runs a senior-tier and a worker-tier `reviewer` in parallel at high effort. Record each "
+                      "round: `epc review record <n> --senior <output> --worker <output>`.", review)
 
     def test_the_skills_length_stays_at_or_below_the_length_the_test_records(self):
         self.assertLessEqual(len(self.raw.splitlines()), LENGTH)

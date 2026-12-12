@@ -566,6 +566,10 @@ class GitHub:
     def comments_url(self, repo, number):
         return f"{self.api(repo)}/issues/{number}/comments"
 
+    def comment_url(self, repo, comment):
+        """A comment of an issue or PR of repo, by its id."""
+        return f"{self.api(repo)}/issues/comments/{comment}"
+
     def milestones_url(self, repo, state):
         """The repo's milestones; state: open, closed or all."""
         return f"{self.api(repo)}/milestones?state={state}&per_page=100"
@@ -1161,6 +1165,10 @@ class Session:
 
     def comment(self, repo, number, text):
         self.get(self.host.comments_url(repo, number), "POST", {"body": text})
+
+    def edit_comment(self, repo, comment, text):
+        """Rewrites the comment of id comment in repo with text."""
+        self.get(self.host.comment_url(repo, comment), "PATCH", {"body": text})
 
     def add_sub_issue(self, repo, number, sub, before=None):
         """Makes sub, an issue's Details, the last sub-issue of repo#number, or the one ahead of

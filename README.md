@@ -74,6 +74,8 @@ Workspace folder structure:
 | `epc pr needs`, `epc issue needs` | Raise an item for the user                       |
 | `epc issue decide`                | Record a Decision                                |
 | `epc pr ready`                    | Mark a PR ready to merge                         |
+| `epc review record`               | Record a review round                            |
+| `epc review view`                 | View a review's context                          |
 | `epc plan add`                    | Post a plan's feature issues                     |
 | `epc plan move`                   | Move a feature to an epic or the backlog         |
 | `epc plan cancel`                 | Cancel a feature                                 |

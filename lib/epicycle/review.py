@@ -1,0 +1,564 @@
+"""epc review record and epc review view: a review's rounds, each its commit ranges and its
+findings, in one marked comment on the item holding what it reviews: a task review on its feature
+issue, a feature review on the feature's PR, an epic review on the epic issue.
+
+A round's findings come from reviewer outputs, one file per reviewer, each of the senior or the
+worker tier: a finding opens with the line `F<n> blocking` or `F<n> advisory`, its location after,
+numbered from F1, and the output ends `Blocking: n, advisory: m`; epc numbers the round's findings
+F1… in argument order, each keeping its reviewer's tier and own number. A range runs in one repo.
+Round 1's runs from the review's start: the task's fork from its feature branch, the feature's
+merge-base with its PR's base; an epic's, in each repo where a PR of its feature issues or of the
+patches its lists name merged, from the first parent of the oldest merge into origin's default
+branch bringing one. Round n's runs from the repo's last recorded head to its head: the task
+branch's, the feature branch's, origin's default branch's. A ruling, fixed, declined, upheld,
+overruled or the user's, with its reason, goes on a finding of a recorded round.
+
+The comment opens with the record as JSON in an HTML comment: each round's ranges and findings by
+ID, kind, tier, location and ruling. Then it shows the rounds, earlier rounds' findings by ID and
+ruling and the last round's in full, each finding's text fenced, which epc reads back. A record
+counts where an author with write access wrote it. A task review sets the task's line
+`Review <n> (`<task branch>`)`; a patch's task review has no record: its feature review sits on its
+PR.
+
+Usage: epc review record (<item> | <task> [<branch>]) (--senior <file> | --worker <file>)...
+       epc review record (<item> | <task>) --round <n> --file <rulings>
+       epc review view <item>
+
+Environment: those of epicycle.provider.
+"""
+
+import json
+import re
+import shlex
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import body, epic, items, layout, membership, provider, tasks, tracking, worktree
+from .branches import default_base, has_ref, task_branch
+from .items import Failure, file_text
+from .layout import TASK
+from .workspace import git
+
+# The comment's opening line: the record's JSON.
+RECORD = re.compile(r"<!-- epc-review (\{.*\}) -->")
+# A reviewer output's line opening a finding: its number, its kind, its location.
+OPENER = re.compile(r"F([0-9]+)\s+(blocking|advisory)(?:\s+(.*))?")
+# A line reading like an opener of another kind.
+PROSE = re.compile(r"F[0-9]+\s+\S.*")
+# A reviewer output's closing line: its counts.
+COUNTS = re.compile(r"Blocking:\s*([0-9]+),\s*advisory:\s*([0-9]+)\.?")
+KINDS = ("blocking", "advisory")
+# A rulings file's line: the finding's number, its ruling, its reason.
+RULING = re.compile(r"F([0-9]+)\s+([^:]*?)\s*(?::\s*(.*))?")
+RULINGS = ("fixed", "declined", "upheld", "overruled", "the user's")
+TITLES = {"feature": "Feature review", "epic": "Epic review"}
+# The longest comment the host takes, in characters.
+LIMIT = 65536
+
+
+@dataclass
+class Span:
+    """A review's commits in one repo: from start to head in the repo of primary."""
+
+    repo: str  # owner/repo
+    primary: Path
+    start: str
+    head: str
+
+
+@dataclass
+class Review:
+    """A review: the item holding its record, its key there, its spans, and for a task review the
+    task and its feature issue."""
+
+    session: provider.Session
+    holder: provider.Details
+    key: str  # the task's id, feature or epic
+    item: str  # the review's item as a fix names it
+    spans: list = field(default_factory=list)  # none where only rulings change
+    task: str = None
+    branch: str = None  # the task's feature branch
+    fix: str = None  # the feature issue as a fix names it
+    sources: list = field(default_factory=list)  # the items whose Decisions the review reads
+
+    @property
+    def label(self):
+        return f"task review of {self.key}" if self.task else TITLES[self.key].lower()
+
+
+def short(commit):
+    return commit[:12]
+
+
+def rev(primary, ref):
+    return git("rev-parse", "--verify", f"{ref}^{{commit}}", cwd=primary)
+
+
+def findings(tier, path):
+    """The findings of the reviewer output at path, of tier, each a dict with its text; refuses a
+    finding numbered out of order, a line opening the next finding with another kind and an output
+    without its counts or holding others."""
+    flag = f"--{tier} {path}"
+    lines = body.lines_of(file_text(path, "the reviewer's output"))[0]
+    outside = body.unfenced(lines)
+    ends = [index for index in outside if COUNTS.fullmatch(lines[index].strip())]
+    if not ends:
+        raise Failure(f"{flag} holds no closing line `Blocking: n, advisory: m`; pass the reviewer's whole output")
+    end = ends[-1]
+    openers = [(index, OPENER.fullmatch(lines[index].strip())) for index in outside if index < end]
+    openers = [(index, match) for index, match in openers if match]
+    out = []
+    for at, (start, match) in enumerate(openers):
+        number = int(match.group(1))
+        if number != len(out) + 1:
+            held = "repeats" if number <= len(out) else f"skips F{len(out) + 1}"
+            raise Failure(f"{flag}: F{number} {held}; number its findings F1, F2, … in order")
+        stop = openers[at + 1][0] if at + 1 < len(openers) else end
+        misspelled = next((lines[index].strip() for index in outside if start < index < stop
+                           and re.fullmatch(rf"F{number + 1}\s+\S.*", lines[index].strip())), None)
+        if misspelled:
+            raise Failure(f"{flag}: `{misspelled}` misspells F{number + 1}'s kind; open it F{number + 1} blocking "
+                          f"or F{number + 1} advisory")
+        out.append({"kind": match.group(2), "tier": tier, "own": number, "at": (match.group(3) or "").strip(),
+                    "text": "\n".join(body.trimmed(lines[start + 1:stop]))})
+    counted = tuple(map(int, COUNTS.fullmatch(lines[end].strip()).groups()))
+    held = tuple(sum(finding["kind"] == kind for finding in out) for kind in KINDS)
+    if counted != held:
+        opened = {index for index, _ in openers}
+        stray = next((lines[index].strip() for index in outside
+                      if index < end and index not in opened and PROSE.fullmatch(lines[index].strip())), None)
+        named = f"; `{stray}` opens no finding" if stray else ""
+        raise Failure(f"{flag} counts {counted[0]} blocking and {counted[1]} advisory, and holds {held[0]} and "
+                      f"{held[1]}{named}; open each finding F<n> blocking or F<n> advisory")
+    return out
+
+
+def rulings(paths):
+    """F<n> -> (ruling, reason) of the files at paths; refuses a line other than
+    F<n> <ruling>[: <reason>], a ruling outside RULINGS and a finding ruled twice."""
+    out = {}
+    for path in paths:
+        for line in file_text(path, "lines F<n> <ruling>[: <reason>]").splitlines():
+            if not line.strip():
+                continue
+            match = RULING.fullmatch(line.strip().replace("\u2019", "'"))
+            if not match:
+                raise Failure(f"--file {path}: {line.strip()!r} is no ruling; write F<n> <ruling>[: <reason>]")
+            number, ruling = int(match.group(1)), match.group(2)
+            if ruling not in RULINGS:
+                raise Failure(f"--file {path}: F{number} reads {ruling!r}; a ruling is fixed, declined, upheld, "
+                              "overruled or the user's")
+            if number in out:
+                raise Failure(f"--file {path}: F{number} is ruled twice; give it one line")
+            out[number] = ruling, (match.group(3) or "").strip()
+    return out
+
+
+def valid(data):
+    """Whether data is a record's shape."""
+    rounds = data.get("rounds") if isinstance(data, dict) else None
+    return isinstance(rounds, list) and all(
+        isinstance(held, dict) and isinstance(held.get("ranges"), list) and isinstance(held.get("findings"), list)
+        and all(isinstance(span, dict) and all(isinstance(span.get(name), str) for name in ("repo", "from", "to"))
+                for span in held["ranges"])
+        and all(isinstance(found, dict) and found.get("kind") in KINDS for found in held["findings"])
+        for held in rounds)
+
+
+def held_record(review):
+    """(the comment's id, the record, the comment's text) of review by a trusted author, the last
+    one; (None, None, None)."""
+    session, holder, found = review.session, review.holder, (None, None, None)
+    for comment in session.pages(session.host.comments_url(holder.repo, holder.number)):
+        text = comment.get("body") or ""
+        match = RECORD.match(text)
+        try:
+            data = json.loads(match.group(1)) if match else None
+        except ValueError:
+            continue
+        if valid(data) and data.get("review") == review.key \
+                and session.trusted(holder.repo, provider.login(comment.get("user"))):
+            found = comment.get("id"), data, text
+    return found
+
+
+def last_texts(text, rounds):
+    """The text of each finding of the last of rounds, read from the comment's text: the fenced
+    block under its line; empty where it holds none."""
+    lines = body.lines_of(text)[0]
+    heading = f"Round {len(rounds)}, "
+    at = next((index for index in reversed(body.unfenced(lines)) if lines[index].startswith(heading)), len(lines))
+    outside = body.unfenced(lines)
+    out = []
+    for number, finding in enumerate(rounds[-1]["findings"], 1):
+        opener = f"**F{number} {finding['kind']}**"
+        at = next((index for index in outside if index > at and lines[index].startswith(opener)), len(lines))
+        index = at + 1
+        while index < len(lines) and not lines[index].strip():
+            index += 1
+        fence = body.FENCE.fullmatch(lines[index].rstrip()) if index < len(lines) else None
+        held = []
+        if fence:
+            index += 1
+            while index < len(lines) and lines[index].strip() != fence.group(1):
+                held.append(lines[index])
+                index += 1
+        out.append("\n".join(held))
+    return out
+
+
+def ruling_text(finding):
+    ruling = finding.get("ruling")
+    return f": {ruling}" + (f": {finding['reason']}" if finding.get("reason") else "") if ruling else ""
+
+
+def finding_line(number, finding):
+    """A finding as a line: its ID, kind, location and ruling."""
+    where = f" {finding['at']}" if finding.get("at") else ""
+    return f"F{number} {finding['kind']}{where}{ruling_text(finding)}"
+
+
+def ranges(held):
+    """A round's ranges as words: a..b, each repo named where it holds several."""
+    spans = held["ranges"]
+    if len(spans) == 1:
+        return f"`{short(spans[0]['from'])}..{short(spans[0]['to'])}`"
+    return ", ".join(f"{span['repo']} `{short(span['from'])}..{short(span['to'])}`" for span in spans)
+
+
+def rendered(review, rounds, texts):
+    """The comment of review's record holding rounds, texts the last round's findings' texts."""
+    data = {"review": review.key, "rounds": rounds}
+    encoded = json.dumps(data, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e")
+    title = f"Task review of {review.key}" if review.task else TITLES[review.key]
+    lines = [f"<!-- epc-review {encoded} -->", f"### {title}"]
+    for number, held in enumerate(rounds, 1):
+        lines += ["", f"Round {number}, {ranges(held)}:", ""]
+        if not held["findings"]:
+            lines.append("No findings.")
+        last = number == len(rounds)
+        for at, finding in enumerate(held["findings"], 1):
+            if not last:
+                lines.append(f"- {finding_line(at, finding)}")
+                continue
+            where = f" {finding['at']}" if finding.get("at") else ""
+            source = f" ({finding['tier']}'s F{finding['own']})" if finding.get("tier") else ""
+            lines += [f"**F{at} {finding['kind']}**{where}{source}{ruling_text(finding)}", ""]
+            lines += [*items.fence(texts[at - 1]), ""] if texts[at - 1] else []
+    return "\n".join(body.trimmed(lines)) + "\n"
+
+
+def comment_text(review, rounds, texts, paths):
+    """The record's comment; refuses one past the host's LIMIT, naming the files at paths."""
+    text = rendered(review, rounds, texts)
+    if len(text) > LIMIT:
+        raise Failure(f"the record of the {review.label} would run to {len(text)} characters, past the host's {LIMIT}; "
+                      f"shorten {', '.join(map(str, paths))} and rerun")
+    return text
+
+
+def write(review, comment, text):
+    session, holder = review.session, review.holder
+    if comment is None:
+        session.comment(holder.repo, holder.number, text)
+    else:
+        session.edit_comment(holder.repo, comment, text)
+
+
+def repo_of(ws, own):
+    """The workspace's repo whose origin is own, its primary checkout present."""
+    held = [name for name in ws.repos if (tracking.served(ws, name)[1] or "").lower() == own.lower()]
+    if not held:
+        raise Failure(f"the workspace holds no repo whose origin is {own}; add it: epc repo add <url>")
+    return worktree.chosen_repos(ws, held[:1], ws.root)[0]
+
+
+def patch_refusal(task, branch):
+    finish = f"epc task finish {task}" + (f" {shlex.quote(branch)}" if branch else "") + " -m <message>"
+    return (f"{task} is a patch's task, whose review needs no record; once {finish} opens its PR, record its "
+            "feature review there: epc review record <n>")
+
+
+def task_review(ws, task, branch, ranged):
+    """The Review of task, read from its feature issue, and where ranged its open line and task
+    branch."""
+    repo = worktree.task_repo_named(ws, task)
+    if layout.task_issue(task) == 0:
+        raise Failure(patch_refusal(task, branch))
+    session, issue, titled = tracking.feature_issue(ws, repo, layout.task_issue(task), command=None)
+    tasks.titled_refusal(issue, task, titled, branch)
+    fix = tracking.fix_item(ws, issue)
+    review = Review(session, issue, task, task, task=task, branch=titled, fix=fix, sources=[issue])
+    if not ranged:
+        return review
+    try:
+        tasks.open_entry(issue.body, issue.reference, task, fix, "review")
+    except ValueError as error:
+        raise Failure(str(error)) from None
+    primary, named = layout.path(ws, repo), task_branch(titled, task)
+    if not has_ref(primary, f"refs/heads/{named}"):
+        raise Failure(f"{repo} holds no task branch {named}; start the task: epc task start {task}")
+    review.spans = [Span(issue.repo, primary, worktree.task_start(primary, titled, named),
+                         rev(primary, f"refs/heads/{named}"))]
+    return review
+
+
+def feature_review(ws, session, pull, issue, item, command, ranged):
+    """The Review of the feature of pull, issue its feature issue or None for a patch."""
+    if pull.fork:
+        raise Failure(f"{pull.reference} is a fork's PR; a feature review sits on a PR of a branch of {pull.repo}: "
+                      f"name its feature issue: epc review {command} <n>")
+    review = Review(session, pull, "feature", item, sources=[issue or pull])
+    if not ranged:
+        return review
+    primary = layout.path(ws, repo_of(ws, pull.repo))
+    head = next((ref for ref in (f"refs/heads/{pull.head}", f"refs/remotes/origin/{pull.head}", pull.sha)
+                 if ref and has_ref(primary, ref)), None)
+    if head is None:
+        raise Failure(f"{primary} holds no branch {pull.head}; fetch it: git -C {primary} fetch origin")
+    start = git("merge-base", head, tracking.base_ref(primary, pull.repo, pull.base), cwd=primary)
+    review.spans = [Span(pull.repo, primary, start, rev(primary, head))]
+    return review
+
+
+def epic_merges(session, held):
+    """The merged PRs of the epic held: its feature issues', then those of the patches its lists
+    name."""
+    pulls = [pull for sub in session.sub_issues(held.repo, held.number)
+             for pull in epic.feature_pulls(session, sub) if pull.state == "merged"]
+    for _, head, nested in epic.entries(body.marked(held.body, epic.MARKER) or ""):
+        for line in [head, *(line.strip().lstrip("-").strip() for line in nested)]:
+            match = epic.HEAD_ITEM.match(line)
+            ref = match and membership.reference(match.group(1), held.repo)
+            if not ref:
+                continue
+            try:
+                pull = session.details(*ref)
+            except provider.HostError as error:
+                if error.status not in epic.GONE:
+                    raise
+                continue
+            if pull.kind == "pr" and pull.state == "merged" and epic.names_epic(session, pull, held):
+                pulls.append(pull)
+    return pulls
+
+
+def epic_spans(ws, session, held):
+    """A Span per repo where a PR of the epic held merged into origin's default branch."""
+    merged = {}
+    for pull in epic_merges(session, held):
+        merged.setdefault(pull.repo.lower(), (pull.repo, []))[1].append(pull)
+    out = []
+    for repo, pulls in merged.values():
+        primary = layout.path(ws, repo_of(ws, repo))
+        ref = default_base(primary, repo)[1]
+        merges = []
+        for pull in pulls:
+            if not pull.sha or not has_ref(primary, pull.sha):
+                continue
+            found = git("rev-list", "--first-parent", "--ancestry-path", f"{pull.sha}..{ref}", cwd=primary).split()
+            if found:
+                merges.append((int(git("rev-list", "--count", "--first-parent", found[-1], cwd=primary)), found[-1]))
+        if merges:
+            out.append(Span(repo, primary, rev(primary, f"{min(merges)[1]}^1"), rev(primary, ref)))
+    if not out:
+        raise Failure(f"{held.reference} has no PR merged into a default branch the workspace holds; the epic review "
+                      "runs once its features merge and the checkouts move: epc sync")
+    return out
+
+
+def is_epic(session, ws, held, host):
+    """Whether an open milestone of held's repo or of a workspace repo names held."""
+    for repo in dict.fromkeys([held.repo, *epic.workspace_repos(ws.root, host)]):
+        try:
+            milestones = session.milestones(repo, "open")
+        except provider.HostError as error:
+            if error.status not in epic.GONE:
+                raise
+            continue
+        if any(held.key in map(membership.key, epic.epics_named(milestone.description)) for milestone in milestones):
+            return True
+    return False
+
+
+def item_review(ws, text, cwd, command, ranged=True):
+    """The Review of the item text names: a feature's issue or PR, a patch's PR or an epic. A round
+    (ranged, of epc review record) takes an open PR; a ruling or a view, a PR in any state, a feature
+    issue's merged PR where none is open."""
+    host, own, number = items.resolve(text, None, cwd)
+    session = provider.session_of(host)
+    held = session.details(own, number)
+    item = items.fix_item(held, cwd)
+    if not session.trusted(own, held.author):
+        shown = "pr (fork)" if held.fork else held.kind
+        raise Failure(f"{held.reference} {shown} {held.state} {held.author}: opened by an author without write "
+                      f"access; epc reads no review there: name a writer's feature issue, PR or epic: "
+                      f"epc review {command} <n>")
+    rounds = command == "record" and ranged
+    if held.kind == "pr":
+        if rounds and held.state not in ("open", "draft"):
+            raise Failure(f"{held.reference} is {held.state}; a round records on an open PR: reopen it: "
+                          f"gh pr reopen {number} -R {own}")
+        holder = items.decision_holder(session, held)
+        return feature_review(ws, session, held, holder if holder is not held else None, item, command, ranged)
+    if tracking.title_branch(held.title) is not None:
+        pulls = epic.feature_pulls(session, held)
+        pulls = [pull for pull in pulls if pull.state in ("open", "draft")] \
+            or ([] if rounds else [pull for pull in pulls if pull.state == "merged"][-1:])
+        if not pulls:
+            raise Failure(f"{held.reference} has no open PR, which holds its feature review; its draft PR opens at "
+                          "its first landing: epc task finish <task> -m <message>")
+        return feature_review(ws, session, pulls[0], held, items.fix_item(pulls[0], cwd), command, ranged)
+    if is_epic(session, ws, held, host):
+        return Review(session, held, "epic", item, epic_spans(ws, session, held) if ranged else [], sources=[held])
+    raise Failure(f"{held.reference} is neither a feature issue, titled \"`<branch>`: <summary>\", nor an epic an "
+                  f"open milestone's Epic line names; name a feature issue, its PR or an epic: epc review {command} <n>")
+
+
+def located(ws, item, branch, cwd, ranged):
+    if TASK.fullmatch(item):
+        return task_review(ws, item, branch, ranged)
+    if branch is not None:
+        raise Failure(f"<branch> names a patch's task alone; drop {branch}: epc review record {item} --worker <file>")
+    return item_review(ws, item, cwd, "record", ranged)
+
+
+def counts(found):
+    return ", ".join(f"{sum(finding['kind'] == kind for finding in found)} {kind}" for kind in KINDS)
+
+
+def last_heads(rounds):
+    """owner/repo, lowered -> the head its last recorded range reached."""
+    return {span["repo"].lower(): span["to"] for held in rounds for span in held["ranges"]}
+
+
+def record(item, outputs=(), files=(), branch=None, round_number=None, cwd=None, out=sys.stdout):
+    """Records a review round of item from the reviewer outputs, each (tier, path), or with
+    round_number the rulings of files on that round. The exit status."""
+    cwd = Path(cwd or Path.cwd())
+    ws = worktree.load(cwd)
+    if round_number is not None and (outputs or not files):
+        raise Failure(f"--round takes the rulings alone: epc review record {item} --round {round_number} "
+                      "--file <rulings>")
+    if round_number is None and (files or not outputs):
+        raise Failure(f"a round takes each reviewer's output: epc review record {item} --senior <file> "
+                      "--worker <file>" + ("; --file takes rulings with --round <n>" if files else ""))
+    ruled = rulings(files) if round_number is not None else None
+    found = None if ruled is not None else [finding for tier, path in outputs for finding in findings(tier, path)]
+    try:
+        review = located(ws, item, branch, cwd, ranged=ruled is None)
+        comment, data, text = held_record(review)
+        rounds = data["rounds"] if data else []
+        texts = last_texts(text, rounds) if rounds else []
+        where = review.holder.reference
+        if ruled is not None:
+            rule(review, rounds, round_number, ruled)
+            write(review, comment, comment_text(review, rounds, texts, files))
+            listed = ", ".join(f"F{number} {ruling}" for number, (ruling, _) in sorted(ruled.items()))
+            print(f"{where} {review.label}, round {round_number}: {listed}", file=out)
+            return 0
+        heads = last_heads(rounds)
+        spans = [{"repo": span.repo, "from": heads.get(span.repo.lower(), span.start), "to": span.head}
+                 for span in review.spans]
+        moved = [span for span in spans if span["from"] != span["to"]]
+        if rounds and not moved:
+            return unchanged(review, rounds, texts, found, out)
+        held = {"ranges": moved or spans,
+                "findings": [{name: finding[name] for name in ("kind", "tier", "own", "at")} for finding in found]}
+        rounds = [{**past, "findings": [{name: finding[name] for name in ("kind", "ruling", "reason") if name in finding}
+                                        for finding in past["findings"]]} for past in rounds] + [held]
+        written = comment_text(review, rounds, [finding["text"] for finding in found], [path for _, path in outputs])
+        if review.task:
+            status = f"Review {len(rounds)} (`{task_branch(review.branch, review.task)}`)"
+            tasks.write(review.session, review.holder,
+                        items.Edit(None, tasks.with_status, where, review.task, review.fix, status, "review"))
+            print(f"{where} task {review.task}: {status}", file=out)
+        write(review, comment, written)
+        print(f"{where} {review.label}, round {len(rounds)} ({ranges(held).replace('`', '')}): {counts(found)}",
+              file=out)
+    except provider.HostError as error:
+        raise Failure(f"{error}; rerun once the host answers") from None
+    return 0
+
+
+def unchanged(review, rounds, texts, found, out):
+    """Prints a rerun of the last round as recorded; refuses other findings on its heads."""
+    last = rounds[-1]["findings"]
+    if [(finding["kind"], finding["tier"], finding["at"], finding["text"]) for finding in found] == \
+            [(finding["kind"], finding.get("tier"), finding.get("at"), text) for finding, text in zip(last, texts)]:
+        print(f"{review.holder.reference} {review.label}, round {len(rounds)}: already recorded", file=out)
+        return 0
+    heads = ", ".join(short(span.head) for span in review.spans)
+    raise Failure(f"round {len(rounds)} of the {review.label} already reviews {heads}; commit the fixes first, or "
+                  f"rule on its findings: epc review record {review.item} --round {len(rounds)} --file <rulings>")
+
+
+def rule(review, rounds, number, ruled):
+    """Puts each ruling of ruled on its finding of round number of rounds."""
+    if not 1 <= number <= len(rounds):
+        if not rounds:
+            raise Failure(f"--round {number} names no round of the {review.label}, which records none; record round 1: "
+                          f"epc review record {review.item} --senior <file> --worker <file>")
+        held = f"rounds 1 to {len(rounds)}" if len(rounds) > 1 else "round 1"
+        raise Failure(f"--round {number} names no round of the {review.label}, which records {held}; rule on one: "
+                      f"epc review record {review.item} --round {len(rounds)} --file <rulings>")
+    held = rounds[number - 1]["findings"]
+    for finding, (ruling, reason) in ruled.items():
+        if not 1 <= finding <= len(held):
+            if not held:
+                raise Failure(f"round {number} of the {review.label} holds no findings; nothing to rule on")
+            listed = ", ".join(f"F{at}" for at in range(1, len(held) + 1))
+            raise Failure(f"round {number} of the {review.label} holds {listed}, no F{finding}; rule on those: "
+                          f"epc review record {review.item} --round {number} --file <rulings>")
+        held[finding - 1].update(ruling=ruling, reason=reason)
+
+
+def decisions(session, item):
+    """The lines naming the Decisions of item, a trusted author's."""
+    if not session.trusted(item.repo, item.author):
+        return ["", f"Decisions of {item.reference}: left out, by an author without write access"]
+    lines = body.lines_of(item.body)[0]
+    span = body.section(lines, "Decisions")
+    held = body.trimmed(lines[span[0] + 1:span[1]]) if span else []
+    return ["", f"Decisions of {item.reference}:" + ("" if held else " none"), *held]
+
+
+def view(item, cwd=None, out=sys.stdout):
+    """Prints the context of the feature or epic review of item: the range since its last round in
+    each repo, its rounds' findings and rulings, and the feature's and the epic's Decisions. The exit
+    status."""
+    cwd = Path(cwd or Path.cwd())
+    ws = worktree.load(cwd)
+    if TASK.fullmatch(item):
+        raise Failure(f"{item} is a task; epc review view takes a feature or an epic: epc review view <n>")
+    try:
+        review = item_review(ws, item, cwd, "view")
+        _, data, text = held_record(review)
+        rounds = data["rounds"] if data else []
+        texts = last_texts(text, rounds) if rounds else []
+        heads = last_heads(rounds)
+        lines = [f"{review.holder.reference} {review.label}: {items.plural(len(rounds), 'round')} recorded"]
+        for span in review.spans:
+            named = "" if len(review.spans) == 1 else f" of {span.repo}"
+            lines.append(f"range{named}: {short(heads.get(span.repo.lower(), span.start))}..{short(span.head)}")
+        for number, held in enumerate(rounds, 1):
+            lines.append(f"round {number} ({ranges(held).replace('`', '')}):"
+                         + ("" if held["findings"] else " no findings"))
+            for at, finding in enumerate(held["findings"], 1):
+                lines.append(f"  {finding_line(at, finding)}")
+                if number == len(rounds):
+                    lines += [f"    {line}".rstrip() for line in texts[at - 1].splitlines()]
+        sources = list(review.sources)
+        found = tracking.epic_of(review.session, sources[0]) if review.key == "feature" else None
+        if found:
+            try:
+                sources.append(epic.epic_issue(review.session, *found))
+            except epic.Misdirected as error:
+                lines += ["", str(error)]
+        for source in sources:
+            lines += decisions(review.session, source)
+    except provider.HostError as error:
+        raise Failure(f"{error}; rerun once the host answers") from None
+    print("\n".join(lines), file=out)
+    return 0

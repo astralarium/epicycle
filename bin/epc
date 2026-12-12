@@ -111,6 +111,12 @@ epc pr ready <item> [-R <owner>/<repo>]
   Mark the PR ready to merge, its issue In review; ends with its epc watch. Refuses on a failed
   check, a pending check outside the base's required checks, or an unchecked Needs attention item.
 
+epc review record (<item> | <task> [<branch>]) (--senior <file> | --worker <file>)...
+epc review view <item>
+  Record a round in one comment: a task's on its feature issue, its line `Review <n>`; a feature's
+  on its PR; an epic's on its issue. --round <n> --file <rulings> rules on it by lines
+  `F<n> <ruling>[: <reason>]`. View prints the range since the last round, rulings and Decisions.
+
 epc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)
   Post each file (title line, blank line, body) in order as a feature issue of the repo its task ids
   <repo>#N.<k> name, else the epic's repo: in that repo's milestone of the epic, typed Feature where
@@ -208,6 +214,8 @@ SUMMARIES = (
     (("pr needs", "issue needs"), "Raise an item for the user"),
     (("issue decide",), "Record a Decision"),
     (("pr ready",), "Mark a PR ready to merge"),
+    (("review record",), "Record a review round"),
+    (("review view",), "View a review's context"),
     (("plan add",), "Post a plan's feature issues"),
     (("plan move",), "Move a feature to an epic or the backlog"),
     (("plan cancel",), "Cancel a feature"),
@@ -1243,7 +1251,7 @@ class Parser(argparse.ArgumentParser):
 
 
 # The commands that change nothing; each other one refuses a git below kit_config.GIT_FLOOR.
-READ_ONLY = ("doctor", "watch", "worktree list", "pr view", "issue view")
+READ_ONLY = ("doctor", "watch", "worktree list", "pr view", "issue view", "review view")
 
 
 def main():
@@ -1344,6 +1352,16 @@ def main():
             sub = actions.add_parser("ready")
             sub.add_argument("item")
             sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
+    actions = commands.add_parser("review").add_subparsers(dest="action", required=True)
+    sub = actions.add_parser("record")
+    sub.add_argument("item", metavar="item|task")
+    sub.add_argument("branch", nargs="?")
+    for tier in ("senior", "worker"):
+        sub.add_argument(f"--{tier}", dest="outputs", action="append", default=[], metavar="FILE",
+                         type=lambda path, tier=tier: (tier, path))
+    sub.add_argument("--file", dest="files", action="append", default=[], metavar="FILE")
+    sub.add_argument("--round", type=int, metavar="N")
+    actions.add_parser("view").add_argument("item")
     actions = commands.add_parser("plan").add_subparsers(dest="action", required=True)
     sub = actions.add_parser("add")
     sub.add_argument("epic", nargs="?")
@@ -1420,6 +1438,11 @@ def main():
                 return items.view(args.command, args.item, args.repo, args.untrusted)
             except items.Failure as error:
                 raise Failure(str(error)) from None
+        if args.command == "review":
+            from epicycle import review
+            if args.action == "record":
+                return review.record(args.item, args.outputs, args.files, args.branch, args.round)
+            return review.view(args.item)
         if args.command == "plan":
             from epicycle import items, plan
             try:
