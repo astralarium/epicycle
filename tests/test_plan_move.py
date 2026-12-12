@@ -248,9 +248,24 @@ class PlanLocalTest(PlanMoveCase):
         self.epc("worktree", "add", "feat/y")
         self.checkout = self.ws / "feat-y" / "repo"
 
-    def test_epc_plan_move_refuses_a_local_worktree_naming_epc_worktree_remove_branch(self):
+    def test_epc_plan_move_refusing_one_local_worktree_reads_holds_naming_epc_worktree_remove_branch(self):
         self.refused("move", "13", "--backlog",
-                     said=f"{self.checkout} hold feat/y or its tasks; remove them first: epc worktree remove feat/y")
+                     said=f"{self.checkout} holds feat/y or its tasks; remove them first: epc worktree remove feat/y")
+        self.assertEqual(self.subs(), [11, 12, 13])
+
+    def test_epc_plan_move_of_a_feature_with_a_merge_under_way_names_epc_worktree_merge_abort(self):
+        self.commit(self.checkout, "feat: y")
+        source = self.ws / ".remotes" / "repo-source"
+        self.commit(source, "fix: main")
+        git("push", "-q", str(self.ws / ".remotes" / "repo.git"), "main", cwd=source)
+        self.assertEqual(self.epc("worktree", "merge", "feat/y", ok=False).returncode, 1)
+        merge = self.ws / ".tasks" / "feat-y" / "merge" / "repo"
+        self.refused("move", "13", "--backlog",
+                     said=f"{merge}, {self.checkout} hold feat/y or its tasks; remove them first: "
+                          "epc worktree merge --abort feat/y, then epc worktree remove feat/y")
+        self.epc("worktree", "merge", "--abort", "feat/y")
+        self.refused("move", "13", "--backlog",
+                     said=f"{self.checkout} holds feat/y or its tasks; remove them first: epc worktree remove feat/y")
         self.assertEqual(self.subs(), [11, 12, 13])
 
     def test_epc_plan_move_refuses_a_task_worktree_naming_epc_worktree_remove_of_each_task_before_its_feature(self):

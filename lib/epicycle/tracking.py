@@ -36,6 +36,7 @@ In progress with it (epic.start); closing it as merged sets its status Done.
 Usage: issue_branch(ws, repo, number) for epc worktree add <n>; feature_issue(ws, repo, number) and
        the task lines' reads and render for epc task; check_patch(ws, repo, branch, task) before
        epc task start makes a patch's worktree, start(session, issue, branch, task) after it;
+       patch_fix(ws, repo, branch) and landed_patches(ws, repo) for a refusal of a patch's task;
        Based(ws, repos, branch, base) before epc worktree add <branch> makes the worktrees, then
        .write(repo, base) per repo; land(ws, repo, branch, task, commit, summary) after
        epc task finish's push; sync_features(ws, session, repos, features) in epc sync.
@@ -44,6 +45,7 @@ Environment: those of epicycle.provider.
 """
 
 import re
+import shlex
 import subprocess
 import sys
 
@@ -325,9 +327,66 @@ def patch_landed(issues, ws, repo, branch):
         return False
 
 
+def landed_patches(ws, repo):
+    """(each local branch of ws's repo, task branches aside, where <repo>#0.1 landed and no open
+    feature issue names it; (branch, its feature issue) of each one an open feature issue names);
+    none for an origin without a provider, a primary checkout absent or a host failure."""
+    host, own = served(ws, repo)
+    primary = layout.path(ws, repo)
+    if host is None or not (primary / ".git").exists():
+        return [], []
+    patches, features = [], []
+    try:
+        issues = Issues(provider.session_of(host), [own])
+        for head in git("for-each-ref", "--format=%(refname:short)", "refs/heads/", cwd=primary).split():
+            if head.startswith("task/") or not patch_landed(issues, ws, repo, head):
+                continue
+            issue = issues.feature(head, own)
+            if issue is None:
+                patches.append(head)
+            else:
+                features.append((head, issue))
+    except (provider.HostError, Failure):
+        return [], []
+    return patches, features
+
+
+def patch_fix(ws, repo, branch=None, landed=None, held=None):
+    """The steps giving the patch on branch of ws's repo a feature issue, read from its state: its task
+    folder held, its landing of <repo>#0.1, else its start. landed and held: whether its task landed
+    and whether a task folder holds it, None to read them; a host failure reads no PR, nothing
+    landed. Without branch, <branch> stands for it."""
+    task, add = patch_task(repo), "epc plan add <epic> --pr "
+    named = shlex.quote(branch) if branch is not None else "<branch>"
+    pull = None
+    if branch is not None:
+        held = (layout.path(ws, repo, branch, task) / ".git").exists() if held is None else held
+        host, own = served(ws, repo)
+        try:
+            session = provider.session_of(host) if host is not None else None
+            if session is not None:
+                pull = next((pull for pull in reversed(session.head_pulls(own, branch))
+                             if session.trusted_open(pull) and membership.feature_named(pull) is None), None)
+            if landed is None and not held:
+                landed = session is not None and patch_landed(Issues(session, [own]), ws, repo, branch)
+        except provider.HostError:
+            landed = landed or False
+    pr = fix_item(ws, pull) if pull is not None else "<pr>"
+    if held:
+        return (f"land the patch's work: epc task finish {task} {named} -m <message>, then give the patch a "
+                f"feature issue: {add}{pr}")
+    if landed:
+        opened = "" if pull is not None or branch is None else "open the patch's PR: epc sync, then "
+        return f"{opened}give the patch a feature issue: {add}{pr}"
+    start = f"start the patch's task: epc task start {task} {named}, or plan its feature: epc plan add <epic> <file>"
+    if branch is None:
+        return f"where {task} landed, give the patch a feature issue: {add}<pr>; else {start}"
+    return start
+
+
 def check_patch(ws, repo, branch, task):
     """Refuses to start task, a patch's task <repo>#0.<k>, on branch of ws's repo where branch has a
-    feature issue, the task is other than <repo>#0.1, or <repo>#0.1 landed on branch. A host
+    feature issue, <repo>#0.1 landed on branch, or the task is other than <repo>#0.1. A host
     failure warns."""
     host, own = served(ws, repo)
     if host is None:
@@ -338,7 +397,6 @@ def check_patch(ws, repo, branch, task):
     except provider.HostError as error:
         print(unread(branch, error, f"starting {task} unchecked"), flush=True)
         return
-    titled = f"open one titled \"`{branch}`: <summary>\""
     if issue is not None:
         held = [named for named, (_, _, rank, status) in task_entries(body.lines_of(issue.body)[0]).items()
                 if rank in (PLANNED, STARTED) and not status.startswith("Blocked by ") and of_repo(named, repo)
@@ -346,11 +404,12 @@ def check_patch(ws, repo, branch, task):
         listed = f"start one of its open tasks, {', '.join(held)}, or add one" if held else "add its task"
         raise Failure(f"{branch} has the feature issue {issue.reference}; {listed}: "
                       f"epc task add {fix_item(ws, issue)} --title <title>")
+    if patch_landed(issues, ws, repo, branch):
+        raise Failure(f"{patch_task(repo)} of {branch} landed; for a second task, "
+                      f"{patch_fix(ws, repo, branch, landed=True, held=False)}")
     if task != patch_task(repo):
         raise Failure(f"{branch} has no feature issue in {own}, so its one task is {patch_task(repo)}; "
-                      f"for {task}, {titled}")
-    if patch_landed(issues, ws, repo, branch):
-        raise Failure(f"{task} of {branch} landed; a second task needs a feature issue in {own}: {titled}")
+                      f"{patch_fix(ws, repo, branch, landed=False)}")
 
 
 def start(session, issue, branch, task):

@@ -1465,6 +1465,17 @@ class MergeTest(WorktreeTestCase):
         stderr = self.conflicted()[4]
         self.assertIn("; to drop it: epc worktree merge --abort feat/x\n", stderr)
 
+    def test_epc_worktree_remove_of_a_feature_with_a_merge_under_way_names_epc_worktree_merge_abort(self):
+        feature, head, main, checkout, _ = self.conflicted()
+        stderr = self.refused("feat/x", cwd=self.ws, action="remove")
+        self.assertTrue(stderr.startswith(f"epc worktree remove: feat/x holds a merge under way at {checkout}; land it: "
+                                          "epc worktree merge --continue feat/x, or drop it: "
+                                          "epc worktree merge --abort feat/x; "), stderr)
+        self.assertNotIn("epc worktree remove <task>", stderr)
+        self.assertTrue(checkout.is_dir())
+        self.merge("--abort", "feat/x")
+        self.assertNotIn("merge under way", self.refused("feat/x", cwd=self.ws, action="remove"))
+
     def test_epc_worktree_merge_abort_feat_x_removes_the_merges_folder_and_branch_feat_x_unchanged(self):
         feature, head, main, checkout, _ = self.conflicted()
         out = self.merge("--abort", "feat/x").stdout

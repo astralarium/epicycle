@@ -252,9 +252,20 @@ class TrackingTest(HostCase):
         self.epc("worktree", "add", "feat/x")
         run = self.epc("task", "start", "repo#0.2", "feat/x", ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertIn('feat/x has no feature issue in owner/repo, so its one task is repo#0.1; for repo#0.2, open one '
-                      'titled "`feat/x`: <summary>"', run.stderr)
+        self.assertIn("feat/x has no feature issue in owner/repo, so its one task is repo#0.1; start the patch's task: "
+                      "epc task start repo#0.1 feat/x, or plan its feature: epc plan add <epic> <file>", run.stderr)
         self.assertFalse((self.ws / ".tasks").exists())
+        self.epc("task", "start", "repo#0.1", "feat/x")
+
+    def test_epc_task_start_of_a_second_task_beside_an_open_repo_0_1_folder_names_its_landing_alone(self):
+        self.workspace("repo")
+        self.epc("worktree", "add", "feat/x")
+        self.epc("task", "start", "repo#0.1", "feat/x")
+        run = self.epc("task", "start", "repo#0.2", "feat/x", ok=False)
+        self.assertEqual(run.stderr, "epc task start: feat/x has no feature issue in owner/repo, so its one task is "
+                                     "repo#0.1; land the patch's work: epc task finish repo#0.1 feat/x -m <message>, "
+                                     "then give the patch a feature issue: epc plan add <epic> --pr <pr>\n")
+        self.assertFalse((self.ws / ".tasks" / "feat-x" / "repo-0.2").exists())
 
     def test_epc_task_start_refuses_a_branch_other_than_the_one_its_issues_title_names(self):
         self.workspace("repo")
@@ -1028,9 +1039,28 @@ class FeaturePullTest(HostCase):
         self.land(number=0)
         run = self.epc("task", "start", "repo#0.1", "feat/x", ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertIn('repo#0.1 of feat/x landed; a second task needs a feature issue in owner/repo: open one titled '
-                      '"`feat/x`: <summary>"', run.stderr)
+        self.assertIn("repo#0.1 of feat/x landed; for a second task, give the patch a feature issue: "
+                      f"epc plan add <epic> --pr {self.made()['number']}", run.stderr)
         self.assertFalse((self.ws / ".tasks" / "feat-x" / "repo-0.1").exists())
+
+    def test_epc_task_start_of_a_patchs_second_task_after_repo_0_1_landed_names_epc_plan_add_pr(self):
+        self.workspace("repo")
+        self.land(number=0)
+        run = self.epc("task", "start", "repo#0.2", "feat/x", ok=False)
+        self.assertEqual((run.returncode, run.stderr),
+                         (1, "epc task start: repo#0.1 of feat/x landed; for a second task, give the patch a "
+                             f"feature issue: epc plan add <epic> --pr {self.made()['number']}\n"))
+        self.assertFalse((self.ws / ".tasks").exists())
+
+    def test_epc_task_start_after_repo_0_1_landed_names_epc_sync_where_the_patch_has_no_pr(self):
+        self.workspace("repo")
+        self.land(number=0)
+        self.host.pulls[REPO].clear()
+        run = self.epc("task", "start", "repo#0.2", "feat/x", ok=False)
+        self.assertIn("for a second task, open the patch's PR: epc sync, then give the patch a feature issue: "
+                      "epc plan add <epic> --pr <pr>", run.stderr)
+        self.epc("sync")
+        self.assertEqual(len(self.host.pulls[REPO]), 1)
 
     def test_epc_task_start_repo_0_1_beside_a_landed_patch_of_the_branch_in_another_repo_adds_the_worktree(self):
         self.workspace("repo", "lib")

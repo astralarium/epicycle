@@ -401,6 +401,16 @@ class NeedsTest(WriteCase):
                       "- [ ] **<name>.** <text>", run.stderr)
         self.assertEqual(self.host.writes, [])
 
+    def test_epc_pr_needs_of_an_issue_names_epc_issue_needs_by_its_bare_number_in_a_workspace_of_its_repo(self):
+        self.host.issue(REPO, 7, "alice", body=f"{NEEDS}- [ ] **a.** A\n")
+        run = self.needs("pr", f"{REPO}#7", "--done", "a", ok=False)
+        self.assertEqual(run.stderr, "epc pr needs: owner/repo#7 is an issue; run epc issue needs owner/repo#7\n")
+        (self.scratch / "epicycle.json").write_text(json.dumps({"repos": {
+            "repo": {"remotes": {"origin": "https://github.com/owner/repo.git"}}}}))
+        run = self.needs("pr", "7", "--done", "a", ok=False)
+        self.assertEqual(run.stderr, "epc pr needs: owner/repo#7 is an issue; run epc issue needs 7\n")
+        self.needs("issue", "7", "--done", "a")
+
     def test_epc_pr_needs_done_prints_no_watch_command(self):
         self.host.pull(REPO, 8, "alice", draft=True, assignees=["alice"], body=f"{NEEDS}- [ ] **a.** A\n- [ ] **b.** B")
         self.assertNotIn("watch", self.needs("pr", f"{REPO}#8", "--done", "a").stdout)
@@ -689,9 +699,11 @@ class DecideTest(WriteCase):
     def test_epc_issue_decide_refuses_a_pr_an_empty_file_and_an_empty_name(self):
         self.host.pull(REPO, 8, "alice", draft=True)
         self.host.issue(REPO, 7, "alice")
+        path = self.scratch / "decision.md"
         for item, name, text, said in (
-                (f"{REPO}#8", "a", "A", "owner/repo#8 is a PR; epc issue decide takes an issue; on a patch's PR, run "
-                                        "epc pr needs 8 --done <name> <answer>"),
+                (f"{REPO}#8", "a", "A", "owner/repo#8 is a PR; epc issue decide takes an issue; give the patch a "
+                                        "feature issue: epc plan add <epic> --pr owner/repo#8, then "
+                                        f"epc issue decide <n> a --file {path}"),
                 (f"{REPO}#7", "a", " \n", "is empty; write the Decision's text into it"),
                 (f"{REPO}#7", " ", "A", "epc issue decide: <name> takes a name; pass epc issue decide <n> <name> "
                                         "--file <file>\n")):
@@ -700,6 +712,22 @@ class DecideTest(WriteCase):
                 self.assertEqual(run.returncode, 1)
                 self.assertIn(said, run.stderr)
         self.assertEqual(self.host.writes, [])
+
+    def test_epc_issue_decide_of_a_features_pr_names_epc_issue_decide_of_its_feature_issue(self):
+        self.host.issue(REPO, 7, "alice", title="`feat/x`: a feature", body="## Tasks\n")
+        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, body="- Closes #7\n")
+        path = self.scratch / "decision.md"
+        run = self.decide(f"{REPO}#8", "two words", "A", "--topic", "Kit", ok=False)
+        self.assertEqual((run.returncode, run.stderr),
+                         (1, "epc issue decide: owner/repo#8 is a PR; epc issue decide takes an issue; decide on its "
+                             f"feature issue: epc issue decide owner/repo#7 'two words' --file {path} --topic Kit\n"))
+        (self.scratch / "epicycle.json").write_text(json.dumps({"repos": {
+            "repo": {"remotes": {"origin": "https://github.com/owner/repo.git"}}}}))
+        run = self.decide("8", "a", "A", ok=False)
+        self.assertIn(f"decide on its feature issue: epc issue decide 7 a --file {path}\n", run.stderr)
+        self.assertEqual(self.host.writes, [])
+        self.decide("7", "a", "A")
+        self.assertEqual(self.body(ISSUE), "## Tasks\n\n## Decisions\n\n- **a.** A\n")
 
 
 def minutes(count):

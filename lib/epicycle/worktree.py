@@ -837,11 +837,15 @@ def check_squashed(primary, repo, feature, task, branch):
                       f"{task_fixes(task, feature)}")
 
 
+def abort_fix(feature):
+    """The command dropping the merge under way into feature."""
+    return f"epc worktree merge --abort {shlex.quote(feature)}"
+
+
 def task_fixes(task, feature):
     """The fixes of task of feature yet to land: land it, or drop it."""
     if task == MERGE_TASK:
-        named = shlex.quote(feature)
-        return f"land it: epc worktree merge --continue {named}, or drop it: epc worktree merge --abort {named}"
+        return f"land it: epc worktree merge --continue {shlex.quote(feature)}, or drop it: {abort_fix(feature)}"
     named = f"{task} {shlex.quote(feature)}" if layout.task_issue(task) == 0 else task
     return f"land it: epc task finish {named} -m <message>, or drop it: epc task cancel {named} --reason <text>"
 
@@ -1102,6 +1106,11 @@ def folder_removals(ws, branch, task, listed, landed=False, closed=False):
     refusals, removals = [], []
     if task is None:
         tasks = open_tasks(ws, branch, listed)
+        merging = [path for path in tasks if path.parent.name == MERGE_TASK]
+        tasks = [path for path in tasks if path.parent.name != MERGE_TASK]
+        if merging:
+            refusals.append(f"{branch} holds a merge under way at {', '.join(map(str, merging))}; "
+                            f"{task_fixes(MERGE_TASK, branch)}")
         if tasks:
             refusals.append(f"{branch} holds the task worktrees {', '.join(map(str, tasks))}; remove each first: "
                             "epc worktree remove <task>")

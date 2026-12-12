@@ -13,7 +13,8 @@ COMMIT = "0123456789ab"
 LINES = f"- [x] repo#12.1 First: {COMMIT}\n- [ ] repo#12.2 Second: Planned"
 SECTIONS = "## repo#12.1 First\n\nThe first.\n\n## repo#12.2 Second\n\nThe second.\n"
 BODY = f"- Epic: #33\n\n## Tasks\n\n{LINES}\n\n## Decisions\n\n- **one.** A Decision.\n\n{SECTIONS}"
-PATCH_FIX = "give the patch a feature issue: epc plan add <epic> --pr <pr>"
+PATCH_FIX = ("where repo#0.1 landed, give the patch a feature issue: epc plan add <epic> --pr <pr>; else start the "
+             "patch's task: epc task start repo#0.1 <branch>, or plan its feature: epc plan add <epic> <file>")
 
 
 class TaskCase(HostCase):
@@ -126,12 +127,6 @@ class TaskAddTest(TaskCase):
                            ("15", 'the title of owner/repo#15 names no branch; title it "`<type>/<slug>`: <summary>"')):
             with self.subTest(item=item):
                 self.refused("add", item, "--title", "Fix x", said=said)
-        self.assertEqual(self.host.writes, [])
-
-    def test_epc_task_add_fix_y_refuses_a_patchs_branch_naming_epc_plan_add_epic_pr_pr(self):
-        self.feature()
-        self.refused("add", "fix/y", "--title", "Fix y",
-                     said=f"fix/y has no feature issue in owner/repo: a patch's one task is repo#0.1; {PATCH_FIX}")
         self.assertEqual(self.host.writes, [])
 
     def test_epc_task_add_numbers_a_new_task_after_a_cancelled_one(self):
@@ -505,6 +500,98 @@ class TaskFinishTest(TaskStartCase):
         self.refused("finish", "repo#0.1", "-m", "fix: x",
                      said="task folders of repo#0.1 sit on the branches fix/y, fix/z; name one: "
                           "epc task finish repo#0.1 <branch> -m <message>")
+
+
+class PatchFeatureTest(TaskStartCase):
+    """The patch fix/y, its task repo#0.1 started and holding a commit, beside epic 33."""
+
+    def setUp(self):
+        super().setUp()
+        self.feature()
+        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
+        self.host.issue(REPO, 33, "alice", title="The epic", milestone="01 Kit")
+        self.host.sub_issues(REPO, 33)
+        self.epc("worktree", "add", "fix/y")
+        self.epc("task", "start", "repo#0.1", "fix/y")
+        self.commit(self.checkout("repo#0.1", "fix/y"), "wip")
+
+    def test_epc_task_add_on_a_patch_without_a_pr_names_epc_task_finish_then_epc_plan_add_pr(self):
+        lead = "fix/y has no feature issue in owner/repo: a patch's one task is repo#0.1; "
+        self.refused("add", "fix/y", "--title", "Fix z",
+                     said=lead + "land the patch's work: epc task finish repo#0.1 fix/y -m <message>, then give the "
+                                 "patch a feature issue: epc plan add <epic> --pr <pr>")
+        self.epc("task", "finish", "repo#0.1", "fix/y", "-m", "fix: y")
+        pull = max(self.host.pulls[REPO])
+        self.refused("add", "fix/y", "--title", "Fix z",
+                     said=lead + f"give the patch a feature issue: epc plan add <epic> --pr {pull}")
+        self.host.pulls[REPO][pull]["head"]["sha"] = git("rev-parse", "fix/y", cwd=self.ws / "main" / "repo")
+        self.epc("plan", "add", "33", "--pr", str(pull))
+        issue = max(self.host.issues[REPO])
+        self.assertEqual(self.epc("task", "add", "fix/y", "--title", "Fix z").stdout, f"repo#{issue}.2\n")
+
+    def test_epc_task_edit_and_block_of_repo_0_1_name_the_branch_of_its_task_folder_then_of_its_landing(self):
+        said = ("repo#0.1 is a patch's task, which has no line; land the patch's work: epc task finish repo#0.1 fix/y "
+                "-m <message>, then give the patch a feature issue: epc plan add <epic> --pr <pr>")
+        self.refused("edit", "repo#0.1", "--title", "Fix z", said=said)
+        self.refused("block", "repo#0.1", "30", said=said)
+        self.assertEqual(self.host.writes, [])
+        self.epc("task", "finish", "repo#0.1", "fix/y", "-m", "fix: y")
+        said = ("repo#0.1 is a patch's task, which has no line; give the patch a feature issue: "
+                f"epc plan add <epic> --pr {max(self.host.pulls[REPO])}")
+        self.refused("edit", "repo#0.1", "--title", "Fix z", said=said)
+        self.refused("block", "repo#0.1", "30", said=said)
+
+    def converted(self, branch="fix/y"):
+        """branch's patch task landed, its PR opened and given a feature issue by epc plan add --pr; (the
+        PR, the issue)."""
+        self.epc("task", "finish", "repo#0.1", branch, "-m", "fix: y")
+        pull = max(self.host.pulls[REPO])
+        self.host.pulls[REPO][pull]["head"]["sha"] = git("rev-parse", branch, cwd=self.ws / "main" / "repo")
+        self.epc("plan", "add", "33", "--pr", str(pull))
+        return pull, max(self.host.issues[REPO])
+
+    def test_epc_task_edit_and_block_of_repo_0_1_after_epc_plan_add_pr_name_the_features_task_and_epc_task_add(self):
+        issue = self.converted()[1]
+        said = (f"repo#0.1 of fix/y is repo#{issue}.1 of owner/repo#{issue}, landed; for more work: "
+                f"epc task add {issue} --title <title>")
+        self.refused("edit", "repo#0.1", "--title", "Fix z", said=said)
+        self.refused("block", "repo#0.1", "30", said=said)
+        self.assertEqual(self.epc("task", "add", str(issue), "--title", "Fix z").stdout, f"repo#{issue}.2\n")
+
+    def test_epc_task_edit_and_block_of_repo_0_1_after_two_conversions_name_each_features_task_and_epc_task_add(self):
+        first = self.converted()[1]
+        self.epc("worktree", "add", "fix/w")
+        self.epc("task", "start", "repo#0.1", "fix/w")
+        self.commit(self.checkout("repo#0.1", "fix/w"), "wip w", name="w.txt")
+        second = self.converted("fix/w")[1]
+        said = (f"repo#0.1 landed on the features fix/w as repo#{second}.1 of owner/repo#{second}, fix/y as "
+                f"repo#{first}.1 of owner/repo#{first}; for more work: epc task add {second} --title <title>, or "
+                f"epc task add {first} --title <title>")
+        self.refused("edit", "repo#0.1", "--title", "Fix z", said=said)
+        self.refused("block", "repo#0.1", "30", said=said)
+        for issue in (first, second):
+            self.assertEqual(self.epc("task", "add", str(issue), "--title", "Fix z").stdout, f"repo#{issue}.2\n")
+
+    def test_epc_task_edit_of_repo_0_1_beside_a_converted_branch_names_the_open_pr_of_the_new_patch(self):
+        self.converted()
+        self.epc("worktree", "add", "fix/w")
+        self.epc("task", "start", "repo#0.1", "fix/w")
+        self.commit(self.checkout("repo#0.1", "fix/w"), "wip w", name="w.txt")
+        self.epc("task", "finish", "repo#0.1", "fix/w", "-m", "fix: w")
+        pull = max(self.host.pulls[REPO])
+        said = ("repo#0.1 is a patch's task, which has no line; give the patch a feature issue: "
+                f"epc plan add <epic> --pr {pull}")
+        self.refused("edit", "repo#0.1", "--title", "Fix z", said=said)
+        self.refused("block", "repo#0.1", "30", said=said)
+        self.host.pulls[REPO][pull]["head"]["sha"] = git("rev-parse", "fix/w", cwd=self.ws / "main" / "repo")
+        self.epc("plan", "add", "33", "--pr", str(pull))
+
+    def test_epc_task_add_on_a_patch_whose_task_never_started_names_epc_task_start_or_epc_plan_add_file(self):
+        self.epc("worktree", "add", "fix/z")
+        self.refused("add", "fix/z", "--title", "Fix z",
+                     said="fix/z has no feature issue in owner/repo: a patch's one task is repo#0.1; start the patch's "
+                          "task: epc task start repo#0.1 fix/z, or plan its feature: epc plan add <epic> <file>")
+        self.epc("task", "start", "repo#0.1", "fix/z")
 
 
 CANCELLED = BODY.replace("- [ ] repo#12.2 Second: Planned", "- ~~repo#12.2 Second~~: Cancelled: covered by repo#12.3")

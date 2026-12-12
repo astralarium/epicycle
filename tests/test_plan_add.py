@@ -464,6 +464,18 @@ class PlanAddPullTest(HostCase):
         self.assertEqual(self.issue_posts(), [])
         self.assertEqual(self.body(PULL), self.pulled)
 
+    def test_epc_plan_add_of_a_file_whose_branch_holds_an_open_patch_task_names_epc_task_finish_then_epc_plan_add_pr(
+            self):
+        self.epc("task", "start", "repo#0.1", "fix/y")
+        path = self.ws / "y.md"
+        path.write_text("`fix/y`: y\n\n- Base: `main`\n\n## Tasks\n\n- [ ] repo#N.1 The first: Planned\n")
+        run = self.epc("plan", "add", "33", str(path), ok=False)
+        self.assertEqual((run.returncode, run.stderr),
+                         (1, f"epc plan add: {path}: fix/y holds the open patch task repo#0.1; land the patch's work: "
+                             "epc task finish repo#0.1 fix/y -m <message>, then give the patch a feature issue: "
+                             "epc plan add 33 --pr <pr>\n"))
+        self.assertEqual(self.host.writes, [])
+
     def test_epc_plan_add_33_pr_40_opens_the_feature_issue_of_the_prs_branch_its_task_line_checked_at_the_landed_commit(
             self):
         commit = self.landed_patch()

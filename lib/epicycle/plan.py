@@ -611,6 +611,18 @@ def is_item(text):
     return True
 
 
+def check_patches(ws, names, plans, head):
+    """Refuses a plan whose branch a task folder of its repo's patch task holds, naming the landing of
+    the task, then head's post of the patch's PR."""
+    for plan in plans:
+        name = held_repo(names, plan.repo)
+        task = name and tracking.patch_task(name)
+        if name is not None and (layout.path(ws, name, plan.branch, task) / ".git").exists():
+            raise items.Failure(f"{plan.path}: {plan.branch} holds the open patch task {task}; land the patch's "
+                                f"work: epc task finish {task} {shlex.quote(plan.branch)} -m <message>, then give "
+                                f"the patch a feature issue: {shlex.join(head)} --pr <pr>")
+
+
 def main(text, before, files, backlog=False, pull=None, cwd=".", out=sys.stdout):
     """epc plan add; text: the epic, or with backlog the first file. The exit status."""
     if backlog and text is not None:
@@ -639,6 +651,8 @@ def main(text, before, files, backlog=False, pull=None, cwd=".", out=sys.stdout)
     try:
         if pull is None:
             plans = placed_in([read_file(path) for path in files], names, place and place[0], host)
+            if root is not None:
+                check_patches(config.load_workspace(root), names, plans, head)
             session = provider.session_of(host)
             post(session, place, plans, before, epic.served_repos(names), [*head, *files], out)
             return 0
@@ -835,13 +849,16 @@ def check_local(ws, name, branch):
     fixes = []
     for entry in found:
         if entry.branch != branch:
-            task = layout.folder_task(entry.branch[len(prefix):])
-            if task is None:
-                continue
-            fixes.append(f"epc worktree remove {task}" + (f" {shlex.quote(branch)}" if layout.task_issue(task) == 0
-                                                          else ""))
+            folder = entry.branch[len(prefix):]
+            task = layout.folder_task(folder)
+            if folder == worktree.MERGE_TASK:
+                fixes.append(worktree.abort_fix(branch))
+            elif task is not None:
+                fixes.append(f"epc worktree remove {task}" + (f" {shlex.quote(branch)}" if layout.task_issue(task) == 0
+                                                              else ""))
     fixes += [f"epc worktree remove {shlex.quote(branch)}"] * any(entry.branch == branch for entry in found)
-    raise items.Failure(f"{', '.join(entry.path for entry in found)} hold {branch} or its tasks; remove them first: "
+    paths = ", ".join(entry.path for entry in found)
+    raise items.Failure(f"{paths} {'holds' if len(found) == 1 else 'hold'} {branch} or its tasks; remove them first: "
                         f"{', then '.join(fixes)}")
 
 

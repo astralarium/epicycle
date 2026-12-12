@@ -44,7 +44,6 @@ from .worktree import chosen_repos, item_of, item_repo, task_repo_named
 HEADING = re.compile(r"##\s+([^\s:]+#\d+\.\d+)(?:\s+(.*?))?\s*")
 BLOCKED = "Blocked by "
 CANCELLED = "Cancelled: "
-PATCH_FIX = "epc plan add <epic> --pr <pr>"
 
 
 def workspace_of(cwd):
@@ -236,8 +235,28 @@ def write(session, issue, edit):
         raise Failure(f"{issue.reference}: its task lines went unwritten: {error}; rerun") from None
 
 
-def patch_refusal(task):
-    return f"{task} is a patch's task, which has no line; give the patch a feature issue: {PATCH_FIX}"
+def patch_refusal(ws, repo, task):
+    """The refusal of task, a patch's, naming the steps giving its patch a feature issue: the patch of
+    its one task folder, else of the one branch where it landed without a feature issue; several name
+    <branch>. Where only features hold its landings, it names each feature's task."""
+    found = worktree.task_features(ws, repo, task)
+    if len(found) == 1:
+        fix = tracking.patch_fix(ws, repo, found[0], held=True)
+    elif found:
+        fix = tracking.patch_fix(ws, repo, held=True)
+    else:
+        patches, features = tracking.landed_patches(ws, repo)
+        if not patches and features:
+            adds = ", or ".join(f"epc task add {tracking.fix_item(ws, issue)} --title <title>" for _, issue in features)
+            if len(features) == 1:
+                branch, issue = features[0]
+                return f"{task} of {branch} is {repo}#{issue.number}.1 of {issue.reference}, landed; for more work: " \
+                    + adds
+            held = ", ".join(f"{branch} as {repo}#{issue.number}.1 of {issue.reference}" for branch, issue in features)
+            return f"{task} landed on the features {held}; for more work: {adds}"
+        fix = tracking.patch_fix(ws, repo, patches[0], landed=True, held=False) if len(patches) == 1 else \
+            tracking.patch_fix(ws, repo, landed=bool(patches) or None, held=False)
+    return f"{task} is a patch's task, which has no line; {fix}"
 
 
 def task_issue(ws, task):
@@ -246,7 +265,7 @@ def task_issue(ws, task):
     repo = task_repo_named(ws, task)
     number = layout.task_issue(task)
     if number == 0:
-        raise Failure(patch_refusal(task))
+        raise Failure(patch_refusal(ws, repo, task))
     return (repo, number, *tracking.feature_issue(ws, repo, number, command=None))
 
 
@@ -284,7 +303,7 @@ def add(feature, title, path=None, after=None, cwd=None, out=sys.stdout):
             raise Failure(f"the feature issue of {feature} went unread: {error}; rerun once the host answers") from None
         if issue is None:
             raise Failure(f"{feature} has no feature issue in {own}: a patch's one task is "
-                          f"{tracking.patch_task(repo)}; give the patch a feature issue: {PATCH_FIX}")
+                          f"{tracking.patch_task(repo)}; {tracking.patch_fix(ws, repo, feature)}")
     edit = Edit(added, issue.reference, repo, issue.number, title, section, after)
     write(session, issue, edit)
     print(edit.result, file=out)

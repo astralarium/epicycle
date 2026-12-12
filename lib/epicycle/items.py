@@ -21,6 +21,7 @@ Environment: those of epicycle.provider.
 
 import datetime
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -191,16 +192,28 @@ def item_name(name, flag, usage):
     return name
 
 
-def opened(session, kind, repo, number, command):
-    """The Details of the PR or issue (kind) number for epc <kind> <command>; refuses another kind and
-    one an author without write access opened."""
+def fix_item(details, cwd):
+    """details as a fix's epc command names it, as tracking.fix_item does: its bare number in a
+    workspace of one repo whose origin holds it, else <owner>/<repo>#<n>."""
+    from epicycle import tracking
+    root = layout.find_workspace(Path(cwd))
+    ws = config.load_workspace(root) if root is not None else None
+    served = [tracking.served(ws, name)[1] or "" for name in ws.repos] if ws else []
+    if len(served) == 1 and served[0].lower() == details.repo.lower():
+        return tracking.fix_item(ws, details)
+    return details.reference
+
+
+def opened(session, kind, repo, number, command, cwd, on_pr=None):
+    """The Details of the PR or issue (kind) number for epc <kind> <command>; refuses another kind,
+    a PR naming on_pr(details) where given, and one an author without write access opened."""
     details = session.details(repo, number)
     if details.kind != kind and command == "needs":
         raise Failure(f"{details.reference} is {'a PR' if details.kind == 'pr' else 'an issue'}; "
-                      f"run epc {details.kind} needs {details.reference}")
+                      f"run epc {details.kind} needs {fix_item(details, cwd)}")
     if details.kind != kind:
-        raise Failure(f"{details.reference} is a PR; epc issue {command} takes an issue; on a patch's PR, run "
-                      f"epc pr needs {details.number} --done <name> <answer>")
+        raise Failure(f"{details.reference} is a PR; epc issue {command} takes an issue"
+                      + (f"; {on_pr(details)}" if on_pr else ""))
     if not session.trusted(repo, details.author):
         shown = "pr (fork)" if details.fork else details.kind
         raise Failure(f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
@@ -257,7 +270,7 @@ def needs(kind, item, ask=None, done=None, text=None, topic=None, repo_option=No
     armed = False
     try:
         session = provider.session_of(host)
-        details = opened(session, kind, repo, number, "needs")
+        details = opened(session, kind, repo, number, "needs", cwd)
         if details.state not in ("open", "draft"):
             raise Failure(f"{details.reference} is {details.state}; epc lists items on open ones alone")
         user = session.user
@@ -308,9 +321,19 @@ def decide(item, name, path, topic=None, repo_option=None, cwd=".", out=sys.stdo
     if not text.strip():
         raise Failure(f"--file {path} is empty; write the Decision's text into it")
     host, repo, number = resolve(item, repo_option, cwd)
+
+    def on_pr(pull):
+        """The fix of a decide on pull: the Decision on its feature issue, a patch's opened first."""
+        holder = decision_holder(session, pull)
+        rest = shlex.join([name, "--file", str(path), *(["--topic", topic] if topic is not None else [])])
+        if holder is pull:
+            return (f"give the patch a feature issue: epc plan add <epic> --pr {fix_item(pull, cwd)}, then "
+                    f"epc issue decide <n> {rest}")
+        return f"decide on its feature issue: epc issue decide {fix_item(holder, cwd)} {rest}"
+
     try:
         session = provider.session_of(host)
-        write_decision(session, opened(session, "issue", repo, number, "decide"), name, text, topic, out)
+        write_decision(session, opened(session, "issue", repo, number, "decide", cwd, on_pr), name, text, topic, out)
     except provider.HostError as error:
         raise Failure(str(error)) from None
     return 0
