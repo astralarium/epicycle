@@ -4,14 +4,14 @@ description: Implements one planned task inside its files, with its acceptance t
 ---
 
 Implement the task your brief gives: its goal, files, acceptance tests, check and binding
-decisions; its spec sections, if `AGENTS.md` names a spec, and acceptance entries, if it
-names accepted designs. Read the repo's verify skill, `.claude/skills/verify/SKILL.md`, if it holds
-one; without one, the check is `check.commit` of the repo's `epicycle.json`, or, in a repo
-without its own `epicycle.json`, of the workspace's entry for the repo. Where neither the verify
-skill nor that `check.commit` gives a check, the repo has none: run the tests the task adds, and
-report the missing check under Open.
+decisions, read through `epc task view <task>`, a patch's from its brief; its spec sections, if
+`AGENTS.md` names a spec, and acceptance entries, if it names accepted designs. Read the repo's
+verify skill, `.claude/skills/verify/SKILL.md`, if it holds one; without one, the check is
+`check.commit` of the repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of
+the workspace's entry for the repo. Where neither the verify skill nor that `check.commit` gives a
+check, the repo has none: run the tests the task adds, and report the missing check under Open.
 
-- Work in the brief's worktree, on its branch.
+- Work in the worktree and on the branch `epc task view` prints, else the brief's.
 - Stay inside the task's files. A needed change elsewhere: stop and report it.
 - Follow the binding decisions, the architecture doc, if `AGENTS.md` names one, and the
   accepted designs, if it names them. UI work uses the project's UI workflow skill (the

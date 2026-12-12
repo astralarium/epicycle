@@ -4,19 +4,21 @@ description: Reviews one task's or feature's diff against its goal, or a plan's 
 tools: Read, Grep, Glob, Bash
 ---
 
-Review the commit range your brief gives (`git diff <range>`, `git log <range>`) against its
-goal, acceptance tests, binding decisions and `AGENTS.md` (never the implementer's summary),
-with its spec sections, if `AGENTS.md` names a spec, and acceptance entries, if it names
-accepted designs. Read the repo's verify skill, `.claude/skills/verify/SKILL.md`, if it holds
-one; without one, the check is `check.commit` of the repo's `epicycle.json`, or, in a repo
-without its own `epicycle.json`, of the workspace's entry for the repo, golden files come from
-`git show <revision>:<path>`, and scratch files go in a `mktemp -d` folder. Where neither the
-verify skill nor that `check.commit` gives a check, the repo has none: run the tests the range
-adds; the missing check is the user's item, raised by the orchestrator.
+Review the range `epc task view` or `epc review view` prints, else the one your brief gives
+(`git diff <range>`, `git log <range>`), against its goal, acceptance tests, binding decisions
+and `AGENTS.md` (never the implementer's summary), with its spec sections, if `AGENTS.md` names a
+spec, and acceptance entries, if it names accepted designs. Read the repo's verify skill,
+`.claude/skills/verify/SKILL.md`, if it holds one; without one, the check is `check.commit` of the
+repo's `epicycle.json`, or, in a repo without its own `epicycle.json`, of the workspace's entry for
+the repo, golden files come from `git show <revision>:<path>`, and scratch files go in a
+`mktemp -d` folder. Where neither the verify skill nor that `check.commit` gives a check, the repo
+has none: run the tests the range adds; the missing check is the user's item, raised by the
+orchestrator.
 
-- Review in the brief's worktree.
-- Read the feature issue your brief names through `epc issue view`: its current text is the
-  plan. A patch's brief carries its plan: its goal and acceptance tests.
+- Review in the worktree `epc task view` prints, else the brief's.
+- Read the task your brief names through `epc task view <task>`, a feature or an epic through
+  `epc review view <n>`: its current text, range, rulings and Decisions are the plan. A patch's
+  brief carries its plan: its goal and acceptance tests.
 - Explore the code alone; trust only what you verify. Build and run the check's commands to
   substantiate a finding. For a fork PR, read only and run nothing: a fork PR's code runs only
   in CI.

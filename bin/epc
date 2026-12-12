@@ -76,8 +76,11 @@ epc task unblock <task>
 epc task start <task> [<feature branch>]
 epc task finish <task> [<branch>] -m <message>
 epc task cancel <task> [<branch>] --reason <text>
+epc task view <task> [<branch>]
   Add lists a Planned task after --after's, else the last, with --file's section; edit rewrites it.
-  Block sets its line `Blocked by <item>`; unblock clears it.
+  Block sets its line `Blocked by <item>`; unblock clears it. View prints its line, section, base,
+  worktree, branch, range since its last review round, rulings and Decisions of its feature and
+  epic; a checked task's commit; a patch's PR and the Decisions of the epic the PR names.
   Start adds `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>` from
   the head of the branch its issue's title names, its line In progress. Finish lands it as one
   checked commit of <message> with `Task: <task>`, checks its line, pushes the branch, opens the
@@ -209,6 +212,7 @@ SUMMARIES = (
     (("task start",), "Start a task worktree"),
     (("task finish",), "Land a task onto the feature"),
     (("task cancel",), "Cancel a task"),
+    (("task view",), "View a task's context"),
     (("watch",), "Wait for changes on the git host"),
     (("pr view", "issue view"), "View PRs or issues"),
     (("pr needs", "issue needs"), "Raise an item for the user"),
@@ -1251,7 +1255,7 @@ class Parser(argparse.ArgumentParser):
 
 
 # The commands that change nothing; each other one refuses a git below kit_config.GIT_FLOOR.
-READ_ONLY = ("doctor", "watch", "worktree list", "pr view", "issue view", "review view")
+READ_ONLY = ("doctor", "watch", "worktree list", "task view", "pr view", "issue view", "review view")
 
 
 def main():
@@ -1324,6 +1328,9 @@ def main():
     sub.add_argument("task")
     sub.add_argument("branch", nargs="?")
     sub.add_argument("--reason", required=True)
+    sub = actions.add_parser("view")
+    sub.add_argument("task")
+    sub.add_argument("branch", nargs="?")
     sub = commands.add_parser("watch")
     sub.add_argument("--pr", dest="prs", nargs="+", action="extend", default=[], metavar="ITEM")
     sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
@@ -1422,6 +1429,8 @@ def main():
                 return tasks.finish(args.task, args.message, args.branch)
             if args.action == "cancel":
                 return tasks.cancel(args.task, args.reason, args.branch)
+            if args.action == "view":
+                return tasks.view(args.task, args.branch)
             return tasks.unblock(args.task)
         if args.command == "watch":
             from epicycle import watch

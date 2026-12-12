@@ -68,9 +68,10 @@ once; the rest in plan order. Worktrees: a feature's `epc worktree add <n>`, a p
    the reviewer confirms once, and the landing reruns. Right after the landing opens a patch's
    PR, write into its body the goal, verification and, where it belongs to an epic, its Epic line.
 
-Briefs name the task, `<repo>#<n>.<k>`, and its repo's issue, and point at files; a fix brief adds
-the findings by ID. A patch's brief carries its goal and acceptance tests. A review brief sets goal
-and scope and lets the reviewer explore. A finding outside its round is `<item> R<n>F<n>`, `<item>`
+Briefs name the task, `<repo>#<n>.<k>`, or a patch's `<repo>#0.1 <branch>`; `epc task view` prints
+its context: section, worktree, range, rulings and Decisions. A fix brief adds the findings by ID. A
+patch's brief carries its goal and acceptance tests. A review brief sets goal and scope and lets the
+reviewer explore. A finding outside its round is `<item> R<n>F<n>`, `<item>`
 the task or the feature's or epic's `#<n>`: `<repo>#12.3 R1F2` is task 12.3's round 1, finding 2.
 
 ## Stop rules

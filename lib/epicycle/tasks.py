@@ -1,4 +1,4 @@
-"""epc task add, edit, block, unblock, start, finish and cancel: a task's line under `## Tasks` of
+"""epc task add, edit, block, unblock, start, finish, cancel and view: a task's line under `## Tasks` of
 its feature issue and its section `## <repo>#<n>.<k> <title>`, the line's forms as
 lib/epicycle/tracking.py reads them, and its task worktree.
 
@@ -18,6 +18,12 @@ Cancel drops its task worktree and branch (worktree.discard), then strikes its l
 given, else read from its one task folder; its cancel comments the reason on its PR closed unmerged
 and drops the patch's worktrees and branches with the task's.
 
+View prints a task's context in one read: its line, feature issue, open or closed, and base, its
+worktree, task branch and review range since its last recorded round, its section, its task review's
+rounds and the Decisions of its feature and epic; a checked task's commit in place of its worktree. A
+patch's task prints its worktree, branch and range, its PR and the Decisions of the epic the PR
+names. Text of authors without write access is left out.
+
 Usage: epc task add (<item> | <branch>) [--after <task>] --title <title> [--file <section>]
        epc task edit <task> [--title <title>] [--file <section>]
        epc task block <task> <item>
@@ -25,6 +31,7 @@ Usage: epc task add (<item> | <branch>) [--after <task>] --title <title> [--file
        epc task start <task> [<feature branch>]
        epc task finish <task> [<branch>] -m <message>
        epc task cancel <task> [<branch>] --reason <text>
+       epc task view <task> [<branch>]
 
 Environment: those of epicycle.provider.
 """
@@ -35,7 +42,7 @@ import sys
 from pathlib import Path
 
 
-from . import body, commit_message, items, layout, membership, provider, tracking, worktree
+from . import body, commit_message, epic, items, layout, membership, provider, tracking, worktree
 from .branches import has_ref, task_branch
 from .items import Edit
 from .workspace import Failure, git
@@ -545,3 +552,141 @@ def cancel_patch(ws, repo, task, reason, branch, out):
         raise Failure("; ".join(failed))
     print(f"epc: cancelled {task} of {branch}", file=out)
     return 0
+
+
+def view(task, branch=None, cwd=None, out=sys.stdout):
+    """Prints the context of task, a feature's (feature_view) or a patch's (patch_view). The exit
+    status."""
+    ws = worktree.load(cwd)
+    repo = task_repo_named(ws, task)
+    try:
+        if layout.task_issue(task) == 0:
+            lines = patch_view(ws, repo, task, branch)
+        else:
+            lines = feature_view(ws, repo, task, branch)
+    except provider.HostError as error:
+        raise Failure(f"{error}; rerun once the host answers") from None
+    print("\n".join(lines), file=out)
+    return 0
+
+
+def viewed_issue(ws, repo, task):
+    """(the session, the feature issue of task, its branch): a writer's feature issue, open or
+    closed; refusals as tracking.feature_issue's."""
+    number = layout.task_issue(task)
+    host, own = tracking.served(ws, repo)
+    try:
+        session = provider.session_of(host) if host is not None else None
+        found = session.details(own, number) if session is not None else None
+    except provider.HostError:
+        found = None
+    titled = tracking.title_branch(found.title) if found is not None else None
+    if found is not None and found.kind == "issue" and titled is not None and session.trusted(own, found.author):
+        return session, found, titled
+    return tracking.feature_issue(ws, repo, number, command=None)
+
+
+def feature_view(ws, repo, task, branch):
+    """The lines of task's context: its line, feature, base, worktree, branch and range, section,
+    task review rounds, and the feature's and the epic's Decisions."""
+    from . import review
+    session, issue, titled = viewed_issue(ws, repo, task)
+    titled_refusal(issue, task, titled, branch)
+    fix = tracking.fix_item(ws, issue)
+    try:
+        index, _, rank, status = entry(issue.body, issue.reference, task, fix)
+    except ValueError as error:
+        raise Failure(str(error)) from None
+    lines = Body(issue.body).lines
+    end = index + 1
+    while end < len(lines) and lines[end].strip() and lines[end][:1].isspace():
+        end += 1
+    issues = tracking.Issues(session, [issue.repo])
+    base = tracking.base_branch(issues, issue, ws, repo)
+    based = issues.feature(base, issue.repo)
+    out = [*lines[index:end], f"feature: {issue.reference}, {titled}",
+           f"base: {base}" + (f", {based.reference}" if based else "")]
+    _, data, text = review.held_record(review.Review(session, issue, task, task, task=task))
+    rounds = data["rounds"] if data else []
+    if rank == tracking.DONE:
+        out.append(f"commit: {'none recorded' if status == 'checked' else status}")
+    elif rank != tracking.CANCELLED:
+        missing = f"once it clears: epc task unblock {task}" if status.startswith(BLOCKED) \
+            else f"start it: epc task start {task}"
+        out += checkout_lines(ws, repo, titled, task, review.last_heads(rounds).get(issue.repo.lower()),
+                              lambda: missing)
+    held = task_sections(lines).get(task)
+    out += ["", *body.trimmed(lines[held[0]:held[1]])] if held else ["", "section: none"]
+    out += ["", f"task review: {items.plural(len(rounds), 'round')} recorded", *round_lines(rounds, text)]
+    return out + review.decisions(session, issue) + epic_decisions(session, issue)
+
+
+def patch_view(ws, repo, task, branch):
+    """The lines of the context of task, a patch's: its worktree, branch and range, its PR, and the
+    Decisions of the epic the PR names."""
+    branch = branch or worktree.task_feature(ws, repo, task, f"epc task view {task} <branch>")
+    if task != tracking.patch_task(repo):
+        tracking.check_patch(ws, repo, branch, task)
+    out = [f"{task} of {branch}"]
+    host, own = tracking.served(ws, repo)
+    pull = session = None
+    if host is not None:
+        session = provider.session_of(host)
+        issue = tracking.Issues(session, [own]).feature(branch, own)
+        if issue is not None:
+            raise Failure(f"{branch} has the feature issue {issue.reference}, which holds its tasks; view one: "
+                          f"epc task view {repo}#{issue.number}.<k>")
+        primary = layout.path(ws, repo)
+        head = git("rev-parse", f"refs/heads/{branch}", cwd=primary) \
+            if has_ref(primary, f"refs/heads/{branch}") else None
+        pulls = [pull for pull in session.head_pulls(own, branch) if membership.feature_named(pull) is None]
+        pull = membership.patch_pull(session, pulls, head)
+    out.append(f"pr: {pull.reference}" if pull else "pr: none")
+
+    def missing():
+        if session is not None and tracking.patch_landed(tracking.Issues(session, [own]), ws, repo, branch):
+            return f"{task} landed; {tracking.patch_fix(ws, repo, branch, landed=True, held=False)}"
+        return f"start it: {shlex.join(['epc', 'task', 'start', task, branch])}"
+    out += checkout_lines(ws, repo, branch, task, None, missing)
+    return out + (epic_decisions(session, pull) if pull else [])
+
+
+def checkout_lines(ws, repo, feature, task, reviewed, missing):
+    """The lines naming task's worktree on feature, its task branch and its range from reviewed, else
+    from where it forked, to its head; missing() gives the fix of a missing worktree."""
+    from . import review
+    primary, named = layout.path(ws, repo), task_branch(feature, task)
+    place = layout.path(ws, repo, feature, task)
+    out = [f"worktree: {place}" if (place / ".git").exists() else f"worktree: none; {missing()}"]
+    if not has_ref(primary, f"refs/heads/{named}"):
+        return out
+    head = git("rev-parse", f"refs/heads/{named}", cwd=primary)
+    since = reviewed or worktree.task_start(primary, feature, named)
+    return out + [f"branch: {named}", f"range: {review.short(since)}..{review.short(head)}"]
+
+
+def round_lines(rounds, text):
+    """A review's rounds: each finding with its ruling, the last round's with its text."""
+    from . import review
+    texts = review.last_texts(text, rounds) if rounds else []
+    out = []
+    for number, held in enumerate(rounds, 1):
+        out.append(f"round {number} ({review.ranges(held).replace('`', '')}):"
+                   + ("" if held["findings"] else " no findings"))
+        for at, finding in enumerate(held["findings"], 1):
+            out.append(f"  {review.finding_line(at, finding)}")
+            if number == len(rounds):
+                out += [f"    {line}".rstrip() for line in texts[at - 1].splitlines()]
+    return out
+
+
+def epic_decisions(session, item):
+    """The lines naming the Decisions of item's epic (tracking.epic_of); none without one."""
+    from . import review
+    found = tracking.epic_of(session, item)
+    if not found:
+        return []
+    try:
+        return review.decisions(session, epic.epic_issue(session, *found))
+    except epic.Misdirected as error:
+        return ["", str(error)]

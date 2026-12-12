@@ -27,7 +27,11 @@ FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 IMPLEMENTER_DUTIES = {
     "reads the verify skill, else check.commit":
         r"verify skill, `\.claude/skills/verify/SKILL\.md`, if it holds one; without one, the check is `check\.commit`",
-    "works in the brief's worktree on its branch": r"Work in the brief's worktree, on its branch",
+    "reads its task through epc task view":
+        r"Implement the task your brief gives: its goal, files, acceptance tests, check and binding decisions, read "
+        r"through `epc task view <task>`, a patch's from its brief;",
+    "works in the worktree on the branch epc task view prints, else the brief's":
+        r"Work in the worktree and on the branch `epc task view` prints, else the brief's",
     "stays inside the task's files": r"Stay inside the task's files",
     "reports a change elsewhere": r"change elsewhere: stop and report it",
     "follows binding decisions, the architecture doc and accepted designs":
@@ -55,10 +59,14 @@ IMPLEMENTER_DUTIES = {
 REVIEWER_DUTIES = {
     "reads the verify skill, else check.commit":
         r"verify skill, `\.claude/skills/verify/SKILL\.md`, if it holds one; without one, the check is `check\.commit`",
-    "reviews the range against its goal": r"Review the commit range your brief gives .* against its goal, .*\(never the implementer's summary\)",
-    "reviews in the brief's worktree": r"Review in the brief's worktree",
-    "reads the current feature issue through epc issue view":
-        r"Read the feature issue your brief names through `epc issue view`: its current text is the plan",
+    "reviews the range a view prints, else the brief's, against its goal":
+        r"Review the range `epc task view` or `epc review view` prints, else the one your brief gives "
+        r"\(`git diff <range>`, `git log <range>`\), against its goal, .*\(never the implementer's summary\)",
+    "reviews in the worktree epc task view prints, else the brief's":
+        r"Review in the worktree `epc task view` prints, else the brief's",
+    "reads its task through epc task view":
+        r"Read the task your brief names through `epc task view <task>`, a feature or an epic through "
+        r"`epc review view <n>`: its current text, range, rulings and Decisions are the plan",
     "runs nothing of a fork PR":
         r"For a fork PR, read only and run nothing: a fork PR's code runs only in CI",
     "explores alone": r"Explore the code alone; trust only what you verify",
@@ -208,8 +216,9 @@ class AgentsTest(unittest.TestCase):
         self.assertIn("Where that check is `check.commit` and the pre-commit hook runs it, a commit runs it.",
                       flat(body(VERIFY)))
 
-    def test_the_reviewer_agent_reads_the_current_feature_issue_through_epc_issue_view(self):
-        self.assertRegex(flat(body(REVIEWER)), REVIEWER_DUTIES["reads the current feature issue through epc issue view"])
+    def test_the_implementer_and_the_reviewer_read_their_task_through_epc_task_view(self):
+        self.assertRegex(flat(body(IMPLEMENTER)), IMPLEMENTER_DUTIES["reads its task through epc task view"])
+        self.assertRegex(flat(body(REVIEWER)), REVIEWER_DUTIES["reads its task through epc task view"])
 
     def test_the_reviewer_agent_reviews_a_patch_against_the_goal_and_acceptance_tests_its_brief_carries(self):
         self.assertIn("A patch's brief carries its plan: its goal and acceptance tests.", flat(body(REVIEWER)))
@@ -219,8 +228,9 @@ class AgentsTest(unittest.TestCase):
 
     def test_the_skills_briefs_name_the_task_and_its_repos_issue_and_state_no_duty_an_agent_file_states(self):
         text = flat(body(DELIVER))
-        self.assertIn("Briefs name the task, `<repo>#<n>.<k>`, and its repo's issue, and point at files; a fix brief "
-                      "adds the findings by ID.", text)
+        self.assertIn("Briefs name the task, `<repo>#<n>.<k>`, or a patch's `<repo>#0.1 <branch>`; `epc task view` "
+                      "prints its context: section, worktree, range, rulings and Decisions. A fix brief adds the "
+                      "findings by ID.", text)
         for pattern in list(IMPLEMENTER_DUTIES.values()) + list(REVIEWER_DUTIES.values()):
             with self.subTest(duty=pattern):
                 self.assertNotRegex(text, pattern)

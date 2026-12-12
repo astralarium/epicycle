@@ -18,7 +18,7 @@ TEMPLATE_SECTIONS = {
     "pr.md": ["Needs attention", "Delivers", "Verification", "Decisions", "Review"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 160
+LENGTH = 161
 SPAN = re.compile(r"`([^`]*)`")
 
 
@@ -120,7 +120,7 @@ class DeliverTest(unittest.TestCase):
         loop = flat(section(self.raw, "Task loop"))
         self.assertIn("a task's `epc task start <repo>#<n>.<k>`, a patch's `epc task start <repo>#0.1 <branch>`; a fix "
                       "task takes its line from `epc task add` first.", loop)
-        self.assertIn("Briefs name the task, `<repo>#<n>.<k>`, and its repo's issue", loop)
+        self.assertIn("Briefs name the task, `<repo>#<n>.<k>`, or a patch's `<repo>#0.1 <branch>`", loop)
         self.assertIn("**Land.** `epc task finish <task> -m <message>`. A failed landing leaves the feature branch "
                       "unchanged", loop)
         self.assertIn("the reviewer confirms once, and the landing reruns.", loop)
@@ -265,6 +265,12 @@ class DeliverTest(unittest.TestCase):
         loop = section(self.raw, "Task loop")
         self.assertIn("A patch's brief carries its goal and acceptance tests.", loop)
         self.assertIn("against the current feature issue; a patch, against its brief.", loop)
+
+    def test_the_deliver_skills_brief_of_a_patchs_task_carries_its_goal_and_acceptance_tests(self):
+        loop = section(self.raw, "Task loop")
+        self.assertIn("Briefs name the task, `<repo>#<n>.<k>`, or a patch's `<repo>#0.1 <branch>`; `epc task view` "
+                      "prints its context", loop)
+        self.assertIn("A patch's brief carries its goal and acceptance tests.", loop)
 
     def test_the_deliver_skill_writes_a_patchs_goal_verification_and_epic_line_into_its_pr_right_after_the_landing(self):
         self.assertIn("Right after the landing opens a patch's PR, write into its body the goal, verification and, "
