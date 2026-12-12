@@ -18,7 +18,7 @@ TEMPLATE_SECTIONS = {
     "pr.md": ["Needs attention", "Delivers", "Verification", "Decisions", "Review"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 162
+LENGTH = 163
 SPAN = re.compile(r"`([^`]*)`")
 
 
@@ -152,7 +152,7 @@ class DeliverTest(unittest.TestCase):
         self.assertTrue(step.startswith("6. **Epic review**, from `epc sync`'s first `<epic> closed: its features "
                                         "merged`, before the release,"))
         self.assertIn("each a patch or a feature", step)
-        self.assertLess(close.index("5. The user merges; then `epc sync`."), close.index(step))
+        self.assertLess(close.index("5. The user merges in base order,"), close.index(step))
         self.assertIn(["Epic review", "`reviewer`, one of each tier", "senior and worker"], role_table(self.raw))
 
     def test_the_deliver_skills_epic_review_runs_as_the_feature_review_over_the_epics_merged_range_then_its_merged_fixes_until_a_round_without_blocking_findings_a_fifth_round_its_cap(self):
@@ -192,6 +192,11 @@ class DeliverTest(unittest.TestCase):
                  "prints last.")
         self.assertLess(close.index(steps[0]), close.index(steps[1]))
         self.assertEqual(self.text.count("epc watch --pr"), 1)
+
+    def test_the_deliver_skills_status_board_states_the_merge_order_and_the_retarget(self):
+        self.assertIn("5. The user merges in base order, a stacked PR after its base PR; the host then retargets the "
+                      "stacked PR to the default branch. Then `epc sync`.", section(self.raw, "Close"))
+        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
     def test_the_deliver_skills_feature_review_lands_the_advisory_pass_as_fix_tasks_each_with_its_task_review(self):
         self.assertIn("Advisory findings get one pass, landed as fix tasks, each with its task review.",

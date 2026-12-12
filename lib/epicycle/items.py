@@ -4,8 +4,9 @@ user, a named box under Needs attention and an assignment, and the epc watch tha
 answer a Decision. epc issue decide: a Decision of an issue. epc pr body: a PR's Delivers,
 Verification and Decisions from a file, its Review from the feature review's record. epc pr ready: a
 PR whose checks passed, or are pending and required by its base branch, whose Needs attention holds
-no unchecked item and whose records pass review.ready_gates, marked ready, its feature issue's status
-In review, and the epc watch that waits on it.
+no unchecked item and whose records pass review.ready_gates, marked ready, a PR into a branch
+besides the default after that branch's open PR, its feature issue's status In review, and the epc
+watch that waits on it.
 
 Usage: epc pr view <item> [-R <owner>/<repo>] [--untrusted]
        epc issue view <item> [-R <owner>/<repo>] [--untrusted]
@@ -488,20 +489,34 @@ def watch_line(details, repo, since):
     return f"{details.reference} watch: epc watch {named}-R {repo} --since {since}"
 
 
-def put_ready(text):
-    """text with body.EMPTY_READY as Needs attention's empty-section line; unchanged where the
-    section holds a list."""
-    return text if body.needs(body.lines_of(text)[0]) else body.put_first(text, [body.EMPTY_READY])
+def base_pull(session, pull):
+    """The open PR, a writer's, of the branch pull merges into, for a PR into a branch besides the
+    default; None for none."""
+    if not pull.base or pull.base == session.default_branch(pull.repo):
+        return None
+    return next((found for found in session.head_pulls(pull.repo, pull.base, "open") if session.trusted_open(found)),
+                None)
+
+
+def unopened_base(session, pull):
+    """The gate of epc pr ready on pull, whose base branch holds no open PR, naming its fix."""
+    from epicycle import tracking
+    feature = tracking.Issues(session, [pull.repo]).feature(pull.base, pull.repo)
+    if feature is None:
+        return (f"its base {pull.base} has no open PR and no feature issue: retarget it: gh pr edit {pull.number} "
+                f"-R {pull.repo} --base {session.default_branch(pull.repo)}")
+    return f"its base {pull.base} has no open PR: land a task of {feature.reference} to open it"
 
 
 def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     """Marks the PR named item ready, where its head's checks passed, or none failed and each
     pending one is a required check of its base branch, its Needs attention holds no unchecked item
-    and its records pass review.ready_gates, read in the workspace holding cwd: a draft or
-    DRAFT_PREFIX title is made ready, then a Needs attention without a list reads body.EMPTY_READY
-    and the user is unassigned; its feature issue's status turns In review, best
-    effort; then refreshes the lists of its epic. Once the PR is ready, prints the epc watch that
-    waits on it from before the writes, last, a later failure included. The exit status."""
+    and its records pass review.ready_gates, read in the workspace holding cwd, and a base branch
+    besides the default holds an open PR: a draft or DRAFT_PREFIX title is made ready, then a Needs
+    attention ends in body.ready_line, naming that base PR, and the user is unassigned;
+    its feature issue's status turns In review, best effort; then refreshes the lists of its epic.
+    Once the PR is ready, prints the epc watch that waits on it from before the writes, last, a
+    later failure included. The exit status."""
     host, repo, number = resolve(item, repo_option, cwd)
     begun = now()
     try:
@@ -517,6 +532,9 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
                           "without write access; epc writes nothing there")
         from epicycle import review as records
         held = records.ready_gates(session, details, cwd)
+        base, default = base_pull(session, details), session.default_branch(repo)
+        if base is None and default and details.base != default:
+            held.append(unopened_base(session, details))
         unchecked = [text.rstrip() for _, checked, text in body.needs(body.lines_of(details.body)[0]) or ()
                      if not checked]
         checks = session.checks(repo, details)
@@ -540,8 +558,9 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
         print(f"{details.reference} ready" + (f", its title without {provider.DRAFT_PREFIX.strip()}"
                                               if unprefixed else ""), file=out)
         try:
-            if session.edit_body(repo, number, put_ready):
-                print(f"{details.reference} needs attention: {body.EMPTY_READY}", file=out)
+            line = body.ready_line(base and base.number)
+            if session.edit_body(repo, number, lambda text: body.put_ready(text, line)):
+                print(f"{details.reference} needs attention: {line}", file=out)
             user = session.user
             if user is None:
                 print(f"{details.reference} left assignment alone: {NO_USER}", file=out)

@@ -142,7 +142,8 @@ Work on the repo's own branches. Leave the bookkeeping the conventions block lis
 4. `epc pr ready <n>`; where it refuses, run the fix each gate names; on a pending check,
    `epc watch --pr <n>`, then `epc pr ready <n>` again. Once it marks the PR ready, arm the
    command it prints last.
-5. The user merges; then `epc sync`.
+5. The user merges in base order, a stacked PR after its base PR; the host then retargets the
+   stacked PR to the default branch. Then `epc sync`.
 6. **Epic review**, from `epc sync`'s first `<epic> closed: its features merged`, before the
    release, as the feature review: round 1 over the epic's merged range, later rounds over its
    merged fixes, each a patch or a feature, until a round without blocking findings, a fifth round

@@ -929,6 +929,7 @@ class ReadyTest(WriteCase):
         self.assertTrue(self.draft())
 
     def test_epc_pr_ready_marks_the_pr_ready_with_pending_checks_the_base_branchs_rules_require(self):
+        self.host.pull(REPO, 7, "alice", head="feat/x", draft=True)
         self.pull(8, draft=True, base="feat/x")
         self.host.check_run(REPO, self.sha, "build", status="in_progress")
         self.host.check_run(REPO, self.sha, "lint", status="queued")
@@ -997,7 +998,7 @@ class ReadyTest(WriteCase):
         self.host.status(REPO, self.sha, "deploy", "success", T1)
         run = self.ready("8", "-R", REPO)
         self.assertFalse(self.draft())
-        self.assertEqual(self.body(), f"{NEEDS}- [x] Choose the name")
+        self.assertEqual(self.body(), f"{NEEDS}- [x] Choose the name\n\nNothing: ready to merge.")
         self.assertEqual(run.stdout.splitlines()[:2], ["owner/repo#8 checks passed (build success, deploy success)",
                                                        "owner/repo#8 ready"])
 
@@ -1087,6 +1088,54 @@ class ReadyTest(WriteCase):
         self.assertEqual(self.body(f"/repos/{REPO}/issues/9"),
                          f"- Feature: #18\n\n{NEEDS}Nothing: ready to merge.\n\n## Notes\n\nText.")
 
+    def test_epc_pr_ready_of_a_pr_into_feat_a_whose_pr_is_40_writes_nothing_ready_to_merge_after_40(self):
+        self.host.pull(REPO, 40, "alice", head="feat/a", draft=True)
+        self.pull(41, head="feat/b", base="feat/a", draft=True, body=f"{NEEDS}Nothing: agents are working.\n")
+        run = self.ready("41", "-R", REPO)
+        self.assertFalse(self.host.pulls[REPO][41]["draft"])
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/41"), f"{NEEDS}Nothing: ready to merge after #40.\n")
+        self.assertIn("owner/repo#41 needs attention: Nothing: ready to merge after #40.\n", run.stdout)
+
+    def test_epc_pr_ready_after_needs_and_done_on_a_stacked_pr_writes_the_after_line_below_the_checked_item_and_a_new_ask_drops_it(
+            self):
+        self.host.pull(REPO, 40, "alice", head="feat/a", draft=True)
+        self.pull(41, head="feat/b", base="feat/a", draft=True, body=f"{NEEDS}Nothing: agents are working.\n")
+        for args in (("--ask", "q", "Which?"), ("--done", "q")):
+            run = self.epc("pr", "needs", "41", "-R", REPO, *args, env={"PATH": self.path})
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        ready = f"{NEEDS}- [x] **q.** Which?\n\nNothing: ready to merge after #40.\n"
+        self.ready("41", "-R", REPO)
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/41"), ready)
+        run = self.ready("41", "-R", REPO)
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/41"), ready)
+        self.assertNotIn("needs attention:", run.stdout)
+        run = self.epc("pr", "needs", "41", "-R", REPO, "--ask", "r", "Another", env={"PATH": self.path})
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/41"), f"{NEEDS}- [x] **q.** Which?\n- [ ] **r.** Another\n")
+
+    def test_epc_pr_ready_of_a_pr_into_main_writes_nothing_ready_to_merge(self):
+        self.host.pull(REPO, 40, "alice", head="main", draft=True)
+        self.pull(41, head="feat/b", draft=True, body=f"{NEEDS}Nothing: agents are working.\n")
+        self.ready("41", "-R", REPO)
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/41"), f"{NEEDS}Nothing: ready to merge.\n")
+
+    def test_epc_pr_ready_refuses_a_pr_into_feat_a_where_feat_a_has_no_open_pr_naming_feat_as_feature_issue(self):
+        self.host.issue(REPO, 12, "alice", title="`feat/a`: a feature")
+        self.host.pull(REPO, 40, "alice", head="feat/a", state="closed")
+        self.host.pull(REPO, 39, "mallory", head="feat/a")
+        self.pull(41, head="feat/b", base="feat/a", draft=True)
+        run = self.ready("41", "-R", REPO, ok=False)
+        self.assertEqual(run.stderr, "epc pr ready: owner/repo#41 stays as it is: its base feat/a has no open PR: land "
+                                     "a task of owner/repo#12 to open it; rerun once these clear\n")
+        self.assertTrue(self.host.pulls[REPO][41]["draft"])
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_pr_ready_refuses_a_pr_whose_base_branch_has_no_open_pr_and_no_feature_issue_naming_the_retarget(self):
+        self.pull(41, head="feat/b", base="feat/a", draft=True)
+        run = self.ready("41", "-R", REPO, ok=False)
+        self.assertIn("its base feat/a has no open PR and no feature issue: retarget it: gh pr edit 41 -R owner/repo "
+                      "--base main;", run.stderr)
+
     def test_epc_pr_ready_refreshes_its_epics_lists(self):
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.", milestone="01 Kit")
@@ -1095,7 +1144,7 @@ class ReadyTest(WriteCase):
         self.pull(8, head="feat/x", draft=True, milestone="01 Kit", assignees=["alice"],
                        body=f"- Feature: #18\n\n{NEEDS}- [x] Choose the name")
         run = self.ready(f"{REPO}#8")
-        self.assertIn("1. #18\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
+        self.assertIn("1. #18\n   - #8 ready\n", self.body(f"/repos/{REPO}/issues/33"))
         self.assertIn("owner/repo#33 refreshed", run.stdout)
 
     def patch(self):
@@ -1112,7 +1161,7 @@ class ReadyTest(WriteCase):
     def test_epc_pr_ready_refreshes_the_epic_a_patchs_epic_line_names(self):
         self.patch()
         run = self.ready(f"{REPO}#8")
-        self.assertIn("1. #18\n2. #8\n", self.body(f"/repos/{REPO}/issues/33"))
+        self.assertIn("1. #18\n2. #8 ready\n", self.body(f"/repos/{REPO}/issues/33"))
         self.assertIn("owner/repo#33 refreshed", run.stdout)
 
     def test_epc_pr_needs_refreshes_the_epic_a_patchs_epic_line_names(self):
@@ -1508,10 +1557,20 @@ class NeedsBodyTest(unittest.TestCase):
                          f"{NEEDS}- [ ] **a.** A\n\n## Next\nx")
 
     def test_a_list_drops_each_empty_sections_line_at_its_first_entry(self):
-        for empty in ("Nothing: agents are working.", "Nothing yet.", "Nothing open."):
+        for empty in ("Nothing: agents are working.", "Nothing yet.", "Nothing open.",
+                      "Nothing: ready to merge after #40."):
             with self.subTest(empty=empty):
                 self.assertEqual(body.put_need(f"{NEEDS}{empty}\n\n## Next", "a", "A"),
                                  f"{NEEDS}- [ ] **a.** A\n\n## Next")
+
+    def test_the_ready_line_follows_a_checked_list_once_and_gives_way_to_a_new_item(self):
+        checked = f"{NEEDS}- [x] **a.** A\n\n## Next"
+        after = f"{NEEDS}- [x] **a.** A\n\nNothing: ready to merge after #40.\n\n## Next"
+        self.assertEqual(body.put_ready(checked, body.ready_line(40)), after)
+        self.assertEqual(body.put_ready(after, body.ready_line(40)), after)
+        self.assertEqual(body.put_ready(after, body.ready_line()),
+                         f"{NEEDS}- [x] **a.** A\n\nNothing: ready to merge.\n\n## Next")
+        self.assertEqual(body.put_need(after, "b", "B"), f"{NEEDS}- [x] **a.** A\n- [ ] **b.** B\n\n## Next")
 
     def test_an_empty_section_line_inside_a_fenced_block_stays(self):
         fenced = "```\nNothing yet.\n```"

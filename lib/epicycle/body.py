@@ -3,9 +3,9 @@ checkbox list of its Needs attention section and its Decisions.
 
 Usage: put_marked(body, marker, text) rewrites the marked part; marked(body, marker) reads it;
 section(lines, name) finds a section by its heading; with_section(body, name, lines) writes a PR
-body's section; pending(body), boxes(body), put_need(body, name, text), put_first(body, lines) and
-check_need(body, name) read and edit Needs attention; put_decision(body, name, text, topic) writes a
-Decision; held_decisions(body) reads them.
+body's section; pending(body), boxes(body), put_need(body, name, text), put_first(body, lines),
+ready_line(after), put_ready(body, line) and check_need(body, name) read and edit Needs attention;
+put_decision(body, name, text, topic) writes a Decision; held_decisions(body) reads them.
 
 Environment: none.
 """
@@ -23,6 +23,10 @@ NEED = re.compile(r"(\s*[-*+]\s+\[)([ xX])(\]\s+)(\S.*)")
 EMPTY_NEEDS = "Nothing: agents are working."
 # Needs attention's empty-section line on a ready PR.
 EMPTY_READY = "Nothing: ready to merge."
+# Needs attention's ready line on a PR merging into another PR's branch, that PR's number in {}.
+AFTER = "Nothing: ready to merge after #{}."
+# AFTER of any number.
+EMPTY_AFTER = re.compile(r"\d+".join(map(re.escape, AFTER.split("{}"))))
 # The empty-section line of a list holding no entry yet.
 EMPTY_LIST = "Nothing yet."
 # The empty-section line of a list that empties again.
@@ -30,7 +34,14 @@ EMPTY_AGAIN = "Nothing open."
 # A PR body's sections, in order.
 PR_SECTIONS = (NEEDS_ATTENTION, "Delivers", "Verification", "Decisions", "Review")
 # Any empty-section line epc writes.
-EMPTY = re.compile("|".join(map(re.escape, (EMPTY_NEEDS, EMPTY_READY, EMPTY_LIST, EMPTY_AGAIN))))
+EMPTY = re.compile("|".join([*map(re.escape, (EMPTY_NEEDS, EMPTY_READY, EMPTY_LIST, EMPTY_AGAIN)),
+                              EMPTY_AFTER.pattern]))
+
+
+def ready_line(after=None):
+    """Needs attention's ready line; after: the number of the open PR whose branch the PR merges
+    into."""
+    return EMPTY_READY if after is None else AFTER.format(after)
 
 
 def lines_of(body):
@@ -186,7 +197,8 @@ def put_need(text, name, item):
     each further line an indented sub-bullet: after the last item's sub-bullets, in place of an
     empty-section line; a body without the section gains it ahead of its first ## heading, at its
     end without one. Unchanged where an unchecked item of name holds item; raises ValueError, naming
-    the items' names, where an item of name holds another text or is checked."""
+    the items' names, where an item of name holds another text or is checked. An empty-section line
+    under a list gives way to item."""
     first, *details = item.split("\n")
     details = [unmarked(detail) for detail in details]
     block = [f"- [ ] **{name}.** {first}", *(f"  - {detail}" for detail in details)]
@@ -215,12 +227,16 @@ def put_need(text, name, item):
         return text
     after = below(found[-1][0])
     lines[after:after] = block
-    return newline.join(lines)
+    free = set(unfenced(lines))
+    span = section(lines, NEEDS_ATTENTION)
+    held = any(index in free and EMPTY.fullmatch(lines[index].strip()) for index in range(span[0] + 1, span[1]))
+    return put_first(newline.join(lines), []) if held else newline.join(lines)
 
 
-def put_first(text, first):
-    """text with the lines first opening Needs attention, its empty-section lines dropped; a body without
-    the section gains it ahead of its first ## heading, at its end without one."""
+def put_first(text, first, last=()):
+    """text with the lines first opening Needs attention and the lines last closing it, its
+    empty-section lines dropped; a body without the section gains it ahead of its first ## heading,
+    at its end without one."""
     lines, newline = lines_of(text)
     ending = newline if len(lines) > 1 and lines[-1] == "" else ""
     span = section(lines, NEEDS_ATTENTION)
@@ -228,14 +244,29 @@ def put_first(text, first):
         heads = [index for index in unfenced(lines) if lines[index].startswith("## ")]
         cut = heads[0] if heads else len(lines)
         head, tail = trimmed(lines[:cut]), trimmed(lines[cut:])
-        return newline.join(head + ([""] if head else []) + [f"## {NEEDS_ATTENTION}", "", *first]
+        return newline.join(head + ([""] if head else []) + [f"## {NEEDS_ATTENTION}", "", *blocks(first, last)]
                             + ([""] + tail if tail else [])) + ending
     start, end = span
     free = set(unfenced(lines))
     rest = trimmed([line for index, line in enumerate(lines[start + 1:end], start + 1)
                     if index not in free or not EMPTY.fullmatch(line.strip())])
-    part = [lines[start], "", *first, *([""] + rest if rest else []), *([""] if end < len(lines) else [])]
+    part = [lines[start], "", *blocks(first, rest, last), *([""] if end < len(lines) else [])]
     return newline.join(lines[:start] + part + lines[end:]) + (ending if end == len(lines) else "")
+
+
+def blocks(*held):
+    """The lines of each nonempty block of held, a blank line between two."""
+    out = []
+    for block in held:
+        if block:
+            out += [*([""] if out else []), *block]
+    return out
+
+
+def put_ready(text, line):
+    """text with line, a ready line, under Needs attention: below its list, else as its empty-section
+    line."""
+    return put_first(text, [], [line]) if needs(lines_of(text)[0]) else put_first(text, [line])
 
 
 def check_need(text, name):
