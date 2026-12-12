@@ -19,6 +19,4 @@ Nothing: agents are working.
 
 ## Review
 
-- <the final review's iterations, each ruling with its evidence, findings left to the user>
-
-Merge with a merge commit, never a squash, so stacked branches stay valid.
+- <the feature review's rounds, each ruling with its evidence, findings left to the user>

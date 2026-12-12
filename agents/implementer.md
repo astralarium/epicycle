@@ -22,9 +22,10 @@ report the missing check under Open.
   task's files by path. Commit to run the check where the pre-commit hook runs it; run any
   other check before the commit. Leave the landing to the orchestrator.
 - Return with each step committed and its check passed.
-- Answer each finding by its ID: a blocking one *fixed* (what changed) or *disputed* with spec
-  text, a test or a measurement; an advisory one *fixed* or *declined* with a reason. Change
-  only what the findings require.
+- Answer each finding by its ID: `F<n>`, or `<item> R<n>F<n>` for a brief's findings from another
+  review; a blocking one *fixed* (what changed) or *disputed* with spec text, a test or a
+  measurement; an advisory one *fixed* or *declined* with a reason. Change only what the findings
+  require.
 
 Return:
 
@@ -32,6 +33,6 @@ Return:
 Summary: <what now works, by acceptance test>
 Commits: <hash and header of each>
 Check: <commands run and result>
-Findings: <R1 fixed: … / R2 disputed: … / R3 declined: …>   (fix rounds only)
+Findings: <F1 fixed: … / F2 disputed: … / F3 declined: …>   (fix rounds only)
 Open: <anything blocked or out of scope>
 ```

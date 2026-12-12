@@ -69,11 +69,11 @@ review runs no check.
 ## Output
 
 ```
-R1 blocking  <path>:<line>
+F1 blocking  <path>:<line>
 Claim: <one sentence>
 Evidence: <input → wrong output, failing test, or spec quote with its citation>
 Fix: <optional, one sentence>
 ```
 
-A plan finding's location is `#<issue> <task>`, as in `R1 blocking  #12 lib#12.3`. End with
-`Blocking: n, advisory: m`.
+Each finding opens `F<n> blocking` or `F<n> advisory`, numbered from F1. A plan finding's location
+is `#<issue> <task>`, as in `F1 blocking  #12 lib#12.3`. End with `Blocking: n, advisory: m`.

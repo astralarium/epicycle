@@ -1,6 +1,6 @@
 ---
 name: deliver
-description: Deliver code as features planned in issues, each task implemented, checked, reviewed and landed on its feature, each feature ending in a final review and a PR ready to merge. Use when starting or resuming code work outside the design phase.
+description: Deliver code as features planned in issues, each task implemented, checked, reviewed and landed on its feature, each feature ending in a feature review and a PR ready to merge. Use when starting or resuming code work outside the design phase.
 ---
 
 # Deliver
@@ -8,25 +8,25 @@ description: Deliver code as features planned in issues, each task implemented, 
 You orchestrate: plan, brief subagents, read their checks' runs, land tasks, keep the issues
 current. A result a subagent reports counts once you, or your landing's hook, rerun it.
 
-| Role                      | Agent                        | Tier              |
-| ------------------------- | ---------------------------- | ----------------- |
-| Plan an epic              | `planner`                    | senior            |
-| Review a plan             | `reviewer`                   | senior            |
-| Implement a task          | `implementer`                | worker            |
-| Review a task             | `reviewer`                   | worker            |
-| Final review              | `reviewer`, one of each tier | senior and worker |
-| Review a final-review fix | `reviewer`                   | senior            |
-| Rule a dispute            | `reviewer`                   | senior            |
-| Stuck check               | `implementer`                | senior            |
+| Role                        | Agent                        | Tier              |
+| --------------------------- | ---------------------------- | ----------------- |
+| Plan an epic                | `planner`                    | senior            |
+| Review a plan               | `reviewer`                   | senior            |
+| Implement a task            | `implementer`                | worker            |
+| Review a task               | `reviewer`                   | worker            |
+| Feature review              | `reviewer`, one of each tier | senior and worker |
+| Review a feature-review fix | `reviewer`                   | senior            |
+| Epic review                 | `reviewer`, one of each tier | senior and worker |
+| Rule a dispute              | `reviewer`                   | senior            |
+| Stuck check                 | `implementer`                | senior            |
 
 ## Sizing
 
 The plan skill sizes scope. A patch is a feature of one task, `<repo>#0.1`, and opens no feature
 issue: its PR is its record, with an `Epic: #<n>` line where it belongs to an epic,
 `Epic: <owner>/<repo>#<n>` for an epic in another repo. A second task opens its issue with
-`epc plan add <epic> --pr <pr>`, or `epc plan add --backlog --pr <pr>` outside an epic:
-`<repo>#0.1` becomes `<repo>#<n>.1`, checked at its landed commit; the next task comes through
-`epc task add`.
+`epc plan add <epic> --pr <pr>`, or `epc plan add --backlog --pr <pr>` outside an epic: `<repo>#0.1`
+becomes `<repo>#<n>.1`, checked at its landed commit; the next task comes through `epc task add`.
 
 ## Plan
 
@@ -58,8 +58,8 @@ its line from `epc task add` first.
 1. **Implement.** A worker-tier `implementer` commits each step on the task branch; where the
    pre-commit hook runs `check.commit`, each commit, the landing's included, runs the check.
 2. **Check.** Rerun any other check on the task's head; the implementer gets a failure verbatim.
-3. **Review.** A fresh worker-tier `reviewer` reviews the task branch's range against the
-   current feature issue; a patch, against its brief.
+3. **Review.** A fresh worker-tier `reviewer` reviews the task branch's range against the current
+   feature issue; a patch, against its brief. Rounds count from 1, findings from `F1`.
 4. **Settle.** The implementer answers each blocking finding; the same reviewer confirms,
    up to three rounds. Advisory findings get one pass. A disputed finding closes only on
    spec text, a test or a measurement.
@@ -68,9 +68,10 @@ its line from `epc task add` first.
    the reviewer confirms once, and the landing reruns. Right after the landing opens a patch's
    PR, write into its body the goal, verification and, where it belongs to an epic, its Epic line.
 
-Briefs name the task, `<repo>#<n>.<k>`, and its repo's issue, and point at files; a fix brief
-adds the findings by ID. A patch's brief carries its goal and acceptance tests. A review brief
-sets goal and scope and lets the reviewer explore.
+Briefs name the task, `<repo>#<n>.<k>`, and its repo's issue, and point at files; a fix brief adds
+the findings by ID. A patch's brief carries its goal and acceptance tests. A review brief sets goal
+and scope and lets the reviewer explore. A finding outside its round is `<item> R<n>F<n>`, `<item>`
+the task or the feature's or epic's `#<n>`: `<repo>#12.3 R1F2` is task 12.3's round 1, finding 2.
 
 ## Stop rules
 
@@ -90,17 +91,16 @@ A task open after its route keeps its folder, branch and In progress line; `epc 
 feature issue puts the open finding to the user. Tasks independent of it go on. A task waiting on
 another issue or PR takes `epc task block <task> <item>`, `epc task unblock <task>` once it clears.
 
-## Final review
+## Feature review
 
-At each feature's end, after `check.merge`, before the PR is marked ready. Each iteration runs a
+At each feature's end, after `check.merge`, before the PR is marked ready. Each round runs a
 senior-tier and a worker-tier `reviewer` in parallel at high effort. Merge their blocking findings
 by root cause into fix tasks; a patch opens its issue with `epc plan add <epic> --pr <pr>` before
 its first fix task. Advisory findings get one pass. Each fix task, the advisory pass's included,
-runs the task loop with a senior-tier `reviewer` given the finding and the feature's Decisions. The
-first iteration reviews `<base>..<branch>`; each later one the previous iteration's fix range and
-what it touches. The review ends at an iteration with no blocking findings. Once their count stops
-falling, a finding reopens, a fix undoes an earlier one, or a fifth iteration ends with one, those
-left go to the user as an item in the PR.
+runs the task loop with a senior-tier `reviewer` given the finding and the feature's Decisions.
+Round 1 reviews `<base>..<branch>`, later rounds the last round's fixes and what they touch. It ends
+at a round without blocking findings. Once their count stops falling, a finding reopens, a fix
+undoes an earlier one, or a fifth round ends with one, those left go to the user as a PR item.
 
 ## The user's items
 
@@ -133,14 +133,18 @@ Work on the repo's own branches. Leave the bookkeeping the conventions block lis
 
 1. Each of the feature's Decisions that outlives it moves into the repo's docs, through a task,
    or into the epic's Decisions, so briefs point at open issues and docs.
-2. `check.merge`, then the final review; after its last fix task, `check.merge` on the head.
+2. `check.merge`, then the feature review; after its last fix task, `check.merge` on the head.
 3. Make the PR body final from `templates/pr.md`: read it (`epc pr view <n>`) right before
    the write (`gh pr edit <n> --body-file -`), keeping its Closes and Epic lines, which open it,
    and its checked boxes. Its Review section holds each ruling with its evidence.
 4. `epc pr ready <n>`; where it refuses on a pending check, `epc watch --pr <n>`, then
    `epc pr ready <n>` again. Once it marks the PR ready, arm the command it prints last.
-5. The user merges; then `epc sync`. Its line `<epic> closed: its features merged` closes the
-   epic: check the standing note is empty, then delete it; a reopened epic starts a new one.
+5. The user merges; then `epc sync`.
+6. **Epic review**, from `epc sync`'s first `<epic> closed: its features merged`, before the
+   release, as the feature review: round 1 over the epic's merged range, later rounds over its
+   merged fixes, each a patch or a feature, until a round without blocking findings, a fifth round
+   its cap; those left go on the epic through `epc issue needs`. Once its last round ends, check the
+   standing note is empty and delete it; an epic reopened after it starts a new one.
 
 ## Resuming
 

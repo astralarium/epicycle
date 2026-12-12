@@ -402,6 +402,30 @@ class DeliveryModelTest(unittest.TestCase):
                 self.assertIsNone(names.search(" ".join(path.read_text(encoding="utf-8").split())))
 
 
+def kit_review_texts():
+    """Each file of the kit's skills, agents, blocks, bin and lib."""
+    return [path for folder in ("skills", "agents", "blocks", "bin", "lib") for path in sorted((ROOT / folder).rglob("*"))
+            if path.is_file() and "__pycache__" not in path.parts]
+
+
+class ReviewNamesTest(unittest.TestCase):
+    def test_no_file_of_skills_agents_blocks_bin_or_lib_names_a_final_review_a_milestone_review_or_an_iteration(self):
+        names = re.compile(r"final[ -]reviews?|milestone reviews?|\biterations?\b", re.IGNORECASE)
+        files = kit_review_texts()
+        self.assertIn(ROOT / "bin" / "epc", files)
+        self.assertIn(ROOT / "skills" / "deliver" / "templates" / "pr.md", files)
+        for path in files:
+            with self.subTest(path=path.relative_to(ROOT).as_posix()):
+                self.assertIsNone(names.search(" ".join(path.read_text(encoding="utf-8", errors="replace").split())))
+
+    def test_the_conventions_block_gives_each_feature_and_epic_review_a_senior_and_a_worker_reviewer(self):
+        delegation = " ".join(section_text(CONVENTIONS, "## Delegation").split())
+        worker, senior = delegation.split("- senior,")
+        self.assertIn("task reviews, sweeps, lookups, a reviewer of each feature and epic review;", worker)
+        self.assertIn("a reviewer of each feature and epic review, feature-review fixes' reviews, dispute rulings,",
+                      senior)
+
+
 def section_text(text, heading):
     """The text from the heading to the next heading of its level or higher."""
     rest = text[text.index(heading + "\n") + len(heading) + 1:]

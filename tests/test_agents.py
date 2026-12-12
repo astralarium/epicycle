@@ -44,6 +44,8 @@ IMPLEMENTER_DUTIES = {
     "leaves the landing to the orchestrator": r"Leave the landing to the orchestrator",
     "returns with each step committed and checked": r"Return with each step committed and its check passed",
     "reports a deciding spec gap": r"spec gap or contradiction that decides an acceptance test: stop and report it",
+    "answers each finding by F<n>":
+        r"Answer each finding by its ID: `F<n>`, or `<item> R<n>F<n>` for a brief's findings from another review;",
     "answers blocking findings":
         r"blocking one \*fixed\* .* or \*disputed\* with spec text, a test or a measurement",
     "answers advisory findings": r"advisory one \*fixed\* or \*declined\* with a reason",
@@ -176,6 +178,20 @@ class AgentsTest(unittest.TestCase):
         for path, sentence in expected.items():
             with self.subTest(path=path.name):
                 self.assertIn(sentence, flat(body(path)))
+
+    def test_the_implementer_answers_each_finding_by_f_n(self):
+        text = flat(body(IMPLEMENTER))
+        self.assertRegex(text, IMPLEMENTER_DUTIES["answers each finding by F<n>"])
+        self.assertIn("Findings: <F1 fixed: … / F2 disputed: … / F3 declined: …>", text)
+
+    def test_the_reviewers_output_opens_each_finding_f_n_blocking_or_f_n_advisory_and_ends_with_its_counts(self):
+        text = body(REVIEWER)
+        output = flat(text[text.index("\n## Output\n"):])
+        self.assertIn("``` F1 blocking <path>:<line> Claim:", output)
+        self.assertIn("Each finding opens `F<n> blocking` or `F<n> advisory`, numbered from F1.", output)
+        self.assertIn("as in `F1 blocking #12 lib#12.3`.", output)
+        self.assertTrue(output.endswith("End with `Blocking: n, advisory: m`."))
+        self.assertNotRegex(text, r"\bR\d+ (blocking|advisory)")
 
     def test_the_implementer_agent_commits_on_the_task_branch_and_leaves_the_landing_to_the_orchestrator(self):
         text = flat(body(IMPLEMENTER))
