@@ -68,6 +68,7 @@ Workspace folder structure:
 | `epc task unblock`                | Unblock a task                                   |
 | `epc task start`                  | Start a task worktree                            |
 | `epc task finish`                 | Land a task onto the feature                     |
+| `epc task cancel`                 | Cancel a task                                    |
 | `epc watch`                       | Wait for changes on the git host                 |
 | `epc pr view`, `epc issue view`   | View PRs or issues                               |
 | `epc pr needs`, `epc issue needs` | Raise an item for the user                       |

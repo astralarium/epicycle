@@ -29,8 +29,8 @@ repo it converts or adds by URL, not set up, holds an open adoption issue: an ad
 workspace.
 
 --end <repo> ends that repo's adoption and closes its issue as not planned: it closes the repo's PR,
-marks its task lines Ended, removes its worktrees and local branches. It refuses a repo whose PR
-merged, and one holding no open adoption issue.
+strikes its task lines, `Cancelled: adoption ended`, removes its worktrees and local branches. It
+refuses a repo whose PR merged, and one holding no open adoption issue.
 
 Usage: epc setup [--plan | --apply | --end <repo>], the answers as JSON on stdin
 
@@ -95,8 +95,11 @@ PLAN_COMMAND = "the epc setup --apply command below"
 # A repo's adoption issue: its title, its adoption task's title and line.
 ISSUE_TITLE = f"`{FEATURE}`: adopt the epicycle workflow"
 TASK_TITLE = "Adopt the epicycle workflow"
-TASK_LINE = re.compile(r"\s*[-*+]\s+\[[ xX]\]\s+(\S+)\s+" + TASK_TITLE + r":\s*(.*)")
-ENDED = "Ended"
+TASK_LINE = re.compile(r"\s*[-*+]\s+(?:\[[ xX]\]\s+(?P<task>\S+)\s+" + TASK_TITLE + r"|~~(?P<struck>\S+)\s+"
+                       + TASK_TITLE + r"~~):\s*(?P<status>.*)")
+CANCELLED = "Cancelled: "
+# The status of an ended adoption's struck task lines.
+ENDED = CANCELLED + "adoption ended"
 NOT_PLANNED = "not planned"
 # The issue type of the adoption issue, where the host offers it.
 ISSUE_TYPE = "Feature"
@@ -131,7 +134,7 @@ OPEN = "open"  # its PR, open
 CLOSED = "closed"  # its PR, closed unmerged
 MERGED = "merged"  # its default branch holds epicycle.json on the host; its primary lacks it
 ADOPTED = "adopted"  # its primary checkout holds epicycle.json
-ENDING = "ending"  # its adoption issue open, its task line Ended: --end stopped before the issue's close
+ENDING = "ending"  # its adoption issue open, its task line struck: --end stopped before the issue's close
 # The stages past setup's part, which the deliver skill takes on.
 DELIVERS = (TASK, LANDED, OPEN)
 
@@ -475,13 +478,13 @@ def web_url(details):
 
 
 def adoption_task(text):
-    """(task id, status) of the adoption task's line of an adoption issue's body; (None, "") without
-    one."""
+    """(task id, status) of the adoption task's line of an adoption issue's body, a struck line
+    included; (None, "") without one."""
     lines = body.lines_of(text)[0]
     for line in (lines[index] for index in body.unfenced(lines)):
         match = TASK_LINE.fullmatch(line)
         if match:
-            return match[1], match[2].strip()
+            return match["task"] or match["struck"], match["status"].strip()
     return None, ""
 
 
@@ -503,8 +506,8 @@ class Adoption:
 
     @property
     def ended(self):
-        """Whether its task line reads Ended."""
-        return self.status.startswith(ENDED)
+        """Whether its task line is struck, Cancelled."""
+        return self.status.startswith(CANCELLED)
 
 
 @dataclass
@@ -1736,12 +1739,12 @@ def settled(state, repos):
 
 
 def ended_body(text, name):
-    """text, an adoption issue's body, the line of each task whose id names name reading Ended, a
+    """text, an adoption issue's body, the line of each task whose id names name struck as ENDED, a
     cancelled task's aside."""
     lines, newline = body.lines_of(text)
     for task, (index, title, rank) in tracking.task_lines(lines).items():
         if tracking.of_repo(task, name) and rank != tracking.CANCELLED:
-            lines[index] = tracking.render(task, title, rank, ENDED)
+            lines[index] = tracking.render(task, title, tracking.CANCELLED, ENDED)
     return newline.join(lines)
 
 
@@ -1753,7 +1756,7 @@ def ended_fixes(text, name, adopted):
 
 
 def end_adoption(state, repos, host, name):
-    """Ends name's adoption: its open PR closes, the line of each task whose id names it reads Ended,
+    """Ends name's adoption: its open PR closes, the line of each task whose id names it is struck,
     worktree.end removes its task and feature worktrees, their peers and its local branches, then its
     adoption issue closes as not planned. Returns the output lines: the ending, the issue's close, the
     user's item deleting its remote branch and the closing line."""
@@ -1782,12 +1785,12 @@ def end_adoption(state, repos, host, name):
         fixes[:] = ended_fixes(text, name, adoption.task)
         return ended_body(text, name)
 
-    with writing(f"{name}'s task line {ENDED} on {web_url(issue)}"):
+    with writing(f"the striking of {name}'s task line on {web_url(issue)}"):
         wrote = session.edit_body(issue.repo, issue.number, ended)
     if wrote:
         lines = f"{name}'s task line" + (f" and that of its fix task {fixes[0]}" if len(fixes) == 1 else
                                          f" and those of its fix tasks {', '.join(fixes)}" if fixes else "")
-        print(f"marked {lines} {ENDED} on {web_url(issue)}", flush=True)
+        print(f"struck {lines} on {web_url(issue)}: {ENDED}", flush=True)
     failed = worktree.end(state.workspace, name, FEATURE, folders, rerun) if repo.local else []
     if failed:
         raise Failure("; ".join(failed))

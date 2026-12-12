@@ -151,7 +151,7 @@ RULES = (
     Rule("gh pr checkout", (), EVERY, CHECKOUT_REASON, WORKTREE_FIX),
     Rule("gh co", (), EVERY, CHECKOUT_REASON, WORKTREE_FIX),
     Rule("git worktree remove", (), EVERY, "discards the removed checkout's uncommitted work",
-         "run epc worktree remove <branch>, or --task <task> <feature>",
+         "run epc worktree remove <branch> or <task>",
          match=removes_checkout),
     Rule("git worktree add", (), RESOLVED, "names a new branch after the path's last folder", WORKTREE_FIX,
          unless=("-b", "-B", "-d", "--detach"), match=path_folder),

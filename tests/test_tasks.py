@@ -1,6 +1,6 @@
-"""epc task add, edit, block, unblock, start and finish (bin/epc, lib/epicycle/tasks.py): a task's
-line and section on its feature issue and its task worktree, against a stub GitHub API on
-127.0.0.1."""
+"""epc task add, edit, block, unblock, start, finish and cancel (bin/epc, lib/epicycle/tasks.py),
+and epc worktree remove of a task: a task's line and section on its feature issue and its task
+worktree, against a stub GitHub API on 127.0.0.1."""
 
 import json
 import shutil
@@ -505,6 +505,197 @@ class TaskFinishTest(TaskStartCase):
         self.refused("finish", "repo#0.1", "-m", "fix: x",
                      said="task folders of repo#0.1 sit on the branches fix/y, fix/z; name one: "
                           "epc task finish repo#0.1 <branch> -m <message>")
+
+
+CANCELLED = BODY.replace("- [ ] repo#12.2 Second: Planned", "- ~~repo#12.2 Second~~: Cancelled: covered by repo#12.3")
+
+
+class TaskCancelTest(TaskStartCase):
+    def cancelled(self):
+        """feat/x holding the started task repo#12.2 with a commit; its task worktree."""
+        self.started()
+        self.epc("task", "start", "repo#12.2")
+        self.commit(self.checkout(), "wip")
+        return self.checkout()
+
+    def cancel(self, *args, ok=True, env=None):
+        return self.epc("task", "cancel", *args, ok=ok, env=env)
+
+    def kept(self):
+        """Asserts the task folder and task branch of repo#12.2 stay."""
+        self.assertTrue((self.checkout() / ".git").exists())
+        self.assertIn("task/feat/x/repo-12.2", git("branch", "--list", "task/*", cwd=self.ws / "main" / "repo"))
+
+    def test_epc_task_cancel_repo_12_2_reason_covered_by_repo_12_3_removes_its_worktree_and_branch_and_writes_its_struck_line(
+            self):
+        self.cancelled()
+        run = self.cancel("repo#12.2", "--reason", "covered by repo#12.3")
+        self.no_task()
+        self.assertEqual(self.body(ISSUE), CANCELLED)
+        self.assertIn("- ~~repo#12.2 Second~~: Cancelled: covered by repo#12.3\n", self.body(ISSUE))
+        self.assertTrue(run.stdout.endswith("owner/repo#12 task repo#12.2: Cancelled: covered by repo#12.3\n"),
+                        run.stdout)
+
+    def test_epc_task_cancel_keeps_the_tasks_section(self):
+        self.cancelled()
+        self.cancel("repo#12.2", "--reason", "covered by repo#12.3")
+        self.assertIn("## repo#12.2 Second\n\nThe second.\n", self.body(ISSUE))
+
+    def test_epc_task_cancel_of_a_planned_task_writes_its_line_alone(self):
+        self.started()
+        run = self.cancel("repo#12.2", "--reason", "covered by repo#12.3")
+        self.assertEqual(self.body(ISSUE), CANCELLED)
+        self.assertEqual(run.stdout, "owner/repo#12 task repo#12.2: Cancelled: covered by repo#12.3\n")
+        self.assertEqual(sorted({path for path, _ in self.host.writes}), [ISSUE])
+        self.assertTrue((self.ws / "feat-x" / "repo" / ".git").exists())
+
+    def test_epc_task_cancel_discards_the_task_branchs_uncommitted_work_and_unlanded_commits_printing_the_branchs_head(
+            self):
+        checkout = self.cancelled()
+        head = git("rev-parse", "HEAD", cwd=checkout)
+        (checkout / "draft.txt").write_text("draft\n")
+        run = self.cancel("repo#12.2", "--reason", "covered by repo#12.3")
+        self.assertIn(f"epc: dropping task/feat/x/repo-12.2 of repo at {head}\n", run.stdout)
+        self.no_task()
+        self.assertEqual(git("cat-file", "-t", head, cwd=self.ws / "main" / "repo"), "commit")
+
+    def test_epc_task_cancel_refuses_a_task_folder_whose_peer_holds_changes_removing_nothing(self):
+        self.workspace("repo", "lib")
+        self.feature_issue(body=BODY, number=12)
+        self.epc("worktree", "add", "feat/x", "--repo", "repo")
+        self.epc("task", "start", "repo#12.2")
+        peer = self.checkout().parent / "lib"
+        (peer / "draft.txt").write_text("draft\n")
+        self.refused("cancel", "repo#12.2", "--reason", "x",
+                     said=f"the peer {peer} holds uncommitted changes; the user discards them")
+        self.kept()
+        self.assertTrue((peer / "draft.txt").exists())
+        self.assertEqual(self.body(ISSUE), STARTED)
+
+    def test_epc_task_cancel_refuses_where_the_feature_issue_goes_unread_removing_nothing(self):
+        self.cancelled()
+        run = self.cancel("repo#12.2", "--reason", "x", ok=False, env=DOWN)
+        self.assertEqual(run.returncode, 1)
+        self.assertRegex(run.stderr, r"^epc task cancel: owner/repo#12 went unread: .*; rerun once the host answers\n$")
+        self.kept()
+
+    def test_epc_task_cancel_of_a_struck_line_exits_0_and_writes_nothing(self):
+        self.started(CANCELLED)
+        run = self.cancel("repo#12.2", "--reason", "another")
+        self.assertEqual(run.stdout, "owner/repo#12 task repo#12.2: Cancelled: covered by repo#12.3, already\n")
+        self.unwritten()
+
+    def test_epc_task_cancel_refuses_a_checked_task_naming_its_commit_and_an_empty_reason(self):
+        self.cancelled()
+        self.refused("cancel", "repo#12.1", "--reason", "x",
+                     said=f"repo#12.1 is checked, landed as {COMMIT}; a landed task stays: undo it in a task of its "
+                          f"own: git revert {COMMIT}")
+        for reason in ("", " ", "two\nlines"):
+            with self.subTest(reason=reason):
+                self.refused("cancel", "repo#12.2", "--reason", reason,
+                             said=f"--reason takes why the task ends, one line: {reason!r}")
+        self.kept()
+        self.assertEqual(self.body(ISSUE), STARTED)
+
+    def patch(self, state):
+        """fix/y holding the started patch task repo#0.1 with a commit, and, for a state, its PR 40 in
+        state at fix/y's head."""
+        self.workspace("repo")
+        self.epc("worktree", "add", "fix/y")
+        feature = self.ws / "fix-y" / "repo"
+        self.commit(feature, "fix: y")
+        self.epc("task", "start", "repo#0.1", "fix/y")
+        self.commit(self.checkout("repo#0.1", "fix/y"), "wip")
+        if state is not None:
+            self.host.pull(REPO, 40, "alice", head="fix/y", sha=git("rev-parse", "HEAD", cwd=feature), state=state,
+                           title="fix: y")
+
+    def test_epc_task_cancel_repo_0_1_fix_y_reason_x_removes_its_worktree_and_branch_and_comments_x_on_its_pr_closed_unmerged(
+            self):
+        self.patch("closed")
+        run = self.cancel("repo#0.1", "fix/y", "--reason", "x")
+        self.assertFalse((self.ws / "fix-y").exists())
+        self.assertFalse((self.ws / ".tasks").exists())
+        self.assertEqual(git("branch", "--format=%(refname:short)", cwd=self.ws / "main" / "repo"), "main")
+        self.assertEqual([comment["body"] for comment in self.host.answers[f"/repos/{REPO}/issues/40/comments"]], ["x"])
+        self.assertIn("owner/repo#40: commented x\n", run.stdout)
+        self.assertIn("epc: dropping fix/y of repo at ", run.stdout)
+
+    def test_epc_task_cancel_repo_0_1_fix_y_refuses_a_patch_whose_pr_is_open_naming_epc_plan_add_epic_pr_pr(self):
+        self.patch("open")
+        self.refused("cancel", "repo#0.1", "fix/y", "--reason", "x",
+                     said="owner/repo#40, the PR of fix/y, is open; to re-plan the patch, give it a feature issue: "
+                          "epc plan add <epic> --pr 40")
+        self.assertTrue((self.checkout("repo#0.1", "fix/y") / ".git").exists())
+        self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/40/comments"], [])
+
+    def test_epc_task_cancel_repo_0_1_fix_y_of_a_patch_without_a_pr_removes_its_task_folder_alone(self):
+        self.patch(None)
+        self.cancel("repo#0.1", "--reason", "x")
+        self.assertFalse((self.ws / ".tasks").exists())
+        self.assertTrue((self.ws / "fix-y" / "repo" / ".git").exists())
+        self.assertEqual(git("branch", "--format=%(refname:short)", cwd=self.ws / "main" / "repo"), "fix/y\nmain")
+
+    def test_epc_task_cancel_of_a_struck_line_removes_its_task_folder_and_branch_writing_nothing(self):
+        self.cancelled()
+        self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=CANCELLED)
+        writes = len(self.host.writes)
+        run = self.cancel("repo#12.2", "--reason", "another")
+        self.no_task()
+        self.assertIn("owner/repo#12 task repo#12.2: Cancelled: covered by repo#12.3, already\n", run.stdout)
+        self.assertEqual(self.host.writes[writes:], [])
+
+    def test_epc_task_cancel_prints_the_head_of_a_detached_task_worktree_off_its_branch(self):
+        checkout = self.cancelled()
+        git("switch", "-q", "--detach", cwd=checkout)
+        head = self.commit(checkout, "detached", name="detached.txt")
+        run = self.cancel("repo#12.2", "--reason", "x")
+        self.assertIn(f"epc: dropping the HEAD of {checkout} at {head}\n", run.stdout)
+        self.no_task()
+
+    def test_epc_task_cancel_repo_0_1_refuses_a_patch_whose_pr_merged_naming_epc_worktree_remove_fix_y(self):
+        self.patch("closed")
+        self.host.pull(REPO, 40, "alice", head="fix/y", merged=True, title="fix: y",
+                       sha=git("rev-parse", "HEAD", cwd=self.ws / "fix-y" / "repo"))
+        self.refused("cancel", "repo#0.1", "fix/y", "--reason", "x",
+                     said="owner/repo#40, the PR of fix/y, merged; a landed task stays: remove its worktree: "
+                          "epc worktree remove fix/y")
+        self.assertTrue((self.checkout("repo#0.1", "fix/y") / ".git").exists())
+
+    def test_epc_task_cancel_repo_0_1_failing_partway_names_its_branch_in_the_rerun_which_comments_the_reason_once(
+            self):
+        self.patch("closed")
+        flag = self.ws / "teardown-fails"
+        flag.write_text("")
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["repo"]["checkout"] = {"teardown": f'case "$PWD" in */.tasks/*) ;; *) test ! -e {flag} ;; esac'}
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        run = self.cancel("repo#0.1", "--reason", "x", ok=False)
+        self.assertIn("then rerun epc task cancel repo#0.1 fix/y --reason x", run.stderr)
+        self.assertFalse((self.ws / ".tasks").exists())
+        self.assertTrue((self.ws / "fix-y" / "repo" / ".git").exists())
+        flag.unlink()
+        run = self.cancel("repo#0.1", "fix/y", "--reason", "x")
+        self.assertIn("owner/repo#40: holds the comment x\n", run.stdout)
+        self.assertFalse((self.ws / "fix-y").exists())
+        self.assertEqual([comment["body"] for comment in self.host.answers[f"/repos/{REPO}/issues/40/comments"]], ["x"])
+
+    def test_epc_task_cancel_repo_0_1_refuses_where_its_prs_comments_go_unread_removing_nothing(self):
+        self.patch("closed")
+        self.host.deny(f"/repos/{REPO}/issues/40/comments", 500)
+        run = self.cancel("repo#0.1", "fix/y", "--reason", "x", ok=False)
+        self.assertRegex(run.stderr, r"^epc task cancel: the comments of owner/repo#40 went unread: 500 .*; "
+                                     r"rerun epc task cancel repo#0\.1 fix/y --reason x\n$")
+        self.assertTrue((self.checkout("repo#0.1", "fix/y") / ".git").exists())
+        self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/40/comments"], [])
+
+    def test_epc_worktree_remove_repo_12_2_removes_its_task_folder_and_the_branch_task_feat_x_repo_12_2_leaving_its_line(
+            self):
+        self.started()
+        self.epc("task", "start", "repo#12.2")
+        self.epc("worktree", "remove", "repo#12.2")
+        self.no_task()
+        self.assertEqual(self.body(ISSUE), STARTED)
 
 
 if __name__ == "__main__":

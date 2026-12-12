@@ -60,15 +60,14 @@ epc worktree add (<item> | <branch>) [--base <ref>] [--repo <name>[,…]]… [--
   with a commit type, starts at --base (default: the feature issue's Base line, else origin's
   default branch).
 
-epc worktree merge [--continue] <feature branch> [<base>] [--repo <name>]
+epc worktree merge [--continue | --abort] <feature branch> [<base>] [--repo <name>]
   Land a checked merge of <base> (default: the PR's base, else the feature's) through a task folder;
-  on a conflict, commit the resolution and rerun with --continue. It pushes the branch and removes
-  the task folder; a failure leaves it as is.
+  on a conflict, commit the resolution and rerun with --continue, or drop the merge with --abort.
+  It pushes the branch and removes the task folder; a failure leaves it as is.
 
-epc worktree remove <branch>...
-epc worktree remove --task <task> <feature branch>
-  Remove each feature folder, or the task folder, with its peers and branch. Refuses uncommitted
-  work and unmerged commits.
+epc worktree remove (<branch>... | <task> [<branch>])
+  Remove each feature folder, or the task folder, with its peers and branch; a <branch> follows a
+  patch's `<repo>#0.1` alone. Refuses uncommitted work and unmerged commits.
 
 epc task add (<item> | <branch>) [--after <task>] --title <title> [--file <section>]
 epc task edit <task> [--title <title>] [--file <section>]
@@ -76,11 +75,14 @@ epc task block <task> <item>
 epc task unblock <task>
 epc task start <task> [<feature branch>]
 epc task finish <task> [<branch>] -m <message>
+epc task cancel <task> [<branch>] --reason <text>
   Add lists a Planned task after --after's, else the last, with --file's section; edit rewrites it.
   Start adds `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>` from
   the head of the branch its issue's title names, its line In progress. Finish lands it as one
   checked commit of <message> with `Task: <task>`, checks its line, pushes the branch, opens the
-  feature's draft PR and removes the task folder. A patch's `<repo>#0.1` takes its <branch>.
+  feature's draft PR and removes the task folder. Cancel drops the task folder and branch with their
+  work and strikes its line, `Cancelled: <reason>`. A patch's `<repo>#0.1` takes its <branch>. Its
+  cancel drops the patch, commenting the reason on its PR closed unmerged.
 
 epc worktree list
   Print each feature folder's branch, last landed task, commits ahead of its base and open PR by a
@@ -191,6 +193,7 @@ SUMMARIES = (
     (("task unblock",), "Unblock a task"),
     (("task start",), "Start a task worktree"),
     (("task finish",), "Land a task onto the feature"),
+    (("task cancel",), "Cancel a task"),
     (("watch",), "Wait for changes on the git host"),
     (("pr view", "issue view"), "View PRs or issues"),
     (("pr needs", "issue needs"), "Raise an item for the user"),
@@ -1263,11 +1266,11 @@ def main():
     sub = commands.add_parser("repo").add_subparsers(dest="action", required=True).add_parser("add")
     sub.add_argument("urls", nargs="+", metavar="[NAME=]URL")
     actions = commands.add_parser("worktree").add_subparsers(dest="action", required=True)
-    sub = actions.add_parser("remove")
-    sub.add_argument("branches", nargs="+", metavar="branch")
-    sub.add_argument("--task")
+    actions.add_parser("remove").add_argument("names", nargs="+", metavar="branch|task")
     sub = actions.add_parser("merge")
-    sub.add_argument("--continue", dest="resume", action="store_true")
+    mode = sub.add_mutually_exclusive_group()
+    mode.add_argument("--continue", dest="resume", action="store_true")
+    mode.add_argument("--abort", action="store_true")
     sub.add_argument("branch")
     sub.add_argument("base", nargs="?")
     sub.add_argument("--repo", dest="repos", action="append", default=[], metavar="NAME")
@@ -1298,6 +1301,10 @@ def main():
     sub.add_argument("task")
     sub.add_argument("branch", nargs="?")
     sub.add_argument("-m", "--message", required=True)
+    sub = actions.add_parser("cancel")
+    sub.add_argument("task")
+    sub.add_argument("branch", nargs="?")
+    sub.add_argument("--reason", required=True)
     sub = commands.add_parser("watch")
     sub.add_argument("--pr", dest="prs", nargs="+", action="extend", default=[], metavar="ITEM")
     sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
@@ -1354,11 +1361,11 @@ def main():
         if args.command == "repo":
             return workspace.repo_add(args.urls)
         if args.command == "worktree" and args.action == "merge":
-            return worktree.merge(args.branch, args.base, args.repos, args.resume)
+            return worktree.merge(args.branch, args.base, args.repos, args.resume, abort=args.abort)
         if args.command == "worktree" and args.action == "list":
             return listing.list_worktrees()
         if args.command == "worktree" and args.action == "remove":
-            return worktree.remove(args.branches, args.task)
+            return worktree.remove(args.names)
         if args.command == "worktree":
             return worktree.add(args.branch, args.repos, args.base, args.peers)
         if args.command == "task":
@@ -1373,6 +1380,8 @@ def main():
                 return tasks.start(args.task, args.branch)
             if args.action == "finish":
                 return tasks.finish(args.task, args.message, args.branch)
+            if args.action == "cancel":
+                return tasks.cancel(args.task, args.reason, args.branch)
             return tasks.unblock(args.task)
         if args.command == "watch":
             from epicycle import watch

@@ -26,6 +26,8 @@ from epicycle import hooks  # noqa: E402
 from hoststub import HostStub  # noqa: E402
 
 TEARDOWN = 'echo "teardown $(pwd -P)" >>"$KIT_TEST_LOG"'
+# The fixes of a task yet to land.
+FIX = "; land it: epc task finish app#1.1 -m <message>, or drop it: epc task cancel app#1.1 --reason <text>"
 
 
 def setUpModule():
@@ -852,7 +854,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
         git("merge", "-q", "--squash", "task/feat/x/app-1.1", cwd=task)
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "feat: land task 1", cwd=task)
         git("merge", "-q", "--ff-only", self.head("HEAD", task), cwd=feature)
-        self.epc("worktree", "remove", "--task", "app#1.1", "feat/x", cwd=feature)
+        self.epc("worktree", "remove", "app#1.1", cwd=feature)
         self.assertEqual(self.log.read_text().splitlines(), [f"teardown {task}"])
         self.assertFalse((ws / ".tasks").exists())
         self.assertEqual(self.branches(ws), ["feat/x", "main"])
@@ -902,10 +904,12 @@ class WorktreeRemoveTest(WorktreeTestCase):
                      check=False).stdout
         self.assertNotIn("epicycle", listed)
 
-    def test_epc_worktree_remove_refuses_a_task_that_has_yet_to_land(self):
+    def test_epc_worktree_remove_app_1_1_refuses_a_task_branch_holding_unlanded_commits_naming_epc_task_finish_and_epc_task_cancel(
+            self):
         ws, feature, task = self.task()
-        self.assertEqual(self.refused("--task", "app#1.1", "feat/x", cwd=ws, action="remove"),
-                         "epc worktree remove: task app#1.1 of app has yet to land: its HEAD sits outside feat/x\n")
+        self.assertEqual(self.refused("app#1.1", cwd=ws, action="remove"),
+                         "epc worktree remove: task app#1.1 of app has yet to land: its HEAD sits outside feat/x"
+                         f"{FIX}\n")
         self.assertTrue(task.is_dir())
         self.assertIn("task/feat/x/app-1.1", self.branches(ws))
 
@@ -913,25 +917,83 @@ class WorktreeRemoveTest(WorktreeTestCase):
         ws, feature, task = self.task()
         stderr = self.refused("feat/x", cwd=ws, action="remove")
         self.assertEqual(stderr, f"epc worktree remove: feat/x holds the task worktrees {task}; remove each first: "
-                                 "epc worktree remove --task <task> feat/x\n")
+                                 "epc worktree remove <task>\n")
         self.assertTrue(feature.is_dir())
         self.assertFalse(self.log.exists())
 
     def test_epc_worktree_remove_refuses_a_task_detached_at_its_feature_whose_branch_has_yet_to_land(self):
         ws, _, task = self.task()
         git("switch", "-q", "--detach", "feat/x", cwd=task)
-        self.assertEqual(self.refused("--task", "app#1.1", "feat/x", cwd=ws, action="remove"),
+        self.assertEqual(self.refused("app#1.1", cwd=ws, action="remove"),
                          "epc worktree remove: task app#1.1 of app has yet to land: task/feat/x/app-1.1 holds changes outside "
-                         "feat/x\n")
+                         f"feat/x{FIX}\n")
         self.assertTrue(task.is_dir())
         self.assertIn("task/feat/x/app-1.1", self.branches(ws))
+
+    def test_epc_worktree_remove_app_1_1_refuses_a_task_folder_holding_uncommitted_work(self):
+        ws, feature, task = self.task()
+        (task / "draft.txt").write_text("draft\n")
+        self.assertEqual(self.refused("app#1.1", cwd=ws, action="remove"),
+                         f"epc worktree remove: {task} holds uncommitted changes; commit or discard them\n")
+        self.assertTrue((task / "draft.txt").exists())
+        self.assertIn("task/feat/x/app-1.1", self.branches(ws))
+
+    def test_epc_worktree_remove_app_1_1_removes_a_task_folder_deleted_by_hand_and_its_branch(self):
+        ws, feature, task = self.task()
+        git("reset", "-q", "--hard", "feat/x", cwd=task)
+        shutil.rmtree(task.parent)
+        self.epc("worktree", "remove", "app#1.1", cwd=ws)
+        self.assertNotIn("task/feat/x/app-1.1", self.branches(ws))
+        self.assertNotIn(".tasks", git("worktree", "list", "--porcelain", cwd=ws / "main" / "app"))
+
+    def test_epc_worktree_remove_app_0_1_fix_y_removes_the_task_folder_of_fix_y_alone(self):
+        ws = self.workspace("app")
+        for branch in ("fix/y", "fix/z"):
+            self.epc("worktree", "add", branch, cwd=ws)
+            self.epc("task", "start", "app#0.1", branch, cwd=ws)
+        self.epc("worktree", "remove", "app#0.1", "fix/y", cwd=ws)
+        self.assertFalse((ws / ".tasks" / "fix-y").exists())
+        self.assertTrue((ws / ".tasks" / "fix-z" / "app-0.1" / "app" / ".git").exists())
+        self.assertEqual(self.branches(ws), ["fix/y", "fix/z", "main", "task/fix/z/app-0.1"])
+
+    def test_epc_worktree_remove_app_0_1_without_a_task_folder_names_nothing_to_remove(self):
+        ws = self.workspace("app")
+        self.epc("worktree", "add", "fix/y", cwd=ws)
+        self.assertEqual(self.refused("app#0.1", cwd=ws, action="remove"),
+                         "epc worktree remove: no task folder holds app#0.1; nothing to remove\n")
+
+    def test_epc_worktree_remove_app_1_1_takes_the_feature_its_task_branch_names_where_no_one_branch_takes_the_folder(
+            self):
+        ws, feature, task = self.task()
+        git("reset", "-q", "--hard", "feat/x", cwd=task)
+        git("branch", "-q", "feat-x", cwd=ws / "main" / "app")
+        self.epc("worktree", "remove", "app#1.1", cwd=ws)
+        self.assertFalse(task.parent.exists())
+        self.assertNotIn("task/feat/x/app-1.1", self.branches(ws))
+
+    def test_epc_worktree_remove_app_1_1_feat_x_is_refused_naming_the_two_forms(self):
+        ws, feature, task = self.task()
+        said = ("epc worktree remove: a call names feature branches or one task: epc worktree remove <branch>..., or "
+                "epc worktree remove <task>, a patch's <repo>#0.1 followed by its branch\n")
+        for args in (("app#1.1", "feat/x"), ("feat/x", "app#1.1"), ("app#1.1", "app#1.2")):
+            with self.subTest(args=args):
+                self.assertEqual(self.refused(*args, cwd=ws, action="remove"), said)
+        self.assertTrue(task.is_dir())
+        self.assertTrue(feature.is_dir())
+
+    def test_epc_worktree_remove_task_is_unknown_to_epc(self):
+        ws, feature, task = self.task()
+        result = self.epc("worktree", "remove", "--task", "app#1.1", "feat/x", cwd=ws, check=False)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("unrecognized arguments: --task", result.stderr)
+        self.assertTrue(task.is_dir())
 
     def test_epc_worktree_remove_refuses_a_feature_whose_task_folder_was_deleted_by_hand(self):
         ws, feature, task = self.task()
         shutil.rmtree(task.parent)
         self.assertEqual(self.refused("feat/x", cwd=ws, action="remove"),
                          f"epc worktree remove: feat/x holds the task worktrees {task}; remove each first: "
-                         "epc worktree remove --task <task> feat/x\n")
+                         "epc worktree remove <task>\n")
         self.assertTrue(feature.is_dir())
         self.assertIn("task/feat/x/app-1.1", self.branches(ws))
 
@@ -943,7 +1005,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.epc("task", "start", "app#2.1", "feat/y", cwd=ws)
         self.assertEqual(self.refused("feat/x", cwd=ws, action="remove"),
                          f"epc worktree remove: feat/x holds the task worktrees {task}; remove each first: "
-                         "epc worktree remove --task <task> feat/x\n")
+                         "epc worktree remove <task>\n")
         self.assertTrue(feature.is_dir())
 
     def test_epc_worktree_remove_of_a_feature_deleted_by_hand_keeps_the_other_missing_worktrees(self):
@@ -1249,7 +1311,7 @@ class TaskLandingTest(WorktreeTestCase):
 
     def test_epc_task_finish_refuses_a_task_whose_fork_point_is_lost_where_the_squash_differs_from_the_task(self):
         ws, feature, _ = self.lines_task()
-        self.epc("worktree", "remove", "--task", "app#1.1", "feat/x", cwd=ws)
+        self.epc("worktree", "remove", "app#1.1", cwd=ws)
         self.commit(feature, "feature.txt")
         self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
         checkout = ws / ".tasks" / "feat-x" / "app-1.1" / "app"
@@ -1336,8 +1398,8 @@ class MergeTest(WorktreeTestCase):
     def test_epc_worktree_merge_stops_on_a_conflict_naming_the_files_and_continue_lands_the_committed_merge(self):
         feature, head, main, checkout, stderr = self.conflicted()
         self.assertIn("merging main into feat/x conflicts in README.md; resolve them, then commit it in "
-                      f"{checkout}, then land it: epc worktree merge --continue feat/x; to drop it: git -C {checkout} "
-                      "merge --abort && epc worktree remove --task merge feat/x", stderr)
+                      f"{checkout}, then land it: epc worktree merge --continue feat/x; to drop it: epc worktree merge --abort "
+                      "feat/x", stderr)
         self.assertEqual(self.head("HEAD", feature), head)
         self.assertIn(f"{checkout} holds a merge under way; resolve it, then commit it",
                       self.merge("--continue", "feat/x", ok=False).stderr)
@@ -1347,6 +1409,48 @@ class MergeTest(WorktreeTestCase):
         self.merge("--continue", "feat/x")
         self.assert_landed(feature, head, main)
         self.assertEqual((feature / "README.md").read_text(), "both\n")
+
+    def test_a_conflicted_epc_worktree_merge_names_epc_worktree_merge_abort(self):
+        stderr = self.conflicted()[4]
+        self.assertIn("; to drop it: epc worktree merge --abort feat/x\n", stderr)
+
+    def test_epc_worktree_merge_abort_feat_x_removes_the_merges_folder_and_branch_feat_x_unchanged(self):
+        feature, head, main, checkout, _ = self.conflicted()
+        out = self.merge("--abort", "feat/x").stdout
+        self.assertIn("epc: dropping task/feat/x/merge of app at ", out)
+        self.assertIn("epc: dropped the merge into feat/x; feat/x stays as it is\n", out)
+        self.assertFalse((self.ws / ".tasks").exists())
+        self.assertNotIn("task/feat/x/merge", self.branches(self.ws))
+        self.assertEqual(self.head("HEAD", feature), head)
+        self.assertEqual(self.head("feat/x", self.ws / "main" / "app"), head)
+        self.assertEqual(git("status", "--porcelain", cwd=feature), "")
+
+    def test_epc_worktree_merge_abort_drops_a_conflicted_merge_its_merge_head_included(self):
+        feature, head, main, checkout, _ = self.conflicted()
+        merge_head = Path(git("rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD", cwd=checkout))
+        self.assertTrue(merge_head.exists())
+        self.merge("--abort", "feat/x")
+        self.assertFalse(merge_head.exists())
+        self.assertEqual(list((self.ws / "main" / "app" / ".git").rglob("MERGE_HEAD")), [])
+        self.assertNotIn("merge", git("worktree", "list", "--porcelain", cwd=self.ws / "main" / "app"))
+        self.moved_main_merge_lands_again(feature, head)
+
+    def moved_main_merge_lands_again(self, feature, head):
+        """Asserts a new merge of main, its conflict resolved, lands on feat/x at head."""
+        self.merge("feat/x", ok=False)
+        checkout = self.ws / ".tasks" / "feat-x" / "merge" / "app"
+        (checkout / "README.md").write_text("both\n")
+        git("add", "README.md", cwd=checkout)
+        git("commit", "-q", "--no-edit", cwd=checkout)
+        self.merge("--continue", "feat/x")
+        self.assertEqual(git("rev-list", "--parents", "-n", "1", "HEAD", cwd=feature).split()[1], head)
+
+    def test_epc_worktree_merge_abort_feat_x_refuses_where_no_merge_of_feat_x_is_under_way(self):
+        ws, feature = self.feature()
+        stderr = self.merge("--abort", "feat/x", ok=False).stderr
+        self.assertEqual(stderr, "epc worktree merge: no merge into feat/x is under way: no repo holds "
+                                 "task/feat/x/merge\n")
+        self.assertTrue(feature.is_dir())
 
     def test_epc_worktree_merge_continue_refuses_a_branch_holding_more_than_the_merge_commit(self):
         feature, head, main, checkout, _ = self.conflicted()

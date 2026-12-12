@@ -18,7 +18,7 @@ TEMPLATE_SECTIONS = {
     "pr.md": ["Needs attention", "Delivers", "Verification", "Decisions", "Review"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 152
+LENGTH = 153
 SPAN = re.compile(r"`([^`]*)`")
 
 
@@ -231,10 +231,15 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_deliver_skill_has_a_patchs_fix_task_or_re_plan_open_its_feature_issue(self):
         self.assertIn("into fix tasks; a patch opens its issue before its first fix task.", section(self.raw, "Final review"))
-        self.assertIn("a patch opening its feature issue first, and restart it.", section(self.raw, "Stop rules"))
+        self.assertIn("a patch opening its feature issue first, and restart it;", section(self.raw, "Stop rules"))
 
     def test_the_deliver_skills_re_plan_re_scopes_a_task_with_epc_task_edit(self):
         self.assertIn("Re-scope it with `epc task edit` or split it with `epc task add`", section(self.raw, "Stop rules"))
+
+    def test_the_deliver_skills_re_plan_cancels_a_task_the_re_plan_drops_with_epc_task_cancel(self):
+        self.assertIn("a task the re-plan drops ends with `epc task cancel <task> --reason <text>`.",
+                      section(self.raw, "Stop rules"))
+        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
     def test_the_pr_template_holds_a_patchs_epic_line_and_decisions(self):
         text = (TEMPLATES / "pr.md").read_text(encoding="utf-8")

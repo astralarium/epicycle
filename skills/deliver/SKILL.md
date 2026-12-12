@@ -82,7 +82,8 @@ Each route runs once per task:
   text and both positions; the implementer fixes what it upholds; that reviewer confirms once.
 - **Stuck check**: a repeated failure or a third red check. One senior-tier `implementer` pass.
 - **Re-plan**: the implementer needs files outside the task. Re-scope it with `epc task edit`
-  or split it with `epc task add`, a patch opening its feature issue first, and restart it.
+  or split it with `epc task add`, a patch opening its feature issue first, and restart it; a
+  task the re-plan drops ends with `epc task cancel <task> --reason <text>`.
 
 A task open after its route keeps its folder, branch and In progress line; `epc issue needs`
 on the feature issue puts the open finding to the user. Tasks independent of it go on.

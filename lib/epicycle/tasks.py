@@ -1,5 +1,5 @@
-"""epc task add, edit, block, unblock, start and finish: a task's line under `## Tasks` of its
-feature issue and its section `## <repo>#<n>.<k> <title>`, the line's forms as
+"""epc task add, edit, block, unblock, start, finish and cancel: a task's line under `## Tasks` of
+its feature issue and its section `## <repo>#<n>.<k> <title>`, the line's forms as
 lib/epicycle/tracking.py reads them, and its task worktree.
 
 Add lists `- [ ] <repo>#<n>.<k> <title>: Planned`, k after the largest of the issue's tasks of the
@@ -13,7 +13,10 @@ Planned. A checked task, a cancelled one and a patch's task, which has no line, 
 Start reads the feature branch from the title of the task's issue, a given branch checked against
 it, and adds the task worktree from the branch's head (worktree.add_task), its line In progress; a
 given branch starts it where the issue goes unread, warning. Finish lands it (worktree.land_task).
-A patch's task, <repo>#0.1, has no issue: its branch is given, else read from its one task folder.
+Cancel drops its task worktree and branch (worktree.discard), then strikes its line
+`- ~~<task> <title>~~: Cancelled: <reason>`. A patch's task, <repo>#0.1, has no issue: its branch is
+given, else read from its one task folder; its cancel comments the reason on its PR closed unmerged
+and drops the patch's worktrees and branches with the task's.
 
 Usage: epc task add (<item> | <branch>) [--after <task>] --title <title> [--file <section>]
        epc task edit <task> [--title <title>] [--file <section>]
@@ -21,25 +24,26 @@ Usage: epc task add (<item> | <branch>) [--after <task>] --title <title> [--file
        epc task unblock <task>
        epc task start <task> [<feature branch>]
        epc task finish <task> [<branch>] -m <message>
+       epc task cancel <task> [<branch>] --reason <text>
 
 Environment: those of epicycle.provider.
 """
 
-import os
 import re
 import shlex
 import sys
 from pathlib import Path
 
 
-from . import body, config, launcher, layout, provider, tracking, worktree
+from . import body, config, launcher, layout, membership, provider, tracking, worktree
 from .branches import has_ref, task_branch
-from .workspace import Failure
+from .workspace import Failure, git
 from .worktree import chosen_repos, item_of, item_repo, task_repo_named
 
 # A task section's heading: its task, its title.
 HEADING = re.compile(r"##\s+([^\s:]+#\d+\.\d+)(?:\s+(.*?))?\s*")
 BLOCKED = "Blocked by "
+CANCELLED = "Cancelled: "
 PATCH_FIX = "epc plan add <epic> --pr <pr>"
 
 
@@ -346,31 +350,6 @@ def unblock(task, cwd=None, out=sys.stdout):
     return 0
 
 
-def folder_branches(ws, repo, task):
-    """The feature branch of each task worktree of task in repo whose folder sits in its place."""
-    suffix = "/" + layout.task_folder(task)
-    out = []
-    for listed in worktree.worktrees(layout.path(ws, repo)):
-        if listed.branch is None or not listed.branch.startswith("task/") or not listed.branch.endswith(suffix):
-            continue
-        feature = listed.branch[len("task/"):-len(suffix)]
-        place = layout.path(ws, repo, feature, task)
-        if place.is_dir() and os.path.realpath(place) == listed.path:
-            out.append(feature)
-    return out
-
-
-def folder_branch(ws, repo, task, usage, missing=None):
-    """The feature branch of the one task folder of task; refuses several, naming usage with the
-    branch, and none, naming missing, else usage."""
-    found = folder_branches(ws, repo, task)
-    if not found:
-        raise Failure(f"no task folder holds {task}; " + (missing or f"name its branch: {usage}"))
-    if len(found) > 1:
-        raise Failure(f"task folders of {task} sit on the branches {', '.join(found)}; name one: {usage}")
-    return found[0]
-
-
 def unread_note(error, task, then):
     """The line naming the feature issue of task that went unread, error a tracking.Unread; then:
     what goes on unchecked."""
@@ -413,7 +392,7 @@ def start(task, branch=None, cwd=None):
     repo = task_repo_named(ws, task)
     found = None
     if layout.task_issue(task) == 0:
-        branch = branch or folder_branch(ws, repo, task, f"epc task start {task} <branch>")
+        branch = branch or worktree.task_feature(ws, repo, task, f"epc task start {task} <branch>")
         tracking.check_patch(ws, repo, branch, task)
     else:
         found = start_issue(ws, repo, task, branch)
@@ -450,13 +429,13 @@ def finish(task, message, branch=None, cwd=None):
         try:
             _, issue, titled = tracking.feature_issue(ws, repo, layout.task_issue(task), command=None)
         except tracking.Unread as error:
-            branch = branch or folder_branch(ws, repo, task, usage, start_fix)
+            branch = branch or worktree.task_feature(ws, repo, task, usage, start_fix)
             print(unread_note(error, task, f"{task} lands on {branch}"), flush=True)
         else:
             titled_refusal(issue, task, titled, branch)
             branch = titled
     else:
-        branch = branch or folder_branch(ws, repo, task, usage)
+        branch = branch or worktree.task_feature(ws, repo, task, usage)
     if issue is not None:
         held = tracking.task_entries(body.lines_of(issue.body)[0]).get(task)
         if held is not None and held[2] == tracking.CANCELLED:
@@ -469,3 +448,118 @@ def finish(task, message, branch=None, cwd=None):
             start_fix = f"start it: {shlex.join(['epc', 'task', 'start', task, branch])}"
         raise Failure(f"no task folder holds {task} on {branch}; {start_fix}")
     return worktree.land_task(ws, task, message, branch)
+
+
+def reason_of(reason):
+    """reason, stripped; refuses an empty one and one of several lines."""
+    held = (reason or "").strip()
+    if not held or "\n" in held:
+        raise Failure(f"--reason takes why the task ends, one line: {reason!r}")
+    return held
+
+
+def struck(text, reference, task, item, status):
+    """text with the line of task struck through, its status status; a struck line stays. Refuses a
+    checked task, naming the git revert of its commit."""
+    index, title, rank, held = entry(text, reference, task, item)
+    if rank == tracking.DONE:
+        commit = "<commit>" if held == "checked" else held
+        raise ValueError(f"{task} is checked, landed as {commit}; a landed task stays: undo it in a task of its own: "
+                         f"git revert {commit}")
+    if rank == tracking.CANCELLED:
+        return text
+    lines = Body(text)
+    lines.lines[index] = tracking.render(task, title, tracking.CANCELLED, status)
+    return lines.text()
+
+
+def cancel(task, reason, branch=None, cwd=None, out=sys.stdout):
+    """Removes the task worktree and branch of task, their work dropped and the branch's head
+    printed, then strikes its line with reason, its section kept; a struck line stays, its task's
+    worktree and branch removed alike. A patch's task cancels as cancel_patch does. The exit
+    status."""
+    reason = reason_of(reason)
+    ws = workspace_of(Path(cwd or Path.cwd()))
+    repo = task_repo_named(ws, task)
+    if layout.task_issue(task) == 0:
+        return cancel_patch(ws, repo, task, reason, branch, out)
+    rerun = cancel_command(task, branch, reason)
+    session, issue, titled = tracking.feature_issue(ws, repo, layout.task_issue(task), command=None)
+    titled_refusal(issue, task, titled, branch)
+    item = tracking.fix_item(ws, issue)
+    status = CANCELLED + reason
+    try:
+        _, _, rank, held = entry(issue.body, issue.reference, task, item)
+        struck(issue.body, issue.reference, task, item, status)
+    except ValueError as error:
+        raise Failure(str(error)) from None
+    failed = worktree.discard(ws, repo, titled, worktree.discarding(ws, repo, titled, rerun, task), rerun)
+    if failed:
+        raise Failure("; ".join(failed))
+    if rank == tracking.CANCELLED:
+        print(f"{issue.reference} task {task}: {held}, already", file=out)
+        return 0
+    wrote = write(session, issue, Edit(struck, issue.reference, task, item, status))
+    print(f"{issue.reference} task {task}: {status}" + ("" if wrote else ", already"), file=out)
+    return 0
+
+
+def cancel_command(task, branch, reason):
+    """The epc task cancel of task on branch, where given, with reason, as a fix names it."""
+    return f"epc task cancel {task} " + shlex.join([*([branch] if branch else []), "--reason", reason])
+
+
+def patch_pull(ws, repo, branch):
+    """(the session, the patch's PR of branch closed unmerged) in ws's repo; (None, None) where its
+    origin has no provider, (session, None) where it has no PR. Refuses PRs gone unread, a branch
+    with a feature issue and an open or merged PR."""
+    host, own = tracking.served(ws, repo)
+    if host is None:
+        return None, None
+    primary = layout.path(ws, repo)
+    head = git("rev-parse", f"refs/heads/{branch}", cwd=primary) if has_ref(primary, f"refs/heads/{branch}") else None
+    try:
+        session = provider.session_of(host)
+        issue = tracking.Issues(session, [own]).feature(branch, own)
+        pulls = [pull for pull in session.head_pulls(own, branch) if membership.feature_named(pull) is None]
+        pull = membership.patch_pull(session, pulls, head)
+    except provider.HostError as error:
+        raise Failure(f"the PRs of {branch} went unread: {error}; rerun once the host answers") from None
+    if issue is not None:
+        raise Failure(f"{branch} has the feature issue {issue.reference}, which holds its tasks; cancel one of "
+                      "them: epc task cancel <task> --reason <text>")
+    if pull is not None and pull.state in ("open", "draft"):
+        raise Failure(f"{pull.reference}, the PR of {branch}, is open; to re-plan the patch, give it a feature issue: "
+                      f"epc plan add <epic> --pr {tracking.fix_item(ws, pull)}")
+    if pull is not None and pull.state == "merged":
+        raise Failure(f"{pull.reference}, the PR of {branch}, merged; a landed task stays: remove its worktree: "
+                      f"epc worktree remove {shlex.quote(branch)}")
+    return session, pull
+
+
+def cancel_patch(ws, repo, task, reason, branch, out):
+    """Cancels task, a patch's, on branch, else on its one task folder's branch: where the patch's PR
+    closed unmerged, comments reason on it unless a comment of the PR holds it, then removes the
+    patch's worktrees and branches, their work dropped; without a PR, its task worktree and branch
+    alone. The exit status."""
+    branch = branch or worktree.task_feature(ws, repo, task, f"epc task cancel {task} <branch> --reason <text>")
+    rerun = cancel_command(task, branch, reason)
+    session, pull = patch_pull(ws, repo, branch)
+    dropping = worktree.discarding(ws, repo, branch, rerun, None if pull else task)
+    if pull is not None:
+        try:
+            comments = session.pages(session.host.comments_url(pull.repo, pull.number))
+        except provider.HostError as error:
+            raise Failure(f"the comments of {pull.reference} went unread: {error}; rerun {rerun}") from None
+        held = any((comment.get("body") or "").strip() == reason for comment in comments)
+        try:
+            if not held:
+                session.comment(pull.repo, pull.number, reason)
+        except provider.HostError as error:
+            raise Failure(f"{pull.reference}: the reason went unwritten: {error}; rerun {rerun}") from None
+        print(f"{pull.reference}: {'commented' if not held else 'holds the comment'} {reason}", file=out, flush=True)
+    failed = worktree.discard(ws, repo, branch, dropping, rerun)
+    if failed:
+        raise Failure("; ".join(failed))
+    print(f"epc: cancelled {task} of {branch}", file=out)
+    return 0

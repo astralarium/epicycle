@@ -840,12 +840,13 @@ class RuleTest(unittest.TestCase):
         self.assert_blocked_naming("gh issue view 3 --json latestReviews", TASK, "run epc issue view <n>")
         self.assert_verdicts([(0, "gh pr view 12 --json title,body", cwd) for cwd in self.checkouts()])
 
-    def test_the_guard_blocks_git_worktree_remove_force_of_a_task_worktree_as_discarding_the_removed_checkouts_uncommitted_work_and_passes_git_worktree_remove_force_of_a_folder_outside_the_workspace_and_git_worktree_remove_of_a_task_worktree(self):
+    def test_the_guard_blocks_git_worktree_remove_force_of_a_task_worktree_naming_epc_worktree_remove(self):
         self.assert_blocked_naming(f"git worktree remove --force {TASK}", MAIN,
                                    "git worktree remove --force of a task worktree discards the removed checkout's "
-                                   "uncommitted work in "
-                                   "the primary checkout; run epc worktree remove <branch>, or --task <task> "
-                                   "<feature>")
+                                   "uncommitted work in the primary checkout; run epc worktree remove <branch> or "
+                                   "<task>")
+
+    def test_the_guard_blocks_git_worktree_remove_force_of_a_workspace_checkout_and_passes_one_outside_the_workspace_and_one_without_force(self):
         self.assert_verdicts([(2, "git worktree remove -f ../../.tasks/epic-01-data/1/app", MAIN),
                               (2, f"git worktree remove --force {FEATURE_PEER}", LIB),
                               (0, f"git worktree remove --force {PLAIN}", MAIN),
