@@ -239,7 +239,7 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("Independent tasks with disjoint files run at once; the rest in plan order.",
                       section(self.raw, "Task loop"))
 
-    def test_the_deliver_skills_resuming_runs_the_fix_of_epc_syncs_failure_line(self):
+    def test_the_deliver_skills_resuming_runs_the_fix_each_mismatch_or_failure_line_of_epc_sync_names(self):
         self.assertTrue(section(self.raw, "Resuming").startswith(
             "Run `epc sync` first each session, then the fix each mismatch or failure names, a line opening with an "
             "item, a branch or `epc sync:`; a choice of fixes is the user's item. `epc:` lines report local work."))

@@ -585,12 +585,12 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     return 0
 
 
-def readied(text, line, review):
-    """(text with its Needs attention reading line and its Review the lines review, whether each
+def readied(text, attention, lines):
+    """(text with its Needs attention reading attention and its Review the lines lines, whether each
     changed)."""
-    needs = body.put_ready(text, line)
-    reviewed = body.with_section(needs, REVIEW, review)
-    return reviewed, needs != text, reviewed != needs
+    marked = body.put_ready(text, attention)
+    reviewed = body.with_section(marked, REVIEW, lines)
+    return reviewed, marked != text, reviewed != marked
 
 
 def in_review(session, pull):

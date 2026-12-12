@@ -983,9 +983,10 @@ def check_feature(issues, issue, ws, repo, branch, tasks, local):
 def check_patch_branch(issues, ws, repo, branch, tasks, local):
     """check_features' reads for branch without a feature issue in ws's repo, tasks the repo's open
     task folders, local whether the repo holds the branch: a branch whose tasks, its folders' and
-    landings' together, are the patch's task alone is a patch, its PR read; another is named as
-    needing its issue: a mismatch where each task is of issue 0, else an `epc:` line, as for a task
-    of a merged feature whose issue closed, its fix on `epc sync`'s kept line; one holding no task
+    landings' together, are the patch's task alone is a patch, its PR read; one holding a task of a
+    numbered issue, closed or naming another branch, gets an `epc:` line naming each such issue to
+    reopen or retitle, then `epc sync`'s kept line to follow; one holding only a patch's tasks
+    is a mismatch naming its issue to open; one holding no task gets that line as an `epc:` line
     only while the repo holds the branch with commits past its base: a branch origin alone holds,
     as an ended feature's, stays silent. Returns the failures."""
     primary = layout.path(ws, repo)
@@ -998,8 +999,14 @@ def check_patch_branch(issues, ws, repo, branch, tasks, local):
     except (provider.HostError, Failure) as error:
         return [f"the base of {branch} in {repo} went unread: {error}; rerun epc sync"]
     if held != {patch_task(repo)}:
-        patches = held and all(is_patch(task) for task in held)
-        print(f"{'' if patches else 'epc: '}{no_issue(branch, served(ws, repo)[1])}", flush=True)
+        own = served(ws, repo)[1]
+        numbered = sorted({layout.task_issue(task) for task in held} - {0})
+        if numbered:
+            print(f"epc: {branch} holds tasks of {', '.join(f'{own}#{number}' for number in numbered)}, closed or "
+                  f"naming another branch; reopen or retitle {'it' if len(numbered) == 1 else 'them'}, then "
+                  f"follow its kept line", flush=True)
+        else:
+            print(f"{'' if held else 'epc: '}{no_issue(branch, own)}", flush=True)
         return []
     return check_pull(issues, None, ws, repo, branch, ref) + check_closed(issues, None, ws, repo, branch)
 
