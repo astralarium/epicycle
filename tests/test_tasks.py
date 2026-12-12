@@ -645,6 +645,13 @@ class PatchFeatureTest(TaskStartCase):
         issue = max(self.host.issues[REPO])
         self.assertEqual(self.epc("task", "add", "fix/y", "--title", "Fix z").stdout, f"repo#{issue}.2\n")
 
+    def test_the_fix_for_a_held_patch_whose_pr_is_open_names_epc_task_finish_without_file(self):
+        self.host.pull(REPO, 40, "alice", head="fix/y", draft=True)
+        self.refused("add", "fix/y", "--title", "Fix z",
+                     said="fix/y has no feature issue in owner/repo: a patch's one task is repo#0.1; land the patch's "
+                          "work: epc task finish repo#0.1 fix/y -m <message>, then give the patch a feature issue: "
+                          "epc plan add <epic> --pr 40")
+
     def test_epc_task_edit_and_block_of_repo_0_1_name_the_branch_of_its_task_folder_then_of_its_landing(self):
         said = ("repo#0.1 is a patch's task, which has no line; land the patch's work: epc task finish repo#0.1 fix/y "
                 "-m <message> --file <sections>, then give the patch a feature issue: epc plan add <epic> --pr <pr>")

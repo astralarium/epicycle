@@ -23,7 +23,7 @@ from epicycle import tracking  # noqa: E402
 REPO, LIB = "owner/repo", "owner/lib"
 ISSUE = f"/repos/{REPO}/issues/18"
 CLOSE_18 = f"{REPO}#18 is open and its PR merged; close it: gh issue close 18 -R {REPO}\n"
-NO_ISSUE = 'epc: feat/x has no feature issue in owner/repo; open one titled "`feat/x`: <summary>"'
+NO_ISSUE = 'feat/x has no feature issue in owner/repo; open one titled "`feat/x`: <summary>"'
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))}
 ENV.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t",
            GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
@@ -1162,7 +1162,7 @@ class FeaturePullTest(HostCase):
         self.commit(self.ws / "feat-x" / "repo", "feat: work")
         git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat-x" / "repo")
         run = self.epc("sync")
-        self.assertIn(NO_ISSUE, run.stdout)
+        self.assertIn(f"epc: {NO_ISSUE}", run.stdout.splitlines())
         self.assertEqual(self.pulls(), {})
 
     def test_epc_sync_after_a_patchs_issue_opens_prints_no_line_naming_its_task_repo_0_1(self):
@@ -1276,13 +1276,29 @@ class FeaturePullTest(HostCase):
         run = self.epc("task", "finish", "-h")
         self.assertIn("A patch's `<repo>#0.1` takes its <branch>.", " ".join(run.stdout.split()))
 
-    def test_epc_sync_names_the_missing_feature_issue_of_a_branch_without_one_holding_two_tasks(self):
+    def test_epc_sync_reports_a_branch_holding_a_patchs_tasks_without_its_feature_issue_as_a_mismatch(self):
         self.workspace("repo")
         self.epc("worktree", "add", "feat/x")
         self.commit(self.ws / "feat-x" / "repo", "feat: first\n\nTask: repo#0.1", name="1.txt")
         self.commit(self.ws / "feat-x" / "repo", "feat: second\n\nTask: repo#0.2", name="2.txt")
         run = self.epc("sync")
-        self.assertIn(NO_ISSUE, run.stdout)
+        self.assertIn(NO_ISSUE, run.stdout.splitlines())
+
+    def test_epc_sync_names_the_closed_feature_issue_to_reopen_for_a_branch_holding_its_task(self):
+        self.workspace("repo")
+        self.feature_issue(body="## Tasks\n\n- [ ] repo#18.1 First: Planned\n- [ ] repo#18.2 Second: Planned")
+        self.land("1")
+        self.task("2")
+        git("push", "-q", "origin", "feat/x:main", cwd=self.ws / "feat-x" / "repo")
+        number = self.made()["number"]
+        self.host.pull(REPO, number, "alice", head="feat/x", merged=True, body=self.host.pulls[REPO][number]["body"])
+        self.host.answers[ISSUE]["state"] = "closed"
+        run = self.epc("sync")
+        lines = run.stdout.splitlines()
+        self.assertIn("epc: feat/x holds tasks of owner/repo#18, closed or naming another branch; reopen or retitle "
+                      "it, then follow its kept line", lines)
+        self.assertNotIn(NO_ISSUE, run.stdout)
+        self.assertTrue(any(line.startswith(f"epc: kept {self.ws / 'feat-x'}: ") for line in lines), run.stdout)
 
     def test_epc_sync_reports_writing_nothing_a_pushed_branch_without_a_pr_a_pr_whose_base_merged_and_an_assignment(
             self):

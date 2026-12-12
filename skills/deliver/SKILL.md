@@ -118,8 +118,8 @@ undoes an earlier one, or a fifth round ends with one, those left go to the user
 - While a PR or issue is the user's, `epc watch` runs in the background, whatever else runs:
   armed right after `epc pr needs`, `epc issue needs` or `epc pr ready` with the command each
   prints last. At each exit, act on the changed items and re-arm from the watch's last line,
-  `since <time>`, until the item is done. Your own writes it reports need no action.
-- A harness without background commands, or a watch exiting 1, keeps the reads of Resuming.
+  `since <time>`, until the item is done. Your own writes it reports need no action. A harness
+  without a working watch keeps the reads of Resuming and runs `epc sync` after a merge it reads.
 - A decision put to the user, in planning or on a design question mid-session, is a short table of
   options, the recommendation first, each unfamiliar term explained in one line inside its option.
   Each answer and ruling becomes a Decision on the narrowest issue it governs, stated as current
@@ -151,11 +151,11 @@ Work on the repo's own branches. Leave the bookkeeping the conventions block lis
 
 ## Resuming
 
-Run `epc sync` first each session, then the fix each line it prints names; a line naming several
-fixes, as for a PR closed unmerged, goes to the user as an item. Next, and when the user says so,
-note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`), then read the PRs and issues assigned to the user,
-the feature issues' task lists, `epc worktree list`, `git log --grep 'Task: '` and the standing
-note; while an item is the user's, arm `epc watch --since <time>`.
+Run `epc sync` first each session, then the fix each mismatch or failure names, a line opening with
+an item, a branch or `epc sync:`; a choice of fixes is the user's item. `epc:` lines report local
+work. Next, and when the user says so, note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`), then read the
+PRs and issues assigned to the user, the feature issues' task lists, `epc worktree list`, `git log
+--grep 'Task: '` and the standing note; while an item is the user's, arm `epc watch --since <time>`.
 
 ## Notes
 

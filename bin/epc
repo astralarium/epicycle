@@ -123,8 +123,8 @@ epc pr body <item> --file <sections> [--topic <topic>] [-R <owner>/<repo>]
   ends with its epc watch. Refuses a base besides the default without an open PR, a failed check, a
   pending one outside the base's required checks, an unchecked item, a head epc worktree check
   passed on none, no feature review or a last round holding a blocking finding not overruled or the
-  user's, or a later commit but a task its review clears or a clean base merge. Body writes the
-  file's sections, Decisions by name as decide does, and Review from the records, keeping the rest.
+  user's, or a later commit but a task its review clears or a clean base merge. Both write Review
+  from the records; body the file's sections, Decisions by name as decide does, keeping the rest.
 
 epc review record (<item> | <task> [<branch>]) (--senior <file> | --worker <file>)...
 epc review view <item>

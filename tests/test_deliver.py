@@ -208,8 +208,8 @@ class DeliverTest(unittest.TestCase):
                       section(self.raw, "Close"))
         self.assertNotIn("gh pr edit", self.text)
 
-    def test_the_skill_keeps_the_reads_of_resuming_for_a_harness_without_background_commands(self):
-        self.assertIn("A harness without background commands, or a watch exiting 1, keeps the reads of Resuming.",
+    def test_the_skill_keeps_the_reads_of_resuming_for_a_harness_without_a_working_watch(self):
+        self.assertIn("A harness without a working watch keeps the reads of Resuming",
                       section(self.raw, "The user's items"))
         resuming = section(self.raw, "Resuming")
         for read in ("the PRs and issues assigned to the user", "the feature issues' task lists",
@@ -239,11 +239,15 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("Independent tasks with disjoint files run at once; the rest in plan order.",
                       section(self.raw, "Task loop"))
 
-    def test_the_deliver_skills_resuming_runs_the_fix_each_line_of_epc_sync_names(self):
+    def test_the_deliver_skills_resuming_runs_the_fix_each_mismatch_or_failure_line_of_epc_sync_names(self):
         self.assertTrue(section(self.raw, "Resuming").startswith(
-            "Run `epc sync` first each session, then the fix each line it prints names; a line naming several "
-            "fixes, as for a PR closed unmerged, goes to the user as an item."))
+            "Run `epc sync` first each session, then the fix each mismatch or failure names, a line opening with an "
+            "item, a branch or `epc sync:`; a choice of fixes is the user's item. `epc:` lines report local work."))
         self.assertNotIn("Then `epc sync`.", section(self.raw, "Close"))
+
+    def test_the_deliver_skill_runs_epc_sync_after_a_merge_read_without_a_watch(self):
+        self.assertIn("A harness without a working watch keeps the reads of Resuming and runs `epc sync` after a merge "
+                      "it reads.", section(self.raw, "The user's items"))
 
     def test_the_skill_notes_the_time_before_resumings_reads_and_then_arms_epc_watch_since_it(self):
         resuming = section(self.raw, "Resuming")
