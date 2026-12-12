@@ -454,6 +454,21 @@ class TaskFinishTest(TaskStartCase):
                           "epc task add 12 --title <title>")
         self.unwritten()
 
+    def test_epc_task_finish_refuses_a_message_holding_a_task_trailer_naming_the_message_without_it(self):
+        feature = self.started()
+        self.epc("task", "start", "repo#12.2")
+        self.commit(self.checkout(), "wip")
+        head, writes = git("rev-parse", "HEAD", cwd=feature), len(self.host.writes)
+        self.refused("finish", "repo#12.2", "-m", "feat: x\n\nTask: repo#12.2",
+                     said="the message holds the trailer `Task: repo#12.2`, which epc adds; drop it: "
+                          "epc task finish repo#12.2 -m 'feat: x'")
+        self.refused("finish", "repo#12.2", "feat/x", "-m", "feat: x\n\nWhy.\n\nTask: repo#12.2\nRefs: #9",
+                     said="the message holds the trailer `Task: repo#12.2`, which epc adds; drop it: "
+                          "epc task finish repo#12.2 feat/x -m <the message without it>")
+        self.assertEqual(git("rev-parse", "HEAD", cwd=feature), head)
+        self.assertTrue((self.checkout() / ".git").exists())
+        self.assertEqual(self.host.writes[writes:], [])
+
     def test_epc_task_finish_refuses_a_task_of_a_closed_feature_issue_landing_nothing(self):
         feature = self.started()
         self.epc("task", "start", "repo#12.2")
@@ -707,6 +722,16 @@ class TaskCancelTest(TaskStartCase):
         self.assertEqual([comment["body"] for comment in self.host.answers[f"/repos/{REPO}/issues/40/comments"]], ["x"])
         self.assertIn("owner/repo#40: commented x\n", run.stdout)
         self.assertIn("epc: dropping fix/y of repo at ", run.stdout)
+
+    def test_epc_task_cancel_of_a_patch_comments_its_reason_where_only_an_author_without_write_access_wrote_it(self):
+        self.patch("closed")
+        self.host.permission(REPO, "mallory", "read")
+        self.host.comment(REPO, 40, "mallory", "x", "2026-01-01T00:00:00Z")
+        run = self.cancel("repo#0.1", "fix/y", "--reason", "x")
+        self.assertIn("owner/repo#40: commented x\n", run.stdout)
+        self.assertEqual([(comment["user"]["login"], comment["body"])
+                          for comment in self.host.answers[f"/repos/{REPO}/issues/40/comments"]],
+                         [("mallory", "x"), ("alice", "x")])
 
     def test_epc_task_cancel_repo_0_1_fix_y_refuses_a_patch_whose_pr_is_open_naming_epc_plan_add_epic_pr_pr(self):
         self.patch("open")

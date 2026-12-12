@@ -35,8 +35,9 @@ import sys
 from pathlib import Path
 
 
-from . import body, config, launcher, layout, membership, provider, tracking, worktree
+from . import body, commit_message, items, layout, membership, provider, tracking, worktree
 from .branches import has_ref, task_branch
+from .items import Edit
 from .workspace import Failure, git
 from .worktree import chosen_repos, item_of, item_repo, task_repo_named
 
@@ -46,32 +47,15 @@ BLOCKED = "Blocked by "
 CANCELLED = "Cancelled: "
 
 
-def workspace_of(cwd):
-    root = layout.find_workspace(cwd)
-    if root is None:
-        raise Failure(launcher.CONVERT)
-    return config.load_workspace(root)
-
-
 def title_of(title):
-    """title, stripped; refuses an empty one and one of several lines."""
-    held = (title or "").strip()
-    if not held or "\n" in held:
-        raise Failure(f"--title takes the task's title, one line: {title!r}")
-    return held
+    return items.one_line(title, "--title", "the task's title")
 
 
 def section_text(path):
     """The lines of the section file at path, blank lines at either end dropped; refuses an
     unreadable or empty file and one holding a # or ## heading outside a fenced block."""
-    try:
-        text = Path(path).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as error:
-        raise Failure(f"--file {path} went unread: {getattr(error, 'strerror', None) or error}; "
-                      "pass a readable text file") from None
+    text = items.file_text(path, "the task's section")
     lines = body.trimmed(text.replace("\r\n", "\n").split("\n"))
-    if not lines:
-        raise Failure(f"--file {path} is empty; write the task's section into it")
     for index in body.unfenced(lines):
         if body.HEADING.match(lines[index]):
             raise Failure(f"--file {path} holds the heading {lines[index].strip()!r}; the task's heading is epc's: "
@@ -210,23 +194,6 @@ def with_status(text, reference, task, item, status, verb):
     return held.text()
 
 
-class Edit:
-    """The body edit edit(text, *args), its ValueError a refusal; result: what its last call
-    returned past the text."""
-
-    def __init__(self, edit, *args):
-        self.edit, self.args, self.result = edit, args, None
-
-    def __call__(self, text):
-        try:
-            out = self.edit(text, *self.args)
-        except ValueError as error:
-            raise Failure(str(error)) from None
-        if isinstance(out, tuple):
-            out, self.result = out
-        return out
-
-
 def write(session, issue, edit):
     """Writes edit into issue's body; whether it wrote."""
     try:
@@ -285,7 +252,7 @@ def add(feature, title, path=None, after=None, cwd=None, out=sys.stdout):
     """Lists a new Planned task on the feature issue feature names, an item or its branch, with
     its section of the file at path; prints the task. The exit status."""
     cwd = Path(cwd or Path.cwd())
-    ws = workspace_of(cwd)
+    ws = worktree.load(cwd)
     title = title_of(title)
     section = section_text(path) if path is not None else None
     named = item_of(feature)
@@ -304,9 +271,9 @@ def add(feature, title, path=None, after=None, cwd=None, out=sys.stdout):
         if issue is None:
             raise Failure(f"{feature} has no feature issue in {own}: a patch's one task is "
                           f"{tracking.patch_task(repo)}; {tracking.patch_fix(ws, repo, feature)}")
-    edit = Edit(added, issue.reference, repo, issue.number, title, section, after)
+    edit = Edit(None, added, issue.reference, repo, issue.number, title, section, after)
     write(session, issue, edit)
-    print(edit.result, file=out)
+    print(edit.result[0], file=out)
     return 0
 
 
@@ -316,10 +283,10 @@ def edit(task, title=None, path=None, cwd=None, out=sys.stdout):
         raise Failure("pass --title <title>, --file <section> or both")
     title = title_of(title) if title is not None else None
     section = section_text(path) if path is not None else None
-    ws = workspace_of(Path(cwd or Path.cwd()))
+    ws = worktree.load(cwd)
     _, _, session, issue, _ = task_issue(ws, task)
     item = tracking.fix_item(ws, issue)
-    wrote = write(session, issue, Edit(edited, issue.reference, task, item, title, section))
+    wrote = write(session, issue, Edit(None, edited, issue.reference, task, item, title, section))
     print(f"{issue.reference} task {task}: {'edited' if wrote else 'already as given'}", file=out)
     return 0
 
@@ -340,11 +307,11 @@ def blocker(item, task, issue):
 
 def block(task, item, cwd=None, out=sys.stdout):
     """Sets the status of task's line `Blocked by <item>`. The exit status."""
-    ws = workspace_of(Path(cwd or Path.cwd()))
+    ws = worktree.load(cwd)
     _, _, session, issue, _ = task_issue(ws, task)
     status = BLOCKED + blocker(item, task, issue)
     item = tracking.fix_item(ws, issue)
-    wrote = write(session, issue, Edit(with_status, issue.reference, task, item, status, "block"))
+    wrote = write(session, issue, Edit(None, with_status, issue.reference, task, item, status, "block"))
     print(f"{issue.reference} task {task}: {status}" + ("" if wrote else ", already"), file=out)
     return 0
 
@@ -352,7 +319,7 @@ def block(task, item, cwd=None, out=sys.stdout):
 def unblock(task, cwd=None, out=sys.stdout):
     """Sets the status of task's blocked line In progress where the workspace holds its task
     branch, else Planned. The exit status."""
-    ws = workspace_of(Path(cwd or Path.cwd()))
+    ws = worktree.load(cwd)
     repo, _, session, issue, branch = task_issue(ws, task)
     item = tracking.fix_item(ws, issue)
     held = has_ref(layout.path(ws, repo), f"refs/heads/{task_branch(branch, task)}")
@@ -364,7 +331,7 @@ def unblock(task, cwd=None, out=sys.stdout):
             raise ValueError(f"{task} reads {found[3]}, no Blocked by; nothing to unblock")
         return with_status(text, issue.reference, task, item, status, "unblock")
 
-    write(session, issue, Edit(unblocked))
+    write(session, issue, Edit(None, unblocked))
     print(f"{issue.reference} task {task}: {status}", file=out)
     return 0
 
@@ -407,7 +374,7 @@ def start_issue(ws, repo, task, branch):
 def start(task, branch=None, cwd=None):
     """Adds the task worktree of task on its feature branch, its line In progress. The exit
     status."""
-    ws = workspace_of(Path(cwd or Path.cwd()))
+    ws = worktree.load(cwd)
     repo = task_repo_named(ws, task)
     found = None
     if layout.task_issue(task) == 0:
@@ -434,12 +401,26 @@ def start(task, branch=None, cwd=None):
     return 0
 
 
+def check_trailers(task, branch, message):
+    """Refuses a message whose last paragraph holds a Task: trailer, naming the message without it."""
+    lines = commit_message.message_lines(message, committed=True)
+    blank = max((index for index, line in enumerate(lines) if not line.strip()), default=0)
+    held = [line for line in lines[blank + 1:] if blank and commit_message.TASK_TRAILER.fullmatch(line)]
+    if not held:
+        return
+    kept = "\n".join(lines[:blank + 1] + [line for line in lines[blank + 1:] if line not in held]).rstrip()
+    command = f"epc task finish {task} " + shlex.join([*([branch] if branch else []), "-m"])
+    fix = f"{command} {shlex.quote(kept) if chr(10) not in kept else '<the message without it>'}"
+    raise Failure(f"the message holds the trailer `{held[0]}`, which epc adds; drop it: {fix}")
+
+
 def finish(task, message, branch=None, cwd=None):
     """Lands task on its feature branch as one commit (worktree.land_task), the branch read as start
     reads it, else from the one task folder of a patch's task or of a task whose issue went unread,
-    warning. Refuses a cancelled or blocked task and a task without its task folder. The exit
-    status."""
-    ws = workspace_of(Path(cwd or Path.cwd()))
+    warning. Refuses a message holding a Task: trailer, a cancelled or blocked task and a task without
+    its task folder. The exit status."""
+    check_trailers(task, branch, message)
+    ws = worktree.load(cwd)
     repo = task_repo_named(ws, task)
     usage = f"epc task finish {task} <branch> -m <message>"
     start_fix = f"start it: epc task start {task}"
@@ -469,14 +450,6 @@ def finish(task, message, branch=None, cwd=None):
     return worktree.land_task(ws, task, message, branch)
 
 
-def reason_of(reason):
-    """reason, stripped; refuses an empty one and one of several lines."""
-    held = (reason or "").strip()
-    if not held or "\n" in held:
-        raise Failure(f"--reason takes why the task ends, one line: {reason!r}")
-    return held
-
-
 def struck(text, reference, task, item, status):
     """text with the line of task struck through, its status status; a struck line stays. Refuses a
     checked task, naming the git revert of its commit."""
@@ -497,8 +470,8 @@ def cancel(task, reason, branch=None, cwd=None, out=sys.stdout):
     printed, then strikes its line with reason, its section kept; a struck line stays, its task's
     worktree and branch removed alike. A patch's task cancels as cancel_patch does. The exit
     status."""
-    reason = reason_of(reason)
-    ws = workspace_of(Path(cwd or Path.cwd()))
+    reason = items.one_line(reason, "--reason", "why the task ends")
+    ws = worktree.load(cwd)
     repo = task_repo_named(ws, task)
     if layout.task_issue(task) == 0:
         return cancel_patch(ws, repo, task, reason, branch, out)
@@ -518,7 +491,7 @@ def cancel(task, reason, branch=None, cwd=None, out=sys.stdout):
     if rank == tracking.CANCELLED:
         print(f"{issue.reference} task {task}: {held}, already", file=out)
         return 0
-    wrote = write(session, issue, Edit(struck, issue.reference, task, item, status))
+    wrote = write(session, issue, Edit(None, struck, issue.reference, task, item, status))
     print(f"{issue.reference} task {task}: {status}" + ("" if wrote else ", already"), file=out)
     return 0
 
@@ -566,17 +539,7 @@ def cancel_patch(ws, repo, task, reason, branch, out):
     session, pull = patch_pull(ws, repo, branch)
     dropping = worktree.discarding(ws, repo, branch, rerun, None if pull else task)
     if pull is not None:
-        try:
-            comments = session.pages(session.host.comments_url(pull.repo, pull.number))
-        except provider.HostError as error:
-            raise Failure(f"the comments of {pull.reference} went unread: {error}; rerun {rerun}") from None
-        held = any((comment.get("body") or "").strip() == reason for comment in comments)
-        try:
-            if not held:
-                session.comment(pull.repo, pull.number, reason)
-        except provider.HostError as error:
-            raise Failure(f"{pull.reference}: the reason went unwritten: {error}; rerun {rerun}") from None
-        print(f"{pull.reference}: {'commented' if not held else 'holds the comment'} {reason}", file=out, flush=True)
+        items.comment_reason(session, pull, reason, rerun, out)
     failed = worktree.discard(ws, repo, branch, dropping, rerun)
     if failed:
         raise Failure("; ".join(failed))

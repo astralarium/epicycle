@@ -171,28 +171,23 @@ def put(text, task, rank, status, title=None):
     return newline.join(lines)
 
 
-class Edit:
-    """An edit of a body moving task lines forward, each (task, rank, status, title) in turn;
-    changes: the lines its last call moved."""
-
-    def __init__(self, moves):
-        self.moves, self.changes = moves, []
-
-    def __call__(self, text):
-        self.changes = []
-        for task, rank, status, title in self.moves:
-            changed = put(text, task, rank, status, title)
-            if changed != text:
-                self.changes.append(f"task {task}: {status}")
-                text = changed
-        return text
+def moved(text, moves):
+    """(text with its task lines moved forward, each (task, rank, status, title) in turn, the lines
+    moved)."""
+    changes = []
+    for task, rank, status, title in moves:
+        changed = put(text, task, rank, status, title)
+        if changed != text:
+            changes.append(f"task {task}: {status}")
+            text = changed
+    return text, changes
 
 
 def write(session, issue, moves):
     """Moves issue's task lines forward; prints each line moved."""
-    edit = Edit(moves)
+    edit = items.Edit(None, moved, moves)
     if session.edit_body(issue.repo, issue.number, edit):
-        for change in edit.changes:
+        for change in edit.result[0]:
             print(f"{issue.reference} {change}")
         sys.stdout.flush()
 

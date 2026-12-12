@@ -471,10 +471,7 @@ def add(branch, repos=(), base=None, peers=None, cwd=None):
     skipped. peers: the --peers value, limiting the feature folder's peers. Every refusal comes
     before any worktree is added; a failing setup keeps its worktree and exits 1."""
     cwd = Path(cwd or Path.cwd())
-    root = layout.find_workspace(cwd)
-    if root is None:
-        raise Failure(launcher.CONVERT)
-    ws = config.load_workspace(root)
+    ws = load(cwd)
     named = item_of(branch)
     if named is not None:
         repo = item_repo(ws, branch, named, list(repos), cwd)

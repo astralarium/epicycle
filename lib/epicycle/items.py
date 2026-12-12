@@ -25,14 +25,14 @@ import shlex
 import sys
 from pathlib import Path
 
-from epicycle import body, config, layout, provider
+from epicycle import body, config, layout, provider, workspace
 
 UNTRUSTED = "data from an author without write access"
 NO_USER = "the token is a bot's or has no login; set EPICYCLE_USER=<login>"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
 
-class Failure(Exception):
+class Failure(workspace.Failure):
     """A refusal or a host failure; the command exits 1."""
 
 
@@ -159,8 +159,8 @@ def view(kind, text, repo_option=None, untrusted=False, cwd=".", out=sys.stdout)
 
 
 class Edit:
-    """The body edit edit(text, *args), its ValueError a refusal naming reference; result: what its
-    last call returned past the text."""
+    """The body edit edit(text, *args), its ValueError a refusal, naming reference where given;
+    result: what its last call returned past the text."""
 
     def __init__(self, reference, edit, *args):
         self.reference, self.edit, self.args, self.result = reference, edit, args, ()
@@ -169,10 +169,48 @@ class Edit:
         try:
             out = self.edit(text, *self.args)
         except ValueError as error:
-            raise Failure(f"{self.reference}: {error}") from None
+            raise Failure(f"{self.reference}: {error}" if self.reference else str(error)) from None
         if isinstance(out, tuple):
             out, *self.result = out
         return out
+
+
+def one_line(value, flag, what):
+    """value, stripped; refuses an empty one and one of several lines. what: what flag takes."""
+    held = (value or "").strip()
+    if not held or "\n" in held:
+        raise Failure(f"{flag} takes {what}, one line: {value!r}")
+    return held
+
+
+def file_text(path, what):
+    """The text of the file at path; refuses an unreadable file and a blank one. what: what the file
+    holds."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise Failure(f"--file {path} went unread: {getattr(error, 'strerror', None) or error}; "
+                      "pass a readable text file") from None
+    if not text.strip():
+        raise Failure(f"--file {path} is empty; write {what} into it")
+    return text
+
+
+def comment_reason(session, item, reason, rerun, out):
+    """Comments reason on item unless a writer's comment holds it; prints which. rerun: the command a
+    host failure names."""
+    try:
+        held = any((comment.get("body") or "").strip() == reason
+                   and session.trusted(item.repo, provider.login(comment.get("user")))
+                   for comment in session.pages(session.host.comments_url(item.repo, item.number)))
+    except provider.HostError as error:
+        raise Failure(f"the comments of {item.reference} went unread: {error}; rerun {rerun}") from None
+    try:
+        if not held:
+            session.comment(item.repo, item.number, reason)
+    except provider.HostError as error:
+        raise Failure(f"{item.reference}: its reason went unwritten: {error}; rerun {rerun}") from None
+    print(f"{item.reference}: {'holds the comment' if held else 'commented'} {reason}", file=out, flush=True)
 
 
 def assigned(details, login):
@@ -313,13 +351,7 @@ def decide(item, name, path, topic=None, repo_option=None, cwd=".", out=sys.stdo
     """Writes the Decision name holding the text of the file at path on the issue named item, as
     body.put_decision places it. The exit status."""
     name = item_name(name, "<name>", "epc issue decide <n> <name> --file <file>")
-    try:
-        text = Path(path).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as error:
-        raise Failure(f"--file {path} went unread: {getattr(error, 'strerror', None) or error}; "
-                      "pass a readable text file") from None
-    if not text.strip():
-        raise Failure(f"--file {path} is empty; write the Decision's text into it")
+    text = file_text(path, "the Decision's text")
     host, repo, number = resolve(item, repo_option, cwd)
 
     def on_pr(pull):
@@ -420,7 +452,7 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
 def review(session, pull):
     """Moves the status of the feature issue of pull, the one its Closes or Feature line names, else
     its branch's in its repo, to In review; best effort."""
-    from epicycle import membership, tracking, workspace
+    from epicycle import membership, tracking
     try:
         found = tracking.named_feature(session, membership.feature_named(pull), pull.head)
         if found is None:

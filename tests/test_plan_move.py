@@ -211,7 +211,7 @@ class PlanCancelTest(PlanMoveCase):
         comments = f"/repos/{REPO}/issues/13/comments"
         self.host.refuse(comments)
         run = self.epc("plan", "cancel", "13", "--reason", "x", ok=False)
-        self.assertRegex(run.stderr, r"^epc plan cancel: owner/repo#13: its reason failed: 500 .*; rerun epc plan "
+        self.assertRegex(run.stderr, r"^epc plan cancel: owner/repo#13: its reason went unwritten: 500 .*; rerun epc plan "
                                      r"cancel 13 --reason x\n$")
         self.assertEqual((self.entry(13)["state"], self.subs()), ("open", [11, 12]))
         self.host.refuse(comments, None)
@@ -230,6 +230,31 @@ class PlanCancelTest(PlanMoveCase):
         self.assertEqual([(comment["user"]["login"], comment["body"])
                           for comment in self.host.answers[f"/repos/{REPO}/issues/13/comments"]],
                          [("mallory", "x"), ("alice", "x")])
+
+    def test_epc_plan_cancel_refuses_a_feature_whose_pr_merged_naming_epc_sync(self):
+        self.host.pull(REPO, 40, "alice", head="feat/y", merged=True, title="feat: y", body="- Closes #13\n")
+        self.refused("cancel", "13", "--reason", "x",
+                     said=f"{REPO}#40, the PR of feat/y, merged; its feature landed: close {REPO}#13 with epc sync")
+        self.assertEqual((self.entry(13)["state"], self.subs()), ("open", [11, 12, 13]))
+        self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/13/comments"], [])
+        run = self.epc("sync", ok=False)
+        self.assertIn(f"{REPO}#13 closed: its PR merged\n", run.stdout)
+        self.assertEqual(self.entry(13)["state"], "closed")
+
+    def test_epc_plan_cancel_of_a_feature_whose_pr_merged_holding_open_items_names_epc_issue_needs_done_then_epc_sync(
+            self):
+        self.feature(13, "feat/y", f"- Epic: #33\n\n## Needs attention\n\n- [ ] **check.** Try it.\n\n"
+                                   f"{TASKS.format(n=13)}", "01 Kit")
+        self.host.pull(REPO, 40, "alice", head="feat/y", merged=True, title="feat: y", body="- Closes #13\n")
+        self.refused("cancel", "13", "--reason", "x",
+                     said=f"{REPO}#40, the PR of feat/y, merged; its feature landed: check its open items: "
+                          f"epc issue needs 13 --done <name>, then close {REPO}#13 with epc sync")
+        self.assertEqual(self.entry(13)["state"], "open")
+
+    def test_epc_plan_cancel_takes_a_feature_whose_merged_pr_belongs_to_another_issue(self):
+        self.host.pull(REPO, 40, "alice", head="feat/y", merged=True, title="feat: y", body="- Closes #99\n")
+        self.epc("plan", "cancel", "13", "--reason", "x")
+        self.assertEqual(self.entry(13)["state"], "closed")
 
     def test_epc_plan_cancel_refuses_an_empty_reason(self):
         for reason in ("", "  ", "two\nlines"):

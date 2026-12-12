@@ -30,7 +30,8 @@ an order ahead of its Base is refused. It writes the body, then the sub-issue, m
 then the lists of each epic it leaves or joins; a rerun finishes.
 cancel makes the backlog's edits, comments the reason, removes the feature's local worktrees and
 branch with their work, then closes the issue as not planned. Both refuse a branch with a writer's
-open PR and a feature another open feature's Base line names; move refuses a local worktree.
+open PR and a feature another open feature's Base line names; move refuses a local worktree, cancel
+a feature whose PR merged.
 
 Usage: epc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)
        epc plan move <item> (--epic <epic> [--before <item>] | --backlog)
@@ -602,15 +603,6 @@ def moved(session, patch, issue, place, rerun, item, out):
     print(f"{pull.reference} Closes #{issue.number}" + ("" if wrote else ", already"), file=out)
 
 
-def is_item(text):
-    """Whether text names an item."""
-    try:
-        provider.parse_name(text)
-    except ValueError:
-        return False
-    return True
-
-
 def check_patches(ws, names, plans, head):
     """Refuses a plan whose branch a task folder of its repo's patch task holds, naming the landing of
     the task, then head's post of the patch's PR."""
@@ -626,10 +618,10 @@ def check_patches(ws, names, plans, head):
 def main(text, before, files, backlog=False, pull=None, cwd=".", out=sys.stdout):
     """epc plan add; text: the epic, or with backlog the first file. The exit status."""
     if backlog and text is not None:
-        if is_item(text):
+        if worktree.item_of(text) is not None:
             raise items.Failure(f"--backlog posts outside an epic; drop the epic {text}: {USAGE}")
         text, files = None, [text, *files]
-    if not backlog and (text is None or not is_item(text)):
+    if not backlog and (text is None or worktree.item_of(text) is None):
         raise items.Failure(f"name the epic, or pass --backlog: {USAGE}")
     if backlog and before is not None:
         raise items.Failure("--before places features among an epic's sub-issues; drop it, or name the epic in "
@@ -901,9 +893,7 @@ def move(text, epic_text=None, before=None, backlog=False, cwd=".", out=sys.stdo
 
 def cancel(text, reason, cwd=".", out=sys.stdout):
     """epc plan cancel; the exit status."""
-    held = (reason or "").strip()
-    if not held or "\n" in held:
-        raise items.Failure(f"--reason takes why the feature ends, one line: {reason!r}")
+    held = items.one_line(reason, "--reason", "why the feature ends")
     host, repo, number = items.resolve(text, None, cwd)
     root = layout.find_workspace(Path(cwd))
     names = epic.workspace_names(root, host)
@@ -915,6 +905,14 @@ def cancel(text, reason, cwd=".", out=sys.stdout):
             print(f"{issue.reference} is closed, already", file=out)
             return 0
         check_feature(session, issue, branch, names)
+        merged = next((pull for pull in session.head_pulls(issue.repo, branch, "closed")
+                       if pull.state == "merged" and membership.belongs(session, pull, issue)), None)
+        if merged is not None:
+            fix = f"close {issue.reference} with epc sync"
+            if body.pending(issue.body):
+                fix = (f"check its open items: epc issue needs {fix_ref(names, (issue.repo, issue.number))} "
+                       f"--done <name>, then {fix}")
+            raise items.Failure(f"{merged.reference}, the PR of {branch}, merged; its feature landed: {fix}")
         name = held_repo(names, issue.repo)
         ws = config.load_workspace(root) if name else None
         local = name is not None and (layout.path(ws, name) / ".git").exists()
@@ -923,22 +921,14 @@ def cancel(text, reason, cwd=".", out=sys.stdout):
     except provider.HostError as error:
         raise items.Failure(str(error)) from None
     write_move(session, issue, None, found, names, rerun, out)
-    step = "its reason"
+    items.comment_reason(session, issue, held, shlex.join(rerun), out)
+    if local:
+        failed = worktree.discard(ws, name, branch, dropping, shlex.join(rerun))
+        if failed:
+            raise items.Failure("; ".join(failed))
     try:
-        comments = session.pages(session.host.comments_url(issue.repo, issue.number))
-        commented = not any((comment.get("body") or "").strip() == held
-                            and session.trusted(issue.repo, provider.login(comment.get("user")))
-                            for comment in comments)
-        if commented:
-            session.comment(issue.repo, issue.number, held)
-        print(f"{issue.reference}: {'commented' if commented else 'holds the comment'} {held}", file=out, flush=True)
-        if local:
-            failed = worktree.discard(ws, name, branch, dropping, shlex.join(rerun))
-            if failed:
-                raise items.Failure("; ".join(failed))
-        step = "its close"
         session.close_issue(issue.repo, issue.number, "not_planned")
     except provider.HostError as error:
-        raise items.Failure(f"{issue.reference}: {step} failed: {error}; rerun {shlex.join(rerun)}") from None
+        raise items.Failure(f"{issue.reference}: its close failed: {error}; rerun {shlex.join(rerun)}") from None
     print(f"{issue.reference} closed as not planned", file=out)
     return 0
