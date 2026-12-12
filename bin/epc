@@ -34,8 +34,9 @@ epc repo add [<name>=]<url>...
   Clone each repo to `main/<name>` and list it in the workspace.
 
 epc sync
-  Clone missing repos, fast-forward each primary checkout, remove merged feature folders, update
-  feature issues, PRs and statuses, and each epic's lists and status, closing or reopening it.
+  Clone missing repos, fast-forward each primary checkout, remove merged feature folders and refresh
+  their epics' lists and status, closing or reopening it. On the host it writes nothing else: it
+  names each task line, PR, base, issue, assignment or epic's lists that differs, with its fix.
 
 epc install [<version>]
   In a checkout: pin <version> (default: the pin, else the workspace's), fill the marked blocks, add
@@ -76,7 +77,7 @@ epc task edit <task> [--title <title>] [--file <section>]
 epc task block <task> <item>
 epc task unblock <task>
 epc task start <task> [<feature branch>]
-epc task finish <task> [<branch>] -m <message> [--file <sections>] [--epic <item>]
+epc task finish <task> [<branch>] [-m <message>] [--file <sections>] [--epic <item>]
 epc task cancel <task> [<branch>] --reason <text>
 epc task view <task> [<branch>]
   Add lists a Planned task after --after's, else the last, with --file's section; edit rewrites it.
@@ -86,10 +87,11 @@ epc task view <task> [<branch>]
   Start adds `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>` from
   the head of the branch its issue's title names, its line In progress. Finish lands it as one
   checked commit of <message> with `Task: <task>`, checks its line, pushes the branch, opens the
-  feature's draft PR and removes the task folder. Cancel drops the task folder and branch with their
-  work and strikes its line, `Cancelled: <reason>`. A patch's `<repo>#0.1` takes its <branch>. Its
-  first finish opens its PR with --file's sections, as pr body writes them, and --epic's Epic line;
-  its cancel drops the patch, commenting the reason on its PR closed unmerged.
+  feature's draft PR and removes the task folder; for a landed task it lands nothing and redoes
+  those steps left undone. Cancel drops the task folder and branch with their work and strikes its
+  line, `Cancelled: <reason>`. A patch's `<repo>#0.1` takes its <branch>. Its first finish opens its
+  PR with --file's sections, as pr body writes them, and --epic's Epic line; its cancel drops the
+  patch, commenting the reason on its PR closed unmerged.
 
 epc worktree list
   Print each feature folder's branch, last landed task, commits ahead of its base and open PR by a
@@ -97,7 +99,7 @@ epc worktree list
 
 epc watch [--pr <item>...] [-R <owner>/<repo>] [--since <time>]
   Wait for the user's or CI's changes to the workspace's PRs and issues, or to the --pr PRs. Prints
-  a line per change, then `since <time>` for the next watch's --since.
+  a line per change, runs epc sync after a merge, then `since <time>` for the next watch's --since.
 
 epc pr view <item> [-R <owner>/<repo>] [--untrusted]
 epc issue view <item> [-R <owner>/<repo>] [--untrusted]
@@ -1336,7 +1338,7 @@ def main():
     sub = actions.add_parser("finish")
     sub.add_argument("task")
     sub.add_argument("branch", nargs="?")
-    sub.add_argument("-m", "--message", required=True)
+    sub.add_argument("-m", "--message")
     sub.add_argument("--file")
     sub.add_argument("--epic", metavar="ITEM")
     sub = actions.add_parser("cancel")

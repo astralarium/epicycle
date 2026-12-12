@@ -17,7 +17,7 @@ Usage: epc pr view <item> [-R <owner>/<repo>] [--untrusted]
        epc issue decide <item> <name> --file <file> [--topic <topic>] [-R <owner>/<repo>]
        epc pr body <item> --file <sections> [--topic <topic>] [-R <owner>/<repo>]
        epc pr ready <item> [-R <owner>/<repo>]
-       sync_assignees(session, repos) in epc sync.
+       check_assignees(session, repos, bare) in epc sync.
 
 Environment: those of epicycle.provider.
 """
@@ -602,16 +602,17 @@ def refresh_epic(session, details, cwd, out):
             print(error, file=out)
 
 
-def sync_assignees(session, repos, out=sys.stdout):
-    """Assigns the user to each open issue and PR of repos, opened by an author with write access,
-    whose Needs attention holds an unchecked item, and unassigns them where its list holds none; an
-    item without a list keeps its assignees. Returns the failures."""
+def check_assignees(session, repos, bare, out=sys.stdout):
+    """Names each open issue and PR of repos, opened by an author with write access, whose Needs
+    attention holds an unchecked item while the user is unassigned, or holds none while the user is
+    assigned, with its fix; an item without a list stays unnamed. bare: the fix names an item by its
+    number alone. Returns the failures."""
     try:
         user = session.user
     except provider.HostError as error:
         return [f"the user's login went unread: {error}; rerun epc sync"]
     if user is None:
-        print(f"epc: left assignment alone: {NO_USER}", file=out, flush=True)
+        print(f"epc: left assignment unchecked: {NO_USER}", file=out, flush=True)
         return []
     failed = []
     for repo in repos:
@@ -625,11 +626,14 @@ def sync_assignees(session, repos, out=sys.stdout):
                 waiting = body.pending(item.body)
                 if waiting is None or waiting == assigned(item, user) or not session.trusted(repo, item.author):
                     continue
-                if waiting:
-                    session.assign(repo, item.number, user)
-                else:
-                    session.unassign(repo, item.number, user)
-                print(f"{item.reference} {'assigned' if waiting else 'unassigned'} {user}", file=out, flush=True)
             except provider.HostError as error:
-                failed.append(f"{item.reference}: its assignees went unchanged: {error}; rerun epc sync")
+                failed.append(f"{item.reference}: its author went unread: {error}; rerun epc sync")
+                continue
+            if waiting:
+                named = item.number if bare else item.reference
+                print(f"{item.reference} lists an unchecked item and {user} is unassigned; assign them: "
+                      f"epc {item.kind} needs {named} --ask <name> <text>", file=out, flush=True)
+            else:
+                print(f"{item.reference} lists no unchecked item and {user} is assigned; unassign them: "
+                      f"gh {item.kind} edit {item.number} -R {repo} --remove-assignee {user}", file=out, flush=True)
     return failed

@@ -1,5 +1,6 @@
 """The feature issue's task lines, base and PRs (lib/epicycle/tracking.py) as epc worktree add,
-epc task start, epc task finish and epc sync keep them, against a stub GitHub API on 127.0.0.1."""
+epc task start and epc task finish keep them and epc sync reports them, against a stub GitHub API on
+127.0.0.1."""
 
 import json
 import os
@@ -21,6 +22,7 @@ from epicycle import tracking  # noqa: E402
 
 REPO, LIB = "owner/repo", "owner/lib"
 ISSUE = f"/repos/{REPO}/issues/18"
+CLOSE_18 = f"{REPO}#18 is open and its PR merged; close it: gh issue close 18 -R {REPO}\n"
 NO_ISSUE = 'epc: feat/x has no feature issue in owner/repo; open one titled "`feat/x`: <summary>"'
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))}
 ENV.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t",
@@ -143,6 +145,13 @@ class HostCase(unittest.TestCase):
     def landed(self, repo="repo"):
         return git("rev-parse", "refs/heads/feat/x", cwd=self.ws / "main" / repo)[:12]
 
+    def unchecked(self, task, commit, branch="feat/x", issue=f"{REPO}#18", missing=""):
+        """epc sync's line naming task, landed as commit on branch, its line unchecked; missing: the
+        repo whose branch has no PR."""
+        missing = f", and {branch} of {missing} has no PR" if missing else ""
+        return (f"{issue}: task {task} landed as {commit} and its line is unchecked{missing}; finish it: "
+                f"epc task finish {task} {branch}\n")
+
     def based(self, base_line):
         """feat/y on feat/x, feat/x holding a commit of task 9 pushed to origin, feat/y a commit
         of task 2; the issue of feat/y names its base by base_line."""
@@ -234,9 +243,10 @@ class TrackingTest(HostCase):
         self.epc("task", "start", "my-lib#1.1", "feat/x")
         self.host.down(False)
         self.assertTrue((self.ws / ".tasks" / "feat-x" / "my-lib-1.1" / "my-lib" / ".git").exists())
-        self.epc("sync")
-        self.assertEqual(self.body("/repos/owner/my-lib/issues/1"),
-                         "## Tasks\n\n- [ ] my-lib#1.1 First: In progress (`task/feat/x/my-lib-1.1`)")
+        run = self.epc("sync")
+        self.assertIn("owner/my-lib#1: task my-lib#1.1 has its task folder and its line reads Planned; mark it: "
+                      "epc task start my-lib#1.1\n", run.stdout)
+        self.assertEqual(self.body("/repos/owner/my-lib/issues/1"), "## Tasks\n\n- [ ] my-lib#1.1 First: Planned")
 
     def test_epc_task_start_sets_the_tasks_line_on_the_feature_issue_to_in_progress_with_the_task_branch(self):
         self.workspace("repo")
@@ -360,12 +370,12 @@ class TrackingTest(HostCase):
         self.feature_issue()
         self.task()
         self.feature_issue(number=17)
-        line = r"owner/repo#1[78] and owner/repo#1[78] are each titled for feat/x; close all but one; rerun epc sync"
+        line = r"owner/repo#1[78] and owner/repo#1[78] are each titled for feat/x; close all but one; rerun"
         run = self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
-        self.assertRegex(run.stdout, rf"\n{line}\n")
+        self.assertRegex(run.stdout, rf"\n{line} epc task finish repo#18\.1 feat/x\n")
         self.assertNotIn("went unread", run.stdout)
         run = self.epc("sync", ok=False)
-        self.assertRegex(run.stderr, f"epc sync: {line}")
+        self.assertRegex(run.stderr, f"epc sync: {line} epc sync")
         self.assertNotIn("went unread", run.stderr)
 
     def test_epc_task_finish_checks_the_tasks_line_with_the_landed_commit(self):
@@ -382,7 +392,7 @@ class TrackingTest(HostCase):
         self.host.down()
         run = self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
         self.assertIn("epc: the feature issue of feat/x went unread: 503", run.stdout)
-        self.assertIn("rerun epc sync", run.stdout)
+        self.assertIn("rerun epc task finish repo#18.1 feat/x\n", run.stdout)
         self.assertEqual(git("log", "-1", "--format=%B", "refs/heads/feat/x", cwd=self.ws / "main" / "repo"),
                          "feat: add the first\n\nTask: repo#18.1")
         self.assertFalse((self.ws / ".tasks" / "feat-x" / "repo-18.1").exists())
@@ -392,7 +402,8 @@ class TrackingTest(HostCase):
         self.epc("worktree", "add", "feat/x")
         run = self.epc("task", "start", "repo#18.1", "feat/x", env={"EPICYCLE_GITHUB_API": "http://127.0.0.1:1"})
         self.assertIn("epc: owner/repo#18 went unread:", run.stdout)
-        self.assertIn("; repo#18.1 goes on feat/x unchecked: rerun epc sync once the host answers\n", run.stdout)
+        self.assertIn("; repo#18.1 goes on feat/x unchecked: rerun epc task start repo#18.1 feat/x once the host "
+                      "answers\n", run.stdout)
         self.assertTrue((self.ws / ".tasks" / "feat-x" / "repo-18.1" / "repo" / ".git").exists())
 
     def test_epc_sync_whose_host_answer_is_cut_off_mid_read_prints_one_line_and_no_traceback(self):
@@ -404,34 +415,113 @@ class TrackingTest(HostCase):
         self.assertNotIn("Traceback", run.stderr)
         self.assertRegex(run.stderr, r"\Aepc sync: [^\n]*: IncompleteRead\([^\n]*; rerun epc sync\n\Z")
 
-    def test_epc_sync_checks_the_line_of_a_task_landed_while_the_host_failed(self):
+    def test_epc_sync_reports_a_landed_task_whose_line_is_unchecked_naming_epc_task_finish_task_and_writes_no_line(self):
         self.workspace("repo")
         self.feature_issue()
         self.task()
         self.host.down()
         self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
         self.host.down(False)
-        self.epc("sync")
-        self.assertEqual(self.body(), f"## Tasks\n\n- [x] repo#18.1 First: {self.landed()}")
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #18", draft=True)
+        self.host.writes.clear()
+        run = self.epc("sync")
+        self.assertIn(self.unchecked("repo#18.1", self.landed()), run.stdout)
+        self.assertNotIn("has no PR", run.stdout)
+        self.assertEqual(self.body(), "## Tasks\n\n- [ ] repo#18.1 First: In progress (`task/feat/x/repo-18.1`)")
+        self.assertEqual(self.host.writes, [])
 
-    def test_epc_sync_appends_the_line_of_a_landed_task_the_issue_lacks(self):
+    def test_epc_sync_names_a_pushed_landed_task_with_its_line_unchecked_and_no_pr_in_one_line_with_one_fix(self):
+        self.workspace("repo")
+        self.feature_issue()
+        self.task()
+        self.host.down()
+        self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
+        self.host.down(False)
+        self.host.writes.clear()
+        run = self.epc("sync")
+        self.assertIn(self.unchecked("repo#18.1", self.landed(), missing=REPO), run.stdout)
+        self.assertEqual(run.stdout.count("repo#18.1"), 2)
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_sync_joins_the_missing_pr_to_the_newest_unchecked_task_a_local_landing_included(self):
+        self.workspace("repo")
+        self.feature_issue(body="## Tasks\n\n- [ ] repo#18.1 First: Planned\n- [ ] repo#18.2 Second: Planned")
+        self.task()
+        self.host.down()
+        self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
+        first = self.landed()
+        self.host.down(False)
+        self.task("2")
+        primary = self.ws / "main" / "repo"
+        url = git("remote", "get-url", "origin", cwd=primary)
+        git("remote", "set-url", "origin", str(self.ws / "gone.git"), cwd=primary)
+        self.epc("task", "finish", "repo#18.2", "feat/x", "-m", "feat: add the second", ok=False)
+        git("remote", "set-url", "origin", url, cwd=primary)
+        self.host.writes.clear()
+        run = self.epc("sync")
+        self.assertIn(self.unchecked("repo#18.1", first), run.stdout)
+        self.assertIn(self.unchecked("repo#18.2", self.landed(), missing=REPO), run.stdout)
+        self.assertNotIn("has no PR; open it", run.stdout)
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_task_finish_of_a_landed_task_without_a_folder_checks_its_line_and_opens_its_pr(self):
+        self.workspace("repo")
+        self.feature_issue()
+        self.task()
+        self.host.down()
+        self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
+        self.host.down(False)
+        head = self.landed()
+        run = self.epc("task", "finish", "repo#18.1")
+        self.assertIn(f"epc: task repo#18.1 landed on feat/x as {head} already\n", run.stdout)
+        self.assertEqual(self.landed(), head)
+        self.assertEqual(self.body(), f"## Tasks\n\n- [x] repo#18.1 First: {head}")
+        self.assertEqual([entry["head"]["ref"] for entry in self.host.pulls[REPO].values()], ["feat/x"])
+        self.assertIn("opened: draft PR of feat/x into main", run.stdout)
+        self.assertNotIn("git push", run.stdout)
+
+    def test_epc_task_finish_of_a_landed_task_whose_issue_goes_unread_names_its_line_staying_unchecked(self):
+        self.workspace("repo")
+        self.feature_issue()
+        self.task()
+        self.host.down()
+        self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
+        head = self.landed()
+        run = self.epc("task", "finish", "repo#18.1", "feat/x", ok=None)
+        self.assertIn("; repo#18.1 on feat/x stays unchecked: rerun epc task finish repo#18.1 feat/x once the host "
+                      "answers\n", run.stdout)
+        self.assertNotIn("lands", run.stdout)
+        self.assertEqual(self.landed(), head)
+
+    def test_epc_task_finish_refuses_a_task_yet_to_land_without_its_message(self):
+        self.workspace("repo")
+        self.feature_issue()
+        self.task()
+        run = self.epc("task", "finish", "repo#18.1", ok=False)
+        self.assertEqual(run.stderr, "epc task finish: repo#18.1 has yet to land; pass its commit's message: "
+                                     "epc task finish repo#18.1 feat/x -m <message>\n")
+
+    def test_epc_sync_reports_a_landed_task_the_issue_has_no_line_for_and_writes_none(self):
         self.workspace("repo")
         self.feature_issue()
         self.epc("worktree", "add", "feat/x")
         self.commit(self.ws / "feat-x" / "repo", "fix(app): mend the first\n\nTask: repo#18.2")
         run = self.epc("sync")
-        self.assertEqual(self.body(), f"## Tasks\n\n- [ ] repo#18.1 First: Planned\n- [x] repo#18.2 mend the first: {self.landed()}")
-        self.assertIn(f"owner/repo#18 task repo#18.2: {self.landed()}", run.stdout)
+        self.assertIn(self.unchecked("repo#18.2", self.landed()), run.stdout)
+        self.assertEqual(self.body(), "## Tasks\n\n- [ ] repo#18.1 First: Planned")
 
-    def test_epc_sync_sets_an_open_task_folders_planned_line_in_progress(self):
+    def test_epc_sync_names_an_open_task_folders_planned_line_with_epc_task_start_which_marks_it(self):
         self.workspace("repo")
         self.feature_issue()
         self.epc("worktree", "add", "feat/x")
         self.host.down()
         self.epc("task", "start", "repo#18.1", "feat/x")
         self.host.down(False)
+        run = self.epc("sync")
+        self.assertIn("owner/repo#18: task repo#18.1 has its task folder and its line reads Planned; mark it: "
+                      "epc task start repo#18.1\n", run.stdout)
         self.assertEqual(self.body(), "## Tasks\n\n- [ ] repo#18.1 First: Planned")
-        self.epc("sync")
+        self.epc("task", "start", "repo#18.1")
         self.assertEqual(self.body(), "## Tasks\n\n- [ ] repo#18.1 First: In progress (`task/feat/x/repo-18.1`)")
 
     def test_epc_sync_leaves_a_cancelled_line_as_it_is_and_adds_no_line_for_its_task(self):
@@ -440,8 +530,9 @@ class TrackingTest(HostCase):
         self.feature_issue(body=lines)
         self.epc("worktree", "add", "feat/x")
         self.commit(self.ws / "feat-x" / "repo", "feat: second\n\nTask: repo#18.2")
-        self.epc("sync")
+        run = self.epc("sync")
         self.assertEqual(self.body(), lines)
+        self.assertNotIn("repo#18.2", run.stdout)
 
     def test_epc_sync_keeps_an_in_progress_line_that_has_no_task_folder_and_no_landing(self):
         self.workspace("repo")
@@ -455,8 +546,9 @@ class TrackingTest(HostCase):
     def test_epc_sync_reads_the_trailers_from_origins_base_where_the_workspace_holds_no_local_base_branch(self):
         commit = self.based("Base: `feat/x`")
         self.drop_feature("feat/x")
-        self.epc("sync")
-        self.assertEqual(self.body(), f"- Base: `feat/x`\n\n## Tasks\n\n- [x] repo#18.2 Second: {commit}")
+        run = self.epc("sync")
+        self.assertEqual(run.stdout.count("landed as"), 1, run.stdout)
+        self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
 
     def test_epc_sync_reads_a_features_task_lines_after_its_base_feature_merged_and_its_branch_is_gone(self):
         commit = self.based("Base: #17")
@@ -464,32 +556,70 @@ class TrackingTest(HostCase):
         self.drop_feature("feat/x")
         self.host.answers[f"/repos/{REPO}/issues/17"]["state"] = "closed"
         self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #17", merged=True)
-        self.epc("sync")
-        self.assertEqual(self.body(), f"- Base: #17\n\n## Tasks\n\n- [x] repo#18.2 Second: {commit}")
+        run = self.epc("sync")
+        self.assertEqual(run.stdout.count("landed as"), 1, run.stdout)
+        self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
 
     def test_a_base_line_naming_a_branch_takes_its_open_feature_issue_over_a_merged_pr_of_an_earlier_feature(self):
         commit = self.based("Base: `feat/x`")
         self.host.issue(REPO, 5, "alice", title="`feat/x`: an earlier feature", state="closed")
         self.host.pull(REPO, 10, "alice", head="feat/x", body="- Feature: #5", merged=True)
-        self.epc("sync")
-        self.assertEqual(self.body(), f"- Base: `feat/x`\n\n## Tasks\n\n- [x] repo#18.2 Second: {commit}")
+        run = self.epc("sync")
+        self.assertEqual(run.stdout.count("landed as"), 1, run.stdout)
+        self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
 
-    def test_epc_task_finish_leaves_the_line_to_epc_sync_when_its_push_fails(self):
+    def test_a_landing_whose_push_fails_names_epc_task_finish_task(self):
         self.workspace("repo")
         self.feature_issue()
         self.task()
         git("remote", "set-url", "origin", str(self.ws / "gone.git"), cwd=self.ws / "main" / "repo")
         run = self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first", ok=False)
-        self.assertIn("epc: task repo#18.1's line waits for the push of feat/x; push it, then run epc sync", run.stdout)
+        self.assertTrue(run.stderr.startswith("epc task finish: git -C "), run.stderr)
+        self.assertTrue(run.stderr.endswith("; the push of feat/x waits, its task's line and PR with it: "
+                                            "epc task finish repo#18.1 feat/x\n"), run.stderr)
         self.assertEqual(self.body(), "## Tasks\n\n- [ ] repo#18.1 First: In progress (`task/feat/x/repo-18.1`)")
+        self.assertFalse((self.ws / ".tasks" / "feat-x" / "repo-18.1").exists())
+
+    def test_epc_task_finish_after_a_failed_push_pushes_the_feature_branch_checks_its_line_and_opens_its_pr(self):
+        self.workspace("repo")
+        self.feature_issue()
+        self.task()
+        primary = self.ws / "main" / "repo"
+        git("remote", "set-url", "origin", str(self.ws / "gone.git"), cwd=primary)
+        self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first", ok=False)
+        git("remote", "set-url", "origin", str(self.ws / ".remotes" / "repo.git"), cwd=primary)
+        head = self.landed()
+        run = self.epc("task", "finish", "repo#18.1", "feat/x")
+        self.assertIn(" push -q -u origin feat/x\n", run.stdout)
+        self.assertEqual(git("rev-parse", "refs/heads/feat/x", cwd=self.ws / ".remotes" / "repo.git")[:12], head)
+        self.assertEqual(self.landed(), head)
+        self.assertEqual(self.body(), f"## Tasks\n\n- [x] repo#18.1 First: {head}")
+        self.assertEqual([entry["head"]["ref"] for entry in self.host.pulls[REPO].values()], ["feat/x"])
+
+    def test_epc_task_finish_of_a_landed_task_whose_folder_remains_removes_the_folder_and_lands_nothing_twice(self):
+        self.workspace("repo")
+        self.feature_issue()
+        checkout = self.task()
+        git("switch", "-q", "--detach", "feat/x", cwd=checkout)
+        git("merge", "-q", "--squash", "task/feat/x/repo-18.1", cwd=checkout)
+        git("commit", "-q", "-m", "feat: add the first\n\nTask: repo#18.1", cwd=checkout)
+        git("merge", "-q", "--ff-only", git("rev-parse", "HEAD", cwd=checkout), cwd=self.ws / "feat-x" / "repo")
+        head = self.landed()
+        run = self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first again")
+        self.assertEqual(self.landed(), head)
+        self.assertEqual(git("rev-list", "--count", "main..feat/x", cwd=self.ws / "main" / "repo"), "1")
+        self.assertFalse((self.ws / ".tasks" / "feat-x" / "repo-18.1").exists(), run.stdout)
+        self.assertEqual(self.body(), f"## Tasks\n\n- [x] repo#18.1 First: {head}")
 
     def test_a_base_line_naming_a_branch_gives_the_base_as_one_naming_an_issue_does(self):
         commit = self.based("Base: #17")
-        self.epc("sync")
-        self.assertEqual(self.body(), f"- Base: #17\n\n## Tasks\n\n- [x] repo#18.2 Second: {commit}")
+        run = self.epc("sync")
+        self.assertEqual(run.stdout.count("landed as"), 1, run.stdout)
+        self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
         self.host.answers[ISSUE]["body"] = "- Base: `feat/x`\n\n## Tasks\n\n- [ ] repo#18.2 Second: Planned"
-        self.epc("sync")
-        self.assertEqual(self.body(), f"- Base: `feat/x`\n\n## Tasks\n\n- [x] repo#18.2 Second: {commit}")
+        run = self.epc("sync")
+        self.assertEqual(run.stdout.count("landed as"), 1, run.stdout)
+        self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
 
     def test_epc_sync_keeps_the_line_of_a_task_whose_trailer_came_in_with_a_merged_branch(self):
         self.workspace("repo")
@@ -502,8 +632,9 @@ class TrackingTest(HostCase):
         self.commit(checkout, "feat: add the first\n\nTask: repo#18.1")
         git("merge", "-q", "--no-ff", "-m", "Merge branch 'feat/other' into feat/x", "feat/other", cwd=checkout)
         first = git("rev-parse", "HEAD^1", cwd=checkout)[:12]
-        self.epc("sync")
-        self.assertEqual(self.body(), f"## Tasks\n\n- [x] repo#18.1 First: {first}\n- [ ] repo#18.2 Second: Planned")
+        run = self.epc("sync")
+        self.assertIn(self.unchecked("repo#18.1", first), run.stdout)
+        self.assertNotIn("repo#18.2", run.stdout)
 
     def test_a_feature_issue_the_tokens_own_login_opened_counts_without_write_access(self):
         self.host.login = "carol"
@@ -801,7 +932,8 @@ class FeaturePullTest(HostCase):
         self.feature_issue()
         self.land()
         self.assertEqual(self.made()["base"]["ref"], "feat/w")
-        self.epc("sync")
+        run = self.epc("sync")
+        self.assertNotIn("repo#18.1", run.stdout)
         self.assertEqual(self.body(), f"## Tasks\n\n- [x] repo#18.1 First: {self.landed()}")
 
     def test_a_held_base_whose_feature_merged_and_whose_branch_is_gone_gives_way_to_that_features_base(self):
@@ -817,8 +949,8 @@ class FeaturePullTest(HostCase):
         self.drop_feature("feat/w")
         self.host.answers[f"/repos/{REPO}/issues/17"]["state"] = "closed"
         self.host.pull(REPO, 40, "alice", head="feat/w", body="- Feature: #17", merged=True)
-        self.epc("sync")
-        self.assertEqual(self.body(), f"## Tasks\n\n- [x] repo#18.1 First: {commit}")
+        run = self.epc("sync")
+        self.assertIn(self.unchecked("repo#18.1", commit), run.stdout)
 
     def test_a_forks_pr_from_a_branch_of_the_same_name_stops_no_new_pr(self):
         self.workspace("repo")
@@ -829,7 +961,7 @@ class FeaturePullTest(HostCase):
         self.assertEqual(self.made()["head"]["repo"]["full_name"], REPO)
 
     def chained(self, base, w_state="closed", w_pull=(), draft_w=False, v_author="alice", v_pull=()):
-        """feat/x on base, pushed, holding a commit, its issue's Base line naming #17 of feat/w, in
+        """feat/x on base, its task repo#18.1 landed, its issue's Base line naming #17 of feat/w, in
         w_state, merged through PR 21 with a Feature line, of w_pull's fields, its body included,
         beside an open draft PR 22 of feat/w where draft_w; #17's Base line naming #16 of feat/v,
         merged through PR 20 by v_author with no Feature line, of v_pull's fields; origin holding
@@ -846,32 +978,26 @@ class FeaturePullTest(HostCase):
             self.host.pull(REPO, 22, "alice", head="feat/w", body="- Feature: #17", draft=True)
         self.feature_issue(body="- Base: #17\n\n## Tasks\n\n- [ ] repo#18.1 First: Planned")
         self.epc("worktree", "add", "feat/x", "--base", base)
-        self.commit(self.ws / "feat-x" / "repo", "feat: work")
-        git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat-x" / "repo")
+        self.land()
 
-    def test_epc_sync_resolves_a_features_base_to_the_default_branch_when_its_bases_base_merged_through_a_pr_with_no_feature_line(self):
+    def test_a_landing_resolves_a_features_base_to_the_default_branch_when_its_bases_base_merged_through_a_pr_with_no_feature_line(self):
         self.chained("main")
-        self.epc("sync")
         self.assertEqual(self.made()["base"]["ref"], "main")
 
     def test_a_merged_pr_from_a_forks_branch_of_the_same_name_does_not_count_as_the_bases_merge(self):
         self.chained("feat/v", v_pull={"head_repo": "owner/repo-fork"})
-        self.epc("sync")
         self.assertEqual(self.made()["base"]["ref"], "feat/v")
 
     def test_a_base_whose_pr_with_no_feature_line_merged_into_a_side_branch_stays_the_base(self):
         self.chained("feat/w", w_state="open", w_pull={"base": "side", "body": ""})
-        self.epc("sync")
         self.assertEqual(self.made()["base"]["ref"], "feat/w")
 
     def test_a_base_holding_a_trusted_open_pr_beside_its_merged_one_stays_the_base(self):
         self.chained("feat/w", w_state="open", draft_w=True)
-        self.epc("sync")
         self.assertEqual(self.made()["base"]["ref"], "feat/w")
 
     def test_an_untrusted_authors_merged_pr_whose_feature_line_names_the_bases_issue_counts_as_the_bases_merge(self):
         self.chained("main", v_author="mallory", v_pull={"body": "- Feature: #16"})
-        self.epc("sync")
         self.assertEqual(self.made()["base"]["ref"], "main")
 
     def test_epc_task_finish_lands_the_task_and_exits_0_when_the_prs_creation_fails_the_next_landing_opens_it(self):
@@ -921,18 +1047,41 @@ class FeaturePullTest(HostCase):
         self.assertEqual(self.landed(), head)
         self.assertTrue((self.ws / ".tasks" / "feat-x" / "repo-0.1" / "repo" / ".git").exists())
 
-    def test_epc_sync_names_no_missing_feature_issue_for_a_branch_of_one_task(self):
+    def test_a_patch_whose_pr_failed_to_open_at_its_landing_gets_it_with_its_sections_epic_and_milestone_at_the_rerun(
+            self):
+        self.workspace("repo")
+        self.host.issue(REPO, 33, "alice", title="An epic", body="## Aim\n\nAn aim.")
+        self.host.sub_issues(REPO, 33)
+        self.host.milestone(REPO, 1, "owner/repo 01", "Epic: owner/repo#33")
+        self.task(number=0)
+        self.host.refuse(f"/repos/{REPO}/pulls")
+        run = self.epc("task", "finish", "repo#0.1", "feat/x", "-m", "fix: mend the parser", "--file", self.sections(),
+                       "--epic", "33")
+        self.assertIn("epc: the PR of feat/x in owner/repo went unmade: 500", run.stdout)
+        self.assertIn("; rerun epc task finish repo#0.1 feat/x --file <sections> --epic 33\n", run.stdout)
+        self.host.refuse(f"/repos/{REPO}/pulls", None)
+        self.host.writes.clear()
+        run = self.epc("sync")
+        self.assertNotIn("feature issue", run.stdout + run.stderr)
+        self.assertIn("feat/x of owner/repo has no PR; open it: epc task finish repo#0.1 feat/x --file <sections>\n",
+                      run.stdout)
+        self.assertEqual(self.pulls(), {})
+        head = self.landed()
+        self.epc("task", "finish", "repo#0.1", "feat/x", "--file", self.sections(), "--epic", "33")
+        pull = self.made()
+        self.assertEqual(self.landed(), head)
+        self.assertEqual((pull["title"], pull["body"]), ("feat: mend the parser", f"- Epic: #33\n\n{PATCH_BODY}"))
+        self.assertEqual(pull["milestone"]["title"], "owner/repo 01")
+
+    def test_epc_task_finish_of_a_landed_patch_without_its_pr_refuses_without_its_sections_naming_them(self):
         self.workspace("repo")
         self.task(number=0)
         self.host.refuse(f"/repos/{REPO}/pulls")
         self.epc("task", "finish", "repo#0.1", "feat/x", "-m", "fix: mend the parser", "--file", self.sections())
         self.host.refuse(f"/repos/{REPO}/pulls", None)
-        self.host.writes.clear()
-        run = self.epc("sync")
-        self.assertNotIn("feature issue", run.stdout + run.stderr)
-        self.assertEqual(self.made()["title"], "feat: mend the parser")
-        self.epc("sync")
-        self.made()
+        run = self.epc("task", "finish", "repo#0.1", "feat/x", ok=False)
+        self.assertEqual(run.stderr, "epc task finish: the landing of repo#0.1 opens the PR of feat/x; pass its "
+                                     "sections: epc task finish repo#0.1 feat/x --file <sections> [--epic <n>]\n")
 
     def pushed_patch(self):
         """feat/x without a feature issue, holding the landing of repo#0.1 pushed to origin; its head."""
@@ -956,47 +1105,48 @@ class FeaturePullTest(HostCase):
         self.assertEqual(list(self.pulls()), [30])
         self.assertEqual([path for path, _ in self.host.writes if "/pulls" in path], [])
 
-    def test_epc_sync_opens_a_new_pr_for_a_patch_on_a_reused_branch_whose_earlier_pr_merged(self):
+    def test_epc_sync_names_the_missing_pr_of_a_patch_on_a_reused_branch_whose_earlier_pr_merged(self):
         self.pushed_patch()
         self.host.pull(REPO, 30, "alice", head="feat/x", merged=True)
         run = self.epc("sync")
-        self.assertEqual(list(self.pulls()), [30, 31])
-        self.assertEqual(self.made()["title"], "feat: first")
-        self.assertIn("owner/repo#31 opened: draft PR of feat/x into main", run.stdout)
+        self.assertEqual(list(self.pulls()), [30])
+        self.assertIn("feat/x of owner/repo has no PR; open it: epc task finish repo#0.1 feat/x --file <sections>\n",
+                      run.stdout)
 
-    def test_a_patchs_open_pr_gains_closes_12_once_its_feature_issue_opens(self):
+    def test_a_patchs_open_pr_gains_closes_12_at_the_landing_of_its_feature_issues_task_and_epc_sync_writes_none(self):
         head = self.pushed_patch()
         self.host.pull(REPO, 30, "alice", head="feat/x", sha=head, body="- Epic: #33\n\n## Needs attention")
         self.feature_issue(body="## Tasks\n\n- [ ] repo#12.1 Second: Planned", number=12)
-        run = self.epc("sync")
+        self.epc("sync")
+        self.assertEqual(self.host.writes, [])
+        run = self.land("1", number=12)
         self.assertEqual(self.host.pulls[REPO][30]["body"], "- Closes #12\n- Epic: #33\n\n## Needs attention")
         self.assertIn("owner/repo#30 Closes #12", run.stdout)
-        self.epc("sync")
-        self.assertEqual(self.host.pulls[REPO][30]["body"], "- Closes #12\n- Epic: #33\n\n## Needs attention")
+        self.assertEqual(list(self.pulls()), [30])
 
     def test_a_patchs_pr_opening_with_closes_40_draws_no_untrusted_author_line_and_gains_closes_12_first(self):
         head = self.pushed_patch()
         self.host.pull(REPO, 30, "alice", head="feat/x", sha=head, body="Closes #40\n- Epic: #33\n\n## Needs attention")
         self.feature_issue(body="## Tasks\n\n- [ ] repo#12.1 Second: Planned", number=12)
-        run = self.epc("sync")
+        run = self.land("1", number=12)
         self.assertNotIn("opened by an author without write access", run.stdout + run.stderr)
         self.assertEqual(self.host.pulls[REPO][30]["body"],
                          "- Closes #12\n\nCloses #40\n- Epic: #33\n\n## Needs attention")
         self.assertEqual(list(self.pulls()), [30])
 
-    def test_a_patchs_pr_gains_its_closes_line_once_its_issue_opens_and_the_issue_closes_once_it_merged(self):
+    def test_epc_sync_reports_a_merged_features_issue_the_host_left_open_naming_gh_issue_close_and_closes_nothing(self):
         head = self.pushed_patch()
         self.host.pull(REPO, 30, "alice", head="feat/x", sha=head, body="- Epic: #33\n\n## Needs attention")
         self.feature_issue(body="## Tasks\n\n- [ ] repo#18.1 Second: Planned")
-        run = self.epc("sync")
+        self.land("1")
         self.assertEqual(self.host.pulls[REPO][30]["body"], "- Closes #18\n- Epic: #33\n\n## Needs attention")
-        self.assertIn("owner/repo#30 Closes #18", run.stdout)
-        self.assertEqual(self.host.answers[ISSUE]["state"], "open")
         self.host.pull(REPO, 30, "alice", head="feat/x", sha=head, merged=True, body=self.host.pulls[REPO][30]["body"])
+        self.host.writes.clear()
         run = self.epc("sync")
-        self.assertEqual(list(self.pulls()), [30])
-        self.assertEqual(self.host.answers[ISSUE]["state"], "closed")
-        self.assertIn("owner/repo#18 closed: its PR merged", run.stdout)
+        self.assertIn("owner/repo#18 is open and its PR merged; close it: gh issue close 18 -R owner/repo\n",
+                      run.stdout)
+        self.assertEqual(self.host.answers[ISSUE]["state"], "open")
+        self.assertEqual(self.host.writes, [])
 
     def test_epc_sync_names_the_missing_feature_issue_of_a_pushed_branch_without_one_holding_no_task_and_opens_no_pr(self):
         self.workspace("repo")
@@ -1082,14 +1232,14 @@ class FeaturePullTest(HostCase):
                              f"feature issue: epc plan add <epic> --pr {self.made()['number']}\n"))
         self.assertFalse((self.ws / ".tasks").exists())
 
-    def test_epc_task_start_after_repo_0_1_landed_names_epc_sync_where_the_patch_has_no_pr(self):
+    def test_epc_task_start_after_repo_0_1_landed_names_epc_task_finish_where_the_patch_has_no_pr(self):
         self.workspace("repo")
         self.land(number=0)
         self.host.pulls[REPO].clear()
         run = self.epc("task", "start", "repo#0.2", "feat/x", ok=False)
-        self.assertIn("for a second task, open the patch's PR: epc sync, then give the patch a feature issue: "
-                      "epc plan add <epic> --pr <pr>", run.stderr)
-        self.epc("sync")
+        self.assertIn("for a second task, open the patch's PR: epc task finish repo#0.1 feat/x --file <sections>, then "
+                      "give the patch a feature issue: epc plan add <epic> --pr <pr>", run.stderr)
+        self.epc("task", "finish", "repo#0.1", "feat/x", "--file", self.sections())
         self.assertEqual(len(self.host.pulls[REPO]), 1)
 
     def test_epc_task_start_repo_0_1_beside_a_landed_patch_of_the_branch_in_another_repo_adds_the_worktree(self):
@@ -1099,7 +1249,7 @@ class FeaturePullTest(HostCase):
         self.epc("task", "start", "repo#0.1", "feat/x")
         self.assertTrue((self.ws / ".tasks" / "feat-x" / "repo-0.1" / "repo" / ".git").exists())
 
-    def test_epc_sync_opens_a_features_pr_in_a_repo_whose_base_reads_beside_one_whose_base_is_unreadable(self):
+    def test_epc_sync_names_a_features_missing_pr_in_a_repo_whose_base_reads_beside_one_whose_base_is_unreadable(self):
         self.workspace("repo", "lib")
         self.feature_issue()
         self.feature_issue(body="## Tasks\n\n- [ ] lib#4.1 First: Planned", number=4, repo=LIB)
@@ -1109,10 +1259,10 @@ class FeaturePullTest(HostCase):
             git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat-x" / name)
         git("config", "branch.feat/x.epicycleBase", "feat/gone", cwd=self.ws / "main" / "lib")
         run = self.epc("sync", ok=False)
-        self.assertEqual(self.made()["head"]["ref"], "feat/x")
-        self.assertEqual(self.pulls(LIB), {})
-        self.assertIn("owner/lib#4: its task lines went unwritten", run.stdout + run.stderr)
-        self.assertIn("the PR of feat/x in owner/lib went unmade", run.stdout + run.stderr)
+        self.assertIn(" and its line is unchecked, and feat/x of owner/repo has no PR; finish it: "
+                      "epc task finish repo#18.1 feat/x\n", run.stdout)
+        self.assertEqual((self.pulls(), self.pulls(LIB)), ({}, {}))
+        self.assertIn("owner/lib#4: its task lines went unread", run.stderr)
 
     def test_epc_task_finish_h_names_a_patchs_repo_0_1_taking_its_branch(self):
         run = self.epc("task", "finish", "-h")
@@ -1126,17 +1276,27 @@ class FeaturePullTest(HostCase):
         run = self.epc("sync")
         self.assertIn(NO_ISSUE, run.stdout)
 
-    def test_epc_sync_opens_the_pr_of_a_pushed_feature_branch_that_has_none(self):
+    def test_epc_sync_reports_writing_nothing_a_pushed_branch_without_a_pr_a_pr_whose_base_merged_and_an_assignment(
+            self):
         self.workspace("repo")
-        self.feature_issue()
+        self.feature_issue(body="## Tasks\n\n- [ ] repo#18.1 First: Planned\n- [x] repo#18.2 Second: 0123456789ab")
         self.epc("worktree", "add", "feat/x")
-        self.commit(self.ws / "feat-x" / "repo", "feat: work")
+        self.commit(self.ws / "feat-x" / "repo", "feat: first\n\nTask: repo#18.2", name="1.txt")
+        self.commit(self.ws / "feat-x" / "repo", "feat: work", name="2.txt")
         git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat-x" / "repo")
+        self.feature_issue(number=16, branch="feat/w")
+        self.host.pull(REPO, 41, "alice", head="feat/w", merged=True)
+        self.host.pull(REPO, 42, "alice", base="feat/w", head="feat/v", body="- Closes #16\n\n## Needs attention\n\n"
+                                                                             "- [ ] **name.** Pick one.")
+        self.host.writes.clear()
         run = self.epc("sync")
-        self.assertEqual(self.made()["body"], "- Closes #18\n\n## Needs attention\n\nNothing: agents are working.")
-        self.assertIn("owner/repo#19 opened: draft PR of feat/x into main", run.stdout)
-        self.epc("sync")
-        self.made()
+        self.assertIn("feat/x of owner/repo has no PR; open it: epc task finish repo#18.2 feat/x\n", run.stdout)
+        self.assertIn("owner/repo#42: its base feat/w merged; retarget it: gh pr edit 42 -R owner/repo --base main\n",
+                      run.stdout)
+        self.assertIn("owner/repo#42 lists an unchecked item and alice is unassigned; assign them: "
+                      "epc pr needs 42 --ask <name> <text>\n", run.stdout)
+        self.assertEqual(self.host.writes, [])
+        self.assertEqual((list(self.pulls()), self.host.pulls[REPO][42]["base"]["ref"]), ([41, 42], "feat/w"))
 
     def test_epc_sync_opens_no_pr_of_a_pushed_feature_branch_holding_nothing_ahead_of_its_base(self):
         self.workspace("repo")
@@ -1195,47 +1355,47 @@ class SettleTest(HostCase):
                        merged=base_state == "merged")
         self.host.pull(REPO, 42, "alice", base="feat/x", head="feat/y", body="- Feature: #18")
 
-    def test_epc_sync_retargets_a_pr_whose_base_pr_merged_to_that_prs_base_in_the_run_that_removes_the_bases_feature_folder(self):
+    def test_epc_sync_names_the_retarget_of_a_pr_whose_base_pr_merged_in_the_run_that_removes_the_bases_feature_folder(self):
         self.based("Base: #17")
         self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #17", merged=True)
         self.host.pull(REPO, 41, "alice", base="feat/x", head="feat/y", body="- Feature: #18")
         git("push", "-q", "origin", "feat/x:main", ":feat/x", cwd=self.ws / "feat-x" / "repo")
         run = self.epc("sync")
-        self.assertEqual(self.base(41), "main")
-        self.assertIn("owner/repo#41 retargeted from feat/x to main", run.stdout)
+        self.assertEqual(self.base(41), "feat/x")
+        self.assertIn("owner/repo#41: its base feat/x merged; retarget it: gh pr edit 41 -R owner/repo --base main\n", run.stdout)
         self.assertFalse((self.ws / "feat-x").exists(), run.stdout)
 
-    def test_epc_sync_retargets_a_pr_whose_base_pr_merged_its_closes_line_naming_the_bases_issue(self):
+    def test_epc_sync_names_the_retarget_of_a_pr_whose_base_pr_merged_its_closes_line_naming_the_bases_issue(self):
         self.based("Base: #17")
         self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #17\n- Epic: #33", merged=True,
                        created="2025-12-01T00:00:00Z")
         self.host.pull(REPO, 41, "alice", base="feat/x", head="feat/y", body="- Closes #18")
         git("push", "-q", "origin", "feat/x:main", ":feat/x", cwd=self.ws / "feat-x" / "repo")
         run = self.epc("sync")
-        self.assertEqual(self.base(41), "main")
-        self.assertIn("owner/repo#41 retargeted from feat/x to main", run.stdout)
+        self.assertEqual(self.base(41), "feat/x")
+        self.assertIn("owner/repo#41: its base feat/x merged; retarget it: gh pr edit 41 -R owner/repo --base main\n", run.stdout)
 
-    def test_epc_sync_retargets_a_pr_whose_base_merged_through_a_pr_with_no_feature_line(self):
+    def test_epc_sync_names_the_retarget_of_a_pr_whose_base_merged_through_a_pr_with_no_feature_line(self):
         self.workspace("repo")
         self.feature_issue(number=16, branch="feat/w")
         self.feature_issue(number=17, body="- Base: #16")
         self.host.pull(REPO, 41, "alice", head="feat/w", merged=True)
         self.host.pull(REPO, 42, "alice", base="feat/w", head="feat/x", body="- Feature: #17")
         run = self.epc("sync")
-        self.assertEqual(self.base(42), "main")
-        self.assertIn("owner/repo#42 retargeted from feat/w to main", run.stdout)
+        self.assertEqual(self.base(42), "feat/w")
+        self.assertIn("owner/repo#42: its base feat/w merged; retarget it: gh pr edit 42 -R owner/repo --base main\n", run.stdout)
 
-    def test_epc_sync_retargets_through_two_merged_bases_rooted_on_a_branch_other_than_the_default(self):
+    def test_epc_sync_names_the_retarget_through_two_merged_bases_rooted_on_a_branch_other_than_the_default(self):
         self.workspace("repo")
         self.host.issue(REPO, 16, "alice", title="`feat/w`: a base", state="closed")
         self.feature_issue(number=17)
         self.host.pull(REPO, 41, "alice", base="develop", head="feat/w", body="- Feature: #16", merged=True)
         self.host.pull(REPO, 40, "alice", base="feat/w", head="feat/x", body="- Feature: #17", merged=True)
         self.host.pull(REPO, 42, "alice", base="feat/x", head="feat/y", body="- Feature: #18")
-        self.epc("sync")
-        self.assertEqual(self.base(42), "develop")
+        run = self.epc("sync")
+        self.assertIn("owner/repo#42: its base feat/x merged; retarget it: gh pr edit 42 -R owner/repo --base develop\n", run.stdout)
 
-    def test_epc_sync_retargets_a_pr_whose_base_merged_with_no_feature_line_into_the_branch_its_stated_base_gave_way_to(self):
+    def test_epc_sync_names_the_retarget_of_a_pr_whose_base_merged_with_no_feature_line_into_the_branch_its_stated_base_gave_way_to(self):
         self.workspace("repo")
         self.feature_issue(number=15, branch="feat/u")
         self.host.issue(REPO, 16, "alice", title="`feat/v`: a base", body="- Base: #15", state="closed")
@@ -1244,10 +1404,9 @@ class SettleTest(HostCase):
         self.host.pull(REPO, 41, "alice", base="feat/u", head="feat/w", merged=True)
         self.host.pull(REPO, 42, "alice", base="feat/w", head="feat/x", body="- Feature: #18")
         run = self.epc("sync")
-        self.assertEqual(self.base(42), "feat/u")
-        self.assertIn("owner/repo#42 retargeted from feat/w to feat/u", run.stdout)
+        self.assertIn("owner/repo#42: its base feat/w merged; retarget it: gh pr edit 42 -R owner/repo --base feat/u\n", run.stdout)
 
-    def test_epc_sync_retargets_a_pr_of_a_repo_without_a_primary_checkout_by_the_hosts_default_branch(self):
+    def test_epc_sync_names_the_retarget_of_a_pr_of_a_repo_without_a_primary_checkout_by_the_hosts_default_branch(self):
         self.host.repo(LIB, default="trunk")
         self.host.permission(LIB, "alice", "write")
         self.workspace("repo", "lib")
@@ -1258,30 +1417,28 @@ class SettleTest(HostCase):
         run = self.epc("sync", ok=False)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertIn("holds no checkout of lib", run.stdout + run.stderr)
-        self.assertEqual(self.host.pulls[LIB][6]["base"]["ref"], "trunk")
-        self.assertIn("owner/lib#6 retargeted from feat/w to trunk", run.stdout)
+        self.assertIn("owner/lib#6: its base feat/w merged; retarget it: gh pr edit 6 -R owner/lib --base trunk\n", run.stdout)
 
-    def test_epc_sync_retargets_in_a_checkout_that_cannot_read_origins_default_branch(self):
+    def test_epc_sync_names_the_retarget_in_a_checkout_that_cannot_read_origins_default_branch(self):
         self.stacked()
         primary = self.ws / "main" / "repo"
         git("remote", "set-head", "origin", "-d", cwd=primary)
         git("remote", "set-url", "origin", str(self.ws / ".remotes" / "gone.git"), cwd=primary)
         run = self.epc("sync", ok=False)
-        self.assertEqual(self.base(42), "main", run.stdout + run.stderr)
         self.assertNotIn("cannot read the default branch", run.stderr)
-        self.assertIn("owner/repo#42 retargeted from feat/x to main", run.stdout)
+        self.assertIn("owner/repo#42: its base feat/x merged; retarget it: gh pr edit 42 -R owner/repo --base main\n", run.stdout)
 
-    def test_epc_sync_retargets_through_two_merged_bases(self):
+    def test_epc_sync_names_the_retarget_through_two_merged_bases_and_writes_none(self):
         self.stacked()
         run = self.epc("sync")
-        self.assertEqual(self.base(42), "main")
-        self.assertIn("owner/repo#42 retargeted from feat/x to main", run.stdout)
+        self.assertEqual(self.base(42), "feat/x")
+        self.assertIn("owner/repo#42: its base feat/x merged; retarget it: gh pr edit 42 -R owner/repo --base main\n", run.stdout)
+        self.assertEqual(self.host.writes, [])
 
     def test_epc_sync_leaves_a_pr_whose_base_pr_is_open(self):
         self.stacked(base_state="open")
-        self.epc("sync")
-        self.assertEqual(self.base(42), "feat/x")
-        self.assertNotIn(f"/repos/{REPO}/pulls/42", [path for path, _ in self.host.writes])
+        run = self.epc("sync")
+        self.assertNotIn("owner/repo#42", run.stdout)
 
     def test_epc_sync_leaves_a_pr_whose_base_is_a_branch_name_reused_after_an_earlier_features_merged_pr(self):
         self.workspace("repo")
@@ -1289,28 +1446,27 @@ class SettleTest(HostCase):
         self.host.pull(REPO, 10, "alice", head="feat/x", body="- Feature: #5", merged=True)
         self.feature_issue(number=17)
         self.host.pull(REPO, 42, "alice", base="feat/x", head="feat/y", body="- Feature: #18")
-        self.epc("sync")
-        self.assertEqual(self.base(42), "feat/x")
+        run = self.epc("sync")
+        self.assertNotIn("retarget", run.stdout)
 
     def test_epc_sync_reads_a_merged_pr_whose_feature_line_names_a_gone_issue_as_one_without_the_line(self):
         self.workspace("repo")
         self.feature_issue(number=17)
         self.host.pull(REPO, 10, "alice", head="feat/w", body="- Feature: #99", merged=True)
         self.host.pull(REPO, 42, "alice", base="feat/w", head="feat/x", body="- Feature: #17")
-        self.epc("sync")
-        self.assertEqual(self.base(42), "feat/w")
+        run = self.epc("sync")
+        self.assertNotIn("retarget", run.stdout)
 
-    def test_epc_sync_closes_a_feature_issue_whose_pr_merged(self):
+    def test_epc_sync_names_a_feature_issue_whose_pr_merged_with_gh_issue_close_and_closes_nothing(self):
         self.workspace("repo")
         self.feature_issue()
         self.epc("worktree", "add", "feat/x")
         self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #18", merged=True)
         run = self.epc("sync")
-        self.assertEqual((self.host.answers[ISSUE]["state"], self.host.answers[ISSUE]["state_reason"]),
-                         ("closed", "completed"))
-        self.assertIn("owner/repo#18 closed: its PR merged", run.stdout)
+        self.assertIn(CLOSE_18, run.stdout)
+        self.assertFalse(self.closed())
 
-    def test_epc_sync_closes_a_features_issue_once_its_pr_merged_while_the_same_branchs_issue_in_another_repo_stays_open_with_its_pr(self):
+    def test_epc_sync_names_a_features_issue_once_its_pr_merged_and_not_the_same_branchs_issue_in_another_repo_with_its_open_pr(self):
         self.workspace("repo", "lib")
         self.feature_issue()
         self.feature_issue(number=4, repo=LIB)
@@ -1318,16 +1474,53 @@ class SettleTest(HostCase):
         self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #18", merged=True)
         self.host.pull(LIB, 3, "alice", head="feat/x", body="- Feature: #4")
         run = self.epc("sync")
-        self.assertTrue(self.closed(), run.stdout)
-        self.assertEqual(self.host.answers[f"/repos/{LIB}/issues/4"]["state"], "open")
+        self.assertIn(CLOSE_18, run.stdout)
+        self.assertNotIn("owner/lib#4", run.stdout)
 
-    def test_epc_sync_keeps_a_feature_issue_whose_only_pr_closed_unmerged(self):
+    def test_epc_sync_names_a_feature_whose_pr_closed_unmerged_its_worktree_and_the_fixes(self):
         self.workspace("repo")
         self.feature_issue()
         self.epc("worktree", "add", "feat/x")
-        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #18", state="closed")
-        self.epc("sync")
-        self.assertFalse(self.closed())
+        self.commit(self.ws / "feat-x" / "repo", "feat: work\n\nTask: repo#18.1")
+        git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat-x" / "repo")
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #18", state="closed")
+        run = self.epc("sync")
+        self.assertIn(f"owner/repo#40, the PR of feat/x, closed unmerged; its worktree {self.ws / 'feat-x' / 'repo'}: "
+                      "reopen it: gh pr reopen 40 -R owner/repo, or epc worktree remove feat/x then "
+                      "epc plan move 18 --backlog, or epc plan cancel 18 --reason <text>\n", run.stdout)
+        self.assertNotIn("close it", run.stdout)
+        self.assertNotIn("has no PR", run.stdout)
+        self.assertTrue((self.ws / "feat-x" / "repo").exists())
+
+    def test_epc_sync_names_a_patchs_pr_closed_unmerged_with_reopening_it_or_epc_task_cancel(self):
+        self.workspace("repo")
+        self.epc("worktree", "add", "feat/x")
+        head = self.commit(self.ws / "feat-x" / "repo", "fix: mend\n\nTask: repo#0.1")
+        git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat-x" / "repo")
+        self.host.pull(REPO, 30, "alice", head="feat/x", state="closed", sha=head)
+        run = self.epc("sync")
+        self.assertIn(f"owner/repo#30, the PR of feat/x, closed unmerged; its worktree {self.ws / 'feat-x' / 'repo'}: "
+                      "reopen it: gh pr reopen 30 -R owner/repo, or epc task cancel repo#0.1 feat/x --reason <text>\n",
+                      run.stdout)
+
+    def test_epc_sync_names_nothing_for_a_feature_whose_pr_merged_or_one_with_an_open_pr(self):
+        self.workspace("repo")
+        self.feature_issue(body="## Tasks\n\n- [x] repo#18.1 First: 0123456789ab")
+        self.feature_issue(number=19, branch="feat/y", body="## Tasks\n\n- [x] repo#19.1 First: 0123456789ab")
+        for branch, number, pull in (("feat/x", 18, 40), ("feat/y", 19, 41)):
+            self.epc("worktree", "add", branch)
+            checkout = self.ws / branch.replace("/", "-") / "repo"
+            self.commit(checkout, f"feat: work\n\nTask: repo#{number}.1")
+            git("push", "-q", "-u", "origin", branch, cwd=checkout)
+            self.host.pull(REPO, pull, "alice", head=branch, body=f"- Closes #{number}", merged=branch == "feat/x")
+        git("push", "-q", "origin", "feat/x:main", cwd=self.ws / "feat-x" / "repo")
+        self.host.answers[ISSUE]["state"] = "closed"
+        run = self.epc("sync")
+        self.assertFalse((self.ws / "feat-x").exists(), run.stdout)
+        for named in ("#18", "#19", "#40", "#41", "has no PR", "closed unmerged", "close it", "retarget", "landed as"):
+            with self.subTest(named=named):
+                self.assertNotIn(named, run.stdout)
+        self.assertEqual(self.host.writes, [])
 
     def test_epc_sync_keeps_a_new_feature_issue_open_beside_an_earlier_features_merged_pr_on_the_same_branch_name(self):
         self.workspace("repo")
@@ -1335,18 +1528,18 @@ class SettleTest(HostCase):
         self.host.pull(REPO, 10, "alice", head="feat/x", body="- Feature: #5", merged=True)
         self.feature_issue()
         self.epc("worktree", "add", "feat/x")
-        self.epc("sync")
-        self.assertFalse(self.closed())
+        run = self.epc("sync")
+        self.assertNotIn("close it", run.stdout)
 
-    def test_epc_sync_keeps_a_feature_issue_with_an_unchecked_item_under_needs_attention(self):
+    def test_epc_sync_names_no_merged_feature_issue_with_an_unchecked_item_under_needs_attention(self):
         self.workspace("repo")
         self.feature_issue(body="## Needs attention\n\n- [x] Pick a name\n- [ ] Approve the design")
         self.epc("worktree", "add", "feat/x")
         self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #18", merged=True)
-        self.epc("sync")
-        self.assertFalse(self.closed())
+        run = self.epc("sync")
+        self.assertNotIn("close it", run.stdout)
 
-    def test_epc_sync_closes_an_issue_whose_folder_was_already_removed_once_its_needs_attention_item_is_checked(self):
+    def test_epc_sync_names_an_issue_whose_folder_was_already_removed_once_its_needs_attention_item_is_checked(self):
         self.workspace("repo")
         self.feature_issue(body="## Needs attention\n\n- [ ] Approve the design")
         self.epc("worktree", "add", "feat/x")
@@ -1356,38 +1549,38 @@ class SettleTest(HostCase):
         self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #18", merged=True)
         run = self.epc("sync")
         self.assertFalse((self.ws / "feat-x").exists(), run.stdout)
-        self.assertFalse(self.closed())
+        self.assertNotIn("close it", run.stdout)
         self.host.answers[ISSUE]["body"] = "## Needs attention\n\n- [x] Approve the design"
-        self.epc("sync")
-        self.assertTrue(self.closed())
+        run = self.epc("sync")
+        self.assertIn(CLOSE_18, run.stdout)
+        self.assertFalse(self.closed())
 
-    def test_epc_sync_names_a_forks_retargeted_pr_by_its_number_kind_state_and_author_alone(self):
+    def test_epc_sync_names_a_forks_pr_to_retarget_by_its_number_kind_state_and_author_alone(self):
         self.stacked()
         self.host.permission(REPO, "bob", "read")
         self.host.pull(REPO, 43, "bob", base="feat/x", head="feat/y", head_repo="bob/repo")
         run = self.epc("sync")
-        self.assertEqual(self.base(43), "main")
-        self.assertIn("owner/repo#43 pr (fork) open bob retargeted\n", run.stdout)
-        self.assertNotIn("#43 retargeted from", run.stdout)
+        self.assertIn("owner/repo#43 pr (fork) open bob: its base feat/x merged; retarget it: gh pr edit 43 "
+                      "-R owner/repo --base main\n", run.stdout)
 
     def test_epc_sync_leaves_the_base_of_a_pr_whose_head_is_the_branch_its_base_settles_on(self):
         self.stacked()
         self.host.pull(REPO, 43, "alice", base="feat/x", head="main")
-        self.epc("sync")
-        self.assertEqual(self.base(43), "feat/x")
-        self.assertEqual(self.base(42), "main")
+        run = self.epc("sync")
+        self.assertNotIn("owner/repo#43", run.stdout)
+        self.assertIn("owner/repo#42: its base feat/x merged; retarget it: gh pr edit 42 -R owner/repo --base main\n", run.stdout)
 
-    def test_epc_sync_retargets_no_further_than_a_merged_base_whose_branch_has_an_open_pr(self):
+    def test_epc_sync_names_a_retarget_no_further_than_a_merged_base_whose_branch_has_an_open_pr(self):
         self.stacked()
         self.host.pull(REPO, 43, "alice", head="feat/w", body="- Feature: #16")
-        self.epc("sync")
-        self.assertEqual(self.base(42), "feat/w")
+        run = self.epc("sync")
+        self.assertIn("owner/repo#42: its base feat/x merged; retarget it: gh pr edit 42 -R owner/repo --base feat/w\n", run.stdout)
 
-    def test_epc_sync_retargets_a_stacked_pr_past_a_merged_head_holding_an_untrusted_authors_open_pr(self):
+    def test_epc_sync_names_the_retarget_of_a_stacked_pr_past_a_merged_head_holding_an_untrusted_authors_open_pr(self):
         self.stacked()
         self.host.pull(REPO, 50, "mallory", head="feat/w")
-        self.epc("sync")
-        self.assertEqual(self.base(42), "main")
+        run = self.epc("sync")
+        self.assertIn("owner/repo#42: its base feat/x merged; retarget it: gh pr edit 42 -R owner/repo --base main\n", run.stdout)
 
     def test_epc_sync_refuses_two_open_feature_issues_for_one_branch_in_one_repo_and_closes_neither(self):
         self.workspace("repo")
@@ -1441,13 +1634,13 @@ class StatusTest(HostCase):
         self.assertEqual([self.host.status_name(REPO, number) for number in (33, 18, 19, 20)],
                          ["In progress", "In progress", "Todo", "Done"])
 
-    def test_epc_sync_turns_a_feature_issue_with_a_task_folder_in_progress(self):
+    def test_epc_sync_moves_no_status_of_a_feature_issue_with_a_task_folder(self):
         self.workspace("repo")
         self.feature_issue()
         self.task()
         self.host.set_status(REPO, 18)
         self.epc("sync")
-        self.assertEqual(self.host.status_name(REPO, 18), "In progress")
+        self.assertEqual(self.host.status_name(REPO, 18), "Backlog")
 
     def test_epc_sync_leaves_the_status_of_a_feature_issue_without_a_task(self):
         self.workspace("repo")
@@ -1457,14 +1650,14 @@ class StatusTest(HostCase):
         self.epc("sync")
         self.assertEqual(self.host.status_name(REPO, 18), "Backlog")
 
-    def test_a_feature_issue_turns_done_once_its_prs_merged(self):
+    def test_epc_sync_leaves_the_status_of_a_feature_issue_whose_prs_merged_to_the_hosts_close(self):
         self.workspace("repo")
         self.feature_issue()
         self.host.set_status(REPO, 18, "In review")
         self.epc("worktree", "add", "feat/x")
         self.host.pull(REPO, 40, "alice", head="feat/x", body="- Feature: #18", merged=True)
         self.epc("sync")
-        self.assertEqual(self.host.status_name(REPO, 18), "Done")
+        self.assertEqual(self.host.status_name(REPO, 18), "In review")
 
     def test_a_feature_issue_keeps_its_status_while_a_pr_of_it_is_open(self):
         self.workspace("repo")

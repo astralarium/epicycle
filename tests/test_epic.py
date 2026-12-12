@@ -1,4 +1,5 @@
-"""epc epic refresh and the epics' lists of epc sync against a stub GitHub API on 127.0.0.1."""
+"""epc epic refresh, and epc sync's refresh of a merged feature's epic and its check of the others' lists,
+against a stub GitHub API on 127.0.0.1."""
 
 import json
 import os
@@ -432,17 +433,56 @@ class EpicTest(unittest.TestCase):
             git("push", "-q", str(remote), "main", cwd=source)
             git("clone", "-q", str(remote), str(self.scratch / "main" / name), cwd=self.scratch)
 
-    def test_epc_sync_refreshes_each_epic_an_open_milestone_names(self):
-        self.host.milestone(LIB, 4, "Kit", f"Epic: {REPO}#33")
-        self.host.milestone(LIB, 5, "Old", f"Epic: {REPO}#34", state="closed")
-        self.epic(subs=[self.feature(12, "feat/a")])
+    def merged_folder(self, branch):
+        """The feature folder of branch in repo, its commit pushed to origin's branch and merged into
+        origin's main."""
+        self.epc("worktree", "add", branch, "--repo", "repo")
+        checkout = self.scratch / branch.replace("/", "-") / "repo"
+        (checkout / "work.txt").write_text("work\n")
+        git("add", "work.txt", cwd=checkout)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "feat: work", cwd=checkout)
+        git("push", "-q", "-u", "origin", branch, cwd=checkout)
+        git("push", "-q", "origin", f"{branch}:main", cwd=checkout)
+
+    def test_epc_sync_refreshes_the_epic_of_a_merged_feature_and_leaves_the_other_epics_unwritten(self):
+        self.host.milestone(LIB, 4, "Kit", f"Epic: {REPO}#34")
+        self.epic(subs=[self.feature(12, "feat/a", state="closed")])
         self.host.issue(REPO, 34, "alice", body="Untouched.")
         self.host.sub_issues(REPO, 34)
+        self.host.pull(REPO, 40, "alice", head="feat/a", body="- Closes #12", merged=True, milestone="01 Kit")
+        self.primaries()
+        self.merged_folder("feat/a")
+        run = self.epc("sync")
+        self.assertFalse((self.scratch / "feat-a").exists(), run.stdout)
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "   - #40", "", "## Open items", "",
+                                        "Nothing open."])
+        self.assertEqual(run.stdout.count("owner/repo#33 refreshed"), 1)
+        self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/34"]["body"], "Untouched.")
+        self.assertIn("owner/repo#34: its lists differ from the host's items; refresh them: "
+                      "epc epic refresh owner/repo#34\n", run.stdout)
+
+    def test_epc_sync_whose_merged_prs_go_unread_names_the_epics_refresh_still_reports_the_rest_and_exits_1(self):
+        self.epic(subs=[self.feature(12, "feat/a", state="closed")])
+        self.host.issue(LIB, 7, "alice", body="## Needs attention\n\n- [ ] C")
+        self.primaries()
+        self.merged_folder("feat/a")
+        self.host.deny(f"/repos/{REPO}/pulls", 500, "down")
+        run = self.epc("sync", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertFalse((self.scratch / "feat-a").exists(), run.stdout)
+        self.assertIn("the epic of feat/a of owner/repo went unread: ", run.stderr)
+        self.assertIn("; refresh it: epc epic refresh <epic>", run.stderr)
+        self.assertIn("owner/lib#7 lists an unchecked item and alice is unassigned; assign them: "
+                      "epc issue needs owner/lib#7 --ask <name> <text>\n", run.stdout)
+
+    def test_epc_sync_without_a_merge_writes_no_epic(self):
+        self.epic(subs=[self.feature(12, "feat/a")])
         self.primaries()
         run = self.epc("sync")
-        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "", "## Open items", "", "Nothing open."])
-        self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/34"]["body"], "Untouched.")
-        self.assertEqual(run.stdout.count("owner/repo#33 refreshed"), 1)
+        self.assertEqual(self.body(), "## Aim\n\nThe aim.")
+        self.assertIn("owner/repo#33: its lists differ from the host's items; refresh them: "
+                      "epc epic refresh owner/repo#33\n", run.stdout)
+        self.assertEqual([path for path, _ in self.host.writes], [])
 
     def test_epc_sync_names_the_fix_of_an_epic_an_author_without_write_access_opened_and_no_rerun(self):
         self.host.issue(REPO, 33, "bob", title="The epic", body="## Aim", milestone="01 Kit")

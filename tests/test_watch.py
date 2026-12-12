@@ -1,5 +1,6 @@
 """epc watch against a stub GitHub API on 127.0.0.1, its clock stepped by each wait."""
 
+import contextlib
 import datetime
 import io
 import json
@@ -41,6 +42,7 @@ class WatchTest(unittest.TestCase):
         self.ws = Path(tempfile.mkdtemp(prefix="epicycle-"))
         self.addCleanup(subprocess.run, ["rm", "-rf", str(self.ws)])
         self.workspace(repo=REPO)
+        self.synced = []
         for repo in (REPO, LIB):
             self.host.repo(repo)
             for login in ("alice", "bob"):
@@ -53,11 +55,15 @@ class WatchTest(unittest.TestCase):
             name: {"remotes": {"origin": repo if "://" in repo else f"https://github.com/{repo}.git"}}
             for name, repo in origins.items()}}))
 
-    def watch(self, *steps, prs=(), repo=None, since=None, polls=3):
+    def watch(self, *steps, prs=(), repo=None, since=None, polls=3, synced=None):
         """Runs epc watch at the workspace's root: each wait moves the host's clock 30 s on, runs
-        the next of steps, then moves it 30 s more; polls more waits end a quiet watch.
+        the next of steps, then moves it 30 s more; polls more waits end a quiet watch;
+        synced(cwd, out) stands for epc sync, by default recording cwd in self.synced.
         (the status, stdout's lines, or None for a watch still waiting, stderr)."""
         out, err, waits, start = io.StringIO(), io.StringIO(), [], self.host.now
+
+        def record(cwd, out):
+            self.synced.append(cwd)
 
         def sleep(seconds):
             if len(waits) >= len(steps) + polls:
@@ -71,7 +77,8 @@ class WatchTest(unittest.TestCase):
         with mock.patch.dict(os.environ, self.host.env()):
             try:
                 status = watch.main(list(prs), repo, since and watch.stamp(since), str(self.ws), out=out, err=err,
-                                    sleep=sleep, clock=lambda: 0.0)
+                                    sleep=sleep, clock=lambda: 0.0,
+                                    synced=lambda cwd: (synced or record)(cwd, out))
             except Quiet:
                 return None, None, err.getvalue()
         return status, out.getvalue().splitlines(), err.getvalue()
@@ -123,6 +130,60 @@ class WatchTest(unittest.TestCase):
 
         self.assertEqual(self.changes(change), [
             "owner/repo#3 pr merged: merged", "owner/repo#4 pr open: ready", "owner/repo#5 pr draft: draft"])
+
+    def test_epc_watch_runs_epc_sync_after_it_reports_a_merge_and_no_sync_without_one(self):
+        for number in (3, 4):
+            self.host.pull(REPO, number, "alice", created=at(-60))
+        self.assertEqual(self.changes(lambda: self.host.edit(REPO, 4, draft=True)), ["owner/repo#4 pr draft: draft"])
+        self.assertEqual(self.synced, [])
+        self.assertEqual(self.changes(lambda: self.host.edit(REPO, 3, merged=True)), ["owner/repo#3 pr merged: merged"])
+        self.assertEqual(self.synced, [str(self.ws)])
+
+    def test_epc_watch_prints_since_after_the_output_of_the_epc_sync_a_merge_runs(self):
+        self.host.pull(REPO, 3, "alice", created=at(-60))
+        status, lines, _ = self.watch(lambda: self.host.edit(REPO, 3, merged=True),
+                                      synced=lambda cwd, out: print("synced", file=out))
+        self.assertEqual(status, 0)
+        self.assertEqual(lines[:2], ["owner/repo#3 pr merged: merged", "synced"])
+        self.assertTrue(lines[2].startswith("since "), lines)
+
+    def test_epc_watch_runs_epc_sync_by_default_after_a_merge_fast_forwarding_the_primary_checkout(self):
+        env = {"GIT_CONFIG_GLOBAL": str(ROOT / "tests" / "fixtures" / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
+
+        def git(*args, cwd=self.ws):
+            return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True,
+                                  env={**os.environ, **env}).stdout.strip()
+
+        git("init", "-q", "--bare", "-b", "main", "repo.git")
+        git("clone", "-q", str(self.ws / "repo.git"), "source")
+        git("commit", "-q", "--allow-empty", "-m", "start", cwd=self.ws / "source")
+        git("push", "-q", "origin", "main", cwd=self.ws / "source")
+        git("clone", "-q", str(self.ws / "repo.git"), "main/repo")
+        git("commit", "-q", "--allow-empty", "-m", "merged", cwd=self.ws / "source")
+        git("push", "-q", "origin", "main", cwd=self.ws / "source")
+        self.host.pull(REPO, 3, "alice", created=at(-60))
+        synced = io.StringIO()
+
+        def default(cwd, out):
+            with contextlib.redirect_stdout(synced):
+                watch.run_sync(cwd)
+
+        with mock.patch.dict(os.environ, env):
+            status, lines, err = self.watch(lambda: self.host.edit(REPO, 3, merged=True), synced=default)
+        self.assertEqual((status, err), (0, ""))
+        self.assertEqual(lines[0], "owner/repo#3 pr merged: merged")
+        self.assertIn(f"epc: fast-forwarded {self.ws.resolve() / 'main' / 'repo'} to origin/main", synced.getvalue())
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.ws / "main" / "repo"),
+                         git("rev-parse", "main", cwd=self.ws / "repo.git"))
+
+    def test_epc_watch_names_a_failed_epc_sync_after_a_merge_and_still_prints_since_and_exits_0(self):
+        def failing(cwd, out):
+            raise watch.workspace.Failure("cannot fast-forward main")
+
+        self.host.pull(REPO, 3, "alice", created=at(-60))
+        status, lines, err = self.watch(lambda: self.host.edit(REPO, 3, merged=True), synced=failing)
+        self.assertEqual((status, err), (0, "epc sync: cannot fast-forward main\n"))
+        self.assertTrue(lines[-1].startswith("since "), lines)
 
     def test_epc_watch_reports_a_pr_assigned_to_the_user(self):
         self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))

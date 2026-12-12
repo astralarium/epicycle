@@ -604,38 +604,44 @@ class NeedsTest(WriteCase):
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         return run
 
-    def test_epc_sync_assigns_the_user_to_a_pr_with_an_unchecked_item_and_unassigns_them_from_one_whose_items_are_all_checked(self):
+    def test_epc_sync_names_an_item_whose_assignment_differs_with_epc_pr_needs_ask_or_gh_remove_assignee_writing_nothing(
+            self):
         self.sync_workspace()
         self.host.pull(REPO, 8, "alice", head="feat/a", draft=True, body=f"{NEEDS}- [x] A\n- [ ] B")
         self.host.pull(REPO, 9, "alice", head="feat/b", draft=True, assignees=["alice", "bob"],
                        body=f"{NEEDS}- [x] A")
+        self.host.issue(REPO, 7, "alice", body=f"{NEEDS}- [ ] C")
         run = self.sync()
-        self.assertEqual(self.assignees(), ["alice"])
-        self.assertEqual(self.assignees(f"/repos/{REPO}/issues/9"), ["bob"])
-        self.assertIn("owner/repo#8 assigned alice", run.stdout)
-        self.assertIn("owner/repo#9 unassigned alice", run.stdout)
+        self.assertEqual(self.assignees(), [])
+        self.assertEqual(self.assignees(f"/repos/{REPO}/issues/9"), ["alice", "bob"])
+        self.assertIn("owner/repo#8 lists an unchecked item and alice is unassigned; assign them: "
+                      "epc pr needs 8 --ask <name> <text>\n", run.stdout)
+        self.assertIn("owner/repo#7 lists an unchecked item and alice is unassigned; assign them: "
+                      "epc issue needs 7 --ask <name> <text>\n", run.stdout)
+        self.assertIn("owner/repo#9 lists no unchecked item and alice is assigned; unassign them: "
+                      "gh pr edit 9 -R owner/repo --remove-assignee alice\n", run.stdout)
+        self.assertEqual(self.host.writes, [])
 
-    def test_epc_sync_keeps_the_assignee_of_an_item_whose_needs_attention_holds_no_list(self):
+    def test_epc_sync_names_no_assignment_of_an_item_whose_needs_attention_holds_no_list(self):
         self.sync_workspace()
         self.host.pull(REPO, 8, "alice", draft=True, assignees=["alice"], body=f"{NEEDS}Nothing: agents are working.")
         self.host.issue(REPO, 7, "alice", body="No section.")
-        self.sync()
-        self.assertEqual(self.assignees(), ["alice"])
-        self.assertEqual(self.assignees(f"/repos/{REPO}/issues/7"), [])
+        run = self.sync()
+        self.assertNotIn("assign", run.stdout)
 
-    def test_epc_sync_assigns_no_one_to_an_item_with_a_needs_attention_list_that_an_author_without_write_access_opened(self):
+    def test_epc_sync_names_no_item_with_a_needs_attention_list_that_an_author_without_write_access_opened(self):
         self.sync_workspace()
         self.host.issue(REPO, 7, "mallory", body=f"{NEEDS}- [ ] Look here")
-        self.sync()
-        self.assertEqual(self.assignees(f"/repos/{REPO}/issues/7"), [])
+        run = self.sync()
+        self.assertNotIn("#7", run.stdout)
 
-    def test_epc_sync_warns_and_leaves_assignment_alone_with_a_bots_token(self):
+    def test_epc_sync_warns_and_leaves_assignment_unchecked_with_a_bots_token(self):
         self.sync_workspace()
         self.host.login = "ci[bot]"
         self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}- [ ] B")
         run = self.sync()
-        self.assertEqual(self.assignees(), [])
-        self.assertIn("epc: left assignment alone: the token is a bot's or has no login", run.stdout)
+        self.assertIn("epc: left assignment unchecked: the token is a bot's or has no login", run.stdout)
+        self.assertNotIn("#8", run.stdout)
 
 
 class DecideTest(WriteCase):

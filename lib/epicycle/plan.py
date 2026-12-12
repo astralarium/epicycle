@@ -458,8 +458,8 @@ def patch_of(session, ws, names, ref):
     issue = tracking.Issues(session, [pull.repo]).feature(pull.head, pull.repo)
     made = issue if issue is not None and made_from(issue, name, commit) else None
     if issue is not None and made is None:
-        raise items.Failure(f"{pull.head} has the feature issue {issue.reference}; epc sync gives {pull.reference} "
-                            "its Closes line")
+        raise items.Failure(f"{pull.head} has the feature issue {issue.reference}; add the line - Closes #{issue.number} "
+                            f"to {pull.reference}'s body: gh pr edit {pull.number} -R {pull.repo} --body-file <file>")
     held = membership.feature_named(pull)
     if held is not None and (made is None or key(held) != made.key):
         ref = short(*held, pull.repo)
@@ -893,7 +893,7 @@ def cancel(text, reason, cwd=".", out=sys.stdout):
         merged = next((pull for pull in session.head_pulls(issue.repo, branch, "closed")
                        if pull.state == "merged" and membership.belongs(session, pull, issue)), None)
         if merged is not None:
-            fix = f"close {issue.reference} with epc sync"
+            fix = f"close it: gh issue close {issue.number} -R {issue.repo}"
             if body.pending(issue.body):
                 fix = (f"check its open items: epc issue needs {fix_ref(names, (issue.repo, issue.number))} "
                        f"--done <name>, then {fix}")

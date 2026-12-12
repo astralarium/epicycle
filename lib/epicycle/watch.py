@@ -3,7 +3,9 @@ per change, then `since <time>`, and exits 0.
 
 A change: a state (merged, closed, reopened, ready, draft), the assignees, a box checked under Needs
 attention, a comment, review or review comment by an author with write access, a PR's pending checks
-finished, a new item by an author with write access. A body edit alone is none.
+finished, a new item by an author with write access. A body edit alone is none. After the lines of
+a change holding a merge, it runs `epc sync` in the workspace, then prints `since <time>`; a failed
+sync prints its error and the exit stays 0.
 
 The start reads each repo's open items (with --pr, the PRs named) and each open PR's checks. Each
 interval one request per repo lists the items the host stamped since the last lists; once every list
@@ -35,7 +37,7 @@ import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from epicycle import body, config, items, layout, provider
+from epicycle import body, config, items, launcher, layout, provider, workspace
 
 START = 30
 CEILING = 300
@@ -115,6 +117,7 @@ class Watch:
     def __init__(self, session, given):
         self.session, self.given, self.targets = session, given, []
         self.began = self.since = self.window = None
+        self.merged = False  # whether a line printed names a merge
 
     def host_time(self, moment):
         """moment, the host's time at an answer; refuses an answer without one."""
@@ -212,6 +215,7 @@ class Watch:
                 whats += [f"checked {text}" for text in sorted(then[0] & now[1])]
         whats += [f"{part.kind} by {part.author}" for part in session.parts(details, self.since)
                   if part.time < upper and self.trusted(details, part.author)]
+        self.merged = self.merged or "merged" in whats
         return [self.line(details, what) for what in dict.fromkeys(whats)]
 
     def settle(self, details, checks, before, upper, lines, lower=None):
@@ -306,10 +310,18 @@ def targets_of(prs, repo_option, cwd, err):
     return out
 
 
+def run_sync(cwd):
+    """Runs epc sync in the workspace holding cwd; none outside one."""
+    if layout.find_workspace(Path(cwd)) is not None:
+        from epicycle import sync
+        sync.sync(cwd)
+
+
 def main(prs=(), repo_option=None, since=None, cwd=".", out=sys.stdout, err=sys.stderr, sleep=time.sleep,
-         clock=time.monotonic, schedule=interval):
-    """Watches until a change, printing a line per change and the time a following watch resumes
-    from; since is in the host's format. The exit status."""
+         clock=time.monotonic, schedule=interval, synced=run_sync):
+    """Watches until a change, printing a line per change, running synced(cwd) after a merge, then
+    printing the time a following watch resumes from; since is in the host's format. The exit
+    status."""
     began, session = clock(), None
 
     def attempt(action, *args):
@@ -353,5 +365,12 @@ def main(prs=(), repo_option=None, since=None, cwd=".", out=sys.stdout, err=sys.
         return 1
     for line in lines:
         print(line, file=out)
+    if watch.merged:
+        out.flush()
+        try:
+            synced(cwd)
+        except (workspace.Failure, config.ConfigError, layout.LayoutError, launcher.Failure) as error:
+            print(f"epc sync: {error}", file=err)
+        sys.stdout.flush()
     print(f"since {watch.window}", file=out)
     return 0

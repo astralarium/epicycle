@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 
 # The header's length in lines as it stands; a change that grows the header fails here.
-HEADER_LENGTH = 186
+HEADER_LENGTH = 188
 SECTIONS = ["Install", "Usage", "Commands"]
 COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
             "worktree merge", "worktree check", "worktree remove", "worktree list", "task add", "task edit", "task block",
@@ -205,8 +205,9 @@ class EssentialsTest(KitTest):
         self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
 
     def test_epc_h_names_the_status_writes_of_sync_pr_ready_and_epic_refresh_within_its_recorded_length(self):
-        for words, said in (("sync", "update feature issues, PRs and statuses, and each epic's lists and status, "
-                                     "closing or reopening it"),
+        for words, said in (("sync", "remove merged feature folders and refresh their epics' lists and status, "
+                                     "closing or reopening it. On the host it writes nothing else: it names each task "
+                                     "line, PR, base, issue, assignment or epic's lists that differs, with its fix."),
                             ("pr ready", "Mark the PR ready to merge, its issue In review"),
                             ("epic refresh", "and its status: In progress at a first task, Backlog features Todo; "
                                              "Done, closing it, once all merged")):

@@ -289,7 +289,7 @@ class TaskStartTest(TaskStartCase):
         self.started()
         run = self.epc("task", "start", "repo#12.2", "feat/x", env=DOWN)
         self.assertIn("epc: owner/repo#12 went unread: ", run.stdout)
-        self.assertIn("; repo#12.2 goes on feat/x unchecked: rerun epc sync once the host answers\n", run.stdout)
+        self.assertIn("; repo#12.2 goes on feat/x unchecked: rerun epc task start repo#12.2 feat/x once the host answers\n", run.stdout)
         self.assertEqual(git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2")
         self.assertEqual(self.body(ISSUE), BODY)
 

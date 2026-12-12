@@ -1,24 +1,23 @@
-"""`epc sync`: brings a workspace's checkouts up to date and clears what has landed.
+"""`epc sync`: brings a workspace's checkouts up to date, clears what has landed and reports what
+differs on the code host.
 
 Brings the disk to the workspace's config: first clones each listed repo whose primary checkout is
 missing, with its shims and setup, and reports a checkout the config omits. In each repo with its
 primary checkout: repairs the linked worktrees at the layout's places, as after a move of the
 workspace; fetches origin and fast-forwards the primary checkout to its upstream. Then rewrites the
-harness (lib/epicycle/harness.py) from the primaries as they now stand. On GitHub: moves the
-feature issues' task lines and statuses forward, opens the PR of each pushed feature branch that
-has none, retargets each open PR whose base PR merged and closes each feature issue whose PR
-merged (lib/epicycle/tracking.py), assigns the user to each open item whose Needs attention holds
-an unchecked box and unassigns them where its list holds none (lib/epicycle/items.py), then
-refreshes the lists and statuses of each epic an open milestone names (lib/epicycle/epic.py). Then
-removes each feature folder whose branches all merged into origin's default branch or their base as
-origin holds it (a repo without an origin: its local branches), with its peers and landed task
-folders, as `epc worktree remove` does; a folder holding a branch at its start commit, one without
-a start commit, or one tracking no upstream in a repo with an origin, stays. Moves each clean peer
-of a feature folder left to origin's default branch and deletes each version folder no pin names.
-Then adds and fetches each listed remote a primary lacks, reporting a remote whose URL differs and
-one the config omits, changing neither; gives each feature and task folder made with the default
-peers the peers it lacks; and runs each repo's prune from its primary checkout. A failure is
-reported and the rest runs; a refused folder stays.
+harness (lib/epicycle/harness.py) from the primaries as they now stand. Then removes each feature
+folder whose branches all merged into origin's default branch or their base as origin holds it (a
+repo without an origin: its local branches), with its peers and landed task folders, as
+`epc worktree remove` does; a folder holding a branch at its start commit, one without a start
+commit, or one tracking no upstream in a repo with an origin, stays. Moves each clean peer of a
+feature folder left to origin's default branch and deletes each version folder no pin names. On
+GitHub: refreshes the lists and status of each epic whose feature's folder it removed, the epic of
+that feature's merged PR (lib/epicycle/epic.py); writes nothing else, naming each mismatch with its
+fix: a task line, PR, base or open feature issue (lib/epicycle/tracking.py), an assignment
+(lib/epicycle/items.py), another epic's lists. Then adds and fetches each listed remote a primary
+lacks, reporting a remote whose URL differs and one the config omits, changing neither; gives each
+feature and task folder made with the default peers the peers it lacks; and runs each repo's prune
+from its primary checkout. A failure is reported and the rest runs; a refused folder stays.
 """
 
 import shutil
@@ -292,12 +291,33 @@ def unlisted_checkouts(ws):
                   "repos, or move it out")
 
 
-def host_steps(ws, listed):
-    """For each provider serving a repo of ws: the feature issues' task lines, the features' PRs,
-    retargeting and closing, assignment, then the epics' lists; warns once for a provider without a token.
-    Returns the failures."""
-    features = {branch: task_names(ws, folder, branch, listed)
-                for folder, (branch, _) in feature_folders(ws, listed).items() if branch is not None}
+def merged_epics(session, ws, branches):
+    """(the epic, (owner/repo, number), of the newest merged PR by a writer of each of branches in
+    each of ws's repos session serves (tracking.epic_of); the failures, each naming the refresh)."""
+    found, failed = [], []
+    for repo in ws.repos:
+        host, own = tracking.served(ws, repo)
+        if host is not session.host:
+            continue
+        for branch in branches:
+            try:
+                pull = next((pull for pull in reversed(session.head_pulls(own, branch))
+                             if pull.state == "merged" and session.trusted(pull.repo, pull.author)), None)
+                held = pull and tracking.epic_of(session, pull)
+            except provider.HostError as error:
+                failed.append(f"the epic of {branch} of {own} went unread: {error}; refresh it: "
+                              "epc epic refresh <epic>")
+                continue
+            if held:
+                found.append(held)
+    return found, failed
+
+
+def host_steps(ws, features, merged):
+    """For each provider serving a repo of ws: refreshes the epics of the merged feature branches
+    merged; names each mismatch of the features, {branch: its task folders}, the PRs, the issues,
+    the assignments and the other epics' lists; warns once for a provider without a token. Returns
+    the failures."""
     failed = []
     for host in provider.PROVIDERS:
         repos = epic.workspace_repos(ws.root, host)
@@ -308,10 +328,12 @@ def host_steps(ws, listed):
         except provider.HostError as error:
             print(f"epc: skipped the host steps of {host.name}: {error}")
             continue
-        failed += tracking.sync_features(ws, session, repos, features)
+        touched, unread = merged_epics(session, ws, merged)
+        failed += unread
+        failed += epic.sync_host(session, repos, touched, sys.stdout)
+        failed += tracking.check_features(ws, session, repos, features)
         sys.stdout.flush()
-        failed += items.sync_assignees(session, repos)
-        failed += epic.sync_host(session, repos, sys.stdout)
+        failed += items.check_assignees(session, repos, len(ws.repos) == 1)
     return failed
 
 
@@ -331,11 +353,12 @@ def sync(cwd=None):
     failed += write_harness(ws)
     sys.stdout.flush()
     listed = {repo: worktree.worktrees(primary) for repo, primary in primaries.items()}
-    failed += host_steps(ws, listed)
-    sys.stdout.flush()
+    folders = feature_folders(ws, listed)
+    features = {branch: task_names(ws, folder, branch, listed) for folder, (branch, _) in folders.items()
+                if branch is not None}
     # Folders fill_peers leaves: those kept as they are, and those whose removal ran, a failed one included.
-    left = set()
-    for folder, (branch, why) in feature_folders(ws, listed).items():
+    left, merged = set(), []
+    for folder, (branch, why) in folders.items():
         removed = False
         if branch is None:
             print(f"epc: kept {ws.root / folder}: {why}")
@@ -346,10 +369,14 @@ def sync(cwd=None):
             if found or removed:
                 left.add(folder)
             if removed:
+                merged.append(branch)
+                features.pop(branch)
                 listed = {repo: worktree.worktrees(primary) for repo, primary in primaries.items()}
         if not removed:
             failed += move_peers(ws, folder)
         sys.stdout.flush()
+    failed += host_steps(ws, features, merged)
+    sys.stdout.flush()
     unused, unread = unused_versions(ws)
     if unread:
         failed.append(f"kept every version folder: {'; '.join(unread)}")

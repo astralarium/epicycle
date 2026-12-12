@@ -18,7 +18,8 @@ then Todo; once every feature merged and no patch is open, the epic issue closes
 which the host shows as Done; a Done epic holding an open feature reopens In progress.
 
 Usage: epc epic refresh <item> [-R <owner>/<repo>]
-       sync_host(session, repos, out) refreshes each epic an open milestone of repos names.
+       sync_host(session, repos, touched, out) refreshes the epics a merge touched, naming each
+       other one whose lists differ.
 
 Environment: those of epicycle.provider.
 """
@@ -372,20 +373,35 @@ def main(text, repo_option=None, cwd=".", out=sys.stdout):
     return 0
 
 
-def sync_host(session, repos, out):
-    """Refreshes, once each, the epic each open milestone of repos names; the failures."""
-    failed, epics = [], []
+def stale(session, repo, number, repos):
+    """Whether the lists of the epic issue repo#number differ from the host's items, writing nothing;
+    repos as for refresh."""
+    epic = epic_issue(session, repo, number)
+    lists = Refresh(session, epic, [repo, *(other for other in repos if other.lower() != repo.lower())])
+    return lists.edit(epic.body) != epic.body
+
+
+def sync_host(session, repos, touched, out):
+    """Refreshes, once each, the epics of touched, (owner/repo, number) each, then names each other
+    epic an open milestone of repos names whose lists differ, with its refresh; the failures."""
+    failed, epics = [], [ref for index, ref in enumerate(touched) if key(ref) not in map(key, touched[:index])]
     for repo in repos:
         try:
             for milestone in session.milestones(repo, "open"):
                 epics += [ref for ref in epics_named(milestone.description) if key(ref) not in map(key, epics)]
         except provider.HostError as error:
             failed.append(f"the milestones of {repo}: {error}; rerun epc sync")
+    refreshed = set(map(key, touched))
     for epic_repo, number in epics:
+        rerun = f"epc epic refresh {epic_repo}#{number}"
         try:
-            refresh(session, epic_repo, number, repos, out)
+            if key((epic_repo, number)) in refreshed:
+                refresh(session, epic_repo, number, repos, out)
+            elif stale(session, epic_repo, number, repos):
+                print(f"{epic_repo}#{number}: its lists differ from the host's items; refresh them: {rerun}",
+                      file=out, flush=True)
         except provider.HostError as error:
-            failed.append(f"{epic_repo}#{number}: {error}; rerun epc epic refresh {epic_repo}#{number}")
+            failed.append(f"{epic_repo}#{number}: {error}; rerun {rerun}")
         except items.Failure as error:
             failed.append(str(error))
     return failed

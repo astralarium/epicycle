@@ -549,7 +549,8 @@ class PlanAddPullTest(HostCase):
         commit = self.landed_patch()
         self.pulled = PULL_BODY
         self.host.issue(REPO, 20, "alice", title="`fix/y`: another feature", body="## Tasks\n\n- [ ] repo#20.1 x: Planned")
-        self.refused(f"fix/y has the feature issue {REPO}#20; epc sync gives {REPO}#40 its Closes line")
+        self.refused(f"fix/y has the feature issue {REPO}#20; add the line - Closes #20 to {REPO}#40's body: "
+                     f"gh pr edit 40 -R {REPO} --body-file <file>")
         self.host.edit(REPO, 20, state="closed")
         self.pull(commit, body="- Closes #20\n" + PULL_BODY)
         self.pulled = "- Closes #20\n" + PULL_BODY

@@ -107,13 +107,12 @@ What holds these rules:
 ### The host
 
 PRs are the status board: a draft assigned to no one has agents working, a draft with an
-assignee holds an item for the user, a ready PR is ready to merge, and an issue assigned to the
-user is an item due after the merge. That item goes on the epic or a question issue: the feature
-issue closes at the merge.
+assignee holds an item for the user, a ready PR is ready to merge, after its base PR where its
+Needs attention names one, and an issue assigned to the user is an item due after the merge. That
+item goes on the epic or a question issue: the feature issue closes at the merge.
 
 `epc` keeps the bookkeeping; leave it to `epc`: the feature issue's task lines, the feature's
-draft PR, the epic's lists, the issues' statuses, posting the feature issues (`epc plan add`),
-retargeting a PR whose base merged, closing a feature issue once its PR merged.
+draft PR, the epic's lists, the issues' statuses, posting the feature issues (`epc plan add`).
 
 Reach the host through `epc pr view` and `epc issue view` (an item with its comments),
 `epc pr needs` and `epc issue needs` (an item for the user: `--ask <name> <text>` raises it,

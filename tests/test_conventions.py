@@ -287,10 +287,11 @@ class DeliveryModelTest(unittest.TestCase):
     def setUp(self):
         self.block = " ".join(CONVENTIONS.split())
 
-    def test_the_conventions_block_names_the_status_boards_states(self):
+    def test_the_conventions_block_names_the_status_boards_states_a_ready_stacked_pr_merging_after_its_base_pr(self):
         self.assertIn("PRs are the status board: a draft assigned to no one has agents working, a draft with an "
-                      "assignee holds an item for the user, a ready PR is ready to merge, and an issue assigned to "
-                      "the user is an item due after the merge.", self.block)
+                      "assignee holds an item for the user, a ready PR is ready to merge, after its base PR where its "
+                      "Needs attention names one, and an issue assigned to the user is an item due after the merge.",
+                      self.block)
 
     def test_the_conventions_block_names_a_task_by_its_repo_and_its_branch_and_trailer_by_that_id(self):
         self.assertIn("A task `<repo>#<n>.<k>`, task `<k>` of the repo's feature issue `<n>`, is a branch "
@@ -313,11 +314,12 @@ class DeliveryModelTest(unittest.TestCase):
                  for path in files for match in names.finditer(" ".join(path.read_text(errors="replace").split()))]
         self.assertEqual(found, [])
 
-    def test_the_conventions_block_lists_what_epc_does_for_agents_closing_a_feature_issue_once_its_pr_merged(self):
+    def test_the_conventions_block_lists_what_epc_does_for_agents_leaving_the_retarget_and_the_close_to_the_host(self):
         self.assertIn("`epc` keeps the bookkeeping; leave it to `epc`: the feature issue's task lines, the feature's "
-                      "draft PR, the epic's lists, the issues' statuses, posting the feature issues (`epc plan add`), "
-                      "retargeting a PR whose base merged, closing a feature issue once its PR merged.",
+                      "draft PR, the epic's lists, the issues' statuses, posting the feature issues (`epc plan add`).",
                       self.block)
+        self.assertNotIn("retargeting", self.block)
+        self.assertIn("the feature issue closes at the merge", self.block)
 
     def test_the_conventions_blocks_bookkeeping_names_the_issues_statuses_and_posting_the_feature_issues_with_epc_plan_add(
             self):

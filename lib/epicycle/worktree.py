@@ -15,7 +15,8 @@ default branch and its base hold its commits, or, through `epc worktree remove <
 head of its PR closed unmerged holds them; a task once its feature branch holds them. Each goes with
 its branch, its folder's peers and the folders it leaves empty. A cancelled task, or a dropped
 merge, goes with its work (discard). A landing builds and commits the task's one commit in the task
-worktree, then fast-forwards the feature worktree to it; a merge builds its merge commit alike, in
+worktree, then fast-forwards the feature worktree to it; a landed task's finish lands nothing again,
+redoing the push, line and PR that wait; a merge builds its merge commit alike, in
 the task worktree of the task `merge`. A check runs check.merge in a feature worktree and records the
 head it passed on in the branch's config.
 """
@@ -795,13 +796,9 @@ def closed_pull(ws, repo, branch):
     if host is None:
         return None
     try:
-        session = provider.session_of(host)
-        pulls = [pull for pull in session.head_pulls(own, branch) if session.trusted(pull.repo, pull.author)]
+        return tracking.closed_pull(provider.session_of(host), own, branch)
     except provider.HostError:
         return None
-    if not pulls or pulls[-1].state != "closed" or any(pull.state in ("open", "draft") for pull in pulls):
-        return None
-    return pulls[-1]
 
 
 def check_past(primary, target, branch, revs, pull):
@@ -1320,16 +1317,40 @@ def uncommitted(checkout, kind):
     raise ValueError(f"no checkout kind {kind}")
 
 
-def push(primary, feature, landing_at):
-    """Pushes feature from its worktree at landing_at where the repo of primary has an origin;
-    returns the failures."""
+def push(primary, feature, landing_at, fix):
+    """Pushes feature from its worktree at landing_at, else from primary, where the repo of primary has
+    an origin; returns the failures, each ending in fix."""
     if not has_origin(primary):
         return []
     try:
-        shown("push", "-q", "-u", "origin", feature, cwd=landing_at, echo=True)
+        shown("push", "-q", "-u", "origin", feature, cwd=landing_at if landing_at.is_dir() else primary, echo=True)
     except Failure as error:
-        return [f"{error}; push it: git -C {landing_at} push -u origin {feature}"]
+        return [f"{error}; {fix}"]
     return []
+
+
+def unpushed(primary, feature):
+    """Whether origin's feature, as the repo of primary holds it, lacks the head of feature."""
+    ref = f"refs/remotes/origin/{feature}"
+    return not has_ref(primary, ref) or git("rev-list", "-1", f"refs/heads/{feature}", "--not", ref, cwd=primary) != ""
+
+
+def finish_command(task, feature, opening=None, message=False):
+    """The epc task finish of task on feature; opening: a patch's Opening, adding its options;
+    message: with -m <message>, for a landing yet to build."""
+    return (f"epc task finish {task} {shlex.quote(feature)}" + (" -m <message>" if message else "")
+            + (opening.flags if opening is not None else ""))
+
+
+def landed_commit(primary, repo, feature, task):
+    """The newest commit on the first parents of feature in the repo of primary, past its landing
+    branch and base (landed_refs), holding the trailer Task: <task>; None for none or a repo without
+    the branch."""
+    if not has_ref(primary, f"refs/heads/{feature}"):
+        return None
+    refs = landed_refs(primary, repo, feature, None)[0]
+    found = [commit for named, commit, _ in tracking.landings(primary, refs, feature) if named == task]
+    return found[-1] if found else None
 
 
 def land_task(ws, task, message, feature, opening=None):
@@ -1344,7 +1365,7 @@ def land_task(ws, task, message, feature, opening=None):
     primary = layout.path(ws, repo)
     checkout, landing_at = layout.path(ws, repo, feature, task), layout.path(ws, repo, feature)
     branch = task_branch(feature, task)
-    rerun = f"epc task finish {task} {feature} -m <message>" + (" --file <sections>" if opening else "")
+    rerun = finish_command(task, feature, opening, message=True)
     paragraphs = [message, f"Task: {task}"]
     errors = commit_message.check("\n\n".join(paragraphs)) if (checkout / layout.CONFIG).is_file() else []
     if errors:
@@ -1373,15 +1394,33 @@ def land_task(ws, task, message, feature, opening=None):
                 raise Failure(f"{error}; {feature} moved again: land again: {rerun}") from None
             print(f"epc: {feature} moved; building the task again onto its new head")
     print(f"epc: landed task {task} on {feature} as {commit[:12]}")
-    failed = push(primary, feature, landing_at)
-    if failed:
-        print(f"epc: task {task}'s line waits for the push of {feature}; push it, then run epc sync")
-    else:
-        tracking.land(ws, repo, feature, task, commit, tracking.summary(message), opening)
-    try:
-        remove_folders(ws, [feature], task, echo=True, landed=True)
-    except Failure as error:
-        failed.append(str(error))
+    return after_landing(ws, repo, feature, task, commit, tracking.summary(message), opening, True, True)
+
+
+def finish_landed(ws, repo, task, feature, commit, opening=None):
+    """Finishes task of ws's repo, landed on feature as commit, landing nothing again: pushes feature
+    where origin lacks its head, checks the task's line, opens the PR and removes a task folder left."""
+    primary = layout.path(ws, repo)
+    print(f"epc: task {task} landed on {feature} as {commit[:12]} already")
+    title = tracking.summary(git("log", "-1", "--no-show-signature", "--format=%B", commit, cwd=primary))
+    return after_landing(ws, repo, feature, task, commit, title, opening, unpushed(primary, feature), False)
+
+
+def after_landing(ws, repo, feature, task, commit, title, opening, pushing, built):
+    """Pushes feature where pushing, then checks the task's line and opens the PR (tracking.land), then
+    removes the task folder; built: the landing was just built, its folder's merge test skipped. The
+    exit status; a failure raises, naming the epc task finish redoing it."""
+    primary, landing_at = layout.path(ws, repo), layout.path(ws, repo, feature)
+    rerun = finish_command(task, feature, opening)
+    failed = push(primary, feature, landing_at,
+                  f"the push of {feature} waits, its task's line and PR with it: {rerun}") if pushing else []
+    if not failed:
+        tracking.land(ws, repo, feature, task, commit, title, opening, rerun)
+    if layout.path(ws, repo, feature, task).parent.exists():
+        try:
+            remove_folders(ws, [feature], task, echo=True, landed=built)
+        except Failure as error:
+            failed.append(str(error))
     if failed:
         raise Failure("; ".join(failed))
     return 0
@@ -1525,7 +1564,7 @@ def land_merge(ws, repo, feature, checked):
                           f"epc worktree merge --continue {shlex.quote(feature)}") from None
     shown("merge", "-q", "--ff-only", commit, cwd=landing_at, echo=True)
     print(f"epc: landed the merge of {base} on {feature} as {commit[:12]}")
-    failed = push(primary, feature, landing_at)
+    failed = push(primary, feature, landing_at, f"push it: git -C {landing_at} push -u origin {feature}")
     try:
         remove_folders(ws, [feature], MERGE_TASK, echo=True, landed=True)
     except Failure as error:
