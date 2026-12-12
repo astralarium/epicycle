@@ -338,7 +338,8 @@ class ReviewRecordTest(ReviewCase):
     def test_epc_review_record_repo_0_1_fix_y_refuses_naming_the_feature_review_on_its_pr_after_epc_task_finish(self):
         self.refused("record", "repo#0.1", "fix/y", "--worker", self.file("f", FINDINGS),
                      said="repo#0.1 is a patch's task, whose review needs no record; once epc task finish repo#0.1 "
-                          "fix/y -m <message> opens its PR, record its feature review there: epc review record <n>")
+                          "fix/y -m <message> --file <sections> opens its PR, record its feature review there: "
+                          "epc review record <n>")
         self.assertEqual(self.host.writes, [])
 
     def test_epc_review_record_refuses_a_feature_issue_without_an_open_pr_naming_its_first_landing(self):

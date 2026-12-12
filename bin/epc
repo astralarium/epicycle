@@ -74,7 +74,7 @@ epc task edit <task> [--title <title>] [--file <section>]
 epc task block <task> <item>
 epc task unblock <task>
 epc task start <task> [<feature branch>]
-epc task finish <task> [<branch>] -m <message>
+epc task finish <task> [<branch>] -m <message> [--file <sections>] [--epic <item>]
 epc task cancel <task> [<branch>] --reason <text>
 epc task view <task> [<branch>]
   Add lists a Planned task after --after's, else the last, with --file's section; edit rewrites it.
@@ -86,7 +86,8 @@ epc task view <task> [<branch>]
   checked commit of <message> with `Task: <task>`, checks its line, pushes the branch, opens the
   feature's draft PR and removes the task folder. Cancel drops the task folder and branch with their
   work and strikes its line, `Cancelled: <reason>`. A patch's `<repo>#0.1` takes its <branch>. Its
-  cancel drops the patch, commenting the reason on its PR closed unmerged.
+  first finish opens its PR with --file's sections, as pr body writes them, and --epic's Epic line;
+  its cancel drops the patch, commenting the reason on its PR closed unmerged.
 
 epc worktree list
   Print each feature folder's branch, last landed task, commits ahead of its base and open PR by a
@@ -111,8 +112,11 @@ epc issue decide <item> <name> --file <file> [--topic <topic>]
   place of <name>'s, else last, in the <details> group --topic names where the Decisions hold some.
 
 epc pr ready <item> [-R <owner>/<repo>]
+epc pr body <item> --file <sections> [--topic <topic>] [-R <owner>/<repo>]
   Mark the PR ready to merge, its issue In review; ends with its epc watch. Refuses on a failed
   check, a pending check outside the base's required checks, or an unchecked Needs attention item.
+  Body writes the file's Delivers and Verification and each Decision by name, as decide does,
+  keeping epc's lines, Needs attention and the other Decisions; Review comes from the records.
 
 epc review record (<item> | <task> [<branch>]) (--senior <file> | --worker <file>)...
 epc review view <item>
@@ -217,6 +221,7 @@ SUMMARIES = (
     (("pr view", "issue view"), "View PRs or issues"),
     (("pr needs", "issue needs"), "Raise an item for the user"),
     (("issue decide",), "Record a Decision"),
+    (("pr body",), "Write a PR's sections"),
     (("pr ready",), "Mark a PR ready to merge"),
     (("review record",), "Record a review round"),
     (("review view",), "View a review's context"),
@@ -1324,6 +1329,8 @@ def main():
     sub.add_argument("task")
     sub.add_argument("branch", nargs="?")
     sub.add_argument("-m", "--message", required=True)
+    sub.add_argument("--file")
+    sub.add_argument("--epic", metavar="ITEM")
     sub = actions.add_parser("cancel")
     sub.add_argument("task")
     sub.add_argument("branch", nargs="?")
@@ -1356,6 +1363,11 @@ def main():
             sub.add_argument("--topic")
             sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
         if kind == "pr":
+            sub = actions.add_parser("body")
+            sub.add_argument("item")
+            sub.add_argument("--file", required=True)
+            sub.add_argument("--topic")
+            sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
             sub = actions.add_parser("ready")
             sub.add_argument("item")
             sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
@@ -1426,7 +1438,7 @@ def main():
             if args.action == "start":
                 return tasks.start(args.task, args.branch)
             if args.action == "finish":
-                return tasks.finish(args.task, args.message, args.branch)
+                return tasks.finish(args.task, args.message, args.branch, args.file, args.epic)
             if args.action == "cancel":
                 return tasks.cancel(args.task, args.reason, args.branch)
             if args.action == "view":
@@ -1444,6 +1456,8 @@ def main():
                     return items.decide(args.item, args.name, args.file, args.topic, args.repo)
                 if args.action == "ready":
                     return items.ready(args.item, args.repo)
+                if args.action == "body":
+                    return items.pr_body(args.item, args.file, args.topic, args.repo)
                 return items.view(args.command, args.item, args.repo, args.untrusted)
             except items.Failure as error:
                 raise Failure(str(error)) from None

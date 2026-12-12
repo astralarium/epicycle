@@ -63,10 +63,11 @@ once; the rest in plan order. Worktrees: a feature's `epc worktree add <n>`, a p
 4. **Settle.** The implementer answers each blocking finding; the same reviewer confirms, up to
    three rounds. Advisory findings get one pass. A disputed finding closes only on spec text, a test
    or a measurement.
-5. **Land.** `epc task finish <task> -m <message>`. A failed landing leaves the feature branch
-   unchanged: the implementer merges the feature branch into the task branch and fixes it there,
-   the reviewer confirms once, and the landing reruns. Right after the landing opens a patch's
-   PR, write into its body the goal, verification and, where it belongs to an epic, its Epic line.
+5. **Land.** `epc task finish <task> -m <message>`; a patch's first landing adds its PR's goal and
+   verification as `templates/pr.md` orders them, and its epic where it has one:
+   `epc task finish <repo>#0.1 <branch> -m <message> --file <sections> --epic <epic>`. A failed
+   landing leaves the feature branch unchanged: the implementer merges the feature branch into the
+   task branch and fixes it there, the reviewer confirms once, and the landing reruns.
 
 Briefs name the task, `<repo>#<n>.<k>`, or a patch's `<repo>#0.1 <branch>`; `epc task view` prints
 its context: section, worktree, range, rulings and Decisions. A fix brief adds the findings by ID. A
@@ -136,9 +137,8 @@ Work on the repo's own branches. Leave the bookkeeping the conventions block lis
 1. Each of the feature's Decisions that outlives it moves into the repo's docs, through a task,
    or into the epic's Decisions, so briefs point at open issues and docs.
 2. `check.merge`, then the feature review; after its last fix task, `check.merge` on the head.
-3. Make the PR body final from `templates/pr.md`: read it (`epc pr view <n>`) right before
-   the write (`gh pr edit <n> --body-file -`), keeping its Closes and Epic lines, which open it,
-   and its checked boxes. Its Review section holds each ruling with its evidence.
+3. Make the PR body final: `epc pr body <n> --file <sections>`, its sections as `templates/pr.md`
+   orders them; `epc` keeps its lines and boxes and writes Review, each ruling with its reason.
 4. `epc pr ready <n>`; where it refuses on a pending check, `epc watch --pr <n>`, then
    `epc pr ready <n>` again. Once it marks the PR ready, arm the command it prints last.
 5. The user merges; then `epc sync`.

@@ -15,7 +15,8 @@ it, and adds the task worktree from the branch's head (worktree.add_task), its l
 given branch starts it where the issue goes unread, warning. Finish lands it (worktree.land_task).
 Cancel drops its task worktree and branch (worktree.discard), then strikes its line
 `- ~~<task> <title>~~: Cancelled: <reason>`. A patch's task, <repo>#0.1, has no issue: its branch is
-given, else read from its one task folder; its cancel comments the reason on its PR closed unmerged
+given, else read from its one task folder; its first landing opens its PR holding the sections of
+--file and the Epic line of --epic; its cancel comments the reason on its PR closed unmerged
 and drops the patch's worktrees and branches with the task's.
 
 View prints a task's context in one read: its line, feature issue, open or closed, and base, its
@@ -29,7 +30,7 @@ Usage: epc task add (<item> | <branch>) [--after <task>] --title <title> [--file
        epc task block <task> <item>
        epc task unblock <task>
        epc task start <task> [<feature branch>]
-       epc task finish <task> [<branch>] -m <message>
+       epc task finish <task> [<branch>] -m <message> [--file <sections>] [--epic <item>]
        epc task cancel <task> [<branch>] --reason <text>
        epc task view <task> [<branch>]
 
@@ -408,8 +409,9 @@ def start(task, branch=None, cwd=None):
     return 0
 
 
-def check_trailers(task, branch, message):
-    """Refuses a message whose last paragraph holds a Task: trailer, naming the message without it."""
+def check_trailers(task, branch, message, path=None, epic_name=None):
+    """Refuses a message whose last paragraph holds a Task: trailer, naming the message without it
+    and the given path and epic_name; a patch's task without path names --file <sections>."""
     lines = commit_message.message_lines(message, committed=True)
     blank = max((index for index, line in enumerate(lines) if not line.strip()), default=0)
     held = [line for line in lines[blank + 1:] if blank and commit_message.TASK_TRAILER.fullmatch(line)]
@@ -418,21 +420,34 @@ def check_trailers(task, branch, message):
     kept = "\n".join(lines[:blank + 1] + [line for line in lines[blank + 1:] if line not in held]).rstrip()
     command = f"epc task finish {task} " + shlex.join([*([branch] if branch else []), "-m"])
     fix = f"{command} {shlex.quote(kept) if chr(10) not in kept else '<the message without it>'}"
+    if path is not None:
+        fix += f" --file {shlex.quote(str(path))}"
+    elif layout.TASK.fullmatch(task) and layout.task_issue(task) == 0:
+        fix += " --file <sections>"
+    if epic_name is not None:
+        fix += f" --epic {shlex.quote(epic_name)}"
     raise Failure(f"the message holds the trailer `{held[0]}`, which epc adds; drop it: {fix}")
 
 
-def finish(task, message, branch=None, cwd=None):
+def finish(task, message, branch=None, path=None, epic_name=None, cwd=None):
     """Lands task on its feature branch as one commit (worktree.land_task), the branch read as start
     reads it, else from the one task folder of a patch's task or of a task whose issue went unread,
-    warning. Refuses a message holding a Task: trailer, a cancelled or blocked task and a task without
-    its task folder. The exit status."""
-    check_trailers(task, branch, message)
+    warning. A patch's landing that opens its PR writes into it the sections of the file at path and
+    the epic epic_name names (opening). Refuses a message holding a Task: trailer, path or epic_name
+    for a feature's task, a cancelled or blocked task and a task without its task folder. The exit
+    status."""
+    check_trailers(task, branch, message, path, epic_name)
     ws = worktree.load(cwd)
     repo = task_repo_named(ws, task)
-    usage = f"epc task finish {task} <branch> -m <message>"
+    patch = layout.task_issue(task) == 0
+    if not patch and (path is not None or epic_name is not None):
+        raise Failure(f"--file and --epic write a patch's PR; {task} lands on a feature, whose PR takes its sections: "
+                      "epc pr body <n> --file <sections>")
+    sections = items.Sections(path) if path is not None else None
+    usage = f"epc task finish {task} <branch> -m <message>" + (" --file <sections>" if patch else "")
     start_fix = f"start it: epc task start {task}"
     issue = None
-    if layout.task_issue(task) != 0:
+    if not patch:
         try:
             _, issue, titled = tracking.feature_issue(ws, repo, layout.task_issue(task), command=None)
         except tracking.Unread as error:
@@ -451,10 +466,80 @@ def finish(task, message, branch=None, cwd=None):
         if held is not None:
             blocked(task, held[3])
     if not (layout.path(ws, repo, branch, task) / ".git").exists():
-        if issue is None and layout.task_issue(task) == 0:
+        if issue is None and patch:
             start_fix = f"start it: {shlex.join(['epc', 'task', 'start', task, branch])}"
         raise Failure(f"no task folder holds {task} on {branch}; {start_fix}")
-    return worktree.land_task(ws, task, message, branch)
+    found = opening(ws, repo, task, branch, sections, epic_name) if patch else None
+    return worktree.land_task(ws, task, message, branch, found)
+
+
+def opening(ws, repo, task, branch, sections, epic_name):
+    """The tracking.Opening of the PR of branch, a patch's, that the landing of task opens: sections
+    and the epic epic_name names; None where the landing opens none. Refuses a PR to open without
+    sections, sections or epic_name where none opens, an epic no open milestone names, a private
+    repo's epic for a public repo's PR, and reads gone unread."""
+    host, own = tracking.served(ws, repo)
+    given = sections is not None or epic_name is not None
+    if host is None:
+        if given:
+            raise Failure(f"the origin of {repo} is on a host epc has no provider for, so no PR opens; drop --file and "
+                          "--epic")
+        return None
+    primary = layout.path(ws, repo)
+    rerun = f"epc task finish {task} {shlex.quote(branch)} -m <message> --file <sections>" \
+        + (f" --epic {shlex.quote(epic_name)}" if epic_name is not None else "")
+    named = None
+    if epic_name is not None:
+        named = membership.reference(epic_name, own)
+        if named is None:
+            raise Failure(f"--epic takes <n>, <owner>/<repo>#<n> or its URL: {epic_name!r}")
+    try:
+        session = provider.session_of(host)
+        issue = tracking.Issues(session, [own]).feature(branch, own)
+        pulls = [pull for pull in session.head_pulls(own, branch) if membership.feature_named(pull) is None]
+        pull = membership.patch_pull(session, pulls, git("rev-parse", f"refs/heads/{branch}", cwd=primary))
+    except provider.HostError as error:
+        raise Failure(f"the PRs of {branch} went unread: {error}; nothing landed: rerun {rerun} once the host "
+                      "answers") from None
+    held = issue or pull
+    if held is not None and given:
+        what, item = ("the feature issue", "<n>") if issue is not None else ("the PR", tracking.fix_item(ws, pull))
+        raise Failure(f"{branch} has {what} {held.reference}, so the landing opens no PR; drop --file and --epic, then "
+                      f"write the PR's sections: epc pr body {item} --file <sections>")
+    if held is not None:
+        return None
+    if sections is None:
+        raise Failure(f"the landing of {task} opens the PR of {branch}; pass its sections: {rerun}"
+                      + (" [--epic <n>]" if epic_name is None else ""))
+    if named is None:
+        return tracking.Opening(None, sections)
+    try:
+        known, lined = names_epic(session, own, named), tracking.epic_line(session, own, named)
+    except provider.HostError as error:
+        raise Failure(f"the epics of {own} went unread: {error}; nothing landed: rerun {rerun} once the host "
+                      "answers") from None
+    if not known:
+        repos = " or ".join(dict.fromkeys([own, named[0]]))
+        raise Failure(f"--epic {epic_name} names no epic: no open milestone of {repos} holds the line "
+                      f"Epic: {named[0]}#{named[1]}; pass the epic an open milestone names, or drop --epic")
+    if not lined:
+        raise Failure(f"--epic {epic_name} is a private repo's epic and {own} is public; drop --epic")
+    return tracking.Opening(named, sections)
+
+
+def names_epic(session, own, ref):
+    """Whether an open milestone of own or of the epic ref's repo names the epic ref, an (owner/repo,
+    number)."""
+    for repo in {held.lower(): held for held in (own, ref[0])}.values():
+        try:
+            milestones = session.milestones(repo, "open")
+        except provider.HostError as error:
+            if error.status not in epic.GONE:
+                raise
+            continue
+        if any(membership.key(ref) in map(membership.key, epic.epics_named(held.description)) for held in milestones):
+            return True
+    return False
 
 
 def struck(text, reference, task, item, status):
@@ -617,13 +702,14 @@ def feature_view(ws, repo, task, branch):
                               lambda: missing)
     held = task_sections(lines).get(task)
     out += ["", *body.trimmed(lines[held[0]:held[1]])] if held else ["", "section: none"]
-    out += ["", f"task review: {items.plural(len(rounds), 'round')} recorded", *round_lines(rounds, text)]
-    return out + review.decisions(session, issue) + epic_decisions(session, issue)
+    out += ["", f"task review: {items.plural(len(rounds), 'round')} recorded", *review.round_lines(rounds, text)]
+    return out + review.decisions(session, issue) + review.epic_decisions(session, issue)
 
 
 def patch_view(ws, repo, task, branch):
     """The lines of the context of task, a patch's: its worktree, branch and range, its PR, and the
     Decisions of the epic the PR names."""
+    from . import review
     branch = branch or worktree.task_feature(ws, repo, task, f"epc task view {task} <branch>")
     if task != tracking.patch_task(repo):
         tracking.check_patch(ws, repo, branch, task)
@@ -648,7 +734,7 @@ def patch_view(ws, repo, task, branch):
             return f"{task} landed; {tracking.patch_fix(ws, repo, branch, landed=True, held=False)}"
         return f"start it: {shlex.join(['epc', 'task', 'start', task, branch])}"
     out += checkout_lines(ws, repo, branch, task, None, missing)
-    return out + (epic_decisions(session, pull) if pull else [])
+    return out + (review.epic_decisions(session, pull) if pull else [])
 
 
 def checkout_lines(ws, repo, feature, task, reviewed, missing):
@@ -663,30 +749,3 @@ def checkout_lines(ws, repo, feature, task, reviewed, missing):
     head = git("rev-parse", f"refs/heads/{named}", cwd=primary)
     since = reviewed or worktree.task_start(primary, feature, named)
     return out + [f"branch: {named}", f"range: {review.short(since)}..{review.short(head)}"]
-
-
-def round_lines(rounds, text):
-    """A review's rounds: each finding with its ruling, the last round's with its text."""
-    from . import review
-    texts = review.last_texts(text, rounds) if rounds else []
-    out = []
-    for number, held in enumerate(rounds, 1):
-        out.append(f"round {number} ({review.ranges(held).replace('`', '')}):"
-                   + ("" if held["findings"] else " no findings"))
-        for at, finding in enumerate(held["findings"], 1):
-            out.append(f"  {review.finding_line(at, finding)}")
-            if number == len(rounds):
-                out += [f"    {line}".rstrip() for line in texts[at - 1].splitlines()]
-    return out
-
-
-def epic_decisions(session, item):
-    """The lines naming the Decisions of item's epic (tracking.epic_of); none without one."""
-    from . import review
-    found = tracking.epic_of(session, item)
-    if not found:
-        return []
-    try:
-        return review.decisions(session, epic.epic_issue(session, *found))
-    except epic.Misdirected as error:
-        return ["", str(error)]

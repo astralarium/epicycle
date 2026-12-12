@@ -472,15 +472,17 @@ class PlanAddPullTest(HostCase):
         run = self.epc("plan", "add", "33", str(path), ok=False)
         self.assertEqual((run.returncode, run.stderr),
                          (1, f"epc plan add: {path}: fix/y holds the open patch task repo#0.1; land the patch's work: "
-                             "epc task finish repo#0.1 fix/y -m <message>, then give the patch a feature issue: "
-                             "epc plan add 33 --pr <pr>\n"))
+                             "epc task finish repo#0.1 fix/y -m <message> --file <sections>, then give the patch a "
+                             "feature issue: epc plan add 33 --pr <pr>\n"))
         self.assertEqual(self.host.writes, [])
 
     def test_epc_plan_add_of_a_file_whose_branch_holds_a_landed_patch_task_names_epc_plan_add_pr_and_posts_nothing(
             self):
         self.epc("task", "start", "repo#0.1", "fix/y")
         self.commit(self.ws / ".tasks" / "fix-y" / "repo-0.1" / "repo", "wip")
-        self.epc("task", "finish", "repo#0.1", "fix/y", "-m", "fix: y")
+        sections = self.ws / "sections.md"
+        sections.write_text("## Delivers\n\n- y\n")
+        self.epc("task", "finish", "repo#0.1", "fix/y", "-m", "fix: y", "--file", str(sections))
         pull = max(self.host.pulls[REPO])
         path = self.ws / "y.md"
         path.write_text("`fix/y`: y\n\n- Base: `main`\n\n## Tasks\n\n- [ ] repo#N.1 The first: Planned\n")
@@ -560,7 +562,8 @@ class PlanAddPullTest(HostCase):
         self.pull(commit)
         git("worktree", "add", "-q", "-b", "task/fix/y/repo-0.1", str(self.ws / ".tasks" / "fix-y" / "repo-0.1" / "repo"),
             "fix/y", cwd=self.ws / "main" / "repo")
-        self.refused("a task folder holds repo#0.1 of fix/y; land it first: epc task finish repo#0.1 fix/y -m <message>")
+        self.refused("a task folder holds repo#0.1 of fix/y; land it first: epc task finish repo#0.1 fix/y -m <message> "
+                     "--file <sections>")
 
     def test_epc_plan_add_pr_refuses_a_pr_an_author_without_write_access_opened(self):
         commit = self.landed_patch()
@@ -689,7 +692,7 @@ class PlanAddPullTest(HostCase):
         self.pulled = PULL_BODY
         git("push", "-q", "-u", "origin", "fix/y", cwd=self.feature)
         self.refused(f"{REPO}#40 holds no commit of repo#0.1 past main; land the patch's task: "
-                     "epc task finish repo#0.1 fix/y -m <message>")
+                     "epc task finish repo#0.1 fix/y -m <message> --file <sections>")
 
 
 if __name__ == "__main__":

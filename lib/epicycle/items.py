@@ -1,10 +1,11 @@
 """epc pr view and epc issue view: a PR or issue of the code host as text, the text of authors
 without write access left out unless asked for. epc pr needs and epc issue needs: an item for the
 user, a named box under Needs attention and an assignment, and the epc watch that waits on it; its
-answer a Decision. epc issue decide: a Decision of an issue. epc pr ready: a PR whose checks
-passed, or are pending and required by its base branch, and whose Needs attention holds no
-unchecked item, marked ready, its feature issue's status In review, and the epc watch that waits on
-it.
+answer a Decision. epc issue decide: a Decision of an issue. epc pr body: a PR's Delivers,
+Verification and Decisions from a file, its Review from the feature review's record. epc pr ready: a
+PR whose checks passed, or are pending and required by its base branch, and whose Needs attention
+holds no unchecked item, marked ready, its feature issue's status In review, and the epc watch that
+waits on it.
 
 Usage: epc pr view <item> [-R <owner>/<repo>] [--untrusted]
        epc issue view <item> [-R <owner>/<repo>] [--untrusted]
@@ -13,6 +14,7 @@ Usage: epc pr view <item> [-R <owner>/<repo>] [--untrusted]
        epc issue needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])
            [-R <owner>/<repo>]
        epc issue decide <item> <name> --file <file> [--topic <topic>] [-R <owner>/<repo>]
+       epc pr body <item> --file <sections> [--topic <topic>] [-R <owner>/<repo>]
        epc pr ready <item> [-R <owner>/<repo>]
        sync_assignees(session, repos) in epc sync.
 
@@ -242,13 +244,16 @@ def fix_item(details, cwd):
     return details.reference
 
 
-def opened(session, kind, repo, number, command, cwd, on_pr=None):
+def opened(session, kind, repo, number, command, cwd, on_pr=None, usage=None):
     """The Details of the PR or issue (kind) number for epc <kind> <command>; refuses another kind,
-    a PR naming on_pr(details) where given, and one an author without write access opened."""
+    a PR naming on_pr(details) where given, an issue naming usage, and one an author without write
+    access opened."""
     details = session.details(repo, number)
     if details.kind != kind and command == "needs":
         raise Failure(f"{details.reference} is {'a PR' if details.kind == 'pr' else 'an issue'}; "
                       f"run epc {details.kind} needs {fix_item(details, cwd)}")
+    if details.kind != kind and kind == "pr":
+        raise Failure(f"{details.reference} is an issue; epc pr {command} takes a PR: {usage}")
     if details.kind != kind:
         raise Failure(f"{details.reference} is a PR; epc issue {command} takes an issue"
                       + (f"; {on_pr(details)}" if on_pr else ""))
@@ -368,6 +373,106 @@ def decide(item, name, path, topic=None, repo_option=None, cwd=".", out=sys.stdo
         write_decision(session, opened(session, "issue", repo, number, "decide", cwd, on_pr), name, text, topic, out)
     except provider.HostError as error:
         raise Failure(str(error)) from None
+    return 0
+
+
+# The sections of a PR body an agent writes, in order; epc writes Needs attention and Review.
+WRITTEN = ("Delivers", "Verification", body.DECISIONS)
+REVIEW = "Review"
+
+
+class Sections:
+    """The sections of a PR body the file at path holds: Delivers and Verification by name, and its
+    named Decisions. Refuses a section epc writes, an unknown one or one held twice, text ahead of the
+    first, a Decision without a name or with a name held twice, and a Closes, Feature or Epic line."""
+
+    def __init__(self, path):
+        from epicycle import epic, membership
+        flag = f"--file {path}"
+        lines = body.trimmed(body.lines_of(file_text(path, "the PR's sections: ## Delivers, ## Verification"))[0])
+        outside = body.unfenced(lines)
+        for index in outside:
+            line = lines[index].rstrip()
+            if any(pattern.fullmatch(line) for pattern in (membership.CLOSES_LINE, membership.FEATURE_LINE,
+                                                           epic.PULL_EPIC_LINE)):
+                raise Failure(f"{flag} holds the line {line.strip()!r}, which epc writes; drop it")
+        starts = [index for index in outside if body.HEADING.match(lines[index])]
+        if not starts or starts[0] > 0:
+            raise Failure(f"{flag} holds text ahead of its first section; put it under ## Delivers or ## Verification")
+        self.sections = {}
+        for at, start in enumerate(starts):
+            name = lines[start].lstrip("#").strip()
+            if name in (body.NEEDS_ATTENTION, REVIEW):
+                raise Failure(f"{flag} holds the section {name}, which epc writes; drop it")
+            if name not in WRITTEN:
+                raise Failure(f"{flag} holds the section {name!r}; name it {', '.join(WRITTEN)} or drop it")
+            if name in self.sections:
+                raise Failure(f"{flag} holds the section {name} twice; merge them")
+            self.sections[name] = body.trimmed(lines[start + 1:starts[at + 1] if at + 1 < len(starts) else len(lines)])
+        try:
+            self.decisions, unnamed = body.held_decisions("\n".join(lines))
+            for name, held in self.decisions.items():
+                body.decision_lines(name, held)
+            span = body.section(lines, body.DECISIONS)
+            names = [name for name, _, _ in body.decisions(lines, span)[1] if name] if span else []
+        except ValueError as error:
+            raise Failure(f"{flag}: {error}") from None
+        twice = next((name for name in names if names.count(name) > 1), None)
+        if twice is not None:
+            raise Failure(f"{flag} holds the Decision {twice} twice; merge them")
+        if unnamed:
+            raise Failure(f"{flag} holds the Decision {unnamed[0].splitlines()[0]!r} without a name; open it "
+                          "- **<name>.** <text>")
+
+    def __call__(self, text, review=None, topic=None):
+        """text with these sections, Needs attention where it lacks one, these Decisions in place of
+        those of their names, a new one in the topic group topic names, and review, where given, as
+        its Review."""
+        if body.section(body.lines_of(text)[0], body.NEEDS_ATTENTION) is None:
+            text = body.put_first(text, [body.EMPTY_NEEDS])
+        for name in WRITTEN[:2]:
+            if name in self.sections:
+                text = body.with_section(text, name, self.sections[name])
+        for name, held in self.decisions.items():
+            text = body.put_decision(text, name, held, topic)
+        return text if review is None else body.with_section(text, REVIEW, review)
+
+    def names(self):
+        """What these sections write, as words."""
+        return [*(name for name in WRITTEN[:2] if name in self.sections),
+                *(f"Decision {name}" for name in self.decisions)]
+
+
+def review_lines(session, pull):
+    """The lines of pull's Review: the rounds of its feature review's record, each ruling with its
+    reason."""
+    from epicycle import review
+    _, data, _ = review.held_record(review.Review(session, pull, "feature", pull.reference))
+    return review.round_lines(data["rounds"] if data else [], item="- ")
+
+
+def pr_body(item, path, topic=None, repo_option=None, cwd=".", out=sys.stdout):
+    """Writes the sections of the file at path into the PR named item, as Sections places them, a
+    new Decision in the topic group topic names, with its Review from the feature review's record.
+    Refuses Decisions for a feature's PR, whose issue holds them. The exit status."""
+    sections = Sections(path)
+    host, repo, number = resolve(item, repo_option, cwd)
+    try:
+        session = provider.session_of(host)
+        pull = opened(session, "pr", repo, number, "body", cwd,
+                      usage=f"epc pr body <n> --file {shlex.quote(str(path))}")
+        holder = decision_holder(session, pull) if sections.decisions else pull
+        if holder is not pull:
+            raise Failure(f"{pull.reference} is the PR of {holder.reference}, whose Decisions sit on the issue; drop "
+                          f"## Decisions from {path} and write each there: epc issue decide {fix_item(holder, cwd)} "
+                          "<name> --file <file>")
+        review = review_lines(session, pull)
+        written = session.edit_body(repo, number, Edit(pull.reference, sections, review, topic))
+    except provider.HostError as error:
+        raise Failure(f"{error}; rerun once the host answers") from None
+    rounds = sum(1 for line in review if not line.startswith(" "))
+    parts = [*sections.names(), f"Review of {plural(rounds, 'round')}" if rounds else "no Review"]
+    print(f"{pull.reference} {'wrote' if written else 'already holds'}: {', '.join(parts)}", file=out)
     return 0
 
 

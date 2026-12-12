@@ -843,8 +843,10 @@ def task_fixes(task, feature):
     """The fixes of task of feature yet to land: land it, or drop it."""
     if task == MERGE_TASK:
         return f"land it: epc worktree merge --continue {shlex.quote(feature)}, or drop it: {abort_fix(feature)}"
-    named = f"{task} {shlex.quote(feature)}" if layout.task_issue(task) == 0 else task
-    return f"land it: epc task finish {named} -m <message>, or drop it: epc task cancel {named} --reason <text>"
+    patch = layout.task_issue(task) == 0
+    named = f"{task} {shlex.quote(feature)}" if patch else task
+    return (f"land it: epc task finish {named} -m <message>{' --file <sections>' if patch else ''}, or drop it: "
+            f"epc task cancel {named} --reason <text>")
 
 
 def open_tasks(ws, feature, listed):
@@ -1322,18 +1324,19 @@ def push(primary, feature, landing_at):
     return []
 
 
-def land_task(ws, task, message, feature):
+def land_task(ws, task, message, feature, opening=None):
     """Lands task on its feature branch as one commit with the trailer Task: <task>: builds it in
     the task worktree, fast-forwards the feature worktree to it, pushes the feature branch, checks
     the task's line on the feature issue, opens the feature's PR where it has none, a patch's
-    without the issue, and removes the task folder as remove does. A feature that moves during the
-    build takes one rebuild onto its new head. A failed build puts the task worktree back on its
-    branch, the feature branch unchanged. Prints each git command that changes a ref, the index or a
-    worktree."""
+    without the issue, its body as opening gives it, and removes the task folder as remove does. A
+    feature that moves during the build takes one rebuild onto its new head. A failed build puts the
+    task worktree back on its branch, the feature branch unchanged. Prints each git command that
+    changes a ref, the index or a worktree."""
     repo = task_repo(ws, feature, task)
     primary = layout.path(ws, repo)
     checkout, landing_at = layout.path(ws, repo, feature, task), layout.path(ws, repo, feature)
     branch = task_branch(feature, task)
+    rerun = f"epc task finish {task} {feature} -m <message>" + (" --file <sections>" if opening else "")
     paragraphs = [message, f"Task: {task}"]
     errors = commit_message.check("\n\n".join(paragraphs)) if (checkout / layout.CONFIG).is_file() else []
     if errors:
@@ -1352,22 +1355,21 @@ def land_task(ws, task, message, feature):
             if not isinstance(error, Failure):
                 raise
             raise Failure(f"{error}; {feature} stays at {head[:12]}: merge {feature} into {branch} in {checkout}, "
-                          f"fix it there, then land again: epc task finish {task} {feature} -m <message>") from None
+                          f"fix it there, then land again: {rerun}") from None
         try:
             shown("merge", "-q", "--ff-only", commit, cwd=landing_at, echo=True)
             break
         except Failure as error:
             restore(checkout, branch)
             if rebuild:
-                raise Failure(f"{error}; {feature} moved again: land again: "
-                              f"epc task finish {task} {feature} -m <message>") from None
+                raise Failure(f"{error}; {feature} moved again: land again: {rerun}") from None
             print(f"epc: {feature} moved; building the task again onto its new head")
     print(f"epc: landed task {task} on {feature} as {commit[:12]}")
     failed = push(primary, feature, landing_at)
     if failed:
         print(f"epc: task {task}'s line waits for the push of {feature}; push it, then run epc sync")
     else:
-        tracking.land(ws, repo, feature, task, commit, tracking.summary(message))
+        tracking.land(ws, repo, feature, task, commit, tracking.summary(message), opening)
     try:
         remove_folders(ws, [feature], task, echo=True, landed=True)
     except Failure as error:

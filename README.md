@@ -74,6 +74,7 @@ Workspace folder structure:
 | `epc pr view`, `epc issue view`   | View PRs or issues                               |
 | `epc pr needs`, `epc issue needs` | Raise an item for the user                       |
 | `epc issue decide`                | Record a Decision                                |
+| `epc pr body`                     | Write a PR's sections                            |
 | `epc pr ready`                    | Mark a PR ready to merge                         |
 | `epc review record`               | Record a review round                            |
 | `epc review view`                 | View a review's context                          |

@@ -275,7 +275,8 @@ def repo_of(ws, own):
 
 
 def patch_refusal(task, branch):
-    finish = f"epc task finish {task}" + (f" {shlex.quote(branch)}" if branch else "") + " -m <message>"
+    named = f"{task} {shlex.quote(branch)}" if branch else task
+    finish = f"epc task finish {named} -m <message> --file <sections>"
     return (f"{task} is a patch's task, whose review needs no record; once {finish} opens its PR, record its "
             "feature review there: epc review record <n>")
 
@@ -524,6 +525,33 @@ def decisions(session, item):
     return ["", f"Decisions of {item.reference}:" + ("" if held else " none"), *held]
 
 
+def epic_decisions(session, item):
+    """The lines naming the Decisions of item's epic (tracking.epic_of); none without one."""
+    found = tracking.epic_of(session, item)
+    if not found:
+        return []
+    try:
+        return decisions(session, epic.epic_issue(session, *found))
+    except epic.Misdirected as error:
+        return ["", str(error)]
+
+
+def round_lines(rounds, text=None, item=""):
+    """A review's rounds: a line per round, each finding with its ruling indented under it, the last
+    round's with its text where text, the record's comment, is given. item opens each line: a list
+    item's marker, its ranges in backticks."""
+    texts = last_texts(text, rounds) if rounds and text is not None else []
+    out = []
+    for number, held in enumerate(rounds, 1):
+        spans = ranges(held) if item else ranges(held).replace("`", "")
+        out.append(f"{item}round {number} ({spans}):" + ("" if held["findings"] else " no findings"))
+        for at, finding in enumerate(held["findings"], 1):
+            out.append(f"  {item}{finding_line(at, finding)}")
+            if texts and number == len(rounds):
+                out += [f"    {line}".rstrip() for line in texts[at - 1].splitlines()]
+    return out
+
+
 def view(item, cwd=None, out=sys.stdout):
     """Prints the context of the feature or epic review of item: the range since its last round in
     each repo, its rounds' findings and rulings, and the feature's and the epic's Decisions. The exit
@@ -536,28 +564,16 @@ def view(item, cwd=None, out=sys.stdout):
         review = item_review(ws, item, cwd, "view")
         _, data, text = held_record(review)
         rounds = data["rounds"] if data else []
-        texts = last_texts(text, rounds) if rounds else []
         heads = last_heads(rounds)
         lines = [f"{review.holder.reference} {review.label}: {items.plural(len(rounds), 'round')} recorded"]
         for span in review.spans:
             named = "" if len(review.spans) == 1 else f" of {span.repo}"
             lines.append(f"range{named}: {short(heads.get(span.repo.lower(), span.start))}..{short(span.head)}")
-        for number, held in enumerate(rounds, 1):
-            lines.append(f"round {number} ({ranges(held).replace('`', '')}):"
-                         + ("" if held["findings"] else " no findings"))
-            for at, finding in enumerate(held["findings"], 1):
-                lines.append(f"  {finding_line(at, finding)}")
-                if number == len(rounds):
-                    lines += [f"    {line}".rstrip() for line in texts[at - 1].splitlines()]
-        sources = list(review.sources)
-        found = tracking.epic_of(review.session, sources[0]) if review.key == "feature" else None
-        if found:
-            try:
-                sources.append(epic.epic_issue(review.session, *found))
-            except epic.Misdirected as error:
-                lines += ["", str(error)]
-        for source in sources:
+        lines += round_lines(rounds, text)
+        for source in review.sources:
             lines += decisions(review.session, source)
+        if review.key == "feature":
+            lines += epic_decisions(review.session, review.sources[0])
     except provider.HostError as error:
         raise Failure(f"{error}; rerun once the host answers") from None
     print("\n".join(lines), file=out)

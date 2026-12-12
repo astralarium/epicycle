@@ -2,9 +2,10 @@
 checkbox list of its Needs attention section and its Decisions.
 
 Usage: put_marked(body, marker, text) rewrites the marked part; marked(body, marker) reads it;
-section(lines, name) finds a section by its heading; pending(body), boxes(body), put_need(body,
-name, text), put_first(body, lines) and check_need(body, name) read and edit Needs attention;
-put_decision(body, name, text, topic) writes a Decision.
+section(lines, name) finds a section by its heading; with_section(body, name, lines) writes a PR
+body's section; pending(body), boxes(body), put_need(body, name, text), put_first(body, lines) and
+check_need(body, name) read and edit Needs attention; put_decision(body, name, text, topic) writes a
+Decision; held_decisions(body) reads them.
 
 Environment: none.
 """
@@ -26,6 +27,8 @@ EMPTY_READY = "Nothing: ready to merge."
 EMPTY_LIST = "Nothing yet."
 # The empty-section line of a list that empties again.
 EMPTY_AGAIN = "Nothing open."
+# A PR body's sections, in order.
+PR_SECTIONS = (NEEDS_ATTENTION, "Delivers", "Verification", "Decisions", "Review")
 # Any empty-section line epc writes.
 EMPTY = re.compile("|".join(map(re.escape, (EMPTY_NEEDS, EMPTY_READY, EMPTY_LIST, EMPTY_AGAIN))))
 
@@ -101,6 +104,29 @@ def put_marked(body, marker, text):
         head, tail = trimmed(lines[:cut]), trimmed(lines[cut:])
         out = head + ([""] if head else []) + part + ([""] if tail else []) + tail
     return newline.join(out)
+
+
+def with_section(text, name, held):
+    """text with the ## section name of PR_SECTIONS holding the lines held: in place of its text,
+    else ahead of the first section PR_SECTIONS orders after it, else at the end; held empty drops
+    the section."""
+    lines, newline = lines_of(text)
+    ending = newline if len(lines) > 1 and lines[-1] == "" else ""
+    if ending:
+        lines.pop()
+    span = section(lines, name)
+    if span is None:
+        later = PR_SECTIONS[PR_SECTIONS.index(name) + 1:]
+        cut = next((index for index in unfenced(lines) if HEADING.match(lines[index])
+                    and lines[index].lstrip("#").strip() in later), len(lines))
+        span = cut, cut
+    head, tail = trimmed(lines[:span[0]]), trimmed(lines[span[1]:])
+    part = [f"## {name}", "", *held] if held else []
+    out = head
+    for block in (part, tail):
+        if block:
+            out = out + ([""] if out else []) + block
+    return newline.join(out) + ending
 
 
 def trimmed(lines):
@@ -364,3 +390,26 @@ def parted(line):
     no bullet and is not indented."""
     return line.lstrip().startswith("|") or bool(line.strip()) and not line[:1].isspace() \
         and not DECISION.fullmatch(line)
+
+
+def held_decisions(text):
+    """(name -> the text of each named Decision under text's Decisions, as put_decision takes it: its
+    bullet past the bold name, then its later lines; the lines of each Decision without a name, and
+    each other line of text, stripped). Raises ValueError as decisions does."""
+    lines = lines_of(text)[0]
+    span = section(lines, DECISIONS)
+    if span is None:
+        return {}, []
+    found = decisions(lines, span)[1]
+    named_text, unnamed, covered = {}, [], set()
+    for name, start, stop in found:
+        covered.update(range(start, stop))
+        if name is None:
+            unnamed.append("\n".join(line.strip() for line in lines[start:stop]))
+        elif name not in named_text:
+            first = DECISION.fullmatch(lines[start].rstrip()).group(1)
+            named_text[name] = "\n".join([first[BOLD.match(first).end():], *lines[start + 1:stop]])
+    unnamed += [lines[index].strip() for index in range(span[0] + 1, span[1])
+                if index not in covered and lines[index].strip() and not EMPTY.fullmatch(lines[index].strip())
+                and not TOPIC.fullmatch(lines[index]) and not GROUP_END.fullmatch(lines[index])]
+    return named_text, unnamed

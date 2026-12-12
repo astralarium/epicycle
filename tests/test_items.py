@@ -730,6 +730,135 @@ class DecideTest(WriteCase):
         self.assertEqual(self.body(ISSUE), "## Tasks\n\n## Decisions\n\n- **a.** A\n")
 
 
+SECTIONS = "## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n"
+# A PR's opening lines and Needs attention with a checked box.
+OPENING = "- Closes #7\n- Epic: #33\n\n## Needs attention\n\n- [x] **name.** Choose the name\n  - Two words\n"
+
+
+def record(*rounds):
+    """The comment of a feature review's record holding rounds."""
+    return f"<!-- epc-review {json.dumps({'review': 'feature', 'rounds': list(rounds)})} -->\n### Feature review\n"
+
+
+def span(start, end):
+    return [{"repo": REPO, "from": start * 40, "to": end * 40}]
+
+
+class PrBodyTest(WriteCase):
+    def write(self, text, *args, item=f"{REPO}#8", ok=True):
+        path = self.scratch / "sections.md"
+        path.write_text(text)
+        run = self.epc("pr", "body", item, "--file", str(path), *args, env={"PATH": self.path})
+        self.assertEqual(run.returncode, 0 if ok else 1, run.stdout + run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+        return run
+
+    def test_epc_pr_body_writes_delivers_and_verification_after_needs_attention_keeping_the_closes_and_epic_lines_and_the_checked_boxes(
+            self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=OPENING)
+        run = self.write(SECTIONS)
+        self.assertEqual(self.body(), OPENING + "\n## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n")
+        self.assertEqual(run.stdout, "owner/repo#8 wrote: Delivers, Verification, no Review\n")
+
+    def test_epc_pr_body_replaces_delivers_and_verification_on_a_rerun(self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=OPENING)
+        self.write(SECTIONS)
+        self.write("## Verification\n\n- `./check --full`: passes\n\n## Delivers\n\n- The fix, named.\n")
+        self.assertEqual(self.body(), OPENING + "\n## Delivers\n\n- The fix, named.\n\n## Verification\n\n"
+                                                "- `./check --full`: passes\n")
+        self.host.writes.clear()
+        run = self.write("## Delivers\n\n- The fix, named.\n")
+        self.assertEqual(run.stdout, "owner/repo#8 already holds: Delivers, no Review\n")
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_pr_body_keeps_a_decision_an_answered_item_wrote_on_a_rerun_whose_file_omits_it(self):
+        self.host.pull(REPO, 8, "alice", head="fix/y", draft=True,
+                       body="- Epic: #33\n\n## Needs attention\n\n- [ ] **name.** Choose the name\n")
+        self.write(SECTIONS + "\n## Decisions\n\n- **Scope.** The parser alone.\n")
+        run = self.epc("pr", "needs", "8", "--done", "name", "Two words", "-R", REPO, env={"PATH": self.path})
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.write(SECTIONS + "\n## Decisions\n\n- **Scope.** The parser and its tests.\n")
+        self.assertEqual(self.body(), "- Epic: #33\n\n## Needs attention\n\n- [x] **name.** Choose the name\n\n"
+                                      "## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n\n"
+                                      "## Decisions\n\n- **Scope.** The parser and its tests.\n- **name.** Two words\n")
+
+    def test_epc_pr_body_writes_review_from_the_feature_reviews_rounds_with_each_ruling(self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=OPENING + "\n## Review\n\n- Written by hand.\n")
+        rounds = [{"ranges": span("a", "b"), "findings": [
+                       {"kind": "blocking", "ruling": "fixed", "reason": "the parser checks it"},
+                       {"kind": "advisory", "ruling": "declined", "reason": "out of scope"}]},
+                  {"ranges": span("b", "c"), "findings": [
+                       {"kind": "advisory", "tier": "senior", "own": 1, "at": "lib/a.py:3", "ruling": "the user's",
+                        "reason": "left to the user"}]}]
+        self.host.comment(REPO, 8, "alice", record(*rounds), T1)
+        self.host.comment(REPO, 8, "mallory", record({"ranges": span("c", "d"), "findings": []}), T2)
+        run = self.write(SECTIONS)
+        self.assertEqual(self.body(), OPENING + "\n## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n\n"
+                                                "## Review\n\n"
+                                                f"- round 1 (`{'a' * 12}..{'b' * 12}`):\n"
+                                                "  - F1 blocking: fixed: the parser checks it\n"
+                                                "  - F2 advisory: declined: out of scope\n"
+                                                f"- round 2 (`{'b' * 12}..{'c' * 12}`):\n"
+                                                "  - F1 advisory lib/a.py:3: the user's: left to the user\n")
+        self.assertEqual(run.stdout, "owner/repo#8 wrote: Delivers, Verification, Review of 2 rounds\n")
+
+    def test_epc_pr_body_refuses_a_file_holding_needs_attention_review_a_closes_feature_or_epic_line_or_an_unknown_section(
+            self):
+        self.host.pull(REPO, 8, "alice", draft=True, body=OPENING)
+        path = self.scratch / "sections.md"
+        for text, said in (
+                (SECTIONS + "\n## Needs attention\n\n- [ ] x\n", "holds the section Needs attention, which epc writes; drop it"),
+                (SECTIONS + "\n## Review\n\n- none\n", "holds the section Review, which epc writes; drop it"),
+                ("- Closes #7\n\n" + SECTIONS, "holds the line '- Closes #7', which epc writes; drop it"),
+                (SECTIONS + "- Feature: #7\n", "holds the line '- Feature: #7', which epc writes; drop it"),
+                (SECTIONS + "\n- Epic: #33\n", "holds the line '- Epic: #33', which epc writes; drop it"),
+                (SECTIONS + "\n## Notes\n\n- x\n", "holds the section 'Notes'; name it Delivers, Verification, "
+                                                     "Decisions or drop it"),
+                ("The fix.\n\n" + SECTIONS, "holds text ahead of its first section; put it under ## Delivers or "
+                                             "## Verification"),
+                (SECTIONS + "\n## Decisions\n\n- Unnamed.\n", "holds the Decision '- Unnamed.' without a name; open it "
+                                                                "- **<name>.** <text>"),
+                (SECTIONS + "\n## Decisions\n\n- **a.** A\n- **a.** B\n", "holds the Decision a twice; merge them"),
+                (SECTIONS + "\n## Delivers\n\n- More.\n", "holds the section Delivers twice; merge them")):
+            with self.subTest(said=said):
+                run = self.write(text, ok=False)
+                self.assertEqual(run.stderr, f"epc pr body: --file {path} {said}\n")
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_pr_body_puts_a_new_decision_into_the_topic_group_topic_names(self):
+        groups = "## Decisions\n\n<details><summary><b>Kit</b></summary>\n\n- **a.** A\n\n</details>\n"
+        self.host.pull(REPO, 8, "alice", head="fix/y", draft=True, body="- Epic: #33\n\n" + NEEDS + "Nothing.\n\n" + groups)
+        text = SECTIONS + "\n## Decisions\n\n- **b.** B\n"
+        run = self.write(text, ok=False)
+        self.assertEqual(run.stderr, "epc pr body: owner/repo#8: the Decisions hold the topic groups Kit; pass --topic "
+                                     "<topic>\n")
+        self.write(text, "--topic", "Kit")
+        self.assertEqual(self.body(), "- Epic: #33\n\n" + NEEDS + "Nothing.\n\n## Delivers\n\n- The fix.\n\n"
+                                      "## Verification\n\n- `./check`: passes\n\n## Decisions\n\n"
+                                      "<details><summary><b>Kit</b></summary>\n\n- **a.** A\n- **b.** B\n\n</details>\n")
+
+    def test_epc_pr_body_refuses_a_pr_an_author_without_write_access_opened(self):
+        self.host.pull(REPO, 8, "mallory", draft=True, body="Secret body")
+        run = self.write(SECTIONS, ok=False)
+        self.assertEqual(run.stderr, "epc pr body: owner/repo#8 pr draft mallory: opened by an author without write "
+                                     "access; epc writes nothing there\n")
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_pr_body_refuses_decisions_on_a_features_pr_naming_epc_issue_decide_of_its_issue_and_an_issue(self):
+        self.workspace("repo")
+        self.host.issue(REPO, 7, "alice", title="`feat/x`: a feature", body="## Tasks\n")
+        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, body=OPENING)
+        path = self.scratch / "sections.md"
+        run = self.write(SECTIONS + "\n## Decisions\n\n- **Scope.** The parser.\n", item="8", ok=False)
+        self.assertEqual(run.stderr, f"epc pr body: owner/repo#8 is the PR of owner/repo#7, whose Decisions sit on the "
+                                     f"issue; drop ## Decisions from {path} and write each there: epc issue decide 7 "
+                                     "<name> --file <file>\n")
+        run = self.write(SECTIONS, item="7", ok=False)
+        self.assertEqual(run.stderr, f"epc pr body: owner/repo#7 is an issue; epc pr body takes a PR: epc pr body <n> "
+                                     f"--file {path}\n")
+        self.assertEqual(self.host.writes, [])
+
+
 def minutes(count):
     """T1 plus count minutes, ISO 8601 UTC."""
     return f"2026-01-01T{count // 60:02d}:{count % 60:02d}:00Z"
