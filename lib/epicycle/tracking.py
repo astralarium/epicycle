@@ -984,9 +984,10 @@ def check_patch_branch(issues, ws, repo, branch, tasks, local):
     """check_features' reads for branch without a feature issue in ws's repo, tasks the repo's open
     task folders, local whether the repo holds the branch: a branch whose tasks, its folders' and
     landings' together, are the patch's task alone is a patch, its PR read; another is named as
-    needing its issue, a mismatch, and one holding no task, in an `epc:` line, only while the repo
-    holds the branch with commits past its base: a branch origin alone holds, as an ended feature's,
-    stays silent. Returns the failures."""
+    needing its issue: a mismatch where each task is of issue 0, else an `epc:` line, as for a task
+    of a merged feature whose issue closed, its fix on `epc sync`'s kept line; one holding no task
+    only while the repo holds the branch with commits past its base: a branch origin alone holds,
+    as an ended feature's, stays silent. Returns the failures."""
     primary = layout.path(ws, repo)
     try:
         ref = base_ref(primary, repo, base_branch(issues, None, ws, repo, branch))
@@ -997,7 +998,8 @@ def check_patch_branch(issues, ws, repo, branch, tasks, local):
     except (provider.HostError, Failure) as error:
         return [f"the base of {branch} in {repo} went unread: {error}; rerun epc sync"]
     if held != {patch_task(repo)}:
-        print(f"{'' if held else 'epc: '}{no_issue(branch, served(ws, repo)[1])}", flush=True)
+        patches = held and all(is_patch(task) for task in held)
+        print(f"{'' if patches else 'epc: '}{no_issue(branch, served(ws, repo)[1])}", flush=True)
         return []
     return check_pull(issues, None, ws, repo, branch, ref) + check_closed(issues, None, ws, repo, branch)
 

@@ -467,8 +467,7 @@ class ReviewRecordTest(ReviewCase):
                 self.refused("record", number, "--worker", self.file("f", FINDINGS), said=said)
         self.assertEqual(self.host.writes, [])
 
-    def test_epc_review_record_of_an_epic_names_the_base_of_a_merged_pr_whose_head_never_reaches_the_default_branch(
-            self):
+    def test_epc_review_record_of_an_epic_names_the_route_of_a_merged_prs_base_into_the_default_branch(self):
         self.epic()
         git("checkout", "-q", "-b", "feat/y", cwd=self.primary)
         parent = self.commit(self.primary, "feat: parent", name="parent.txt")
@@ -483,7 +482,9 @@ class ReviewRecordTest(ReviewCase):
                            body=f"- Closes #{number}", sha=sha)
         self.host.sub_issues(REPO, 33, (REPO, 12), (REPO, 14), (REPO, 16))
         said = (f"{self.primary} holds no merge of owner/repo#17, its head {child[:12]}, into origin/main: it merged "
-                "into feat/y; once feat/y reaches origin/main, move the checkouts: epc sync")
+                "into feat/y; bring feat/y into main through its PR, reopened where closed, or a new one: gh pr "
+                "create --draft -R owner/repo -B main -H feat/y -t <title> -b <body>; once feat/y is in origin/main, "
+                "move the checkouts: epc sync")
         self.refused("record", "33", "--worker", self.file("f", FINDINGS), said=said)
         # The parent's PR merges; the child merges into the parent's kept branch after it.
         git("merge", "-q", "--no-ff", "-m", "Merge feat/y", "feat/y", cwd=self.primary)

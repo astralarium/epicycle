@@ -444,13 +444,6 @@ class Sections:
                 *(f"Decision {name}" for name in self.decisions)]
 
 
-def feature_rounds(session, pull):
-    """The rounds of pull's feature review, as its record holds them."""
-    from epicycle import review
-    _, data, _ = review.held_record(review.Review(session, pull, "feature", pull.reference))
-    return data["rounds"] if data else []
-
-
 def review_lines(rounds):
     """The lines of a PR's Review: rounds, a feature review's, each ruling with its reason."""
     from epicycle import review
@@ -477,7 +470,8 @@ def pr_body(item, path, topic=None, repo_option=None, cwd=".", out=sys.stdout):
             raise Failure(f"{pull.reference} is the PR of {holder.reference}, whose Decisions sit on the issue; drop "
                           f"## Decisions from {path} and write each there: epc issue decide {fix_item(holder, cwd)} "
                           "<name> --file <file>")
-        rounds = feature_rounds(session, pull)
+        from epicycle import review
+        rounds = review.feature_rounds(session, pull)
         written = session.edit_body(repo, number, Edit(pull.reference, sections, review_lines(rounds), topic))
     except provider.HostError as error:
         raise Failure(f"{error}; rerun once the host answers") from None
@@ -569,18 +563,12 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
                                               if unprefixed else ""), file=out)
         try:
             line = body.ready_line(base and base.number)
-            wrote = []
-
-            def edit(text):
-                readied = body.put_ready(text, line)
-                reviewed = body.with_section(readied, REVIEW, review_lines(rounds))
-                wrote[:] = [readied != text, reviewed != readied]
-                return reviewed
-
+            edit = Edit(details.reference, readied, line, review_lines(rounds))
             if session.edit_body(repo, number, edit):
-                if wrote[0]:
+                needs, reviewed = edit.result
+                if needs:
                     print(f"{details.reference} needs attention: {line}", file=out)
-                if wrote[1]:
+                if reviewed:
                     print(f"{details.reference} wrote: {review_words(rounds)}", file=out)
             user = session.user
             if user is None:
@@ -595,6 +583,14 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     except provider.HostError as error:
         raise Failure(str(error)) from None
     return 0
+
+
+def readied(text, line, review):
+    """(text with its Needs attention reading line and its Review the lines review, whether each
+    changed)."""
+    needs = body.put_ready(text, line)
+    reviewed = body.with_section(needs, REVIEW, review)
+    return reviewed, needs != text, reviewed != needs
 
 
 def in_review(session, pull):

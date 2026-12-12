@@ -151,11 +151,11 @@ Work on the repo's own branches. Leave the bookkeeping the conventions block lis
 
 ## Resuming
 
-Run `epc sync` first each session, then the fix each mismatch names, a line opening with an item or
-a branch; one naming several goes to the user as an item. `epc:` lines report local work. Next, and
-when the user says so, note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`), then read the PRs and issues
-assigned to the user, the feature issues' task lists, `epc worktree list`, `git log --grep 'Task: '`
-and the standing note; while an item is the user's, arm `epc watch --since <time>`.
+Run `epc sync` first each session, then the fix each mismatch or failure names, a line opening with
+an item, a branch or `epc sync:`; a choice of fixes is the user's item. `epc:` lines report local
+work. Next, and when the user says so, note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`), then read the
+PRs and issues assigned to the user, the feature issues' task lists, `epc worktree list`, `git log
+--grep 'Task: '` and the standing note; while an item is the user's, arm `epc watch --since <time>`.
 
 ## Notes
 

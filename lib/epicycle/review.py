@@ -398,7 +398,8 @@ def epic_merges(session, held):
 def epic_spans(ws, session, held):
     """A Span per repo where a PR of the epic held merged into origin's default branch, a PR merged
     through another's merge covered by that one; refuses a merged PR whose head the repo's checkout
-    lacks or holds outside origin's default branch, naming its base where that is another branch."""
+    lacks or holds outside origin's default branch, naming the route of its base into the default
+    branch where that is another branch."""
     merged = {}
     for pull in epic_merges(session, held):
         merged.setdefault(pull.repo.lower(), (pull.repo, []))[1].append(pull)
@@ -412,8 +413,10 @@ def epic_spans(ws, session, held):
             reached = present and worktree.is_ancestor(primary, pull.sha, ref)
             if present and not reached and pull.base != name:
                 raise Failure(f"{primary} holds no merge of {pull.reference}, its head {short(pull.sha)}, into "
-                              f"origin/{name}: it merged into {pull.base}; once {pull.base} reaches origin/{name}, "
-                              "move the checkouts: epc sync")
+                              f"origin/{name}: it merged into {pull.base}; bring {pull.base} into {name} through its "
+                              f"PR, reopened where closed, or a new one: gh pr create --draft -R {pull.repo} -B "
+                              f"{shlex.quote(name)} -H {shlex.quote(pull.base)} -t <title> -b <body>; once "
+                              f"{pull.base} is in origin/{name}, move the checkouts: epc sync")
             if not reached:
                 raise Failure(f"{primary} holds no merge of {pull.reference}, its head {short(pull.sha or '')}, into "
                               f"origin/{name}; move the checkouts: epc sync")
@@ -735,6 +738,12 @@ def unreviewed(ws, pull, primary, start):
     return out
 
 
+def feature_rounds(session, pull):
+    """The rounds of pull's feature review, as its record holds them."""
+    _, data, _ = held_record(Review(session, pull, "feature", pull.reference))
+    return data["rounds"] if data else []
+
+
 def ready_gates(session, pull, cwd):
     """(the unmet gates of epc pr ready on pull, each naming its fix, the rounds of its feature
     review they read), read from epc's records alone: check.merge passed on its head; its feature
@@ -773,8 +782,7 @@ def ready_gates(session, pull, cwd):
             else f"on no head of {pull.head}"
         held.append(f"check.merge passed {passed}: run epc worktree check {shlex.quote(pull.head)}")
     record = f"epc review record {item} --senior <file> --worker <file>"
-    _, data, _ = held_record(Review(session, pull, "feature", item))
-    rounds = data["rounds"] if data else []
+    rounds = feature_rounds(session, pull)
     if not rounds:
         return held + [f"no feature review round: record one: {record}"], rounds
     last = f"round {len(rounds)} of the feature review"

@@ -18,7 +18,8 @@ fix: a task line, PR, base, missing or open feature issue (lib/epicycle/tracking
 opening with its item or branch, are the mismatches. Then adds and fetches each listed remote a
 primary lacks, reporting a remote whose URL differs and one the config omits, changing neither;
 gives each feature and task folder made with the default peers the peers it lacks; and runs each
-repo's prune from its primary checkout. A failure is reported and the rest runs; a refused folder stays.
+repo's prune from its primary checkout. A failure is reported and the rest runs, the failures
+closing the run in one `epc sync:` line, exiting 1, with the fixes they name; a refused folder stays.
 """
 
 import shutil
