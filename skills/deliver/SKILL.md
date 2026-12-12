@@ -46,8 +46,8 @@ Run `epc sync` at the start of each session. Before a feature's first task, the 
 passes in its worktree and the epic preconditions `AGENTS.md` names hold. Each screen the
 feature needs is accepted, where `AGENTS.md` names accepted designs; else the design skill
 proposes it and its acceptance goes to the user as an item. `epc` warns at each checkout it adds
-where a repo holds no `check.commit`; on it, raise one `epc pr needs` item per repo once the
-first squash opens the draft PR, proposing a `check.commit`: the verify skill's check, where it
+where a repo holds no `check.commit`; on it, raise the `epc pr needs` item `check` per repo once
+the first squash opens the draft PR, proposing a `check.commit`: the verify skill's check, where it
 gives one. Where neither gives a check, skip the base check; each task's check and `check.merge`
 are the tasks' tests. Independent tasks with disjoint files run at once; the rest in plan order.
 Worktrees: a feature's `epc worktree add <branch> [--base <ref>] [--repo <name>]`; a task's
@@ -101,10 +101,11 @@ those left go to the user as an item in the PR.
 
 ## The user's items
 
-- `epc pr needs <n> <item>` puts an item due before the merge to the user; `epc issue needs` puts
-  one due after it (publishing, a release, a repository setting) on the epic or a question issue,
-  and a blocked task's on the feature issue.
-  `epc pr needs <n> --done` and `epc issue needs <n> --done` check an item once answered.
+- `epc pr needs <n> --ask <name> <text>` puts an item due before the merge to the user;
+  `epc issue needs` puts one due after it (publishing, a release, a repository setting) on the epic
+  or a question issue, and a blocked task's on the feature issue. Once it is answered,
+  `epc pr needs <n> --done <name> [<answer>]` or `epc issue needs` checks it, the answer recorded as
+  the Decision `<name>`; `epc issue decide <n> <name> --file <file>` records any other Decision.
 - An item is a short line, each further line of its text a sub-bullet. A user-verified task runs
   the task loop; its check is an item, its sub-bullets what to try, where and what passes.
 - While a PR or issue is the user's, `epc watch` runs in the background, whatever else runs:

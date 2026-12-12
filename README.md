@@ -66,6 +66,7 @@ Workspace folder structure:
 | `epc watch`                       | Wait for changes on the git host                 |
 | `epc pr view`, `epc issue view`   | View PRs or issues                               |
 | `epc pr needs`, `epc issue needs` | Raise an item for the user                       |
+| `epc issue decide`                | Record a Decision                                |
 | `epc pr ready`                    | Mark a PR ready to merge                         |
 | `epc plan post`                   | Post a plan's feature issues                     |
 | `epc epic refresh`                | Update epic status                               |

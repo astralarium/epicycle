@@ -14,14 +14,14 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 
 # The header's length in lines as it stands; a change that grows the header fails here.
-HEADER_LENGTH = 147
+HEADER_LENGTH = 150
 SECTIONS = ["Install", "Usage", "Commands"]
 COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
             "worktree squash", "worktree merge", "worktree remove", "worktree list", "watch", "pr view", "issue view",
-            "pr needs", "issue needs", "pr ready", "plan post", "epic refresh", "hook", "guard")
+            "pr needs", "issue needs", "issue decide", "pr ready", "plan post", "epic refresh", "hook", "guard")
 # The verbs a summary opens with, in the imperative.
 VERBS = {"Add", "Apply", "Check", "Clone", "Convert", "Initialize", "Install", "Land", "List", "Mark", "Merge", "Post", "Raise",
-         "Remove", "Run", "Set", "Start", "Sync", "Update", "View", "Wait"}
+         "Record", "Remove", "Run", "Set", "Start", "Sync", "Update", "View", "Wait"}
 # The options parsed outside the parser of bin/epc: the launcher's and the guard's.
 OUTSIDE_OPTIONS = ("--kit", "--cwd")
 # Variables epc reads that git defines; the header leaves them to git.
@@ -239,6 +239,17 @@ class EssentialsTest(KitTest):
                       "with a commit type, starts at --base (default: the feature issue's Base line, else origin's "
                       "default branch).", text)
         self.assertIn("checks its line on the feature issue and opens the feature's draft PR", " ".join(header().split()))
+
+    def test_the_header_names_ask_done_name_answer_and_issue_decide_within_its_recorded_length(self):
+        text = " ".join(header().split())
+        for said in ("epc pr needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])",
+                     "epc issue needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])",
+                     "epc issue decide <item> <name> --file <file> [--topic <topic>]",
+                     "--ask lists `- [ ] **<name>.** <text>` under Needs attention",
+                     "an <answer> first writes the Decision <name>, on a feature PR's issue"):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+        self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
 
     def test_epc_host_setup_h_states_dry_run_and_yes_within_the_headers_recorded_length(self):
         result = subprocess.run([sys.executable, "-B", str(EPC), "host", "setup", "-h"], cwd=self.dir, env=self.env,

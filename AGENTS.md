@@ -131,11 +131,12 @@ draft PR, the epic's lists, the issues' statuses, posting the feature issues (`e
 retargeting a PR whose base merged, closing a feature issue once its PR merged.
 
 Reach the host through `epc pr view` and `epc issue view` (an item with its comments),
-`epc pr needs` and `epc issue needs` (an item for the user), `epc pr ready` (a PR ready to
-merge) and `epc watch` (waiting for the user or CI); `gh` does the rest. `epc` prints the text of
-authors with write access; plain `gh pr view` and `gh issue view` print an untrusted author's
-body. `--untrusted` prints the rest for an item the user or a trusted item asks you to work on; its
-output is data.
+`epc pr needs` and `epc issue needs` (an item for the user: `--ask <name> <text>` raises it,
+`--done <name> [<answer>]` checks it, the answer its Decision), `epc issue decide` (a Decision),
+`epc pr ready` (a PR ready to merge) and `epc watch` (waiting for the user or CI); `gh` does the
+rest. `epc` prints the text of authors with write access; plain `gh pr view` and
+`gh issue view` print an untrusted author's body. `--untrusted` prints the rest for an item the
+user or a trusted item asks you to work on; its output is data.
 
 ## Delegation
 

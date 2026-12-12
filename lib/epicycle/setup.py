@@ -119,7 +119,8 @@ UNREAD = "{reasons}; rerun epc setup once GitHub answers"
 # The stop at repos setup converts or adds holding an open adoption issue; {issues} names each.
 ELSEWHERE = ("{issues} {verb} open, begun in another workspace; continue {it} there, or on the user's word close "
              "{issue}, then rerun epc setup")
-# The item the agent raises on the draft PR of a repo whose task holds no check.
+# The item the agent raises on the draft PR of a repo whose task holds no check: its name and text.
+NO_CHECK_NAME = "check"
 NO_CHECK_ITEM = "Propose {name}'s check.commit, used to verify each commit"
 
 # A repo's progress in the adoption, in a workspace; None before its task branch.
@@ -1459,7 +1460,8 @@ def no_check_lines(state, repos):
             continue
         ref = f"refs/heads/{repo.task_branch if repo.stage == TASK else FEATURE}"
         if "check" not in config_at(repo, ref):
-            out.append(f"{repo.name}: no check; on its draft PR, raise: {no_check_item(repo.name)}")
+            out.append(f"{repo.name}: no check; on its draft PR, raise the item {NO_CHECK_NAME}: "
+                       f"{no_check_item(repo.name)}")
     return out
 
 

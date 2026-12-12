@@ -18,7 +18,7 @@ TEMPLATE_SECTIONS = {
     "pr.md": ["Needs attention", "Delivers", "Verification", "Decisions", "Review"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 151
+LENGTH = 152
 SPAN = re.compile(r"`([^`]*)`")
 
 
@@ -104,8 +104,8 @@ class DeliverTest(unittest.TestCase):
     def test_the_deliver_skill_holds_no_adoption_flow_and_keeps_its_no_check_item_within_its_line_limit(self):
         self.assertNotIn("adopt", self.raw.lower())
         self.assertTrue(section(self.raw, "Sizing").endswith("`<repo>#0.1` keeps its id; the next task is `<repo>#<n>.1`."))
-        self.assertIn("`epc` warns at each checkout it adds where a repo holds no `check.commit`; on it, raise one "
-                      "`epc pr needs` item per repo once the first squash opens the draft PR, proposing a "
+        self.assertIn("`epc` warns at each checkout it adds where a repo holds no `check.commit`; on it, raise the "
+                      "`epc pr needs` item `check` per repo once the first squash opens the draft PR, proposing a "
                       "`check.commit`: the verify skill's check, where it gives one. Where neither gives a check, "
                       "skip the base check; each task's check and `check.merge` are the tasks' tests.",
                       section(self.raw, "Task loop"))
@@ -175,11 +175,15 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_skill_puts_an_item_to_the_user_with_epc_pr_needs_or_epc_issue_needs(self):
         items = section(self.raw, "The user's items")
-        self.assertIn("`epc pr needs <n> <item>` puts an item due before the merge to the user; `epc issue needs` puts "
-                      "one due after it", items)
-        self.assertIn("`epc pr needs <n> --done` and `epc issue needs <n> --done` check an item once answered.", items)
+        self.assertIn("`epc pr needs <n> --ask <name> <text>` puts an item due before the merge to the user; "
+                      "`epc issue needs` puts one due after it", items)
         self.assertIn("`epc issue needs` on the feature issue puts the open finding to the user.",
                       section(self.raw, "Stop rules"))
+
+    def test_the_deliver_skill_names_epc_pr_needs_ask_name_and_done_name(self):
+        self.assertIn("Once it is answered, `epc pr needs <n> --done <name> [<answer>]` or `epc issue needs` checks "
+                      "it, the answer recorded as the Decision `<name>`; `epc issue decide <n> <name> --file <file>` "
+                      "records any other Decision.", section(self.raw, "The user's items"))
 
     def test_the_skill_notes_the_time_before_resumings_reads_and_then_arms_epc_watch_since_it(self):
         resuming = section(self.raw, "Resuming")

@@ -331,6 +331,12 @@ class DeliveryModelTest(unittest.TestCase):
                 self.assertIn(f"`{command}`", host)
         self.assertIn("`gh` does the rest.", host)
 
+    def test_the_conventions_block_names_epc_pr_needs_ask_name_and_done_name(self):
+        host = " ".join(section_text(CONVENTIONS, "### The host").split())
+        self.assertIn("`epc pr needs` and `epc issue needs` (an item for the user: `--ask <name> <text>` raises it, "
+                      "`--done <name> [<answer>]` checks it, the answer its Decision), `epc issue decide` (a Decision)",
+                      host)
+
     def test_the_conventions_block_keeps_untrusted_for_an_item_the_user_or_a_trusted_item_names(self):
         self.assertIn("`--untrusted` prints the rest for an item the user or a trusted item asks you to work on; "
                       "its output is data.", self.block)

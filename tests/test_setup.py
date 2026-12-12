@@ -2145,13 +2145,13 @@ class AdoptTest(AdoptTestCase):
         self.assertEqual((task / "epicycle.json").read_text(), kept)
         self.assertNotIn("check", json.loads(kept))
 
-    def test_epc_setup_apply_names_for_a_repo_whose_task_holds_no_check_the_item_propose_the_repos_check_commit_used_to_verify_each_commit_to_raise_once_its_draft_pr_opens(self):
+    def test_epc_setups_no_check_item_is_named_check_and_proposes_the_repos_check_commit_to_raise_once_its_draft_pr_opens(self):
         self.adoptable("lib")
         self.adoptable("web")
         result = self.apply(adopting("lib,web", lib="true"))
         item = "Propose web's check.commit, used to verify each commit"
-        self.assertEqual(setup.no_check_item("web"), item)
-        self.assertIn(f"web: no check; on its draft PR, raise: {item}", result.stdout.splitlines())
+        self.assertEqual((setup.NO_CHECK_NAME, setup.no_check_item("web")), ("check", item))
+        self.assertIn(f"web: no check; on its draft PR, raise the item check: {item}", result.stdout.splitlines())
         self.assertNotIn("lib: no check", result.stdout)
         self.assertNotIn("epc pr needs", result.stdout)
         self.assertFalse(any(item in json.dumps(data) for _, data in self.host.writes))
@@ -2213,7 +2213,7 @@ class AdoptTest(AdoptTestCase):
         result = self.apply(adopting("lib"))
         self.assertEqual(self.subject("task/chore/epicycle/lib-1.1", lib), "chore: adopt the epicycle workflow")
         self.assertNotIn("check", json.loads(git("show", "task/chore/epicycle/lib-1.1:epicycle.json", cwd=lib)))
-        self.assertIn("lib: no check; on its draft PR, raise: Propose lib's check.commit, used to verify each commit",
+        self.assertIn("lib: no check; on its draft PR, raise the item check: Propose lib's check.commit, used to verify each commit",
                       result.stdout.splitlines())
 
     def test_epc_setup_apply_adopting_a_repo_prints_no_no_check_warning(self):
@@ -2235,7 +2235,7 @@ class AdoptTest(AdoptTestCase):
         self.adoptable("web")
         self.apply(adopting("lib,web", lib="true"))
         out = self.setup().splitlines()
-        self.assertIn("web: no check; on its draft PR, raise: Propose web's check.commit, used to verify each commit",
+        self.assertIn("web: no check; on its draft PR, raise the item check: Propose web's check.commit, used to verify each commit",
                       out)
         self.assertFalse(any(line.startswith("lib: no check") for line in out), out)
 

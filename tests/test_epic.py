@@ -210,7 +210,7 @@ class EpicTest(unittest.TestCase):
 
     def test_epc_pr_needs_on_a_pr_whose_epic_line_names_a_missing_repo_exits_0(self):
         self.missing_repo_patch()
-        self.epc("pr", "needs", f"{LIB}#40", "A question", gh=True)
+        self.epc("pr", "needs", f"{LIB}#40", "--ask", "question", "A question", gh=True)
 
     def test_a_prs_epic_line_naming_an_issue_that_is_no_epic_changes_that_issue_in_no_way(self):
         self.epic(subs=[self.feature(12, "feat/a")])
