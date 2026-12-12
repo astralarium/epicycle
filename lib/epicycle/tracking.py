@@ -32,9 +32,9 @@ patch's open PR, epc's own included, gains its Closes line, the issue's next tas
 Statuses, best effort and silent: a feature issue turns In progress at its first task, its epic
 In progress with it (epic.start).
 
-epc sync writes none of it: check_features names each unchecked line of a landed task, pushed
-branch without a PR, open PR whose base merged, open issue of a merged PR and PR closed unmerged,
-with its fix.
+epc sync writes none of it: check_features names each unchecked line of a landed task, branch
+holding tasks without its feature issue, pushed branch without a PR, open PR whose base merged, open
+issue of a merged PR and PR closed unmerged, with its fix.
 
 Usage: issue_branch(ws, repo, number) for epc worktree add <n>; feature_issue(ws, repo, number) and
        the task lines' reads and render for epc task; check_patch(ws, repo, branch, task) before
@@ -381,7 +381,8 @@ def patch_fix(ws, repo, branch=None, landed=None, held=None):
             landed = landed or False
     pr = fix_item(ws, pull) if pull is not None else "<pr>"
     if held:
-        return (f"land the patch's work: {finish_command(task, branch or BRANCH, MESSAGE)}, then "
+        landing = finish_command(task, branch or BRANCH, MESSAGE, sections=None if pull is not None else SECTIONS)
+        return (f"land the patch's work: {landing}, then "
                 f"give the patch a feature issue: {add}{pr}")
     if landed:
         opened = "" if pull is not None or branch is None else \
@@ -873,7 +874,8 @@ def check_features(ws, session, repos, features):
     ws's repos session serves holding its branch, repos their owner/repo: its task lines against its
     open folders and landings, its PR against origin's branch; a branch without the issue in the repo
     is a patch (check_patch_branch). Then the bases of the open PRs of repos and the open feature
-    issues of repos whose feature merged. Prints each mismatch with its fix; returns the failures."""
+    issues of repos whose feature merged. Prints each mismatch with its fix, a line opening with its
+    item or branch, where an `epc:` line reports local work; returns the failures."""
     failed, issues = [], Issues(session, repos)
     primaries = {repo: layout.path(ws, repo) for repo in ws.repos
                  if served(ws, repo)[0] is session.host and (layout.path(ws, repo) / ".git").is_dir()}
@@ -982,8 +984,9 @@ def check_patch_branch(issues, ws, repo, branch, tasks, local):
     """check_features' reads for branch without a feature issue in ws's repo, tasks the repo's open
     task folders, local whether the repo holds the branch: a branch whose tasks, its folders' and
     landings' together, are the patch's task alone is a patch, its PR read; another is named as
-    needing its issue, one holding no task only while the repo holds the branch with commits past its
-    base: a branch origin alone holds, as an ended feature's, stays silent. Returns the failures."""
+    needing its issue, a mismatch, and one holding no task, in an `epc:` line, only while the repo
+    holds the branch with commits past its base: a branch origin alone holds, as an ended feature's,
+    stays silent. Returns the failures."""
     primary = layout.path(ws, repo)
     try:
         ref = base_ref(primary, repo, base_branch(issues, None, ws, repo, branch))
@@ -994,7 +997,7 @@ def check_patch_branch(issues, ws, repo, branch, tasks, local):
     except (provider.HostError, Failure) as error:
         return [f"the base of {branch} in {repo} went unread: {error}; rerun epc sync"]
     if held != {patch_task(repo)}:
-        print(f"epc: {no_issue(branch, served(ws, repo)[1])}", flush=True)
+        print(f"{'' if held else 'epc: '}{no_issue(branch, served(ws, repo)[1])}", flush=True)
         return []
     return check_pull(issues, None, ws, repo, branch, ref) + check_closed(issues, None, ws, repo, branch)
 

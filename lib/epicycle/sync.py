@@ -13,11 +13,12 @@ commit, or one tracking no upstream in a repo with an origin, stays. Moves each 
 feature folder left to origin's default branch and deletes each version folder no pin names. On
 GitHub: refreshes the lists and status of each epic whose feature's folder it removed, the epic of
 that feature's merged PR (lib/epicycle/epic.py); writes nothing else, naming each mismatch with its
-fix: a task line, PR, base or open feature issue (lib/epicycle/tracking.py), an assignment
-(lib/epicycle/items.py), another epic's lists. Then adds and fetches each listed remote a primary
-lacks, reporting a remote whose URL differs and one the config omits, changing neither; gives each
-feature and task folder made with the default peers the peers it lacks; and runs each repo's prune
-from its primary checkout. A failure is reported and the rest runs; a refused folder stays.
+fix: a task line, PR, base, missing or open feature issue (lib/epicycle/tracking.py), an assignment
+(lib/epicycle/items.py), another epic's lists. Its `epc:` lines report local work; the rest, each
+opening with its item or branch, are the mismatches. Then adds and fetches each listed remote a
+primary lacks, reporting a remote whose URL differs and one the config omits, changing neither;
+gives each feature and task folder made with the default peers the peers it lacks; and runs each
+repo's prune from its primary checkout. A failure is reported and the rest runs; a refused folder stays.
 """
 
 import shutil

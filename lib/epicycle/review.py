@@ -306,15 +306,27 @@ def patch_refusal(task, branch):
 
 def landed_refusal(ws, review):
     """The refusal of a round on the landed task of review: its rulings on the last recorded round,
-    else its feature review on the feature's PR."""
+    else its feature review on the feature's PR, else the merged PR's refusal."""
     _, data, _ = held_record(review)
     if data and data["rounds"]:
         return (f"{review.task} landed; its task review takes rulings alone: epc review record {review.task} "
                 f"--round {len(data['rounds'])} --file <rulings>")
-    pulls = [pull for pull in epic.feature_pulls(review.session, review.holder) if pull.state in ("open", "draft")]
-    named = tracking.fix_item(ws, pulls[0]) if pulls else "<n>"
+    pulls = epic.feature_pulls(review.session, review.holder)
+    held = [pull for pull in pulls if pull.state in ("open", "draft")]
+    merged = [pull for pull in pulls if pull.state == "merged"]
+    if not held and merged:
+        return merged_refusal(ws, review.session, merged[-1], review.holder, ws.root)
+    named = tracking.fix_item(ws, held[0]) if held else "<n>"
     return (f"{review.task} landed without a task review round; its feature review covers it: "
             f"epc review record {named} --senior <file> --worker <file>")
+
+
+def landed(review):
+    """Whether the task of review landed, its line checked."""
+    try:
+        return tasks.entry(review.holder.body, review.holder.reference, review.task, review.fix)[2] == tracking.DONE
+    except ValueError as error:
+        raise Failure(str(error)) from None
 
 
 def task_review(ws, task, branch, ranged):
@@ -329,9 +341,9 @@ def task_review(ws, task, branch, ranged):
     review = Review(session, issue, task, task, task=task, branch=titled, fix=fix, sources=[issue])
     if not ranged:
         return review
+    if landed(review):
+        raise Failure(landed_refusal(ws, review))
     try:
-        if tasks.entry(issue.body, issue.reference, task, fix)[2] == tracking.DONE:
-            raise Failure(landed_refusal(ws, review))
         tasks.open_entry(issue.body, issue.reference, task, fix, "review")
     except ValueError as error:
         raise Failure(str(error)) from None
@@ -386,7 +398,7 @@ def epic_merges(session, held):
 def epic_spans(ws, session, held):
     """A Span per repo where a PR of the epic held merged into origin's default branch, a PR merged
     through another's merge covered by that one; refuses a merged PR whose head the repo's checkout
-    lacks or holds outside origin's default branch."""
+    lacks or holds outside origin's default branch, naming its base where that is another branch."""
     merged = {}
     for pull in epic_merges(session, held):
         merged.setdefault(pull.repo.lower(), (pull.repo, []))[1].append(pull)
@@ -396,8 +408,13 @@ def epic_spans(ws, session, held):
         name, ref = default_base(primary, repo)
         merges = []
         for pull in pulls:
-            if not pull.sha or not has_ref(primary, f"{pull.sha}^{{commit}}") \
-                    or not worktree.is_ancestor(primary, pull.sha, ref):
+            present = pull.sha and has_ref(primary, f"{pull.sha}^{{commit}}")
+            reached = present and worktree.is_ancestor(primary, pull.sha, ref)
+            if present and not reached and pull.base != name:
+                raise Failure(f"{primary} holds no merge of {pull.reference}, its head {short(pull.sha)}, into "
+                              f"origin/{name}: it merged into {pull.base}; once {pull.base} reaches origin/{name}, "
+                              "move the checkouts: epc sync")
+            if not reached:
                 raise Failure(f"{primary} holds no merge of {pull.reference}, its head {short(pull.sha or '')}, into "
                               f"origin/{name}; move the checkouts: epc sync")
             found = git("rev-list", "--first-parent", "--ancestry-path", f"{pull.sha}..{ref}", cwd=primary).split()
@@ -416,13 +433,20 @@ def is_epic(session, ws, held, host):
     return held.key in epic.milestone_epics(session, [held.repo, *epic.workspace_repos(ws.root, host)])
 
 
-def merged_refusal(session, pull, holder, cwd):
+def merged_refusal(ws, session, pull, holder, cwd):
     """The refusal of a round on pull, merged, holder its feature issue or itself: naming the epic
-    review."""
+    review, else a patch."""
+    closed = f"{pull.reference} is merged, its feature review closed"
     found = tracking.epic_of(session, holder)
-    named = items.fix_item(session.details(*found), cwd) if found else "<epic>"
-    return (f"{pull.reference} is merged, its feature review closed; review it in the epic review: "
-            f"epc review record {named} --senior <file> --worker <file>")
+    if found:
+        return (f"{closed}; review it in the epic review: "
+                f"epc review record {items.fix_item(session.details(*found), cwd)} --senior <file> --worker <file>")
+    try:
+        repo = repo_of(ws, pull.repo)
+    except Failure:
+        repo = "<repo>"
+    return (f"{closed}; further work on it is a patch: epc worktree add <type>/<slug>, then "
+            f"epc task start {tracking.patch_task(repo)} <type>/<slug>")
 
 
 def item_review(ws, text, cwd, command, ranged=True):
@@ -445,14 +469,14 @@ def item_review(ws, text, cwd, command, ranged=True):
                           f"gh pr reopen {number} -R {own}")
         holder = items.decision_holder(session, held)
         if rounds and held.state == "merged":
-            raise Failure(merged_refusal(session, held, holder, cwd))
+            raise Failure(merged_refusal(ws, session, held, holder, cwd))
         return feature_review(ws, session, held, holder if holder is not held else None, item, command, ranged)
     if tracking.title_branch(held.title) is not None:
         pulls = epic.feature_pulls(session, held)
         merged = [pull for pull in pulls if pull.state == "merged"]
         pulls = [pull for pull in pulls if pull.state in ("open", "draft")] or ([] if rounds else merged[-1:])
         if not pulls and merged:
-            raise Failure(merged_refusal(session, merged[-1], held, cwd))
+            raise Failure(merged_refusal(ws, session, merged[-1], held, cwd))
         if not pulls:
             raise Failure(f"{held.reference} has no open PR, which holds its feature review; its draft PR opens at "
                           f"its first landing: {tracking.finish_command('<task>', message=tracking.MESSAGE)}")
@@ -500,7 +524,7 @@ def record(item, outputs=(), files=(), branch=None, round_number=None, cwd=None,
         texts = last_texts(text, rounds) if rounds else []
         where = review.holder.reference
         if ruled is not None:
-            rule(review, rounds, round_number, ruled)
+            rule(ws, review, rounds, round_number, ruled)
             write(review, comment, comment_text(review, rounds, texts, files))
             listed = ", ".join(f"F{number} {ruling}" for number, (ruling, _) in sorted(ruled.items()))
             print(f"{where} {review.label}, round {round_number}: {listed}", file=out)
@@ -542,9 +566,11 @@ def unchanged(review, rounds, texts, found, out):
                   f"rule on its findings: epc review record {review.item} --round {len(rounds)} --file <rulings>")
 
 
-def rule(review, rounds, number, ruled):
+def rule(ws, review, rounds, number, ruled):
     """Puts each ruling of ruled on its finding of round number of rounds."""
     if not 1 <= number <= len(rounds):
+        if not rounds and review.task and landed(review):
+            raise Failure(landed_refusal(ws, review))
         if not rounds:
             raise Failure(f"--round {number} names no round of the {review.label}, which records none; record round 1: "
                           f"epc review record {review.item} --senior <file> --worker <file>")
@@ -641,7 +667,8 @@ def left_words(left):
 
 def ruling_fix(item, number):
     """The fix that passes blocking findings of round number of item's review without a new round."""
-    return f"rule each overruled or the user's: epc review record {item} --round {number} --file <rulings>"
+    return (f"record its ruling, a dispute's overruled or an answered item's the user's: epc review record {item} "
+            f"--round {number} --file <rulings>")
 
 
 def clean_merge(primary, commit, parents):

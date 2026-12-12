@@ -450,6 +450,60 @@ class ReviewRecordTest(ReviewCase):
         run = self.epc("review", "record", str(pull), "--worker", self.file("f", FINDINGS))
         self.assertTrue(run.stdout.startswith(f"owner/repo#{pull} feature review, round 1 ("), run.stdout)
 
+    def test_epc_review_record_round_of_a_landed_task_without_a_round_names_the_feature_review(self):
+        self.task_review()
+        self.epc("task", "finish", "repo#12.2", "-m", "feat: add the second")
+        pull = next(number for number, held in self.host.pulls[REPO].items() if held["head"]["ref"] == "feat/x")
+        self.refused("record", "repo#12.2", "--round", "1", "--file", self.file("r", "F1 fixed\n"),
+                     said="repo#12.2 landed without a task review round; its feature review covers it: "
+                          f"epc review record {pull} --senior <file> --worker <file>")
+
+    def test_epc_review_record_of_a_merged_feature_without_an_epic_names_a_patch(self):
+        self.merged(REPO, 12, 13, "feat/x")
+        said = ("owner/repo#13 is merged, its feature review closed; further work on it is a patch: "
+                "epc worktree add <type>/<slug>, then epc task start repo#0.1 <type>/<slug>")
+        for number in ("13", "12"):
+            with self.subTest(number=number):
+                self.refused("record", number, "--worker", self.file("f", FINDINGS), said=said)
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_review_record_of_an_epic_names_the_base_of_a_merged_pr_whose_head_never_reaches_the_default_branch(
+            self):
+        self.epic()
+        git("checkout", "-q", "-b", "feat/y", cwd=self.primary)
+        parent = self.commit(self.primary, "feat: parent", name="parent.txt")
+        git("checkout", "-q", "-b", "feat/z", cwd=self.primary)
+        child = self.commit(self.primary, "feat: child", name="child.txt")
+        git("checkout", "-q", "main", cwd=self.primary)
+        for number, pull, branch, base, sha, merged in ((14, 15, "feat/y", "main", parent, False),
+                                                         (16, 17, "feat/z", "feat/y", child, True)):
+            self.host.issue(REPO, number, "alice", title=f"`{branch}`: a feature", body=FEATURE, state="closed",
+                            milestone="01 Kit")
+            self.host.pull(REPO, pull, "alice", head=branch, base=base, merged=merged, state="closed",
+                           body=f"- Closes #{number}", sha=sha)
+        self.host.sub_issues(REPO, 33, (REPO, 12), (REPO, 14), (REPO, 16))
+        said = (f"{self.primary} holds no merge of owner/repo#17, its head {child[:12]}, into origin/main: it merged "
+                "into feat/y; once feat/y reaches origin/main, move the checkouts: epc sync")
+        self.refused("record", "33", "--worker", self.file("f", FINDINGS), said=said)
+        # The parent's PR merges; the child merges into the parent's kept branch after it.
+        git("merge", "-q", "--no-ff", "-m", "Merge feat/y", "feat/y", cwd=self.primary)
+        git("push", "-q", "origin", "main", cwd=self.primary)
+        git("checkout", "-q", "feat/y", cwd=self.primary)
+        git("merge", "-q", "--no-ff", "-m", "Merge feat/z", "feat/z", cwd=self.primary)
+        git("checkout", "-q", "main", cwd=self.primary)
+        self.host.pull(REPO, 15, "alice", head="feat/y", base="main", merged=True, body="- Closes #14", sha=parent)
+        self.refused("record", "33", "--worker", self.file("f", FINDINGS), said=said)
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_review_record_round_of_a_landed_task_of_a_merged_feature_names_the_merged_prs_refusal(self):
+        self.task_review()
+        self.epc("task", "finish", "repo#12.2", "-m", "feat: add the second")
+        pull = next(number for number, held in self.host.pulls[REPO].items() if held["head"]["ref"] == "feat/x")
+        self.host.pull(REPO, pull, "alice", head="feat/x", base="main", merged=True, body="- Closes #12")
+        self.refused("record", "repo#12.2", "--round", "1", "--file", self.file("r", "F1 fixed\n"),
+                     said=f"owner/repo#{pull} is merged, its feature review closed; further work on it is a patch: "
+                          "epc worktree add <type>/<slug>, then epc task start repo#0.1 <type>/<slug>")
+
     def test_epc_review_record_refuses_a_feature_issue_without_an_open_pr_naming_its_first_landing(self):
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=FEATURE)
         self.refused("record", "12", "--worker", self.file("f", FINDINGS),

@@ -1439,16 +1439,18 @@ class ReadyRecordsTest(ReviewCase):
         self.round(("senior", FINDINGS))
         self.checked()
         self.assertIn("round 1 of the feature review holds blocking F1 unruled: review the fixes in a round: "
-                      "epc review record 13 --senior <file> --worker <file>, or rule each overruled or the user's: "
-                      "epc review record 13 --round 1 --file <rulings>;", self.refused())
+                      "epc review record 13 --senior <file> --worker <file>, or record its ruling, a dispute's "
+                      "overruled or an answered item's the user's: epc review record 13 --round 1 --file <rulings>;",
+                      self.refused())
 
     def test_epc_pr_ready_refuses_a_last_round_whose_blocking_finding_is_ruled_fixed_naming_epc_review_record_n(self):
         self.round(("senior", FINDINGS))
         self.epc("review", "record", "12", "--round", "1", "--file", self.file("rulings", "F1 fixed\n"))
         self.checked()
         self.assertIn("round 1 of the feature review holds blocking F1 ruled fixed: review the fixes in a round: "
-                      "epc review record 13 --senior <file> --worker <file>, or rule each overruled or the user's: "
-                      "epc review record 13 --round 1 --file <rulings>;", self.refused())
+                      "epc review record 13 --senior <file> --worker <file>, or record its ruling, a dispute's "
+                      "overruled or an answered item's the user's: epc review record 13 --round 1 --file <rulings>;",
+                      self.refused())
 
     def test_epc_pr_ready_passes_a_landed_task_past_the_reviewed_range_whose_task_review_is_recorded_with_nothing_blocking_left(
             self):
@@ -1468,16 +1470,31 @@ class ReadyRecordsTest(ReviewCase):
         self.checked()
         self.assertIn(f"commits past round 1 of the feature review: {second[:12]} (repo#12.2, its task review "
                       f"unrecorded), {third[:12]} (repo#12.3, its task review's round 1 holding blocking F1 unruled, "
-                      "or rule each overruled or the user's: epc review record repo#12.3 --round 1 --file <rulings>): "
+                      "or record its ruling, a dispute's overruled or an answered item's the user's: "
+                      "epc review record repo#12.3 --round 1 --file <rulings>): "
                       "review them in a round: epc review record 13 --senior <file> --worker <file>;", self.refused())
 
     def test_epc_pr_ready_refuses_an_unruled_blocking_finding_of_a_landed_tasks_review_naming_the_ruling(self):
         self.round()
         third = self.land("3", FINDINGS)
         self.checked()
-        self.assertIn(f"{third[:12]} (repo#12.3, its task review's round 1 holding blocking F1 unruled, or rule each "
-                      "overruled or the user's: epc review record repo#12.3 --round 1 --file <rulings>): review them in "
-                      "a round: epc review record 13 --senior <file> --worker <file>;", self.refused())
+        self.assertIn(f"{third[:12]} (repo#12.3, its task review's round 1 holding blocking F1 unruled, or record its "
+                      "ruling, a dispute's overruled or an answered item's the user's: epc review record repo#12.3 "
+                      "--round 1 --file <rulings>): review them in a round: epc review record 13 --senior <file> "
+                      "--worker <file>;", self.refused())
+
+    def test_epc_pr_ready_names_the_ruling_of_a_dispute_or_an_answered_item(self):
+        self.round(("senior", FINDINGS))
+        third = self.land("3", FINDINGS)
+        self.checked()
+        stderr = self.refused()
+        self.assertIn("round 1 of the feature review holds blocking F1 unruled: review the fixes in a round: "
+                      "epc review record 13 --senior <file> --worker <file>, or record its ruling, a dispute's "
+                      "overruled or an answered item's the user's: epc review record 13 --round 1 --file <rulings>;",
+                      stderr)
+        self.assertIn(f"{third[:12]} (repo#12.3, its task review's round 1 holding blocking F1 unruled, or record its "
+                      "ruling, a dispute's overruled or an answered item's the user's: epc review record repo#12.3 "
+                      "--round 1 --file <rulings>)", stderr)
 
     def test_epc_pr_ready_passes_a_merge_of_the_base_whose_tree_equals_git_merge_tree_of_its_parents(self):
         self.round()
