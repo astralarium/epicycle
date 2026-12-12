@@ -70,12 +70,12 @@ review runs no check.
 
 ## Output
 
-```
+Give the output as plain lines, unfenced:
+
 F1 blocking  <path>:<line>
 Claim: <one sentence>
 Evidence: <input → wrong output, failing test, or spec quote with its citation>
 Fix: <optional, one sentence>
-```
 
 Each finding opens `F<n> blocking` or `F<n> advisory`, numbered from F1. A plan finding's location
 is `#<issue> <task>`, as in `F1 blocking  #12 lib#12.3`. End with `Blocking: n, advisory: m`.

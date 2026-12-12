@@ -1381,6 +1381,49 @@ class ReadyRecordsTest(ReviewCase):
                       "check feat/x;", stderr)
         self.assertNotIn("push it", stderr)
 
+    def test_epc_pr_ready_names_the_fast_forward_where_the_prs_head_is_ahead_of_the_checked_local_head(self):
+        self.round()
+        git("push", "-q", "origin", "feat/x", cwd=self.feature)
+        self.epc("worktree", "check", "feat/x")
+        local = self.head("feat/x")
+        clone = self.ws / ".remotes" / "repo-clone"
+        git("clone", "-q", "-b", "feat/x", str(self.ws / ".remotes" / "repo.git"), str(clone), cwd=self.ws)
+        self.commit(clone, "chore: update the branch", name="update.txt")
+        git("push", "-q", "origin", "feat/x", cwd=clone)
+        git("fetch", "-q", "origin", cwd=self.primary)
+        ahead = self.head("origin/feat/x")
+        self.host.pulls[REPO][13]["head"]["sha"] = ahead
+        self.host.commit(REPO, ahead, T1)
+        stderr = self.refused()
+        self.assertIn(f"stays as it is: the PR's head {ahead[:12]} is ahead of {local[:12]}, the head of feat/x here: "
+                      f"fast-forward it, then check it: git -C {self.feature} merge --ff-only origin/feat/x, then "
+                      "epc worktree check feat/x;", stderr)
+        self.assertNotIn("check.merge passed", stderr)
+        git("merge", "-q", "--ff-only", "origin/feat/x", cwd=self.feature)
+        self.epc("worktree", "check", "feat/x")
+        stderr = self.refused()
+        self.assertNotIn("check.merge passed", stderr)
+        self.assertNotIn("is ahead of", stderr)
+
+    def test_epc_pr_ready_names_the_fetch_and_epc_worktree_add_where_the_prs_head_is_ahead_and_no_feature_worktree_holds_it(
+            self):
+        self.round()
+        git("push", "-q", "origin", "feat/x", cwd=self.feature)
+        self.epc("worktree", "check", "feat/x")
+        local = self.head("feat/x")
+        git("worktree", "remove", str(self.feature), cwd=self.primary)
+        clone = self.ws / ".remotes" / "repo-clone"
+        git("clone", "-q", "-b", "feat/x", str(self.ws / ".remotes" / "repo.git"), str(clone), cwd=self.ws)
+        self.commit(clone, "chore: update the branch", name="update.txt")
+        git("push", "-q", "origin", "feat/x", cwd=clone)
+        git("fetch", "-q", "origin", cwd=self.primary)
+        ahead = self.head("origin/feat/x")
+        self.host.pulls[REPO][13]["head"]["sha"] = ahead
+        self.host.commit(REPO, ahead, T1)
+        self.assertIn(f"stays as it is: the PR's head {ahead[:12]} is ahead of {local[:12]}, the head of feat/x here: "
+                      f"fast-forward it, then check it: git -C {self.primary} fetch origin feat/x:feat/x, then epc "
+                      "worktree add feat/x --repo repo, then epc worktree check feat/x;", self.refused())
+
     def test_epc_pr_ready_refuses_a_feature_without_a_review_round_naming_epc_review_record(self):
         self.checked()
         self.assertIn("stays as it is: no feature review round: record one: epc review record 13 --senior <file> "

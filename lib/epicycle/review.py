@@ -3,20 +3,21 @@ findings, in one marked comment on the item holding what it reviews: a task revi
 issue, a feature review on the feature's PR, an epic review on the epic issue.
 
 A round's findings come from reviewer outputs, one file per reviewer, each of the senior or the
-worker tier: a finding opens with the line `F<n> blocking` or `F<n> advisory`, its location after,
-numbered from F1, and the output ends `Blocking: n, advisory: m`; epc numbers the round's findings
-F1… in argument order, each keeping its reviewer's tier and own number. A range runs in one repo.
-Round 1's runs from the review's start: the task's fork from its feature branch, the feature's
-merge-base with its PR's base; an epic's, in each repo where a PR of its feature issues or of the
-patches its lists name merged, from the first parent of the oldest merge into origin's default
-branch bringing one. Round n's runs from the repo's last recorded head to its head: the task
-branch's, the feature branch's, origin's default branch's. A ruling, fixed, declined, upheld,
-overruled or the user's, with its reason, goes on a finding of a recorded round.
+worker tier, unfenced: a finding opens with the line `F<n> blocking` or `F<n> advisory`, its location
+after, numbered from F1, and the output ends `Blocking: n, advisory: m`; epc numbers the round's
+findings F1… in argument order, each keeping its reviewer's tier and own number. A range runs in one
+repo. Round 1's runs from the review's start: the task's fork from its feature branch, the feature's
+merge-base with its PR's base as epc worktree merge takes it (worktree.base_of); an epic's, in each
+repo where a PR of its feature issues or of the patches its lists name merged, from the first parent
+of the oldest merge into origin's default branch bringing one. Round n's runs from the repo's last
+recorded head to its head: the task branch's, the feature branch's, origin's default branch's. A
+ruling, fixed, declined, upheld, overruled or the user's, with its reason, goes on a finding of a
+recorded round.
 
 The comment opens with the record as JSON in an HTML comment: each round's ranges and findings by
-ID, kind, tier, location and ruling. Then it shows the rounds, earlier rounds' findings by ID and
-ruling and the last round's in full, each finding's text fenced, which epc reads back. A record
-counts where an author with write access wrote it. A task review sets the task's line
+ID, kind, tier, location and ruling. Then it shows the rounds, earlier rounds' findings by ID,
+location and ruling and the last round's in full, each finding's text fenced, which epc reads back.
+A record counts where an author with write access wrote it. A task review sets the task's line
 `Review <n> (`<task branch>`)`; a patch's task review has no record: its feature review sits on its
 PR. epc pr ready reads the records alone (ready_gates).
 
@@ -100,15 +101,28 @@ def rev(primary, ref):
     return git("rev-parse", "--verify", f"{ref}^{{commit}}", cwd=primary)
 
 
+def fenced(flag, lines, index):
+    """The refusal of lines[index], a line inside a fenced block, naming the block's opening line: the
+    last fence line before it that body.unfenced reads outside a block."""
+    opening = next(at for at in range(index - 1, -1, -1)
+                   if body.FENCE.match(lines[at]) and at in body.unfenced(lines[:at] + [""]))
+    return Failure(f"{flag} holds `{lines[index].strip()}` inside the fence {lines[opening].strip()} on line "
+                   f"{opening + 1}; pass the reviewer's output unfenced")
+
+
 def findings(tier, path):
     """The findings of the reviewer output at path, of tier, each a dict with its text; refuses a
-    finding numbered out of order, a line opening the next finding with another kind and an output
-    without its counts or holding others."""
+    finding numbered out of order, a line opening the next finding with another kind, an output
+    without its counts or holding others, and one inside a fence."""
     flag = f"--{tier} {path}"
     lines = body.lines_of(file_text(path, "the reviewer's output"))[0]
     outside = body.unfenced(lines)
     ends = [index for index in outside if COUNTS.fullmatch(lines[index].strip())]
     if not ends:
+        inside = [index for index in range(len(lines)) if index not in set(outside)
+                  and COUNTS.fullmatch(lines[index].strip())]
+        if inside:
+            raise fenced(flag, lines, inside[-1])
         raise Failure(f"{flag} holds no closing line `Blocking: n, advisory: m`; pass the reviewer's whole output")
     end = ends[-1]
     openers = [(index, OPENER.fullmatch(lines[index].strip())) for index in outside if index < end]
@@ -130,6 +144,11 @@ def findings(tier, path):
     counted = tuple(map(int, COUNTS.fullmatch(lines[end].strip()).groups()))
     held = tuple(sum(finding["kind"] == kind for finding in out) for kind in KINDS)
     if counted != held:
+        inside = [(index, OPENER.fullmatch(lines[index].strip())) for index in range(end) if index not in set(outside)]
+        inside = [(index, match) for index, match in inside if match]
+        if inside and counted == tuple(count + sum(match.group(2) == kind for _, match in inside)
+                                       for count, kind in zip(held, KINDS)):
+            raise fenced(flag, lines, inside[0][0])
         opened = {index for index, _ in openers}
         stray = next((lines[index].strip() for index in outside
                       if index < end and index not in opened and PROSE.fullmatch(lines[index].strip())), None)
@@ -286,6 +305,19 @@ def patch_refusal(task, branch):
             "feature review there: epc review record <n>")
 
 
+def landed_refusal(ws, review):
+    """The refusal of a round on the landed task of review: its rulings on the last recorded round,
+    else its feature review on the feature's PR."""
+    _, data, _ = held_record(review)
+    if data and data["rounds"]:
+        return (f"{review.task} landed; its task review takes rulings alone: epc review record {review.task} "
+                f"--round {len(data['rounds'])} --file <rulings>")
+    pulls = [pull for pull in epic.feature_pulls(review.session, review.holder) if pull.state in ("open", "draft")]
+    named = tracking.fix_item(ws, pulls[0]) if pulls else "<n>"
+    return (f"{review.task} landed without a task review round; its feature review covers it: "
+            f"epc review record {named} --senior <file> --worker <file>")
+
+
 def task_review(ws, task, branch, ranged):
     """The Review of task, read from its feature issue, and where ranged its open line and task
     branch."""
@@ -299,6 +331,8 @@ def task_review(ws, task, branch, ranged):
     if not ranged:
         return review
     try:
+        if tasks.entry(issue.body, issue.reference, task, fix)[2] == tracking.DONE:
+            raise Failure(landed_refusal(ws, review))
         tasks.open_entry(issue.body, issue.reference, task, fix, "review")
     except ValueError as error:
         raise Failure(str(error)) from None
@@ -323,7 +357,7 @@ def feature_review(ws, session, pull, issue, item, command, ranged):
                  if ref and has_ref(primary, ref)), None)
     if head is None:
         raise Failure(f"{primary} holds no branch {pull.head}; fetch it: git -C {primary} fetch origin")
-    start = git("merge-base", head, tracking.base_ref(primary, pull.repo, pull.base), cwd=primary)
+    start = git("merge-base", head, worktree.base_of(primary, pull.repo, pull.base)[1], cwd=primary)
     review.spans = [Span(pull.repo, primary, start, rev(primary, head))]
     return review
 
@@ -351,18 +385,22 @@ def epic_merges(session, held):
 
 
 def epic_spans(ws, session, held):
-    """A Span per repo where a PR of the epic held merged into origin's default branch."""
+    """A Span per repo where a PR of the epic held merged into origin's default branch, a PR merged
+    through another's merge covered by that one; refuses a merged PR whose head the repo's checkout
+    lacks or holds outside origin's default branch."""
     merged = {}
     for pull in epic_merges(session, held):
         merged.setdefault(pull.repo.lower(), (pull.repo, []))[1].append(pull)
     out = []
     for repo, pulls in merged.values():
         primary = layout.path(ws, repo_of(ws, repo))
-        ref = default_base(primary, repo)[1]
+        name, ref = default_base(primary, repo)
         merges = []
         for pull in pulls:
-            if not pull.sha or not has_ref(primary, pull.sha):
-                continue
+            if not pull.sha or not has_ref(primary, f"{pull.sha}^{{commit}}") \
+                    or not worktree.is_ancestor(primary, pull.sha, ref):
+                raise Failure(f"{primary} holds no merge of {pull.reference}, its head {short(pull.sha or '')}, into "
+                              f"origin/{name}; move the checkouts: epc sync")
             found = git("rev-list", "--first-parent", "--ancestry-path", f"{pull.sha}..{ref}", cwd=primary).split()
             if found:
                 merges.append((int(git("rev-list", "--count", "--first-parent", found[-1], cwd=primary)), found[-1]))
@@ -388,6 +426,15 @@ def is_epic(session, ws, held, host):
     return False
 
 
+def merged_refusal(session, pull, holder, cwd):
+    """The refusal of a round on pull, merged, holder its feature issue or itself: naming the epic
+    review."""
+    found = tracking.epic_of(session, holder)
+    named = items.fix_item(session.details(*found), cwd) if found else "<epic>"
+    return (f"{pull.reference} is merged, its feature review closed; review it in the epic review: "
+            f"epc review record {named} --senior <file> --worker <file>")
+
+
 def item_review(ws, text, cwd, command, ranged=True):
     """The Review of the item text names: a feature's issue or PR, a patch's PR or an epic. A round
     (ranged, of epc review record) takes an open PR; a ruling or a view, a PR in any state, a feature
@@ -403,15 +450,19 @@ def item_review(ws, text, cwd, command, ranged=True):
                       f"epc review {command} <n>")
     rounds = command == "record" and ranged
     if held.kind == "pr":
-        if rounds and held.state not in ("open", "draft"):
+        if rounds and held.state not in ("open", "draft", "merged"):
             raise Failure(f"{held.reference} is {held.state}; a round records on an open PR: reopen it: "
                           f"gh pr reopen {number} -R {own}")
         holder = items.decision_holder(session, held)
+        if rounds and held.state == "merged":
+            raise Failure(merged_refusal(session, held, holder, cwd))
         return feature_review(ws, session, held, holder if holder is not held else None, item, command, ranged)
     if tracking.title_branch(held.title) is not None:
         pulls = epic.feature_pulls(session, held)
-        pulls = [pull for pull in pulls if pull.state in ("open", "draft")] \
-            or ([] if rounds else [pull for pull in pulls if pull.state == "merged"][-1:])
+        merged = [pull for pull in pulls if pull.state == "merged"]
+        pulls = [pull for pull in pulls if pull.state in ("open", "draft")] or ([] if rounds else merged[-1:])
+        if not pulls and merged:
+            raise Failure(merged_refusal(session, merged[-1], held, cwd))
         if not pulls:
             raise Failure(f"{held.reference} has no open PR, which holds its feature review; its draft PR opens at "
                           "its first landing: epc task finish <task> -m <message>")
@@ -472,7 +523,8 @@ def record(item, outputs=(), files=(), branch=None, round_number=None, cwd=None,
             return unchanged(review, rounds, texts, found, out)
         held = {"ranges": moved or spans,
                 "findings": [{name: finding[name] for name in ("kind", "tier", "own", "at")} for finding in found]}
-        rounds = [{**past, "findings": [{name: finding[name] for name in ("kind", "ruling", "reason") if name in finding}
+        rounds = [{**past, "findings": [{name: finding[name] for name in ("kind", "at", "ruling", "reason")
+                                        if name in finding}
                                         for finding in past["findings"]]} for past in rounds] + [held]
         written = comment_text(review, rounds, [finding["text"] for finding in found], [path for _, path in outputs])
         if review.task:
@@ -564,7 +616,8 @@ def view(item, cwd=None, out=sys.stdout):
     cwd = Path(cwd or Path.cwd())
     ws = worktree.load(cwd)
     if TASK.fullmatch(item):
-        raise Failure(f"{item} is a task; epc review view takes a feature or an epic: epc review view <n>")
+        named = f"{item} <branch>" if layout.task_issue(item) == 0 else item
+        raise Failure(f"{item} is a task; its review prints in its view: epc task view {named}")
     try:
         review = item_review(ws, item, cwd, "view")
         _, data, text = held_record(review)
@@ -681,12 +734,24 @@ def ready_gates(session, pull, cwd):
     held = []
     checked = worktree.branch_config(primary, pull.head, worktree.CHECKED_KEY)
     local = has_ref(primary, f"refs/heads/{pull.head}") and rev(primary, f"refs/heads/{pull.head}")
-    pushable = checked and checked == local and checked != pull.sha and pull.sha \
-        and has_ref(primary, f"{pull.sha}^{{commit}}") and worktree.is_ancestor(primary, pull.sha, local)
+    fetched = pull.sha and local and has_ref(primary, f"{pull.sha}^{{commit}}")
+    pushable = checked and checked == local and checked != pull.sha and fetched \
+        and worktree.is_ancestor(primary, pull.sha, local)
+    behind = checked != pull.sha and fetched and local != pull.sha and worktree.is_ancestor(primary, local, pull.sha)
+    feature = layout.path(ws, repo, pull.head)
+    at = feature if (feature / ".git").exists() else None
+    named = shlex.quote(pull.head)
     if pushable:
-        at = layout.path(ws, repo, pull.head) if (layout.path(ws, repo, pull.head) / ".git").exists() else primary
         held.append(f"check.merge passed on {short(checked)}, the head of {pull.head} here, not the PR's "
-                    f"{short(pull.sha or '')}: push it: git -C {at} push origin {shlex.quote(pull.head)}")
+                    f"{short(pull.sha or '')}: push it: git -C {at or primary} push origin {named}")
+    elif behind:
+        tracked = f"origin/{pull.head}"
+        source = tracked if has_ref(primary, f"refs/remotes/{tracked}") \
+            and rev(primary, f"refs/remotes/{tracked}") == pull.sha else pull.sha
+        forward = f"git -C {at} merge --ff-only {shlex.quote(source)}" if at \
+            else f"git -C {primary} fetch origin {named}:{named}, then epc worktree add {named} --repo {repo}"
+        held.append(f"the PR's head {short(pull.sha)} is ahead of {short(local)}, the head of {pull.head} here: "
+                    f"fast-forward it, then check it: {forward}, then epc worktree check {named}")
     elif checked != pull.sha:
         passed = f"on {short(checked)}, not the head {short(pull.sha or '')}" if checked \
             else f"on no head of {pull.head}"

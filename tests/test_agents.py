@@ -192,10 +192,12 @@ class AgentsTest(unittest.TestCase):
         self.assertRegex(text, IMPLEMENTER_DUTIES["answers each finding by F<n>"])
         self.assertIn("Findings: <F1 fixed: … / F2 disputed: … / F3 declined: …>", text)
 
-    def test_the_reviewers_output_opens_each_finding_f_n_blocking_or_f_n_advisory_and_ends_with_its_counts(self):
+    def test_the_reviewers_output_runs_unfenced_opens_each_finding_f_n_blocking_or_f_n_advisory_and_ends_with_its_counts(
+            self):
         text = body(REVIEWER)
         output = flat(text[text.index("\n## Output\n"):])
-        self.assertIn("``` F1 blocking <path>:<line> Claim:", output)
+        self.assertIn("Give the output as plain lines, unfenced: F1 blocking <path>:<line> Claim:", output)
+        self.assertNotIn("```", output)
         self.assertIn("Each finding opens `F<n> blocking` or `F<n> advisory`, numbered from F1.", output)
         self.assertIn("as in `F1 blocking #12 lib#12.3`.", output)
         self.assertTrue(output.endswith("End with `Blocking: n, advisory: m`."))
