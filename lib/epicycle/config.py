@@ -213,8 +213,30 @@ def loads(text):
     return Config(as_object(parse(text)))
 
 
-# The workspace config's fields: repos, name -> entry, and the workspace's pin.
-WORKSPACE_FIELDS = ("repos", *PIN)
+# The workspace config's fields: repos, name -> entry, the workspace's pin and agent, its agents' app.
+WORKSPACE_FIELDS = ("repos", *PIN, "agent")
+# An agents' app entry: app, its ID; key, its private key's path.
+AGENT_FIELDS = ("app", "key")
+AGENT_SHAPE = '{"app": <ID>, "key": <path>}'
+
+
+def agent_problems(entry, prefix="agent."):
+    """Each way an agents' app entry breaks its schema; labels open with prefix."""
+    if not isinstance(entry, dict):
+        label = prefix.rstrip(".") or "the agents' app"
+        return [f"{label} must be an object: {AGENT_SHAPE}"]
+    out = [f"unknown field '{prefix}{key}'; {AGENT_SHAPE} holds app and key" for key in entry
+           if key not in AGENT_FIELDS]
+    app = entry.get("app")
+    if app is None:
+        out.append(f"{prefix}app is required: {AGENT_SHAPE}")
+    elif isinstance(app, bool) or not isinstance(app, int) or app < 1:
+        out.append(f"{prefix}app must be the app's ID, a positive integer")
+    if entry.get("key") is None:
+        out.append(f"{prefix}key is required: {AGENT_SHAPE}")
+    return out + field_problems(f"{prefix}key", entry.get("key"), False)
+
+
 # A repos entry: remotes, remote name -> URL, origin required; check and checkout for a repo
 # without its own config.
 REPO_FIELDS = ("remotes", *GROUPS)
@@ -277,6 +299,8 @@ def workspace_problems(data):
             out.append("commit takes the version it belongs to")
         elif data.get("version") == layout.MAIN:
             out.append(f"version {layout.MAIN} runs the kit's primary checkout and takes no commit")
+    if "agent" in data:
+        out += agent_problems(data["agent"])
     repos = data.get("repos")
     if not isinstance(repos, dict):
         return out + [REPOS_SHAPE]

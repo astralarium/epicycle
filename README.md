@@ -83,4 +83,5 @@ Workspace folder structure:
 | `epc plan move`                   | Move a feature to an epic or the backlog         |
 | `epc plan cancel`                 | Cancel a feature                                 |
 | `epc epic refresh`                | Update epic status                               |
+| `epc agent token`                 | Print the token of the agents' app               |
 | `epc hook`, `epc guard`           | Run git hooks and agent guard                    |

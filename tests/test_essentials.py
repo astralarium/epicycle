@@ -14,17 +14,17 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 
 # The header's length in lines as it stands; a change that grows the header fails here.
-HEADER_LENGTH = 189
+HEADER_LENGTH = 195
 SECTIONS = ["Install", "Usage", "Commands"]
 COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
             "worktree merge", "worktree check", "worktree remove", "worktree list", "task add", "task edit", "task block",
             "task unblock", "task start", "task finish", "task cancel", "task view", "watch", "pr view", "issue view",
             "pr needs", "issue needs", "issue decide", "pr ready", "pr body", "review record", "review view", "plan add",
-            "plan move", "plan cancel", "epic refresh",
+            "plan move", "plan cancel", "epic refresh", "agent token",
             "hook", "guard")
 # The verbs a summary opens with, in the imperative.
 VERBS = {"Add", "Apply", "Block", "Cancel", "Check", "Clone", "Convert", "Edit", "Initialize", "Install", "Land", "List", "Mark", "Merge",
-         "Move", "Post", "Raise", "Record", "Remove", "Run", "Set", "Start", "Sync", "Unblock", "Update", "View", "Wait", "Write"}
+         "Move", "Post", "Print", "Raise", "Record", "Remove", "Run", "Set", "Start", "Sync", "Unblock", "Update", "View", "Wait", "Write"}
 # The options parsed outside the parser of bin/epc: the launcher's and the guard's.
 OUTSIDE_OPTIONS = ("--kit", "--cwd")
 # Variables epc reads that git defines; the header leaves them to git.
@@ -281,6 +281,34 @@ class EssentialsTest(KitTest):
             with self.subTest(said=said):
                 self.assertIn(said, text)
         self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
+
+    def agent_token_help(self):
+        result = subprocess.run([sys.executable, "-B", str(EPC), "agent", "token", "-h"], cwd=self.dir, env=self.env,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_epc_agent_token_h_prints_its_paragraph_of_the_header_within_its_recorded_length(self):
+        paragraph, = [p for p in header().strip().split("\n\n") if p.startswith("epc agent token ")]
+        self.assertTrue(self.agent_token_help().endswith(f"\n\n{paragraph}\n"))
+        text = " ".join(paragraph.split())
+        for said in ("epc agent token [-R <owner>/<repo>]", "(default: the checkout's origin, else the workspace's "
+                     "first repo)", "reused until five minutes before its expiry",
+                     "The app: EPICYCLE_APP and EPICYCLE_APP_KEY, its ID and key's text, else the workspace's agent, "
+                     "else the user's agent.json."):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+        self.assertIn('[agent]            {"app": <ID>, "key": <path>} over $XDG_CONFIG_HOME/epicycle/agent.json',
+                      header())
+        self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
+
+    def test_the_readmes_commands_table_holds_the_epc_agent_token_row_and_bare_epc_prints_its_summary(self):
+        summary = "Print the token of the agents' app"
+        self.assertIn(("epc agent token", summary), readme_rows())
+        self.assertIn(("epc agent token", summary), self.bare_epc())
+
+    def test_epc_agent_token_h_prints_its_summary_first(self):
+        self.assertEqual(self.agent_token_help().split("\n\n")[0], "Print the token of the agents' app")
 
     def test_the_readme_holds_install_usage_and_commands(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")

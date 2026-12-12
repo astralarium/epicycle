@@ -16,6 +16,10 @@ priority reorders and a DELETE removes from; host.subs[(repo, number)] holds the
 host.set_status(repo, number, name) gives an issue a status, as GitHub's issue statuses do: a PATCH of
 its status moves it and its state, a close sets Done or Not planned; refused=True answers each write of
 its status 422. host.status_name(repo, number) reads it.
+host.app(id, slug, owner, installed) serves the agents' app: GET /app, the installation of each repo of
+installed and its access_tokens, each POST minting the next of host.minted; host.authorizations holds
+each request's (method, path, Authorization header). host.env() points XDG_CONFIG_HOME and
+XDG_CACHE_HOME at empty folders of its own.
 
 Environment: none.
 """
@@ -25,10 +29,13 @@ import datetime
 import email.utils
 import json
 import os
+import shutil
 import sys
+import tempfile
 import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 # Entries per page where a request names no per_page.
 PAGE = 30
@@ -70,6 +77,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.server.requests.append(self.path)
+        self.server.stub.authorizations.append(("GET", self.path.partition("?")[0], self.headers.get("Authorization")))
         if self.unavailable():
             return
         path, _, query = self.path.partition("?")
@@ -134,6 +142,7 @@ class Handler(BaseHTTPRequestHandler):
         """Answers a write of the path server.refused[path] where it is refused, else handler(path, data),
         (status, answer); 404 where handler gives None."""
         path = self.path.partition("?")[0]
+        self.server.stub.authorizations.append((self.command, path, self.headers.get("Authorization")))
         data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         if self.unavailable():
             return
@@ -203,6 +212,10 @@ class HostStub:
                                                 "type": "Bot" if self.login.endswith("[bot]") else "User"}
         self.server.posts["/stub/gh"] = lambda args: (200, self.gh(args))
         self.url = f"http://127.0.0.1:{self.server.server_port}"
+        # Each request's (method, path, Authorization header); the tokens POST access_tokens minted.
+        self.authorizations, self.minted = [], []
+        # The folders of XDG_CONFIG_HOME and XDG_CACHE_HOME env() names, empty at first.
+        self.xdg = Path(tempfile.mkdtemp(prefix="epicycle-xdg."))
         self.thread = threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True)
 
     def __enter__(self):
@@ -213,6 +226,7 @@ class HostStub:
         self.server.shutdown()
         self.server.server_close()
         self.thread.join()
+        shutil.rmtree(self.xdg, ignore_errors=True)
 
     def down(self, down=True):
         """Answers every request 503 while down."""
@@ -342,7 +356,31 @@ sys.exit(answer["status"])
         return (201 if add else 200), entry
 
     def env(self, token="token"):
-        return {"EPICYCLE_GITHUB_API": self.url, "GH_TOKEN": token}
+        config, cache = self.xdg / "config", self.xdg / "cache"
+        config.mkdir(exist_ok=True)
+        cache.mkdir(exist_ok=True)
+        return {"EPICYCLE_GITHUB_API": self.url, "GH_TOKEN": token, "XDG_CONFIG_HOME": str(config),
+                "XDG_CACHE_HOME": str(cache)}
+
+    def app(self, number=1, slug="agents", owner="alice", installed=(), expires=3600):
+        """The agents' app numbered number: GET /app answers its slug and owner; each repo of installed answers
+        its installation, one per owner, whose POST of access_tokens mints a token expiring expires seconds
+        after now."""
+        self.answers["/app"] = {"id": number, "slug": slug, "owner": user(owner)}
+        owners = sorted({repo.split("/")[0] for repo in installed})
+        for repo in installed:
+            self.answers[f"/repos/{repo}/installation"] = {"id": 100 + owners.index(repo.split("/")[0]),
+                                                           "account": user(repo.split("/")[0]), "app_slug": slug}
+        for index in range(len(owners)):
+            self.server.posts[f"/app/installations/{100 + index}/access_tokens"] = lambda data: self.mint(expires)
+
+    def mint(self, expires):
+        """POST /app/installations/<id>/access_tokens: the next token, expiring expires seconds after now."""
+        now = datetime.datetime.strptime(self.now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc) \
+            if self.now else datetime.datetime.now(datetime.timezone.utc)
+        self.minted.append(f"ghs_minted{len(self.minted) + 1}")
+        stamp = (now + datetime.timedelta(seconds=expires)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return 201, {"token": self.minted[-1], "expires_at": stamp}
 
     def issue(self, repo, number, author, title="", body="", assignees=(), milestone=None, state="open",
               created=None):

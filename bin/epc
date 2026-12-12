@@ -151,6 +151,11 @@ epc epic refresh <item> [-R <owner>/<repo>]
   Rewrite the epic's lists, its features with their PRs and its milestones' other open issues, and
   its status: In progress at a first task, Backlog features Todo; Done, closing it, once all merged.
 
+epc agent token [-R <owner>/<repo>]
+  Print the token of the agents' app for the repo (default: the checkout's origin, else the
+  workspace's first repo), reused until five minutes before its expiry. The app: EPICYCLE_APP and
+  EPICYCLE_APP_KEY, its ID and key's text, else the workspace's agent, else the user's agent.json.
+
 epc hook <name> [<git's arguments>]
   Run the kit's git hook <name>; the hook shims call it.
 
@@ -183,6 +188,7 @@ The workspace's `epicycle.json`, in its folder:
     [check]          as a checkout's, for a repo without `epicycle.json`
     [checkout]       as a checkout's, for a repo without `epicycle.json`
   [version, commit]  the workspace's pin; version main runs the kit's primary checkout in place
+  [agent]            {"app": <ID>, "key": <path>} over $XDG_CONFIG_HOME/epicycle/agent.json
 
 Environment: EPICYCLE_REMOTE (kit git URL), EPICYCLE_ARCHIVE (archive URL with {commit}),
 EPICYCLE_CACHE (cache folder; default: ${XDG_CACHE_HOME:-~/.cache}/epicycle), GH_TOKEN (default:
@@ -237,6 +243,7 @@ SUMMARIES = (
     (("plan move",), "Move a feature to an epic or the backlog"),
     (("plan cancel",), "Cancel a feature"),
     (("epic refresh",), "Update epic status"),
+    (("agent token",), "Print the token of the agents' app"),
     (("hook", "guard"), "Run git hooks and agent guard"),
 )
 
@@ -1268,7 +1275,7 @@ class Parser(argparse.ArgumentParser):
 
 
 # The commands that change nothing; each other one refuses a git below kit_config.GIT_FLOOR.
-READ_ONLY = ("doctor", "watch", "worktree list", "task view", "pr view", "issue view", "review view")
+READ_ONLY = ("doctor", "watch", "worktree list", "task view", "pr view", "issue view", "review view", "agent token")
 
 
 def main():
@@ -1411,6 +1418,8 @@ def main():
     sub = commands.add_parser("epic").add_subparsers(dest="action", required=True).add_parser("refresh")
     sub.add_argument("item")
     sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
+    sub = commands.add_parser("agent").add_subparsers(dest="action", required=True).add_parser("token")
+    sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
     args = parser.parse_args()
     label = " ".join(filter(None, (args.command, getattr(args, "action", None))))
     try:
@@ -1495,6 +1504,9 @@ def main():
                 return epic.main(args.item, args.repo)
             except items.Failure as error:
                 raise Failure(str(error)) from None
+        if args.command == "agent":
+            from epicycle import agent
+            return agent.main(args.repo, Path.cwd())
         if args.command == "doctor":
             return doctor()
         if args.command == "host":

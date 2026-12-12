@@ -9,7 +9,8 @@ number from the tests discovered. An interrupt, SIGTERM or SIGHUP stops every jo
 Usage: tests/run-tests [module | module.Class]...   (no arguments: every test)
 
 Environment: KIT_TEST_JOBS, the jobs at a time (default: the usable cores). Jobs share one
-temporary root as TMPDIR, removed at exit.
+temporary root, removed at exit, holding TMPDIR and the empty folders of XDG_CONFIG_HOME and
+XDG_CACHE_HOME: no job reads the developer's config or cache.
 """
 
 import os
@@ -206,7 +207,11 @@ def main(args):
         if not modules:
             print("run-tests: no tests discovered", file=sys.stderr)
             return 1
-        env = dict(os.environ, TMPDIR=root)
+        folders = {name: os.path.join(root, folder) for name, folder in
+                   (("TMPDIR", "tmp"), ("XDG_CONFIG_HOME", "config"), ("XDG_CACHE_HOME", "cache"))}
+        for folder in folders.values():
+            os.mkdir(folder)
+        env = dict(os.environ, **folders)
         passed = run(modules, slots, env)
     except (KeyboardInterrupt, Interrupted):
         print("run-tests: interrupted", file=sys.stderr)
