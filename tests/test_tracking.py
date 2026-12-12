@@ -57,6 +57,12 @@ class TaskLineTest(unittest.TestCase):
                                       "In progress", "B"),
                          "## Tasks\n\n- [ ] 1 A: Planned\n  - a note on 1\n- [ ] 2 B: In progress\n\nNotes.")
 
+    def test_a_blocked_line_reads_in_progress_and_a_struck_line_stays_as_it_is(self):
+        text = "## Tasks\n\n- [ ] 1 A: Blocked by #30\n- ~~2 B~~: Cancelled: covered"
+        self.assertEqual(tracking.put(text, "1", tracking.STARTED, "In progress"), text)
+        self.assertEqual(tracking.put(text, "2", tracking.DONE, "0123456789ab", "B"), text)
+        self.assertEqual(tracking.task_lines(text.split("\n"))["2"], (3, "B", tracking.CANCELLED))
+
     def test_a_body_without_the_tasks_section_gains_it_at_its_end(self):
         self.assertEqual(tracking.put("## Aim\n\nAn aim.\n", "2", tracking.STARTED, "In progress", "Second"),
                          "## Aim\n\nAn aim.\n\n## Tasks\n\n- [ ] 2 Second: In progress")
@@ -260,6 +266,26 @@ class TrackingTest(HostCase):
                       run.stderr)
         self.assertFalse((self.ws / ".tasks").exists())
 
+    def test_epc_worktree_add_task_refuses_a_cancelled_task_naming_epc_task_add_and_adds_no_worktree(self):
+        self.workspace("repo")
+        lines = "## Tasks\n\n- [ ] repo#18.1 First: Planned\n- ~~repo#18.2 Second~~: Cancelled: covered"
+        self.feature_issue(body=lines)
+        self.epc("worktree", "add", "feat/x")
+        run = self.epc("worktree", "add", "--task", "repo#18.2", "feat/x", ok=False)
+        self.assertEqual((run.returncode, run.stderr), (1, "epc worktree add: repo#18.2 is Cancelled: covered; for its "
+                                                           "work, epc task add 18 --title <title>\n"))
+        self.assertFalse((self.ws / ".tasks").exists())
+        self.assertEqual(self.body(), lines)
+
+    def test_epc_worktree_add_task_in_a_workspace_of_several_repos_names_a_cancelled_tasks_issue_by_owner_and_repo(self):
+        self.workspace("repo", "lib")
+        self.feature_issue(body="## Tasks\n\n- ~~repo#18.1 First~~:")
+        self.epc("worktree", "add", "feat/x", "--repo", "repo")
+        run = self.epc("worktree", "add", "--task", "repo#18.1", "feat/x", ok=False)
+        self.assertEqual((run.returncode, run.stderr), (1, "epc worktree add: repo#18.1 is cancelled; for its work, "
+                                                           "epc task add owner/repo#18 --title <title>\n"))
+        self.assertFalse((self.ws / ".tasks").exists())
+
     def test_epc_worktree_add_task_title_appends_the_tasks_line(self):
         self.workspace("repo")
         self.feature_issue(body="## Tasks\n\n- [ ] repo#18.1 First: Planned\n\n## Decisions\n\nSome.")
@@ -403,6 +429,15 @@ class TrackingTest(HostCase):
         self.assertEqual(self.body(), "## Tasks\n\n- [ ] repo#18.1 First: Planned")
         self.epc("sync")
         self.assertEqual(self.body(), "## Tasks\n\n- [ ] repo#18.1 First: In progress (`task/feat/x/repo-18.1`)")
+
+    def test_epc_sync_leaves_a_cancelled_line_as_it_is_and_adds_no_line_for_its_task(self):
+        self.workspace("repo")
+        lines = "## Tasks\n\n- [ ] repo#18.1 First: Planned\n- ~~repo#18.2 Second~~: Cancelled: the first covers it"
+        self.feature_issue(body=lines)
+        self.epc("worktree", "add", "feat/x")
+        self.commit(self.ws / "feat-x" / "repo", "feat: second\n\nTask: repo#18.2")
+        self.epc("sync")
+        self.assertEqual(self.body(), lines)
 
     def test_epc_sync_keeps_an_in_progress_line_that_has_no_task_folder_and_no_landing(self):
         self.workspace("repo")

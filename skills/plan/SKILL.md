@@ -94,5 +94,6 @@ order, so inserting a feature renumbers nothing.
 ## Open features
 
 A task added to an open feature is a new numbered task section and a Planned task line in its
-issue. Work folds into an open task where it fits; a Planned task a later one covers goes, its
-line and section with it.
+issue: `epc task add <n> --title <title> --file <section>` writes both and prints the task.
+`epc task edit <task> [--title <title>] [--file <section>]` re-plans a task. Work folds into an
+open task where it fits; a Planned task a later one covers goes, its line and section with it.

@@ -23,7 +23,7 @@ TEMPLATE_SECTIONS = {
     "question.md": ["Options", "Decides"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 98
+LENGTH = 99
 
 
 class PlanTest(unittest.TestCase):
@@ -131,8 +131,13 @@ class PlanTest(unittest.TestCase):
     def test_the_plan_skill_adds_a_task_to_an_open_feature_as_a_numbered_task_section_and_a_planned_task_line_and_drops_a_planned_task_a_later_one_covers(self):
         open_features = section(self.raw, "Open features")
         self.assertIn("A task added to an open feature is a new numbered task section and a Planned task line in its "
-                      "issue.", open_features)
+                      "issue", open_features)
         self.assertIn("a Planned task a later one covers goes, its line and section with it.", open_features)
+
+    def test_the_plan_skill_adds_and_re_plans_a_task_of_an_open_feature_with_epc_task_add_and_epc_task_edit(self):
+        open_features = flat(section(self.raw, "Open features"))
+        self.assertIn("`epc task add <n> --title <title> --file <section>` writes both and prints the task.", open_features)
+        self.assertIn("`epc task edit <task> [--title <title>] [--file <section>]` re-plans a task.", open_features)
 
     def test_the_plan_skill_states_the_issue_rules(self):
         issues = section(self.raw, "Issues")

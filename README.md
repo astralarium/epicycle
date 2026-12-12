@@ -63,6 +63,10 @@ Workspace folder structure:
 | `epc worktree merge`              | Merge the base into the worktree                 |
 | `epc worktree remove`             | Remove a worktree                                |
 | `epc worktree list`               | List features and their state                    |
+| `epc task add`                    | Add a task to a feature issue                    |
+| `epc task edit`                   | Edit a task's title and section                  |
+| `epc task block`                  | Block a task on an issue                         |
+| `epc task unblock`                | Unblock a task                                   |
 | `epc watch`                       | Wait for changes on the git host                 |
 | `epc pr view`, `epc issue view`   | View PRs or issues                               |
 | `epc pr needs`, `epc issue needs` | Raise an item for the user                       |

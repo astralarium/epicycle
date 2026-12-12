@@ -7,11 +7,14 @@ the issue's number:
 
     - [ ] <id> <title>: Planned
     - [ ] <id> <title>: In progress (`task/<branch>/<repo>-<n>.<k>`)
+    - [ ] <id> <title>: Blocked by #<m>
     - [x] <id> <title>: <commit>    twelve hex digits
+    - ~~<id> <title>~~: Cancelled: <reason>
 
 A task whose <n> names another issue gets no line.
 A line moves forward only: Planned (the status Planned, or none), In progress (any other unchecked
-status), done (checked).
+status, Blocked by included), done (checked). A struck line, a cancelled task, stays as it is and
+counts in the numbering.
 
 A repo whose branch has no PR of the feature gains a draft PR into the feature's base, its body
 `- Closes #<n>`, then `- Epic: #<n>` where the issue has an epic, and `## Needs attention`; a public
@@ -30,7 +33,8 @@ patch's open PR, epc's own included, gains its Closes line, the issue's next tas
 Statuses, best effort and silent: a feature issue turns In progress at its first task, its epic
 In progress with it (epic.start); closing it as merged sets its status Done.
 
-Usage: issue_branch(ws, repo, number) for epc worktree add <n>;
+Usage: issue_branch(ws, repo, number) for epc worktree add <n>; feature_issue(ws, repo, number) and
+       the task lines' reads and render for epc task;
        Start(ws, repo, branch, task, title) before epc worktree add --task makes the worktree,
        then .write(); Based(ws, repos, branch, base) before epc worktree add <branch> makes the
        worktrees, then .write(repo, base) per repo; land(ws, repo, branch, task, commit, summary)
@@ -51,11 +55,15 @@ from .workspace import Failure, git
 TASKS = "Tasks"
 # A task line: its box, its task's name up to a space or a colon, the rest.
 LINE = re.compile(r"- \[([ xX])\] ([^\s:]+)(.*)")
+# A cancelled task's line, struck through: its task's name, its title, its status.
+STRUCK = re.compile(r"- ~~([^\s:~]+)\s*(.*?)~~:\s*(.*)")
 BASE_LINE = re.compile(r"\s*-\s+Base:\s*(\S+).*")
 TOP_ITEM = re.compile(r"- \S")
 # A commit header's summary, after its conventional type and scope.
 SUMMARY = re.compile(r"[A-Za-z]+(?:\([^)]*\))?!?: (.+)")
-PLANNED, STARTED, DONE = range(3)
+PLANNED, STARTED, DONE, CANCELLED = range(4)
+# The fix of a task command for a repo whose origin's host has no provider.
+NO_PROVIDER = "epc task takes a repo whose origin is on a host epc supports: GitHub"
 
 
 def summary(message):
@@ -86,22 +94,45 @@ def title_status(rest):
 def task_lines(lines):
     """task -> (its line's index, title, rank) of the Tasks section of lines; the first line of a
     task counts."""
+    return {task: held[:3] for task, held in task_entries(lines).items()}
+
+
+def task_entries(lines):
+    """task -> (its line's index, title, rank, status) of the Tasks section of lines; the first line
+    of a task counts."""
     span = body.section(lines, TASKS)
     if span is None:
         return {}
     out = {}
     for index in body.unfenced(lines):
-        match = LINE.fullmatch(lines[index].rstrip()) if span[0] < index < span[1] else None
+        line = lines[index].rstrip() if span[0] < index < span[1] else ""
+        match, struck = LINE.fullmatch(line), STRUCK.fullmatch(line)
+        if struck and struck.group(1) not in out:
+            out[struck.group(1)] = index, struck.group(2).strip(), CANCELLED, struck.group(3).strip()
         if not match or match.group(2) in out:
             continue
         title, status = title_status(match.group(3))
         rank = DONE if match.group(1) != " " else PLANNED if status in ("", "Planned") else STARTED
-        out[match.group(2)] = index, title, rank
+        out[match.group(2)] = index, title, rank, status
     return out
 
 
+def status_of(rank, status):
+    """status, a line's, or for an empty one its rank's word: Planned, checked or cancelled."""
+    return status or {DONE: "checked", CANCELLED: "cancelled"}.get(rank, "Planned")
+
+
+def fix_item(ws, issue):
+    """issue as a fix's epc command names it: its bare number in a workspace of one repo, else
+    <owner>/<repo>#<n>."""
+    return str(issue.number) if len(ws.repos) == 1 else issue.reference
+
+
 def render(task, title, rank, status):
-    return f"- [{'x' if rank == DONE else ' '}] {task}{' ' + title if title else ''}: {status}"
+    named = f"{task}{' ' + title if title else ''}"
+    if rank == CANCELLED:
+        return f"- ~~{named}~~: {status}"
+    return f"- [{'x' if rank == DONE else ' '}] {named}: {status}"
 
 
 def put(text, task, rank, status, title=None):
@@ -197,21 +228,29 @@ class Issues:
 
 def issue_branch(ws, repo, number, bare=True):
     """The branch named by the title of issue number of ws's repo, an open feature issue its
-    writer opened. Refuses an origin without a provider, an issue the host lacks or leaves unread,
-    an untrusted author's item, a PR, a closed issue and a title naming no branch. bare: the item
-    was a bare number, which a fix repeats; else a fix names the repo."""
+    writer opened; refusals as feature_issue's for epc worktree add."""
+    return feature_issue(ws, repo, number, bare)[2]
+
+
+def feature_issue(ws, repo, number, bare=True, command="worktree add"):
+    """(the session, the Details, the branch its title names) of issue number of ws's repo, an open
+    feature issue its writer opened. Refuses an origin without a provider, an issue the host lacks or
+    leaves unread, an untrusted author's item, a PR, a closed issue and a title naming no branch.
+    bare: the item was a bare number, which a fix repeats; else a fix names the repo. command: the
+    epc command a fix names; None for a task's issue, which takes no fix of another item."""
     host, own = served(ws, repo)
     if host is None:
-        raise Failure(f"the origin of {repo} is on a host epc has no provider for; name the feature's branch: "
-                      "epc worktree add <branch>")
+        raise Failure(f"the origin of {repo} is on a host epc has no provider for; "
+                      + ("name the feature's branch: epc worktree add <branch>" if command == "worktree add"
+                         else NO_PROVIDER))
     try:
         session = provider.session_of(host)
         found = session.details(own, number)
         trusted = session.trusted(own, found.author)
     except provider.HostError as error:
         if error.status == 404:
-            raise Failure(f"{own} holds no issue {number}: name the feature issue, or its repo: "
-                          f"epc worktree add <owner>/<repo>#{number}") from None
+            raise Failure(f"{own} holds no issue {number}: name the feature issue"
+                          + (f", or its repo: epc {command} <owner>/<repo>#{number}" if command else "")) from None
         raise Failure(f"{own}#{number} went unread: {error}; rerun once the host answers") from None
     if not trusted:
         shown = "pr (fork)" if found.fork else found.kind
@@ -219,18 +258,23 @@ def issue_branch(ws, repo, number, bare=True):
                       "access; epc takes no branch from it")
     if found.kind != "issue":
         named = membership.feature_named(found)
+        if command is None:
+            raise Failure(f"{found.reference} is a PR; a task names its feature issue")
         if named is not None:
             item = named[1] if bare and named[0].lower() == own.lower() else f"{named[0]}#{named[1]}"
-            raise Failure(f"{found.reference} is a PR; name its feature issue: epc worktree add {item}")
+            raise Failure(f"{found.reference} is a PR; name its feature issue: epc {command} {item}")
         fix = f"{found.head}" if bare else f"{found.head} --repo {repo}"
+        # epc task add takes no --repo: a qualified item's branch is a fix of epc worktree add alone.
+        fixable = not found.fork and (bare or command == "worktree add")
         raise Failure(f"{found.reference} is a PR; name its feature issue"
-                      + ("" if found.fork else f", or its branch: epc worktree add {fix}"))
+                      + (f", or its branch: epc {command} {fix}" if fixable else ""))
     if found.state != "open":
-        raise Failure(f"{found.reference} is closed; a feature worktree takes an open feature issue: reopen it")
+        taker = "a feature worktree" if command == "worktree add" else "a task"
+        raise Failure(f"{found.reference} is closed; {taker} takes an open feature issue: reopen it")
     branch = title_branch(found.title)
     if branch is None:
         raise Failure(f"the title of {found.reference} names no branch; title it \"`<type>/<slug>`: <summary>\"")
-    return branch
+    return session, found, branch
 
 
 def no_issue(branch, repo):
@@ -300,7 +344,11 @@ class Start:
         if number != issue.number:
             raise Failure(f"the task {task} names issue #{number}; {branch}'s issue in {repo} is #{issue.number}: "
                           f"name it {repo}#{issue.number}.{next_k(issue, repo)}")
-        if task not in task_lines(body.lines_of(issue.body)[0]) and title is None:
+        held = task_entries(body.lines_of(issue.body)[0]).get(task)
+        if held is not None and held[2] == CANCELLED:
+            raise Failure(f"{task} is {status_of(CANCELLED, held[3])}; for its work, "
+                          f"epc task add {fix_item(ws, issue)} --title <title>")
+        if held is None and title is None:
             raise Failure(f"{issue.reference} lists no task {task} under ## {TASKS}; add its line, or pass "
                           "--title <title>")
         self.issue = issue
@@ -796,8 +844,14 @@ def skipped(issue, task, repo=None):
 
 def next_k(issue, repo):
     """The k after the largest of the <repo>#<n>.<k> task lines of issue, n its number; 1 for none."""
-    prefix = f"{repo}#{issue.number}."
-    return 1 + max((int(task[len(prefix):]) for task in task_lines(body.lines_of(issue.body)[0])
+    return next_number(issue.body, repo, issue.number)
+
+
+def next_number(text, repo, number):
+    """The k after the largest of the <repo>#<number>.<k> task lines of the body text, struck ones
+    included; 1 for none."""
+    prefix = f"{repo}#{number}."
+    return 1 + max((int(task[len(prefix):]) for task in task_lines(body.lines_of(text)[0])
                     if task.startswith(prefix) and task[len(prefix):].isdecimal()), default=0)
 
 
@@ -829,7 +883,7 @@ def sync_feature(issues, issue, ws, repo, branch, tasks, local):
     except (provider.HostError, Failure) as error:
         failed.append(unwritten_lines.format(error))
         moves = []
-    if moves or any(rank > PLANNED for _, _, rank in task_lines(body.lines_of(issue.body)[0]).values()):
+    if moves or any(rank in (STARTED, DONE) for _, _, rank in task_lines(body.lines_of(issue.body)[0]).values()):
         session.advance(issue, "In progress")
     return failed + pushed_pull(issues, issue, ws, repo, branch, base)
 

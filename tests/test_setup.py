@@ -102,6 +102,16 @@ def tearDownModule():
     test_epicycle.tearDownModule()
 
 
+class EndedBodyTest(unittest.TestCase):
+    def test_ending_an_adoption_leaves_a_cancelled_fix_tasks_struck_line_and_names_no_such_fix(self):
+        text = ("## Tasks\n\n- [ ] web#1.1 Adopt the epicycle workflow: In progress\n"
+                "- ~~web#1.2 Fix web's checks~~: Cancelled: covered\n- [ ] web#1.3 Fix the docs: Planned\n")
+        self.assertEqual(setup.ended_body(text, "web"),
+                         "## Tasks\n\n- [ ] web#1.1 Adopt the epicycle workflow: Ended\n"
+                         "- ~~web#1.2 Fix web's checks~~: Cancelled: covered\n- [ ] web#1.3 Fix the docs: Ended\n")
+        self.assertEqual(setup.ended_fixes(text, "web", "web#1.1"), ["web#1.3"])
+
+
 class FolderTest(unittest.TestCase):
     """A folder under outside/ and the GitHub stub, its gh first on PATH."""
 

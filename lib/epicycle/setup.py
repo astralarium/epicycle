@@ -1736,12 +1736,20 @@ def settled(state, repos):
 
 
 def ended_body(text, name):
-    """text, an adoption issue's body, the line of each task whose id names name reading Ended."""
+    """text, an adoption issue's body, the line of each task whose id names name reading Ended, a
+    cancelled task's aside."""
     lines, newline = body.lines_of(text)
     for task, (index, title, rank) in tracking.task_lines(lines).items():
-        if tracking.of_repo(task, name):
+        if tracking.of_repo(task, name) and rank != tracking.CANCELLED:
             lines[index] = tracking.render(task, title, rank, ENDED)
     return newline.join(lines)
+
+
+def ended_fixes(text, name, adopted):
+    """The fix tasks of name in text, an adoption issue's body, that ended_body ends: each task
+    whose id names name besides adopted, the adoption's task, a cancelled task's aside."""
+    return [task for task, (_, _, rank) in tracking.task_lines(body.lines_of(text)[0]).items()
+            if tracking.of_repo(task, name) and task != adopted and rank != tracking.CANCELLED]
 
 
 def end_adoption(state, repos, host, name):
@@ -1771,8 +1779,7 @@ def end_adoption(state, repos, host, name):
     fixes = []
 
     def ended(text):
-        fixes[:] = [task for task in tracking.task_lines(body.lines_of(text)[0])
-                    if tracking.of_repo(task, name) and task != adoption.task]
+        fixes[:] = ended_fixes(text, name, adoption.task)
         return ended_body(text, name)
 
     with writing(f"{name}'s task line {ENDED} on {web_url(issue)}"):

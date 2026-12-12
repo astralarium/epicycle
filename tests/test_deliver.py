@@ -233,8 +233,10 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_deliver_skill_has_a_patchs_fix_task_or_re_plan_open_its_feature_issue(self):
         self.assertIn("into fix tasks; a patch opens its issue before its first fix task.", section(self.raw, "Final review"))
-        self.assertIn("Re-scope or split the task in the feature issue, which a patch opens first, and restart it.",
-                      section(self.raw, "Stop rules"))
+        self.assertIn("a patch opening its feature issue first, and restart it.", section(self.raw, "Stop rules"))
+
+    def test_the_deliver_skills_re_plan_re_scopes_a_task_with_epc_task_edit(self):
+        self.assertIn("Re-scope it with `epc task edit` or split it with `epc task add`", section(self.raw, "Stop rules"))
 
     def test_the_pr_template_holds_a_patchs_epic_line_and_decisions(self):
         text = (TEMPLATES / "pr.md").read_text(encoding="utf-8")

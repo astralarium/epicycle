@@ -75,6 +75,12 @@ epc worktree remove --task <task> <feature branch>
   Remove each feature folder, or the task folder, with its peers and branch. Refuses uncommitted
   work and unmerged commits.
 
+epc task add (<item> | <branch>) [--after <task>] --title <title> [--file <section>]
+epc task edit <task> [--title <title>] [--file <section>]
+epc task block <task> <item>
+epc task unblock <task>
+  Add lists a Planned task after --after's, else the last, with --file's section; edit rewrites it.
+
 epc worktree list
   Print each feature folder's branch, last landed task, commits ahead of its base and open PR by a
   trusted author; then the checkouts in trouble.
@@ -179,6 +185,10 @@ SUMMARIES = (
     (("worktree merge",), "Merge the base into the worktree"),
     (("worktree remove",), "Remove a worktree"),
     (("worktree list",), "List features and their state"),
+    (("task add",), "Add a task to a feature issue"),
+    (("task edit",), "Edit a task's title and section"),
+    (("task block",), "Block a task on an issue"),
+    (("task unblock",), "Unblock a task"),
     (("watch",), "Wait for changes on the git host"),
     (("pr view", "issue view"), "View PRs or issues"),
     (("pr needs", "issue needs"), "Raise an item for the user"),
@@ -1271,6 +1281,20 @@ def main():
     sub.add_argument("--base")
     sub.add_argument("--repo", dest="repos", action="append", default=[], metavar="NAME")
     sub.add_argument("--peers", metavar="NAME,…|none")
+    actions = commands.add_parser("task").add_subparsers(dest="action", required=True)
+    sub = actions.add_parser("add")
+    sub.add_argument("feature")
+    sub.add_argument("--after", metavar="TASK")
+    sub.add_argument("--title", required=True)
+    sub.add_argument("--file")
+    sub = actions.add_parser("edit")
+    sub.add_argument("task")
+    sub.add_argument("--title")
+    sub.add_argument("--file")
+    sub = actions.add_parser("block")
+    sub.add_argument("task")
+    sub.add_argument("item")
+    actions.add_parser("unblock").add_argument("task")
     sub = commands.add_parser("watch")
     sub.add_argument("--pr", dest="prs", nargs="+", action="extend", default=[], metavar="ITEM")
     sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
@@ -1336,6 +1360,15 @@ def main():
             return worktree.remove(args.branches, args.task)
         if args.command == "worktree":
             return worktree.add(args.branch, args.repos, args.base, args.task, args.peers, title=args.title)
+        if args.command == "task":
+            from epicycle import tasks
+            if args.action == "add":
+                return tasks.add(args.feature, args.title, args.file, args.after)
+            if args.action == "edit":
+                return tasks.edit(args.task, args.title, args.file)
+            if args.action == "block":
+                return tasks.block(args.task, args.item)
+            return tasks.unblock(args.task)
         if args.command == "watch":
             from epicycle import watch
             return watch.main(args.prs, args.repo, args.since, Path.cwd())
