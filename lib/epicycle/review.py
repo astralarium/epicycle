@@ -18,7 +18,7 @@ ID, kind, tier, location and ruling. Then it shows the rounds, earlier rounds' f
 ruling and the last round's in full, each finding's text fenced, which epc reads back. A record
 counts where an author with write access wrote it. A task review sets the task's line
 `Review <n> (`<task branch>`)`; a patch's task review has no record: its feature review sits on its
-PR.
+PR. epc pr ready reads the records alone (ready_gates).
 
 Usage: epc review record (<item> | <task> [<branch>]) (--senior <file> | --worker <file>)...
        epc review record (<item> | <task>) --round <n> --file <rulings>
@@ -30,11 +30,12 @@ Environment: those of epicycle.provider.
 import json
 import re
 import shlex
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import body, epic, items, layout, membership, provider, tasks, tracking, worktree
+from . import body, config, epic, items, layout, membership, provider, tasks, tracking, workspace, worktree
 from .branches import default_base, has_ref, task_branch
 from .items import Failure, file_text
 from .layout import TASK
@@ -53,6 +54,10 @@ KINDS = ("blocking", "advisory")
 RULING = re.compile(r"F([0-9]+)\s+([^:]*?)\s*(?::\s*(.*))?")
 RULINGS = ("fixed", "declined", "upheld", "overruled", "the user's")
 TITLES = {"feature": "Feature review", "epic": "Epic review"}
+# An object name, SHA-1 or SHA-256.
+OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+# The rulings that leave a blocking finding passing epc pr ready.
+PASSING = ("overruled", "the user's")
 # The longest comment the host takes, in characters.
 LIMIT = 65536
 
@@ -578,3 +583,123 @@ def view(item, cwd=None, out=sys.stdout):
         raise Failure(f"{error}; rerun once the host answers") from None
     print("\n".join(lines), file=out)
     return 0
+
+
+def blocking_left(rounds):
+    """(F<n>, its ruling or None) of each blocking finding of the last of rounds ruled outside
+    PASSING."""
+    return [(number, finding.get("ruling")) for number, finding in enumerate(rounds[-1]["findings"], 1)
+            if finding["kind"] == "blocking" and finding.get("ruling") not in PASSING]
+
+
+def left_words(left):
+    return ", ".join(f"F{number} " + (f"ruled {ruling}" if ruling else "unruled") for number, ruling in left)
+
+
+def clean_merge(primary, commit, parents):
+    """Whether the tree of commit is the one git merge-tree writes for parents, merged without a
+    conflict. A git error, which exits 1 as a conflict does but writes no tree, raises Failure."""
+    args = ["merge-tree", "--write-tree", *parents]
+    run = subprocess.run(["git", *args], cwd=primary, capture_output=True, text=True, env=config.project_env())
+    written = run.stdout.split("\n", 1)[0]
+    if run.returncode == 129:
+        raise Failure("git merge-tree --write-tree needs git 2.38 or later; update git")
+    if run.returncode not in (0, 1) or not OID.fullmatch(written):
+        said = run.stderr.strip().split("\n", 1)[0] or f"exit {run.returncode}"
+        raise Failure(f"git {' '.join(args)}: {said}")
+    return run.returncode == 0 and written == git("rev-parse", f"{commit}^{{tree}}", cwd=primary)
+
+
+def landed_task(ws, pull, task):
+    """Why the landed task of pull's feature fails the gate of epc pr ready: its task review
+    unrecorded or its last round holding a blocking finding ruled outside PASSING; None where it
+    passes."""
+    if layout.task_issue(task) == 0:
+        return f"{task}, a patch's landing past the feature review"
+    try:
+        review = task_review(ws, task, None, ranged=False)
+    except workspace.Failure:
+        return f"{task}, its task review unread"
+    if review.branch != pull.head:
+        return f"{task}, a task of {review.branch}"
+    _, data, _ = held_record(review)
+    rounds = data["rounds"] if data else []
+    if not rounds:
+        return f"{task}, its task review unrecorded"
+    left = blocking_left(rounds)
+    return f"{task}, its task review's round {len(rounds)} holding blocking {left_words(left)}" if left else None
+
+
+def unreviewed(ws, pull, primary, start):
+    """A description of each first-parent commit of start..the head of pull other than a landed task
+    of its feature that landed_task passes or a merge of its base that clean_merge passes."""
+    try:
+        base = worktree.base_of(primary, pull.repo, pull.base)[1]
+    except workspace.Failure:
+        base = None
+    log = git("log", "--reverse", "--first-parent", "--no-show-signature",
+              "--format=%H %P%x00%(trailers:key=Task,valueonly,separator=%x2C)%x02", f"{start}..{pull.sha}",
+              cwd=primary)
+    out = []
+    for entry in filter(None, (entry.strip("\n") for entry in log.split("\x02"))):
+        commits, _, trailers = entry.partition("\x00")
+        commit, *parents = commits.split()
+        named = [task.strip() for task in trailers.split(",") if TASK.fullmatch(task.strip())]
+        if len(parents) == 2:
+            if base is None or not worktree.is_ancestor(primary, parents[1], base):
+                out.append(f"{short(commit)} (a merge of a branch other than {pull.base})")
+            elif not clean_merge(primary, commit, parents):
+                out.append(f"{short(commit)} (a merge of {pull.base} unlike git merge-tree's)")
+        elif len(named) == 1:
+            why = landed_task(ws, pull, named[0])
+            if why:
+                out.append(f"{short(commit)} ({why})")
+        else:
+            out.append(f"{short(commit)} (neither a landed task nor a merge of {pull.base})")
+    return out
+
+
+def ready_gates(session, pull, cwd):
+    """The unmet gates of epc pr ready on pull, each naming its fix, read from epc's records alone:
+    check.merge passed on its head; its feature review's last round holding no blocking finding
+    ruled outside PASSING; each first-parent commit past that round passing unreviewed."""
+    root = layout.find_workspace(Path(cwd))
+    if root is None:
+        raise Failure(f"epc pr ready reads the records of the workspace holding {pull.repo}; run it there")
+    ws = config.load_workspace(root)
+    repo = repo_of(ws, pull.repo)
+    primary = layout.path(ws, repo)
+    item = items.fix_item(pull, cwd)
+    held = []
+    checked = worktree.branch_config(primary, pull.head, worktree.CHECKED_KEY)
+    local = has_ref(primary, f"refs/heads/{pull.head}") and rev(primary, f"refs/heads/{pull.head}")
+    pushable = checked and checked == local and checked != pull.sha and pull.sha \
+        and has_ref(primary, f"{pull.sha}^{{commit}}") and worktree.is_ancestor(primary, pull.sha, local)
+    if pushable:
+        at = layout.path(ws, repo, pull.head) if (layout.path(ws, repo, pull.head) / ".git").exists() else primary
+        held.append(f"check.merge passed on {short(checked)}, the head of {pull.head} here, not the PR's "
+                    f"{short(pull.sha or '')}: push it: git -C {at} push origin {shlex.quote(pull.head)}")
+    elif checked != pull.sha:
+        passed = f"on {short(checked)}, not the head {short(pull.sha or '')}" if checked \
+            else f"on no head of {pull.head}"
+        held.append(f"check.merge passed {passed}: run epc worktree check {shlex.quote(pull.head)}")
+    record = f"epc review record {item} --senior <file> --worker <file>"
+    _, data, _ = held_record(Review(session, pull, "feature", item))
+    rounds = data["rounds"] if data else []
+    if not rounds:
+        return held + [f"no feature review round: record one: {record}"]
+    last = f"round {len(rounds)} of the feature review"
+    left = blocking_left(rounds)
+    if left:
+        held.append(f"{last} holds blocking {left_words(left)}: review the fixes in a round: {record}")
+    reviewed = last_heads(rounds).get(pull.repo.lower())
+    if not pull.sha or not has_ref(primary, f"{pull.sha}^{{commit}}"):
+        held.append(f"{primary} holds no head of {pull.head}, {short(pull.sha or '')}: fetch it: "
+                    f"git -C {primary} fetch origin")
+    elif reviewed is None or not worktree.is_ancestor(primary, reviewed, pull.sha):
+        held.append(f"the head {short(pull.sha)} holds none of {last}'s range: review it in a round: {record}")
+    else:
+        found = unreviewed(ws, pull, primary, reviewed)
+        if found:
+            held.append(f"commits past {last}: {', '.join(found)}: review them in a round: {record}")
+    return held

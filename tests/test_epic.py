@@ -60,6 +60,25 @@ class EpicTest(unittest.TestCase):
     def refresh(self):
         return self.epc("epic", "refresh", f"{REPO}#33").stdout
 
+    def recorded(self, number):
+        """Moves lib's PR number to the commit of lib's primary checkout, its head checked and its
+        feature review's one round recorded without findings."""
+        primary = self.scratch / "main" / "lib"
+        if not primary.exists():
+            git("init", "-q", "-b", "main", str(primary), cwd=self.scratch)
+            git("remote", "add", "origin", f"https://github.com/{LIB}.git", cwd=primary)
+            git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m",
+                "chore: start", cwd=primary)
+        sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=primary, capture_output=True, text=True,
+                             check=True).stdout.strip()
+        pull = self.host.pulls[LIB][number]
+        pull["head"]["sha"] = sha
+        self.host.commit(LIB, sha, "2026-01-01T00:00:00Z")
+        git("config", f"branch.{pull['head']['ref']}.epc-checked", sha, cwd=primary)
+        data = {"review": "feature", "rounds": [{"ranges": [{"repo": LIB, "from": sha, "to": sha}], "findings": []}]}
+        self.host.comment(LIB, number, "alice", f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n",
+                          "2026-01-01T00:00:00Z")
+
     def epic(self, body="## Aim\n\nThe aim.", subs=()):
         self.host.issue(REPO, 33, "alice", title="The epic", body=body, milestone="01 Kit")
         self.host.sub_issues(REPO, 33, *subs)
@@ -186,6 +205,7 @@ class EpicTest(unittest.TestCase):
         self.host.set_status(REPO, 33)
         self.host.pull(LIB, 40, "alice", head="fix/b", draft=True,
                        body=f"- Epic: {REPO}#33\n\n## Needs attention\n\nNothing.")
+        self.recorded(40)
         out = self.epc("pr", "ready", f"{LIB}#40", gh=True).stdout
         self.assertIn("owner/repo#33 refreshed", out)
         self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. owner/lib#40", "", "## Open items", "", "Nothing open."])
@@ -202,6 +222,7 @@ class EpicTest(unittest.TestCase):
         """owner/lib's writer's draft PR #40 whose Epic line names a missing repo."""
         self.host.pull(LIB, 40, "alice", head="fix/b", draft=True,
                        body="- Epic: owner/gone#5\n\n## Needs attention\n\nNothing.")
+        self.recorded(40)
 
     def test_epc_pr_ready_on_a_pr_whose_epic_line_names_a_missing_repo_marks_it_ready_and_exits_0(self):
         self.missing_repo_patch()
@@ -216,7 +237,9 @@ class EpicTest(unittest.TestCase):
         self.epic(subs=[self.feature(12, "feat/a")])
         self.host.issue(LIB, 33, "alice", title="A bug", body="The bug.")
         self.host.set_status(LIB, 33)
-        self.host.pull(LIB, 40, "alice", head="fix/b", draft=True, body="- Epic: #33\n\n## Needs attention\n\nNothing.")
+        self.host.pull(LIB, 40, "alice", head="fix/b", draft=True,
+                       body="- Epic: #33\n\n## Needs attention\n\nNothing.")
+        self.recorded(40)
         self.epc("pr", "ready", f"{LIB}#40", gh=True)
         self.assertEqual([path for path, data in self.host.writes if path.startswith(f"/repos/{LIB}/issues/33")], [])
         self.assertEqual(self.host.answers[f"/repos/{LIB}/issues/33"]["body"], "The bug.")

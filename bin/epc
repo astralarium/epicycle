@@ -61,9 +61,11 @@ epc worktree add (<item> | <branch>) [--base <ref>] [--repo <name>[,…]]… [--
   default branch).
 
 epc worktree merge [--continue | --abort] <feature branch> [<base>] [--repo <name>]
+epc worktree check <branch> [--repo <name>[,…]]…
   Land a checked merge of <base> (default: the PR's base, else the feature's) through a task folder;
   on a conflict, commit the resolution and rerun with --continue, or drop the merge with --abort.
-  It pushes the branch and removes the task folder; a failure leaves it as is.
+  It pushes the branch and removes the task folder; a failure leaves it as is. Check runs check.merge
+  in each feature worktree of <branch> (default: each repo's), clean and on it, recording its head.
 
 epc worktree remove (<branch>... | <task> [<branch>])
   Remove each feature folder, or the task folder, with its peers and branch, a patch's `<repo>#0.1`
@@ -114,7 +116,9 @@ epc issue decide <item> <name> --file <file> [--topic <topic>]
 epc pr ready <item> [-R <owner>/<repo>]
 epc pr body <item> --file <sections> [--topic <topic>] [-R <owner>/<repo>]
   Mark the PR ready to merge, its issue In review; ends with its epc watch. Refuses on a failed
-  check, a pending check outside the base's required checks, or an unchecked Needs attention item.
+  check, a pending one outside the base's required checks, an unchecked Needs attention item, a head
+  epc worktree check passed on none, no feature review round or a last one holding a blocking finding
+  not overruled or the user's, or a later commit but a task its review clears or a clean base merge.
   Body writes the file's Delivers and Verification and each Decision by name, as decide does,
   keeping epc's lines, Needs attention and the other Decisions; Review comes from the records.
 
@@ -207,6 +211,7 @@ SUMMARIES = (
     (("host setup",), "Apply the repository settings on the git host"),
     (("worktree add",), "Start a feature worktree"),
     (("worktree merge",), "Merge the base into the worktree"),
+    (("worktree check",), "Run the merge check and record its head"),
     (("worktree remove",), "Remove a worktree"),
     (("worktree list",), "List features and their state"),
     (("task add",), "Add a task to a feature issue"),
@@ -1303,6 +1308,9 @@ def main():
     sub.add_argument("base", nargs="?")
     sub.add_argument("--repo", dest="repos", action="append", default=[], metavar="NAME")
     actions.add_parser("list")
+    sub = actions.add_parser("check")
+    sub.add_argument("branch")
+    sub.add_argument("--repo", dest="repos", action="append", default=[], metavar="NAME")
     sub = actions.add_parser("add")
     sub.add_argument("branch")
     sub.add_argument("--base")
@@ -1421,6 +1429,8 @@ def main():
             return workspace.repo_add(args.urls)
         if args.command == "worktree" and args.action == "merge":
             return worktree.merge(args.branch, args.base, args.repos, args.resume, abort=args.abort)
+        if args.command == "worktree" and args.action == "check":
+            return worktree.check(args.branch, args.repos)
         if args.command == "worktree" and args.action == "list":
             return listing.list_worktrees()
         if args.command == "worktree" and args.action == "remove":

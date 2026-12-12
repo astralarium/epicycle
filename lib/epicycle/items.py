@@ -3,9 +3,9 @@ without write access left out unless asked for. epc pr needs and epc issue needs
 user, a named box under Needs attention and an assignment, and the epc watch that waits on it; its
 answer a Decision. epc issue decide: a Decision of an issue. epc pr body: a PR's Delivers,
 Verification and Decisions from a file, its Review from the feature review's record. epc pr ready: a
-PR whose checks passed, or are pending and required by its base branch, and whose Needs attention
-holds no unchecked item, marked ready, its feature issue's status In review, and the epc watch that
-waits on it.
+PR whose checks passed, or are pending and required by its base branch, whose Needs attention holds
+no unchecked item and whose records pass review.ready_gates, marked ready, its feature issue's status
+In review, and the epc watch that waits on it.
 
 Usage: epc pr view <item> [-R <owner>/<repo>] [--untrusted]
        epc issue view <item> [-R <owner>/<repo>] [--untrusted]
@@ -496,9 +496,10 @@ def put_ready(text):
 
 def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     """Marks the PR named item ready, where its head's checks passed, or none failed and each
-    pending one is a required check of its base branch, and its Needs attention holds no unchecked
-    item: a draft or DRAFT_PREFIX title is made ready, then a Needs attention without a list reads
-    body.EMPTY_READY and the user is unassigned; its feature issue's status turns In review, best
+    pending one is a required check of its base branch, its Needs attention holds no unchecked item
+    and its records pass review.ready_gates, read in the workspace holding cwd: a draft or
+    DRAFT_PREFIX title is made ready, then a Needs attention without a list reads body.EMPTY_READY
+    and the user is unassigned; its feature issue's status turns In review, best
     effort; then refreshes the lists of its epic. Once the PR is ready, prints the epc watch that
     waits on it from before the writes, last, a later failure included. The exit status."""
     host, repo, number = resolve(item, repo_option, cwd)
@@ -514,10 +515,12 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
             shown = "pr (fork)" if details.fork else details.kind
             raise Failure(f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
                           "without write access; epc writes nothing there")
+        from epicycle import review as records
+        held = records.ready_gates(session, details, cwd)
         unchecked = [text.rstrip() for _, checked, text in body.needs(body.lines_of(details.body)[0]) or ()
                      if not checked]
         checks = session.checks(repo, details)
-        held = [f"unchecked under {body.NEEDS_ATTENTION}: {'; '.join(unchecked)}"] if unchecked else []
+        held += [f"unchecked under {body.NEEDS_ATTENTION}: {'; '.join(unchecked)}"] if unchecked else []
         failed = [run for run in checks.runs if run.result in provider.FAILED]
         if failed:
             held.append(f"checks failed: {provider.listed(failed)}")

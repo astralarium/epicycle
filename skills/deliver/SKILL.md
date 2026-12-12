@@ -95,15 +95,15 @@ another issue or PR takes `epc task block <task> <item>`, `epc task unblock <tas
 
 ## Feature review
 
-At each feature's end, after `check.merge`, before the PR is marked ready. Each round runs a
-senior-tier and a worker-tier `reviewer` in parallel at high effort. Record each round:
+At each feature's end, after `epc worktree check <branch>`, before the PR is marked ready. Each
+round runs a senior-tier and a worker-tier `reviewer` in parallel at high effort. Record each round:
 `epc review record <n> --senior <output> --worker <output>`. Merge their blocking findings by root
 cause into fix tasks; a patch opens its issue with `epc plan add <epic> --pr <pr>` before its first
-fix task. Advisory findings get one pass. Each fix task, the advisory pass's included, runs the task
-loop with a senior-tier `reviewer` given the finding and the feature's Decisions. Round 1 reviews
-`<base>..<branch>`, later rounds the last round's fixes and what they touch. It ends at a round
-without blocking findings. Once their count stops falling, a finding reopens, a fix undoes an
-earlier one, or a fifth round ends with one, those left go to the user as a PR item.
+fix task. Advisory findings get one pass, landed as fix tasks, each with its task review. Each fix
+task runs the task loop with a senior-tier `reviewer` given the finding and the feature's Decisions.
+Round 1 reviews `<base>..<branch>`, later rounds the last round's fixes and what they touch. It
+ends at a round without blocking findings. Once their count stops falling, a finding reopens, a fix
+undoes an earlier one, or a fifth round ends with one, those left go to the user as a PR item.
 
 ## The user's items
 
@@ -136,11 +136,12 @@ Work on the repo's own branches. Leave the bookkeeping the conventions block lis
 
 1. Each of the feature's Decisions that outlives it moves into the repo's docs, through a task,
    or into the epic's Decisions, so briefs point at open issues and docs.
-2. `check.merge`, then the feature review; after its last fix task, `check.merge` on the head.
+2. `epc worktree check <branch>`, then the feature review; after its last fix task, check again.
 3. Make the PR body final: `epc pr body <n> --file <sections>`, its sections as `templates/pr.md`
    orders them; `epc` keeps its lines and boxes and writes Review, each ruling with its reason.
-4. `epc pr ready <n>`; where it refuses on a pending check, `epc watch --pr <n>`, then
-   `epc pr ready <n>` again. Once it marks the PR ready, arm the command it prints last.
+4. `epc pr ready <n>`; where it refuses, run the fix each gate names; on a pending check,
+   `epc watch --pr <n>`, then `epc pr ready <n>` again. Once it marks the PR ready, arm the
+   command it prints last.
 5. The user merges; then `epc sync`.
 6. **Epic review**, from `epc sync`'s first `<epic> closed: its features merged`, before the
    release, as the feature review: round 1 over the epic's merged range, later rounds over its

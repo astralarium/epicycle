@@ -18,7 +18,7 @@ TEMPLATE_SECTIONS = {
     "pr.md": ["Needs attention", "Delivers", "Verification", "Decisions", "Review"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 161
+LENGTH = 162
 SPAN = re.compile(r"`([^`]*)`")
 
 
@@ -127,7 +127,7 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_skill_states_the_feature_review_a_senior_and_a_worker_reviewer_each_round_and_the_fix_range_after_the_first(self):
         review = section(self.raw, "Feature review")
-        for rule in ("At each feature's end, after `check.merge`, before the PR is marked ready.",
+        for rule in ("At each feature's end, after `epc worktree check <branch>`, before the PR is marked ready.",
                      "Each round runs a senior-tier and a worker-tier `reviewer` in parallel at high effort.",
                      "Merge their blocking findings by root cause into fix tasks",
                      "Round 1 reviews `<base>..<branch>`, later rounds the last round's fixes and what they touch."):
@@ -179,17 +179,24 @@ class DeliverTest(unittest.TestCase):
                       "prints last.", items)
         self.assertIn("re-arm from the watch's last line, `since <time>`, until the item is done.", items)
         review = section(self.raw, "Feature review")
-        self.assertIn("Each fix task, the advisory pass's included, runs the task loop with a senior-tier `reviewer` "
-                      "given the finding and the feature's Decisions.", review)
+        self.assertIn("Each fix task runs the task loop with a senior-tier `reviewer` given the finding and the "
+                      "feature's Decisions.", review)
         self.assertIn("| Review a feature-review fix | `reviewer` | senior |", self.text)
         self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
     def test_the_skill_runs_epc_pr_ready_after_check_merge_and_the_feature_review_watches_a_pending_check_and_arms_the_watch_it_prints_once_it_marks_the_pr_ready(self):
         close = section(self.raw, "Close")
-        steps = ("2. `check.merge`, then the feature review; after its last fix task, `check.merge` on the head.", "4. `epc pr ready <n>`; where it refuses on a pending check, `epc watch --pr <n>`, then "
-                 "`epc pr ready <n>` again. Once it marks the PR ready, arm the command it prints last.")
+        steps = ("2. `epc worktree check <branch>`, then the feature review; after its last fix task, check again.",
+                 "4. `epc pr ready <n>`; where it refuses, run the fix each gate names; on a pending check, "
+                 "`epc watch --pr <n>`, then `epc pr ready <n>` again. Once it marks the PR ready, arm the command it "
+                 "prints last.")
         self.assertLess(close.index(steps[0]), close.index(steps[1]))
         self.assertEqual(self.text.count("epc watch --pr"), 1)
+
+    def test_the_deliver_skills_feature_review_lands_the_advisory_pass_as_fix_tasks_each_with_its_task_review(self):
+        self.assertIn("Advisory findings get one pass, landed as fix tasks, each with its task review.",
+                      section(self.raw, "Feature review"))
+        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
     def test_the_skill_makes_the_final_pr_body_with_epc_pr_body_which_keeps_epcs_lines_and_boxes_and_writes_review(self):
         self.assertIn("3. Make the PR body final: `epc pr body <n> --file <sections>`, its sections as `templates/pr.md` "
@@ -379,7 +386,7 @@ class DeliverTest(unittest.TestCase):
         step = ("1. Each of the feature's Decisions that outlives it moves into the repo's docs, through a task, or "
                 "into the epic's Decisions, so briefs point at open issues and docs.")
         self.assertIn(step, close)
-        self.assertLess(close.index(step), close.index("2. `check.merge`"))
+        self.assertLess(close.index(step), close.index("2. `epc worktree check <branch>`"))
 
     def test_the_role_table_gives_the_plan_review_to_senior_tier_reviewers_within_delivers_line_limit(self):
         self.assertIn(["Review a plan", "`reviewer`", "senior"], role_table(self.raw))

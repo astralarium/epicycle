@@ -60,6 +60,7 @@ Workspace folder structure:
 | `epc host setup`                  | Apply the repository settings on the git host    |
 | `epc worktree add`                | Start a feature worktree                         |
 | `epc worktree merge`              | Merge the base into the worktree                 |
+| `epc worktree check`              | Run the merge check and record its head          |
 | `epc worktree remove`             | Remove a worktree                                |
 | `epc worktree list`               | List features and their state                    |
 | `epc task add`                    | Add a task to a feature issue                    |
