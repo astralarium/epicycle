@@ -17,9 +17,12 @@ ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import HostStub  # noqa: E402
+from test_epicycle import git_reporting  # noqa: E402
 from epicycle import watch  # noqa: E402
 
 REPO, LIB = "owner/repo", "owner/lib"
+# Git's settings for the repos a test builds.
+GIT_ENV = {"GIT_CONFIG_GLOBAL": str(ROOT / "tests" / "fixtures" / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
 # The host's time at the start.
 T0 = "2026-03-01T12:00:00Z"
 
@@ -147,20 +150,20 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(lines[:2], ["owner/repo#3 pr merged: merged", "synced"])
         self.assertTrue(lines[2].startswith("since "), lines)
 
-    def test_epc_watch_runs_epc_sync_by_default_after_a_merge_fast_forwarding_the_primary_checkout(self):
-        env = {"GIT_CONFIG_GLOBAL": str(ROOT / "tests" / "fixtures" / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
+    def git(self, *args, cwd=None):
+        return subprocess.run(["git", *args], cwd=cwd or self.ws, check=True, capture_output=True, text=True,
+                              env={**os.environ, **GIT_ENV}).stdout.strip()
 
-        def git(*args, cwd=self.ws):
-            return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True,
-                                  env={**os.environ, **env}).stdout.strip()
-
-        git("init", "-q", "--bare", "-b", "main", "repo.git")
-        git("clone", "-q", str(self.ws / "repo.git"), "source")
-        git("commit", "-q", "--allow-empty", "-m", "start", cwd=self.ws / "source")
-        git("push", "-q", "origin", "main", cwd=self.ws / "source")
-        git("clone", "-q", str(self.ws / "repo.git"), "main/repo")
-        git("commit", "-q", "--allow-empty", "-m", "merged", cwd=self.ws / "source")
-        git("push", "-q", "origin", "main", cwd=self.ws / "source")
+    def behind(self):
+        """A primary checkout, main/repo, one commit behind origin's main, and PR 3 whose merge the
+        watch reports; the epc sync of the merge, writing its output to the StringIO it holds."""
+        self.git("init", "-q", "--bare", "-b", "main", "repo.git")
+        self.git("clone", "-q", str(self.ws / "repo.git"), "source")
+        self.git("commit", "-q", "--allow-empty", "-m", "start", cwd=self.ws / "source")
+        self.git("push", "-q", "origin", "main", cwd=self.ws / "source")
+        self.git("clone", "-q", str(self.ws / "repo.git"), "main/repo")
+        self.git("commit", "-q", "--allow-empty", "-m", "merged", cwd=self.ws / "source")
+        self.git("push", "-q", "origin", "main", cwd=self.ws / "source")
         self.host.pull(REPO, 3, "alice", created=at(-60))
         synced = io.StringIO()
 
@@ -168,13 +171,31 @@ class WatchTest(unittest.TestCase):
             with contextlib.redirect_stdout(synced):
                 watch.run_sync(cwd)
 
-        with mock.patch.dict(os.environ, env):
+        default.out = synced
+        return default
+
+    def test_epc_watch_runs_epc_sync_by_default_after_a_merge_fast_forwarding_the_primary_checkout(self):
+        default = self.behind()
+        with mock.patch.dict(os.environ, GIT_ENV):
             status, lines, err = self.watch(lambda: self.host.edit(REPO, 3, merged=True), synced=default)
         self.assertEqual((status, err), (0, ""))
         self.assertEqual(lines[0], "owner/repo#3 pr merged: merged")
-        self.assertIn(f"epc: fast-forwarded {self.ws.resolve() / 'main' / 'repo'} to origin/main", synced.getvalue())
-        self.assertEqual(git("rev-parse", "HEAD", cwd=self.ws / "main" / "repo"),
-                         git("rev-parse", "main", cwd=self.ws / "repo.git"))
+        self.assertIn(f"epc: fast-forwarded {self.ws.resolve() / 'main' / 'repo'} to origin/main",
+                      default.out.getvalue())
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.ws / "main" / "repo"),
+                         self.git("rev-parse", "main", cwd=self.ws / "repo.git"))
+
+    def test_epc_watch_refuses_below_the_git_floor_before_it_syncs(self):
+        default = self.behind()
+        head = self.git("rev-parse", "HEAD", cwd=self.ws / "main" / "repo")
+        old = Path(tempfile.mkdtemp(prefix="epicycle-"))
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(old)])
+        with mock.patch.dict(os.environ, git_reporting(old, {**os.environ, **GIT_ENV})):
+            status, lines, err = self.watch(lambda: self.host.edit(REPO, 3, merged=True), synced=default)
+        self.assertEqual((status, err), (0, "epc sync: needs git 2.39 or later; found git 2.38.1\n"))
+        self.assertEqual(lines[0], "owner/repo#3 pr merged: merged")
+        self.assertEqual(default.out.getvalue(), "")
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.ws / "main" / "repo"), head)
 
     def test_epc_watch_names_a_failed_epc_sync_after_a_merge_and_still_prints_since_and_exits_0(self):
         def failing(cwd, out):

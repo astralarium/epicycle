@@ -415,7 +415,7 @@ def landed(ws, name, pull):
     found = [commit for held, commit, _ in tracking.landings(primary, base, pull.head, pull.sha) if held == task]
     if not found:
         raise items.Failure(f"{pull.reference} holds no commit of {task} past {pull.base}; land the patch's task: "
-                            f"epc task finish {task} {shlex.quote(pull.head)} -m <message> --file <sections>")
+                            + tracking.finish_command(task, pull.head, tracking.MESSAGE, None))
     return found[-1][:12]
 
 
@@ -449,7 +449,7 @@ def patch_of(session, ws, names, ref):
     task = tracking.patch_task(name)
     if pull.head in worktree.task_features(ws, name, task):
         raise items.Failure(f"a task folder holds {task} of {pull.head}; land it first: "
-                            f"epc task finish {task} {shlex.quote(pull.head)} -m <message> --file <sections>")
+                            + tracking.finish_command(task, pull.head, tracking.MESSAGE, None))
     try:
         decisions = body.held_decisions(pull.body)
     except ValueError as error:
@@ -592,8 +592,8 @@ def check_patches(session, ws, names, plans, head):
         task = tracking.patch_task(name)
         if (layout.path(ws, name, plan.branch, task) / ".git").exists():
             raise items.Failure(f"{plan.path}: {plan.branch} holds the open patch task {task}; land the patch's "
-                                f"work: epc task finish {task} {shlex.quote(plan.branch)} -m <message> "
-                                f"--file <sections>, then give the patch a feature issue: {shlex.join(head)} --pr <pr>")
+                                f"work: {tracking.finish_command(task, plan.branch, tracking.MESSAGE)}, then give the "
+                                f"patch a feature issue: {shlex.join(head)} --pr <pr>")
         if issues.feature(plan.branch, plan.repo) is None and tracking.patch_landed(issues, ws, name, plan.branch):
             fix = tracking.patch_fix(ws, name, plan.branch, landed=True, held=False)
             raise items.Failure(f"{plan.path}: {plan.branch} holds the landed patch task {task}; "

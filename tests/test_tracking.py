@@ -84,6 +84,14 @@ class TaskLineTest(unittest.TestCase):
                          "## Aim\n\nAn aim.\n\n## Tasks\n\n- [ ] 2 Second: In progress")
 
 
+class FinishCommandTest(unittest.TestCase):
+    def test_finish_command_quotes_each_value_shaped_like_a_placeholder_and_writes_the_placeholders_bare(self):
+        self.assertEqual(tracking.finish_command("repo#0.1", "<b>", "<message>", "<sections>"),
+                         "epc task finish repo#0.1 '<b>' -m '<message>' --file '<sections>'")
+        self.assertEqual(tracking.finish_command("repo#0.1", "<b>", tracking.MESSAGE, tracking.SECTIONS),
+                         "epc task finish repo#0.1 '<b>' -m <message> --file <sections>")
+
+
 class HostCase(unittest.TestCase):
     """A workspace of repos whose origins the stub host serves."""
 

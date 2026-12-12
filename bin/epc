@@ -117,12 +117,12 @@ epc issue decide <item> <name> --file <file> [--topic <topic>]
 
 epc pr ready <item> [-R <owner>/<repo>]
 epc pr body <item> --file <sections> [--topic <topic>] [-R <owner>/<repo>]
-  Mark the PR ready to merge, its issue In review; ends with its epc watch. Refuses on a failed
-  check, a pending one outside the base's required checks, an unchecked Needs attention item, a head
-  epc worktree check passed on none, no feature review round or a last one holding a blocking finding
-  not overruled or the user's, or a later commit but a task its review clears or a clean base merge.
-  Body writes the file's Delivers and Verification and each Decision by name, as decide does,
-  keeping epc's lines, Needs attention and the other Decisions; Review comes from the records.
+  Mark the PR ready to merge, its issue In review, after #<base PR> where its base has an open PR;
+  ends with its epc watch. Refuses a base besides the default without an open PR, a failed check, a
+  pending one outside the base's required checks, an unchecked item, a head epc worktree check
+  passed on none, no feature review or a last round holding a blocking finding not overruled or the
+  user's, or a later commit but a task its review clears or a clean base merge. Body writes the
+  file's sections, Decisions by name as decide does, and Review from the records, keeping the rest.
 
 epc review record (<item> | <task> [<branch>]) (--senior <file> | --worker <file>)...
 epc review view <item>

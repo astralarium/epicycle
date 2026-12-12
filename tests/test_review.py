@@ -481,6 +481,14 @@ class EpicReposTest(ReviewCase):
                                      f"range of owner/lib: {lib[1][:12]}..{lib[1][:12]}"])
 
 
+    def test_epc_review_record_of_an_epic_its_repos_milestone_names_records_while_another_repos_milestones_go_unread(
+            self):
+        before, head = self.epic()
+        self.host.deny(f"/repos/{LIB}/milestones", 500)
+        run = self.epc("review", "record", "owner/repo#33", "--worker", self.file("f", FINDINGS))
+        self.assertEqual(run.stdout, f"owner/repo#33 epic review, round 1 ({before[:12]}..{head[:12]}): "
+                                     "1 blocking, 1 advisory\n")
+
     def test_epc_review_record_of_an_epic_leaves_out_a_repo_where_no_pr_of_it_merged(self):
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.milestone(LIB, 1, "01 Kit", f"Epic: {REPO}#33")

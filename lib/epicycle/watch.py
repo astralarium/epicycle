@@ -311,8 +311,10 @@ def targets_of(prs, repo_option, cwd, err):
 
 
 def run_sync(cwd):
-    """Runs epc sync in the workspace holding cwd; none outside one."""
+    """Runs epc sync in the workspace holding cwd, refusing a git below config.GIT_FLOOR first; none
+    outside one."""
     if layout.find_workspace(Path(cwd)) is not None:
+        config.require_git()
         from epicycle import sync
         sync.sync(cwd)
 

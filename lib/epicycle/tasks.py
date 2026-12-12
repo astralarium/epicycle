@@ -413,7 +413,7 @@ def start(task, branch=None, cwd=None):
 
 def check_trailers(task, branch, message, path=None, epic_name=None):
     """Refuses a message whose last paragraph holds a Task: trailer, naming the message without it
-    and the given path and epic_name; a patch's task without path names --file <sections>."""
+    and a patch's given path and epic_name; a patch's task without path names --file <sections>."""
     if message is None:
         return
     lines = commit_message.message_lines(message, committed=True)
@@ -422,14 +422,8 @@ def check_trailers(task, branch, message, path=None, epic_name=None):
     if not held:
         return
     kept = "\n".join(lines[:blank + 1] + [line for line in lines[blank + 1:] if line not in held]).rstrip()
-    command = f"epc task finish {task} " + shlex.join([*([branch] if branch else []), "-m"])
-    fix = f"{command} {shlex.quote(kept) if chr(10) not in kept else '<the message without it>'}"
-    if path is not None:
-        fix += f" --file {shlex.quote(str(path))}"
-    elif layout.TASK.fullmatch(task) and layout.task_issue(task) == 0:
-        fix += " --file <sections>"
-    if epic_name is not None:
-        fix += f" --epic {shlex.quote(epic_name)}"
+    shown = kept if "\n" not in kept else tracking.Placeholder("<the message without it>")
+    fix = tracking.finish_command(task, branch, shown, tracking.SECTIONS if path is None else str(path), epic_name)
     raise Failure(f"the message holds the trailer `{held[0]}`, which epc adds; drop it: {fix}")
 
 
@@ -449,7 +443,7 @@ def finish(task, message=None, branch=None, path=None, epic_name=None, cwd=None)
         raise Failure(f"--file and --epic write a patch's PR; {task} lands on a feature, whose PR takes its sections: "
                       "epc pr body <n> --file <sections>")
     sections = items.Sections(path) if path is not None else None
-    usage = f"epc task finish {task} <branch> -m <message>" + (" --file <sections>" if patch else "")
+    usage = tracking.finish_command(task, tracking.BRANCH, tracking.MESSAGE)
     start_fix = f"start it: epc task start {task}"
     issue = unread = None
     if not patch:
@@ -473,14 +467,14 @@ def finish(task, message=None, branch=None, path=None, epic_name=None, cwd=None)
     commit = worktree.landed_commit(layout.path(ws, repo), repo, branch, task)
     if unread is not None:
         then = f"{task} lands on {branch}" if commit is None else f"{task} on {branch} stays"
-        print(unread_note(unread, task, then, f"epc task finish {task} {shlex.quote(branch)}"), flush=True)
+        print(unread_note(unread, task, then, tracking.finish_command(task, branch)), flush=True)
     if commit is None and not (layout.path(ws, repo, branch, task) / ".git").exists():
         if issue is None and patch:
             start_fix = f"start it: {shlex.join(['epc', 'task', 'start', task, branch])}"
         raise Failure(f"no task folder holds {task} on {branch}; {start_fix}")
     if commit is None and message is None:
         raise Failure(f"{task} has yet to land; pass its commit's message: "
-                      f"{worktree.finish_command(task, branch, message=True)}{' --file <sections>' if patch else ''}")
+                      f"{tracking.finish_command(task, branch, tracking.MESSAGE)}")
     found = opening(ws, repo, task, branch, sections, epic_name, landed=commit is not None) if patch else None
     if commit is not None:
         return worktree.finish_landed(ws, repo, task, branch, commit, found)
@@ -500,7 +494,7 @@ def opening(ws, repo, task, branch, sections, epic_name, landed=False):
                           "--epic")
         return None
     primary = layout.path(ws, repo)
-    rerun = worktree.finish_command(task, branch, tracking.Opening(None, None, epic_name), message=not landed)
+    rerun = tracking.finish_command(task, branch, None if landed else tracking.MESSAGE, epic=epic_name)
     waits = "" if landed else "nothing landed: "
     named = None
     if epic_name is not None:
@@ -528,7 +522,8 @@ def opening(ws, repo, task, branch, sections, epic_name, landed=False):
     if named is None:
         return tracking.Opening(None, sections)
     try:
-        known, lined = names_epic(session, own, named), tracking.epic_line(session, own, named)
+        known = membership.key(named) in epic.milestone_epics(session, [own, named[0]])
+        lined = tracking.epic_line(session, own, named)
     except provider.HostError as error:
         raise Failure(f"the epics of {own} went unread: {error}; {waits}rerun {rerun} once the host "
                       "answers") from None
@@ -539,21 +534,6 @@ def opening(ws, repo, task, branch, sections, epic_name, landed=False):
     if not lined:
         raise Failure(f"--epic {epic_name} is a private repo's epic and {own} is public; drop --epic")
     return tracking.Opening(named, sections, epic_name)
-
-
-def names_epic(session, own, ref):
-    """Whether an open milestone of own or of the epic ref's repo names the epic ref, an (owner/repo,
-    number)."""
-    for repo in {held.lower(): held for held in (own, ref[0])}.values():
-        try:
-            milestones = session.milestones(repo, "open")
-        except provider.HostError as error:
-            if error.status not in epic.GONE:
-                raise
-            continue
-        if any(membership.key(ref) in map(membership.key, epic.epics_named(held.description)) for held in milestones):
-            return True
-    return False
 
 
 def struck(text, reference, task, item, status):
@@ -669,27 +649,11 @@ def view(task, branch=None, cwd=None, out=sys.stdout):
     return 0
 
 
-def viewed_issue(ws, repo, task):
-    """(the session, the feature issue of task, its branch): a writer's feature issue, open or
-    closed; refusals as tracking.feature_issue's."""
-    number = layout.task_issue(task)
-    host, own = tracking.served(ws, repo)
-    try:
-        session = provider.session_of(host) if host is not None else None
-        found = session.details(own, number) if session is not None else None
-    except provider.HostError:
-        found = None
-    titled = tracking.title_branch(found.title) if found is not None else None
-    if found is not None and found.kind == "issue" and titled is not None and session.trusted(own, found.author):
-        return session, found, titled
-    return tracking.feature_issue(ws, repo, number, command=None)
-
-
 def feature_view(ws, repo, task, branch):
     """The lines of task's context: its line, feature, base, worktree, branch and range, section,
     task review rounds, and the feature's and the epic's Decisions."""
     from . import review
-    session, issue, titled = viewed_issue(ws, repo, task)
+    session, issue, titled = tracking.feature_issue(ws, repo, layout.task_issue(task), command=None, closed=True)
     titled_refusal(issue, task, titled, branch)
     fix = tracking.fix_item(ws, issue)
     try:

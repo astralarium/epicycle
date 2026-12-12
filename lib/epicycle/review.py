@@ -299,8 +299,7 @@ def repo_of(ws, own):
 
 
 def patch_refusal(task, branch):
-    named = f"{task} {shlex.quote(branch)}" if branch else task
-    finish = f"epc task finish {named} -m <message> --file <sections>"
+    finish = tracking.finish_command(task, branch, tracking.MESSAGE)
     return (f"{task} is a patch's task, whose review needs no record; once {finish} opens its PR, record its "
             "feature review there: epc review record <n>")
 
@@ -414,16 +413,7 @@ def epic_spans(ws, session, held):
 
 def is_epic(session, ws, held, host):
     """Whether an open milestone of held's repo or of a workspace repo names held."""
-    for repo in dict.fromkeys([held.repo, *epic.workspace_repos(ws.root, host)]):
-        try:
-            milestones = session.milestones(repo, "open")
-        except provider.HostError as error:
-            if error.status not in epic.GONE:
-                raise
-            continue
-        if any(held.key in map(membership.key, epic.epics_named(milestone.description)) for milestone in milestones):
-            return True
-    return False
+    return held.key in epic.milestone_epics(session, [held.repo, *epic.workspace_repos(ws.root, host)])
 
 
 def merged_refusal(session, pull, holder, cwd):
@@ -465,7 +455,7 @@ def item_review(ws, text, cwd, command, ranged=True):
             raise Failure(merged_refusal(session, merged[-1], held, cwd))
         if not pulls:
             raise Failure(f"{held.reference} has no open PR, which holds its feature review; its draft PR opens at "
-                          "its first landing: epc task finish <task> -m <message>")
+                          f"its first landing: {tracking.finish_command('<task>', message=tracking.MESSAGE)}")
         return feature_review(ws, session, pulls[0], held, items.fix_item(pulls[0], cwd), command, ranged)
     if is_epic(session, ws, held, host):
         return Review(session, held, "epic", item, epic_spans(ws, session, held) if ranged else [], sources=[held])
@@ -660,8 +650,6 @@ def clean_merge(primary, commit, parents):
     args = ["merge-tree", "--write-tree", *parents]
     run = subprocess.run(["git", *args], cwd=primary, capture_output=True, text=True, env=config.project_env())
     written = run.stdout.split("\n", 1)[0]
-    if run.returncode == 129:
-        raise Failure("git merge-tree --write-tree needs git 2.38 or later; update git")
     if run.returncode not in (0, 1) or not OID.fullmatch(written):
         said = run.stderr.strip().split("\n", 1)[0] or f"exit {run.returncode}"
         raise Failure(f"git {' '.join(args)}: {said}")

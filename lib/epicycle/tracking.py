@@ -7,14 +7,15 @@ the issue's number:
 
     - [ ] <id> <title>: Planned
     - [ ] <id> <title>: In progress (`task/<branch>/<repo>-<n>.<k>`)
+    - [ ] <id> <title>: Review <r> (`task/<branch>/<repo>-<n>.<k>`)    <r> its task review's rounds
     - [ ] <id> <title>: Blocked by #<m>
     - [x] <id> <title>: <commit>    twelve hex digits
     - ~~<id> <title>~~: Cancelled: <reason>
 
 A task whose <n> names another issue gets no line.
 A line moves forward only: Planned (the status Planned, or none), In progress (any other unchecked
-status, Blocked by included), done (checked). A struck line, a cancelled task, stays as it is and
-counts in the numbering.
+status, Review <r> and Blocked by included), done (checked). A struck line, a cancelled task, stays
+as it is and counts in the numbering.
 
 A landing in a repo whose branch has no PR of the feature opens a draft PR into the feature's base,
 its body `- Closes #<n>`, then `- Epic: #<n>` where the issue has an epic, and `## Needs attention`;
@@ -40,8 +41,9 @@ Usage: issue_branch(ws, repo, number) for epc worktree add <n>; feature_issue(ws
        epc task start makes a patch's worktree, start(session, issue, branch, task) after it;
        patch_fix(ws, repo, branch) and landed_patches(ws, repo) for a refusal of a patch's task;
        Based(ws, repos, branch, base) before epc worktree add <branch> makes the worktrees, then
-       .write(repo, base) per repo; land(ws, repo, branch, task, commit, summary, rerun) after
-       epc task finish's push; check_features(ws, session, repos, features) in epc sync.
+       .write(repo, base) per repo; land(ws, repo, branch, task, commit, title, opening, rerun)
+       after epc task finish's push; check_features(ws, session, repos, features) in epc sync;
+       finish_command(task, branch) for each epc task finish a fix names.
 
 Environment: those of epicycle.provider.
 """
@@ -240,12 +242,13 @@ def issue_branch(ws, repo, number, bare=True):
     return feature_issue(ws, repo, number, bare)[2]
 
 
-def feature_issue(ws, repo, number, bare=True, command="worktree add"):
+def feature_issue(ws, repo, number, bare=True, command="worktree add", closed=False):
     """(the session, the Details, the branch its title names) of issue number of ws's repo, an open
-    feature issue its writer opened. Refuses an origin without a provider, an issue the host lacks or
-    leaves unread, an untrusted author's item, a PR, a closed issue and a title naming no branch.
-    bare: the item was a bare number, which a fix repeats; else a fix names the repo. command: the
-    epc command a fix names; None for a task's issue, which takes no fix of another item."""
+    feature issue its writer opened, or a closed one too where closed. Refuses an origin without a
+    provider, an issue the host lacks or leaves unread, an untrusted author's item, a PR, a closed
+    issue and a title naming no branch. bare: the item was a bare number, which a fix repeats; else a
+    fix names the repo. command: the epc command a fix names; None for a task's issue, which takes no
+    fix of another item."""
     host, own = served(ws, repo)
     if host is None:
         reason = f"the origin of {repo} is on a host epc has no provider for"
@@ -280,13 +283,21 @@ def feature_issue(ws, repo, number, bare=True, command="worktree add"):
         fixable = not found.fork and (bare or command == "worktree add")
         raise Failure(f"{found.reference} is a PR; name its feature issue"
                       + (f", or its branch: epc {command} {fix}" if fixable else ""))
-    if found.state != "open":
+    if found.state != "open" and not closed:
         taker = "a feature worktree" if command == "worktree add" else "a task"
         raise Failure(f"{found.reference} is closed; {taker} takes an open feature issue: reopen it")
     branch = title_branch(found.title)
     if branch is None:
         raise Failure(f"the title of {found.reference} names no branch; title it \"`<type>/<slug>`: <summary>\"")
     return session, found, branch
+
+
+class Placeholder(str):
+    """A word of a printed command that the user fills in, as <message>: written as it is, where
+    finish_command quotes every other word."""
+
+
+BRANCH, MESSAGE, SECTIONS = Placeholder("<branch>"), Placeholder("<message>"), Placeholder("<sections>")
 
 
 def no_issue(branch, repo):
@@ -370,11 +381,11 @@ def patch_fix(ws, repo, branch=None, landed=None, held=None):
             landed = landed or False
     pr = fix_item(ws, pull) if pull is not None else "<pr>"
     if held:
-        return (f"land the patch's work: epc task finish {task} {named} -m <message> --file <sections>, then "
+        return (f"land the patch's work: {finish_command(task, branch or BRANCH, MESSAGE)}, then "
                 f"give the patch a feature issue: {add}{pr}")
     if landed:
         opened = "" if pull is not None or branch is None else \
-            f"open the patch's PR: epc task finish {task} {named} --file <sections>, then "
+            f"open the patch's PR: {finish_command(task, branch)}, then "
         return f"{opened}give the patch a feature issue: {add}{pr}"
     start = f"start the patch's task: epc task start {task} {named}, or plan its feature: epc plan add <epic> <file>"
     if branch is None:
@@ -734,11 +745,6 @@ class Opening:
     def __init__(self, epic, sections, given=None):
         self.epic, self.sections, self.given = epic, sections, given
 
-    @property
-    def flags(self):
-        """The options of epc task finish giving this body."""
-        return " --file <sections>" + (f" --epic {shlex.quote(self.given)}" if self.given else "")
-
 
 def ahead(primary, base, ref):
     """Whether ref holds commits outside base in the repo of primary."""
@@ -930,9 +936,14 @@ def next_number(text, repo, number):
                     if task.startswith(prefix) and task[len(prefix):].isdecimal()), default=0)
 
 
-def finish_fix(task, branch):
-    """The epc task finish of task on branch, a patch's naming its sections."""
-    return f"epc task finish {task} {shlex.quote(branch)}" + (" --file <sections>" if is_patch(task) else "")
+def finish_command(task, branch=None, message=None, sections=SECTIONS, epic=None):
+    """The epc task finish of task, on branch, with -m message, and for a patch's task --file sections
+    and --epic epic, each where given; each word quoted for the shell, a Placeholder as it is."""
+    patch = TASK.fullmatch(task) is not None and is_patch(task)
+    words = [*([branch] if branch else []), *(["-m", message] if message else []),
+             *(["--file", sections] if patch and sections else []), *(["--epic", epic] if patch and epic else [])]
+    return " ".join(["epc task finish", task, *(word if isinstance(word, Placeholder) else shlex.quote(word)
+                                                for word in words)])
 
 
 def check_feature(issues, issue, ws, repo, branch, tasks, local):
@@ -940,7 +951,7 @@ def check_feature(issues, issue, ws, repo, branch, tasks, local):
     open task folder, tasks those of the repo; then a landed task's line unchecked and its PR
     (check_pull), local whether the repo holds the branch, and its PR closed unmerged (check_closed).
     Returns the failures."""
-    primary, own = layout.path(ws, repo), served(ws, repo)[1]
+    primary = layout.path(ws, repo)
     try:
         base = base_branch(issues, issue, ws, repo)
         ref = base_ref(primary, repo, base)
@@ -1000,9 +1011,9 @@ def check_pull(issues, issue, ws, repo, branch, base, unchecked=()):
     for task, commit in unchecked:
         missing = f", and {branch} of {own} has no PR" if task == last else ""
         print(f"{issue.reference}: task {task} landed as {commit[:12]} and its line is unchecked{missing}; "
-              f"finish it: {finish_fix(task, branch)}", flush=True)
+              f"finish it: {finish_command(task, branch)}", flush=True)
     if last is not None and last not in dict(unchecked):
-        print(f"{branch} of {own} has no PR; open it: {finish_fix(last, branch)}", flush=True)
+        print(f"{branch} of {own} has no PR; open it: {finish_command(last, branch)}", flush=True)
     return failed
 
 

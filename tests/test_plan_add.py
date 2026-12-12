@@ -563,8 +563,7 @@ class PlanAddPullTest(HostCase):
         self.pull(commit)
         git("worktree", "add", "-q", "-b", "task/fix/y/repo-0.1", str(self.ws / ".tasks" / "fix-y" / "repo-0.1" / "repo"),
             "fix/y", cwd=self.ws / "main" / "repo")
-        self.refused("a task folder holds repo#0.1 of fix/y; land it first: epc task finish repo#0.1 fix/y -m <message> "
-                     "--file <sections>")
+        self.refused("a task folder holds repo#0.1 of fix/y; land it first: epc task finish repo#0.1 fix/y -m <message>")
 
     def test_epc_plan_add_pr_refuses_a_pr_an_author_without_write_access_opened(self):
         commit = self.landed_patch()
@@ -693,7 +692,7 @@ class PlanAddPullTest(HostCase):
         self.pulled = PULL_BODY
         git("push", "-q", "-u", "origin", "fix/y", cwd=self.feature)
         self.refused(f"{REPO}#40 holds no commit of repo#0.1 past main; land the patch's task: "
-                     "epc task finish repo#0.1 fix/y -m <message> --file <sections>")
+                     "epc task finish repo#0.1 fix/y -m <message>")
 
 
 if __name__ == "__main__":

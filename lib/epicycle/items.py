@@ -530,8 +530,8 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
             shown = "pr (fork)" if details.fork else details.kind
             raise Failure(f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
                           "without write access; epc writes nothing there")
-        from epicycle import review as records
-        held = records.ready_gates(session, details, cwd)
+        from epicycle import review
+        held = review.ready_gates(session, details, cwd)
         base, default = base_pull(session, details), session.default_branch(repo)
         if base is None and default and details.base != default:
             held.append(unopened_base(session, details))
@@ -567,7 +567,7 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
             elif assigned(details, user):
                 session.unassign(repo, number, user)
                 print(f"{details.reference} unassigned {user}", file=out)
-            review(session, details)
+            in_review(session, details)
             refresh_epic(session, details, cwd, out)
         finally:
             print(watch_line(details, repo, session.started or begun), file=out)
@@ -576,7 +576,7 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     return 0
 
 
-def review(session, pull):
+def in_review(session, pull):
     """Moves the status of the feature issue of pull, the one its Closes or Feature line names, else
     its branch's in its repo, to In review; best effort."""
     from epicycle import membership, tracking

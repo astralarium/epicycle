@@ -68,15 +68,10 @@ def pull_lines(session, pull):
     return [ref for ref in (reference(match.group(1), pull.repo) for match in found if match) if ref]
 
 
-def pull_epics(session, pull):
-    """The epics pull_lines names that an open milestone of the epic's repo or of pull's repo names;
-    a repo the host cannot find names none."""
-    refs = pull_lines(session, pull)
-    if not refs:
-        return []
-    repos = {repo.lower(): repo for repo in [pull.repo, *(ref[0] for ref in refs)]}
-    named = set()
-    for repo in repos.values():
+def milestone_epics(session, repos):
+    """Yields the key of each epic the open milestones of repos name, repo by repo, so a test for one
+    key reads no repo past the first naming it; a repo the host cannot find names none."""
+    for repo in {repo.lower(): repo for repo in repos}.values():
         try:
             milestones = session.milestones(repo, "open")
         except provider.HostError as error:
@@ -84,7 +79,15 @@ def pull_epics(session, pull):
                 raise
             continue
         for milestone in milestones:
-            named.update(map(key, epics_named(milestone.description)))
+            yield from map(key, epics_named(milestone.description))
+
+
+def pull_epics(session, pull):
+    """The epics pull_lines names that an open milestone of the epic's repo or of pull's repo names."""
+    refs = pull_lines(session, pull)
+    if not refs:
+        return []
+    named = set(milestone_epics(session, [pull.repo, *(ref[0] for ref in refs)]))
     return [ref for ref in refs if key(ref) in named]
 
 

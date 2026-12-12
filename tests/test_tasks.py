@@ -3,11 +3,14 @@ lib/epicycle/tasks.py), and epc worktree remove of a task: a task's line and sec
 worktree, against a stub GitHub API on 127.0.0.1."""
 
 import json
+import shlex
 import shutil
+import subprocess
+import sys
 import unittest
 
 from test_review import FINDINGS
-from test_tracking import REPO, HostCase, git
+from test_tracking import ENV, REPO, ROOT, HostCase, git
 
 ISSUE = f"/repos/{REPO}/issues/12"
 COMMIT = "0123456789ab"
@@ -589,6 +592,23 @@ class PatchFeatureTest(TaskStartCase):
         self.refused("finish", "repo#0.1", "fix/y", "-m", "fix: y\n\nTask: repo#0.1",
                      said=lead + "epc task finish repo#0.1 fix/y -m 'fix: y' --file <sections>")
         self.assertEqual(self.host.pulls.get(REPO, {}), {})
+
+    def test_epc_task_finish_quotes_a_branch_shaped_like_a_placeholder_so_the_fix_it_prints_runs(self):
+        git("branch", "<b>", "main", cwd=self.ws / "main" / "repo")
+        self.epc("worktree", "add", "<b>")
+        self.epc("task", "start", "repo#0.1", "<b>")
+        self.commit(self.checkout("repo#0.1", "<b>"), "wip")
+        path = self.section("sections.md", PATCH_SECTIONS)
+        fix = f"epc task finish repo#0.1 '<b>' -m 'fix: b' --file {shlex.quote(path)} --epic 33"
+        self.refused("finish", "repo#0.1", "<b>", "-m", "fix: b\n\nTask: repo#0.1", "--file", path, "--epic", "33",
+                     said="the message holds the trailer `Task: repo#0.1`, which epc adds; drop it: " + fix)
+        run = subprocess.run(["sh", "-c", f'epc() {{ "$EPC_PYTHON" -B "$EPC_BIN" "$@"; }}; {fix}'], cwd=self.ws,
+                             env={**ENV, **self.host.env(), "EPC_PYTHON": sys.executable,
+                                  "EPC_BIN": str(ROOT / "bin" / "epc")},
+                             capture_output=True, text=True, timeout=120)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        pull = self.host.pulls[REPO][max(self.host.pulls[REPO])]
+        self.assertEqual(pull["head"]["ref"], "<b>")
 
     def test_epc_task_finish_of_a_patchs_first_landing_without_file_refuses_before_it_lands(self):
         head = git("rev-parse", "fix/y", cwd=self.ws / "main" / "repo")

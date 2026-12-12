@@ -845,7 +845,7 @@ def task_fixes(task, feature):
         return f"land it: epc worktree merge --continue {shlex.quote(feature)}, or drop it: {abort_fix(feature)}"
     patch = layout.task_issue(task) == 0
     named = f"{task} {shlex.quote(feature)}" if patch else task
-    return (f"land it: epc task finish {named} -m <message>{' --file <sections>' if patch else ''}, or drop it: "
+    return (f"land it: {tracking.finish_command(task, feature if patch else None, tracking.MESSAGE)}, or drop it: "
             f"epc task cancel {named} --reason <text>")
 
 
@@ -1335,13 +1335,6 @@ def unpushed(primary, feature):
     return not has_ref(primary, ref) or git("rev-list", "-1", f"refs/heads/{feature}", "--not", ref, cwd=primary) != ""
 
 
-def finish_command(task, feature, opening=None, message=False):
-    """The epc task finish of task on feature; opening: a patch's Opening, adding its options;
-    message: with -m <message>, for a landing yet to build."""
-    return (f"epc task finish {task} {shlex.quote(feature)}" + (" -m <message>" if message else "")
-            + (opening.flags if opening is not None else ""))
-
-
 def landed_commit(primary, repo, feature, task):
     """The newest commit on the first parents of feature in the repo of primary, past its landing
     branch and base (landed_refs), holding the trailer Task: <task>; None for none or a repo without
@@ -1365,7 +1358,8 @@ def land_task(ws, task, message, feature, opening=None):
     primary = layout.path(ws, repo)
     checkout, landing_at = layout.path(ws, repo, feature, task), layout.path(ws, repo, feature)
     branch = task_branch(feature, task)
-    rerun = finish_command(task, feature, opening, message=True)
+    rerun = tracking.finish_command(task, feature, tracking.MESSAGE, opening and tracking.SECTIONS,
+                                    opening and opening.given)
     paragraphs = [message, f"Task: {task}"]
     errors = commit_message.check("\n\n".join(paragraphs)) if (checkout / layout.CONFIG).is_file() else []
     if errors:
@@ -1411,7 +1405,7 @@ def after_landing(ws, repo, feature, task, commit, title, opening, pushing, buil
     removes the task folder; built: the landing was just built, its folder's merge test skipped. The
     exit status; a failure raises, naming the epc task finish redoing it."""
     primary, landing_at = layout.path(ws, repo), layout.path(ws, repo, feature)
-    rerun = finish_command(task, feature, opening)
+    rerun = tracking.finish_command(task, feature, None, opening and tracking.SECTIONS, opening and opening.given)
     failed = push(primary, feature, landing_at,
                   f"the push of {feature} waits, its task's line and PR with it: {rerun}") if pushing else []
     if not failed:

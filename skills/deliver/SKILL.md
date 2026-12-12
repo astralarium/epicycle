@@ -90,7 +90,7 @@ Each route runs once per task:
   split it with `epc task add` and restart it; a patch splits after `epc task finish`, then
   `epc plan add <epic> --pr <pr>`; `epc task cancel <task> --reason <text>` ends a dropped task.
 
-A task open after its route keeps its folder, branch and In progress line; `epc issue needs` on the
+A task open after its route keeps its folder, branch and line; `epc issue needs` on the
 feature issue puts the open finding to the user. Tasks independent of it go on. A task waiting on
 another issue or PR takes `epc task block <task> <item>`, `epc task unblock <task>` once it clears.
 
