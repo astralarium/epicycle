@@ -16,10 +16,13 @@ priority reorders and a DELETE removes from; host.subs[(repo, number)] holds the
 host.set_status(repo, number, name) gives an issue a status, as GitHub's issue statuses do: a PATCH of
 its status moves it and its state, a close sets Done or Not planned; refused=True answers each write of
 its status 422. host.status_name(repo, number) reads it.
-host.app(id, slug, owner, installed) serves the agents' app: GET /app, the installation of each repo of
-installed and its access_tokens, each POST minting the next of host.minted; host.authorizations holds
-each request's (method, path, Authorization header). host.env() points XDG_CONFIG_HOME and
-XDG_CACHE_HOME at empty folders of its own.
+host.app(id, slug, owner, installed) serves the agents' app: GET /app, its bot's user, the installation of
+each repo of installed and its access_tokens, each POST minting the next of host.minted; host.authorizations
+holds each request's (method, path, Authorization header). host.env() points XDG_CONFIG_HOME and
+XDG_CACHE_HOME at empty folders of its own. host.git_remote(repo, path) serves the bare repo at path over
+git's smart HTTP at host.git_url/<repo>.git: a fetch as is, a push with a Basic password among host.minted
+alone; host.git_requests holds each request's (method, path with its query, Authorization header). As a
+proxy, host.url answers each CONNECT 403, host.connects holding its target.
 
 Environment: none.
 """
@@ -29,7 +32,9 @@ import datetime
 import email.utils
 import json
 import os
+import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -39,6 +44,10 @@ from pathlib import Path
 
 # Entries per page where a request names no per_page.
 PAGE = 30
+# The path under which the stub serves git remotes.
+GIT = "/git/"
+# The tests' global git config, which git http-backend reads.
+GITCONFIG = Path(__file__).resolve().parent / "fixtures" / "gitconfig"
 
 
 def user(login):
@@ -76,6 +85,9 @@ class Handler(BaseHTTPRequestHandler):
         return self.server.down
 
     def do_GET(self):
+        if self.path.startswith(GIT):
+            self.server.stub.serve_git(self)
+            return
         self.server.requests.append(self.path)
         self.server.stub.authorizations.append(("GET", self.path.partition("?")[0], self.headers.get("Authorization")))
         if self.unavailable():
@@ -113,11 +125,18 @@ class Handler(BaseHTTPRequestHandler):
         for action in self.server.after.pop(path, ()):
             action()
 
+    def do_CONNECT(self):
+        self.server.stub.connects.append(self.path)
+        self.answer(403, {"message": "no tunnels"})
+
     def do_PATCH(self):
         patches = self.handled(self.server.patches)
         self.write(lambda path, data: patches(path, data) if path in self.server.patches else self.patched(path, data))
 
     def do_POST(self):
+        if self.path.startswith(GIT):
+            self.server.stub.serve_git(self)
+            return
         self.write(self.handled(self.server.posts))
 
     def do_DELETE(self):
@@ -216,6 +235,9 @@ class HostStub:
         self.authorizations, self.minted = [], []
         # The folders of XDG_CONFIG_HOME and XDG_CACHE_HOME env() names, empty at first.
         self.xdg = Path(tempfile.mkdtemp(prefix="epicycle-xdg."))
+        # owner/repo -> the bare repo git_remote serves; each git request's (method, path, Authorization).
+        self.remotes, self.git_requests, self.connects = {}, [], []
+        self.git_url = self.url + GIT.rstrip("/")
         self.thread = threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True)
 
     def __enter__(self):
@@ -362,17 +384,61 @@ sys.exit(answer["status"])
         return {"EPICYCLE_GITHUB_API": self.url, "GH_TOKEN": token, "XDG_CONFIG_HOME": str(config),
                 "XDG_CACHE_HOME": str(cache)}
 
-    def app(self, number=1, slug="agents", owner="alice", installed=(), expires=3600):
-        """The agents' app numbered number: GET /app answers its slug and owner; each repo of installed answers
-        its installation, one per owner, whose POST of access_tokens mints a token expiring expires seconds
-        after now."""
+    def app(self, number=1, slug="agents", owner="alice", installed=(), expires=3600, bot=4100):
+        """The agents' app numbered number: GET /app answers its slug and owner, GET /users/<slug>[bot] its
+        bot, numbered bot; each repo of installed answers its installation, one per owner, whose POST of
+        access_tokens mints a token expiring expires seconds after now."""
         self.answers["/app"] = {"id": number, "slug": slug, "owner": user(owner)}
+        self.answers[f"/users/{slug}%5Bbot%5D"] = {"login": f"{slug}[bot]", "id": bot, "type": "Bot"}
         owners = sorted({repo.split("/")[0] for repo in installed})
         for repo in installed:
             self.answers[f"/repos/{repo}/installation"] = {"id": 100 + owners.index(repo.split("/")[0]),
                                                            "account": user(repo.split("/")[0]), "app_slug": slug}
         for index in range(len(owners)):
             self.server.posts[f"/app/installations/{100 + index}/access_tokens"] = lambda data: self.mint(expires)
+
+    def git_remote(self, repo, path):
+        """Serves the bare repo at path as git_url/<repo>.git."""
+        self.remotes[repo] = Path(path)
+
+    def serve_git(self, handler):
+        """Answers a git smart HTTP request through git http-backend; a push's requests take a Basic
+        password among self.minted, else 401."""
+        path, _, query = handler.path.partition("?")
+        auth = handler.headers.get("Authorization")
+        self.git_requests.append((handler.command, handler.path, auth))
+        match = re.fullmatch(r"([^/]+/[^/]+)\.git(/.*)", path[len(GIT):])
+        remote = self.remotes.get(match.group(1)) if match else None
+        body = handler.rfile.read(int(handler.headers.get("Content-Length", 0)))
+        if remote is None:
+            handler.answer(404, {"message": "Not Found"})
+            return
+        password = None
+        if auth and auth.startswith("Basic "):
+            password = base64.b64decode(auth[len("Basic "):]).decode().partition(":")[2]
+        if "git-receive-pack" in handler.path and password not in self.minted:
+            handler.send_response(401)
+            handler.send_header("WWW-Authenticate", 'Basic realm="stub"')
+            handler.send_header("Content-Length", "0")
+            handler.end_headers()
+            return
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        env.update(GIT_PROJECT_ROOT=str(remote.parent), GIT_HTTP_EXPORT_ALL="1", GIT_CONFIG_NOSYSTEM="1",
+                   GIT_CONFIG_GLOBAL=str(GITCONFIG), PATH_INFO="/" + remote.name + match.group(2),
+                   QUERY_STRING=query, REQUEST_METHOD=handler.command, REMOTE_USER="stub", REMOTE_ADDR="127.0.0.1",
+                   CONTENT_TYPE=handler.headers.get("Content-Type", ""), CONTENT_LENGTH=str(len(body)),
+                   HTTP_CONTENT_ENCODING=handler.headers.get("Content-Encoding", ""))
+        run = subprocess.run(["git", "http-backend"], input=body, env=env, capture_output=True)
+        head, _, answer = run.stdout.partition(b"\r\n\r\n")
+        headers = [line.partition(":") for line in head.decode().split("\r\n") if line]
+        status = next((int(value.split()[0]) for key, _, value in headers if key.lower() == "status"), 200)
+        handler.send_response(status)
+        for key, _, value in headers:
+            if key.lower() != "status":
+                handler.send_header(key, value.strip())
+        handler.send_header("Content-Length", str(len(answer)))
+        handler.end_headers()
+        handler.wfile.write(answer)
 
     def mint(self, expires):
         """POST /app/installations/<id>/access_tokens: the next token, expiring expires seconds after now."""

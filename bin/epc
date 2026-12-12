@@ -63,10 +63,10 @@ epc worktree add (<item> | <branch>) [--base <ref>] [--repo <name>[,…]]… [--
 
 epc worktree merge [--continue | --abort] <feature branch> [<base>] [--repo <name>]
 epc worktree check <branch> [--repo <name>[,…]]…
-  Land a checked merge of <base> (default: the PR's base, else the feature's) through a task folder;
-  on a conflict, commit the resolution and rerun with --continue, or drop the merge with --abort.
-  It pushes the branch and removes the task folder; a failure leaves it as is. Check runs check.merge
-  in each feature worktree of <branch> (default: each repo's), clean and on it, recording its head.
+  Land a checked merge of <base> (default: the PR's base, else the feature's) in a task folder; on a
+  conflict, commit the resolution and rerun with --continue, or drop it with --abort. It commits and
+  pushes as finish does, then removes the task folder; a failure keeps it. Check runs check.merge in
+  each feature worktree of <branch> (default: each repo's), clean and on it, recording its head.
 
 epc worktree remove (<branch>... | <task> [<branch>])
   Remove each feature folder, or the task folder, with its peers and branch, a patch's `<repo>#0.1`
@@ -83,14 +83,16 @@ epc task view <task> [<branch>]
   Add lists a Planned task after --after's, else the last, with --file's section; edit rewrites it.
   Block sets its line `Blocked by <item>`; unblock clears it. View prints its line, section, base,
   worktree, branch, range since its last review round, rulings and Decisions of its feature and
-  epic; a checked task's commit; a patch's PR and the Decisions of the epic the PR names.
-  Start adds `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>` from
-  the head of the branch its issue's title names, its line In progress. Finish lands it as one
-  checked commit of <message> with `Task: <task>`, checks its line, pushes the branch, opens the
-  feature's draft PR and removes the task folder; for a landed task it lands nothing and redoes
-  those steps left undone. Cancel drops the task folder and branch with their work and strikes its
-  line, `Cancelled: <reason>`. A patch's `<repo>#0.1` takes its <branch>. Its first finish opens its
-  PR with --file's sections, as pr body writes them, and --epic's Epic line; its cancel drops the
+  epic; a checked task's commit; a patch's PR and the Decisions of the epic the PR names. Start adds
+  `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>` from the head of
+  the branch its issue's title names, its line In progress. Finish lands it as one checked commit of
+  <message> with `Task: <task>`, checks its line, pushes the branch, opens the feature's draft PR
+  and removes the task folder; for a landed task it lands nothing and redoes those steps left
+  undone. With the agents' app, the commit's author is its bot and a push to github.com carries its
+  token over HTTPS; in an agent session (EPICYCLE_AGENT) without it, push and host steps wait and
+  finish exits 1. Cancel drops the task folder and branch with their work and strikes its line,
+  `Cancelled: <reason>`. A patch's `<repo>#0.1` takes its <branch>. Its first finish opens its PR
+  with --file's sections, as pr body writes them, and --epic's Epic line; its cancel drops the
   patch, commenting the reason on its PR closed unmerged.
 
 epc worktree list

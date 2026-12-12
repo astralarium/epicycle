@@ -3,12 +3,15 @@
 The app: EPICYCLE_APP and EPICYCLE_APP_KEY, else the workspace's epicycle.json field agent, else
 the user's config, agent.json in ${XDG_CONFIG_HOME:-~/.config}/epicycle/. A token is the
 installation token of the repo's owner, minted with a JWT that `openssl dgst -sha256 -sign` signs,
-and cached in ${XDG_CACHE_HOME:-~/.cache}/epicycle/agent/ until five minutes before its expiry.
+and cached in ${XDG_CACHE_HOME:-~/.cache}/epicycle/agent/ until five minutes before its expiry, with
+the commit author of the agents' bot where a landing asks for it. EPICYCLE_AGENT marks an agent
+session.
 
 Usage: epc agent token [-R <owner>/<repo>]
 
 Environment: EPICYCLE_APP (the app's ID), EPICYCLE_APP_KEY (its private key's text),
-XDG_CONFIG_HOME, XDG_CACHE_HOME; those of epicycle.provider.
+EPICYCLE_AGENT (set in an agent session), XDG_CONFIG_HOME, XDG_CACHE_HOME; those of
+epicycle.provider.
 """
 
 import base64
@@ -22,6 +25,7 @@ import stat
 import subprocess
 import tempfile
 import time
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -41,6 +45,15 @@ NO_APP = ("no agents' app; run epc agent setup, or in a cloud environment set th
 
 class Failure(config.ConfigError):
     """A refusal or a host failure; the command exits 1."""
+
+
+class NoApp(Failure):
+    """No source names the agents' app."""
+
+
+def in_session():
+    """Whether epc runs in an agent session."""
+    return bool(os.environ.get("EPICYCLE_AGENT", "").strip())
 
 
 @dataclass(frozen=True)
@@ -95,7 +108,7 @@ def find_app(root, data):
         return App(entry["app"], key_path(entry["key"], root))
     path = user_config()
     if not path.is_file():
-        raise Failure(NO_APP)
+        raise NoApp(NO_APP)
     fix = "fix it, or delete it and run epc agent setup"
     try:
         entry = json.loads(path.read_text(encoding="utf-8"))
@@ -220,13 +233,13 @@ def cache_file(app, repo):
 
 
 def cached(app, repo, now):
-    """The cached token of repo holding more than RENEW seconds; None for none."""
+    """The cache's entry of repo whose token holds more than RENEW seconds; None for none."""
     try:
         data = json.loads(cache_file(app, repo).read_text(encoding="utf-8"))
         expires = expiry(data["expires_at"])
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
-    return data.get("token") if expires - now > RENEW and isinstance(data.get("token"), str) else None
+    return data if expires - now > RENEW and isinstance(data.get("token"), str) else None
 
 
 def expiry(text):
@@ -235,8 +248,9 @@ def expiry(text):
     return stamp.timestamp()
 
 
-def store(app, repo, token, expires_at):
-    """Writes the token to the cache, folder 700 and file 600; a cache it cannot write keeps none."""
+def store(app, repo, token, expires_at, author=None):
+    """Writes the token, and the bot's author where given, to the cache, folder 700 and file 600; a
+    cache it cannot write keeps none."""
     path = cache_file(app, repo)
     with contextlib.suppress(OSError):
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -244,7 +258,8 @@ def store(app, repo, token, expires_at):
         handle, scratch = tempfile.mkstemp(dir=path.parent, prefix=".token.")
         try:
             with os.fdopen(handle, "w", encoding="utf-8") as out:
-                json.dump({"token": token, "expires_at": expires_at}, out)
+                entry = {"token": token, "expires_at": expires_at}
+                json.dump(dict(entry, author=author) if author else entry, out)
             os.chmod(scratch, 0o600)
             os.replace(scratch, path)
         finally:
@@ -277,20 +292,49 @@ def mint(app, repo):
     return minted, expires_at
 
 
-def token(repo, cwd):
-    """A token for repo good for more than RENEW seconds: the cache's, else a new one."""
+def bot_author(app, token):
+    """[name, email] of the agents' bot as a commit's author: <slug>[bot] and
+    <id>+<slug>[bot]@users.noreply.github.com, its id from GET /users/<slug>[bot] with token."""
+    login = f"{app_entry(app_session(app))['slug']}[bot]"
+    session = provider.Session(provider.PROVIDERS[0], token)
+    try:
+        number = session.get(f"{session.host.base()}/users/{urllib.parse.quote(login)}")[0].get("id")
+    except provider.HostError as error:
+        raise Failure(f"the host gave no user {login}: {answer(error)}") from None
+    except AttributeError:
+        number = None
+    if not isinstance(number, int):
+        raise Failure(f"the host gave no user {login}: malformed answer")
+    return [login, f"{number}+{login}@users.noreply.github.com"]
+
+
+def is_author(entry):
+    """Whether a cache entry's author is [name, email]."""
+    return isinstance(entry, list) and len(entry) == 2 and all(isinstance(part, str) for part in entry)
+
+
+def credentials(repo, cwd, author=False):
+    """(a token for repo good for more than RENEW seconds, the bot's [name, email] where author asks
+    for it, else None): the cache's, else new ones. repo: by default as default_repo gives it.
+    Raises NoApp where no source names the app."""
     root, data = workspace_config(cwd)
     app = find_app(root, data)
     repo = repo or default_repo(cwd, data)
     if not REPO.fullmatch(repo):
         raise Failure(f"-R takes <owner>/<repo>: {repo!r}")
     check_key(app)
-    held = cached(app, repo, time.time())
-    if held:
-        return held
-    minted, expires_at = mint(app, repo)
-    store(app, repo, minted, expires_at)
-    return minted
+    held = cached(app, repo, time.time()) or {}
+    if held and (not author or is_author(held.get("author"))):
+        return held["token"], held["author"] if author else None
+    minted, expires_at = (held["token"], held["expires_at"]) if held else mint(app, repo)
+    named = bot_author(app, minted) if author else None
+    store(app, repo, minted, expires_at, named)
+    return minted, named
+
+
+def token(repo, cwd):
+    """A token for repo good for more than RENEW seconds: the cache's, else a new one."""
+    return credentials(repo, cwd)[0]
 
 
 def main(repo, cwd):
