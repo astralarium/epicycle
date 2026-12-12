@@ -603,16 +603,24 @@ def moved(session, patch, issue, place, rerun, item, out):
     print(f"{pull.reference} Closes #{issue.number}" + ("" if wrote else ", already"), file=out)
 
 
-def check_patches(ws, names, plans, head):
-    """Refuses a plan whose branch a task folder of its repo's patch task holds, naming the landing of
-    the task, then head's post of the patch's PR."""
+def check_patches(session, ws, names, plans, head):
+    """Refuses a plan whose branch holds its repo's patch task: open in a task folder, naming its
+    landing, then head's post of the patch's PR; or landed without a feature issue, naming the post
+    tracking.patch_fix gives, as head."""
+    issues = tracking.Issues(session, sorted({plan.repo for plan in plans}))
     for plan in plans:
         name = held_repo(names, plan.repo)
-        task = name and tracking.patch_task(name)
-        if name is not None and (layout.path(ws, name, plan.branch, task) / ".git").exists():
+        if name is None:
+            continue
+        task = tracking.patch_task(name)
+        if (layout.path(ws, name, plan.branch, task) / ".git").exists():
             raise items.Failure(f"{plan.path}: {plan.branch} holds the open patch task {task}; land the patch's "
                                 f"work: epc task finish {task} {shlex.quote(plan.branch)} -m <message>, then give "
                                 f"the patch a feature issue: {shlex.join(head)} --pr <pr>")
+        if issues.feature(plan.branch, plan.repo) is None and tracking.patch_landed(issues, ws, name, plan.branch):
+            fix = tracking.patch_fix(ws, name, plan.branch, landed=True, held=False)
+            raise items.Failure(f"{plan.path}: {plan.branch} holds the landed patch task {task}; "
+                                + fix.replace("epc plan add <epic>", shlex.join(head)))
 
 
 def main(text, before, files, backlog=False, pull=None, cwd=".", out=sys.stdout):
@@ -643,9 +651,9 @@ def main(text, before, files, backlog=False, pull=None, cwd=".", out=sys.stdout)
     try:
         if pull is None:
             plans = placed_in([read_file(path) for path in files], names, place and place[0], host)
-            if root is not None:
-                check_patches(config.load_workspace(root), names, plans, head)
             session = provider.session_of(host)
+            if root is not None:
+                check_patches(session, config.load_workspace(root), names, plans, head)
             post(session, place, plans, before, epic.served_repos(names), [*head, *files], out)
             return 0
         _, pull_repo, pull_number = items.resolve(pull, None, cwd)

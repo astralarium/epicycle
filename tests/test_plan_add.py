@@ -476,6 +476,27 @@ class PlanAddPullTest(HostCase):
                              "epc plan add 33 --pr <pr>\n"))
         self.assertEqual(self.host.writes, [])
 
+    def test_epc_plan_add_of_a_file_whose_branch_holds_a_landed_patch_task_names_epc_plan_add_pr_and_posts_nothing(
+            self):
+        self.epc("task", "start", "repo#0.1", "fix/y")
+        self.commit(self.ws / ".tasks" / "fix-y" / "repo-0.1" / "repo", "wip")
+        self.epc("task", "finish", "repo#0.1", "fix/y", "-m", "fix: y")
+        pull = max(self.host.pulls[REPO])
+        path = self.ws / "y.md"
+        path.write_text("`fix/y`: y\n\n- Base: `main`\n\n## Tasks\n\n- [ ] repo#N.1 The first: Planned\n")
+        for args in (("33",), ("--backlog",)):
+            with self.subTest(args=args):
+                run = self.epc("plan", "add", *args, str(path), ok=False)
+                self.assertEqual((run.returncode, run.stderr),
+                                 (1, f"epc plan add: {path}: fix/y holds the landed patch task repo#0.1; give the "
+                                     f"patch a feature issue: epc plan add {args[0]} --pr {pull}\n"))
+                self.assertEqual(self.issue_posts(), [])
+        self.host.pulls[REPO][pull]["head"]["sha"] = git("rev-parse", "fix/y", cwd=self.ws / "main" / "repo")
+        self.epc("plan", "add", "33", "--pr", str(pull))
+        issue = max(self.host.issues[REPO])
+        landed = git("rev-parse", "fix/y", cwd=self.ws / "main" / "repo")[:12]
+        self.assertIn(f"- [x] repo#{issue}.1 y: {landed}", self.host.issues[REPO][issue]["body"])
+
     def test_epc_plan_add_33_pr_40_opens_the_feature_issue_of_the_prs_branch_its_task_line_checked_at_the_landed_commit(
             self):
         commit = self.landed_patch()
