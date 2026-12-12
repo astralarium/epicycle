@@ -297,6 +297,10 @@ class DeliveryModelTest(unittest.TestCase):
                       "`task/<feature branch>/<repo>-<n>.<k>`, landing on its feature as one squashed commit with a "
                       "`Task: <repo>#<n>.<k>` trailer", self.block)
 
+    def test_the_conventions_block_names_a_feature_worktrees_and_a_peers_uncommitted_work_as_the_users(self):
+        self.assertIn("Uncommitted work in a feature worktree or a peer is the user's.", self.block)
+        self.assertIn("in a feature worktree or a peer the uncommitted work is the user's", self.block)
+
     def test_the_conventions_block_names_a_patch_a_branch_without_a_feature_issue_with_one_task_repo_0_1(self):
         self.assertIn("A patch, a branch without a feature issue, has one task, `<repo>#0.1`.", self.block)
 

@@ -125,11 +125,14 @@ DRY_RUN = ("--dry-run",)
 LITERAL = re.compile(r"[^$`]+")
 TASK_FIX = "run epc task start <task>"
 DISCARD_FIX = "commit work in a task worktree: epc task start <task>"
-PEER_DISCARD = "the user discards it"
-DISCARD_FIXES = {"peer": PEER_DISCARD, OTHERWISE: DISCARD_FIX}
+DISCARD_FIXES = {"feature": "its uncommitted work is the user's to move or discard",
+                 "peer": "its uncommitted work is the user's to discard", OTHERWISE: DISCARD_FIX}
+USER_FILES = "the files are the user's to delete"
+CLEAN_FIXES = {"feature": USER_FILES, "peer": USER_FILES, OTHERWISE: "list the files with git clean -n"}
 WORKTREE_FIX = "run epc worktree add <branch>"
 BASE_FIX = "run epc worktree merge <feature> [<base>]"
 PEER_FIX = "run epc worktree add <branch> --repo <repo>"
+BRANCH_FIXES = {"peer": PEER_FIX, OTHERWISE: WORKTREE_FIX}
 PULL_FIX = {"primary": "run git pull --ff-only", "peer": PEER_FIX, OTHERWISE: BASE_FIX}
 READY = "epc pr ready <n>"
 CHECKOUT_REASON = "switches this checkout to a pull request's branch"
@@ -140,8 +143,7 @@ RULES = (
     Rule("git commit", ("-n", "--no-verify"), EVERY, "skips the hooks", "fix what the hook refuses"),
     Rule("git push", ("--no-verify",), EVERY, "skips the hooks", "fix what the hook refuses"),
     Rule("git stash", (), EVERY, "uses the one stash list every worktree shares",
-         {"task": "commit work in progress on its branch",
-          "peer": PEER_DISCARD, OTHERWISE: DISCARD_FIX}, allow=("list", "show")),
+         {**DISCARD_FIXES, "task": "commit work in progress on its branch"}, allow=("list", "show")),
     Rule("gh pr", ("merge",), EVERY, "merges a pull request", f"the merge is the user's: {READY}"),
     Rule("gh pr ready", (), EVERY, "marks a pull request ready", f"run {READY}", unless=("--undo",)),
     Rule("gh pr create", (), EVERY, "opens a pull request ready for review",
@@ -160,14 +162,14 @@ RULES = (
     Rule("git switch", ("-f", "--force", "--discard-changes"), FAST_FORWARD, "discards uncommitted work",
          DISCARD_FIXES),
     Rule("git clean", ("-f", "--force"), FAST_FORWARD, "deletes untracked files",
-         "list the files with git clean -n", unless=("-n", "--dry-run")),
+         CLEAN_FIXES, unless=("-n", "--dry-run")),
     Rule("git commit", (), FAST_FORWARD, "adds a commit", TASK_FIX, unless=DRY_RUN),
     Rule("git revert", (), FAST_FORWARD, "adds a commit", TASK_FIX, unless=RESUME),
     Rule("git cherry-pick", (), FAST_FORWARD, "adds a commit", TASK_FIX, unless=RESUME),
     Rule("git am", (), FAST_FORWARD, "adds a commit", TASK_FIX, unless=RESUME + AM_RESUME),
     Rule("git rebase", (), FAST_FORWARD, "rewrites the branch", PULL_FIX, unless=RESUME),
-    Rule("git switch", (), FAST_FORWARD, "changes the checkout's branch", WORKTREE_FIX),
-    Rule("git checkout", (), FAST_FORWARD, "changes the checkout's branch", WORKTREE_FIX,
+    Rule("git switch", (), FAST_FORWARD, "changes the checkout's branch", BRANCH_FIXES),
+    Rule("git checkout", (), FAST_FORWARD, "changes the checkout's branch", BRANCH_FIXES,
          match=changes_branch),
     Rule("git merge", (), FAST_FORWARD, MERGE_REASON,
          {"primary": f"the merge is the user's: {READY}", "peer": PEER_FIX, OTHERWISE: BASE_FIX},

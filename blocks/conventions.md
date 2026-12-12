@@ -83,14 +83,14 @@ What holds these rules:
 - `epc worktree add` refuses a new feature branch outside `<type>/<slug>`.
 - The agent guard blocks, in every checkout: skipping the hooks (`commit -n`,
   `commit --no-verify`, `push --no-verify`); every `git stash` except `list` and `show` (every
-  worktree shares the stash; in a task worktree commit work in progress on its branch, in a peer
-  the user discards it, elsewhere `epc task start <task>`); `gh pr merge` and
-  `gh pr ready` (the merge is the user's: `epc pr ready <n>`); `gh pr create` without `--draft`;
-  the host reads `epc` serves: `gh pr view --comments`, `gh issue view --comments` and a `--json`
-  naming `comments`, `reviews` or `latestReviews` (`epc pr view`, `epc issue view`);
-  `gh pr checkout`, `gh co` and `worktree add <path>` alone (`epc worktree add <branch>`);
-  `worktree remove --force` of a workspace checkout (`epc worktree remove`). Each block names its
-  fix.
+  worktree shares the stash; in a task worktree commit work in progress on its branch, in a
+  feature worktree or a peer the uncommitted work is the user's, elsewhere
+  `epc task start <task>`); `gh pr merge` and `gh pr ready` (the merge is the user's:
+  `epc pr ready <n>`); `gh pr create` without `--draft`; the host reads `epc` serves:
+  `gh pr view --comments`, `gh issue view --comments` and a `--json` naming `comments`,
+  `reviews` or `latestReviews` (`epc pr view`, `epc issue view`); `gh pr checkout`, `gh co` and
+  `worktree add <path>` alone (`epc worktree add <branch>`); `worktree remove --force` of a
+  workspace checkout (`epc worktree remove`). Each block names its fix.
 - In the primary checkout, feature worktrees and peers, which move only by fast-forward, it also
   blocks discarding uncommitted work (`reset --hard`, `checkout -f`, `switch -f` or
   `--discard-changes`, `clean -f`), `commit`, `revert`, `cherry-pick`, `am`, `rebase`, `switch`,

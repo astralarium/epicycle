@@ -807,12 +807,20 @@ class RuleTest(unittest.TestCase):
         for command in ("git merge main", "git pull origin main"):
             self.assert_blocked_naming(command, FEATURE, "epc worktree merge <feature> [<base>]")
 
-    def test_the_guard_blocks_git_checkout_main_git_checkout_dash_git_checkout_b_fix_x_and_git_checkout_detach_in_the_primary_checkout_a_feature_worktree_and_a_peer_naming_epc_worktree_add_branch(self):
-        for cwd in (MAIN, FEATURE, FEATURE_PEER):
+    def test_the_guard_blocks_git_checkout_main_git_checkout_dash_git_checkout_b_fix_x_and_git_checkout_detach_in_the_primary_checkout_and_a_feature_worktree_naming_epc_worktree_add_branch(self):
+        for cwd in (MAIN, FEATURE):
             for command in ("git checkout main", "git checkout -", "git checkout -b fix/x", "git checkout --detach"):
                 with self.subTest(command=command, cwd=str(cwd.relative_to(TMP))):
                     self.assert_blocked_naming(command, cwd, "changes the checkout's branch in ")
                     self.assert_blocked_naming(command, cwd, "; run epc worktree add <branch>")
+
+    def test_the_guard_blocks_git_switch_main_and_git_checkout_main_in_a_peer_naming_epc_worktree_add_branch_repo_repo(self):
+        for peer in (FEATURE_PEER, TASK_PEER):
+            for command in ("git switch main", "git checkout main", "git checkout -b fix/x",
+                            "git checkout --detach", "git checkout -"):
+                with self.subTest(command=command, cwd=str(peer.relative_to(TMP))):
+                    self.assert_blocked_naming(command, peer, "changes the checkout's branch in a peer; "
+                                                              "run epc worktree add <branch> --repo <repo> (")
 
     def test_the_guard_passes_git_checkout_main_in_a_task_worktree(self):
         self.assert_verdicts([(0, "git checkout main", TASK), (0, "git checkout -b fix/x", TASK)])
@@ -877,15 +885,38 @@ class RuleTest(unittest.TestCase):
         self.assert_blocked_naming("git checkout main", MAIN, "in the primary checkout; run epc worktree add <branch> "
                                                               "(AGENTS.md")
 
-    def test_the_guard_blocks_git_stash_in_a_feature_worktree_naming_epc_task_start_task_and_in_a_task_worktree_naming_a_commit_on_its_branch(self):
-        self.assert_blocked_naming("git stash", FEATURE, "in a feature worktree; commit work in a task worktree: "
-                                                         "epc task start <task>")
+    def test_the_guard_blocks_git_stash_in_a_task_worktree_naming_a_commit_on_its_branch(self):
         self.assert_blocked_naming("git stash", TASK, "in a task worktree; commit work in progress on its branch")
 
-    def test_the_guard_blocks_git_stash_git_reset_hard_git_checkout_f_and_git_switch_f_in_a_peer_naming_the_users_discard(self):
+    def test_the_guard_blocks_git_stash_git_reset_hard_git_checkout_f_and_git_switch_f_in_a_feature_worktree_as_the_users_to_move_or_discard(self):
+        for command in ("git stash", "git reset --hard", "git checkout -f", "git switch -f"):
+            with self.subTest(command=command):
+                self.assert_blocked_naming(command, FEATURE, "in a feature worktree; its uncommitted work is "
+                                                             "the user's to move or discard (")
+
+    def test_the_guard_blocks_git_clean_f_in_a_peer_and_in_a_feature_worktree_naming_the_files_as_the_users(self):
+        for cwd, kind in ((FEATURE, "a feature worktree"), (FEATURE_PEER, "a peer"), (TASK_PEER, "a peer")):
+            for command in ("git clean -f", "git clean -fdx"):
+                with self.subTest(command=command, cwd=str(cwd.relative_to(TMP))):
+                    self.assert_blocked_naming(command, cwd, f"git clean -f deletes untracked files in {kind}; "
+                                                             "the files are the user's to delete (")
+
+    def test_the_guard_blocks_git_clean_f_in_the_primary_checkout_naming_git_clean_n(self):
+        self.assert_blocked_naming("git clean -f", MAIN, "in the primary checkout; list the files with git clean -n (")
+
+    def test_the_guard_blocks_git_stash_in_a_peer_naming_the_peers_uncommitted_work_as_the_users_to_discard(self):
         for peer in (FEATURE_PEER, TASK_PEER):
-            for command in ("git stash", "git reset --hard", "git checkout -f", "git switch -f"):
-                self.assert_blocked_naming(command, peer, "in a peer; the user discards it (")
+            with self.subTest(cwd=str(peer.relative_to(TMP))):
+                self.assert_blocked_naming("git stash", peer, "git stash uses the one stash list every worktree shares "
+                                                              "in a peer; its uncommitted work is the user's to "
+                                                              "discard (")
+
+    def test_the_guard_blocks_git_reset_hard_git_checkout_f_and_git_switch_f_in_a_peer_naming_the_peers_uncommitted_work_as_the_users_to_discard(self):
+        for peer in (FEATURE_PEER, TASK_PEER):
+            for command in ("git reset --hard", "git checkout -f", "git switch -f"):
+                with self.subTest(command=command, cwd=str(peer.relative_to(TMP))):
+                    self.assert_blocked_naming(command, peer, "in a peer; its uncommitted work is the user's "
+                                                              "to discard (")
 
     def test_the_guard_blocks_git_merge_feat_x_in_the_primary_checkout_naming_epc_pr_ready_n(self):
         self.assert_blocked_naming("git merge feat/x", MAIN, "in the primary checkout; the merge is the user's: "
