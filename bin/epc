@@ -77,6 +77,7 @@ epc task start <task> [<feature branch>]
 epc task finish <task> [<branch>] -m <message>
 epc task cancel <task> [<branch>] --reason <text>
   Add lists a Planned task after --after's, else the last, with --file's section; edit rewrites it.
+  Block sets its line `Blocked by <item>`; unblock clears it.
   Start adds `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>` from
   the head of the branch its issue's title names, its line In progress. Finish lands it as one
   checked commit of <message> with `Task: <task>`, checks its line, pushes the branch, opens the

@@ -18,7 +18,7 @@ TEMPLATE_SECTIONS = {
     "pr.md": ["Needs attention", "Delivers", "Verification", "Decisions", "Review"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 154
+LENGTH = 155
 SPAN = re.compile(r"`([^`]*)`")
 
 
@@ -184,7 +184,7 @@ class DeliverTest(unittest.TestCase):
                       section(self.raw, "Stop rules"))
 
     def test_the_deliver_skill_names_epc_pr_needs_ask_name_and_done_name(self):
-        self.assertIn("Once it is answered, `epc pr needs <n> --done <name> [<answer>]` or `epc issue needs` checks "
+        self.assertIn("Once answered, `epc pr needs <n> --done <name> [<answer>]` or `epc issue needs` checks "
                       "it, the answer recorded as the Decision `<name>`; `epc issue decide <n> <name> --file <file>` "
                       "records any other Decision.", section(self.raw, "The user's items"))
 
@@ -202,7 +202,7 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_deliver_skill_puts_an_item_due_after_the_merge_on_the_epic_or_a_question_issue(self):
         self.assertIn("`epc issue needs` puts one due after it (publishing, a release, a repository setting) on the epic "
-                      "or a question issue, and a blocked task's on the feature issue.",
+                      "or a question issue, and one for a task held after its route on the feature issue.",
                       section(self.raw, "The user's items"))
 
     def test_the_deliver_skill_has_a_patch_open_no_feature_issue(self):
@@ -230,16 +230,24 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("Right after the landing opens a patch's PR, write into its body the goal, verification and, "
                       "where it belongs to an epic, its Epic line.", flat(section(self.raw, "Task loop")))
 
-    def test_the_deliver_skill_has_a_patchs_fix_task_or_re_plan_open_its_feature_issue(self):
-        self.assertIn("into fix tasks; a patch opens its issue before its first fix task.", section(self.raw, "Final review"))
-        self.assertIn("a patch opening its feature issue first, and restart it;", section(self.raw, "Stop rules"))
+    def test_the_deliver_skill_has_a_patch_open_its_feature_issue_with_epc_plan_add_pr_before_its_first_fix_task(self):
+        self.assertIn("into fix tasks; a patch opens its issue with `epc plan add <epic> --pr <pr>` before its first fix "
+                      "task.", flat(section(self.raw, "Final review")))
+
+    def test_the_deliver_skills_re_plan_opens_a_patchs_feature_issue_with_epc_task_finish_then_epc_plan_add_pr(self):
+        self.assertIn("split it with `epc task add` and restart it; a patch splits after `epc task finish`, then "
+                      "`epc plan add <epic> --pr <pr>`;", section(self.raw, "Stop rules"))
+
+    def test_the_deliver_skills_stop_rules_block_a_waiting_task_with_epc_task_block(self):
+        self.assertIn("Tasks independent of it go on. A task waiting on another issue or PR takes "
+                      "`epc task block <task> <item>`, `epc task unblock <task>` once it clears.",
+                      section(self.raw, "Stop rules"))
 
     def test_the_deliver_skills_re_plan_re_scopes_a_task_with_epc_task_edit(self):
         self.assertIn("Re-scope it with `epc task edit` or split it with `epc task add`", section(self.raw, "Stop rules"))
 
     def test_the_deliver_skills_re_plan_cancels_a_task_the_re_plan_drops_with_epc_task_cancel(self):
-        self.assertIn("a task the re-plan drops ends with `epc task cancel <task> --reason <text>`.",
-                      section(self.raw, "Stop rules"))
+        self.assertIn("`epc task cancel <task> --reason <text>` ends a dropped task.", section(self.raw, "Stop rules"))
         self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
     def test_the_pr_template_holds_a_patchs_epic_line_and_decisions(self):

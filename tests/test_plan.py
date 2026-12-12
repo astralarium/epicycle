@@ -23,7 +23,7 @@ TEMPLATE_SECTIONS = {
     "question.md": ["Options", "Decides"],
 }
 # The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 102
+LENGTH = 103
 
 
 class PlanTest(unittest.TestCase):
@@ -136,11 +136,14 @@ class PlanTest(unittest.TestCase):
         self.assertIn("Issue `<n>` of `<repo>` holds tasks `<repo>#<n>.1`, `<repo>#<n>.2` and on;", ids)
         self.assertIn("Merge order is the epic's sub-issue order, so inserting a feature renumbers nothing.", ids)
 
-    def test_the_plan_skill_adds_a_task_to_an_open_feature_as_a_numbered_task_section_and_a_planned_task_line_and_drops_a_planned_task_a_later_one_covers(self):
-        open_features = section(self.raw, "Open features")
+    def test_the_plan_skill_adds_a_task_to_an_open_feature_as_a_numbered_task_section_and_a_planned_task_line(self):
         self.assertIn("A task added to an open feature is a new numbered task section and a Planned task line in its "
-                      "issue", open_features)
-        self.assertIn("a Planned task a later one covers goes, its line and section with it.", open_features)
+                      "issue", section(self.raw, "Open features"))
+
+    def test_the_plan_skill_ends_a_covered_planned_task_with_epc_task_cancel(self):
+        self.assertIn("a Planned task a later one covers ends with `epc task cancel <task> --reason <text>`.",
+                      section(self.raw, "Open features"))
+        self.assertNotIn("its line and section with it", self.raw)
 
     def test_the_plan_skill_adds_and_re_plans_a_task_of_an_open_feature_with_epc_task_add_and_epc_task_edit(self):
         open_features = flat(section(self.raw, "Open features"))

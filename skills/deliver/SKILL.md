@@ -82,30 +82,31 @@ Each route runs once per task:
   or a fix undoes an earlier one. A fresh senior-tier `reviewer` rules on the goal, the spec
   text and both positions; the implementer fixes what it upholds; that reviewer confirms once.
 - **Stuck check**: a repeated failure or a third red check. One senior-tier `implementer` pass.
-- **Re-plan**: the implementer needs files outside the task. Re-scope it with `epc task edit`
-  or split it with `epc task add`, a patch opening its feature issue first, and restart it; a
-  task the re-plan drops ends with `epc task cancel <task> --reason <text>`.
+- **Re-plan**: the implementer needs files outside the task. Re-scope it with `epc task edit` or
+  split it with `epc task add` and restart it; a patch splits after `epc task finish`, then
+  `epc plan add <epic> --pr <pr>`; `epc task cancel <task> --reason <text>` ends a dropped task.
 
-A task open after its route keeps its folder, branch and In progress line; `epc issue needs`
-on the feature issue puts the open finding to the user. Tasks independent of it go on.
+A task open after its route keeps its folder, branch and In progress line; `epc issue needs` on the
+feature issue puts the open finding to the user. Tasks independent of it go on. A task waiting on
+another issue or PR takes `epc task block <task> <item>`, `epc task unblock <task>` once it clears.
 
 ## Final review
 
 At each feature's end, after `check.merge`, before the PR is marked ready. Each iteration runs a
-senior-tier and a worker-tier `reviewer` in parallel at high effort. Merge their blocking
-findings by root cause into fix tasks; a patch opens its issue before its first fix task.
-Advisory findings get one pass. Each fix task, the advisory pass's included, runs the task loop
-with a senior-tier `reviewer` given the finding and the feature's Decisions. The first iteration
-reviews `<base>..<branch>`; each later one the previous iteration's fix range and what it
-touches. The review ends at an iteration with no blocking findings. Once their count stops
-falling, a finding reopens, a fix undoes an earlier one, or a fifth iteration ends with one,
-those left go to the user as an item in the PR.
+senior-tier and a worker-tier `reviewer` in parallel at high effort. Merge their blocking findings
+by root cause into fix tasks; a patch opens its issue with `epc plan add <epic> --pr <pr>` before
+its first fix task. Advisory findings get one pass. Each fix task, the advisory pass's included,
+runs the task loop with a senior-tier `reviewer` given the finding and the feature's Decisions. The
+first iteration reviews `<base>..<branch>`; each later one the previous iteration's fix range and
+what it touches. The review ends at an iteration with no blocking findings. Once their count stops
+falling, a finding reopens, a fix undoes an earlier one, or a fifth iteration ends with one, those
+left go to the user as an item in the PR.
 
 ## The user's items
 
 - `epc pr needs <n> --ask <name> <text>` puts an item due before the merge to the user;
   `epc issue needs` puts one due after it (publishing, a release, a repository setting) on the epic
-  or a question issue, and a blocked task's on the feature issue. Once it is answered,
+  or a question issue, and one for a task held after its route on the feature issue. Once answered,
   `epc pr needs <n> --done <name> [<answer>]` or `epc issue needs` checks it, the answer recorded as
   the Decision `<name>`; `epc issue decide <n> <name> --file <file>` records any other Decision.
 - An item is a short line, each further line of its text a sub-bullet. A user-verified task runs
