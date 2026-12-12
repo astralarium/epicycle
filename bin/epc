@@ -53,12 +53,13 @@ epc host setup [--dry-run | --yes]
   settings of adopted repos and forks; it writes nothing. Host setup applies those settings once
   confirmed; --dry-run prints each change, --yes makes them unasked.
 
-epc worktree add <branch> [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
+epc worktree add (<item> | <branch>) [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
 epc worktree add --task <task> <feature branch> [--title <title>]
   Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers (default: all;
-  --peers names them). An existing branch, local or origin's, is taken as it is; a new one, named
-  `<type>/<slug>` with a commit type, starts at --base (default: the feature issue's Base line,
-  else origin's default branch). --task adds the task worktree of `task/<branch>/<repo>-<n>.<k>` at
+  --peers names them). An <item>, an open feature issue, gives the branch its title names in its
+  repo. An existing branch, local or origin's, is taken as it is; a new one, named `<type>/<slug>`
+  with a commit type, starts at --base (default: the feature issue's Base line, else origin's
+  default branch). --task adds the task worktree of `task/<branch>/<repo>-<n>.<k>` at
   `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>`; --title titles its line.
 
 epc worktree squash <task> [<feature branch>] -m <message>
@@ -123,7 +124,7 @@ epc guard --cwd <dir> -- <command>
   workspace's repo, and an unresolved target is guarded. A workspace whose epicycle.json or pin
   fails passes every command with a warning; the guard failing to run blocks.
 
-An <item> is <n>, #<n>, <owner>/<repo>#<n> or its URL, on GitHub. A <task> is `<repo>#<n>.<k>`:
+An <item> is <n>, <owner>/<repo>#<n> or its URL, on GitHub. A <task> is `<repo>#<n>.<k>`:
 task `<k>` of the repo's feature issue `<n>`. A <version> is a release, a tag vMAJOR.MINOR.PATCH
 annotated with its notes; 1.2.3 means v1.2.3. In a workspace, epc runs its pinned release from
 `.epicycle/<version>/`. Commands that change a workspace need git 2.39+.

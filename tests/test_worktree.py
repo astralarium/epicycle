@@ -486,6 +486,180 @@ class WorktreeAddTest(WorktreeTestCase):
         self.assertTrue((ws / ".tasks" / "feat-x" / "plain-1.2" / "plain" / "epicycle.json").is_file())
 
 
+class WorktreeAddItemTest(WorktreeTestCase):
+    """epc worktree add <item>: an open feature issue on a stub host names the branch, its repo and
+    its base."""
+
+    def hosted(self, *names):
+        """A workspace of names, each origin example/<name> on a stub host where alice writes."""
+        ws = self.workspace(*names)
+        data = json.loads((ws / "epicycle.json").read_text())
+        for name in names:
+            data["repos"][name]["remotes"]["origin"] = f"https://github.com/example/{name}.git"
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        self.host = HostStub().__enter__()
+        self.addCleanup(self.host.__exit__)
+        for name in names:
+            self.host.repo(f"example/{name}")
+            self.host.permission(f"example/{name}", "alice", "write")
+            self.host.permission(f"example/{name}", "mallory", "read")
+        self.env = dict(self.env, **self.host.env())
+        return ws
+
+    def based(self):
+        """A workspace of app holding feat/w a commit ahead of main, and issue 12 of feat/x whose
+        Base line names feat/w; the head of feat/w."""
+        ws = self.hosted("app")
+        self.epc("worktree", "add", "feat/w", cwd=ws)
+        self.commit(ws / "feat-w" / "app", "base.txt")
+        self.host.issue("example/app", 12, "alice", title="`feat/x`: a feature",
+                        body="- Base: `feat/w`\n\n## Tasks\n\n- [ ] app#12.1 First: Planned")
+        return ws, self.head("refs/heads/feat/w", ws / "main" / "app")
+
+    def folders(self, ws):
+        return sorted(entry.name for entry in ws.iterdir())
+
+    def test_epc_worktree_add_12_adds_the_worktree_of_the_branch_its_title_names_at_the_base_its_base_line_names(self):
+        ws, tip = self.based()
+        self.epc("worktree", "add", "12", cwd=ws)
+        feature = ws / "feat-x" / "app"
+        self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
+        self.assertEqual(self.head("HEAD", feature), tip)
+        self.assertEqual(self.branch_config("branch.feat/x.epicycleBase", ws / "main" / "app"), "feat/w")
+
+    def test_epc_worktree_add_12_refuses_an_issue_whose_title_names_no_branch_adding_no_worktree(self):
+        ws = self.hosted("app")
+        self.host.issue("example/app", 12, "alice", title="A plain issue")
+        before = self.folders(ws)
+        self.assertEqual(self.refused("12", cwd=ws),
+                         'epc worktree add: the title of example/app#12 names no branch; title it '
+                         '"`<type>/<slug>`: <summary>"\n')
+        self.assertEqual(self.folders(ws), before)
+
+    def test_epc_worktree_add_12_refuses_a_closed_issue_a_pr_and_an_issue_an_author_without_write_access_opened(self):
+        ws = self.hosted("app")
+        self.host.issue("example/app", 11, "alice", title="`feat/x`: a feature")
+        self.host.issue("example/app", 12, "alice", title="`feat/x`: a feature", state="closed")
+        self.host.pull("example/app", 13, "alice", head="feat/x", body="- Closes #11")
+        self.host.pull("example/app", 14, "alice", head="feat/x")
+        self.host.issue("example/app", 15, "mallory", title="`feat/x`: a feature")
+        before = self.folders(ws)
+        for item, said in (("12", "example/app#12 is closed; a feature worktree takes an open feature issue: reopen it"),
+                           ("13", "example/app#13 is a PR; name its feature issue: epc worktree add 11"),
+                           ("14", "example/app#14 is a PR; name its feature issue, or its branch: "
+                                  "epc worktree add feat/x"),
+                           ("15", "example/app#15 issue open mallory: opened by an author without write access; "
+                                  "epc takes no branch from it")):
+            with self.subTest(item=item):
+                self.assertEqual(self.refused(item, cwd=ws), f"epc worktree add: {said}\n")
+                self.assertEqual(self.folders(ws), before)
+
+    def test_epc_worktree_add_12_base_main_refuses_where_the_base_line_names_another_base(self):
+        ws, _ = self.based()
+        self.assertEqual(self.refused("12", "--base", "main", cwd=ws),
+                         "epc worktree add: the base of example/app#12 is feat/w; pass --base feat/w\n")
+        self.assertFalse((ws / "feat-x").exists())
+
+    def test_epc_worktree_add_12_repo_other_refuses_where_issue_12_sits_in_another_repo_naming_it(self):
+        ws = self.hosted("app", "lib")
+        self.host.issue("example/app", 12, "alice", title="`feat/x`: a feature")
+        self.assertEqual(self.refused("12", "--repo", "lib", cwd=ws / "main" / "app"),
+                         "epc worktree add: 12 names example/app#12 of this checkout's repo app, and --repo names "
+                         "lib; drop --repo: epc worktree add 12, or name the issue of lib: "
+                         "epc worktree add example/lib#12\n")
+        self.assertFalse((ws / "feat-x").exists())
+
+    def test_epc_worktree_add_12_refuses_two_repo_names(self):
+        ws = self.hosted("app", "lib")
+        self.host.issue("example/app", 12, "alice", title="`feat/x`: a feature")
+        self.assertEqual(self.refused("12", "--repo", "app,lib", cwd=ws),
+                         "epc worktree add: an item names one repo; pass one --repo: app,lib names 2\n")
+        self.assertFalse((ws / "feat-x").exists())
+
+    def test_epc_worktree_add_12_refuses_an_empty_repo_name_as_a_branch_does(self):
+        ws = self.hosted("app", "lib")
+        self.host.issue("example/lib", 12, "alice", title="`feat/x`: a feature")
+        self.assertEqual(self.refused("12", "--repo", "lib,", cwd=ws),
+                         "epc worktree add: --repo takes repo names separated by commas; it holds an empty one: lib,\n")
+        self.assertFalse((ws / "feat-x").exists())
+
+    def test_epc_worktree_add_13_repo_lib_of_a_pr_names_its_feature_issue_and_its_branch_in_lib(self):
+        ws = self.hosted("app", "lib")
+        self.host.pull("example/lib", 13, "alice", head="feat/x", body="- Closes #11")
+        self.host.pull("example/lib", 14, "alice", head="feat/x")
+        self.assertEqual(self.refused("13", "--repo", "lib", cwd=ws),
+                         "epc worktree add: example/lib#13 is a PR; name its feature issue: "
+                         "epc worktree add example/lib#11\n")
+        self.assertEqual(self.refused("14", "--repo", "lib", cwd=ws),
+                         "epc worktree add: example/lib#14 is a PR; name its feature issue, or its branch: "
+                         "epc worktree add feat/x --repo lib\n")
+
+    def test_epc_worktree_add_99_refuses_an_issue_the_host_lacks_naming_the_qualified_form(self):
+        ws = self.hosted("app")
+        self.assertEqual(self.refused("99", cwd=ws),
+                         "epc worktree add: example/app holds no issue 99: name the feature issue, or its repo: "
+                         "epc worktree add <owner>/<repo>#99\n")
+
+    def test_epc_worktree_add_owner_repo_13_of_a_pr_names_its_feature_issue_and_its_branch_in_its_repo(self):
+        ws = self.hosted("app", "lib")
+        self.host.pull("example/lib", 13, "alice", head="feat/x", body="- Closes #11")
+        self.host.pull("example/lib", 14, "alice", head="feat/x")
+        app = ws / "main" / "app"
+        self.assertEqual(self.refused("example/lib#13", cwd=app),
+                         "epc worktree add: example/lib#13 is a PR; name its feature issue: "
+                         "epc worktree add example/lib#11\n")
+        self.assertEqual(self.refused("https://github.com/example/lib/pull/14", cwd=app),
+                         "epc worktree add: example/lib#14 is a PR; name its feature issue, or its branch: "
+                         "epc worktree add feat/x --repo lib\n")
+
+    def test_epc_worktree_add_owner_repo_12_adds_the_worktree_in_the_repo_whose_origin_is_owner_repo(self):
+        ws = self.hosted("app", "lib")
+        self.host.issue("example/lib", 12, "alice", title="`feat/x`: a feature")
+        self.epc("worktree", "add", "example/lib#12", cwd=ws / "main" / "app")
+        self.assertEqual(git("branch", "--show-current", cwd=ws / "feat-x" / "lib"), "feat/x")
+        self.assertEqual(git("rev-parse", "--abbrev-ref", "HEAD", cwd=ws / "feat-x" / "app"), "HEAD")
+
+    def test_epc_worktree_add_of_an_issues_url_adds_the_worktree_epc_worktree_add_owner_repo_12_adds(self):
+        ws = self.hosted("app", "lib")
+        self.host.issue("example/lib", 12, "alice", title="`feat/x`: a feature")
+        self.epc("worktree", "add", "https://github.com/example/lib/issues/12", cwd=ws)
+        self.assertEqual(git("branch", "--show-current", cwd=ws / "feat-x" / "lib"), "feat/x")
+        self.assertEqual(git("rev-parse", "--abbrev-ref", "HEAD", cwd=ws / "feat-x" / "app"), "HEAD")
+
+    def test_epc_worktree_add_owner_other_12_refuses_a_repo_the_workspace_lacks(self):
+        ws = self.hosted("app")
+        self.assertEqual(self.refused("example/other#12", cwd=ws),
+                         "epc worktree add: the workspace holds no repo whose origin is example/other; it holds "
+                         "example/app: add it with epc repo add <url>\n")
+        self.assertFalse((ws / "feat-x").exists())
+
+    def test_epc_worktree_add_feat_x_reads_the_base_line_of_feat_xs_open_feature_issue(self):
+        ws, tip = self.based()
+        self.epc("worktree", "add", "feat/x", cwd=ws)
+        self.assertEqual(self.head("HEAD", ws / "feat-x" / "app"), tip)
+        self.assertEqual(self.branch_config("branch.feat/x.epicycleBase", ws / "main" / "app"), "feat/w")
+
+    def test_each_refusals_fix_naming_an_item_run_through_sh_c_reaches_epc_with_its_item(self):
+        ws = self.hosted("app", "lib")
+        self.host.issue("example/app", 11, "alice", title="`feat/x`: a feature")
+        self.host.issue("example/app", 12, "alice", title="`feat/y`: a feature")
+        self.host.pull("example/app", 13, "alice", head="feat/x", body="- Closes #11")
+        self.host.pull("example/lib", 13, "alice", head="feat/x", body="- Closes #11")
+        stub = self.dir / "stub"
+        stub.mkdir()
+        (stub / "epc").write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        (stub / "epc").chmod(0o755)
+        env = dict(self.env, PATH=f"{stub}:{self.env['PATH']}")
+        fixes = []
+        for args in (("13",), ("example/lib#13",), ("12", "--repo", "lib")):
+            fixes += re.findall(r"epc worktree add [^\s,;]+", self.refused(*args, cwd=ws / "main" / "app"))
+        self.assertEqual(fixes, ["epc worktree add 11", "epc worktree add example/lib#11", "epc worktree add 12",
+                                 "epc worktree add example/lib#12"])
+        for fix in fixes:
+            with self.subTest(fix=fix):
+                self.assertEqual(run("sh", "-c", fix, cwd=ws, env=env).stdout.split(), fix.split()[1:])
+
+
 class PeerTest(WorktreeTestCase):
     def peer_lock(self, checkout):
         """The lock reason git lists for the worktree at checkout; None where it holds no lock."""

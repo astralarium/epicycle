@@ -36,8 +36,8 @@ question goes back to the planner, as the plan skill's Sizing says.
 ## Stacking
 
 A feature waiting on review or merge blocks nothing: the next feature stacks on its branch
-(`epc worktree add <branch> --base <parent>`). It takes the parent's new landings through
-`epc worktree merge <branch>`; a moved `main` reaches it through its parent:
+(`epc worktree add <n>`, its Base line naming the parent). It takes the parent's new landings
+through `epc worktree merge <branch>`; a moved `main` reaches it through its parent:
 `epc worktree merge <parent>` first. Wait only when all planned work is the user's.
 
 ## Task loop
@@ -50,7 +50,7 @@ where a repo holds no `check.commit`; on it, raise the `epc pr needs` item `chec
 the first squash opens the draft PR, proposing a `check.commit`: the verify skill's check, where it
 gives one. Where neither gives a check, skip the base check; each task's check and `check.merge`
 are the tasks' tests. Independent tasks with disjoint files run at once; the rest in plan order.
-Worktrees: a feature's `epc worktree add <branch> [--base <ref>] [--repo <name>]`; a task's
+Worktrees: a feature's `epc worktree add <n>`, a patch's `epc worktree add <branch>`; a task's
 `epc worktree add --task <repo>#<n>.<k> <branch> [--title <title>]`, the title for a fix task.
 
 1. **Implement.** A worker-tier `implementer` commits each step on the task branch; where the

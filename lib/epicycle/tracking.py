@@ -30,7 +30,8 @@ patch's open PR, epc's own included, gains its Closes line, the issue's next tas
 Statuses, best effort and silent: a feature issue turns In progress at its first task, its epic
 In progress with it (epic.start); closing it as merged sets its status Done.
 
-Usage: Start(ws, repo, branch, task, title) before epc worktree add --task makes the worktree,
+Usage: issue_branch(ws, repo, number) for epc worktree add <n>;
+       Start(ws, repo, branch, task, title) before epc worktree add --task makes the worktree,
        then .write(); Based(ws, repos, branch, base) before epc worktree add <branch> makes the
        worktrees, then .write(repo, base) per repo; land(ws, repo, branch, task, commit, summary)
        after epc worktree squash's push; sync_features(ws, session, repos, features) in epc sync.
@@ -192,6 +193,44 @@ class Issues:
             raise Failure(f"{' and '.join(issue.reference for issue in found)} are each titled for {branch}; "
                           "close all but one")
         return found[0] if found else None
+
+
+def issue_branch(ws, repo, number, bare=True):
+    """The branch named by the title of issue number of ws's repo, an open feature issue its
+    writer opened. Refuses an origin without a provider, an issue the host lacks or leaves unread,
+    an untrusted author's item, a PR, a closed issue and a title naming no branch. bare: the item
+    was a bare number, which a fix repeats; else a fix names the repo."""
+    host, own = served(ws, repo)
+    if host is None:
+        raise Failure(f"the origin of {repo} is on a host epc has no provider for; name the feature's branch: "
+                      "epc worktree add <branch>")
+    try:
+        session = provider.session_of(host)
+        found = session.details(own, number)
+        trusted = session.trusted(own, found.author)
+    except provider.HostError as error:
+        if error.status == 404:
+            raise Failure(f"{own} holds no issue {number}: name the feature issue, or its repo: "
+                          f"epc worktree add <owner>/<repo>#{number}") from None
+        raise Failure(f"{own}#{number} went unread: {error}; rerun once the host answers") from None
+    if not trusted:
+        shown = "pr (fork)" if found.fork else found.kind
+        raise Failure(f"{found.reference} {shown} {found.state} {found.author}: opened by an author without write "
+                      "access; epc takes no branch from it")
+    if found.kind != "issue":
+        named = membership.feature_named(found)
+        if named is not None:
+            item = named[1] if bare and named[0].lower() == own.lower() else f"{named[0]}#{named[1]}"
+            raise Failure(f"{found.reference} is a PR; name its feature issue: epc worktree add {item}")
+        fix = f"{found.head}" if bare else f"{found.head} --repo {repo}"
+        raise Failure(f"{found.reference} is a PR; name its feature issue"
+                      + ("" if found.fork else f", or its branch: epc worktree add {fix}"))
+    if found.state != "open":
+        raise Failure(f"{found.reference} is closed; a feature worktree takes an open feature issue: reopen it")
+    branch = title_branch(found.title)
+    if branch is None:
+        raise Failure(f"the title of {found.reference} names no branch; title it \"`<type>/<slug>`: <summary>\"")
+    return branch
 
 
 def no_issue(branch, repo):

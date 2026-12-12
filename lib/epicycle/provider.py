@@ -784,7 +784,7 @@ def parse_name(text):
         found = host.item_page(text.strip())
         if found:
             return (host, *found)
-    raise ValueError(f"{text!r} names no item: give <n>, #<n>, <owner>/<repo>#<n> or the item's URL")
+    raise ValueError(f"{text!r} names no item: give <n>, <owner>/<repo>#<n> or the item's URL")
 
 
 class Session:

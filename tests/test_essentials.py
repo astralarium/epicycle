@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 
 # The header's length in lines as it stands; a change that grows the header fails here.
-HEADER_LENGTH = 150
+HEADER_LENGTH = 151
 SECTIONS = ["Install", "Usage", "Commands"]
 COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
             "worktree squash", "worktree merge", "worktree remove", "worktree list", "watch", "pr view", "issue view",
@@ -249,6 +249,17 @@ class EssentialsTest(KitTest):
                      "an <answer> first writes the Decision <name>, on a feature PR's issue"):
             with self.subTest(said=said):
                 self.assertIn(said, text)
+        self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
+
+    def test_the_header_adds_a_feature_worktree_by_its_issue_and_writes_an_item_as_a_bare_n_within_its_recorded_length(
+            self):
+        text = " ".join(header().split())
+        for said in ("epc worktree add (<item> | <branch>) [--base <ref>]",
+                     "An <item>, an open feature issue, gives the branch its title names in its repo.",
+                     "An <item> is <n>, <owner>/<repo>#<n> or its URL, on GitHub."):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+        self.assertNotRegex(header(), r"(?<![\w/>])#<n>")
         self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
 
     def test_epc_host_setup_h_states_dry_run_and_yes_within_the_headers_recorded_length(self):

@@ -48,7 +48,12 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_skill_stacks_the_next_feature_on_one_waiting_for_its_merge(self):
         self.assertIn("A feature waiting on review or merge blocks nothing: the next feature stacks on its branch "
-                      "(`epc worktree add <branch> --base <parent>`).", section(self.raw, "Stacking"))
+                      "(`epc worktree add <n>`, its Base line naming the parent).", section(self.raw, "Stacking"))
+
+    def test_the_deliver_skills_stacking_and_task_loop_add_a_features_worktree_with_epc_worktree_add_n(self):
+        self.assertIn("Worktrees: a feature's `epc worktree add <n>`, a patch's `epc worktree add <branch>`",
+                      section(self.raw, "Task loop"))
+        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
     def test_the_skill_takes_a_parents_new_landings_through_epc_worktree_merge_and_a_moved_main_through_the_parent(self):
         self.assertIn("It takes the parent's new landings through `epc worktree merge <branch>`; a moved `main` reaches it "

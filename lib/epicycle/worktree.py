@@ -463,11 +463,12 @@ def add_all(ws, plans, base=None):
 def add(branch, repos=(), base=None, task=None, peers=None, cwd=None, title=None):
     """Adds the feature worktree of branch in each repo of repos, or with task the task worktree of
     the feature branch, fills its folder with the peers of the other repos, then runs each one's
-    setup; a task's line on the feature issue goes In progress, title titling a line it lacks; a
-    branch without the issue takes the task <repo>#0.1 alone, a patch. A repo whose feature
-    worktree is on branch already, its held base the one base names, is skipped. peers: the --peers
-    value, limiting the feature folder's peers. Every refusal comes before any worktree is added; a
-    failing setup keeps its worktree and exits 1."""
+    setup. An item in place of branch, as provider.parse_name reads it, names an open feature issue
+    of the repo item_repo gives: its title names the branch. A task's line on the feature issue goes
+    In progress, title titling a line it lacks; a branch without the issue takes the task <repo>#0.1
+    alone, a patch. A repo whose feature worktree is on branch already, its held base the one base
+    names, is skipped. peers: the --peers value, limiting the feature folder's peers. Every refusal
+    comes before any worktree is added; a failing setup keeps its worktree and exits 1."""
     cwd = Path(cwd or Path.cwd())
     root = layout.find_workspace(cwd)
     if root is None:
@@ -486,6 +487,10 @@ def add(branch, repos=(), base=None, task=None, peers=None, cwd=None, title=None
         if failed:
             raise Failure("; ".join(failed))
         return 0
+    named = item_of(branch)
+    if named is not None:
+        repo = item_repo(ws, branch, named, list(repos), cwd)
+        branch, repos = tracking.issue_branch(ws, repo, named[2], bare=named[1] is None and not repos), [repo]
     chosen = chosen_repos(ws, list(repos), cwd)
     check_folder(ws, branch)
     for repo in [repo for repo in chosen if on_branch(ws, repo, branch) and (
@@ -515,6 +520,45 @@ def add(branch, repos=(), base=None, task=None, peers=None, cwd=None, title=None
     if failed:
         raise Failure("; ".join(failed))
     return 0
+
+
+def item_of(text):
+    """(host or None, owner/repo or None, number) of the item text names; None for a branch name."""
+    try:
+        return provider.parse_name(text)
+    except ValueError:
+        return None
+
+
+def item_repo(ws, text, named, repos, cwd):
+    """The repo of ws holding the issue text names, named its parse: the repo whose origin is the
+    item's owner/repo, else the repo holding cwd, else the one repos names, else ws's one repo.
+    Refuses repos chosen_repos refuses, several repos and repos naming another repo."""
+    host, own, number = named
+    origins = {name: tracking.served(ws, name) for name in ws.repos}
+    given = chosen_repos(ws, repos, cwd) if repos else []
+    if len(given) > 1:
+        raise Failure(f"an item names one repo; pass one --repo: {','.join(given)} names {len(given)}")
+    here = layout.place(ws, cwd).repo
+    if own is not None:
+        held = [name for name, (served, served_own) in origins.items() if served is not None
+                and host in (None, served) and served_own.lower() == own.lower()]
+        if not held:
+            listed = ", ".join(served_own or name for name, (_, served_own) in origins.items()) or "none"
+            raise Failure(f"the workspace holds no repo whose origin is {own}; it holds {listed}: add it with "
+                          "epc repo add <url>")
+        repo = held[0]
+    else:
+        repo = here or (given[0] if given else chosen_repos(ws, [], cwd)[0])
+    if given and given[0] != repo:
+        other = origins.get(given[0], (None, None))[1]
+        fix = f", or name the issue of {given[0]}: epc worktree add {other}#{number}" if other else ""
+        if own is not None:
+            raise Failure(f"{text} names an issue of {repo}, whose origin is {own}, and --repo names {given[0]}; "
+                          f"drop --repo: epc worktree add {own}#{number}{fix}")
+        raise Failure(f"{text} names {origins[repo][1] or repo}#{number} of this checkout's repo {repo}, and --repo "
+                      f"names {given[0]}; drop --repo: epc worktree add {number}{fix}")
+    return chosen_repos(ws, [repo], cwd)[0]
 
 
 def check_places(plans, peer_plans):
