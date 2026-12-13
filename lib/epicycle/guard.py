@@ -227,8 +227,8 @@ SUBCOMMAND_OPTIONS = {
     "gh pr checkout": Options(short="bR", long=frozenset({"--branch", "--repo"})),
 }
 
-# The gh subcommands writing to the host, and gh workflow's.
-GH_WRITES = {"create", "edit", "comment", "close", "reopen", "ready", "review", "merge", "update-branch", "delete",
+# The gh subcommands writing to the host, new gh's alias of create, and gh workflow's.
+GH_WRITES = {"create", "new", "edit", "comment", "close", "reopen", "ready", "review", "merge", "update-branch", "delete",
              "rerun", "cancel", "lock", "unlock", "transfer", "pin", "unpin", "develop", "fork", "sync", "rename",
              "archive", "unarchive", "set", "upload"}
 WORKFLOW_WRITES = {"run", "enable", "disable"}
@@ -644,6 +644,14 @@ def agent_setup(args):
     return False
 
 
+def gh_help(args):
+    """The options asking `gh <args>` for help: HELP, but --help alone for gh repo edit and gh repo create
+    (or new), whose -h is --homepage."""
+    words = read_options(args, GH_OPTIONS, first=True)[1]
+    action = read_options(words[1:], GH_OPTIONS, first=True)[1][:1]
+    return {"--help"} if words[:1] == ["repo"] and action in (["edit"], ["create"], ["new"]) else HELP
+
+
 def gh_write(args):
     """The form of `gh <args>` writing to the host, as the words naming it after gh; None for a read."""
     arguments = read_options(args, GH_OPTIONS, first=True)[1]
@@ -752,7 +760,7 @@ def judge(words, here, stack, checkouts):
         return None, here, stack
     command, found, arguments, following, target = parsed
     options = {option for option, _ in found}
-    if options & HELP:
+    if options & (gh_help(words[1:]) if name == "gh" else HELP):
         return None, here, stack
     if command == "git init" and target is not None:
         initialized = resolve(arguments[0], target) if arguments else target

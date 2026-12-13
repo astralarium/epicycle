@@ -414,7 +414,7 @@ class HarnessTest(unittest.TestCase):
         hooks = [hook["command"] for entry in settings["hooks"]["SessionStart"] for hook in entry["hooks"]]
         self.assertEqual(hooks, [harness.ENV_HOOK])
         exports = self.dir / "session.env"
-        for app, first in (({}, None), ({"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": "key"}, str(shim.parent))):
+        for app in ({}, {"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": "key"}):
             with self.subTest(app=bool(app)):
                 exports.write_text("")
                 env = dict(self.env, CLAUDE_ENV_FILE=str(exports), **app)
@@ -422,7 +422,7 @@ class HarnessTest(unittest.TestCase):
                 read = run("sh", "-c", '. "$CLAUDE_ENV_FILE"; printf "%s\\n%s\\n" "$EPICYCLE_AGENT" "$PATH"', cwd=ws,
                            env=env).stdout.splitlines()
                 self.assertEqual(read[0], "1")
-                self.assertEqual(read[1].split(os.pathsep)[0], first or self.env["PATH"].split(os.pathsep)[0])
+                self.assertEqual(read[1].split(os.pathsep)[0], str(shim.parent))
         doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
         self.assertNotIn(".claude/", doctor.stdout + doctor.stderr)
         shim.chmod(0o644)

@@ -6,7 +6,8 @@ the user's config, agent.json in ${XDG_CONFIG_HOME:-~/.config}/epicycle/. A toke
 installation token of the repo's owner, minted with a JWT that `openssl dgst -sha256 -sign` signs,
 and cached in ${XDG_CACHE_HOME:-~/.cache}/epicycle/agent/ until five minutes before its expiry, with
 the commit author of the agents' bot where a landing asks for it. EPICYCLE_AGENT marks an agent
-session. The gh shim, <ws>/.claude/shims/gh, runs gh with the token of the command's repo. Setup
+session. The gh shim, <ws>/.claude/shims/gh, runs gh with the token of the command's repo; without
+the app, a read with the session's own login and a write with a token the host refuses. Setup
 creates the app through GitHub's manifest flow, a page on 127.0.0.1 posting the manifest and taking
 the redirect's code. Doctor checks its config, key, openssl and installations.
 
@@ -50,13 +51,14 @@ REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 # The fix where the agents have no app.
 SETUP = "run epc agent setup, or in a cloud environment set the secrets EPICYCLE_APP and EPICYCLE_APP_KEY"
 NO_APP = f"no agents' app; {SETUP}"
+# The fix, after the app's, of an agent session without the user's token.
+READS = "gh auth login serves host reads alone"
 # The gh commands running locally alone, beside guard.GH_LOCAL's groups.
 GH_LOCAL = {"version", "help", "completion"}
-# Seconds a Tokens reuses the app's JWT, well within JWT_LIFE.
-JWT_REUSE = 300
 # The refusal of each host write a Tokens refused in this process, in order.
 REFUSED = []
-# The token the gh shim gives gh where the mint fails: one the host refuses.
+# The token the gh shim gives gh where the mint fails, and for a write without the app: one the host
+# refuses.
 NO_TOKEN = "epicycle-no-token"
 # gh api's options taking a value.
 API_VALUES = {"-X", "--method", "-F", "--field", "-f", "--raw-field", "-H", "--header", "--input", "-q", "--jq",
@@ -73,6 +75,8 @@ NEW_APP = "https://github.com/settings/apps/new"
 CALLBACK = "/callback"
 SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
 AGAIN = "run epc agent setup again"
+# The user's apps on GitHub.
+APPS = "https://github.com/settings/apps"
 OPENSSL = "signing the app's token needs openssl; install it on PATH"
 
 
@@ -181,19 +185,25 @@ def find_app(root, data):
 
 
 def default_repo(cwd, data):
-    """The owner/repo of the checkout's origin, else of the first repo of the workspace's config
-    data."""
+    """The owner/repo of the checkout's origin, else of the checkout's repo in the workspace's config
+    data, else of its first repo: the first of them on a host epc has a provider for."""
     root = layout.checkout_root(Path(cwd))
-    url = provider.origin_url(root) if root is not None else ""
     repos = data.get("repos") or {}
-    if not url and repos:
-        url = config.origin(next(iter(repos.values())))
-    if not url:
+    try:
+        place = layout.locate(Path(cwd))
+    except (layout.LayoutError, config.ConfigError):
+        place = None
+    named = place.repo if place is not None else None
+    urls = [provider.origin_url(root) if root is not None else "",
+            config.origin(repos[named]) if named in repos else "",
+            *(config.origin(entry) for entry in list(repos.values())[:1])]
+    urls = [url for url in urls if url]
+    if not urls:
         raise Failure("names no repo outside a checkout or workspace; pass -R <owner>/<repo>")
-    host, repo = provider.provider(url)
-    if host is None:
-        raise Failure(f"{url} is on a host epc has no provider for; pass -R <owner>/<repo>")
-    return repo
+    found = next((repo for host, repo in map(provider.provider, urls) if host is not None), None)
+    if found is None:
+        raise Failure(f"{urls[0]} is on a host epc has no provider for; pass -R <owner>/<repo>")
+    return found
 
 
 def key_problem(app):
@@ -367,6 +377,13 @@ def install_page(slug):
     return f"https://github.com/apps/{slug}/installations/new"
 
 
+def again(slug=None):
+    """The fix of a setup refused after GitHub's form, which created the app: delete it, at its settings
+    page where slug names it, then run setup again."""
+    return f"delete the app at {APPS}/{slug}, then {AGAIN}" if slug else \
+        f"delete the app GitHub created at {APPS}, then {AGAIN}"
+
+
 def bot_author(app, token):
     """[name, email] of the agents' bot as a commit's author: <slug>[bot] and
     <id>+<slug>[bot]@users.noreply.github.com, its id from GET /users/<slug>[bot] with token."""
@@ -443,8 +460,8 @@ class Tokens:
         self.host = host
         # repo, lowered -> (its token, its expiry in epoch seconds), or the NotInstalled refusing it.
         self.held = {}
-        # The user's token; (the bot's login, the owner's login) of GET /app; (the app's JWT, when signed).
-        self.user, self.names, self.signed = None, None, None
+        # The user's token; (the bot's login, the owner's login) of GET /app.
+        self.user, self.names = None, None
         try:
             self.app = find_app(*workspace_agent(cwd or os.getcwd()))
             check_key(self.app)
@@ -455,12 +472,16 @@ class Tokens:
         if self.app is None:
             self.user_token()
 
-    def user_token(self):
-        """The user's token, read once; refuses without one."""
+    def user_token(self, repo=None):
+        """The user's token, read once; refuses without one, in an agent session naming the app's setup,
+        or the install page of repo where the installation leaves it out, ahead of gh's login."""
         if self.user is None:
             self.user = self.host.token()
             if self.user is None:
-                raise provider.HostError(self.host.no_token(), 200)
+                held = self.held.get(repo.lower()) if repo else None
+                cause = str(held) if isinstance(held, NotInstalled) else NO_APP if self.app is None else None
+                raise provider.HostError(f"{cause}; {READS}" if cause and in_session() else self.host.no_token(),
+                                         200)
         return self.user
 
     @staticmethod
@@ -483,7 +504,7 @@ class Tokens:
         if isinstance(held, NotInstalled):
             if write:
                 raise self.refused(str(held))
-            return self.user_token()
+            return self.user_token(repo)
         return held[0]
 
     def mint(self, repo, renew=False):
@@ -521,15 +542,6 @@ class Tokens:
     def owner(self):
         """The login of the app's owner; None without the app."""
         return self.identity()[1] if self.app is not None else None
-
-    def jwt(self):
-        """The app's JWT, signed anew after JWT_REUSE seconds."""
-        if self.signed is None or time.time() - self.signed[1] > JWT_REUSE:
-            try:
-                self.signed = jwt(self.app), time.time()
-            except Failure as error:
-                raise host_error(error) from None
-        return self.signed[0]
 
 
 def token(repo, cwd):
@@ -631,11 +643,11 @@ def uninstalled(cwd, repos):
 
 
 def env(cwd):
-    """epc agent env: prints the exports of an agent session, PATH led by the gh shim's folder where the
-    workspace's agents have an app."""
+    """epc agent env: prints the exports of an agent session, PATH led by the gh shim's folder in a
+    workspace."""
     print("export EPICYCLE_AGENT=1")
     root = layout.find_workspace(Path(cwd))
-    if root is not None and has_app(cwd):
+    if root is not None:
         print(f'export PATH={shlex.quote(str(Path(root) / provider.SHIMS))}:"$PATH"')
     return 0
 
@@ -683,7 +695,7 @@ def redirect_query(login, name):
                 found.append(urllib.parse.parse_qs(query))
                 matched = found[0].get("state") == [state]
                 self.reply(200 if matched else 400, "Return to the terminal." if matched else
-                           f"The redirect's state differs from the page's; {AGAIN}.")
+                           f"The redirect's state differs from the page's; {again()}.")
             else:
                 self.reply(404, "")
 
@@ -709,7 +721,7 @@ def redirect_query(login, name):
         except KeyboardInterrupt:
             raise Failure(f"stopped before GitHub's redirect; {AGAIN}") from None
     if found[0].get("state") != [state]:
-        raise Failure(f"GitHub's redirect holds a state other than the page's; {AGAIN}")
+        raise Failure(f"GitHub's redirect holds a state other than the page's; {again()}")
     return found[0]
 
 
@@ -749,19 +761,19 @@ def setup(name):
     query = redirect_query(login, name)
     code = (query.get("code") or [""])[0]
     if not code:
-        raise Failure(f"GitHub's redirect holds no code; {AGAIN}")
+        raise Failure(f"GitHub's redirect holds no code; {again()}")
     try:
         app = session.get(f"{host.base()}/app-manifests/{urllib.parse.quote(code, safe='')}/conversions",
                           method="POST")[0]
     except provider.HostError as error:
-        raise Failure(f"the host converted no app: {answer(error)}; {AGAIN}") from None
+        raise Failure(f"the host converted no app: {answer(error)}; {again()}") from None
     number, slug, pem = (app.get(key) for key in ("id", "slug", "pem")) if isinstance(app, dict) else (None,) * 3
     if not isinstance(number, int) or not isinstance(slug, str) or not SLUG.fullmatch(slug) \
             or not isinstance(pem, str) or not pem:
-        raise Failure(f"the host converted no app: malformed answer; {AGAIN}")
+        raise Failure(f"the host converted no app: malformed answer; {again()}")
     owner = provider.login(app.get("owner"))
     if owner != login:
-        raise Failure(f"the converted app {slug} belongs to {owner}, not to {login}; {AGAIN}")
+        raise Failure(f"the converted app {slug} belongs to {owner}, not to {login}; {again(slug)}")
     path = user_config()
     key = path.parent / f"{slug}.pem"
     try:
@@ -772,8 +784,8 @@ def setup(name):
         if not kept:
             write_private(path, json.dumps({"app": number, "key": str(key)}, indent=2) + "\n")
     except OSError as error:
-        raise Failure(f"cannot store the app {slug}'s key in {path.parent}: {error.strerror or error}; delete the app "
-                      f"at https://github.com/settings/apps/{slug} and {AGAIN}") from None
+        raise Failure(f"cannot store the app {slug}'s key in {path.parent}: {error.strerror or error}; "
+                      f"{again(slug)}") from None
     print(f"Created the app {slug}, ID {number}; its key: {key}.")
     if kept:
         entry = json.dumps({"app": number, "key": str(key)})
@@ -832,24 +844,31 @@ def shim_token(args, cwd, root):
 
 def local(args):
     """Whether `gh <args>` runs locally alone: help, its version, a group of guard.GH_LOCAL or GH_LOCAL;
-    an extension's exec runs the extension. A help option right after another option is its value."""
+    an extension's exec runs the extension. A help option, as guard.gh_help names them, right after
+    another option is its value."""
     words = guard.read_options(args, guard.GH_OPTIONS, first=True)[1]
     if words[:1] and words[0] in guard.GH_LOCAL and words[1:2] == ["exec"]:
         return False
+    helps = guard.gh_help(args)
     head = args[:args.index("--")] if "--" in args else args
-    helped = any(word in guard.HELP and not (i and head[i - 1].startswith("-")) for i, word in enumerate(head))
+    helped = any(word in helps and not (i and head[i - 1].startswith("-")) for i, word in enumerate(head))
     return not words or words[0] in guard.GH_LOCAL | GH_LOCAL or helped
 
 
 def gh(args, shim):
     """The gh shim at the path shim: runs the next gh on PATH past its folder with GH_TOKEN as
-    shim_token gives it, a local command as it is; where the token fails, prints the refusal and
-    gives gh NO_TOKEN."""
+    shim_token gives it, a local command as it is; without the app, a read with the session's own
+    login; where the token fails, or for a write without the app, prints the refusal and gives gh
+    NO_TOKEN."""
     folder = Path(shim).resolve().parent
     env = dict(os.environ)
     try:
         if not local(args):
             env["GH_TOKEN"] = shim_token(args, os.getcwd(), folder.parent.parent)
+    except NoApp as error:
+        if guard.gh_write(args):
+            print(f"epc gh shim: {error}", file=sys.stderr)
+            env["GH_TOKEN"] = NO_TOKEN
     except (config.ConfigError, layout.LayoutError) as error:
         print(f"epc gh shim: {error}", file=sys.stderr)
         env["GH_TOKEN"] = NO_TOKEN

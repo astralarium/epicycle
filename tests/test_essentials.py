@@ -304,8 +304,8 @@ class EssentialsTest(KitTest):
         paragraph, = [p for p in header().strip().split("\n\n") if p.startswith("epc agent token ")]
         self.assertTrue(self.agent_token_help().endswith(f"\n\n{paragraph}\n"))
         text = " ".join(paragraph.split())
-        for said in ("epc agent token [-R <owner>/<repo>]", "(default: the checkout's origin, else the workspace's "
-                     "first repo)", "reused until five minutes before its expiry",
+        for said in ("epc agent token [-R <owner>/<repo>]", "(default: the checkout's origin, else its workspace "
+                     "entry, else the workspace's first repo)", "reused until five minutes before its expiry",
                      "The app: EPICYCLE_APP and EPICYCLE_APP_KEY, its ID and key's text, else the workspace's agent, "
                      "else the user's agent.json."):
             with self.subTest(said=said):
@@ -330,7 +330,7 @@ class EssentialsTest(KitTest):
     def test_epc_agent_env_h_prints_its_paragraph_of_the_header(self):
         paragraph, = [p for p in header().strip().split("\n\n") if p.startswith("epc agent env\n")]
         self.assertTrue(self.agent_env_help().endswith(f"\n\n{paragraph}\n"))
-        self.assertIn("EPICYCLE_AGENT and, with the agents' app, PATH led by the gh shim's folder. The shim runs gh "
+        self.assertIn("EPICYCLE_AGENT and, in a workspace, PATH led by the gh shim's folder. The shim runs gh "
                       "with the app's token for the command's repo.", " ".join(paragraph.split()))
 
     def test_the_readmes_commands_table_holds_the_epc_agent_env_row_and_bare_epc_prints_its_summary(self):

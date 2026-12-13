@@ -180,6 +180,19 @@ class TokenTest(AgentCase):
         self.assertEqual([path for path in self.host.requests if path.endswith("/installation")],
                          ["/repos/owner/two/installation", "/repos/owner/one/installation"])
 
+    def test_epc_agent_token_takes_the_workspace_entrys_repo_where_the_checkouts_origin_is_a_proxy(self):
+        self.configure()
+        self.host.app(installed=["owner/one", "owner/two"])
+        ws = self.workspace("one", "two")
+        checkout = ws / "main" / "two"
+        subprocess.run(["git", "init", "-q", str(checkout)], check=True, env=self.env)
+        subprocess.run(["git", "remote", "add", "origin", "http://127.0.0.1:9/git/owner/two"], cwd=checkout,
+                       check=True, env=self.env)
+        self.assertEqual(self.epc(cwd=checkout).stdout, "ghs_minted1\n")
+        self.assertEqual(self.host.minted_for, {"ghs_minted1": "owner"})
+        self.assertEqual([path for path in self.host.requests if path.endswith("/installation")],
+                         ["/repos/owner/two/installation"])
+
     def test_epc_agent_token_takes_the_app_a_workspaces_epicycle_json_names_over_the_users_config(self):
         self.configure(app=1, key=self.scratch / "missing.pem")
         self.host.app(2, installed=["owner/one"])
@@ -342,8 +355,11 @@ class EnvTest(AgentCase):
                               capture_output=True, text=True, check=True).stdout
         self.assertEqual(read.strip().split(os.pathsep), [str(folder), *self.env["PATH"].split(os.pathsep)])
 
-    def test_epc_agent_env_prints_epicycle_agent_alone_without_an_app(self):
-        self.assertEqual(self.agent_env(self.workspace("one")), ["export EPICYCLE_AGENT=1"])
+    def test_epc_agent_env_leads_path_with_the_shims_folder_without_an_app(self):
+        ws = self.workspace("one")
+        folder = ws.resolve() / ".claude" / "shims"
+        self.assertEqual(self.agent_env(ws), ["export EPICYCLE_AGENT=1", f'export PATH={folder}:"$PATH"'])
+        self.assertEqual(self.agent_env(self.scratch), ["export EPICYCLE_AGENT=1"])
 
 
 class ShimTest(AgentCase):
@@ -422,6 +438,29 @@ class ShimTest(AgentCase):
                 token, owner = self.gh(*args)
                 self.assertNotEqual(token, self.env["GH_TOKEN"])
                 self.assertEqual(owner, "owner")
+
+    def test_the_gh_shim_mints_for_gh_repo_edit_h_url(self):
+        self.host.app(installed=["owner/one"])
+        for args in (["repo", "edit", "-h", "https://example.com"], ["repo", "create", "x", "-h", "https://example.com"],
+                     ["repo", "-R", "owner/one", "edit", "-h", "https://example.com"],
+                     ["repo", "new", "x", "-h", "https://example.com"]):
+            with self.subTest(args=args):
+                token, owner = self.gh(*args)
+                self.assertNotEqual(token, self.env["GH_TOKEN"])
+                self.assertEqual(owner, "owner")
+        self.assertEqual(self.gh("repo", "edit", "--help"), (self.env["GH_TOKEN"], None))
+
+    def test_the_gh_shim_runs_a_read_with_the_sessions_login_and_a_write_with_a_token_the_host_refuses_where_no_app_is_configured(
+            self):
+        (self.user_config / "agent.json").unlink()
+        self.assertEqual(self.gh("pr", "view", "1"), (self.env["GH_TOKEN"], None))
+        for args in (["pr", "comment", "1", "-b", "hi"], ["repo", "new", "x", "-h", "https://example.com"]):
+            with self.subTest(args=args):
+                run = subprocess.run(["gh", *args], cwd=self.ws, env=self.env, capture_output=True, text=True,
+                                     timeout=60)
+                self.assertEqual(run.stdout.splitlines()[0], agent.NO_TOKEN)
+                self.assertEqual(run.stderr, f"epc gh shim: {agent.NO_APP}\n")
+        self.assertEqual(self.host.requests, [])
 
     def test_the_gh_shim_gives_gh_a_token_the_host_refuses_where_the_workspaces_epicycle_json_fails_printing_the_refusal(
             self):
@@ -612,6 +651,18 @@ class SetupTest(AgentCase):
         self.assertIn("the host converted no app: 422 refused", err)
         self.assertEqual([path for path, _ in self.host.writes], [CONVERSION])
         self.assertFalse(self.user_config.exists())
+
+    def test_epc_agent_setups_refusals_after_githubs_form_name_deleting_the_app_at_its_settings_page(self):
+        cases = (("owner", "https://github.com/settings/apps/mallory-app, then", {}),
+                 ("conversion", "https://github.com/settings/apps, then", {}),
+                 ("state", "https://github.com/settings/apps, then", {"state": "forged"}))
+        for case, page, options in cases:
+            with self.subTest(case=case):
+                self.host.conversion("code1", 66, "mallory-app", PEM, owner="mallory" if case == "owner" else None)
+                self.host.refuse(CONVERSION, 422 if case == "conversion" else None)
+                _, err, _, _ = self.setup(ok=False, **options)
+                self.assertIn("delete the app", err)
+                self.assertIn(f"{page} run epc agent setup again", err)
 
     def test_epc_agent_setup_opens_the_apps_install_page_and_prints_its_url(self):
         self.host.conversion("code1", 9, "carol-epicycle", PEM)

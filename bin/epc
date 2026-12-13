@@ -66,8 +66,9 @@ epc worktree merge [--continue | --abort] <feature branch> [<base>] [--repo <nam
 epc worktree check <branch> [--repo <name>[,…]]…
   Land a checked merge of <base> (default: the PR's base, else the feature's) in a task folder; on a
   conflict, commit the resolution and rerun with --continue, or drop it with --abort. It commits and
-  pushes as finish does, then removes the task folder; a failure keeps it. Check runs check.merge in
-  each feature worktree of <branch> (default: each repo's), clean and on it, recording its head.
+  pushes as finish does, then removes the task folder; a failure keeps it. A rerun pushes a landed
+  merge origin lacks. Check runs check.merge in each feature worktree of <branch> (default: each
+  repo's), clean and on it, recording its head.
 
 epc worktree remove (<branch>... | <task> [<branch>])
   Remove each feature folder, or the task folder, with its peers and branch, a patch's `<repo>#0.1`
@@ -163,16 +164,16 @@ epc agent setup [<name>]
   user runs it; the guard blocks agents.
 
 epc agent token [-R <owner>/<repo>]
-  Print the token of the agents' app for the repo (default: the checkout's origin, else the
-  workspace's first repo), reused until five minutes before its expiry. The app: EPICYCLE_APP and
-  EPICYCLE_APP_KEY, its ID and key's text, else the workspace's agent, else the user's agent.json.
-  epc's host requests take its token, the user's for a read of a repo it leaves out; an agent
-  session without it writes nothing to the host.
+  Print the token of the agents' app for the repo (default: the checkout's origin, else its
+  workspace entry, else the workspace's first repo), reused until five minutes before its expiry.
+  The app: EPICYCLE_APP and EPICYCLE_APP_KEY, its ID and key's text, else the workspace's agent,
+  else the user's agent.json. epc's host requests take its token, the user's for a read of a repo
+  it leaves out; an agent session without it writes nothing to the host.
 
 epc agent env
   Print an agent session's exports, which the workspace's Claude settings load at its start:
-  EPICYCLE_AGENT and, with the agents' app, PATH led by the gh shim's folder. The shim runs gh with
-  the app's token for the command's repo.
+  EPICYCLE_AGENT and, in a workspace, PATH led by the gh shim's folder. The shim runs gh with the
+  app's token for the command's repo.
 
 epc hook <name> [<git's arguments>]
   Run the kit's git hook <name>; the hook shims call it.

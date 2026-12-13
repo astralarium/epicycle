@@ -1838,6 +1838,33 @@ class AppTest(WriteCase):
         self.assertIn(f"comment by agents[bot] at {T1}\nThe agents' note.", out)
         self.assertIn(f"comment by helper[bot] at {T2}\nThe helper's note.", out)
 
+    def test_an_agent_session_without_a_gh_login_names_epc_agent_setup_where_no_app_is_configured(self):
+        self.host.stored = None
+        self.host.pull(REPO, 8, "alice", title="A change")
+        run = self.run_epc("pr", "view", f"{REPO}#8", app=False, session=True, ok=False)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertIn("run epc agent setup", run.stderr)
+        self.assertIn("gh auth login", run.stderr)
+
+    def test_an_agent_session_without_a_gh_login_names_the_install_page_for_a_repo_the_installation_leaves_out(self):
+        self.host.stored = None
+        self.host.app(installed=[OTHER])
+        self.host.issue(REPO, 7, "alice", title="The title")
+        run = self.run_epc("issue", "view", f"{REPO}#7", session=True, ok=False)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertIn(f"install it at {INSTALL}", run.stderr)
+        self.assertIn("gh auth login", run.stderr)
+
+    def test_epc_reads_the_owner_of_another_bots_app_with_the_items_repos_installation_token(self):
+        self.host.app(installed=[REPO])
+        self.host.bot_app("helper", "bob")
+        self.host.pull(REPO, 8, "alice", title="A change")
+        self.host.comment(REPO, 8, "helper[bot]", "The helper's note.", T1)
+        self.assertIn("The helper's note.", self.run_epc("pr", "view", f"{REPO}#8").stdout)
+        self.assertEqual([auth for _, path, auth in self.host.authorizations if path == "/apps/helper"],
+                         ["Bearer ghs_minted1"])
+        self.assertEqual(self.host.minted_for, {"ghs_minted1": "owner"})
+
     def comment_of_bot(self, owner):
         """epc pr view of a PR holding a comment by helper[bot], of the app owner owns."""
         self.host.bot_app("helper", owner)

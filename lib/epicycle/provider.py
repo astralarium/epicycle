@@ -1498,7 +1498,7 @@ class Session:
         if name.endswith("[bot]"):
             if name == self.own_login() or self.app() and name == self.tokens.bot().lower():
                 return True
-            owner = self.app_owner(author[:-len("[bot]")])
+            owner = self.app_owner(author[:-len("[bot]")], repo)
             return owner is not None and owner.lower() != self.host.HOST_APPS and self.trusted(repo, owner)
         url = self.host.permission_url(repo, author)
         try:
@@ -1521,13 +1521,13 @@ class Session:
             return None
         return (self.token_user.get("login") or "").lower()
 
-    def app_owner(self, slug):
-        """The login of the owner of the app of slug, read with the agents' app's JWT where it serves
-        this Session; None for an app the host lacks."""
+    def app_owner(self, slug, repo):
+        """The login of the owner of the app of slug, read with the token of repo, the item's whose text
+        the app's bot wrote; None for an app the host lacks."""
         if slug.lower() not in self.apps:
             url = self.host.app_url(slug)
             try:
-                data = self.get(url, token=self.tokens.jwt() if self.app() else None)[0]
+                data = self.get(url, repo=repo)[0]
             except HostError as error:
                 if error.status != 404:
                     raise

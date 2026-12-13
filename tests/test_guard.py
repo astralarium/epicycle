@@ -837,6 +837,17 @@ class RuleTest(unittest.TestCase):
             "gh run download 9", "gh release download v1", "gh repo clone o/r", "gh browse 12", "gh auth status",
             "gh config set editor vim", "gh pr checks 12", "gh pr diff 12")])
 
+    def test_the_guard_blocks_gh_repo_edit_h_url_in_a_workspace_without_an_app(self):
+        for command, named in (("gh repo edit -h https://example.com", "gh repo edit"),
+                               ("gh repo create x -h https://example.com", "gh repo create"),
+                               ("gh repo new x -h https://example.com", "gh repo new"),
+                               ("gh repo -R o/r edit -h https://example.com", "gh repo edit")):
+            for cwd in (SITE, BARE):
+                with self.subTest(command=command, cwd=cwd.name):
+                    self.assert_blocked_naming(command, cwd, f"{named} writes to the host")
+        self.assert_verdicts([(0, command, cwd) for cwd in (SITE, BARE)
+                              for command in ("gh repo edit --help", "gh pr comment -h", "gh repo view -h")])
+
     def test_the_guard_passes_a_gh_write_in_a_workspace_with_an_app(self):
         self.assert_verdicts([(0, command, cwd) for cwd in (*self.checkouts(), WS) for command in (
             "gh pr comment 3 -b hi", "gh issue edit 3 --title x", "gh api -X POST repos/o/r/issues",
