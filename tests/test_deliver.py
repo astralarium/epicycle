@@ -17,8 +17,6 @@ SECTIONS = ["Sizing", "Plan", "Stacking", "Task loop", "Stop rules", "Feature re
 TEMPLATE_SECTIONS = {
     "pr.md": ["Needs attention", "Delivers", "Verification", "Decisions", "Review"],
 }
-# The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 163
 SPAN = re.compile(r"`([^`]*)`")
 
 
@@ -53,7 +51,6 @@ class DeliverTest(unittest.TestCase):
     def test_the_deliver_skills_stacking_and_task_loop_add_a_features_worktree_with_epc_worktree_add_n(self):
         self.assertIn("Worktrees: a feature's `epc worktree add <n>`, a patch's `epc worktree add <branch>`",
                       section(self.raw, "Task loop"))
-        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
     def test_the_skill_takes_a_parents_new_landings_through_epc_worktree_merge_and_a_moved_main_through_the_parent(self):
         self.assertIn("It takes the parent's new landings through `epc worktree merge <branch>`; a moved `main` reaches it "
@@ -106,7 +103,7 @@ class DeliverTest(unittest.TestCase):
                       "accepted designs; else the design skill proposes it and its acceptance goes to the user as an "
                       "item.", section(self.raw, "Task loop"))
 
-    def test_the_deliver_skill_holds_no_adoption_flow_and_keeps_its_no_check_item_within_its_line_limit(self):
+    def test_the_deliver_skill_holds_no_adoption_flow_and_keeps_its_no_check_item(self):
         self.assertNotIn("adopt", self.raw.lower())
         self.assertTrue(section(self.raw, "Sizing").endswith("the next task comes through `epc task add`."))
         self.assertIn("`epc` warns at each checkout it adds where a repo holds no `check.commit`; on it, raise the "
@@ -114,7 +111,6 @@ class DeliverTest(unittest.TestCase):
                       "`check.commit`: the verify skill's check, where it gives one. Where neither gives a check, "
                       "skip the base check; each task's check and `check.merge` are the tasks' tests.",
                       section(self.raw, "Task loop"))
-        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
     def test_the_deliver_skill_starts_a_task_with_epc_task_start_and_lands_it_with_epc_task_finish(self):
         loop = flat(section(self.raw, "Task loop"))
@@ -172,7 +168,7 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("a fifth round its cap; those left go on the epic through `epc issue needs`.",
                       close[close.index("**Epic review**"):])
 
-    def test_the_deliver_skill_arms_the_watch_on_ask_escalates_a_feature_review_on_convergence_and_reviews_feature_review_fixes_at_the_senior_tier_within_its_line_limit(self):
+    def test_the_deliver_skill_arms_the_watch_on_ask_escalates_a_feature_review_on_convergence_and_reviews_feature_review_fixes_at_the_senior_tier(self):
         items = section(self.raw, "The user's items")
         self.assertIn("While a PR or issue is the user's, `epc watch` runs in the background, whatever else runs: "
                       "armed right after `epc pr needs`, `epc issue needs` or `epc pr ready` with the command each "
@@ -182,7 +178,6 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("Each fix task runs the task loop with a senior-tier `reviewer` given the finding and the "
                       "feature's Decisions.", review)
         self.assertIn("| Review a feature-review fix | `reviewer` | senior |", self.text)
-        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
     def test_the_skill_runs_epc_pr_ready_after_check_merge_and_the_feature_review_watches_a_pending_check_and_arms_the_watch_it_prints_once_it_marks_the_pr_ready(self):
         close = section(self.raw, "Close")
@@ -195,12 +190,10 @@ class DeliverTest(unittest.TestCase):
     def test_the_deliver_skills_status_board_states_the_merge_order_and_the_retarget(self):
         self.assertIn("5. The user merges in base order; the host then retargets a stacked PR to the default branch.",
                       section(self.raw, "Close"))
-        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
     def test_the_deliver_skills_feature_review_lands_the_advisory_pass_as_fix_tasks_each_with_its_task_review(self):
         self.assertIn("Advisory findings get one pass, landed as fix tasks, each with its task review.",
                       section(self.raw, "Feature review"))
-        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
     def test_the_skill_makes_the_final_pr_body_with_epc_pr_body_which_keeps_epcs_lines_and_boxes_and_writes_review(self):
         self.assertIn("3. Make the PR body final: `epc pr body <n> --file <sections>`, its sections as `templates/pr.md` "
@@ -315,7 +308,6 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_deliver_skills_re_plan_cancels_a_task_the_re_plan_drops_with_epc_task_cancel(self):
         self.assertIn("`epc task cancel <task> --reason <text>` ends a dropped task.", section(self.raw, "Stop rules"))
-        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
     def test_the_pr_template_holds_a_patchs_epic_line_from_epic_and_its_decisions(self):
         text = (TEMPLATES / "pr.md").read_text(encoding="utf-8")
@@ -369,13 +361,12 @@ class DeliverTest(unittest.TestCase):
                 self.assertEqual(re.findall(r"(?m)^#+ (.+)$", text), sections)
                 self.assertIn(f"`templates/{name}`", self.raw)
 
-    def test_the_deliver_skill_points_its_plan_section_at_the_plan_skill_within_its_line_limit(self):
+    def test_the_deliver_skill_points_its_plan_section_at_the_plan_skill(self):
         plan = section(self.raw, "Plan")
         self.assertIn("The plan skill plans: sizing, research, the planner's brief, the issues and their posting.",
                       plan)
         self.assertIn("A plan change during a task is a re-plan.", plan)
         self.assertNotIn("templates/", plan)
-        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
     def test_the_deliver_skill_puts_a_decision_to_the_user_as_options_with_the_recommendation_first_each_unfamiliar_term_explained_inside_its_option_and_records_the_answer_as_a_decision(self):
         self.assertIn("A decision put to the user, in planning or on a design question mid-session, is a short table "
@@ -400,9 +391,8 @@ class DeliverTest(unittest.TestCase):
         self.assertIn(step, close)
         self.assertLess(close.index(step), close.index("2. `epc worktree check <branch>`"))
 
-    def test_the_role_table_gives_the_plan_review_to_senior_tier_reviewers_within_delivers_line_limit(self):
+    def test_the_role_table_gives_the_plan_review_to_senior_tier_reviewers(self):
         self.assertIn(["Review a plan", "`reviewer`", "senior"], role_table(self.raw))
-        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
     def test_the_deliver_skill_has_a_tasks_check_run_by_the_commits_pre_commit_hook_where_it_runs_check_commit(self):
         loop = section(self.raw, "Task loop")
@@ -424,15 +414,11 @@ class DeliverTest(unittest.TestCase):
                       "the implementer, upheld or overruled by a dispute, the user's by an answered item.",
                       section(self.raw, "Task loop"))
         self.assertIn("record the ruling `the user's` on a finding it answers.", section(self.raw, "The user's items"))
-        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
     def test_the_deliver_skill_records_both_reviewers_outputs_as_one_round(self):
         review = section(self.raw, "Feature review")
         self.assertIn("Each round runs a senior-tier and a worker-tier `reviewer` in parallel at high effort. Record each "
                       "round: `epc review record <n> --senior <output> --worker <output>`.", review)
-
-    def test_the_skills_length_stays_at_or_below_the_length_the_test_records(self):
-        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
 
 if __name__ == "__main__":

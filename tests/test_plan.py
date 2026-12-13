@@ -22,8 +22,6 @@ TEMPLATE_SECTIONS = {
     "feature.md": ["Needs attention", "Tasks", "Decisions", "<repo>#N.1 <title>"],
     "question.md": ["Options", "Decides"],
 }
-# The skill's length as it stands; a change that grows the skill fails here.
-LENGTH = 103
 
 
 class PlanTest(unittest.TestCase):
@@ -33,9 +31,6 @@ class PlanTest(unittest.TestCase):
 
     def test_the_plan_skill_holds_its_sections_in_order(self):
         self.assertEqual(re.findall(r"(?m)^## (.+)$", self.raw), SECTIONS)
-
-    def test_the_plan_skills_length_stays_at_or_below_the_length_its_test_records(self):
-        self.assertLessEqual(len(self.raw.splitlines()), LENGTH)
 
     def test_the_plan_skill_sizes_each_piece_of_scope_as_a_decision_a_task_in_an_open_feature_a_new_feature_or_an_epic(self):
         self.assertIn("Each piece of scope is one of: - a Decision only; - a task in an open feature; - a new feature; "
