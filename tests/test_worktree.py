@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.parse
 from pathlib import Path
 
 from test_clone import SETUP, release_kit, snapshot
@@ -1197,6 +1198,12 @@ class TaskLandingTest(WorktreeTestCase):
         self.assertFalse((ws / ".tasks").exists())
         self.assertEqual(self.branches(ws), ["feat/x", "main"])
 
+    def test_a_landing_in_a_session_without_the_app_pushes_a_repo_off_github_as_configured(self):
+        ws, feature, checkout = self.task()
+        self.env["EPICYCLE_AGENT"] = "1"
+        self.finish("app#1.1", "feat/x", "-m", "feat: land the work")
+        self.assertEqual(git("rev-parse", "feat/x", cwd=self.dir / "app.git"), self.head("HEAD", feature))
+
     def test_epc_task_finish_removes_the_task_folders_locked_peers(self):
         self.workspace("app", "lib")
         ws, feature = self.feature("feat/x", "--repo", "app")
@@ -1596,6 +1603,23 @@ class MergeTest(WorktreeTestCase):
         self.assertFalse((ws / ".tasks").exists())
         self.assertEqual(f"epc task finish: {refusal}", self.refused("merge", "feat/x", "-m", "feat: land", cwd=ws,
                                                                      command="task", action="finish"))
+
+    def test_epc_worktree_merge_of_a_fresh_feature_on_a_base_whose_head_is_a_merge_names_nothing_to_merge_and_pushes_nothing(
+            self):
+        self.workspace("app")
+        scratch = self.dir / "app-scratch"
+        run("git", "clone", "-q", self.dir / "app.git", scratch, cwd=self.dir)
+        git("checkout", "-q", "-b", "side", cwd=scratch)
+        self.commit(scratch, "side.txt")
+        git("checkout", "-q", "main", cwd=scratch)
+        self.commit(scratch, "main.txt")
+        git("merge", "-q", "--no-ff", "-m", "Merge branch 'side'", "side", cwd=scratch)
+        git("push", "-q", "origin", "main", cwd=scratch)
+        ws, feature = self.feature()
+        self.assertEqual(len(git("rev-list", "--parents", "-n", "1", "HEAD", cwd=feature).split()), 3)
+        self.assertIn("feat/x of app holds main already; nothing to merge", self.merge("feat/x", ok=False).stderr)
+        self.assertEqual(run("git", "rev-parse", "--verify", "-q", "refs/heads/feat/x", cwd=self.dir / "app.git",
+                             env=self.env, check=False).returncode, 1)
 
     def test_epc_worktree_merge_refuses_a_feature_holding_its_base_already(self):
         ws, feature = self.feature()
@@ -2483,8 +2507,8 @@ class AgentLandingTest(HostCase):
         self.fetch = (f"url.{self.remote}.insteadOf", self.SSH)
         self.proxy = [("http.proxy", self.host.url), (f"http.{self.host.url}/.proxy", "")]
         stub = f"{self.host.git_url}/owner/repo.git"
-        self.git_env = self.configs(self.fetch, (f"url.{stub}.insteadOf", self.HTTPS),
-                                    (f"url.{stub}.pushInsteadOf", self.HTTPS), *self.proxy)
+        self.served = [(f"url.{stub}.insteadOf", self.HTTPS), (f"url.{stub}.pushInsteadOf", self.HTTPS)]
+        self.git_env = self.configs(self.fetch, *self.served, *self.proxy)
         self.tunnels = []
         self.addCleanup(lambda: self.assertEqual(self.host.connects, self.tunnels))
 
@@ -2508,15 +2532,23 @@ class AgentLandingTest(HostCase):
         path.chmod(0o755)
         return path
 
-    def app(self):
-        """The user's config naming the agents' app, installed on owner/repo."""
+    def app(self, installed=(REPO,), expires=3600):
+        """The user's config naming the agents' app, installed on the repos of installed, its tokens
+        expiring expires seconds after their mint."""
         folder = Path(self.host.env()["XDG_CONFIG_HOME"]) / "epicycle"
         folder.mkdir(parents=True, exist_ok=True)
         key = folder / "app.pem"
         shutil.copy(self.keys / "app.pem", key)
         key.chmod(0o600)
         (folder / "agent.json").write_text(json.dumps({"app": 1, "key": str(key)}))
-        self.host.app(installed=[REPO])
+        self.host.app(installed=list(installed), expires=expires)
+
+    def user_config(self, text):
+        """A global git config file holding the fixture's and text."""
+        user = self.ws / ".scratch" / "gitconfig"
+        user.parent.mkdir(exist_ok=True)
+        user.write_text(Path(HOST_ENV["GIT_CONFIG_GLOBAL"]).read_text() + text)
+        return user
 
     def finish(self, ok=True, env=None):
         return self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first", ok=ok, env=env)
@@ -2622,10 +2654,7 @@ class AgentLandingTest(HostCase):
     def test_epc_task_finish_pushes_over_https_where_the_users_config_rewrites_github_com_to_ssh(self):
         self.app()
         self.task()
-        user = self.ws / ".scratch" / "gitconfig"
-        user.parent.mkdir(exist_ok=True)
-        user.write_text(Path(HOST_ENV["GIT_CONFIG_GLOBAL"]).read_text()
-                        + '[url "git@github.com:"]\n\tpushInsteadOf = https://github.com/\n')
+        user = self.user_config('[url "git@github.com:"]\n\tpushInsteadOf = https://github.com/\n')
         ssh = self.script("ssh", f'echo "$@" >>"{self.ws / ".scratch" / "ssh.log"}"\nexit 1\n')
         self.git_env, self.tunnels = self.configs(self.fetch, *self.proxy), ["github.com:443"]
         run = self.finish(ok=False, env={"GIT_CONFIG_GLOBAL": str(user), "GIT_SSH_COMMAND": str(ssh)})
@@ -2635,23 +2664,188 @@ class AgentLandingTest(HostCase):
         self.assertFalse((self.ws / ".scratch" / "ssh.log").exists())
         self.assertNotIn(self.host.minted[-1], run.stdout + run.stderr)
 
-    def test_epc_worktree_merge_continue_signs_the_merge_it_authors_where_commit_gpgsign_holds(self):
+    def test_epcs_push_gives_the_apps_token_to_the_github_host_alone_another_host_getting_no_password(self):
         self.app()
-        self.moved_main(name="feature.txt")
-        self.epc("worktree", "merge", "feat/x", ok=False)
-        checkout = self.ws / ".tasks" / "feat-x" / "merge" / "repo"
-        (checkout / "feature.txt").write_text("both\n")
-        host_git("add", "-A", cwd=checkout)
-        host_git("commit", "-q", "--no-edit", cwd=checkout)
+        self.task()
+        stub = urllib.parse.urlsplit(self.host.git_url)
+        asks = [(stub.scheme, stub.netloc), ("https", "other.example")]
+        logs = [self.ws / ".scratch" / f"credential-{index}.log" for index in range(len(asks))]
+        fills = "".join(f"printf 'protocol={scheme}\\nhost={host}\\n\\n' | {shutil.which('git')} credential fill "
+                        f'>"{log}" 2>/dev/null\n' for (scheme, host), log in zip(asks, logs))
+        folder = self.script("git", f'case " $* " in *" push "*)\n{fills};;\nesac\nexec {shutil.which("git")} "$@"\n').parent
+        self.finish(env={"PATH": f"{folder}{os.pathsep}{HOST_ENV['PATH']}"})
+        self.assertIn(f"password={self.host.minted[-1]}", logs[0].read_text().splitlines())
+        self.assertNotIn("password=", logs[1].read_text())
+        self.assertEqual(self.pushed(), host_git("rev-parse", "feat/x", cwd=self.primary))
+
+    def test_epcs_push_carries_the_apps_token_past_a_users_https_insteadof_rewrite_holding_credentials(self):
+        self.app()
+        self.task()
+        user = self.user_config('[url "https://user:usertoken@git.example.invalid/"]\n\tinsteadOf = https://github.com/\n')
+        self.git_env, self.tunnels = self.configs(self.fetch, *self.proxy), ["github.com:443"]
+        run = self.finish(ok=False, env={"GIT_CONFIG_GLOBAL": str(user)})
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn(self.HTTPS, run.stderr)
+        self.assertEqual(self.host.connects, self.tunnels)
+        self.assertNotIn("usertoken", run.stdout + run.stderr)
+
+    def test_epcs_push_of_a_checkout_whose_origin_is_an_ssh_host_alias_carries_the_apps_token_to_the_workspace_entrys_github_url(
+            self):
+        alias = "github-agents:owner/repo.git"
+        host_git("remote", "set-url", "origin", alias, cwd=self.primary)
+        self.fetch = (f"url.{self.remote}.insteadOf", alias)
+        self.git_env = self.configs(self.fetch, *self.served, *self.proxy)
+        self.app()
+        self.task()
+        self.finish()
+        token = self.host.minted[-1]
+        pushes = [auth for method, path, auth in self.host.git_requests if method == "POST"]
+        self.assertEqual(pushes, ["Basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()])
+        self.assertEqual(self.pushed(), host_git("rev-parse", "feat/x", cwd=self.primary))
+        self.assertEqual(host_git("config", "--get-all", "remote.origin.url", cwd=self.primary), alias)
+
+    def test_a_landing_in_a_repo_the_installation_leaves_out_runs_its_local_steps_and_names_the_install_page_for_its_push(
+            self):
+        self.task()
+        self.app(installed=())
+        self.host.writes.clear()
+        run = self.finish(ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertIn("install it at https://github.com/apps/agents/installations/new", run.stderr)
+        self.assertIn("epc task finish repo#18.1 feat/x", run.stderr)
+        self.assertEqual(host_git("log", "-1", "--format=%B", "feat/x", cwd=self.primary).strip(),
+                         "feat: add the first\n\nTask: repo#18.1")
+        self.assertFalse((self.ws / ".tasks" / "feat-x" / "repo-18.1").exists())
+        self.assertIsNone(self.pushed())
+        self.assertEqual(self.host.writes, [])
+        self.assertEqual(self.host.git_requests, [])
+
+    def test_epcs_push_empties_a_users_extra_headers_of_the_url_it_reaches(self):
+        self.app()
+        self.task()
+        user = base64.b64encode(b"user:usertoken").decode()
+        config = self.user_config(f'[http "{self.host.git_url}/"]\n\textraHeader = Authorization: Basic {user}\n')
+        self.finish(env={"GIT_CONFIG_GLOBAL": str(config)})
+        token = base64.b64encode(f"x-access-token:{self.host.minted[-1]}".encode()).decode()
+        self.assertEqual([auth for method, _, auth in self.host.git_requests if method == "POST"], [f"Basic {token}"])
+        self.assertNotIn(f"Basic {user}", [auth for _, _, auth in self.host.git_requests])
+        self.assertEqual(self.pushed(), host_git("rev-parse", "feat/x", cwd=self.primary))
+
+    def test_a_landing_whose_mint_fails_names_the_bot_the_token_cache_holds_as_author(self):
+        self.app(expires=60)
+        self.task()
+        self.finish()
+        source = self.ws / ".remotes" / "repo-source"
+        (source / "more.txt").write_text("main\n")
+        host_git("add", "-A", cwd=source)
+        host_git("commit", "-qm", "feat: more", cwd=source)
+        host_git("push", "-q", str(self.remote), "main", cwd=source)
+        del self.host.server.posts["/app/installations/100/access_tokens"]
+        run = self.epc("worktree", "merge", "feat/x", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("the host minted no token for owner/repo", run.stderr)
+        self.assertIn("then push it: epc worktree merge feat/x main --repo repo", run.stderr)
+        self.assertEqual(self.idents("feat/x"), [self.BOT, self.USER])
+        self.assertNotEqual(self.pushed(), host_git("rev-parse", "feat/x", cwd=self.primary))
+
+    def test_a_landed_merge_whose_push_failed_names_the_epc_rerun_that_pushes_it(self):
+        self.app()
+        self.moved_main()
+        self.git_env, self.tunnels = self.configs(self.fetch, *self.proxy), ["github.com:443"]
+        run = self.epc("worktree", "merge", "feat/x", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("; push it: epc worktree merge feat/x main --repo repo", run.stderr)
+        landed = host_git("rev-parse", "feat/x", cwd=self.primary)
+        self.assertNotEqual(self.pushed(), landed)
+        self.git_env = self.configs(self.fetch, *self.served, *self.proxy)
+        self.epc("worktree", "merge", "feat/x", "main", "--repo", "repo")
+        self.assertEqual(self.pushed(), landed)
+        self.assertIn("feat/x of repo holds main already; nothing to merge",
+                      self.epc("worktree", "merge", "feat/x", ok=False).stderr)
+
+    def gpg(self):
+        """A stub gpg signing anything, logging its arguments to gpg.log beside it; (its path, the log)."""
         log = self.ws / ".scratch" / "gpg.log"
-        gpg = self.script("gpg", f'echo "$@" >>"{log}"\ncat >/dev/null\n'
-                                 "printf '\\n[GNUPG:] SIG_CREATED D 1 8 00 0 0\\n' >&2\n"
-                                 "printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nstub\\n'\n"
-                                 "printf -- '-----END PGP SIGNATURE-----\\n'\n")
+        return self.script("gpg", f'echo "$@" >>"{log}"\ncat >/dev/null\n'
+                                  "printf '\\n[GNUPG:] SIG_CREATED D 1 8 00 0 0\\n' >&2\n"
+                                  "printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nstub\\n'\n"
+                                  "printf -- '-----END PGP SIGNATURE-----\\n'\n"), log
+
+    def signing(self, gpg):
+        """commit.gpgSign on, gpg.program gpg, in the git config of each epc run."""
         count = int(self.git_env["GIT_CONFIG_COUNT"])
         self.git_env.update({"GIT_CONFIG_COUNT": str(count + 2), f"GIT_CONFIG_KEY_{count}": "commit.gpgSign",
                              f"GIT_CONFIG_VALUE_{count}": "true", f"GIT_CONFIG_KEY_{count + 1}": "gpg.program",
                              f"GIT_CONFIG_VALUE_{count + 1}": str(gpg)})
+
+    def stopped_merge(self, *merge):
+        """The merge of main into feat/x stopped on its conflict in feature.txt, then, merge given, merged
+        again as git merge with the arguments merge, and committed in its task worktree, feature.txt
+        resolved; the task worktree."""
+        self.epc("worktree", "merge", "feat/x", ok=False)
+        checkout = self.ws / ".tasks" / "feat-x" / "merge" / "repo"
+        if merge:
+            host_git("merge", "--abort", cwd=checkout)
+            subprocess.run(["git", *merge], cwd=checkout, capture_output=True, env=HOST_ENV)
+        (checkout / "feature.txt").write_text("both\n")
+        host_git("add", "-A", cwd=checkout)
+        host_git("commit", "-q", "--no-edit", cwd=checkout)
+        return checkout
+
+    def tagged_merge(self, gpg):
+        """stopped_merge's of main's head through the signed tag v1, signed by gpg; (the task worktree,
+        main's head)."""
+        signed = ["-c", f"gpg.program={gpg}", "-c", "user.signingKey=k"]
+        _, main = self.moved_main(name="feature.txt")
+        host_git("fetch", "-q", str(self.remote), "main", cwd=self.primary)
+        host_git(*signed, "tag", "-s", "v1", "-m", "v1", main, cwd=self.primary)
+        checkout = self.stopped_merge(*signed, "merge", "-q", "--no-ff", "v1")
+        self.assertIn(f"\nmergetag object {main}\n", host_git("cat-file", "commit", "HEAD", cwd=checkout))
+        return checkout, main
+
+    def test_a_landed_merge_keeps_its_mergetag_header(self):
+        self.app()
+        _, main = self.tagged_merge(self.gpg()[0])
+        self.epc("worktree", "merge", "--continue", "feat/x")
+        self.assertIn(f"\nmergetag object {main}\n type commit\n tag v1\n",
+                      host_git("cat-file", "commit", "feat/x", cwd=self.primary))
+        self.assertEqual(self.idents("feat/x"), [self.BOT, self.USER])
+        self.assertEqual(self.pushed(), host_git("rev-parse", "feat/x", cwd=self.primary))
+
+    def test_epc_worktree_merge_continue_refuses_to_sign_a_merge_of_a_signed_tag_naming_the_merge_of_its_commit(self):
+        self.app()
+        gpg = self.gpg()[0]
+        checkout, main = self.tagged_merge(gpg)
+        head = host_git("rev-parse", "HEAD", cwd=checkout)
+        self.signing(gpg)
+        run = self.epc("worktree", "merge", "--continue", "feat/x", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("merges a signed tag, whose mergetag header a signed copy drops; merge its commit: ", run.stderr)
+        self.assertIn(f"merge --no-ff {main[:12]}, then land it: epc worktree merge --continue feat/x", run.stderr)
+        self.assertEqual(host_git("rev-parse", "HEAD", cwd=checkout), head)
+        self.assertIsNone(self.pushed())
+
+    def test_epc_worktree_merge_continue_keeps_the_encoding_header_of_the_merge_it_signs(self):
+        self.app()
+        gpg, _ = self.gpg()
+        self.moved_main(name="feature.txt")
+        checkout = self.stopped_merge()
+        host_git("-c", "i18n.commitEncoding=ISO-8859-1", "commit", "-q", "--amend", "--no-edit", cwd=checkout)
+        self.assertIn("\nencoding ISO-8859-1\n", host_git("cat-file", "commit", "HEAD", cwd=checkout))
+        self.signing(gpg)
+        self.epc("worktree", "merge", "--continue", "feat/x")
+        made = host_git("cat-file", "commit", "feat/x", cwd=self.primary)
+        self.assertIn("\nencoding ISO-8859-1\n", made)
+        self.assertIn("\ngpgsig -----BEGIN PGP SIGNATURE-----", made)
+        self.assertEqual(self.idents("feat/x"), [self.BOT, self.USER])
+
+    def test_epc_worktree_merge_continue_signs_the_merge_it_authors_where_commit_gpgsign_holds(self):
+        self.app()
+        self.moved_main(name="feature.txt")
+        self.stopped_merge()
+        gpg, log = self.gpg()
+        self.signing(gpg)
         self.epc("worktree", "merge", "--continue", "feat/x")
         self.assertEqual(self.idents("feat/x"), [self.BOT, self.USER])
         self.assertIn("\ngpgsig -----BEGIN PGP SIGNATURE-----",
