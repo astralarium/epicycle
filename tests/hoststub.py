@@ -17,7 +17,7 @@ host.set_status(repo, number, name) gives an issue a status, as GitHub's issue s
 its status moves it and its state, a close sets Done or Not planned; refused=True answers each write of
 its status 422. host.status_name(repo, number) reads it.
 host.app(id, slug, owner, installed) serves the agents' app: GET /app and /apps/<slug>, its bot's user, the
-installation of each repo of installed and its access_tokens, each POST minting the next of host.minted, its
+installation of each repo of installed (True: every repo) and its access_tokens, each POST minting the next of host.minted, its
 owner in host.minted_for; a write with a minted token acts as the app's bot. host.bot_app(slug, owner) serves
 another app. host.app_env() names the app by EPICYCLE_APP and EPICYCLE_APP_KEY, a throwaway key's text.
 host.conversion(code, id, slug, pem) answers POST /app-manifests/<code>/conversions with the app it creates.
@@ -270,6 +270,8 @@ class HostStub:
         self.login = "alice"
         # The agents' bot, author of each write a minted token makes; the login a write acts as.
         self.bot, self.acting = None, None
+        # The app's installations by account; whether the app is installed on each repo added.
+        self.installations, self.everywhere = {}, False
         # The token of gh's stored login, None for none; tokens answered 401.
         self.stored, self.revoked = None, set()
         # A PR's node id -> (repo, number); owner/repo -> its id, which its next pages name.
@@ -454,18 +456,36 @@ sys.exit(answer["status"])
     def app(self, number=1, slug="agents", owner="alice", installed=(), expires=3600, bot=4100):
         """The agents' app numbered number: GET /app answers its slug and owner, GET /users/<slug>[bot] its
         bot, numbered bot; each repo of installed answers its installation, one per owner, whose POST of
-        access_tokens mints a token expiring expires seconds after now."""
+        access_tokens mints a token expiring expires seconds after now. installed=True installs it on each
+        repo the stub serves, and on each repo added later."""
         self.answers["/app"] = {"id": number, "slug": slug, "owner": user(owner)}
         self.bot_app(slug, owner, number)
         self.answers[f"/users/{slug}%5Bbot%5D"] = {"login": f"{slug}[bot]", "id": bot, "type": "Bot"}
         self.bot = f"{slug}[bot]"
-        owners = sorted({repo.split("/")[0] for repo in installed})
+        for path in [path for path in self.answers if re.fullmatch(r"/repos/[^/]+/[^/]+/installation", path)]:
+            del self.answers[path]
+        self.everywhere = installed is True
+        if installed is True:
+            installed = [path[len("/repos/"):] for path in self.answers if re.fullmatch(r"/repos/[^/]+/[^/]+", path)]
+        self.installations, self.expires = {}, expires
+        for account in sorted({repo.split("/")[0] for repo in installed}):
+            self.installation(account)
         for repo in installed:
-            self.answers[f"/repos/{repo}/installation"] = {"id": 100 + owners.index(repo.split("/")[0]),
-                                                           "account": user(repo.split("/")[0]), "app_slug": slug}
-        for index, account in enumerate(owners):
-            self.server.posts[f"/app/installations/{100 + index}/access_tokens"] = \
-                lambda data, account=account: self.mint(expires, account)
+            self.install(repo)
+
+    def installation(self, account):
+        """The app's installation on account, whose POST of access_tokens mints a token expiring
+        self.expires seconds after now."""
+        number = 100 + len(self.installations)
+        self.installations[account] = {"id": number, "account": user(account), "app_slug": self.answers["/app"]["slug"]}
+        self.server.posts[f"/app/installations/{number}/access_tokens"] = lambda data: self.mint(self.expires, account)
+
+    def install(self, repo):
+        """The installation of the app on repo's owner covering repo."""
+        account = repo.split("/")[0]
+        if account not in self.installations:
+            self.installation(account)
+        self.answers[f"/repos/{repo}/installation"] = self.installations[account]
 
     def conversion(self, code, number, slug, pem, owner=None):
         """POST /app-manifests/<code>/conversions: the app the manifest flow created, numbered number, with
@@ -905,6 +925,8 @@ sys.exit(answer["status"])
             entry for entry in self.milestones.get(repo, ()) if params.get("state", "open") in ("all", entry["state"])]
         self.answers[f"/repos/{repo}/actions/secrets"] = {"total_count": 0, "secrets": []}
         self.answers[f"/repos/{repo}/environments"] = {"total_count": 0, "environments": []}
+        if self.everywhere:
+            self.install(repo)
 
     def secret(self, repo, name, environment=None):
         """An Actions secret of repo, or of its environment."""

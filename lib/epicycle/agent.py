@@ -555,6 +555,16 @@ def has_app(cwd):
     return True
 
 
+def app_problem(cwd):
+    """The failure of the agents' app of the workspace holding cwd, with its fix: no source names it, its
+    config fails or its key does; None where it holds."""
+    try:
+        check_key(find_app(*workspace_agent(cwd)))
+    except Failure as error:
+        return str(error)
+    return None
+
+
 def doctor(cwd, repos):
     """(problems, notices) of the agents' app of the workspace holding cwd. Problems: its config, its key,
     the key's mode, the config folder's mode, openssl or the signing failing. Notices: no app; each of
@@ -587,12 +597,37 @@ def doctor(cwd, repos):
     notices = []
     for label, repo in repos:
         try:
-            session.get(f"{session.host.base()}/repos/{repo}/installation")
+            if not installed(session, repo):
+                notices.append(f"{label}: {not_installed(slug, repo)}")
         except provider.HostError as error:
-            notices.append(f"{label}: the agents' app {slug} is not installed on {repo}; install it at "
-                           f"{install_page(slug)}" if error.status == 404 else
-                           f"{label}: the agents' app's installation on {repo} is unread: {answer(error)}")
+            notices.append(f"{label}: the agents' app's installation on {repo} is unread: {answer(error)}")
     return problems, notices
+
+
+def installed(session, repo):
+    """Whether the installation of the app whose JWT session holds covers repo, owner/repo on GitHub;
+    raises provider.HostError where the host leaves it unread."""
+    try:
+        session.get(f"{session.host.base()}/repos/{repo}/installation")
+    except provider.HostError as error:
+        if error.status == 404:
+            return False
+        raise
+    return True
+
+
+def not_installed(slug, repos):
+    """The line naming repos, the installation of the app slug leaves out, and the install page."""
+    return f"the agents' app {slug} is not installed on {repos}; install it at {install_page(slug)}"
+
+
+def uninstalled(cwd, repos):
+    """(the slug of the agents' app of the workspace holding cwd, the repos of repos, each owner/repo on
+    GitHub, its installation leaves out); raises Failure where the app fails, provider.HostError where the
+    host leaves an installation unread."""
+    session = app_session(find_app(*workspace_agent(cwd)))
+    slug = app_entry(session)["slug"]
+    return slug, [repo for repo in repos if not installed(session, repo)]
 
 
 def env(cwd):
