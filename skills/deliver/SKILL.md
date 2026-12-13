@@ -118,8 +118,8 @@ undoes an earlier one, or a fifth round ends with one, those left go to the user
 - While a PR or issue is the user's, `epc watch` runs in the background, whatever else runs:
   armed right after `epc pr needs`, `epc issue needs` or `epc pr ready` with the command each
   prints last. At each exit, act on the changed items and re-arm from the watch's last line,
-  `since <time>`, until the item is done. Your own writes it reports need no action. A harness
-  without a working watch keeps the reads of Resuming and runs `epc sync` after a merge it reads.
+  `since <time>`, until the item is done. A harness without a working watch keeps the reads of
+  Resuming and runs `epc sync` after a merge it reads.
 - A decision put to the user, in planning or on a design question mid-session, is a short table of
   options, the recommendation first, each unfamiliar term explained in one line inside its option.
   Each answer and ruling becomes a Decision on the narrowest issue it governs, stated as current

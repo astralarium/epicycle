@@ -201,6 +201,11 @@ class DeliverTest(unittest.TestCase):
                       section(self.raw, "Close"))
         self.assertNotIn("gh pr edit", self.text)
 
+    def test_the_deliver_skill_holds_no_rule_on_the_agents_own_writes_in_the_watch(self):
+        items = section(self.raw, "The user's items")
+        self.assertIn("re-arm from the watch's last line, `since <time>`, until the item is done.", items)
+        self.assertNotRegex(flat(self.text), r"(?i)\byour own writes\b|\bown writes it reports\b")
+
     def test_the_skill_keeps_the_reads_of_resuming_for_a_harness_without_a_working_watch(self):
         self.assertIn("A harness without a working watch keeps the reads of Resuming",
                       section(self.raw, "The user's items"))

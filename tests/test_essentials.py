@@ -366,6 +366,21 @@ class EssentialsTest(KitTest):
                 self.assertNotRegex(readme, r'"%s"\s*:' % re.escape(field))
         self.assertNotRegex(readme, r"\b(check|checkout)\.\w")
 
+    def test_the_readmes_usage_gives_a_second_workspace_epc_agent_setup_name_and_a_cloud_environment_epicycle_app_and_epicycle_app_key(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        usage = " ".join(readme[readme.index("## Usage"):readme.index("## Commands")].split())
+        self.assertIn("a second workspace: run `epc agent setup <name>`", usage)
+        self.assertIn("a cloud environment: run `epc agent setup <name>` on your machine and give the environment "
+                      "the secrets `EPICYCLE_APP`, the app's ID, and `EPICYCLE_APP_KEY`, its key's text.", usage)
+
+    def test_agents_md_and_development_md_name_openssl_as_a_dependency_where_an_app_is_configured(self):
+        agents = " ".join((ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
+        development = " ".join((ROOT / "DEVELOPMENT.md").read_text(encoding="utf-8").split())
+        self.assertIn("Commands need git, coreutils and python3's standard library, Python 3.9 and later; with the "
+                      "agents' app configured, also `openssl`.", agents)
+        self.assertIn("The kit runs on git 2.39 or later and Python 3.9 or later; with the agents' app configured, "
+                      "also `openssl`", development)
+
 
 class UnmanagedTermTest(unittest.TestCase):
     """The kit's name for a repo whose default branch holds no epicycle.json."""
