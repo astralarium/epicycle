@@ -9,8 +9,8 @@ MODEL = re.compile(r"\b(opus|sonnet|haiku|fable|gemini|llama|mistral|codestral|d
                    r"|\b(claude|gpt|o[134]|codex)-[\w.]", re.IGNORECASE)
 FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
-ROLES = ("Plan an epic", "Review a plan", "Implement a task", "Review a task", "Final review", "Review a final-review fix",
-         "Rule a dispute", "Stuck check")
+ROLES = ("Plan an epic", "Review a plan", "Implement a task", "Review a task", "Feature review",
+         "Review a feature-review fix", "Epic review", "Rule a dispute", "Stuck check")
 
 
 def kit_texts():
@@ -55,13 +55,18 @@ class ModelTiersTest(unittest.TestCase):
                 self.assertIsNotNone(front)
                 self.assertNotRegex(front.group(1), r"(?m)^model\s*:")
 
-    def test_the_skills_role_table_gives_each_role_a_tier_and_names_the_final_review(self):
+    def test_the_skills_role_table_gives_each_role_a_tier(self):
         rows = role_table(DELIVER.read_text(encoding="utf-8"))
         self.assertEqual([r[0] for r in rows], list(ROLES))
         for role, _agent, tier in rows:
             with self.subTest(role=role):
                 self.assertIn(tier, ("worker", "senior", "senior and worker"))
-        self.assertEqual(dict((r[0], r[2]) for r in rows)["Final review"], "senior and worker")
+
+    def test_the_role_table_gives_the_feature_review_and_the_epic_review_each_to_a_senior_tier_and_a_worker_tier_reviewer(self):
+        rows = {r[0]: r[1:] for r in role_table(DELIVER.read_text(encoding="utf-8"))}
+        for role in ("Feature review", "Epic review"):
+            with self.subTest(role=role):
+                self.assertEqual(rows[role], ["`reviewer`, one of each tier", "senior and worker"])
 
     def test_the_role_table_gives_planning_to_the_senior_tier_planner(self):
         rows = role_table(DELIVER.read_text(encoding="utf-8"))

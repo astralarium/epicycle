@@ -2316,10 +2316,12 @@ class FinishTest(AdoptTestCase):
         self.host.check_run(repo, sha, "ci", status=status, conclusion=conclusion, time="2026-01-01T00:00:00Z")
 
     def merge(self, name, number):
-        """The user's merge of name's PR number into main: the bare repo's main at the feature branch."""
+        """The user's merge of name's PR number into main: the bare repo's main at the feature branch,
+        its Closes line closing the adoption issue."""
         bare = self.github / "alice" / f"{name}.git"
         git("update-ref", "refs/heads/main", git("rev-parse", "refs/heads/chore/epicycle", cwd=bare), cwd=bare)
         self.host.edit(f"alice/{name}", number, merged=True)
+        self.host.edit(f"alice/{name}", 1, state="closed", state_reason="completed")
         self.host.file(f"alice/{name}", "epicycle.json", "{}")
 
     def test_epc_setup_apply_takes_no_adoption_step_for_a_repo_whose_task_landed_or_whose_pr_is_open_marks_no_pr_ready_and_reads_no_check(self):
@@ -2815,7 +2817,7 @@ class FinishTest(AdoptTestCase):
         self.assertEqual(git("branch", "--list", "--format=%(refname:short)", "task/*", cwd=self.ws / "main" / "lib"),
                          "task/chore/epicycle/lib-1.1")
 
-    def test_epc_setup_apply_after_a_repos_pr_merged_runs_epc_sync_which_closes_that_repos_adoption_issue_as_completed(self):
+    def test_epc_setup_apply_after_a_repos_pr_merged_runs_epc_sync_and_finds_the_merge_closed_its_adoption_issue(self):
         self.landed("lib", "web")
         self.merge("lib", 2)
         result = self.apply(adopting("lib,web"))

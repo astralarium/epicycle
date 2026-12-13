@@ -1,4 +1,5 @@
-"""epc epic refresh and the epics' lists of epc sync against a stub GitHub API on 127.0.0.1."""
+"""epc epic refresh, and epc sync's refresh of a merged feature's epic and its check of the others' lists,
+against a stub GitHub API on 127.0.0.1."""
 
 import json
 import os
@@ -60,6 +61,25 @@ class EpicTest(unittest.TestCase):
     def refresh(self):
         return self.epc("epic", "refresh", f"{REPO}#33").stdout
 
+    def recorded(self, number):
+        """Moves lib's PR number to the commit of lib's primary checkout, its head checked and its
+        feature review's one round recorded without findings."""
+        primary = self.scratch / "main" / "lib"
+        if not primary.exists():
+            git("init", "-q", "-b", "main", str(primary), cwd=self.scratch)
+            git("remote", "add", "origin", f"https://github.com/{LIB}.git", cwd=primary)
+            git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m",
+                "chore: start", cwd=primary)
+        sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=primary, capture_output=True, text=True,
+                             check=True).stdout.strip()
+        pull = self.host.pulls[LIB][number]
+        pull["head"]["sha"] = sha
+        self.host.commit(LIB, sha, "2026-01-01T00:00:00Z")
+        git("config", f"branch.{pull['head']['ref']}.epc-checked", sha, cwd=primary)
+        data = {"review": "feature", "rounds": [{"ranges": [{"repo": LIB, "from": sha, "to": sha}], "findings": []}]}
+        self.host.comment(LIB, number, "alice", f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n",
+                          "2026-01-01T00:00:00Z")
+
     def epic(self, body="## Aim\n\nThe aim.", subs=()):
         self.host.issue(REPO, 33, "alice", title="The epic", body=body, milestone="01 Kit")
         self.host.sub_issues(REPO, 33, *subs)
@@ -83,8 +103,35 @@ class EpicTest(unittest.TestCase):
         self.host.pull(REPO, 42, "alice", head="feat/b", body="- Feature: #13")
         self.host.pull(REPO, 43, "alice", head="feat/b", head_repo="alice/repo")
         self.refresh()
-        self.assertEqual(self.lists(), ["## Features", "", "1. #13", "   - #42", "2. #12", "   - #40", "",
+        self.assertEqual(self.lists(), ["## Features", "", "1. #13", "   - #42 ready", "2. #12", "   - #40", "",
                                         "## Open items", "", "Nothing open."])
+
+    def stacked(self):
+        """Features #12 of feat/a, its draft PR #40, and #13 of feat/b, its ready PR #41 into feat/a."""
+        self.epic(subs=[self.feature(12, "feat/a"), self.feature(13, "feat/b")])
+        self.host.pull(REPO, 40, "alice", head="feat/a", draft=True, body="- Closes #12")
+        self.host.pull(REPO, 41, "alice", head="feat/b", base="feat/a",
+                       body="- Closes #13\n\n## Needs attention\n\nNothing: ready to merge after #40.")
+
+    def test_epc_epic_refresh_lists_a_ready_stacked_pr_as_41_ready_after_40_and_a_draft_as_41(self):
+        self.stacked()
+        self.refresh()
+        self.assertEqual(self.lists()[2:6], ["1. #12", "   - #40", "2. #13", "   - #41 ready after #40"])
+        self.host.edit(REPO, 41, draft=True)
+        self.refresh()
+        self.assertEqual(self.lists()[2:6], ["1. #12", "   - #40", "2. #13", "   - #41"])
+
+    def test_epc_epic_refresh_after_40_merged_lists_the_ready_41_as_41_ready(self):
+        self.stacked()
+        self.refresh()
+        self.host.edit(REPO, 40, merged=True)
+        self.refresh()
+        self.assertEqual(self.lists()[2:6], ["1. #12", "   - #40", "2. #13", "   - #41 ready"])
+        self.host.pulls[REPO][41]["base"]["ref"] = "main"
+        self.refresh()
+        self.assertEqual(self.lists()[2:6], ["1. #12", "   - #40", "2. #13", "   - #41 ready"])
+        self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/41"]["body"],
+                         "- Closes #13\n\n## Needs attention\n\nNothing: ready to merge after #40.")
 
     def test_a_closed_pr_whose_body_holds_closes_12_belongs_to_issue_12(self):
         self.epic(subs=[self.feature(12, "feat/a", state="closed")])
@@ -120,7 +167,7 @@ class EpicTest(unittest.TestCase):
         self.host.pull(REPO, 40, "alice", head="feat/a")
         self.refresh()
         self.assertEqual(self.lists()[:4], ["## Features", "", "1. #12", "   - #7"])
-        self.assertEqual(self.lists()[4], "   - #40")
+        self.assertEqual(self.lists()[4], "   - #40 ready")
 
     def test_a_repo_is_of_the_epic_where_a_milestones_description_names_the_epic_whatever_the_milestones_title(self):
         self.host.milestone(LIB, 4, "Anything", f"Epic: {REPO}#33")
@@ -157,7 +204,7 @@ class EpicTest(unittest.TestCase):
 
     def test_the_epics_lists_name_each_item_with_no_needs_you_marker(self):
         self.epic(subs=[self.feature(12, "feat/a", assignees=["bob"])])
-        self.host.pull(REPO, 40, "alice", head="feat/a", assignees=["bob"])
+        self.host.pull(REPO, 40, "alice", head="feat/a", draft=True, assignees=["bob"])
         self.host.issue(REPO, 20, "alice", milestone="01 Kit", assignees=["bob"])
         self.host.issue(REPO, 21, "alice", milestone="01 Kit")
         self.refresh()
@@ -179,16 +226,17 @@ class EpicTest(unittest.TestCase):
         self.host.pull(REPO, 43, "bob", head="fix/e", body="- Epic: #33")
         self.host.pull(REPO, 44, "alice", head="fix/f", head_repo="alice/repo", body="- Epic: #33")
         self.refresh()
-        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. #40", "3. owner/lib#41", "", "## Open items", "", "Nothing open."])
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. #40 ready", "3. owner/lib#41 ready", "", "## Open items", "", "Nothing open."])
 
     def test_a_patch_in_another_repo_whose_epic_line_names_owner_repo_n_is_in_the_epics_lists(self):
         self.epic(subs=[self.feature(12, "feat/a")])
         self.host.set_status(REPO, 33)
         self.host.pull(LIB, 40, "alice", head="fix/b", draft=True,
                        body=f"- Epic: {REPO}#33\n\n## Needs attention\n\nNothing.")
+        self.recorded(40)
         out = self.epc("pr", "ready", f"{LIB}#40", gh=True).stdout
         self.assertIn("owner/repo#33 refreshed", out)
-        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. owner/lib#40", "", "## Open items", "", "Nothing open."])
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. owner/lib#40 ready", "", "## Open items", "", "Nothing open."])
         self.assertEqual(self.host.status_name(REPO, 33), "In progress")
 
     def test_a_pr_whose_epic_line_names_a_missing_repo_leaves_the_epics_refresh_working(self):
@@ -196,12 +244,13 @@ class EpicTest(unittest.TestCase):
         self.host.pull(LIB, 41, "alice", head="fix/b", body="- Epic: owner/gone#5")
         self.host.pull(LIB, 42, "alice", head="fix/c", body=f"- Epic: {REPO}#33")
         self.refresh()
-        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. owner/lib#42", "", "## Open items", "", "Nothing open."])
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. owner/lib#42 ready", "", "## Open items", "", "Nothing open."])
 
     def missing_repo_patch(self):
         """owner/lib's writer's draft PR #40 whose Epic line names a missing repo."""
         self.host.pull(LIB, 40, "alice", head="fix/b", draft=True,
                        body="- Epic: owner/gone#5\n\n## Needs attention\n\nNothing.")
+        self.recorded(40)
 
     def test_epc_pr_ready_on_a_pr_whose_epic_line_names_a_missing_repo_marks_it_ready_and_exits_0(self):
         self.missing_repo_patch()
@@ -216,7 +265,9 @@ class EpicTest(unittest.TestCase):
         self.epic(subs=[self.feature(12, "feat/a")])
         self.host.issue(LIB, 33, "alice", title="A bug", body="The bug.")
         self.host.set_status(LIB, 33)
-        self.host.pull(LIB, 40, "alice", head="fix/b", draft=True, body="- Epic: #33\n\n## Needs attention\n\nNothing.")
+        self.host.pull(LIB, 40, "alice", head="fix/b", draft=True,
+                       body="- Epic: #33\n\n## Needs attention\n\nNothing.")
+        self.recorded(40)
         self.epc("pr", "ready", f"{LIB}#40", gh=True)
         self.assertEqual([path for path, data in self.host.writes if path.startswith(f"/repos/{LIB}/issues/33")], [])
         self.assertEqual(self.host.answers[f"/repos/{LIB}/issues/33"]["body"], "The bug.")
@@ -227,7 +278,7 @@ class EpicTest(unittest.TestCase):
         self.epic(body=listed, subs=[self.feature(12, "feat/a"), self.feature(13, "fix/b")])
         self.host.pull(REPO, 40, "alice", head="fix/b", body="- Epic: #33\n- Feature: #13\n\n## Needs attention")
         out = self.refresh()
-        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. #13", "   - #40", "", "## Open items", "", "Nothing open."])
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. #13", "   - #40 ready", "", "## Open items", "", "Nothing open."])
         self.assertIn("owner/repo#40 left out of owner/repo#33: listed under its feature issue", out)
 
     def test_a_listed_patch_keeps_its_ordinal_once_merged(self):
@@ -260,7 +311,7 @@ class EpicTest(unittest.TestCase):
         self.host.pull(REPO, 40, "alice", head="feat/a")
         self.host.pull(LIB, 3, "alice", head="feat/a")
         self.refresh()
-        self.assertEqual(self.lists()[2:6], ["1. #12", "   - #40", "2. owner/lib#4", "   - owner/lib#3"])
+        self.assertEqual(self.lists()[2:6], ["1. #12", "   - #40 ready", "2. owner/lib#4", "   - owner/lib#3 ready"])
 
     def test_a_public_epic_issue_omits_the_items_of_a_private_repo(self):
         self.host.repo(LIB, private=True)
@@ -382,17 +433,56 @@ class EpicTest(unittest.TestCase):
             git("push", "-q", str(remote), "main", cwd=source)
             git("clone", "-q", str(remote), str(self.scratch / "main" / name), cwd=self.scratch)
 
-    def test_epc_sync_refreshes_each_epic_an_open_milestone_names(self):
-        self.host.milestone(LIB, 4, "Kit", f"Epic: {REPO}#33")
-        self.host.milestone(LIB, 5, "Old", f"Epic: {REPO}#34", state="closed")
-        self.epic(subs=[self.feature(12, "feat/a")])
+    def merged_folder(self, branch):
+        """The feature folder of branch in repo, its commit pushed to origin's branch and merged into
+        origin's main."""
+        self.epc("worktree", "add", branch, "--repo", "repo")
+        checkout = self.scratch / branch.replace("/", "-") / "repo"
+        (checkout / "work.txt").write_text("work\n")
+        git("add", "work.txt", cwd=checkout)
+        git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "feat: work", cwd=checkout)
+        git("push", "-q", "-u", "origin", branch, cwd=checkout)
+        git("push", "-q", "origin", f"{branch}:main", cwd=checkout)
+
+    def test_epc_sync_refreshes_the_epic_of_a_merged_feature_and_leaves_the_other_epics_unwritten(self):
+        self.host.milestone(LIB, 4, "Kit", f"Epic: {REPO}#34")
+        self.epic(subs=[self.feature(12, "feat/a", state="closed")])
         self.host.issue(REPO, 34, "alice", body="Untouched.")
         self.host.sub_issues(REPO, 34)
+        self.host.pull(REPO, 40, "alice", head="feat/a", body="- Closes #12", merged=True, milestone="01 Kit")
+        self.primaries()
+        self.merged_folder("feat/a")
+        run = self.epc("sync")
+        self.assertFalse((self.scratch / "feat-a").exists(), run.stdout)
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "   - #40", "", "## Open items", "",
+                                        "Nothing open."])
+        self.assertEqual(run.stdout.count("owner/repo#33 refreshed"), 1)
+        self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/34"]["body"], "Untouched.")
+        self.assertIn("owner/repo#34: its lists differ from the host's items; refresh them: "
+                      "epc epic refresh owner/repo#34\n", run.stdout)
+
+    def test_epc_sync_whose_merged_prs_go_unread_names_the_epics_refresh_still_reports_the_rest_and_exits_1(self):
+        self.epic(subs=[self.feature(12, "feat/a", state="closed")])
+        self.host.issue(LIB, 7, "alice", body="## Needs attention\n\n- [ ] C")
+        self.primaries()
+        self.merged_folder("feat/a")
+        self.host.deny(f"/repos/{REPO}/pulls", 500, "down")
+        run = self.epc("sync", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertFalse((self.scratch / "feat-a").exists(), run.stdout)
+        self.assertIn("the epic of feat/a of owner/repo went unread: ", run.stderr)
+        self.assertIn("; refresh it: epc epic refresh <epic>", run.stderr)
+        self.assertIn("owner/lib#7 lists an unchecked item and alice is unassigned; assign them: "
+                      "epc issue needs owner/lib#7 --ask <name> <text>\n", run.stdout)
+
+    def test_epc_sync_without_a_merge_writes_no_epic(self):
+        self.epic(subs=[self.feature(12, "feat/a")])
         self.primaries()
         run = self.epc("sync")
-        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "", "## Open items", "", "Nothing open."])
-        self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/34"]["body"], "Untouched.")
-        self.assertEqual(run.stdout.count("owner/repo#33 refreshed"), 1)
+        self.assertEqual(self.body(), "## Aim\n\nThe aim.")
+        self.assertIn("owner/repo#33: its lists differ from the host's items; refresh them: "
+                      "epc epic refresh owner/repo#33\n", run.stdout)
+        self.assertEqual([path for path, _ in self.host.writes], [])
 
     def test_epc_sync_names_the_fix_of_an_epic_an_author_without_write_access_opened_and_no_rerun(self):
         self.host.issue(REPO, 33, "bob", title="The epic", body="## Aim", milestone="01 Kit")
@@ -436,7 +526,7 @@ class EpicTest(unittest.TestCase):
         self.statused((12, "Done"))
         self.host.pull(REPO, 41, "alice", head="fix/b", body="Closes #40\n- Epic: #33\n\n## Needs attention")
         out = self.refresh()
-        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. #41", "", "## Open items", "", "Nothing open."])
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. #41 ready", "", "## Open items", "", "Nothing open."])
         self.assertNotIn("closed: its features merged", out)
         self.assertEqual(self.host.answers[EPIC]["state"], "open")
 

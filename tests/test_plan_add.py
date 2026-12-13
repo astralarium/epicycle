@@ -472,15 +472,17 @@ class PlanAddPullTest(HostCase):
         run = self.epc("plan", "add", "33", str(path), ok=False)
         self.assertEqual((run.returncode, run.stderr),
                          (1, f"epc plan add: {path}: fix/y holds the open patch task repo#0.1; land the patch's work: "
-                             "epc task finish repo#0.1 fix/y -m <message>, then give the patch a feature issue: "
-                             "epc plan add 33 --pr <pr>\n"))
+                             "epc task finish repo#0.1 fix/y -m <message> --file <sections>, then give the patch a "
+                             "feature issue: epc plan add 33 --pr <pr>\n"))
         self.assertEqual(self.host.writes, [])
 
     def test_epc_plan_add_of_a_file_whose_branch_holds_a_landed_patch_task_names_epc_plan_add_pr_and_posts_nothing(
             self):
         self.epc("task", "start", "repo#0.1", "fix/y")
         self.commit(self.ws / ".tasks" / "fix-y" / "repo-0.1" / "repo", "wip")
-        self.epc("task", "finish", "repo#0.1", "fix/y", "-m", "fix: y")
+        sections = self.ws / "sections.md"
+        sections.write_text("## Delivers\n\n- y\n")
+        self.epc("task", "finish", "repo#0.1", "fix/y", "-m", "fix: y", "--file", str(sections))
         pull = max(self.host.pulls[REPO])
         path = self.ws / "y.md"
         path.write_text("`fix/y`: y\n\n- Base: `main`\n\n## Tasks\n\n- [ ] repo#N.1 The first: Planned\n")
@@ -547,7 +549,8 @@ class PlanAddPullTest(HostCase):
         commit = self.landed_patch()
         self.pulled = PULL_BODY
         self.host.issue(REPO, 20, "alice", title="`fix/y`: another feature", body="## Tasks\n\n- [ ] repo#20.1 x: Planned")
-        self.refused(f"fix/y has the feature issue {REPO}#20; epc sync gives {REPO}#40 its Closes line")
+        self.refused(f"fix/y has the feature issue {REPO}#20; add the line - Closes #20 to {REPO}#40's body: "
+                     f"gh pr edit 40 -R {REPO} --body-file <file>")
         self.host.edit(REPO, 20, state="closed")
         self.pull(commit, body="- Closes #20\n" + PULL_BODY)
         self.pulled = "- Closes #20\n" + PULL_BODY

@@ -1,6 +1,9 @@
 # The tests' global git config: detached auto-maintenance off, as it writes into a test's repos
-# after its command returns. A local receive-pack drops GIT_CONFIG_* variables and reads this file.
+# after its command returns; git refuses to guess an identity, on every platform alike. A local
+# receive-pack drops GIT_CONFIG_* variables and reads this file.
 [maintenance]
 	auto = false
 [receive]
 	autogc = false
+[user]
+	useConfigOnly = true

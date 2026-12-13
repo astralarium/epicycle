@@ -398,7 +398,7 @@ class Patch:
     name: str  # its repo's name in the workspace
     commit: str  # the commit landing the patch's task, twelve hex digits
     made: object  # the branch's open feature issue a run made from the PR; None before
-    decisions: tuple  # the PR's Decisions, as held_decisions reads them
+    decisions: tuple  # the PR's Decisions, as body.held_decisions reads them
 
 
 def landed(ws, name, pull):
@@ -415,7 +415,7 @@ def landed(ws, name, pull):
     found = [commit for held, commit, _ in tracking.landings(primary, base, pull.head, pull.sha) if held == task]
     if not found:
         raise items.Failure(f"{pull.reference} holds no commit of {task} past {pull.base}; land the patch's task: "
-                            f"epc task finish {task} {shlex.quote(pull.head)} -m <message>")
+                            + tracking.finish_command(task, pull.head, tracking.MESSAGE, None))
     return found[-1][:12]
 
 
@@ -449,49 +449,23 @@ def patch_of(session, ws, names, ref):
     task = tracking.patch_task(name)
     if pull.head in worktree.task_features(ws, name, task):
         raise items.Failure(f"a task folder holds {task} of {pull.head}; land it first: "
-                            f"epc task finish {task} {shlex.quote(pull.head)} -m <message>")
+                            + tracking.finish_command(task, pull.head, tracking.MESSAGE, None))
     try:
-        decisions = held_decisions(pull.body)
-    except items.Failure as error:
+        decisions = body.held_decisions(pull.body)
+    except ValueError as error:
         raise items.Failure(f"{pull.reference}: {error}") from None
     commit = landed(ws, name, pull)
     issue = tracking.Issues(session, [pull.repo]).feature(pull.head, pull.repo)
     made = issue if issue is not None and made_from(issue, name, commit) else None
     if issue is not None and made is None:
-        raise items.Failure(f"{pull.head} has the feature issue {issue.reference}; epc sync gives {pull.reference} "
-                            "its Closes line")
+        raise items.Failure(f"{pull.head} has the feature issue {issue.reference}; add the line - Closes #{issue.number} "
+                            f"to {pull.reference}'s body: gh pr edit {pull.number} -R {pull.repo} --body-file <file>")
     held = membership.feature_named(pull)
     if held is not None and (made is None or key(held) != made.key):
         ref = short(*held, pull.repo)
         raise items.Failure(f"{pull.reference} names the feature issue {ref} in its Closes line; drop its Closes line, "
                             f"or reopen {ref}")
     return Patch(pull, name, commit, made, decisions)
-
-
-def held_decisions(text):
-    """(name -> the text of each named Decision under text's Decisions, as body.put_decision takes
-    it: its bullet past the bold name, then its later lines; the lines of each Decision without a
-    name, and each other line of text, stripped)."""
-    lines = body.lines_of(text)[0]
-    span = body.section(lines, body.DECISIONS)
-    if span is None:
-        return {}, []
-    try:
-        found = body.decisions(lines, span)[1]
-    except ValueError as error:
-        raise items.Failure(str(error)) from None
-    named_text, unnamed, covered = {}, [], set()
-    for name, start, stop in found:
-        covered.update(range(start, stop))
-        if name is None:
-            unnamed.append("\n".join(line.strip() for line in lines[start:stop]))
-        elif name not in named_text:
-            first = body.DECISION.fullmatch(lines[start].rstrip()).group(1)
-            named_text[name] = "\n".join([first[body.BOLD.match(first).end():], *lines[start + 1:stop]])
-    unnamed += [lines[index].strip() for index in range(span[0] + 1, span[1])
-                if index not in covered and lines[index].strip() and not body.EMPTY.fullmatch(lines[index].strip())
-                and not body.TOPIC.fullmatch(lines[index]) and not body.GROUP_END.fullmatch(lines[index])]
-    return named_text, unnamed
 
 
 def without_decisions(text):
@@ -571,7 +545,10 @@ def moved(session, patch, issue, place, rerun, item, out):
     given, loose = patch.decisions
 
     def merged(text):
-        held, held_loose = held_decisions(text)
+        try:
+            held, held_loose = body.held_decisions(text)
+        except ValueError as error:
+            raise items.Failure(str(error)) from None
         for line in loose:
             if line not in held_loose:
                 raise items.Failure(f"{pull.reference} holds the unnamed Decision {line.splitlines()[0]!r}, which "
@@ -615,8 +592,8 @@ def check_patches(session, ws, names, plans, head):
         task = tracking.patch_task(name)
         if (layout.path(ws, name, plan.branch, task) / ".git").exists():
             raise items.Failure(f"{plan.path}: {plan.branch} holds the open patch task {task}; land the patch's "
-                                f"work: epc task finish {task} {shlex.quote(plan.branch)} -m <message>, then give "
-                                f"the patch a feature issue: {shlex.join(head)} --pr <pr>")
+                                f"work: {tracking.finish_command(task, plan.branch, tracking.MESSAGE)}, then give the "
+                                f"patch a feature issue: {shlex.join(head)} --pr <pr>")
         if issues.feature(plan.branch, plan.repo) is None and tracking.patch_landed(issues, ws, name, plan.branch):
             fix = tracking.patch_fix(ws, name, plan.branch, landed=True, held=False)
             raise items.Failure(f"{plan.path}: {plan.branch} holds the landed patch task {task}; "
@@ -916,7 +893,7 @@ def cancel(text, reason, cwd=".", out=sys.stdout):
         merged = next((pull for pull in session.head_pulls(issue.repo, branch, "closed")
                        if pull.state == "merged" and membership.belongs(session, pull, issue)), None)
         if merged is not None:
-            fix = f"close {issue.reference} with epc sync"
+            fix = f"close it: gh issue close {issue.number} -R {issue.repo}"
             if body.pending(issue.body):
                 fix = (f"check its open items: epc issue needs {fix_ref(names, (issue.repo, issue.number))} "
                        f"--done <name>, then {fix}")

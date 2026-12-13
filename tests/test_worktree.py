@@ -1599,6 +1599,68 @@ class MergeTest(WorktreeTestCase):
         self.assertFalse((ws / ".tasks").exists())
 
 
+class WorktreeCheckTest(WorktreeTestCase):
+    KEY = "branch.feat/x.epc-checked"
+
+    def checked(self, merge='echo "merge $(pwd -P)" >>"$KIT_TEST_LOG"'):
+        """A workspace of plain, its workspace entry's check.merge merge, holding feat/x with a
+        commit; (the feature worktree, the primary checkout)."""
+        self.epc("clone", self.remote("plain", own_config=False), "--dir", "ws", cwd=self.outside)
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["plain"]["check"] = {"commit": "true", "merge": merge}
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        self.epc("worktree", "add", "feat/x", cwd=self.ws)
+        feature = self.ws / "feat-x" / "plain"
+        self.commit(feature)
+        self.log.unlink(missing_ok=True)
+        return feature, self.ws / "main" / "plain"
+
+    def test_epc_worktree_check_feat_x_runs_check_merge_in_its_feature_worktree_and_records_the_head_in_branch_feat_x_epc_checked(self):
+        feature, primary = self.checked()
+        out = self.epc("worktree", "check", "feat/x", cwd=self.ws).stdout
+        head = self.head("HEAD", feature)
+        self.assertEqual(self.log.read_text().splitlines(), [f"merge {feature}"])
+        self.assertEqual(self.branch_config(self.KEY, primary), head)
+        self.assertIn(f"epc: checked feat/x of plain at {head[:12]}\n", out)
+
+    def test_epc_worktree_check_records_nothing_where_check_merge_fails(self):
+        feature, primary = self.checked(merge="exit 3")
+        stderr = self.refused("feat/x", cwd=self.ws, action="check")
+        head = self.head("HEAD", feature)
+        self.assertEqual(stderr, f"epc worktree check: the check `exit 3` failed (exit 3) on {head[:12]} of feat/x in "
+                                 "plain, which stays unchecked; land a fix, then rerun epc worktree check feat/x\n")
+        self.assertEqual(self.branch_config(self.KEY, primary), "")
+
+    def test_epc_worktree_check_passes_a_config_error_through_unchanged(self):
+        feature, primary = self.checked()
+        (feature / "epicycle.json").write_text("[")
+        git("add", "epicycle.json", cwd=feature)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: break the config", cwd=feature)
+        stderr = self.refused("feat/x", cwd=self.ws, action="check")
+        self.assertTrue(stderr.startswith(f"epc worktree check: cannot read the epicycle.json of {feature}: "), stderr)
+        self.assertNotIn("stays unchecked", stderr)
+        self.assertEqual(self.branch_config(self.KEY, primary), "")
+
+    def test_epc_worktree_check_refuses_a_feature_worktree_holding_uncommitted_changes_and_records_nothing(self):
+        feature, primary = self.checked()
+        (feature / "loose.txt").write_text("loose\n")
+        self.assertEqual(self.refused("feat/x", cwd=self.ws, action="check"),
+                         f"epc worktree check: {feature} holds uncommitted changes; the user moves or discards them\n")
+        self.assertFalse(self.log.exists())
+        self.assertEqual(self.branch_config(self.KEY, primary), "")
+
+    def test_epc_worktree_check_refuses_a_detached_feature_worktree_and_one_off_its_branch_recording_nothing(self):
+        feature, primary = self.checked()
+        git("switch", "-q", "--detach", cwd=feature)
+        self.assertIn(f"the feature worktree {feature} is detached; the user switches it back",
+                      self.refused("feat/x", cwd=self.ws, action="check"))
+        git("switch", "-q", "-c", "other", cwd=feature)
+        self.assertIn(f"{feature} has other checked out in place of feat/x; the user switches it back",
+                      self.refused("feat/x", cwd=self.ws, action="check"))
+        self.assertFalse(self.log.exists())
+        self.assertEqual(self.branch_config(self.KEY, primary), "")
+
+
 class WorktreeListTest(WorktreeTestCase):
     def list(self, cwd=None, env=None):
         """epc worktree list's stdout; env: its environment (default: the test's)."""

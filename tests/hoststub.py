@@ -2,7 +2,8 @@
 
 Usage: with HostStub() as host: host.issue("owner/repo", 7, "alice", ...); then run epc with
 host.env(), and with host.cli(folder) for a stub gh. host.requests holds each GET's path,
-host.writes each PATCH's, POST's, PUT's and DELETE's (path, data);
+host.writes each PATCH's, POST's, PUT's and DELETE's (path, data); host.comment(repo, number, author, body, time)
+adds a comment, which a PATCH rewrites;
 host.down() answers every request 503 until host.down(False); host.cut() closes each answered GET's body
 halfway until host.cut(False); host.refuse(path, status) answers
 each PATCH, POST, PUT and DELETE of path status until host.refuse(path, None); host.deny(path, status, message)
@@ -190,6 +191,8 @@ class HostStub:
         # (repo, number) -> the body edits, newest first, as GitHub's GraphQL userContentEdits,
         # edits_page to a page; rate_limited answers the next GraphQL queries RATE_LIMITED.
         self.edits, self.edits_page, self.rate_limited, self.graphql_queries = {}, 100, 0, 0
+        # The id of the last comment made.
+        self.comment_ids = 0
         self.server.posts["/graphql"] = self.graphql
         # Repos refusing a draft PR, as GitHub does a private repo on a free plan.
         self.no_drafts = set()
@@ -679,9 +682,11 @@ sys.exit(answer["status"])
         self.server.after.setdefault(path, []).append(action)
 
     def comment(self, repo, number, author, body, time):
-        """A comment, stamping the item."""
-        self.answers[f"/repos/{repo}/issues/{number}/comments"].append(
-            {"user": user(author), "body": body, "created_at": time})
+        """A comment, stamping the item; a PATCH of /repos/<repo>/issues/comments/<id> rewrites it."""
+        self.comment_ids += 1
+        entry = {"id": self.comment_ids, "user": user(author), "body": body, "created_at": time}
+        self.answers[f"/repos/{repo}/issues/{number}/comments"].append(entry)
+        self.answers[f"/repos/{repo}/issues/comments/{self.comment_ids}"] = entry
         self.stamp(repo, number, time)
 
     def review(self, repo, number, author, body, time, state="COMMENTED"):

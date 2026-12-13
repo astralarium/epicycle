@@ -18,8 +18,8 @@ convert --worktrees, epc repo add per URL, the moves, then the step restarting t
 the workspace. In one: epc repo add, the moves, epc update, doctor's fixes, then the adoption: it
 opens each adopted repo's issue and commits its task, a task worktree on chore/epicycle holding epc
 install's files and its check. Setup ends there; the deliver skill reviews and lands each task. A
-failing checkout setup or check commit stops in one line. After a merge: epc sync, which closes the
-repo's adoption issue. It closes with the action items and the next step.
+failing checkout setup or check commit stops in one line. The merge closes the repo's adoption issue;
+then epc sync fast-forwards its primary checkout. It closes with the action items and the next step.
 
 Each mode first checks Python 3.9 or later and gh, on PATH and logged in: plain setup and --plan
 list what is missing and stop; --apply and --end refuse, naming the first. Each mode prints the

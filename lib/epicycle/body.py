@@ -2,9 +2,10 @@
 checkbox list of its Needs attention section and its Decisions.
 
 Usage: put_marked(body, marker, text) rewrites the marked part; marked(body, marker) reads it;
-section(lines, name) finds a section by its heading; pending(body), boxes(body), put_need(body,
-name, text), put_first(body, lines) and check_need(body, name) read and edit Needs attention;
-put_decision(body, name, text, topic) writes a Decision.
+section(lines, name) finds a section by its heading; with_section(body, name, lines) writes a PR
+body's section; pending(body), boxes(body), put_need(body, name, text), put_first(body, lines),
+ready_line(after), put_ready(body, line) and check_need(body, name) read and edit Needs attention;
+put_decision(body, name, text, topic) writes a Decision; held_decisions(body) reads them.
 
 Environment: none.
 """
@@ -22,12 +23,25 @@ NEED = re.compile(r"(\s*[-*+]\s+\[)([ xX])(\]\s+)(\S.*)")
 EMPTY_NEEDS = "Nothing: agents are working."
 # Needs attention's empty-section line on a ready PR.
 EMPTY_READY = "Nothing: ready to merge."
+# Needs attention's ready line on a PR merging into another PR's branch, that PR's number in {}.
+AFTER = "Nothing: ready to merge after #{}."
+# AFTER of any number.
+EMPTY_AFTER = re.compile(r"\d+".join(map(re.escape, AFTER.split("{}"))))
 # The empty-section line of a list holding no entry yet.
 EMPTY_LIST = "Nothing yet."
 # The empty-section line of a list that empties again.
 EMPTY_AGAIN = "Nothing open."
+# A PR body's sections, in order.
+PR_SECTIONS = (NEEDS_ATTENTION, "Delivers", "Verification", "Decisions", "Review")
 # Any empty-section line epc writes.
-EMPTY = re.compile("|".join(map(re.escape, (EMPTY_NEEDS, EMPTY_READY, EMPTY_LIST, EMPTY_AGAIN))))
+EMPTY = re.compile("|".join([*map(re.escape, (EMPTY_NEEDS, EMPTY_READY, EMPTY_LIST, EMPTY_AGAIN)),
+                              EMPTY_AFTER.pattern]))
+
+
+def ready_line(after=None):
+    """Needs attention's ready line; after: the number of the open PR whose branch the PR merges
+    into."""
+    return EMPTY_READY if after is None else AFTER.format(after)
 
 
 def lines_of(body):
@@ -103,6 +117,29 @@ def put_marked(body, marker, text):
     return newline.join(out)
 
 
+def with_section(text, name, held):
+    """text with the ## section name of PR_SECTIONS holding the lines held: in place of its text,
+    else ahead of the first section PR_SECTIONS orders after it, else at the end; held empty drops
+    the section."""
+    lines, newline = lines_of(text)
+    ending = newline if len(lines) > 1 and lines[-1] == "" else ""
+    if ending:
+        lines.pop()
+    span = section(lines, name)
+    if span is None:
+        later = PR_SECTIONS[PR_SECTIONS.index(name) + 1:]
+        cut = next((index for index in unfenced(lines) if HEADING.match(lines[index])
+                    and lines[index].lstrip("#").strip() in later), len(lines))
+        span = cut, cut
+    head, tail = trimmed(lines[:span[0]]), trimmed(lines[span[1]:])
+    part = [f"## {name}", "", *held] if held else []
+    out = head
+    for block in (part, tail):
+        if block:
+            out = out + ([""] if out else []) + block
+    return newline.join(out) + ending
+
+
 def trimmed(lines):
     """lines without blank lines at either end."""
     start = next((i for i, line in enumerate(lines) if line.strip()), len(lines))
@@ -160,7 +197,8 @@ def put_need(text, name, item):
     each further line an indented sub-bullet: after the last item's sub-bullets, in place of an
     empty-section line; a body without the section gains it ahead of its first ## heading, at its
     end without one. Unchanged where an unchecked item of name holds item; raises ValueError, naming
-    the items' names, where an item of name holds another text or is checked."""
+    the items' names, where an item of name holds another text or is checked. An empty-section line
+    under a list gives way to item."""
     first, *details = item.split("\n")
     details = [unmarked(detail) for detail in details]
     block = [f"- [ ] **{name}.** {first}", *(f"  - {detail}" for detail in details)]
@@ -189,12 +227,16 @@ def put_need(text, name, item):
         return text
     after = below(found[-1][0])
     lines[after:after] = block
-    return newline.join(lines)
+    free = set(unfenced(lines))
+    span = section(lines, NEEDS_ATTENTION)
+    held = any(index in free and EMPTY.fullmatch(lines[index].strip()) for index in range(span[0] + 1, span[1]))
+    return put_first(newline.join(lines), []) if held else newline.join(lines)
 
 
-def put_first(text, first):
-    """text with the lines first opening Needs attention, its empty-section lines dropped; a body without
-    the section gains it ahead of its first ## heading, at its end without one."""
+def put_first(text, first, last=()):
+    """text with the lines first opening Needs attention and the lines last closing it, its
+    empty-section lines dropped; a body without the section gains it ahead of its first ## heading,
+    at its end without one."""
     lines, newline = lines_of(text)
     ending = newline if len(lines) > 1 and lines[-1] == "" else ""
     span = section(lines, NEEDS_ATTENTION)
@@ -202,14 +244,29 @@ def put_first(text, first):
         heads = [index for index in unfenced(lines) if lines[index].startswith("## ")]
         cut = heads[0] if heads else len(lines)
         head, tail = trimmed(lines[:cut]), trimmed(lines[cut:])
-        return newline.join(head + ([""] if head else []) + [f"## {NEEDS_ATTENTION}", "", *first]
+        return newline.join(head + ([""] if head else []) + [f"## {NEEDS_ATTENTION}", "", *blocks(first, last)]
                             + ([""] + tail if tail else [])) + ending
     start, end = span
     free = set(unfenced(lines))
     rest = trimmed([line for index, line in enumerate(lines[start + 1:end], start + 1)
                     if index not in free or not EMPTY.fullmatch(line.strip())])
-    part = [lines[start], "", *first, *([""] + rest if rest else []), *([""] if end < len(lines) else [])]
+    part = [lines[start], "", *blocks(first, rest, last), *([""] if end < len(lines) else [])]
     return newline.join(lines[:start] + part + lines[end:]) + (ending if end == len(lines) else "")
+
+
+def blocks(*held):
+    """The lines of each nonempty block of held, a blank line between two."""
+    out = []
+    for block in held:
+        if block:
+            out += [*([""] if out else []), *block]
+    return out
+
+
+def put_ready(text, line):
+    """text with line, a ready line, under Needs attention: below its list, else as its empty-section
+    line."""
+    return put_first(text, [], [line]) if needs(lines_of(text)[0]) else put_first(text, [line])
 
 
 def check_need(text, name):
@@ -364,3 +421,26 @@ def parted(line):
     no bullet and is not indented."""
     return line.lstrip().startswith("|") or bool(line.strip()) and not line[:1].isspace() \
         and not DECISION.fullmatch(line)
+
+
+def held_decisions(text):
+    """(name -> the text of each named Decision under text's Decisions, as put_decision takes it: its
+    bullet past the bold name, then its later lines; the lines of each Decision without a name, and
+    each other line of text, stripped). Raises ValueError as decisions does."""
+    lines = lines_of(text)[0]
+    span = section(lines, DECISIONS)
+    if span is None:
+        return {}, []
+    found = decisions(lines, span)[1]
+    named_text, unnamed, covered = {}, [], set()
+    for name, start, stop in found:
+        covered.update(range(start, stop))
+        if name is None:
+            unnamed.append("\n".join(line.strip() for line in lines[start:stop]))
+        elif name not in named_text:
+            first = DECISION.fullmatch(lines[start].rstrip()).group(1)
+            named_text[name] = "\n".join([first[BOLD.match(first).end():], *lines[start + 1:stop]])
+    unnamed += [lines[index].strip() for index in range(span[0] + 1, span[1])
+                if index not in covered and lines[index].strip() and not EMPTY.fullmatch(lines[index].strip())
+                and not TOPIC.fullmatch(lines[index]) and not GROUP_END.fullmatch(lines[index])]
+    return named_text, unnamed
