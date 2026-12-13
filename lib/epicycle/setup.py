@@ -200,6 +200,8 @@ DOCTOR = {
     "unread": re.compile(r"settings (are )?unread"),  # repo_settings, unread_lines: settings left unread
     "admin": re.compile(r"admin access reads them"),  # unread_lines: settings unread for want of admin access
     "no check": re.compile(r"holds no check"),  # config.no_check: a repo without check.commit
+    # workspace_doctor: an unmanaged repo's missing conventions note, the deliver skill's to write
+    "no note": re.compile(r"lacks its conventions note "),
     "not installed": re.compile(r"the agents' app \S+ is not installed on "),  # agent.not_installed
     "secret": re.compile(r"'s Actions secret .*; move it to an environment"),  # provider's secret_line
 }
@@ -723,10 +725,10 @@ class Doctor:
         return line.split(":", 1)[0] in self.unmanaged and bool(DOCTOR["no check"].search(line))
 
     def items(self):
-        """The lines no fix covers, settings lines, unmanaged repos' missing checks, secrets and the agents'
-        app's installations aside, each the agent's item."""
+        """The lines no fix covers, settings lines, unmanaged repos' missing checks and conventions notes,
+        secrets and the agents' app's installations aside, each the agent's item."""
         return [line for line in self.problems + self.notices if not self.fixed(line) and not self.on_settings(line)
-                and not self.adopts(line) and not DOCTOR["secret"].search(line)
+                and not self.adopts(line) and not DOCTOR["no note"].search(line) and not DOCTOR["secret"].search(line)
                 and not DOCTOR["not installed"].search(line)]
 
     def secrets(self):
@@ -764,9 +766,10 @@ class Doctor:
         return [f"{settings_step([name])}, on the user's word" for name in self.settings()]
 
     def shown(self):
-        """The lines setup relays: each but an unmanaged repo's missing check, settings left unread for a
-        reason other than admin access and the missing installations the plan names."""
+        """The lines setup relays: each but an unmanaged repo's missing check and conventions note, settings
+        left unread for a reason other than admin access and the missing installations the plan names."""
         return [line for line in self.problems + self.notices if not self.adopts(line)
+                and not DOCTOR["no note"].search(line)
                 and (not DOCTOR["unread"].search(line) or DOCTOR["admin"].search(line))
                 and not (DOCTOR["not installed"].search(line)
                          and self.names.get(line.split(":", 1)[0]) in self.installs)]

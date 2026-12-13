@@ -4,8 +4,8 @@ At the workspace root:
 
   AGENTS.md                 the kit's workspace block, stating the layout and importing the kit
                             tree's conventions block, where no primary checkout's AGENTS.md holds
-                            it, and each primary checkout's AGENTS.md; the user's text stays
-                            outside it
+                            it, each primary checkout's AGENTS.md and, after an unmanaged repo's,
+                            its conventions note; the user's text stays outside it
   CLAUDE.md                 imports AGENTS.md
   .claude/settings.json     the guard hook, `epc guard`, a SessionStart hook appending
                             `epc agent env` to CLAUDE_ENV_FILE, and the deny and ask entries
@@ -92,10 +92,23 @@ VSCODE_SETTINGS = ".vscode/settings.json"
 SCAN_DEPTH = 2
 # A checkout-level kit link: ../../.epicycle/<folder>/<name>.
 CHECKOUT_LINK = f"../../{layout.VERSIONS}/"
+# The folder of the conventions notes, <repo>.md each, holding what deliver learned of an unmanaged repo.
+CONVENTIONS_NOTES = ".notes/unmanaged"
 
 
 class Failure(config.ConfigError):
     """A harness file epc cannot write; the message says why."""
+
+
+def unmanaged(primary):
+    """The repo of the primary checkout primary is unmanaged: its default branch, the primary's HEAD,
+    holds no epicycle.json."""
+    return (primary / ".git").exists() and hooks.git_output(primary, "cat-file", "-e", f"HEAD:{layout.CONFIG}") is None
+
+
+def conventions_note(workspace, repo):
+    """The path of repo's conventions note."""
+    return Path(workspace.root) / CONVENTIONS_NOTES / f"{repo}.md"
 
 
 # --- Codex agents ------------------------------------------------------------------------
@@ -494,12 +507,17 @@ class Harness:
     def block_text(self, held):
         """The workspace block: the kit's text, then an import of the kit tree's conventions block
         where no repo's primary AGENTS.md holds it, then of each repo's primary AGENTS.md, present
-        or not; the imports held, those the user's text holds, left out."""
+        or not, each unmanaged repo's followed by its conventions note, present or not; the imports
+        held, those the user's text holds, left out."""
         source = self.tree / "blocks" / f"{BLOCK}.md"
         text = (source if source.is_file() else KIT / "blocks" / f"{BLOCK}.md").read_text(encoding="utf-8")
         conventions = self.tree / "blocks" / f"{check.CONVENTIONS}.md"
         imports = [f"@{self.rel(conventions)}"] if conventions.is_file() and not self.holds_conventions() else []
-        imports += [f"@{self.rel(layout.path(self.workspace, repo) / AGENTS_MD)}" for repo in self.workspace.repos]
+        for repo in self.workspace.repos:
+            primary = layout.path(self.workspace, repo)
+            imports.append(f"@{self.rel(primary / AGENTS_MD)}")
+            if unmanaged(primary):
+                imports.append(f"@{self.rel(conventions_note(self.workspace, repo))}")
         imports = [line for line in imports if line not in held]
         return text.rstrip("\n") + "\n" + ("\n" + "\n".join(imports) + "\n" if imports else "")
 

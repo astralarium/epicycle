@@ -213,6 +213,22 @@ class DoctorTest(KitTest):
         result = self.epc(path.parent.parent, "doctor")
         self.assertNotIn("CLAUDE.md", result.stdout + result.stderr)
 
+    def test_epc_doctor_names_an_unmanaged_repo_without_its_conventions_note(self):
+        path = self.consumer()
+        ws = path.parent.parent
+        git("rm", "-q", "epicycle.json", cwd=path)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: leave epicycle", cwd=path)
+        named = ("epc doctor: main/consumer: the unmanaged repo consumer lacks its conventions note "
+                 ".notes/unmanaged/consumer.md; the deliver skill writes it before the repo's first feature\n")
+        self.assertIn(named, self.epc(ws, "doctor", ok=None).stdout)
+        (ws / ".notes" / "unmanaged").mkdir(parents=True)
+        (ws / ".notes" / "unmanaged" / "consumer.md").write_text("# consumer\n")
+        self.assertNotIn("conventions note", self.epc(ws, "doctor", ok=None).stdout)
+
+    def test_epc_doctor_names_no_conventions_note_for_a_repo_holding_epicycle_json(self):
+        result = self.epc(self.consumer().parent.parent, "doctor")
+        self.assertNotIn("conventions note", result.stdout + result.stderr)
+
     def test_epc_doctor_names_a_claude_md_importing_no_agents_md_in_a_repo_holding_epicycle_json(self):
         path = self.consumer()
         (path / "CLAUDE.md").write_text("# Notes\n")

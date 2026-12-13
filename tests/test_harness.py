@@ -72,12 +72,14 @@ class HarnessTest(unittest.TestCase):
         self.outside.mkdir()
 
     def remote(self, name="app", files=None, config=None):
-        """A bare remote of a project name pinned at v0.9.0; files, path -> text."""
+        """A bare remote of a project name pinned at v0.9.0; files, path -> text, None leaving the path out."""
         source = self.dir / f"{name}-source"
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
         config = config or {"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true"}
         files = dict({"epicycle.json": json.dumps(config), "AGENTS.md": f"# {name}\n"}, **(files or {}))
         for path, text in files.items():
+            if text is None:
+                continue
             (source / path).parent.mkdir(parents=True, exist_ok=True)
             if text.startswith("->"):
                 os.symlink(text[2:], source / path)
@@ -289,6 +291,22 @@ class HarnessTest(unittest.TestCase):
         agents = (ws / "AGENTS.md").read_text()
         self.assertIn("\n@main/app/AGENTS.md\n@main/lib/AGENTS.md\n", agents)
         self.assertNotIn("conventions.md", agents)
+
+    def test_the_workspaces_agents_md_imports_each_unmanaged_repos_conventions_note_after_its_agents_md(self):
+        ws = self.workspace()
+        for name in ("lib", "web"):
+            self.epc("repo", "add", self.remote(name, files={"epicycle.json": None}), cwd=ws)
+        self.assertIn("\n@main/app/AGENTS.md\n@main/lib/AGENTS.md\n@.notes/unmanaged/lib.md\n"
+                      "@main/web/AGENTS.md\n@.notes/unmanaged/web.md\n", (ws / "AGENTS.md").read_text())
+        workspace = config.load_workspace(ws)
+        self.assertEqual(harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write().stale, [])
+
+    def test_the_workspaces_agents_md_imports_no_conventions_note_for_a_repo_holding_epicycle_json(self):
+        ws = self.workspace()
+        self.epc("repo", "add", self.remote("lib"), cwd=ws)
+        agents = (ws / "AGENTS.md").read_text()
+        self.assertIn("\n@main/app/AGENTS.md\n@main/lib/AGENTS.md\n", agents)
+        self.assertNotIn("@.notes/", agents)
 
     def test_epc_sync_drops_the_import_once_an_adopted_repos_primary_holds_the_block(self):
         ws = self.workspace()

@@ -1080,6 +1080,13 @@ def entry_doubles(workspace, repo, primary):
             "the entry" for group in kit_config.GROUPS if group in workspace.repos[repo] and group in own]
 
 
+def no_note(workspace, repo):
+    """The notice naming the unmanaged repo repo's missing conventions note."""
+    note = Path(os.path.relpath(harness.conventions_note(workspace, repo), workspace.root)).as_posix()
+    return f"the unmanaged repo {repo} lacks its conventions note {note}; the deliver skill writes it before the " \
+           "repo's first feature"
+
+
 def repo_settings(workspace, repo, sessions):
     """(the Session of the code host serving repo's origin, the repo's name there, its Settings), or
     None for an origin no host serves; sessions holds a Session, or the error opening it, per host.
@@ -1189,9 +1196,9 @@ def host_setup(dry_run, yes=False):
 
 def workspace_doctor(workspace):
     """(problems, notices) of the workspace: its config, pin, version folder and harness; each repo's
-    primary checkout, its shims, the kit copy's leftovers, gh's default repo and its settings on the
-    code host; the agents' app; repos pinned at another version than the workspace; unused version
-    folders."""
+    primary checkout, its shims, the kit copy's leftovers, gh's default repo, its settings on the
+    code host and an unmanaged repo's missing conventions note; the agents' app; repos pinned at
+    another version than the workspace; unused version folders."""
     workspace = layout.Workspace(Path(workspace.root).resolve(), workspace.repos, workspace.version,
                                  workspace.commit)
     problems, tree = workspace_pin_problems(workspace)
@@ -1221,6 +1228,8 @@ def workspace_doctor(workspace):
             if kit_config.checkout_commands(workspace, repo, primary).check_commit is None:
                 notices.append(f"{rel}: {kit_config.no_check(repo, primary)}")
         notices += [f"{rel}: {notice}" for notice in entry_doubles(workspace, repo, primary)]
+        if harness.unmanaged(primary) and not harness.conventions_note(workspace, repo).is_file():
+            notices.append(f"{rel}: {no_note(workspace, repo)}")
         if (primary / CONFIG).is_file():
             try:
                 problems += [f"{rel}: {p}" for p in repo_checkout_problems(workspace, primary)]
