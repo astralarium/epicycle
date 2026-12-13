@@ -3288,8 +3288,7 @@ class AgentLandingTest(HostCase):
         self.epc("worktree", "merge", "feat/x")
         self.pushed_after(held)
 
-    def test_epc_task_finish_whose_token_goes_unread_at_its_push_keeps_its_feature_and_names_its_rerun_in_one_line(
-            self):
+    def test_epc_task_finish_whose_app_token_goes_unread_at_its_push_names_fixing_it_and_landing_again(self):
         self.app()
         self.task()
         head = host_git("rev-parse", "feat/x", cwd=self.primary)
@@ -3299,22 +3298,42 @@ class AgentLandingTest(HostCase):
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertIn("the app's token for the push went unread: ", run.stderr)
-        self.assertIn("; feat/x and the task stay as they were: once origin takes the push, land again: "
-                      "epc task finish repo#18.1 feat/x -m <message>", run.stderr)
+        self.assertTrue(run.stderr.endswith("; feat/x and the task stay as they were: fix it, then land again: "
+                                            "epc task finish repo#18.1 feat/x -m <message>\n"), run.stderr)
         self.assertEqual(host_git("rev-parse", "feat/x", cwd=self.primary), head)
         self.assertIsNone(self.pushed())
 
-    def test_epc_task_finish_whose_workspace_config_breaks_during_its_check_names_its_rerun_in_one_line(self):
+    def test_epc_worktree_merge_whose_app_token_goes_unread_at_its_push_names_fixing_it_and_landing_again(self):
+        self.app()
+        head, _ = self.moved_main()
+        config = Path(self.host.env()["XDG_CONFIG_HOME"]) / "epicycle" / "agent.json"
+        self.checked(f"mv {{cache}} {{held}}\nrm {shlex.quote(str(config))}\n")
+        run = self.epc("worktree", "merge", "feat/x", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertIn("the app's token for the push went unread: ", run.stderr)
+        checkout = self.ws / ".tasks" / "feat-x" / "merge" / "repo"
+        self.assertTrue(run.stderr.endswith(f"; feat/x and the merge in {checkout} stay as they were: fix it, then "
+                                            "land again: epc worktree merge --continue feat/x\n"), run.stderr)
+        self.assertEqual(host_git("rev-parse", "feat/x", cwd=self.primary), head)
+        self.assertIsNone(self.pushed())
+        self.assertTrue(checkout.is_dir())
+
+    def test_epc_task_finish_whose_workspace_config_breaks_during_its_check_warns_that_the_owner_line_went_unread_and_names_fixing_it_and_landing_again(self):
         self.app()
         self.task()
         head = host_git("rev-parse", "feat/x", cwd=self.primary)
         self.checked(f"printf '{{{{nope' >{shlex.quote(str(self.ws / 'epicycle.json'))}\n")
         run = self.finish(ok=False)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        warning = [line for line in run.stdout.splitlines() if line.startswith("epc: the Owner line of feat/x ")]
+        self.assertEqual(len(warning), 1, run.stdout)
+        self.assertIn("epc: the Owner line of feat/x went unread: ", warning[0])
+        self.assertNotIn("landing as its owner", warning[0])
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertIn("the app's token for the push went unread: ", run.stderr)
-        self.assertIn("; feat/x and the task stay as they were: once origin takes the push, land again: "
-                      "epc task finish repo#18.1 feat/x -m <message>", run.stderr)
+        self.assertTrue(run.stderr.endswith("; feat/x and the task stay as they were: fix it, then land again: "
+                                            "epc task finish repo#18.1 feat/x -m <message>\n"), run.stderr)
         self.assertEqual(host_git("rev-parse", "feat/x", cwd=self.primary), head)
         self.assertIsNone(self.pushed())
 
@@ -3330,7 +3349,8 @@ class AgentLandingTest(HostCase):
 
     def refused_push(self, rule, shown):
         """epc task finish under a global git config holding rule, its push refused in one line naming the
-        rule as shown, feat/x and the task kept, nothing pushed and ssh never run; the run."""
+        rule as shown and fixing it and landing again, feat/x and the task kept, nothing pushed and ssh never
+        run; the run."""
         self.app()
         checkout = self.task()
         head = host_git("rev-parse", "feat/x", cwd=self.primary)
@@ -3340,6 +3360,8 @@ class AgentLandingTest(HostCase):
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertIn(f"git's {shown} rewrites epc's push to {self.pushes_to}; remove that rule", run.stderr)
+        self.assertTrue(run.stderr.endswith("; feat/x and the task stay as they were: fix it, then land again: "
+                                            "epc task finish repo#18.1 feat/x -m <message>\n"), run.stderr)
         self.assertEqual(host_git("rev-parse", "feat/x", cwd=self.primary), head)
         self.assertEqual(host_git("branch", "--show-current", cwd=checkout), "task/feat/x/repo-18.1")
         self.assertIsNone(self.pushed())
