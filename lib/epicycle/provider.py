@@ -270,6 +270,15 @@ class GitHub:
     def pulls_url(self, repo):
         return f"{self.api(repo)}/pulls"
 
+    def reviewers_url(self, repo, number):
+        """The PR's pending review requests."""
+        return f"{self.api(repo)}/pulls/{number}/requested_reviewers"
+
+    def reviewer_logins(self, data):
+        """The logins of a pending review requests answer."""
+        return [login(entry) for entry in (data.get("users") or []) if isinstance(entry, dict)] \
+            if isinstance(data, dict) else []
+
     def events_url(self, repo, number):
         return f"{self.api(repo)}/issues/{number}/events?per_page=100"
 
@@ -1393,6 +1402,13 @@ class Session:
 
     def unassign(self, repo, number, login):
         self.get(self.host.assignees_url(repo, number), "DELETE", {"assignees": [login]})
+
+    def requested_reviewers(self, repo, number):
+        """The logins whose review of the PR is pending."""
+        return self.host.reviewer_logins(self.get(self.host.reviewers_url(repo, number))[0])
+
+    def request_review(self, repo, number, login):
+        self.get(self.host.reviewers_url(repo, number), "POST", {"reviewers": [login]})
 
     def set_base(self, repo, number, base):
         """Points the PR's base at the branch base."""

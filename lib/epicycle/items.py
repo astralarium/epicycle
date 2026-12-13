@@ -1,23 +1,24 @@
 """epc pr view and epc issue view: a PR or issue of the code host as text, the text of authors
 without write access left out unless asked for. epc pr needs and epc issue needs: an item for the
-user, a named box under Needs attention and an assignment, and the epc watch that waits on it; its
-answer a Decision. epc issue decide: a Decision of an issue. epc pr body: a PR's Delivers,
-Verification and Decisions from a file, its Review from the feature review's record. epc pr ready: a
-PR whose checks passed, or are pending and required by its base branch, whose Needs attention holds
-no unchecked item and whose records pass review.ready_gates, marked ready, its Review from those
-records, a PR into a branch besides the default after that branch's open PR, its feature issue's
-status In review, and the epc watch that waits on it.
+user, a named box under Needs attention, the user's assignment once the user is needed, and the
+epc watch that waits on it; its answer a Decision. epc issue decide: a Decision of an issue. epc
+pr body: a PR's Delivers, Verification and Decisions from a file, its Review from the feature
+review's record. epc pr ready: a PR whose checks passed, or are pending and required by its base
+branch, whose Needs attention holds no unchecked item and whose records pass review.ready_gates,
+marked ready, its Review from those records, a PR into a branch besides the default after that
+branch's open PR, the user's review requested, its feature issue's status In review, and the epc
+watch that waits on it.
 
 Usage: epc pr view <item> [-R <owner>/<repo>] [--untrusted]
        epc issue view <item> [-R <owner>/<repo>] [--untrusted]
-       epc pr needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])
-           [-R <owner>/<repo>]
-       epc issue needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])
-           [-R <owner>/<repo>]
+       epc pr needs <item> (--ask <name> <text> [--assign] | --assign | --done <name> [<answer>]
+           [--topic <topic>]) [-R <owner>/<repo>]
+       epc issue needs <item> (--ask <name> <text> [--assign] | --assign | --done <name> [<answer>]
+           [--topic <topic>]) [-R <owner>/<repo>]
        epc issue decide <item> <name> --file <file> [--topic <topic>] [-R <owner>/<repo>]
        epc pr body <item> --file <sections> [--topic <topic>] [-R <owner>/<repo>]
        epc pr ready <item> [-R <owner>/<repo>]
-       check_assignees(session, repos, bare) in epc sync.
+       check_assignees(session, repos) in epc sync.
 
 Environment: those of epicycle.provider.
 """
@@ -285,26 +286,33 @@ def write_decision(session, holder, name, text, topic, out):
     print(f"{holder.reference} {'decided' if written else 'already decided'}: {name}", file=out)
 
 
-def needs(kind, item, ask=None, done=None, text=None, topic=None, repo_option=None, cwd=".", out=sys.stdout):
+def needs(kind, item, ask=None, done=None, text=None, topic=None, repo_option=None, assign=False, cwd=".",
+          out=sys.stdout):
     """With ask, lists text as the item named ask, unchecked under Needs attention of the PR or issue
-    (kind) named item, its first line after the bold name and each further line a sub-bullet, then
-    assigns the user, a ready PR returning to draft; a rerun of the same text writes nothing and redoes
-    the rest. With done, writes text, the answer, as the Decision of that name on the item
-    decision_holder gives, then checks the item named done, unassigning the user once none is left
-    unchecked. Refreshes the lists of the item's epic; with ask, prints the epc watch that waits on
-    the item from before the writes once its Needs attention is written, last, a later failure
-    included. The exit status."""
+    (kind) named item, its first line after the bold name and each further line a sub-bullet, keeping
+    the assignment; a ready PR returns to draft and gains the user as assignee. A rerun of the same
+    text writes nothing and redoes the rest. With assign, alone or with ask, assigns the user to an
+    item whose Needs attention holds an unchecked item; refuses one holding none. With done, writes
+    text, the answer, as the Decision of that name on the item decision_holder gives, then checks the
+    item named done, unassigning the user once none is left unchecked. With ask or done, refreshes the
+    lists of the item's epic. With ask or assign, prints the epc watch that waits on the item from
+    before the writes, last, once the item is listed or found to hold one, a later failure included.
+    The exit status."""
     if ask is not None and done is not None:
         raise Failure("pass --ask <name> <text> or --done <name>, not both")
-    if ask is None and done is None:
+    if assign and done is not None:
+        raise Failure("--assign hands open items to the user; pass it alone or with --ask, not with --done")
+    if ask is None and done is None and not assign:
         raise Failure("pass --ask <name> <text>: the item's name, then its text" if text is not None
-                      else "pass --ask <name> <text>, or --done <name>")
+                      else "pass --ask <name> <text>, --assign, or --done <name>")
     if text is not None and not text.strip():
         text = None
+    if ask is None and done is None and text is not None:
+        raise Failure("pass --ask <name> <text>: the item's name, then its text")
     if topic is not None and (ask is not None or text is None):
         raise Failure("--topic places an answer's Decision; pass it with --done <name> <answer>")
     name = item_name(ask, "--ask", "--ask <name> <text>") if ask is not None \
-        else item_name(done, "--done", "--done <name>")
+        else item_name(done, "--done", "--done <name>") if done is not None else None
     if ask is not None and text is None:
         raise Failure("the item's text is empty; pass --ask <name> <text>")
     if ask is not None:
@@ -317,40 +325,68 @@ def needs(kind, item, ask=None, done=None, text=None, topic=None, repo_option=No
         details = opened(session, kind, repo, number, "needs", cwd)
         if details.state not in ("open", "draft"):
             raise Failure(f"{details.reference} is {details.state}; epc lists items on open ones alone")
-        user = session.user
-        if user is None:
-            raise Failure(NO_USER)
         if done is not None:
-            Edit(details.reference, body.check_need, name)(details.body)
+            probe = Edit(details.reference, body.check_need, name)
+            probe(details.body)
+            if probe.result[1] == 0:
+                needed_user(session)
             if text is not None:
                 write_decision(session, decision_holder(session, details), name, text, topic, out)
             edit = Edit(details.reference, body.check_need, name)
             session.edit_body(repo, number, edit)
             before, left = edit.result
             print(f"{details.reference} {'already done' if before else 'done'}: {name}", file=out)
-            if left == 0 and assigned(details, user):
-                session.unassign(repo, number, user)
-                print(f"{details.reference} unassigned {user}", file=out)
+            if left == 0:
+                user = needed_user(session)
+                if assigned(details, user):
+                    session.unassign(repo, number, user)
+                    print(f"{details.reference} unassigned {user}", file=out)
+        elif ask is None:
+            if not body.pending(details.body):
+                raise Failure(f"{details.reference} holds no unchecked item under {body.NEEDS_ATTENTION}; raise "
+                              f"one first: epc {kind} needs {fix_item(details, cwd)} --ask <name> <text> --assign")
+            needed_user(session)
+            armed = True
+            hand(session, details, out)
         else:
             written = session.edit_body(repo, number, Edit(details.reference, body.put_need, name, text))
             armed = True
             print(f"{details.reference} {'needs attention' if written else 'already needs attention'}: {name}",
                   file=out)
-            if not assigned(details, user):
-                session.assign(repo, number, user)
-                print(f"{details.reference} assigned {user}", file=out)
-            if details.kind == "pr" and details.state == "open":
+            readied = details.kind == "pr" and details.state == "open"
+            if assign or readied:
+                hand(session, details, out)
+            if readied:
                 prefixed = session.to_draft(details)
                 print(f"{details.reference} returned to draft" + (f", its title opening with "
                                                                   f"{provider.DRAFT_PREFIX.strip()}" if prefixed else ""),
                       file=out)
-        refresh_epic(session, details, cwd, out)
+        if ask is not None or done is not None:
+            refresh_epic(session, details, cwd, out)
     except provider.HostError as error:
         raise Failure(str(error)) from None
     finally:
         if armed:
             print(watch_line(details, repo, session.started or begun), file=out)
     return 0
+
+
+def needed_user(session):
+    """The user's login; refuses where the token gives none."""
+    user = session.user
+    if user is None:
+        raise Failure(NO_USER)
+    return user
+
+
+def hand(session, details, out):
+    """Assigns the user to details, writing nothing where they are assigned already."""
+    user = needed_user(session)
+    if assigned(details, user):
+        print(f"{details.reference} already assigned {user}", file=out)
+        return
+    session.assign(details.repo, details.number, user)
+    print(f"{details.reference} assigned {user}", file=out)
 
 
 def decide(item, name, path, topic=None, repo_option=None, cwd=".", out=sys.stdout):
@@ -517,8 +553,9 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     and its records pass review.ready_gates, read in the workspace holding cwd, and a base branch
     besides the default holds an open PR: a draft or DRAFT_PREFIX title is made ready, then one body
     edit ends Needs attention in body.ready_line, naming that base PR, and writes Review of the
-    rounds the gates read, and the user is unassigned;
-    its feature issue's status turns In review, best effort; then refreshes the lists of its epic.
+    rounds the gates read, and the user is unassigned; its feature issue's status turns In review,
+    best effort; then refreshes the lists of its epic and requests the user's review, as
+    request_review does.
     Once the PR is ready, prints the epc watch that waits on it from before the writes, last, a
     later failure included. The exit status."""
     host, repo, number = resolve(item, repo_option, cwd)
@@ -572,17 +609,37 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
                     print(f"{details.reference} wrote: {review_words(rounds)}", file=out)
             user = session.user
             if user is None:
-                print(f"{details.reference} left assignment alone: {NO_USER}", file=out)
+                print(f"{details.reference} left assignment and review request alone: {NO_USER}", file=out)
             elif assigned(details, user):
                 session.unassign(repo, number, user)
                 print(f"{details.reference} unassigned {user}", file=out)
             in_review(session, details)
             refresh_epic(session, details, cwd, out)
+            if user is not None:
+                request_review(session, details, user, cwd, out)
         finally:
             print(watch_line(details, repo, session.started or begun), file=out)
     except provider.HostError as error:
         raise Failure(str(error)) from None
     return 0
+
+
+def request_review(session, pull, user, cwd, out):
+    """Requests user's review of the ready PR pull, writing nothing where it is pending or user opened
+    pull; a failed request refuses, naming the rerun."""
+    rerun = f"epc pr ready {fix_item(pull, cwd)}"
+    if pull.author.lower() == user.lower():
+        print(f"{pull.reference} requests no review: {user} opened it", file=out)
+        return
+    try:
+        if user.lower() in (login.lower() for login in session.requested_reviewers(pull.repo, pull.number)):
+            print(f"{pull.reference} already requests the review of {user}", file=out)
+            return
+        session.request_review(pull.repo, pull.number, user)
+    except provider.HostError as error:
+        raise Failure(f"{pull.reference} is ready; its review request of {user} failed: {error}; rerun {rerun}") \
+            from None
+    print(f"{pull.reference} requested the review of {user}", file=out)
 
 
 def readied(text, attention, lines):
@@ -619,11 +676,11 @@ def refresh_epic(session, details, cwd, out):
             print(error, file=out)
 
 
-def check_assignees(session, repos, bare, out=sys.stdout):
+def check_assignees(session, repos, out=sys.stdout):
     """Names each open issue and PR of repos, opened by an author with write access, whose Needs
-    attention holds an unchecked item while the user is unassigned, or holds none while the user is
-    assigned, with its fix; an item without a list stays unnamed. bare: the fix names an item by its
-    number alone. Returns the failures."""
+    attention holds no unchecked item while the user is assigned, with its fix; an item without a list
+    stays unnamed, as does an unchecked item with the user unassigned, which waits. Returns the
+    failures."""
     try:
         user = session.user
     except provider.HostError as error:
@@ -640,17 +697,12 @@ def check_assignees(session, repos, bare, out=sys.stdout):
             continue
         for item in found:
             try:
-                waiting = body.pending(item.body)
-                if waiting is None or waiting == assigned(item, user) or not session.trusted(repo, item.author):
+                if body.pending(item.body) is not False or not assigned(item, user) \
+                        or not session.trusted(repo, item.author):
                     continue
             except provider.HostError as error:
                 failed.append(f"{item.reference}: its author went unread: {error}; rerun epc sync")
                 continue
-            if waiting:
-                named = item.number if bare else item.reference
-                print(f"{item.reference} lists an unchecked item and {user} is unassigned; assign them: "
-                      f"epc {item.kind} needs {named} --ask <name> <text>", file=out, flush=True)
-            else:
-                print(f"{item.reference} lists no unchecked item and {user} is assigned; unassign them: "
-                      f"gh {item.kind} edit {item.number} -R {repo} --remove-assignee {user}", file=out, flush=True)
+            print(f"{item.reference} lists no unchecked item and {user} is assigned; unassign them: "
+                  f"gh {item.kind} edit {item.number} -R {repo} --remove-assignee {user}", file=out, flush=True)
     return failed

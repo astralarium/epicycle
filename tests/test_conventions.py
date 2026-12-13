@@ -288,10 +288,18 @@ class DeliveryModelTest(unittest.TestCase):
         self.block = " ".join(CONVENTIONS.split())
 
     def test_the_conventions_block_names_the_status_boards_states_a_ready_stacked_pr_merging_after_its_base_pr(self):
-        self.assertIn("PRs are the status board: a draft assigned to no one has agents working, a draft with an "
-                      "assignee holds an item for the user, a ready PR is ready to merge, after its base PR where its "
-                      "Needs attention names one, and an issue assigned to the user is an item due after the merge.",
-                      self.block)
+        self.assertIn("is ready to merge, after its base PR where its Needs attention names one; and an issue "
+                      "assigned to the user holds an item due after the merge.", self.block)
+
+    def test_the_conventions_blocks_board_gives_an_unassigned_draft_listing_the_items_agents_hold_each_worked_on_its_default_a_draft_assigned_to_the_user_holding_items_due_and_a_ready_pr_with_the_users_review_requested(
+            self):
+        self.assertIn("PRs are the status board: a draft assigned to no one has agents working, its Needs attention "
+                      "listing the items agents hold, each worked on its default; a draft assigned to the user holds "
+                      "items due; a ready PR, the user's review requested, is ready to merge,", self.block)
+
+    def test_the_conventions_block_names_assign_handing_the_open_items_to_the_user(self):
+        host = " ".join(section_text(CONVENTIONS, "### The host").split())
+        self.assertIn("`--assign` hands the open items to the user", host)
 
     def test_the_conventions_block_names_a_task_by_its_repo_and_its_branch_and_trailer_by_that_id(self):
         self.assertIn("A task `<repo>#<n>.<k>`, task `<k>` of the repo's feature issue `<n>`, is a branch "
@@ -341,8 +349,8 @@ class DeliveryModelTest(unittest.TestCase):
     def test_the_conventions_block_names_epc_pr_needs_ask_name_and_done_name(self):
         host = " ".join(section_text(CONVENTIONS, "### The host").split())
         self.assertIn("`epc pr needs` and `epc issue needs` (an item for the user: `--ask <name> <text>` raises it, "
-                      "`--done <name> [<answer>]` checks it, the answer its Decision), `epc issue decide` (a Decision)",
-                      host)
+                      "`--assign` hands the open items to the user, `--done <name> [<answer>]` checks an item, the "
+                      "answer its Decision), `epc issue decide` (a Decision)", host)
 
     def test_the_conventions_block_keeps_untrusted_for_an_item_the_user_or_a_trusted_item_names(self):
         self.assertIn("`--untrusted` prints the rest for an item the user or a trusted item asks you to work on; "

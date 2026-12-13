@@ -122,23 +122,28 @@ epc issue view <item> [-R <owner>/<repo>] [--untrusted]
   Print <item> with its comments and reviews. Text by authors besides writers, the user and bots of
   their apps is counted; --untrusted prints it fenced.
 
-epc pr needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])
-epc issue needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])
+epc pr needs <item> (--ask <name> <text> [--assign] | --assign | --done <name> [<answer>]
+    [--topic <topic>])
+epc issue needs <item> (--ask <name> <text> [--assign] | --assign | --done <name> [<answer>]
+    [--topic <topic>])
 epc issue decide <item> <name> --file <file> [--topic <topic>]
   Each takes -R <owner>/<repo>. --ask lists `- [ ] **<name>.** <text>` under Needs attention, each
-  further line a sub-bullet, and assigns the user, a ready PR returning to draft; ends with its epc
-  watch. --done checks it, unassigning the user at the last; an <answer> first writes the Decision
-  <name>, on a feature PR's issue. Decide writes `- **<name>.** <file's text>` under Decisions in
-  place of <name>'s, else last, in the <details> group --topic names where the Decisions hold some.
+  further line a sub-bullet, and leaves the assignment; a ready PR returns to draft, assigned to the
+  user. --assign assigns the user where Needs attention holds an unchecked item. --ask and --assign
+  end with the item's epc watch. --done checks it, unassigning the user at the last; an <answer>
+  first writes the Decision <name>, on a feature PR's issue. Decide writes `- **<name>.** <file's
+  text>` under Decisions in place of <name>'s, else last, in the <details> group --topic names where
+  the Decisions hold some.
 
 epc pr ready <item> [-R <owner>/<repo>]
 epc pr body <item> --file <sections> [--topic <topic>] [-R <owner>/<repo>]
-  Mark the PR ready to merge, its issue In review, after #<base PR> where its base has an open PR;
-  ends with its epc watch. Refuses a base besides the default without an open PR, a failed check, a
-  pending one outside the base's required checks, an unchecked item, a head epc worktree check
-  passed on none, no feature review or a last round holding a blocking finding not overruled or the
-  user's, or a later commit but a task its review clears or a clean base merge. Both write Review
-  from the records; body the file's sections, Decisions by name as decide does, keeping the rest.
+  Mark the PR ready to merge, its issue In review, after #<base PR> where its base has an open PR,
+  and request the user's review where another opened it; ends with its epc watch. Refuses a base
+  besides the default without an open PR, a failed check, a pending one outside the base's required
+  checks, an unchecked item, a head epc worktree check passed on none, no feature review or a last
+  round holding a blocking finding not overruled or the user's, or a later commit but a task its
+  review clears or a clean base merge. Both write Review from the records; body the file's sections,
+  Decisions by name as decide does, keeping the rest.
 
 epc review record (<item> | <task> [<branch>]) (--senior <file> | --worker <file>)...
 epc review view <item>
@@ -1425,6 +1430,7 @@ def main():
         sub.add_argument("text", nargs="?")
         sub.add_argument("--ask", metavar="NAME")
         sub.add_argument("--done", metavar="NAME")
+        sub.add_argument("--assign", action="store_true")
         sub.add_argument("--topic")
         sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
         if kind == "issue":
@@ -1544,7 +1550,8 @@ def dispatch(args, label):
             from epicycle import items
             try:
                 if args.action == "needs":
-                    return items.needs(args.command, args.item, args.ask, args.done, args.text, args.topic, args.repo)
+                    return items.needs(args.command, args.item, args.ask, args.done, args.text, args.topic, args.repo,
+                                       args.assign)
                 if args.action == "decide":
                     return items.decide(args.item, args.name, args.file, args.topic, args.repo)
                 if args.action == "ready":

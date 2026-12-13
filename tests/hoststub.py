@@ -11,8 +11,9 @@ answers each GET of path status and message until host.deny(path, None). host.no
 is the host's clock: each answer's Date and each write's stamp; None follows the real clock.
 host.dateless leaves the Date header out of each answer. host.between(path, action) runs action
 before the next PATCH of path applies, as a peer's write between epc's read and its write.
-host.issue_types(repo, *names) offers those issue types, which a POST of an issue may name;
-host.issue_types(repo, *names, enabled=False) lists them disabled.
+host.pull(repo, number, author) adds a PR, whose review requests a POST adds to, refusing its author;
+host.reviewers(repo, number) lists them. host.issue_types(repo, *names) offers those issue types,
+which a POST of an issue may name; host.issue_types(repo, *names, enabled=False) lists them disabled.
 host.sub_issues(repo, number, *refs) sets an issue's sub-issues, which a POST adds to, a PATCH of their
 priority reorders and a DELETE removes from; host.subs[(repo, number)] holds them.
 host.set_status(repo, number, name) gives an issue a status, as GitHub's issue statuses do: a PATCH of
@@ -707,7 +708,25 @@ sys.exit(answer["status"])
                                               "created_at", "updated_at")}}
         self.answers.setdefault(f"/repos/{repo}/pulls/{number}/reviews", [])
         self.answers.setdefault(f"/repos/{repo}/pulls/{number}/comments", [])
+        requested = f"/repos/{repo}/pulls/{number}/requested_reviewers"
+        self.answers[requested] = {"users": [], "teams": []}
+        self.server.posts[requested] = lambda data: self.request_review(repo, number, data)
         self.commit(repo, sha, entry["created_at"])
+
+    def request_review(self, repo, number, data):
+        """POST /repos/<repo>/pulls/<n>/requested_reviewers: adds data's logins, refusing the PR's
+        author 422 as GitHub does."""
+        pull = self.pulls[repo][number]
+        if pull["user"]["login"] in data.get("reviewers", ()):
+            return 422, {"message": "Review cannot be requested from pull request author."}
+        held = self.answers[f"/repos/{repo}/pulls/{number}/requested_reviewers"]["users"]
+        held += [user(login) for login in data.get("reviewers", ()) if user(login) not in held]
+        pull["requested_reviewers"] = held
+        return 201, pull
+
+    def reviewers(self, repo, number):
+        """The logins of the PR's pending review requests."""
+        return [held["login"] for held in self.answers[f"/repos/{repo}/pulls/{number}/requested_reviewers"]["users"]]
 
     def commit(self, repo, sha, time, workflows=None):
         """A commit at time with no checks; workflows, where given, are the files of

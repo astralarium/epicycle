@@ -136,24 +136,32 @@ undoes an earlier one, or a fifth round ends with one, those left go to the user
 
 ## The user's items
 
-- `epc pr needs <n> --ask <name> <text>` puts an item due before the merge to the user;
-  `epc issue needs` puts one due after it (publishing, a release, a repository setting) on the epic
-  or, where you lead, a question issue, and one for a task held after its route on the feature
-  issue. Once answered, `epc pr needs <n> --done <name> [<answer>]` or `epc issue needs` checks it,
-  the answer recorded as the Decision `<name>`; record the ruling `the user's` on a finding it
-  answers.
+- Raise each item with `epc pr needs <n> --ask <name> <text>`, agents working on its default; it
+  lists one due before the merge. `epc issue needs` lists one due after it (publishing, a release, a
+  repository setting) on the epic or, where you lead, a question issue, and one for a task held
+  after its route on the feature issue. The item waits there unassigned; work depending on an item
+  without a default waits. Once answered, `epc pr needs <n> --done <name> [<answer>]` or
+  `epc issue needs` checks it, the answer recorded as the Decision `<name>`; record the ruling
+  `the user's` on a finding it answers.
+- Once nothing else can move, assign the user to every PR and issue holding an open item you raised,
+  at once, each with `epc pr needs <n> --assign` or `epc issue needs <n> --assign`: the feature's
+  review passed and only the user's answers stand before `epc pr ready`, each remaining task waits on
+  an answer, or a capped review's findings await the user's ruling. An item raised then takes both
+  options: `epc pr needs <n> --ask <name> <text> --assign`.
+- In chat, hold questions until nothing else can move, then ask them together.
 - An item is a short line, each further line of its text a sub-bullet. A user-verified task runs
   the task loop; its check is an item, its sub-bullets what to try, where and what passes.
-- While a PR or issue is the user's, `epc watch` runs in the background, whatever else runs:
-  armed right after `epc pr needs`, `epc issue needs` or `epc pr ready` with the command each
-  prints last. At each exit, act on the changes to the items you own: your features', and the
+- While an item you raised is open, assigned or not, `epc watch` runs in the background, whatever
+  else runs: armed right after `epc pr needs`, `epc issue needs` or `epc pr ready` with the command
+  each prints last. At each exit, act on the changes to the items you own: your features', and the
   epic's and question issues' where you lead; then re-arm from the watch's last line,
   `since <time>`, until the item is done. A harness without a working watch keeps the reads of
   Resuming and runs `epc sync` after a merge it reads.
 - A decision put to the user, in planning or on a design question mid-session, is a short table of
   options, the recommendation first, each unfamiliar term explained in one line inside its option.
   Each answer and ruling becomes a Decision on the narrowest issue it governs, stated as current
-  ground truth; `epc issue decide <n> <name> --file <file>` records each one an item leaves out.
+  ground truth; `epc issue decide <n> <name> --file <file>` records each one an item leaves out. A
+  changed Decision another open feature relies on goes to the plan skill's Plan review.
 - Every question for the user is an item on the feature's PR or issue once one exists, the user
   in the session or not; before, the plan skill's The user's decisions holds. With a sensible
   default, take it and raise the item to confirm; work that depends on no answer goes on.
@@ -186,8 +194,9 @@ Work on the repo's own branches. Leave the bookkeeping the conventions block lis
 Run `epc sync` first each session, then the fix each mismatch or failure names, a line opening with
 an item, a branch or `epc sync:`; a choice of fixes is the user's item. `epc:` lines report local
 work. Next, and when the user says so, note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`), then read the
-PRs and issues assigned to the user, the feature issues' task lists, `epc worktree list`, `git log
---grep 'Task: '` and the standing note; while an item is the user's, arm `epc watch --since <time>`.
+open items on the PRs and issues you own, the feature issues' task lists, `epc worktree list`,
+`git log --grep 'Task: '` and the standing note; while an item you raised is open, arm
+`epc watch --since <time>`.
 
 ## Notes
 

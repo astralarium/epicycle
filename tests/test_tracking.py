@@ -1349,15 +1349,15 @@ class FeaturePullTest(HostCase):
         git("push", "-q", "-u", "origin", "feat/x", cwd=self.ws / "feat-x" / "repo")
         self.feature_issue(number=16, branch="feat/w")
         self.host.pull(REPO, 41, "alice", head="feat/w", merged=True)
-        self.host.pull(REPO, 42, "alice", base="feat/w", head="feat/v", body="- Closes #16\n\n## Needs attention\n\n"
-                                                                             "- [ ] **name.** Pick one.")
+        self.host.pull(REPO, 42, "alice", base="feat/w", head="feat/v", assignees=["alice"],
+                       body="- Closes #16\n\n## Needs attention\n\n- [x] **name.** Pick one.")
         self.host.writes.clear()
         run = self.epc("sync")
         self.assertIn("feat/x of owner/repo has no PR; open it: epc task finish repo#18.2 feat/x\n", run.stdout)
         self.assertIn("owner/repo#42: its base feat/w merged; retarget it: gh pr edit 42 -R owner/repo --base main\n",
                       run.stdout)
-        self.assertIn("owner/repo#42 lists an unchecked item and alice is unassigned; assign them: "
-                      "epc pr needs 42 --ask <name> <text>\n", run.stdout)
+        self.assertIn("owner/repo#42 lists no unchecked item and alice is assigned; unassign them: "
+                      "gh pr edit 42 -R owner/repo --remove-assignee alice\n", run.stdout)
         self.assertEqual(self.host.writes, [])
         self.assertEqual((list(self.pulls()), self.host.pulls[REPO][42]["base"]["ref"]), ([41, 42], "feat/w"))
 

@@ -60,9 +60,19 @@ class StatusBoardTest(unittest.TestCase):
 
     def test_the_readmes_usage_gives_each_board_state_by_draft_and_assignment(self):
         board = section(flat(ROOT / "README.md"), "Usage")
-        for state in ("Draft PR, unassigned: agents are working;", "Ready PR: ready to merge;",
+        for state in ("Draft PR, unassigned: agents are working;", "Ready PR, your review requested: ready to merge;",
                       "PR or issue assigned to you: something needs attention."):
             self.assertIn(state, board)
+
+    def test_the_readmes_usage_gives_an_unassigned_drafts_listed_questions_a_ready_prs_review_request_and_watching_each_repo_on_participating_and_mentions(
+            self):
+        board = section(flat(ROOT / "README.md"), "Usage")
+        for text in ("Draft PR, unassigned: agents are working; its Needs attention lists the questions they hold, "
+                     "each with the default they work on;",
+                     "Ready PR, your review requested: ready to merge;",
+                     "Watch each repo on Participating and @mentions: GitHub then notifies you of each assignment "
+                     "and review request."):
+            self.assertIn(text, board)
 
     def test_the_readmes_usage_has_the_user_name_an_epics_lead_give_each_further_orchestrator_its_own_app_and_move_a_feature_by_asking_the_agent_at_the_new_place_to_take_it_over(self):
         usage = section(flat(ROOT / "README.md"), "Usage")
