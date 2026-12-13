@@ -25,7 +25,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import Handler, HostStub  # noqa: E402
-from epicycle import agent, config, harness  # noqa: E402
+from epicycle import agent, config, harness, provider  # noqa: E402
 from test_epicycle import isolated_env  # noqa: E402
 
 REPO = "owner/repo"
@@ -301,6 +301,60 @@ class RefusalTest(AgentCase):
         self.epc("-R", REPO)
         self.key.chmod(0o644)
         self.assertIn(f"chmod 600 {self.key}", self.epc("-R", REPO, ok=False).stderr)
+
+
+class MissingAppTest(AgentCase):
+    """A configured app the host lacks: GET /app and its installation's read answer 404."""
+
+    def setUp(self):
+        super().setUp()
+        self.host.app(installed=[REPO])
+        for path in ("/app", f"/repos/{REPO}/installation"):
+            self.host.deny(path, 404, "Integration not found")
+
+    def test_a_command_with_a_configured_app_the_host_lacks_fails_in_one_line_naming_the_app_and_epc_agent_setup(self):
+        ws = self.workspace("repo", agent={"app": 1, "key": str(self.key)})
+        config_file = self.user_config / "agent.json"
+        field = ws.resolve() / "epicycle.json"
+        sources = (("the user's config", self.scratch, {}, f"the app in {config_file}; correct its app and key, "
+                    "or delete it and run epc agent setup"),
+                   ("the workspace's agent field", ws, {}, f"the app in the agent field of {field}; correct that "
+                    "field, or run epc agent setup and set the field to the new app"),
+                   ("the environment", self.scratch, {"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": self.key.read_text()},
+                    "the app in EPICYCLE_APP; set EPICYCLE_APP and EPICYCLE_APP_KEY to an existing app's, or run "
+                    "epc agent setup and set them to the new app's"))
+        self.configure()
+        for label, cwd, env, said in sources:
+            with self.subTest(source=label):
+                run = self.epc("-R", REPO, cwd=cwd, env=env, ok=False)
+                self.assertIn(f"the host has no agents' app 1, {said}", run.stderr)
+        self.host.issue(REPO, 7, "alice", title="The title")
+        run = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "epc"), "issue", "view", f"{REPO}#7"],
+                             cwd=self.scratch, env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertIn(f"the host has no agents' app 1, the app in {config_file}; ", run.stderr)
+        self.assertIn("epc agent setup", run.stderr)
+        self.assertEqual(self.host.writes, [])
+
+    def test_a_read_taking_a_404_as_none_refuses_with_a_configured_app_the_host_lacks(self):
+        self.configure()
+        with mock.patch.dict(os.environ, self.env):
+            session = provider.session_of(provider.PROVIDERS[0], self.scratch)
+            with self.assertRaises(provider.HostError) as caught:
+                session.holds(REPO, "README.md", "main")
+        self.assertEqual(caught.exception.status, 200)
+        self.assertIn("the host has no agents' app 1, ", str(caught.exception))
+
+    def test_epc_doctor_counts_a_configured_app_the_host_lacks_as_a_problem_naming_epc_agent_setup(self):
+        self.configure()
+        self.user_config.chmod(0o700)
+        with mock.patch.dict(os.environ, self.env):
+            problems, notices = agent.doctor(self.scratch, [("repo", REPO)])
+        self.assertEqual(notices, [])
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("the host has no agents' app 1, ", problems[0])
+        self.assertIn("epc agent setup", problems[0])
 
 
 class AppTest(AgentCase):

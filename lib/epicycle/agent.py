@@ -35,7 +35,7 @@ import sys
 import tempfile
 import time
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from epicycle import config, guard, launcher, layout, provider
@@ -97,6 +97,10 @@ class NotInstalled(Failure):
     """The installation of the agents' app leaves the repo out."""
 
 
+class Missing(Failure):
+    """The host lacks the configured agents' app: deleted, or an ID it has no app for."""
+
+
 def in_session():
     """Whether epc runs in an agent session."""
     return bool(os.environ.get("EPICYCLE_AGENT", "").strip())
@@ -109,6 +113,8 @@ class App:
     id: int
     key_path: Path = None  # the key's file; None where the text comes from the environment
     key_text: str = None  # the key's text from the environment
+    # (where it is configured, the fix there where the host lacks the app)
+    place: tuple = field(default=(None, None), compare=False)
 
 
 def user_config():
@@ -164,10 +170,14 @@ def find_app(root, data):
     if app or text.strip():
         if not app.isdigit() or not text.strip():
             raise Failure("EPICYCLE_APP takes the app's ID and EPICYCLE_APP_KEY its private key's text; set both")
-        return App(int(app), key_text=text)
+        return App(int(app), key_text=text, place=(
+            "EPICYCLE_APP", "set EPICYCLE_APP and EPICYCLE_APP_KEY to an existing app's, or run epc agent setup "
+                            "and set them to the new app's"))
     entry = data.get("agent")
     if entry is not None:
-        return App(entry["app"], key_path(entry["key"], root))
+        return App(entry["app"], key_path(entry["key"], root), place=(
+            f"the agent field of {Path(root) / config.CONFIG}",
+            "correct that field, or run epc agent setup and set the field to the new app"))
     path = user_config()
     if not path.is_file():
         raise NoApp(NO_APP)
@@ -181,7 +191,8 @@ def find_app(root, data):
     problems = config.agent_problems(entry, "")
     if problems:
         raise Failure(f"{path}: {'; '.join(problems)}; {fix}")
-    return App(entry["app"], key_path(entry["key"], path.parent))
+    return App(entry["app"], key_path(entry["key"], path.parent),
+               place=(path, "correct its app and key, or delete it and run epc agent setup"))
 
 
 def default_repo(cwd, data):
@@ -286,16 +297,26 @@ def failed(error, what):
     return Failure(f"the host gave no {what}: {answer(error)}", error.status, error.headers)
 
 
+def missing(app):
+    """The refusal of an app the host lacks, naming where it is configured and the fix there."""
+    where, fix = app.place
+    return Missing(f"the host has no agents' app {app.id}, the app in {where}; {fix}")
+
+
 def app_session(app):
     return provider.Session(provider.PROVIDERS[0], jwt(app))
 
 
-def app_entry(session):
-    """The host's answer of GET /app."""
+def app_entry(app, session=None):
+    """The host's answer of GET /app, read with session, by default a new one with the app's JWT; refuses
+    an app the host lacks as Missing."""
+    session = session or app_session(app)
     host = session.host
     try:
         data = session.get(f"{host.base()}/app")[0]
     except provider.HostError as error:
+        if error.status == 404:
+            raise missing(app) from None
         raise failed(error, "app") from None
     if not isinstance(data, dict) or not data.get("slug") or not isinstance(data.get("owner"), dict):
         raise Failure(f"{host.base()}/app: malformed answer")
@@ -304,7 +325,7 @@ def app_entry(session):
 
 def identity(app):
     """(the agents' bot login, the login of the app's owner)."""
-    data = app_entry(app_session(app))
+    data = app_entry(app)
     return f"{data['slug']}[bot]", data["owner"].get("login")
 
 
@@ -360,7 +381,7 @@ def mint(app, repo):
     except provider.HostError as error:
         if error.status != 404:
             raise failed(error, f"installation for {repo}") from None
-        slug = app_entry(session)["slug"]
+        slug = app_entry(app, session)["slug"]
         raise NotInstalled(f"the agents' app {slug} is not installed on {repo}; install it at "
                            f"{install_page(slug)}") from None
     try:
@@ -413,7 +434,7 @@ def bot_author(app, token=None):
     """[name, email] of the agents' bot as a commit's author: <slug>[bot] and
     <id>+<slug>[bot]@users.noreply.github.com, its slug from GET /app with the app's JWT, its id from
     the public GET /users/<slug>[bot], with token where given."""
-    login = f"{app_entry(app_session(app))['slug']}[bot]"
+    login = f"{app_entry(app)['slug']}[bot]"
     session = provider.Session(provider.PROVIDERS[0], token)
     try:
         number = session.get(f"{session.host.base()}/users/{urllib.parse.quote(login)}")[0].get("id")
@@ -584,8 +605,9 @@ def app_problem(cwd):
 
 def doctor(cwd, repos):
     """(problems, notices) of the agents' app of the workspace holding cwd. Problems: its config, its key,
-    the key's mode, the config folder's mode, openssl or the signing failing. Notices: no app; each of
-    repos, each (label, owner/repo on GitHub), its installation leaves out or the host leaves unread."""
+    the key's mode, the config folder's mode, openssl or the signing failing, the host lacking it. Notices:
+    no app; each of repos, each (label, owner/repo on GitHub), its installation leaves out or the host
+    leaves unread."""
     try:
         app = find_app(*workspace_agent(cwd))
     except NoApp:
@@ -608,7 +630,9 @@ def doctor(cwd, repos):
     except Failure as error:
         return [str(error)], []
     try:
-        slug = app_entry(session)["slug"]
+        slug = app_entry(app, session)["slug"]
+    except Missing as error:
+        return [str(error)], []
     except Failure as error:
         return [], [f"the agents' app's installations are unread: {error}"]
     notices = []
@@ -642,8 +666,9 @@ def uninstalled(cwd, repos):
     """(the slug of the agents' app of the workspace holding cwd, the repos of repos, each owner/repo on
     GitHub, its installation leaves out); raises Failure where the app fails, provider.HostError where the
     host leaves an installation unread."""
-    session = app_session(find_app(*workspace_agent(cwd)))
-    slug = app_entry(session)["slug"]
+    app = find_app(*workspace_agent(cwd))
+    session = app_session(app)
+    slug = app_entry(app, session)["slug"]
     return slug, [repo for repo in repos if not installed(session, repo)]
 
 
