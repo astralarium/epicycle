@@ -21,14 +21,16 @@ installation of each repo of installed and its access_tokens, each POST minting 
 owner in host.minted_for; a write with a minted token acts as the app's bot. host.bot_app(slug, owner) serves
 another app. host.app_env() names the app by EPICYCLE_APP and EPICYCLE_APP_KEY, a throwaway key's text.
 host.conversion(code, id, slug, pem) answers POST /app-manifests/<code>/conversions with the app it creates.
-host.revoked holds tokens each request answers 401. A next page's Link names its repo /repositories/<id>, as
-GitHub's does; host.requests holds each GET by name, host.authorizations each request's (method, path as sent,
-Authorization header). host.env() points XDG_CONFIG_HOME, XDG_CACHE_HOME and GH_CONFIG_DIR at empty folders
-of its own. The stub gh answers gh auth token with GH_TOKEN, else GITHUB_TOKEN, else host.stored, gh's stored
-login; None is logged out. host.git_remote(repo, path) serves the bare repo at path over
-git's smart HTTP at host.git_url/<repo>.git: a fetch as is, a push with a Basic password among host.minted
-alone; host.git_requests holds each request's (method, path with its query, Authorization header). As a
-proxy, host.url answers each CONNECT 403, host.connects holding its target.
+host.revoked holds tokens each request answers 401. host.secret(repo, name, environment) adds an Actions
+secret; host.environment(repo, name, policies, protected) an environment and its deployment branch policies. A
+next page's Link names its repo /repositories/<id>, as GitHub's does; host.requests holds each GET by name,
+host.authorizations each request's (method, path as sent, Authorization header). host.env() points
+XDG_CONFIG_HOME, XDG_CACHE_HOME and GH_CONFIG_DIR at empty folders of its own. The stub gh answers gh auth
+token with GH_TOKEN, else GITHUB_TOKEN, else host.stored, gh's stored login; None is logged out.
+host.git_remote(repo, path) serves the bare repo at path over git's smart HTTP at host.git_url/<repo>.git: a
+fetch as is, a push with a Basic password among host.minted alone; host.git_requests holds each request's
+(method, path with its query, Authorization header). As a proxy, host.url answers each CONNECT 403,
+host.connects holding its target.
 
 Environment: none.
 """
@@ -60,6 +62,9 @@ GITCONFIG = Path(__file__).resolve().parent / "fixtures" / "gitconfig"
 def user(login):
     return {"login": login}
 
+
+# The bypass actor of the repository admin role.
+ADMIN_ROLE = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
 
 # A throwaway RSA key the app_env of every stub shares, made at its first use.
 KEY = []
@@ -733,13 +738,15 @@ sys.exit(answer["status"])
                                                          for name in protection_checks]}}}
 
     def settings(self, repo, branch="main", sha="f" * 40, merged=True, reported=(), rules=(), bypass=(),
-                 protection=None, **fields):
+                 protection=None, limits=(ADMIN_ROLE,), **fields):
         """repo's settings, the kit's where unnamed: fields override the repo answer's, None leaving
         one out; branch, the default; merged numbers the PR last merged into it (True: after the repo's
         items; None: none), its head sha reporting the check runs reported, each required by ruleset 1;
         rules, further rule types of ruleset 1, whose bypass list is bypass (None: left out of its
-        answer); protection, overriding fields of the branch's protection answer, False for an
-        unprotected branch. A POST of a ruleset creates it, its rules given on the default branch."""
+        answer); limits, the bypass list of ruleset 0, agent limits, giving the rule update (None: no such
+        ruleset), which a POST's numbering leaves out; protection, overriding fields of the branch's
+        protection answer, False for an unprotected branch. A POST of a ruleset creates it, its rules
+        given on the default branch."""
         answer = self.answers[f"/repos/{repo}"]
         answer.update(default_branch=branch, allow_merge_commit=True, allow_squash_merge=False,
                       allow_rebase_merge=False, allow_auto_merge=False, delete_branch_on_merge=True, has_issues=True)
@@ -754,10 +761,18 @@ sys.exit(answer["status"])
         quoted = urllib.parse.quote(branch, safe="")
         self.answers[f"/repos/{repo}/rules/branches/{quoted}"] = [
             {"type": kind, "parameters": {}, "ruleset_id": 1} for kind in rules] + [
+            {"type": "update", "parameters": {}, "ruleset_id": 0} for _ in [limits] if limits is not None] + [
             {"type": "required_status_checks", "ruleset_id": 1,
              "parameters": {"required_status_checks": [{"context": name} for name in reported]}}]
         self.answers[f"/repos/{repo}/rulesets/1"] = {"id": 1, "source_type": "Repository", **({} if bypass is None else {
             "bypass_actors": [{"actor_type": actor, "bypass_mode": "always"} for actor in bypass]})}
+        self.answers.pop(f"/repos/{repo}/rulesets/0", None)
+        if limits is not None:
+            self.answers[f"/repos/{repo}/rulesets/0"] = {
+                "id": 0, "name": "agent limits", "source_type": "Repository", "enforcement": "active",
+                "target": "branch", "bypass_actors": list(limits), "rules": [{"type": "update"}],
+                "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}}
+            self.server.puts[f"/repos/{repo}/rulesets/0"] = lambda data: self.update_ruleset(repo, 0, data)
         self.answers[f"/repos/{repo}/branches/{quoted}"] = {"name": branch, "protected": True,
                                                             "protection": {"required_status_checks": {"contexts": []}}}
         if merged is True:
@@ -888,6 +903,30 @@ sys.exit(answer["status"])
         self.server.posts[f"/repos/{repo}/issues"] = lambda data: self.create_issue(repo, data)
         self.answers[f"/repos/{repo}/milestones"] = lambda params: [
             entry for entry in self.milestones.get(repo, ()) if params.get("state", "open") in ("all", entry["state"])]
+        self.answers[f"/repos/{repo}/actions/secrets"] = {"total_count": 0, "secrets": []}
+        self.answers[f"/repos/{repo}/environments"] = {"total_count": 0, "environments": []}
+
+    def secret(self, repo, name, environment=None):
+        """An Actions secret of repo, or of its environment."""
+        place = f"/environments/{urllib.parse.quote(environment, safe='')}" if environment else "/actions"
+        secrets = self.answers[f"/repos/{repo}{place}/secrets"]
+        secrets["secrets"].append({"name": name, "created_at": "2026-01-01T00:00:00Z"})
+        secrets["total_count"] = len(secrets["secrets"])
+
+    def environment(self, repo, name, policies=None, protected=False):
+        """An environment of repo deploying from any branch; from protected branches where protected;
+        from policies alone where given, each (name, type): branch or tag. Its secrets list is empty."""
+        policy = None if policies is None and not protected else {
+            "protected_branches": protected, "custom_branch_policies": not protected}
+        listed = self.answers[f"/repos/{repo}/environments"]
+        listed["environments"].append({"id": len(listed["environments"]) + 1, "name": name,
+                                       "deployment_branch_policy": policy})
+        listed["total_count"] = len(listed["environments"])
+        quoted = urllib.parse.quote(name, safe="")
+        entries = [{"id": number, "name": rule, "type": kind} for number, (rule, kind) in enumerate(policies or (), 1)]
+        self.answers[f"/repos/{repo}/environments/{quoted}/deployment-branch-policies"] = {
+            "total_count": len(entries), "branch_policies": entries}
+        self.answers[f"/repos/{repo}/environments/{quoted}/secrets"] = {"total_count": 0, "secrets": []}
 
     def file(self, repo, path, text=""):
         """The file path of repo, at every ref."""

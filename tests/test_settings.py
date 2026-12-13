@@ -7,6 +7,7 @@ import os
 import subprocess
 import unittest
 
+import hoststub
 import test_epicycle
 from hoststub import HostStub
 from test_epicycle import EPC, KitTest
@@ -122,6 +123,68 @@ class SettingsTest(HostCase):
         self.assertEqual(self.doctor(), [
             f"epc doctor: main/consumer: {REPO}'s settings unread: required checks: no PR merged into main"])
 
+    SECRET_FIX = "move it to an environment deploying from main alone"
+
+    def environment_secret(self, environment):
+        """The doctor line of the secret DEPLOY of environment."""
+        return (f"epc doctor: main/consumer: {REPO}'s Actions secret DEPLOY of the environment {environment} is "
+                f"readable by a workflow on a branch or tag besides main; {self.SECRET_FIX}")
+
+    def test_epc_doctor_names_a_repo_level_actions_secret_with_its_fix(self):
+        self.host.settings(REPO, reported=["test"])
+        self.host.secret(REPO, "TOKEN")
+        self.assertEqual(self.doctor(), [
+            f"epc doctor: main/consumer: {REPO}'s Actions secret TOKEN is readable by a workflow on any branch; "
+            f"{self.SECRET_FIX}"])
+
+    def test_epc_doctor_names_a_secret_of_an_environment_whose_deployment_branches_reach_past_the_default_branch(self):
+        self.host.settings(REPO, reported=["test"])
+        for name, policies, protected in (("anywhere", None, False), ("protected", None, True),
+                                          ("release", [("main", "branch"), ("release/*", "branch")], False)):
+            self.host.environment(REPO, name, policies, protected)
+            self.host.secret(REPO, "DEPLOY", name)
+        self.assertEqual(self.doctor(), [self.environment_secret(name) for name in ("anywhere", "protected", "release")])
+
+    def test_epc_doctor_names_a_secret_of_an_environment_holding_a_tag_rule(self):
+        self.host.settings(REPO, reported=["test"])
+        self.host.environment(REPO, "tags", [("main", "branch"), ("v*", "tag")])
+        self.host.secret(REPO, "DEPLOY", "tags")
+        self.assertEqual(self.doctor(), [self.environment_secret("tags")])
+
+    def test_epc_doctor_passes_a_secret_of_an_environment_deploying_from_the_default_branch_alone(self):
+        self.host.settings(REPO, reported=["test"])
+        self.host.environment(REPO, "production", [("main", "branch")])
+        self.host.secret(REPO, "DEPLOY", "production")
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_doctor_names_the_secrets_unread_where_the_users_token_cannot_read_them(self):
+        self.host.settings(REPO, reported=["test"])
+        for path in (f"/repos/{REPO}/actions/secrets", f"/repos/{REPO}/environments"):
+            with self.subTest(path=path):
+                self.host.deny(path, 403, "Resource not accessible by integration")
+                self.assertEqual(self.doctor(), [
+                    f"epc doctor: main/consumer: {REPO}'s settings unread: Actions secrets: a token with admin access "
+                    "reads them"])
+                self.host.deny(path, None)
+
+    def test_epc_doctor_names_a_default_branch_without_the_agent_limits_ruleset(self):
+        self.host.settings(REPO, reported=["test"], limits=None)
+        self.assertEqual(self.doctor(), [
+            f"epc doctor: main/consumer: {REPO}'s main lets the agents' bot update it; restrict its updates to the "
+            f"repository admin role by a ruleset, {RULESETS}"])
+
+    def test_epc_doctor_names_an_update_rule_whose_bypass_list_holds_another_actor_than_the_repository_admin_role(self):
+        write = {"actor_id": 4, "actor_type": "RepositoryRole", "bypass_mode": "always"}
+        line = (f"epc doctor: main/consumer: {REPO}'s main lets the agents' bot update it; restrict its updates to the "
+                f"repository admin role by a ruleset, {RULESETS}")
+        for name, fields in (("an app", {"rules": ["update"], "bypass": ["Integration"], "limits": None}),
+                             ("the write role", {"limits": [write]}),
+                             ("the admin role and the write role", {"limits": [hoststub.ADMIN_ROLE, write]}),
+                             ("no actor", {"limits": []})):
+            with self.subTest(bypass=name):
+                self.host.settings(REPO, reported=["test"], **fields)
+                self.assertEqual(self.doctor(), [line])
+
     def test_epc_doctor_prints_no_settings_line_for_a_repo_whose_settings_match(self):
         self.host.settings(REPO, reported=["test"])
         self.host.status(REPO, SHA, "test", "success")
@@ -204,6 +267,53 @@ class HostSetupTest(HostCase):
     def test_epc_host_setup_refuses_dry_run_with_yes(self):
         run = self.setup("--dry-run", "--yes", ok=False)
         self.assertIn("not allowed with argument", run.stderr)
+
+    ADMIN_ROLE = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
+    LIMITS = f"{REPO}'s main: create a ruleset requiring restricted updates, the repository admin role its one bypass actor"
+
+    def test_epc_host_setup_creates_the_agent_limits_ruleset_restricting_updates_of_the_default_branch_the_repository_admin_role_its_one_bypass_actor_and_names_the_users_merge_with_admin(self):
+        self.host.settings(REPO, reported=["test"], limits=None)
+        run = self.setup("--yes")
+        self.assertEqual(run.stdout.splitlines(), [
+            f"epc host setup: {self.LIMITS}",
+            f"epc host setup: {REPO}'s main then takes merges from repository admins alone: the user merges with the "
+            "merge box's bypass or gh pr merge --merge --admin",
+            f"epc host setup: made: {self.LIMITS}: ruleset 2"])
+        (path, data), = self.host.writes
+        self.assertEqual(path, f"/repos/{REPO}/rulesets")
+        self.assertEqual(data, {
+            "name": "agent limits", "target": "branch", "enforcement": "active", "bypass_actors": [self.ADMIN_ROLE],
+            "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}, "rules": [{"type": "update"}]})
+        del self.host.writes[:]
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_host_setup_gives_an_agent_limits_ruleset_bypassed_by_another_actor_the_repository_admin_role_alone(self):
+        self.host.settings(REPO, reported=["test"], limits=[{"actor_id": 9, "actor_type": "Integration",
+                                                             "bypass_mode": "always"}])
+        run = self.setup("--yes")
+        self.assertEqual(run.stdout.splitlines()[-1], f"epc host setup: made: {REPO}'s main: update ruleset 0, agent "
+                                                      "limits, to require restricted updates, the repository admin "
+                                                      "role its one bypass actor: ruleset 0")
+        (path, data), = self.host.writes
+        self.assertEqual((path, data["bypass_actors"]), (f"/repos/{REPO}/rulesets/0", [hoststub.ADMIN_ROLE]))
+        del self.host.writes[:]
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_host_setup_leaves_the_default_branch_rules_bypass_list_empty(self):
+        self.differing(limits=None)
+        self.setup("--yes")
+        made = {data["name"]: data["bypass_actors"] for _, data in self.host.writes if "name" in data}
+        self.assertEqual(made, {"default branch rules": [], "required checks": [], "agent limits": [self.ADMIN_ROLE]})
+        del self.host.writes[:]
+        self.assertEqual(self.doctor(), [])
+
+    def test_development_mds_repository_settings_name_the_agent_limits_ruleset_and_the_actions_secrets(self):
+        text = (test_epicycle.ROOT / "DEVELOPMENT.md").read_text()
+        section = " ".join(text.split("## Repository settings", 1)[1].split("\n## ", 1)[0].split())
+        for said in ("`agent limits`", "the repository admin role its one bypass actor",
+                     "`gh pr merge --merge --admin`", "Actions secret"):
+            with self.subTest(said=said):
+                self.assertIn(said, section)
 
     def test_development_mds_repository_settings_names_the_dry_run_the_users_confirmation_and_yes(self):
         text = (test_epicycle.ROOT / "DEVELOPMENT.md").read_text()

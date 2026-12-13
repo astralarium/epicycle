@@ -1,7 +1,9 @@
 """`epc setup`: set up the current folder as an epicycle workspace and adopt the workflow in its repos.
 
 Plain setup prints the folder's state, each repo with its status, then one block of questions, each
-with its default and its JSON key, then the default answers. It writes nothing.
+with its default and its JSON key, then the default answers. It writes nothing. Where an origin is
+on GitHub and no source names the agents' app, epc agent setup opens the questions, and the plan
+and --apply name it the user's item while the adoption's host steps wait.
 
 --plan reads the answers as JSON on stdin, fills each default and prints every step --apply takes,
 closing with the --apply command. It writes nothing and refuses, in one line, an answer that fits
@@ -50,7 +52,7 @@ import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import body, config, launcher, layout, provider, tracking, workspace, worktree
+from . import agent, body, config, launcher, layout, provider, tracking, workspace, worktree
 
 # The feature adopting the repos.
 FEATURE = "chore/epicycle"
@@ -153,6 +155,11 @@ SKIPPED = "{name}: {why}; skipped"
 NOTHING = "nothing to do"
 
 
+# The user's item where an origin is on GitHub and no source names the agents' app; the prerequisite
+# opening plain setup's questions.
+APP_ITEM = "run epc agent setup; the agents write to GitHub as its app"
+APP_PREREQUISITE = "prerequisite: the user runs epc agent setup; the agents write to GitHub as its app"
+
 # A closed PR's text; the user's item reopening it.
 CLOSED_PR = "PR {url} closed unmerged"
 REOPEN_ITEM = "reopen {name}'s PR {url}: gh pr reopen {url}, or tell the agent to end {name}'s adoption"
@@ -198,6 +205,8 @@ DOCTOR = {
     "unread": re.compile(r"settings (are )?unread"),  # repo_settings, unread_lines: settings left unread
     "admin": re.compile(r"admin access reads them"),  # unread_lines: settings unread for want of admin access
     "no check": re.compile(r"holds no check"),  # config.no_check: a repo without check.commit
+    "no app": re.compile(r"^no agents' app; "),  # agent.NO_APP: no source names the agents' app
+    "secret": re.compile(r"'s Actions secret .*; move it to an environment"),  # provider's secret_line
 }
 # (command, the doctor line it fixes): the fixes --apply runs at the root.
 FIXES = (("epc sync", DOCTOR["sync"]), ("epc install", DOCTOR["install"]))
@@ -708,10 +717,14 @@ class Doctor:
         return line.split(":", 1)[0] in self.unmanaged and bool(DOCTOR["no check"].search(line))
 
     def items(self):
-        """The lines no fix covers, settings lines and unmanaged repos' missing checks aside, each the
-        agent's item."""
-        return [line for line in self.problems + self.notices
-                if not self.fixed(line) and not self.on_settings(line) and not self.adopts(line)]
+        """The lines no fix covers, settings lines, unmanaged repos' missing checks, the missing app and
+        secrets aside, each the agent's item."""
+        return [line for line in self.problems + self.notices if not self.fixed(line) and not self.on_settings(line)
+                and not self.adopts(line) and not DOCTOR["no app"].search(line) and not DOCTOR["secret"].search(line)]
+
+    def secrets(self):
+        """The lines naming an Actions secret a workflow on another branch reads: the user's to move."""
+        return [line for line in self.notices if DOCTOR["secret"].search(line)]
 
     @staticmethod
     def on_settings(line):
@@ -734,23 +747,26 @@ class Doctor:
         return [name for name in self.repos_of("differs") if name not in unread]
 
     def user_items(self):
-        """The user's items: epc host setup for each repo whose settings want admin access to read."""
-        return [f"{name}'s settings unread without admin access: an admin runs epc host setup" for name in self.unread()]
+        """The user's items: epc host setup for each repo whose settings want admin access to read, then
+        each secret to move."""
+        return [f"{name}'s settings unread without admin access: an admin runs epc host setup"
+                for name in self.unread()] + self.secrets()
 
     def settings_items(self):
         """The agent's items: epc host setup for each repo whose settings differ, on the user's word."""
         return [f"{settings_step([name])}, on the user's word" for name in self.settings()]
 
     def shown(self):
-        """The lines setup relays: each but an unmanaged repo's missing check and settings left unread
-        for a reason other than admin access."""
+        """The lines setup relays: each but an unmanaged repo's missing check, settings left unread for a
+        reason other than admin access and the missing app, which setup names itself."""
         return [line for line in self.problems + self.notices if not self.adopts(line)
-                and (not DOCTOR["unread"].search(line) or DOCTOR["admin"].search(line))]
+                and (not DOCTOR["unread"].search(line) or DOCTOR["admin"].search(line))
+                and not DOCTOR["no app"].search(line)]
 
     @property
     def pending(self):
         """Whether a fix or an item waits."""
-        return bool(self.fixes() or self.items() or self.settings() or self.unread())
+        return bool(self.fixes() or self.items() or self.settings() or self.unread() or self.secrets())
 
 
 def run_doctor(held):
@@ -1038,6 +1054,7 @@ def ask(state, repos):
     if line is None:
         return out + [NOTHING]
     if asked:
+        out += [APP_PREREQUISITE] * needs_app(state, repos)
         out += ["Questions:"] + [f"  {number}. {text}. Default: {default}. Key: {key}"
                                  for number, (text, default, key) in enumerate(asked, 1)]
     if "--plan" in line:
@@ -1300,6 +1317,7 @@ def workspace_plan_lines(state, answers, repos):
         steps.append(f"epc update: pin {state.update}, from {state.workspace.version}")
     steps += add_steps(root, repos) + move_steps(state, answers)
     steps += [f"{fix} (doctor's fix)" for fix in state.doctor.fixes()]
+    steps += [f"the user's item: {APP_ITEM}"] * (needs_app(state, repos) and host_steps(repos, answers.adopted))
     steps += [f"the user's item: {item}" for item in state.doctor.user_items()]
     steps += [f"the agent's item: {item}" for item in state.doctor.settings_items()]
     steps += [f"the agent's item from epc doctor: {item}" for item in state.doctor.items()]
@@ -1442,7 +1460,8 @@ def apply_workspace(held, state, repos, given, host):
         run_epc(["sync"], state.folder, AGAIN)
         state, repos = reread(held, host)
     out = found_lines(state, repos) + elsewhere
-    out += no_check_lines(state, repos) + item_lines(state, repos)
+    out += no_check_lines(state, repos) + item_lines(state, repos, needs_app(state, repos) and host_steps(
+        repos, answers.adopted))
     return out + [closing(state, repos, answers, APPLY) or NOTHING]
 
 
@@ -1608,6 +1627,18 @@ def unbuilt(repo, answers):
     return repo.stage == TASK and bool(answers.adopting(repo.name)) and not checked(repo)
 
 
+def needs_app(state, repos):
+    """Whether a repo's origin is on GitHub while no source names the agents' app for state's folder."""
+    return any(provider.provider(repo.url or "")[0] is not None for repo in repos) and not agent.has_app(state.folder)
+
+
+def host_steps(repos, names):
+    """Whether host steps of the adoption wait: a repo of names to adopt, or an adoption open short of
+    its merge."""
+    return bool(working(repos, names)) or any(
+        repo.adoption is not None and repo.stage not in (MERGED, ADOPTED) for repo in repos)
+
+
 def building(repos, names):
     """The repos of names before their task's landing, where setup's steps run."""
     return [repo for repo in repos if repo.name in names and repo.stage in (None, BRANCH, TASK)]
@@ -1644,12 +1675,13 @@ def delete_item(repo, verb="delete"):
             f"--no-verify origin --delete {FEATURE}")
 
 
-def item_lines(state, repos):
-    """The action items in a workspace: the user's (a closed PR's reopening, settings wanting admin
-    access to read), then the agent's (settings that differ, doctor's lines no step covers)."""
+def item_lines(state, repos, app=False):
+    """The action items in a workspace: the user's (the agents' app where app asks for it, a closed PR's
+    reopening, settings wanting admin access to read), then the agent's (settings that differ, doctor's
+    lines no step covers)."""
     if state.doctor is None:
         return []
-    user = [repo.filled(REOPEN_ITEM) for repo in repos if repo.stage == CLOSED]
+    user = [APP_ITEM] * app + [repo.filled(REOPEN_ITEM) for repo in repos if repo.stage == CLOSED]
     user += state.doctor.user_items()
     agent = state.doctor.settings_items() + [f"from epc doctor: {item}" for item in state.doctor.items()]
     if not (user or agent):
@@ -1703,7 +1735,7 @@ def closing(state, repos, answers, mode, asked=(), held=()):
         return f"Next, act on the agent's items, then run {command}"
     if state.doctor.settings():
         return f"Next, on the user's word, {settings_step(state.doctor.settings())}"
-    if state.doctor.unread():
+    if state.doctor.unread() or state.doctor.secrets():
         return f"Next, once the user acts on their items, run {command}"
     if settled(state, repos):
         return None

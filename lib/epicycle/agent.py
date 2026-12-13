@@ -8,7 +8,7 @@ and cached in ${XDG_CACHE_HOME:-~/.cache}/epicycle/agent/ until five minutes bef
 the commit author of the agents' bot where a landing asks for it. EPICYCLE_AGENT marks an agent
 session. The gh shim, <ws>/.claude/shims/gh, runs gh with the token of the command's repo. Setup
 creates the app through GitHub's manifest flow, a page on 127.0.0.1 posting the manifest and taking
-the redirect's code.
+the redirect's code. Doctor checks its config, key, openssl and installations.
 
 Usage: epc agent setup [<name>]
        epc agent token [-R <owner>/<repo>]
@@ -73,6 +73,7 @@ NEW_APP = "https://github.com/settings/apps/new"
 CALLBACK = "/callback"
 SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
 AGAIN = "run epc agent setup again"
+OPENSSL = "signing the app's token needs openssl; install it on PATH"
 
 
 class Failure(config.ConfigError):
@@ -195,19 +196,30 @@ def default_repo(cwd, data):
     return repo
 
 
-def check_key(app):
-    """Refuses the app's key file where it is unreadable or readable beyond its owner."""
+def key_problem(app):
+    """What fails of the app's key file, with its fix: missing, wider than 600 or unreadable; None where
+    it holds, and for the environment's key text."""
     if app.key_text is not None:
-        return
+        return None
     path = app.key_path
     try:
         mode = stat.S_IMODE(path.stat().st_mode)
         if mode & 0o177:
-            raise Failure(f"the app's key {path} has mode {mode:o}, wider than 600; run chmod 600 {path}")
+            return f"the app's key {path} has mode {mode:o}, wider than 600; run chmod 600 {path}"
         with open(path, "rb"):
             pass
+    except FileNotFoundError:
+        return f"the app's key {path} is missing; restore it, or run epc agent setup for a new app"
     except OSError as error:
-        raise Failure(f"cannot read the app's key {path}: {error.strerror or error}")
+        return f"cannot read the app's key {path}: {error.strerror or error}; make it readable at mode 600"
+    return None
+
+
+def check_key(app):
+    """Refuses the app's key file where key_problem names one."""
+    problem = key_problem(app)
+    if problem:
+        raise Failure(problem)
 
 
 def encoded(data):
@@ -221,7 +233,7 @@ def jwt(app):
     check_key(app)
     openssl = shutil.which("openssl")
     if openssl is None:
-        raise Failure("signing the app's token needs openssl; install it on PATH")
+        raise Failure(OPENSSL)
     issued = int(time.time()) - ISSUED_BACK
     header = encoded(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
     claims = encoded(json.dumps({"iat": issued, "exp": issued + JWT_LIFE, "iss": str(app.id)}).encode())
@@ -238,7 +250,8 @@ def jwt(app):
         source = "EPICYCLE_APP_KEY"
     if run.returncode != 0:
         last = (run.stderr.decode(errors="replace").strip().splitlines() or [f"exited {run.returncode}"])[0]
-        raise Failure(f"openssl cannot sign with the app's key {source}: {last}")
+        raise Failure(f"openssl cannot sign with the app's key {source}: {last}; give the app's private key, or run "
+                      "epc agent setup for a new app")
     return f"{signed}.{encoded(run.stdout)}"
 
 
@@ -540,6 +553,46 @@ def has_app(cwd):
     except Failure:
         pass
     return True
+
+
+def doctor(cwd, repos):
+    """(problems, notices) of the agents' app of the workspace holding cwd. Problems: its config, its key,
+    the key's mode, the config folder's mode, openssl or the signing failing. Notices: no app; each of
+    repos, each (label, owner/repo on GitHub), its installation leaves out or the host leaves unread."""
+    try:
+        app = find_app(*workspace_agent(cwd))
+    except NoApp:
+        return [], [NO_APP]
+    except Failure as error:
+        return [str(error)], []
+    problems = list(filter(None, [key_problem(app)]))
+    folder = user_config().parent
+    with contextlib.suppress(OSError):
+        mode = stat.S_IMODE(folder.stat().st_mode)
+        if mode & 0o077:
+            problems.append(f"the agents' config folder {folder} has mode {mode:o}, wider than 700; run chmod 700 "
+                            f"{folder}")
+    if shutil.which("openssl") is None:
+        problems.append(OPENSSL)
+    if problems:
+        return problems, []
+    try:
+        session = provider.Session(provider.PROVIDERS[0], jwt(app))
+    except Failure as error:
+        return [str(error)], []
+    try:
+        slug = app_entry(session)["slug"]
+    except Failure as error:
+        return [], [f"the agents' app's installations are unread: {error}"]
+    notices = []
+    for label, repo in repos:
+        try:
+            session.get(f"{session.host.base()}/repos/{repo}/installation")
+        except provider.HostError as error:
+            notices.append(f"{label}: the agents' app {slug} is not installed on {repo}; install it at "
+                           f"{install_page(slug)}" if error.status == 404 else
+                           f"{label}: the agents' app's installation on {repo} is unread: {answer(error)}")
+    return problems, notices
 
 
 def env(cwd):

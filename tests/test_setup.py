@@ -178,6 +178,17 @@ class FolderTest(unittest.TestCase):
 
 
 class SetupTest(FolderTest):
+    def test_epc_setup_names_epc_agent_setup_among_the_prerequisites_without_the_agents_app(self):
+        self.host.repo("alice/app")
+        folder = self.folder("project")
+        self.checkout(folder / "app", origin=GITHUB_URL)
+        lines = self.setup(cwd=folder).splitlines()
+        self.assertEqual(lines[lines.index("Questions:") - 1],
+                         "prerequisite: the user runs epc agent setup; the agents write to GitHub as its app")
+        self.host.app(installed=["alice/app"])
+        self.env.update(self.host.app_env())
+        self.assertNotIn("epc agent setup", self.setup(cwd=folder))
+
     def test_epc_setup_with_a_git_older_than_the_kit_supports_names_the_version_it_needs(self):
         env = git_reporting(self.dir / "old-git", self.env)
         for mode, answers in (([], None), (["--plan"], {}), (["--apply"], {})):
@@ -1516,6 +1527,16 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.assertNotIn("  the agent: ", out)
         self.assertEqual(out.splitlines()[-1], f"Next, once the user acts on their items, run {AGAIN}")
 
+    def test_epc_setup_names_an_actions_secret_a_workflow_on_another_branch_reads_as_the_users_item(self):
+        self.host.secret("alice/consumer", "TOKEN")
+        item = ("main/consumer: alice/consumer's Actions secret TOKEN is readable by a workflow on any branch; move it "
+                "to an environment deploying from main alone")
+        self.assertIn(f"  the user's item: {item}\n", self.plan())
+        out = self.setup("--apply", answers={})
+        self.assertIn(f"  the user: {item}\n", out)
+        self.assertNotIn("  the agent: ", out)
+        self.assertEqual(out.splitlines()[-1], f"Next, once the user acts on their items, run {AGAIN}")
+
     def test_epc_setup_apply_runs_no_epc_host_setup(self):
         self.host.settings("alice/consumer", reported=["test"], allow_squash_merge=True)
         result = self.run_setup("--apply", answers={})
@@ -1775,6 +1796,12 @@ class AdoptTestCase(WorkspaceTestCase):
 
 
 class AdoptTest(AdoptTestCase):
+    def test_epc_setup_plan_and_apply_list_epc_agent_setup_among_the_users_items_while_the_adoptions_host_steps_wait(self):
+        self.adoptable("lib")
+        item = "run epc agent setup; the agents write to GitHub as its app"
+        self.assertIn(f"  the user's item: {item}\n", self.setup("--plan", answers=adopting("lib")))
+        self.assertIn(item, self.items(self.apply(adopting("lib")), "user"))
+
     def test_epc_setup_apply_opens_each_adoption_issue_with_needs_attention_reading_nothing_agents_are_working(self):
         self.adoptable("lib")
         self.adoptable("web")
@@ -2353,7 +2380,7 @@ class FinishTest(AdoptTestCase):
         self.close("lib", 2)
         result = self.apply(adopting("lib", lib="true"))
         self.assertEqual(self.items(result, "user"), [
-            f"reopen lib's PR {self.LIB}: gh pr reopen {self.LIB}, or tell the agent to end lib's adoption"])
+            setup.APP_ITEM, f"reopen lib's PR {self.LIB}: gh pr reopen {self.LIB}, or tell the agent to end lib's adoption"])
         self.assertEqual(self.items(result, "agent"), [])
         lines = result.stdout.splitlines()
         self.assertEqual(lines[lines.index("action items:"):-1], ["action items:", *[
@@ -2399,7 +2426,7 @@ class FinishTest(AdoptTestCase):
         self.assertEqual(self.last(result), f"Next, once the user reopens lib's PR or asks to end lib's adoption, run {AGAIN}")
         self.host.edit("alice/lib", 2, state="open")
         result = self.apply(adopting("lib"))
-        self.assertEqual(self.items(result, "user"), [])
+        self.assertEqual(self.items(result, "user"), [setup.APP_ITEM])
         self.assertEqual(self.last(result), f"Next, {setup.DELIVER}")
         self.assertTrue(self.pulls("alice/lib")[0]["draft"])
 
@@ -2702,7 +2729,7 @@ class FinishTest(AdoptTestCase):
         result = self.apply(adopting("lib", lib="true"))
         self.assertIn("- [x] lib#1.1 Adopt the epicycle workflow: ", self.issue()["body"])
         self.assertEqual(self.issue()["state"], "open")
-        self.assertEqual(self.items(result, "user"), [])
+        self.assertEqual(self.items(result, "user"), [setup.APP_ITEM])
         self.assertNotIn(self.WEB, result.stdout)
         self.assertEqual(self.last(result), f"Next, {setup.DELIVER}")
 
@@ -2986,6 +3013,9 @@ class DoctorLineTest(unittest.TestCase):
                 mock.patch.object(epc.harness, "Harness", return_value=mock.Mock(write=lambda: stale)):
             harness = [line for line in epc.workspace_doctor(layout.Workspace(root, {}, "v0.9.0", None))[0]
                        if line.startswith("the harness's")]
+        env = {key: value for key, value in os.environ.items() if not key.startswith("EPICYCLE_APP")}
+        with mock.patch.dict(os.environ, dict(env, XDG_CONFIG_HOME=str(root / "config")), clear=True):
+            app = epc.app_lines(ws)[1]
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             epc.report(["a problem"], ["a notice"], "v0.9.0")
@@ -3000,6 +3030,9 @@ class DoctorLineTest(unittest.TestCase):
             "unread": settings[1:] + epc.settings_lines(ws, "app", "main/app", {github.name: "no token"}),
             "admin": settings[1:],
             "no check": [f"main/app: {config.no_check('app', Path('main/app'))}"],
+            "no app": app,
+            "secret": [f"main/app: {line}" for line in (github.secret_line("alice/app", "main", "TOKEN"),
+                                                        github.secret_line("alice/app", "main", "TOKEN", "staging"))],
         }
         self.assertEqual(set(lines), set(setup.DOCTOR))
         self.assertEqual((len(lines["sync"]), len(lines["install"])), (2, 2))

@@ -99,11 +99,17 @@ result as it is.
 | Automatically delete head branches on | `epc sync` removes merged features; GitHub retargets a stacked PR to its merged base's base |
 | The default branch protected: a pull request before merging, force pushes and deletion blocked, admins included | every change reaches it through a PR the user merges |
 | Its CI checks required, by a ruleset or the branch protection | each check a PR gets, read from the head of the PR last merged into the default branch, passes before a merge |
+| Its updates restricted by the ruleset `agent limits`, the repository admin role its one bypass actor | the agents' bot neither merges into nor pushes to it; the user merges with the merge box's bypass or `gh pr merge --merge --admin` |
+| No Actions secret a workflow on another branch reads | the agents' bot pushes branches, whose workflows run |
 
 Each branch rule counts where a ruleset with an empty bypass list gives it (`pull_request`,
 `non_fast_forward`, `deletion`) or the branch protection gives it with admins included.
-Reading the merge methods, the branch protection and a ruleset's bypass list takes a token
-with admin access.
+Reading the merge methods, the branch protection, a ruleset's bypass list and the Actions
+secrets takes a token with admin access.
+
+Doctor names each repo-level Actions secret, and each of an environment deploying from any
+branch, from protected branches, from a branch besides the default or from a tag; the fix moves it
+to an environment deploying from the default branch alone.
 
 A repo whose origin is a fork, an unmanaged one included, expects one setting: issues on, which
 a new fork starts with off.
@@ -112,7 +118,7 @@ Its default branch mirrors upstream's and takes no merges: the settings above ar
 `epc host setup` prints each change and makes them once the user confirms; `--yes` makes them
 unasked. An agent runs it on the user's word: `epc host setup --dry-run`, its changes shown to the
 user, then `epc host setup --yes` once the user confirms them. It creates or updates the repo's
-rulesets `default branch rules` and `required checks`.
+rulesets `default branch rules`, `required checks` and `agent limits`.
 
 ## Tests
 

@@ -50,9 +50,9 @@ epc update [<version>]
 
 epc doctor
 epc host setup [--dry-run | --yes]
-  Doctor names each missing or stale piece of the workspace, the primary checkouts and the host
-  settings of adopted repos and forks; it writes nothing. Host setup applies those settings once
-  confirmed; --dry-run prints each change, --yes makes them unasked.
+  Doctor names each missing or stale piece of the workspace, the primary checkouts, the agents' app
+  and the host settings of adopted repos and forks; it writes nothing. Host setup applies those
+  settings once confirmed; --dry-run prints each change, --yes makes them unasked.
 
 epc worktree add (<item> | <branch>) [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
   Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers (default: all;
@@ -1138,6 +1138,8 @@ def host_setup(dry_run, yes=False):
             print(f"epc host setup: {line}")
         for change in found.changes:
             print(f"epc host setup: {change.line}")
+            if change.note:
+                print(f"epc host setup: {change.note}")
         if found.changes:
             planned.append((session, name, found.changes))
     count = sum(len(changes) for _, _, changes in planned)
@@ -1171,8 +1173,8 @@ def host_setup(dry_run, yes=False):
 
 def workspace_doctor(workspace):
     """(problems, notices) of the workspace: its config, pin, version folder and harness; each repo's
-    primary checkout, its shims and the kit copy's leftovers and its settings on the code host; repos
-    pinned at another version than the workspace; unused version folders."""
+    primary checkout, its shims and the kit copy's leftovers and its settings on the code host; the
+    agents' app; repos pinned at another version than the workspace; unused version folders."""
     workspace = layout.Workspace(Path(workspace.root).resolve(), workspace.repos, workspace.version,
                                  workspace.commit)
     problems, tree = workspace_pin_problems(workspace)
@@ -1214,8 +1216,22 @@ def workspace_doctor(workspace):
         problems += leftovers(primary, rel)
         problems += moved_worktrees(workspace, repo, rel)
         notices += settings_lines(workspace, repo, rel, sessions)
-    notices += unused_versions(workspace)
+    found = app_lines(workspace)
+    problems += found[0]
+    notices += found[1] + unused_versions(workspace)
     return problems, notices
+
+
+def app_lines(workspace):
+    """(problems, notices) of the agents' app, for a workspace holding a repo whose origin is on GitHub."""
+    from epicycle import agent, provider
+    repos = []
+    for repo, entry in workspace.repos.items():
+        host, name = provider.provider(kit_config.origin(entry)) if not kit_config.repo_problems(repo, entry) \
+            else (None, None)
+        if host is provider.PROVIDERS[0]:
+            repos.append((Path(os.path.relpath(layout.path(workspace, repo), workspace.root)).as_posix(), name))
+    return agent.doctor(workspace.root, repos) if repos else ([], [])
 
 
 def report(problems, notices, ok):
