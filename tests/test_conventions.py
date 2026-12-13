@@ -451,6 +451,32 @@ class AgentIdentityTest(unittest.TestCase):
                       "run `epc agent setup`).", guard)
 
 
+class OwnershipTest(unittest.TestCase):
+    def test_the_conventions_block_states_the_features_one_owner_named_by_its_owner_line_the_epics_lead_and_take(self):
+        delegation = " ".join(section_text(CONVENTIONS, "## Delegation").split())
+        self.assertIn("One orchestrator owns a feature; the feature issue's Owner line names the owner's bot.",
+                      delegation)
+        self.assertIn("The user picks each epic's lead, which plans the epic and keeps its text and standing note, as "
+                      "the deliver skill's Ownership sets out.", delegation)
+        self.assertIn("`epc worktree add <branch> --take`", delegation)
+
+    def test_the_conventions_block_takes_a_feature_over_only_when_the_user_asks_and_leaves_another_bots_feature(self):
+        delegation = " ".join(section_text(CONVENTIONS, "## Delegation").split())
+        self.assertIn("Leave a feature whose Owner line names another bot, and stop work on yours once its line does. "
+                      "Take a feature over, through `epc worktree add <branch> --take`, only when the user asks.",
+                      delegation)
+
+    def test_the_conventions_block_gives_the_standing_note_to_the_epics_lead(self):
+        row, = [line for line in section_text(CONVENTIONS, "### Notes").splitlines()
+                if line.startswith("| Standing note")]
+        self.assertIn("| one local file per epic, kept by the epic's lead, rewritten in place |", row)
+
+    def test_the_conventions_block_names_epc_worktree_add_branch_take_for_gh_pr_checkout_and_gh_co(self):
+        guard, = [item for item in " ".join(section_text(CONVENTIONS, "## Git").split()).split(" - ")
+                  if item.startswith("The agent guard blocks, in every checkout:")]
+        self.assertIn("`gh pr checkout` and `gh co` (`epc worktree add <branch> --take`, at the user's word);", guard)
+
+
 def section_text(text, heading):
     """The text from the heading to the next heading of its level or higher."""
     rest = text[text.index(heading + "\n") + len(heading) + 1:]

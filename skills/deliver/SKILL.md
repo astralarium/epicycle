@@ -41,6 +41,32 @@ A feature waiting on review or merge blocks nothing: the next feature stacks on 
 through `epc worktree merge <branch>`; a moved `main` reaches it through its parent:
 `epc worktree merge <parent>` first. Wait only when all planned work is the user's.
 
+## Ownership
+
+An orchestrator is the sessions of one workspace or of one cloud environment, each place with its
+own app; sessions sharing a workspace are one orchestrator. One orchestrator owns a feature: its
+branch, its tasks and their numbers, its landings, its feature review, its PR body and its items.
+The feature issue's Owner line names the owner's bot; `epc worktree add <branch>` writes it. Leave
+a feature whose Owner line names another bot, and stop work on yours once its line does. Take a
+feature over only when the user asks.
+
+The user picks each epic's lead; the epic's Decision `Lead` holds the lead's bot. Where the epic
+holds none, raise the item `Lead` on the epic before the lead's work, its default yourself: a sole
+orchestrator leads. Every orchestrator adds its own feature's Decisions and post-merge items to the
+epic through `epc issue decide` and `epc issue needs`, and posts its own patch's feature issue with
+`epc plan add <epic> --pr <pr>`. The rest of the epic is the lead's: planning, posting, the epic's
+text and Decisions, the order of features, question issues, the standing note, and the epic's
+close: the epic review, the leftovers and the standing note's deletion. The epic's lists are
+`epc epic refresh`'s, which any orchestrator runs.
+
+When the user asks, a feature changes owner in the new owner's workspace:
+`epc worktree add <branch> --take`, then `epc task start <task> --take` for each In progress task
+the new owner resumes, which starts again from the feature branch's head. The previous owner stops
+once its watch reports the new Owner line.
+
+Put a diverged feature branch, which a landing or a take refuses, to the user as an item holding
+the refusal's fix.
+
 ## Task loop
 
 Before a feature's first task, the base check passes in its worktree and the epic preconditions
@@ -49,10 +75,12 @@ designs; else the design skill proposes it and its acceptance goes to the user a
 warns at each checkout it adds where a repo holds no `check.commit`; on it, raise the `epc pr needs`
 item `check` per repo once the first landing opens the draft PR, proposing a `check.commit`: the
 verify skill's check, where it gives one. Where neither gives a check, skip the base check; each
-task's check and `check.merge` are the tasks' tests. Independent tasks with disjoint files run at
-once; the rest in plan order. Worktrees: a feature's `epc worktree add <n>`, a patch's
-`epc worktree add <branch>`; a task's `epc task start <repo>#<n>.<k>`, a patch's
-`epc task start <repo>#0.1 <branch>`; a fix task takes its line from `epc task add` first.
+task's check and `check.merge` are the tasks' tests. Run as much at once as the files allow: every
+task whose files are disjoint from the work in flight and whose dependencies have landed starts, a
+later feature's included, its feature branch stacked on its base's head; tasks sharing a file run
+in plan order. Worktrees: a feature's `epc worktree add <n>`, a patch's `epc worktree add <branch>`;
+a task's `epc task start <repo>#<n>.<k>`, a patch's `epc task start <repo>#0.1 <branch>`; a fix
+task takes its line from `epc task add` first.
 
 1. **Implement.** A worker-tier `implementer` commits each step on the task branch; where the
    pre-commit hook runs `check.commit`, each commit, the landing's included, runs the check.
@@ -110,14 +138,16 @@ undoes an earlier one, or a fifth round ends with one, those left go to the user
 
 - `epc pr needs <n> --ask <name> <text>` puts an item due before the merge to the user;
   `epc issue needs` puts one due after it (publishing, a release, a repository setting) on the epic
-  or a question issue, and one for a task held after its route on the feature issue. Once answered,
-  `epc pr needs <n> --done <name> [<answer>]` or `epc issue needs` checks it, the answer recorded as
-  the Decision `<name>`; record the ruling `the user's` on a finding it answers.
+  or, where you lead, a question issue, and one for a task held after its route on the feature
+  issue. Once answered, `epc pr needs <n> --done <name> [<answer>]` or `epc issue needs` checks it,
+  the answer recorded as the Decision `<name>`; record the ruling `the user's` on a finding it
+  answers.
 - An item is a short line, each further line of its text a sub-bullet. A user-verified task runs
   the task loop; its check is an item, its sub-bullets what to try, where and what passes.
 - While a PR or issue is the user's, `epc watch` runs in the background, whatever else runs:
   armed right after `epc pr needs`, `epc issue needs` or `epc pr ready` with the command each
-  prints last. At each exit, act on the changed items and re-arm from the watch's last line,
+  prints last. At each exit, act on the changes to the items you own: your features', and the
+  epic's and question issues' where you lead; then re-arm from the watch's last line,
   `since <time>`, until the item is done. A harness without a working watch keeps the reads of
   Resuming and runs `epc sync` after a merge it reads.
 - A decision put to the user, in planning or on a design question mid-session, is a short table of
@@ -127,6 +157,7 @@ undoes an earlier one, or a fifth round ends with one, those left go to the user
 - Every question for the user is an item on the feature's PR or issue once one exists, the user
   in the session or not; before, the plan skill's The user's decisions holds. With a sensible
   default, take it and raise the item to confirm; work that depends on no answer goes on.
+- A feature's owner reaches the lead through the user: an item on its PR or feature issue.
 
 ## The host
 
@@ -136,18 +167,19 @@ Work on the repo's own branches. Leave the bookkeeping the conventions block lis
 ## Close
 
 1. Each of the feature's Decisions that outlives it moves into the repo's docs, through a task,
-   or into the epic's Decisions, so briefs point at open issues and docs.
+   or into the epic's Decisions through `epc issue decide`, so briefs point at open issues and
+   docs.
 2. `epc worktree check <branch>`, then the feature review; after its last fix task, check again.
 3. Make the PR body final: `epc pr body <n> --file <sections>`, its sections as `templates/pr.md`
    orders them; `epc` keeps its lines and boxes and writes Review, each ruling with its reason.
 4. `epc pr ready <n>`; where it refuses, run the fix each gate names; on a pending check,
    `epc watch --pr <n>`, then `epc pr ready <n>` again. Once ready, arm the command it prints last.
 5. The user merges in base order; the host then retargets a stacked PR to the default branch.
-6. **Epic review**, from `epc sync`'s first `<epic> closed: its features merged`, before the
-   release, as the feature review: round 1 over the epic's merged range, later rounds over its
-   merged fixes, each a patch or a feature, until a round without blocking findings, a fifth round
-   its cap; those left go on the epic through `epc issue needs`. Once its last round ends, check the
-   standing note is empty and delete it; an epic reopened after it starts a new one.
+6. **Epic review**, the lead's, from `epc sync`'s first `<epic> closed: its features merged`,
+   before the release, as the feature review: round 1 over the epic's merged range, later rounds
+   over its merged fixes, each a patch or a feature, until a round without blocking findings, a
+   fifth round its cap; those left go on the epic through `epc issue needs`. Once its last round
+   ends, check the standing note is empty and delete it; an epic reopened after it starts a new one.
 
 ## Resuming
 
@@ -160,4 +192,5 @@ PRs and issues assigned to the user, the feature issues' task lists, `epc worktr
 ## Notes
 
 The standing note is `<ws>/.notes/<epic>.md`, `<epic>` the milestone's title in lower case
-with `-` for each space. The conventions block gives each kind of note its home.
+with `-` for each space. The epic's lead keeps it. The conventions block gives each kind of note
+its home.
