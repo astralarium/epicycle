@@ -56,11 +56,15 @@ epc host setup [--dry-run | --yes]
   settings once confirmed; --dry-run prints each change, --yes makes them unasked.
 
 epc worktree add (<item> | <branch>) [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
+    [--take]
   Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers (default: all;
   --peers names them). An <item>, an open feature issue, gives the branch its title names in its
-  repo. An existing branch, local or origin's, is taken as it is; a new one, named `<type>/<slug>`
-  with a commit type, starts at --base (default: the feature issue's Base line, else origin's
-  default branch).
+  repo. A local branch is taken as it is; a new one, named `<type>/<slug>` with a commit type,
+  starts at --base (default: the feature issue's Base line, else origin's default branch). --take
+  takes over a branch origin holds and the workspace lacks: it creates the branch from origin's,
+  fast-forwards a local one origin's is ahead of and refuses one diverged from it. With the agents'
+  app, the feature issue's Owner line names the bot owning the feature: add writes it where the
+  issue holds none and refuses another bot's feature; --take rewrites it.
 
 epc worktree merge [--continue | --abort] <feature branch> [<base>] [--repo <name>]
 epc worktree check <branch> [--repo <name>[,…]]…
@@ -1370,6 +1374,7 @@ def main():
     sub.add_argument("--base")
     sub.add_argument("--repo", dest="repos", action="append", default=[], metavar="NAME")
     sub.add_argument("--peers", metavar="NAME,…|none")
+    sub.add_argument("--take", action="store_true")
     actions = commands.add_parser("task").add_subparsers(dest="action", required=True)
     sub = actions.add_parser("add")
     sub.add_argument("feature")
@@ -1509,7 +1514,7 @@ def dispatch(args, label):
         if args.command == "worktree" and args.action == "remove":
             return worktree.remove(args.names)
         if args.command == "worktree":
-            return worktree.add(args.branch, args.repos, args.base, args.peers)
+            return worktree.add(args.branch, args.repos, args.base, args.peers, take=args.take)
         if args.command == "task":
             from epicycle import tasks
             if args.action == "add":

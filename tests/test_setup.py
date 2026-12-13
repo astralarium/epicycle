@@ -1899,7 +1899,7 @@ class AdoptTest(AdoptTestCase):
                 self.assertEqual(issue["title"], "`chore/epicycle`: adopt the epicycle workflow")
                 self.assertEqual(self.created(f"alice/{name}"), f"{NEEDS}## Tasks\n\n"
                                                                f"- [ ] {name}#1.1 Adopt the epicycle workflow: Planned\n")
-                self.assertEqual(issue["body"], f"{NEEDS}## Tasks\n\n- [ ] "
+                self.assertEqual(issue["body"], f"- Owner: `agents[bot]`\n\n{NEEDS}## Tasks\n\n- [ ] "
                                                 f"{name}#1.1 Adopt the epicycle workflow: In progress "
                                                 f"(`task/chore/epicycle/{name}-1.1`)\n")
                 self.assertNotIn(other, issue["body"])

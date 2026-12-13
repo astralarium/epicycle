@@ -132,6 +132,7 @@ DISCARD_FIXES = {"feature": "its uncommitted work is the user's to move or disca
 USER_FILES = "the files are the user's to delete"
 CLEAN_FIXES = {"feature": USER_FILES, "peer": USER_FILES, OTHERWISE: "list the files with git clean -n"}
 WORKTREE_FIX = "run epc worktree add <branch>"
+TAKE_FIX = "run epc worktree add <branch> --take"
 BASE_FIX = "run epc worktree merge <feature> [<base>]"
 PEER_FIX = "run epc worktree add <branch> --repo <repo>"
 BRANCH_FIXES = {"peer": PEER_FIX, OTHERWISE: WORKTREE_FIX}
@@ -154,8 +155,8 @@ RULES = (
          f"add --draft; {READY} marks it ready", unless=("-d", "--draft", "--dry-run")),
     Rule("gh pr view", (), EVERY, COMMENTS_REASON, "run epc pr view <n>", match=reads_comments),
     Rule("gh issue view", (), EVERY, COMMENTS_REASON, "run epc issue view <n>", match=reads_comments),
-    Rule("gh pr checkout", (), EVERY, CHECKOUT_REASON, WORKTREE_FIX),
-    Rule("gh co", (), EVERY, CHECKOUT_REASON, WORKTREE_FIX),
+    Rule("gh pr checkout", (), EVERY, CHECKOUT_REASON, TAKE_FIX),
+    Rule("gh co", (), EVERY, CHECKOUT_REASON, TAKE_FIX),
     Rule("git worktree remove", (), EVERY, "discards the removed checkout's uncommitted work",
          "run epc worktree remove <branch> or <task>",
          match=removes_checkout),
