@@ -3372,6 +3372,21 @@ class AgentLandingTest(HostCase):
         checkout = self.ws / ".tasks" / "feat-x" / "repo-18.1" / "repo"
         self.assertEqual(host_git("rev-parse", "--abbrev-ref", "HEAD", cwd=checkout), "task/feat/x/repo-18.1")
 
+    def test_a_landing_whose_app_the_host_lacks_refuses_in_the_line_naming_the_app_and_epc_agent_setup(self):
+        self.task()
+        self.app()
+        for path in ("/app", "/repos/owner/repo/installation"):
+            self.host.deny(path, 404, "Integration not found")
+        head = host_git("rev-parse", "feat/x", cwd=self.primary)
+        self.host.writes.clear()
+        run = self.finish(ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertRegex(run.stderr, r"^epc task finish: the host has no agents' app 1, the app in .*; correct its "
+                                     r"app and key, or delete it and run epc agent setup$")
+        self.assertEqual(host_git("rev-parse", "feat/x", cwd=self.primary), head)
+        self.assertEqual(self.host.writes, [])
+
     def test_epcs_push_empties_a_users_extra_headers_of_the_url_it_reaches(self):
         self.app()
         self.task()

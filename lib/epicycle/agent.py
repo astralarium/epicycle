@@ -35,7 +35,7 @@ import sys
 import tempfile
 import time
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from epicycle import config, guard, launcher, layout, provider
@@ -64,7 +64,7 @@ NO_TOKEN = "epicycle-no-token"
 API_VALUES = {"-X", "--method", "-F", "--field", "-f", "--raw-field", "-H", "--header", "--input", "-q", "--jq",
               "-t", "--template", "-p", "--preview", "--cache", "--hostname"}
 API_PATH = re.compile(r"(?:https://[^/]+/)?/?repos/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:[/?#].*)?")
-# The kit's repo: the app's homepage and its inactive webhook's URL.
+# The kit's repo: the app's homepage.
 KIT_URL = launcher.REMOTE[:-len(".git")]
 # The permissions the app asks for.
 PERMISSIONS = {"contents": "write", "issues": "write", "pull_requests": "write", "workflows": "write",
@@ -97,6 +97,10 @@ class NotInstalled(Failure):
     """The installation of the agents' app leaves the repo out."""
 
 
+class Missing(Failure):
+    """The host lacks the configured agents' app: deleted, or an ID it has no app for."""
+
+
 def in_session():
     """Whether epc runs in an agent session."""
     return bool(os.environ.get("EPICYCLE_AGENT", "").strip())
@@ -109,6 +113,8 @@ class App:
     id: int
     key_path: Path = None  # the key's file; None where the text comes from the environment
     key_text: str = None  # the key's text from the environment
+    # (where it is configured, the fix there where the host lacks the app)
+    place: tuple = field(default=(None, None), compare=False)
 
 
 def user_config():
@@ -164,10 +170,14 @@ def find_app(root, data):
     if app or text.strip():
         if not app.isdigit() or not text.strip():
             raise Failure("EPICYCLE_APP takes the app's ID and EPICYCLE_APP_KEY its private key's text; set both")
-        return App(int(app), key_text=text)
+        return App(int(app), key_text=text, place=(
+            "EPICYCLE_APP", "set EPICYCLE_APP and EPICYCLE_APP_KEY to an existing app's, or run epc agent setup "
+                            "and set them to the new app's"))
     entry = data.get("agent")
     if entry is not None:
-        return App(entry["app"], key_path(entry["key"], root))
+        return App(entry["app"], key_path(entry["key"], root), place=(
+            f"the agent field of {Path(root) / config.CONFIG}",
+            "correct that field, or run epc agent setup and set the field to the new app"))
     path = user_config()
     if not path.is_file():
         raise NoApp(NO_APP)
@@ -181,7 +191,8 @@ def find_app(root, data):
     problems = config.agent_problems(entry, "")
     if problems:
         raise Failure(f"{path}: {'; '.join(problems)}; {fix}")
-    return App(entry["app"], key_path(entry["key"], path.parent))
+    return App(entry["app"], key_path(entry["key"], path.parent),
+               place=(path, "correct its app and key, or delete it and run epc agent setup"))
 
 
 def default_repo(cwd, data):
@@ -286,16 +297,26 @@ def failed(error, what):
     return Failure(f"the host gave no {what}: {answer(error)}", error.status, error.headers)
 
 
+def missing(app):
+    """The refusal of an app the host lacks, naming where it is configured and the fix there."""
+    where, fix = app.place
+    return Missing(f"the host has no agents' app {app.id}, the app in {where}; {fix}")
+
+
 def app_session(app):
     return provider.Session(provider.PROVIDERS[0], jwt(app))
 
 
-def app_entry(session):
-    """The host's answer of GET /app."""
+def app_entry(app, session=None):
+    """The host's answer of GET /app, read with session, by default a new one with the app's JWT; refuses
+    an app the host lacks as Missing."""
+    session = session or app_session(app)
     host = session.host
     try:
         data = session.get(f"{host.base()}/app")[0]
     except provider.HostError as error:
+        if error.status == 404:
+            raise missing(app) from None
         raise failed(error, "app") from None
     if not isinstance(data, dict) or not data.get("slug") or not isinstance(data.get("owner"), dict):
         raise Failure(f"{host.base()}/app: malformed answer")
@@ -304,7 +325,7 @@ def app_entry(session):
 
 def identity(app):
     """(the agents' bot login, the login of the app's owner)."""
-    data = app_entry(app_session(app))
+    data = app_entry(app)
     return f"{data['slug']}[bot]", data["owner"].get("login")
 
 
@@ -360,7 +381,7 @@ def mint(app, repo):
     except provider.HostError as error:
         if error.status != 404:
             raise failed(error, f"installation for {repo}") from None
-        slug = app_entry(session)["slug"]
+        slug = app_entry(app, session)["slug"]
         raise NotInstalled(f"the agents' app {slug} is not installed on {repo}; install it at "
                            f"{install_page(slug)}") from None
     try:
@@ -380,11 +401,14 @@ def install_page(slug):
     return f"https://github.com/apps/{slug}/installations/new"
 
 
-def again(slug=None):
-    """The fix of a setup refused after GitHub's form, which created the app: delete it, at its settings
-    page where slug names it, then run setup again."""
-    return f"delete the app at {APPS}/{slug}, then {AGAIN}" if slug else \
-        f"delete the app GitHub created at {APPS}, then {AGAIN}"
+def again(slug=None, created=False, possibly=False):
+    """The fix of a refused setup: the rerun; where the conversion created the app, or possibly did, its
+    deletion first, at {APPS}/<slug> where slug is given, else on the user's apps page."""
+    if slug:
+        return f"delete the app at {APPS}/{slug}, then {AGAIN}"
+    if created or possibly:
+        return f"delete the app GitHub created{', if any' if possibly else ''}, at {APPS}, then {AGAIN}"
+    return AGAIN
 
 
 def author_file(app):
@@ -410,7 +434,7 @@ def bot_author(app, token=None):
     """[name, email] of the agents' bot as a commit's author: <slug>[bot] and
     <id>+<slug>[bot]@users.noreply.github.com, its slug from GET /app with the app's JWT, its id from
     the public GET /users/<slug>[bot], with token where given."""
-    login = f"{app_entry(app_session(app))['slug']}[bot]"
+    login = f"{app_entry(app)['slug']}[bot]"
     session = provider.Session(provider.PROVIDERS[0], token)
     try:
         number = session.get(f"{session.host.base()}/users/{urllib.parse.quote(login)}")[0].get("id")
@@ -581,8 +605,9 @@ def app_problem(cwd):
 
 def doctor(cwd, repos):
     """(problems, notices) of the agents' app of the workspace holding cwd. Problems: its config, its key,
-    the key's mode, the config folder's mode, openssl or the signing failing. Notices: no app; each of
-    repos, each (label, owner/repo on GitHub), its installation leaves out or the host leaves unread."""
+    the key's mode, the config folder's mode, openssl or the signing failing, the host lacking it. Notices:
+    no app; each of repos, each (label, owner/repo on GitHub), its installation leaves out or the host
+    leaves unread."""
     try:
         app = find_app(*workspace_agent(cwd))
     except NoApp:
@@ -605,7 +630,9 @@ def doctor(cwd, repos):
     except Failure as error:
         return [str(error)], []
     try:
-        slug = app_entry(session)["slug"]
+        slug = app_entry(app, session)["slug"]
+    except Missing as error:
+        return [str(error)], []
     except Failure as error:
         return [], [f"the agents' app's installations are unread: {error}"]
     notices = []
@@ -639,8 +666,9 @@ def uninstalled(cwd, repos):
     """(the slug of the agents' app of the workspace holding cwd, the repos of repos, each owner/repo on
     GitHub, its installation leaves out); raises Failure where the app fails, provider.HostError where the
     host leaves an installation unread."""
-    session = app_session(find_app(*workspace_agent(cwd)))
-    slug = app_entry(session)["slug"]
+    app = find_app(*workspace_agent(cwd))
+    session = app_session(app)
+    slug = app_entry(app, session)["slug"]
     return slug, [repo for repo in repos if not installed(session, repo)]
 
 
@@ -659,7 +687,7 @@ def manifest(login, name, redirect):
     given; GitHub redirects to redirect with the code."""
     return {"name": f"{login}-epicycle" + (f"-{name}" if name else ""),
             "description": f"Agent workflow on behalf of https://github.com/{login} via {KIT_URL}",
-            "url": KIT_URL, "hook_attributes": {"url": KIT_URL, "active": False}, "redirect_url": redirect,
+            "url": KIT_URL, "redirect_url": redirect,
             "public": True, "default_events": [], "default_permissions": dict(PERMISSIONS)}
 
 
@@ -768,11 +796,14 @@ def setup(name):
         app = session.get(f"{host.base()}/app-manifests/{urllib.parse.quote(code, safe='')}/conversions",
                           method="POST")[0]
     except provider.HostError as error:
-        raise Failure(f"the host converted no app: {answer(error)}; {again()}") from None
+        if error.status:
+            raise Failure(f"the host converted no app: {answer(error)}; {again()}") from None
+        raise Failure(f"the host's answer to the conversion went unread: {error}; {again(possibly=True)}") from None
     number, slug, pem = (app.get(key) for key in ("id", "slug", "pem")) if isinstance(app, dict) else (None,) * 3
     if not isinstance(number, int) or not isinstance(slug, str) or not SLUG.fullmatch(slug) \
             or not isinstance(pem, str) or not pem:
-        raise Failure(f"the host converted no app: malformed answer; {again()}")
+        named = slug if isinstance(slug, str) and SLUG.fullmatch(slug) else None
+        raise Failure(f"the host's answer to the conversion is unreadable; {again(named, created=True)}")
     owner = provider.login(app.get("owner"))
     if owner != login:
         raise Failure(f"the converted app {slug} belongs to {owner}, not to {login}; {again(slug)}")
@@ -791,11 +822,12 @@ def setup(name):
     print(f"Created the app {slug}, ID {number}; its key: {key}.")
     if kept:
         entry = json.dumps({"app": number, "key": str(key)})
-        print(f"{path} names another app and stays. Name this one in a workspace's epicycle.json as \"agent\": "
-              f"{entry}, or in a cloud environment by the secrets EPICYCLE_APP={number} and EPICYCLE_APP_KEY, "
-              "the key's text.")
+        print(f"Your default app stays the one in {path}.")
+        print(f"To use this app in a workspace, add \"agent\": {entry} to its epicycle.json.")
+        print(f"To use it in a cloud environment, set the secrets EPICYCLE_APP={number} and EPICYCLE_APP_KEY "
+              "to the key's text.")
     else:
-        print(f"{path} names it.")
+        print(f"Set as your default app in {path}.")
     import webbrowser
     print(f"Install it on the workspace's repos: {install_page(slug)}")
     webbrowser.open(install_page(slug))

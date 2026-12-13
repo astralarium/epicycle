@@ -1502,7 +1502,8 @@ def writer_of(ws, repo, rerun):
     """The Writer of a landing in ws's repo. Its workspace entry on GitHub: with the agents' app, its
     bot and the token of the entry's repo, pushing to the entry's HTTPS URL whatever form origin takes;
     without the app, the user, waiting in an agent session. Off GitHub: the user, pushing as configured.
-    Refuses where the app gives no token or its bot goes unread, naming rerun, the command landing again."""
+    Refuses where the host lacks the app, its bot goes unread or the app gives no token, naming rerun, the
+    command landing again."""
     host, served = tracking.served(ws, repo)
     if host is not provider.PROVIDERS[0]:
         return Writer()
@@ -1510,10 +1511,14 @@ def writer_of(ws, repo, rerun):
         token = agent.token(served, ws.root)
     except agent.NoApp as error:
         return Writer(waiting=str(error)) if agent.in_session() else Writer()
+    except agent.Missing as error:
+        raise Failure(str(error)) from None
     except agent.Failure as error:
         raise Failure(f"{error}; then land again: {rerun}") from None
     try:
         author = agent.author(ws.root, token)
+    except agent.Missing as error:
+        raise Failure(str(error)) from None
     except agent.Failure as error:
         raise Failure(f"the agents' bot, the landing's author, went unread: {error}; land again once it reads") \
             from None
