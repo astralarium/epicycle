@@ -64,6 +64,15 @@ class StatusBoardTest(unittest.TestCase):
                       "PR or issue assigned to you: something needs attention."):
             self.assertIn(state, board)
 
+    def test_the_readmes_usage_has_the_user_name_an_epics_lead_give_each_further_orchestrator_its_own_app_and_move_a_feature_by_asking_the_agent_at_the_new_place_to_take_it_over(self):
+        usage = section(flat(ROOT / "README.md"), "Usage")
+        for text in ("Each other place running agents takes its own app:",
+                     "A feature belongs to the place whose agent starts it. Where several places share an epic, tell "
+                     "the agents at each place which one leads it: the lead plans it.",
+                     "To move a feature, ask the agent at the new place to take it over; the agent at the first "
+                     "place then stops."):
+            self.assertIn(text, usage)
+
     def test_no_file_of_bin_lib_or_readme_names_action_needed(self):
         tracked = subprocess.run(["git", "ls-files", "-z", "bin", "lib", "README.md"], cwd=ROOT, capture_output=True,
                                  text=True, check=True).stdout.split("\0")

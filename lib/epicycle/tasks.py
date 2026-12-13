@@ -12,13 +12,15 @@ Planned. A checked task, a cancelled one and a patch's task, which has no line, 
 
 Start reads the feature branch from the title of the task's issue, a given branch checked against
 it, and adds the task worktree from the branch's head (worktree.add_task), its line In progress; a
-given branch starts it where the issue goes unread, warning. Finish lands it (worktree.land_task); a
-landed task, its trailer on the feature branch or origin's, lands nothing again
-(worktree.finish_landed). Cancel drops its task worktree and branch (worktree.discard), then strikes
-its line `- ~~<task> <title>~~: Cancelled: <reason>`. A patch's task, <repo>#0.1, has no issue: its
-branch is given, else read from its one task folder; its first landing opens its PR holding the
-sections of --file and the Epic line of --epic; its cancel comments the reason on its PR closed
-unmerged and drops the patch's worktrees and branches with the task's.
+given branch starts it where the issue goes unread, warning. With the agents' app it refuses a
+feature whose Owner line names another bot, and a task In progress whose task branch the workspace
+lacks, which --take starts from the branch's head, its line as it stands. Finish lands it
+(worktree.land_task); a landed task, its trailer on the feature branch or origin's, lands nothing
+again (worktree.finish_landed). Cancel drops its task worktree and branch (worktree.discard), then
+strikes its line `- ~~<task> <title>~~: Cancelled: <reason>`. A patch's task, <repo>#0.1, has no
+issue: its branch is given, else read from its one task folder; its first landing opens its PR
+holding the sections of --file and the Epic line of --epic; its cancel comments the reason on its PR
+closed unmerged and drops the patch's worktrees and branches with the task's.
 
 View prints a task's context in one read: its line, feature issue, open or closed, and base, its
 worktree, task branch and review range since its last recorded round, its section, its task review's
@@ -30,7 +32,7 @@ Usage: epc task add (<item> | <branch>) [--after <task>] --title <title> [--file
        epc task edit <task> [--title <title>] [--file <section>]
        epc task block <task> <item>
        epc task unblock <task>
-       epc task start <task> [<feature branch>]
+       epc task start <task> [<feature branch>] [--take]
        epc task finish <task> [<branch>] [-m <message>] [--file <sections>] [--epic <item>]
        epc task cancel <task> [<branch>] --reason <text>
        epc task view <task> [<branch>]
@@ -381,9 +383,33 @@ def start_issue(ws, repo, task, branch):
     return session, issue, titled
 
 
-def start(task, branch=None, cwd=None):
-    """Adds the task worktree of task on its feature branch, its line In progress. The exit
-    status."""
+def check_owner(session, issue, task, branch):
+    """Refuses, with the agents' app, a feature whose issue's Owner line names another bot; the agents'
+    bot unread warns."""
+    try:
+        held = tracking.other_owner(session, issue.body)
+    except provider.HostError as error:
+        print(f"epc: the agents' bot went unread: {error}; {task} goes on {branch}, its Owner line unchecked",
+              flush=True)
+        return
+    if held is not None:
+        raise Failure(tracking.owned_elsewhere(held, branch))
+
+
+def check_elsewhere(ws, repo, task, branch, rank, status):
+    """Refuses task In progress, its line naming its task branch, where the workspace lacks that branch,
+    naming --take."""
+    held = task_branch(branch, task)
+    named = rank == tracking.STARTED and f"(`{held}`)" in status
+    if named and not has_ref(layout.path(ws, repo), f"refs/heads/{held}"):
+        raise Failure(f"{task} is {status} and this workspace lacks its task branch; leave it, or take it over at the "
+                      f"user's word from the head of {branch}: epc task start {task} --take")
+
+
+def start(task, branch=None, cwd=None, take=False):
+    """Adds the task worktree of task on its feature branch, its line In progress. With the agents'
+    app, refuses a feature another bot owns (check_owner) and a task In progress elsewhere
+    (check_elsewhere), which take starts from the branch's head. The exit status."""
     ws = worktree.load(cwd)
     repo = task_repo_named(ws, task)
     found = None
@@ -396,10 +422,13 @@ def start(task, branch=None, cwd=None):
         session, issue, branch = found
         fix = tracking.fix_item(ws, issue)
         try:
-            status = open_entry(issue.body, issue.reference, task, fix, "start")[3]
+            _, _, rank, status = open_entry(issue.body, issue.reference, task, fix, "start")
         except ValueError as error:
             raise Failure(str(error)) from None
         blocked(task, status)
+        check_owner(session, issue, task, branch)
+        if not take and session.app():
+            check_elsewhere(ws, repo, task, branch, rank, status)
     else:
         fix = shlex.join([branch] if len(ws.repos) == 1 else [branch, "--repo", repo])
     worktree.check_feature_folder(repo, branch, layout.path(ws, repo, branch), f"epc worktree add {fix}")

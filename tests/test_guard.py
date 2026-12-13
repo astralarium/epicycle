@@ -256,6 +256,7 @@ ALLOWED = [
     "gh issue view 7",
     "gh issue view 7 --json body -q .body",
     "gh pr checkout --help",
+    "gh pr diff 12",
     "git fetch",
     "git fetch origin main:refs/remotes/origin/main",
     "git pull --ff-only origin main",
@@ -1047,10 +1048,12 @@ class RuleTest(unittest.TestCase):
                               for command in ("epc plan add 33 a.md b.md", "epc plan add owner/repo#33 --before 12 a.md",
                                               "epc plan add --backlog a.md", "epc plan add 33 --pr 40")])
 
-    def test_the_guard_blocks_gh_pr_checkout_and_gh_co(self):
+    def test_the_guards_reasons_for_gh_pr_checkout_and_gh_co_name_reading_the_pr_and_taking_the_feature_over_at_the_users_word_with_epc_worktree_add_branch_take(self):
         for command in ("gh pr checkout 12", "gh co 12"):
             for cwd in self.checkouts():
-                self.assert_blocked_naming(command, cwd, "run epc worktree add <branch>")
+                self.assert_blocked_naming(
+                    command, cwd, "read the pull request with epc pr view <n> or gh pr diff <n>; take its feature over "
+                                  "with epc worktree add <branch> --take only at the user's word")
 
     def test_the_conventions_block_lists_the_three_blocked_commands(self):
         block = (ROOT / "blocks" / "conventions.md").read_text()

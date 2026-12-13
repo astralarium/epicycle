@@ -12,7 +12,7 @@ TEMPLATES = ROOT / "skills" / "deliver" / "templates"
 sys.path.insert(0, str(ROOT / "tests"))
 from test_model_tiers import MODEL, role_table  # noqa: E402
 
-SECTIONS = ["Sizing", "Plan", "Stacking", "Task loop", "Stop rules", "Feature review", "The user's items", "The host",
+SECTIONS = ["Sizing", "Plan", "Stacking", "Ownership", "Task loop", "Stop rules", "Feature review", "The user's items", "The host",
             "Close", "Resuming", "Notes"]
 TEMPLATE_SECTIONS = {
     "pr.md": ["Needs attention", "Delivers", "Verification", "Decisions", "Review"],
@@ -145,8 +145,8 @@ class DeliverTest(unittest.TestCase):
     def test_the_deliver_skill_runs_the_epic_review_once_every_feature_of_the_epic_merged_before_its_release_its_fixes_a_patch_or_a_feature(self):
         close = section(self.raw, "Close")
         step = close[close.index("6. **Epic review**"):]
-        self.assertTrue(step.startswith("6. **Epic review**, from `epc sync`'s first `<epic> closed: its features "
-                                        "merged`, before the release,"))
+        self.assertTrue(step.startswith("6. **Epic review**, the lead's, from `epc sync`'s first `<epic> closed: its "
+                                        "features merged`, before the release,"))
         self.assertIn("each a patch or a feature", step)
         self.assertLess(close.index("5. The user merges in base order;"), close.index(step))
         self.assertIn(["Epic review", "`reviewer`, one of each tier", "senior and worker"], role_table(self.raw))
@@ -233,8 +233,10 @@ class DeliverTest(unittest.TestCase):
                       "it, the answer recorded as the Decision `<name>`;", items)
         self.assertIn("`epc issue decide <n> <name> --file <file>` records each one an item leaves out.", items)
 
-    def test_the_task_loop_runs_only_independent_tasks_with_disjoint_files_at_once_the_rest_in_plan_order(self):
-        self.assertIn("Independent tasks with disjoint files run at once; the rest in plan order.",
+    def test_the_deliver_skill_starts_every_task_whose_files_are_disjoint_from_the_work_in_flight_a_later_features_included_and_runs_tasks_sharing_a_file_in_plan_order(self):
+        self.assertIn("Run as much at once as the files allow: every task whose files are disjoint from the work in "
+                      "flight and whose dependencies have landed starts, a later feature's included, its feature "
+                      "branch stacked on its base's head; tasks sharing a file run in plan order.",
                       section(self.raw, "Task loop"))
 
     def test_the_deliver_skills_resuming_runs_the_fix_each_mismatch_or_failure_line_of_epc_sync_names(self):
@@ -261,7 +263,8 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_deliver_skill_puts_an_item_due_after_the_merge_on_the_epic_or_a_question_issue(self):
         self.assertIn("`epc issue needs` puts one due after it (publishing, a release, a repository setting) on the epic "
-                      "or a question issue, and one for a task held after its route on the feature issue.",
+                      "or, where you lead, a question issue, and one for a task held after its route on the feature "
+                      "issue.",
                       section(self.raw, "The user's items"))
 
     def test_the_deliver_skill_has_a_patch_open_no_feature_issue(self):
@@ -392,7 +395,7 @@ class DeliverTest(unittest.TestCase):
     def test_the_deliver_skill_moves_each_lasting_decision_into_the_repos_docs_or_the_epics_decisions_at_close(self):
         close = section(self.raw, "Close")
         step = ("1. Each of the feature's Decisions that outlives it moves into the repo's docs, through a task, or "
-                "into the epic's Decisions, so briefs point at open issues and docs.")
+                "into the epic's Decisions through `epc issue decide`, so briefs point at open issues and docs.")
         self.assertIn(step, close)
         self.assertLess(close.index(step), close.index("2. `epc worktree check <branch>`"))
 
@@ -424,6 +427,72 @@ class DeliverTest(unittest.TestCase):
         review = section(self.raw, "Feature review")
         self.assertIn("Each round runs a senior-tier and a worker-tier `reviewer` in parallel at high effort. Record each "
                       "round: `epc review record <n> --senior <output> --worker <output>`.", review)
+
+
+class OwnershipTest(unittest.TestCase):
+    def setUp(self):
+        self.raw = DELIVER.read_text(encoding="utf-8")
+        self.ownership = section(self.raw, "Ownership")
+
+    def test_the_deliver_skill_gives_a_features_branch_tasks_and_their_numbers_landings_feature_review_pr_body_and_items_to_its_one_owning_orchestrator(self):
+        self.assertIn("One orchestrator owns a feature: its branch, its tasks and their numbers, its landings, its "
+                      "feature review, its PR body and its items.", self.ownership)
+
+    def test_the_deliver_skill_makes_sessions_sharing_a_workspace_one_orchestrator(self):
+        self.assertIn("An orchestrator is the sessions of one workspace or of one cloud environment, each place with "
+                      "its own app; sessions sharing a workspace are one orchestrator.", self.ownership)
+
+    def test_the_deliver_skill_gives_planning_posting_the_epics_text_and_decisions_the_order_of_features_question_issues_and_the_standing_note_to_the_lead_the_user_names(self):
+        self.assertIn("The user picks each epic's lead;", self.ownership)
+        self.assertIn("The rest of the epic is the lead's: planning, posting, the epic's text and Decisions, the order "
+                      "of features, question issues, the standing note,", self.ownership)
+        self.assertIn("The epic's lead keeps it.", section(self.raw, "Notes"))
+
+    def test_the_deliver_skill_makes_a_sole_orchestrator_the_lead(self):
+        self.assertIn("its default yourself: a sole orchestrator leads.", self.ownership)
+
+    def test_the_deliver_skill_records_the_lead_as_the_epics_decision_lead_and_asks_the_user_before_the_leads_work_where_the_epic_holds_none(self):
+        self.assertIn("the epic's Decision `Lead` holds the lead's bot. Where the epic holds none, raise the item "
+                      "`Lead` on the epic before the lead's work, its default yourself", self.ownership)
+
+    def test_the_deliver_skill_has_every_orchestrator_add_its_own_features_decisions_and_post_merge_items_to_the_epic_and_gives_the_rest_of_the_epic_its_close_included_to_the_lead(self):
+        self.assertIn("Every orchestrator adds its own feature's Decisions and post-merge items to the epic through "
+                      "`epc issue decide` and `epc issue needs`, and posts its own patch's feature issue with "
+                      "`epc plan add <epic> --pr <pr>`. The rest of the epic is the lead's:", self.ownership)
+        self.assertIn("and the epic's close: the epic review, the leftovers and the standing note's deletion.",
+                      self.ownership)
+        self.assertIn("or into the epic's Decisions through `epc issue decide`", section(self.raw, "Close"))
+        self.assertIn("on the epic or, where you lead, a question issue", section(self.raw, "The user's items"))
+
+    def test_the_deliver_skill_gives_the_epic_review_to_the_lead(self):
+        self.assertIn("6. **Epic review**, the lead's, from `epc sync`'s first", section(self.raw, "Close"))
+
+    def test_the_deliver_skill_leaves_epc_epic_refresh_to_any_orchestrator(self):
+        self.assertIn("The epic's lists are `epc epic refresh`'s, which any orchestrator runs.", self.ownership)
+
+    def test_the_deliver_skill_stops_an_orchestrator_whose_features_owner_line_names_another_bot(self):
+        self.assertIn("Leave a feature whose Owner line names another bot, and stop work on yours once its line does.",
+                      self.ownership)
+
+    def test_the_deliver_skill_takes_a_feature_over_only_when_the_user_asks(self):
+        self.assertIn("Take a feature over only when the user asks.", self.ownership)
+
+    def test_the_deliver_skill_hands_a_feature_over_with_epc_worktree_add_branch_take_and_each_in_progress_task_with_epc_task_start_task_take_the_previous_owner_stopping(self):
+        self.assertIn("When the user asks, a feature changes owner in the new owner's workspace: "
+                      "`epc worktree add <branch> --take`, then `epc task start <task> --take` for each In progress "
+                      "task the new owner resumes, which starts again from the feature branch's head. The previous "
+                      "owner stops once its watch reports the new Owner line.", self.ownership)
+
+    def test_the_deliver_skill_puts_a_diverged_feature_branch_to_the_user_as_an_item_holding_its_fix(self):
+        self.assertIn("Put a diverged feature branch, which a landing or a take refuses, to the user as an item "
+                      "holding the refusal's fix.", self.ownership)
+
+    def test_the_deliver_skill_acts_on_a_watchs_changes_to_the_orchestrators_own_items_alone_and_reaches_the_lead_through_the_user(self):
+        items = section(self.raw, "The user's items")
+        self.assertIn("At each exit, act on the changes to the items you own: your features', and the epic's and "
+                      "question issues' where you lead; then re-arm", items)
+        self.assertIn("A feature's owner reaches the lead through the user: an item on its PR or feature issue.",
+                      items)
 
 
 if __name__ == "__main__":

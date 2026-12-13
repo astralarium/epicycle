@@ -232,10 +232,27 @@ class EssentialsTest(KitTest):
                                 env=self.env, capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         text = " ".join(result.stdout.split())
-        self.assertIn("An existing branch, local or origin's, is taken as it is; a new one, named `<type>/<slug>` "
-                      "with a commit type, starts at --base (default: the feature issue's Base line, else origin's "
-                      "default branch).", text)
+        self.assertIn("A local branch is taken as it is; a new one, named `<type>/<slug>` with a commit type, starts "
+                      "at --base (default: the feature issue's Base line, else origin's default branch).", text)
         self.assertIn("then checks its line, opens the feature's draft PR", " ".join(header().split()))
+
+    def test_epc_worktree_add_h_names_take(self):
+        result = subprocess.run([sys.executable, "-B", str(EPC), "worktree", "add", "-h"], cwd=self.dir,
+                                env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = " ".join(result.stdout.split())
+        for said in ("[--take]", "--take takes over a branch origin holds and the workspace lacks",
+                     "--take rewrites it."):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+
+    def test_the_bin_epc_header_names_take_for_a_task(self):
+        text = " ".join(header().split())
+        for said in ("epc task start <task> [<feature branch>] [--take]",
+                     "refuses a task In progress whose task branch the workspace lacks; --take starts it from the "
+                     "branch's head, its line as it stands."):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
 
     def test_the_bin_epc_header_states_that_a_landing_pushes_before_the_local_branch_moves(self):
         text = " ".join(header().split())

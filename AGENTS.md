@@ -52,7 +52,7 @@ no edit justifications, no debugging history.
 | Kind | Home | Ends when |
 |---|---|---|
 | Record | the epic and feature issues, PR bodies, commits, the repo's docs | never |
-| Standing note: where work stands, how to resume, record waiting for its home | one local file per epic, rewritten in place | each part has moved to its home |
+| Standing note: where work stands, how to resume, record waiting for its home | one local file per epic, kept by the epic's lead, rewritten in place | each part has moved to its home |
 | Private reference: names kept out of repos, research, briefs | local notes | it is spent |
 | Scratch: logs, output, drafts, probes | the session scratchpad | the session ends |
 
@@ -102,10 +102,11 @@ What holds these rules:
   `epc task start <task>`); `gh pr merge` and `gh pr ready` (the merge is the user's:
   `epc pr ready <n>`); `gh pr create` without `--draft`; the host reads `epc` serves:
   `gh pr view --comments`, `gh issue view --comments` and a `--json` naming `comments`,
-  `reviews` or `latestReviews` (`epc pr view`, `epc issue view`); `gh pr checkout`, `gh co` and
-  `worktree add <path>` alone (`epc worktree add <branch>`); `worktree remove --force` of a
-  workspace checkout (`epc worktree remove`); `epc agent setup` and, in a workspace without the
-  agents' app, a `gh` write (ask the user to run `epc agent setup`). Each block names its fix.
+  `reviews` or `latestReviews` (`epc pr view`, `epc issue view`); `gh pr checkout` and `gh co`
+  (`epc worktree add <branch> --take`, at the user's word); `worktree add <path>` alone
+  (`epc worktree add <branch>`); `worktree remove --force` of a workspace checkout
+  (`epc worktree remove`); `epc agent setup` and, in a workspace without the agents' app, a `gh`
+  write (ask the user to run `epc agent setup`). Each block names its fix.
 - In the primary checkout, feature worktrees and peers, which move only by fast-forward, it also
   blocks discarding uncommitted work (`reset --hard`, `checkout -f`, `switch -f` or
   `--discard-changes`, `clean -f`), `commit`, `revert`, `cherry-pick`, `am`, `rebase`, `switch`,
@@ -154,6 +155,12 @@ Pick the model tier by role; the orchestrator picks the real models at launch:
   on different model families where the harness offers them), a reviewer of each feature and epic
   review, feature-review fixes' reviews, dispute rulings, a stuck check after two failed worker
   attempts.
+
+An orchestrator is the sessions of one workspace or of one cloud environment. One orchestrator owns
+a feature; the feature issue's Owner line names the owner's bot. Leave a feature whose Owner line
+names another bot, and stop work on yours once its line does. Take a feature over, through
+`epc worktree add <branch> --take`, only when the user asks. The user picks each epic's lead, which
+plans the epic and keeps its text and standing note, as the deliver skill's Ownership sets out.
 <!-- epicycle:conventions -->
 
 ## Names

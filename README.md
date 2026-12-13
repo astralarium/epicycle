@@ -39,6 +39,10 @@ own app:
 - a cloud environment: run `epc agent setup <name>` on your machine and give the environment
   the secrets `EPICYCLE_APP`, the app's ID, and `EPICYCLE_APP_KEY`, its key's text.
 
+A feature belongs to the place whose agent starts it. Where several places share an epic, tell the
+agents at each place which one leads it: the lead plans it. To move a feature, ask the agent at the
+new place to take it over; the agent at the first place then stops.
+
 Workspace folder structure:
 
 ```
