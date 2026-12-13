@@ -24,6 +24,8 @@ orchestrator.
   in CI.
 - Never edit tracked files or commit; scratch files go in the verify skill's Review scratch
   folder.
+- In an unmanaged repo, check commit messages and PR text against its conventions note,
+  `<ws>/.notes/unmanaged/<repo>.md`, leaving out the rules the user's items hold: sign-off, CLA.
 - With accepted designs, compare the new golden files with the accepted ones at the base,
   viewed as the verify skill's Golden file at a revision sets out.
 - In later rounds, raise only unresolved blocking findings and regressions from the fixes.
@@ -39,10 +41,13 @@ orchestrator.
   data loss or a data race;
 - an acceptance test missing, or one that passes without exercising its rule;
 - a broken check, or a rule of the architecture doc, if `AGENTS.md` names one;
+- a commit message or PR text breaking a rule of an unmanaged repo's conventions note that its
+  host enforces or its guide, template or default branch's files state;
 - UI that departs from its acceptance entry, if `AGENTS.md` names accepted designs, without a
   recorded decision.
 
-**Advisory**: naming, structure, duplication, simplification, comments, test clarity.
+**Advisory**: naming, structure, duplication, simplification, comments, test clarity, a
+conventions-note rule from the history alone.
 
 Each finding carries evidence: a failing input, a test, a spec sentence, a line of code.
 Group findings by root cause. One structural fix that deletes the mechanism beats

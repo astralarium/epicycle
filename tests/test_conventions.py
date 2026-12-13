@@ -351,7 +351,7 @@ class DeliveryModelTest(unittest.TestCase):
     def test_the_conventions_block_states_the_notes_by_kind(self):
         rows = [line for line in section_text(CONVENTIONS, "### Notes").splitlines() if line.startswith("| ")]
         self.assertEqual([row.split(" | ")[0].strip("| ").split(":")[0] for row in rows],
-                         ["Kind", "Record", "Standing note", "Private reference", "Scratch"])
+                         ["Kind", "Record", "Standing note", "Private reference", "Conventions note", "Scratch"])
         self.assertIn("Write to the record where it has a home, else to the standing note.", self.block)
         self.assertIn("local notes live in `<ws>/.notes/`, untracked.", self.block)
 
@@ -494,6 +494,13 @@ class UnmanagedRepoTest(unittest.TestCase):
     def test_the_conventions_block_holds_the_guard_in_every_checkout(self):
         self.assertIn("The agent guard holds in every checkout.", self.git_rules)
         self.assertIn("The agent guard blocks, in every checkout:", self.git_rules)
+
+    def test_the_conventions_blocks_notes_table_holds_the_unmanaged_repos_conventions_note(self):
+        rows = [line for line in section_text(CONVENTIONS, "### Notes").splitlines()
+                if line.startswith("| Conventions note:")]
+        self.assertEqual(rows, ["| Conventions note: an unmanaged repo's commit, PR and merge rules, each with its source | "
+                                "`<ws>/.notes/unmanaged/<repo>.md`, written by the deliver skill | "
+                                "the repo leaves the workspace |"])
 
     def test_development_md_states_an_unmanaged_repo_holds_nothing_for_the_kit_and_names_the_workspaces_entry_as_its_source_of_check_and_checkout(self):
         text = (ROOT / "DEVELOPMENT.md").read_text(encoding="utf-8")
