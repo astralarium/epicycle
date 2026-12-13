@@ -263,11 +263,23 @@ class EssentialsTest(KitTest):
 
     def test_the_header_names_ask_done_name_answer_and_issue_decide(self):
         text = " ".join(header().split())
-        for said in ("epc pr needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])",
-                     "epc issue needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])",
+        for said in ("epc pr needs <item> (--ask <name> <text> [--assign] | --assign | --done <name> [<answer>] "
+                     "[--topic <topic>])",
+                     "epc issue needs <item> (--ask <name> <text> [--assign] | --assign | --done <name> [<answer>] "
+                     "[--topic <topic>])",
                      "epc issue decide <item> <name> --file <file> [--topic <topic>]",
                      "--ask lists `- [ ] **<name>.** <text>` under Needs attention",
                      "an <answer> first writes the Decision <name>, on a feature PR's issue"):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+
+    def test_the_bin_epc_header_names_assign_and_states_that_ask_leaves_the_assignment_and_that_epc_pr_ready_requests_the_users_review(
+            self):
+        text = " ".join(header().split())
+        for said in ("--ask lists `- [ ] **<name>.** <text>` under Needs attention, each further line a sub-bullet, "
+                     "and leaves the assignment; a ready PR returns to draft, assigned to the user.",
+                     "--assign assigns the user where Needs attention holds an unchecked item.",
+                     "and request the user's review where another opened it"):
             with self.subTest(said=said):
                 self.assertIn(said, text)
 

@@ -336,7 +336,7 @@ def host_steps(ws, features, merged):
         failed += epic.sync_host(session, repos, touched, sys.stdout)
         failed += tracking.check_features(ws, session, repos, features)
         sys.stdout.flush()
-        failed += items.check_assignees(session, repos, len(ws.repos) == 1)
+        failed += items.check_assignees(session, repos)
     return failed
 
 
