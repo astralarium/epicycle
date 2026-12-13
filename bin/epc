@@ -77,13 +77,14 @@ epc worktree check <branch> [--repo <name>[,…]]…
 
 epc worktree remove (<branch>... | <task> [<branch>])
   Remove each feature folder, or the task folder, with its peers and branch, a patch's `<repo>#0.1`
-  taking its <branch>. Refuses uncommitted work, and unmerged commits unless its PR closed unmerged.
+  taking its <branch>; a task yet to land has its line set back to Planned. Refuses uncommitted
+  work, and unmerged commits unless its PR closed unmerged.
 
 epc task add (<item> | <branch>) [--after <task>] --title <title> [--file <section>]
 epc task edit <task> [--title <title>] [--file <section>]
 epc task block <task> <item>
 epc task unblock <task>
-epc task start <task> [<feature branch>]
+epc task start <task> [<feature branch>] [--take]
 epc task finish <task> [<branch>] [-m <message>] [--file <sections>] [--epic <item>]
 epc task cancel <task> [<branch>] --reason <text>
 epc task view <task> [<branch>]
@@ -92,18 +93,21 @@ epc task view <task> [<branch>]
   worktree, branch, range since its last review round, rulings and Decisions of its feature and
   epic; a checked task's commit; a patch's PR and the Decisions of the epic the PR names. Start adds
   `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>` from the head of
-  the branch its issue's title names, its line In progress. Finish fast-forwards the branch to
-  origin's and lands the task as one checked commit of <message> with `Task: <task>`: it pushes the
-  commit to origin's branch before the local branch moves, then checks its line, opens the feature's
-  draft PR and removes the task folder; for a landed task it lands nothing and redoes those steps
-  left undone. Origin's branch moving during the build takes one rebuild; a branch diverged from
-  origin's, an issue's Owner line naming another bot or a refused push keeps every branch and the
-  task folder. With the agents' app, the commit's author is its bot and a push to github.com carries
-  its token over HTTPS; in an agent session (EPICYCLE_AGENT) without it, finish lands locally, push
-  and host steps wait, and it exits 1. Cancel drops the task folder and branch with their work and
-  strikes its line, `Cancelled: <reason>`. A patch's `<repo>#0.1` takes its <branch>. Its first
-  finish opens its PR with --file's sections, as pr body writes them, and --epic's Epic line; its
-  cancel drops the patch, commenting the reason on its PR closed unmerged.
+  the branch its issue's title names, its line In progress. With the agents' app, start refuses a
+  feature whose Owner line names another bot, and refuses a task In progress whose task branch the
+  workspace lacks; --take starts it from the branch's head, its line as it stands. Finish
+  fast-forwards the branch to origin's and lands the task as one checked commit of <message> with
+  `Task: <task>`: it pushes the commit to origin's branch before the local branch moves, then checks
+  its line, opens the feature's draft PR and removes the task folder; for a landed task it lands
+  nothing and redoes those steps left undone. Origin's branch moving during the build takes one
+  rebuild; a branch diverged from origin's, an issue's Owner line naming another bot or a refused
+  push keeps every branch and the task folder. With the agents' app, the commit's author is its bot
+  and a push to github.com carries its token over HTTPS; in an agent session (EPICYCLE_AGENT)
+  without it, finish lands locally, push and host steps wait, and it exits 1. Cancel drops the task
+  folder and branch with their work and strikes its line, `Cancelled: <reason>`. A patch's
+  `<repo>#0.1` takes its <branch>. Its first finish opens its PR with --file's sections, as pr body
+  writes them, and --epic's Epic line; its cancel drops the patch, commenting the reason on its PR
+  closed unmerged.
 
 epc worktree list
   Print each feature folder's branch, last landed task, commits ahead of its base and open PR by a
@@ -1392,6 +1396,7 @@ def main():
     sub = actions.add_parser("start")
     sub.add_argument("task")
     sub.add_argument("branch", nargs="?")
+    sub.add_argument("--take", action="store_true")
     sub = actions.add_parser("finish")
     sub.add_argument("task")
     sub.add_argument("branch", nargs="?")
@@ -1524,7 +1529,7 @@ def dispatch(args, label):
             if args.action == "block":
                 return tasks.block(args.task, args.item)
             if args.action == "start":
-                return tasks.start(args.task, args.branch)
+                return tasks.start(args.task, args.branch, take=args.take)
             if args.action == "finish":
                 return tasks.finish(args.task, args.message, args.branch, args.file, args.epic)
             if args.action == "cancel":

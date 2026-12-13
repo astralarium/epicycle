@@ -246,6 +246,14 @@ class EssentialsTest(KitTest):
             with self.subTest(said=said):
                 self.assertIn(said, text)
 
+    def test_the_bin_epc_header_names_take_for_a_task(self):
+        text = " ".join(header().split())
+        for said in ("epc task start <task> [<feature branch>] [--take]",
+                     "refuses a task In progress whose task branch the workspace lacks; --take starts it from the "
+                     "branch's head, its line as it stands."):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+
     def test_the_bin_epc_header_states_that_a_landing_pushes_before_the_local_branch_moves(self):
         text = " ".join(header().split())
         self.assertIn("Finish fast-forwards the branch to origin's and lands the task as one checked commit of "

@@ -1788,8 +1788,8 @@ class OwnerLineTest(HostCase):
         self.feature_issue(body=self.OWNED)
         run = self.add(ok=False)
         self.assertEqual((run.returncode, run.stderr),
-                         (1, "epc worktree add: other[bot] owns feat/x, its feature issue's Owner line says; leave "
-                             "it, or take it over: epc worktree add feat/x --take\n"))
+                         (1, "epc worktree add: feat/x is owned by other[bot], its feature issue's Owner line says; "
+                             "leave it, or take it over at the user's word: epc worktree add feat/x --take\n"))
         self.assertFalse((self.ws / "feat-x").exists())
         self.assertEqual(git("branch", "--list", "feat/x", cwd=self.primary), "")
         self.assertEqual(self.body(), self.OWNED)
@@ -1815,7 +1815,8 @@ class OwnerLineTest(HostCase):
         run = self.add("--take", ok=False)
         self.assertEqual((run.returncode, run.stderr),
                          (1, f"epc worktree add: third[bot] took feat/x after this take's write, the Owner line of "
-                             f"{REPO}#18 says; leave it, or take it over again: epc worktree add feat/x --take\n"))
+                             f"{REPO}#18 says; leave it, or take it over again at the user's word: epc worktree add feat/x "
+                             "--take\n"))
 
     def test_epc_worktree_add_take_starts_a_branch_no_origin_holds_where_the_owner_line_names_another_bot_rewriting_the_line(
             self):
@@ -1839,8 +1840,8 @@ class OwnerLineTest(HostCase):
         self.feature_issue(body=self.OWNED)
         run = self.add(ok=False)
         self.assertEqual((run.returncode, run.stderr),
-                         (1, "epc worktree add: other[bot] owns feat/x, its feature issue's Owner line says; leave "
-                             "it, or take it over: epc worktree add feat/x --take\n"))
+                         (1, "epc worktree add: feat/x is owned by other[bot], its feature issue's Owner line says; "
+                             "leave it, or take it over at the user's word: epc worktree add feat/x --take\n"))
 
     def test_epc_worktree_add_warns_where_its_owner_write_fails_naming_the_rerun(self):
         self.feature_issue()
@@ -1862,8 +1863,8 @@ class OwnerLineTest(HostCase):
         self.feature_issue()
         self.host.after_read(f"/repos/{REPO}/issues", lambda: self.host.answers[ISSUE].update(body=self.OWNED))
         run = self.add()
-        self.assertIn("epc: other[bot] owns feat/x, its feature issue's Owner line says; leave it, or take it over: "
-                      "epc worktree add feat/x --take\n", run.stdout)
+        self.assertIn("epc: feat/x is owned by other[bot], its feature issue's Owner line says; leave it, or take it "
+                      "over at the user's word: epc worktree add feat/x --take\n", run.stdout)
         self.assertEqual(self.body(), self.OWNED)
 
     def test_epc_worktree_add_with_an_app_warns_where_the_feature_issue_goes_unread_that_its_owner_line_went_unwritten(

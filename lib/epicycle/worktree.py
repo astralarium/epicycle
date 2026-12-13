@@ -40,7 +40,7 @@ import sys
 import urllib.parse
 from pathlib import Path
 
-from . import agent, commit_message, config, hooks, launcher, layout, provider, tracking, workspace
+from . import agent, body, commit_message, config, hooks, launcher, layout, provider, tracking, workspace
 from .branches import default_base, has_ref, task_branch
 from .layout import TASK, TASK_FORM, folder_task, task_folder
 from .workspace import Failure, git
@@ -1111,9 +1111,9 @@ def remove_empty(folder, root):
 def remove(names, cwd=None):
     """Removes the feature worktrees of each branch of names in each repo, or the task folder of the
     one task names gives, its branch read from the task's one task folder, a patch's given after it:
-    runs each one's teardown, then removes it, its branch and the folders left empty. Every refusal,
-    of every branch, comes before any worktree is removed; a failing teardown keeps its worktree and
-    exits 1."""
+    runs each one's teardown, then removes it, its branch and the folders left empty; a task yet to
+    land has its line set back to Planned (replan). Every refusal, of every branch, comes before any
+    worktree is removed; a failing teardown keeps its worktree and exits 1."""
     ws = load(cwd)
     task = names[0] if TASK.fullmatch(names[0]) else None
     patch = task is not None and layout.task_issue(task) == 0
@@ -1134,7 +1134,41 @@ def remove(names, cwd=None):
     if len(found) > 1:
         raise Failure(f"task folders of {task} sit on the branches {', '.join(found)}; remove the stale ones: "
                       f"git -C {shlex.quote(str(layout.path(ws, repo)))} worktree remove <folder>")
-    return remove_folders(ws, found, task)
+    landed = landed_commit(ws, repo, found[0], task)
+    remove_folders(ws, found, task)
+    if landed is None:
+        replan(ws, repo, found[0], task)
+    return 0
+
+
+def replan(ws, repo, feature, task):
+    """Sets the line of task, In progress on feature's issue in ws's repo, back to Planned, so a later
+    start begins afresh; a Blocked line, and the line of a feature another bot owns, stay. A failure
+    warns."""
+    if tracking.served(ws, repo)[0] is None:
+        return
+    reference, owner = f"{repo}#{layout.task_issue(task)}", []
+
+    def planned(text):
+        lines, newline = body.lines_of(text)
+        held = tracking.task_entries(lines).get(task)
+        owner[:] = [tracking.other_owner(session, text)]
+        if held is None or held[2] != tracking.STARTED or held[3].startswith("Blocked by ") or owner[0]:
+            return text
+        lines[held[0]] = tracking.render(task, held[1], tracking.PLANNED, "Planned")
+        return newline.join(lines)
+
+    try:
+        session, issue, _ = tracking.feature_issue(ws, repo, layout.task_issue(task), command=None)
+        reference = issue.reference
+        if session.edit_body(issue.repo, issue.number, planned):
+            print(f"{reference} task {task}: Planned", flush=True)
+        elif owner and owner[0]:
+            print(f"epc: {reference}: task {task}'s line stays as it is: {owner[0]} owns {feature}", flush=True)
+    except (tracking.Unread, Failure, provider.HostError) as error:
+        reason = error.reason if isinstance(error, tracking.Unread) else error
+        print(f"epc: {reference}: task {task}'s line went unwritten: {reason}; its line stays as it is, so start "
+              f"it again with epc task start {task} --take", flush=True)
 
 
 def task_features(ws, repo, task):

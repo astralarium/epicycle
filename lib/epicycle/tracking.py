@@ -585,6 +585,15 @@ def owner_of(text):
                  if match), None)
 
 
+def other_owner(session, text):
+    """The login the Owner line of the body text names where, with the agents' app, it names another bot
+    than the agents'; None. Raises provider.HostError where the agents' bot goes unread."""
+    held = owner_of(text)
+    if held is None or not session.app():
+        return None
+    return held if held.lower() != session.tokens.bot().lower() else None
+
+
 def with_owner(text, login):
     """text with its Owner line naming login: in place of the line it holds, else after the list opening
     it, its Base line among them, as with_line puts it; a closing newline stays."""
@@ -611,8 +620,8 @@ def with_base(text, line):
 
 def owned_elsewhere(held, branch):
     """The refusal of branch, whose feature issue's Owner line names held, another bot."""
-    return (f"{held} owns {branch}, its feature issue's Owner line says; leave it, or take it over: "
-            f"epc worktree add {shlex.quote(branch)} --take")
+    return (f"{branch} is owned by {held}, its feature issue's Owner line says; leave it, or take it over at the "
+            f"user's word: epc worktree add {shlex.quote(branch)} --take")
 
 
 def default_of(issues, repo, primary):
@@ -789,7 +798,7 @@ class Based:
             return [f"{issue.reference} holds no Owner line after the take's write; rerun {rerun}"]
         if held.lower() != bot.lower():
             return [f"{held} took {self.branch} after this take's write, the Owner line of {issue.reference} says; "
-                    f"leave it, or take it over again: {rerun}"]
+                    f"leave it, or take it over again at the user's word: {rerun}"]
         return []
 
 
