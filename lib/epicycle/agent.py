@@ -6,9 +6,10 @@ the user's config, agent.json in ${XDG_CONFIG_HOME:-~/.config}/epicycle/. A toke
 installation token of the repo's owner, minted with a JWT that `openssl dgst -sha256 -sign` signs,
 and cached in ${XDG_CACHE_HOME:-~/.cache}/epicycle/agent/ until five minutes before its expiry, with
 the commit author of the agents' bot where a landing asks for it. EPICYCLE_AGENT marks an agent
-session.
+session. The gh shim, <ws>/.claude/shims/gh, runs gh with the token of the command's repo.
 
 Usage: epc agent token [-R <owner>/<repo>]
+       epc agent env
 
 Environment: EPICYCLE_APP (the app's ID), EPICYCLE_APP_KEY (its private key's text),
 EPICYCLE_AGENT (set in an agent session), XDG_CONFIG_HOME, XDG_CACHE_HOME; those of
@@ -21,16 +22,18 @@ import datetime
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
-from epicycle import config, layout, provider
+from epicycle import config, guard, layout, provider
 
 # Seconds the JWT's issue time sits back, for the host's clock running behind.
 ISSUED_BACK = 60
@@ -40,12 +43,21 @@ JWT_LIFE = 600
 RENEW = 300
 USER_CONFIG = "agent.json"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-NO_APP = ("no agents' app; run epc agent setup, or in a cloud environment set the secrets EPICYCLE_APP "
-          "and EPICYCLE_APP_KEY")
+# The fix where the agents have no app.
+SETUP = "run epc agent setup, or in a cloud environment set the secrets EPICYCLE_APP and EPICYCLE_APP_KEY"
+NO_APP = f"no agents' app; {SETUP}"
+# The gh commands running locally alone, beside guard.GH_LOCAL's groups.
+GH_LOCAL = {"version", "help", "completion"}
 # Seconds a Tokens reuses the app's JWT, well within JWT_LIFE.
 JWT_REUSE = 300
 # The refusal of each host write a Tokens refused in this process, in order.
 REFUSED = []
+# The token the gh shim gives gh where the mint fails: one the host refuses.
+NO_TOKEN = "epicycle-no-token"
+# gh api's options taking a value.
+API_VALUES = {"-X", "--method", "-F", "--field", "-f", "--raw-field", "-H", "--header", "--input", "-q", "--jq",
+              "-t", "--template", "-p", "--preview", "--cache", "--hostname"}
+API_PATH = re.compile(r"(?:https://[^/]+/)?/?repos/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:[/?#].*)?")
 
 
 class Failure(config.ConfigError):
@@ -497,3 +509,99 @@ def main(repo, cwd):
     """epc agent token: prints the token."""
     print(token(repo, cwd))
     return 0
+
+
+def has_app(cwd):
+    """Whether a source names the agents' app for the workspace holding cwd; an app whose config fails
+    counts."""
+    try:
+        find_app(*workspace_agent(cwd))
+    except NoApp:
+        return False
+    except Failure:
+        pass
+    return True
+
+
+def env(cwd):
+    """epc agent env: prints the exports of an agent session, PATH led by the gh shim's folder where the
+    workspace's agents have an app."""
+    print("export EPICYCLE_AGENT=1")
+    root = layout.find_workspace(Path(cwd))
+    if root is not None and has_app(cwd):
+        print(f'export PATH={shlex.quote(str(Path(root) / provider.SHIMS))}:"$PATH"')
+    return 0
+
+
+def command_repo(args):
+    """The owner/repo a gh command names: -R or --repo, else the path of gh api's
+    repos/<owner>/<repo>/…; None for neither."""
+    words = iter(args)
+    for word in words:
+        if word == "--":
+            break
+        value = next(words, "") if word in ("-R", "--repo") else \
+            word[len("--repo="):] if word.startswith("--repo=") else word[2:] if word.startswith("-R") else None
+        if value is not None:
+            parts = value.rstrip("/").split("/")
+            return "/".join(parts[-2:]) if REPO.fullmatch("/".join(parts[-2:])) and len(parts) <= 3 else None
+    if args[:1] != ["api"]:
+        return None
+    words = iter(args[1:])
+    for word in words:
+        if word in API_VALUES:
+            next(words, None)
+        elif not word.startswith("-"):
+            found = API_PATH.fullmatch(word)
+            return f"{found.group(1)}/{found.group(2)}" if found else None
+    return None
+
+
+def shim_token(args, cwd, root):
+    """The token the gh shim gives `gh <args>` run in cwd, the shim in the workspace at root: of the
+    repo the command names, else of the checkout's origin, else of the workspace's first repo; of the
+    checkout's origin for a named repo the installation leaves out."""
+    root, data = workspace_config(root)
+    app = find_app(root, data)
+    check_key(app)
+    named = command_repo(args)
+    repo = named or default_repo(cwd, data)
+    try:
+        return installation_token(app, repo)[0]
+    except NotInstalled:
+        fallback = default_repo(cwd, data) if named else repo
+        if fallback.lower() == repo.lower():
+            raise
+        return installation_token(app, fallback)[0]
+
+
+def local(args):
+    """Whether `gh <args>` runs locally alone: help, its version, a group of guard.GH_LOCAL or GH_LOCAL;
+    an extension's exec runs the extension. A help option right after another option is its value."""
+    words = guard.read_options(args, guard.GH_OPTIONS, first=True)[1]
+    if words[:1] and words[0] in guard.GH_LOCAL and words[1:2] == ["exec"]:
+        return False
+    head = args[:args.index("--")] if "--" in args else args
+    helped = any(word in guard.HELP and not (i and head[i - 1].startswith("-")) for i, word in enumerate(head))
+    return not words or words[0] in guard.GH_LOCAL | GH_LOCAL or helped
+
+
+def gh(args, shim):
+    """The gh shim at the path shim: runs the next gh on PATH past its folder with GH_TOKEN as
+    shim_token gives it, a local command as it is; where the token fails, prints the refusal and
+    gives gh NO_TOKEN."""
+    folder = Path(shim).resolve().parent
+    env = dict(os.environ)
+    try:
+        if not local(args):
+            env["GH_TOKEN"] = shim_token(args, os.getcwd(), folder.parent.parent)
+    except (config.ConfigError, layout.LayoutError) as error:
+        print(f"epc gh shim: {error}", file=sys.stderr)
+        env["GH_TOKEN"] = NO_TOKEN
+    path = [entry for entry in os.environ.get("PATH", "").split(os.pathsep)
+            if entry and Path(entry).resolve() != folder]
+    found = shutil.which("gh", path=os.pathsep.join(path))
+    if found is None:
+        print(f"epc gh shim: no gh on PATH past {folder}; install gh", file=sys.stderr)
+        return 127
+    os.execve(found, ["gh", *args], env)

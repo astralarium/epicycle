@@ -160,6 +160,11 @@ epc agent token [-R <owner>/<repo>]
   epc's host requests take its token, the user's for a read of a repo it leaves out; an agent
   session without it writes nothing to the host.
 
+epc agent env
+  Print an agent session's exports, which the workspace's Claude settings load at its start:
+  EPICYCLE_AGENT and, with the agents' app, PATH led by the gh shim's folder. The shim runs gh with
+  the app's token for the command's repo.
+
 epc hook <name> [<git's arguments>]
   Run the kit's git hook <name>; the hook shims call it.
 
@@ -249,6 +254,7 @@ SUMMARIES = (
     (("plan cancel",), "Cancel a feature"),
     (("epic refresh",), "Update epic status"),
     (("agent token",), "Print the token of the agents' app"),
+    (("agent env",), "Print the agent session's environment"),
     (("hook", "guard"), "Run git hooks and agent guard"),
 )
 
@@ -1280,7 +1286,8 @@ class Parser(argparse.ArgumentParser):
 
 
 # The commands that change nothing; each other one refuses a git below kit_config.GIT_FLOOR.
-READ_ONLY = ("doctor", "watch", "worktree list", "task view", "pr view", "issue view", "review view", "agent token")
+READ_ONLY = ("doctor", "watch", "worktree list", "task view", "pr view", "issue view", "review view", "agent token",
+             "agent env")
 
 
 def main():
@@ -1423,8 +1430,9 @@ def main():
     sub = commands.add_parser("epic").add_subparsers(dest="action", required=True).add_parser("refresh")
     sub.add_argument("item")
     sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
-    sub = commands.add_parser("agent").add_subparsers(dest="action", required=True).add_parser("token")
-    sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
+    actions = commands.add_parser("agent").add_subparsers(dest="action", required=True)
+    actions.add_parser("token").add_argument("-R", "--repo", metavar="OWNER/REPO")
+    actions.add_parser("env")
     args = parser.parse_args()
     label = " ".join(filter(None, (args.command, getattr(args, "action", None))))
     return refused_writes(label, dispatch(args, label))
@@ -1526,6 +1534,8 @@ def dispatch(args, label):
                 raise Failure(str(error)) from None
         if args.command == "agent":
             from epicycle import agent
+            if args.action == "env":
+                return agent.env(Path.cwd())
             return agent.main(args.repo, Path.cwd())
         if args.command == "doctor":
             return doctor()

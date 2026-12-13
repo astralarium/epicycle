@@ -18,7 +18,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import HostStub  # noqa: E402
-from epicycle import agent, config  # noqa: E402
+from epicycle import agent, config, harness  # noqa: E402
 from test_epicycle import isolated_env  # noqa: E402
 
 REPO = "owner/repo"
@@ -311,6 +311,128 @@ class AppTest(AgentCase):
                     self.assertFalse((folder / "epicycle" / "agent.json").exists())
                     self.assertFalse((folder / "epicycle" / "agent").exists())
         self.assertIn("epc agent setup", self.epc("-R", REPO, ok=False).stderr)
+
+
+class EnvTest(AgentCase):
+    def agent_env(self, cwd):
+        run = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "epc"), "agent", "env"], cwd=cwd, env=self.env,
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run.stdout.splitlines()
+
+    def test_epc_agent_env_prints_epicycle_agent_and_path_with_the_shims_folder_first_where_an_app_is_configured(self):
+        self.configure()
+        ws = self.workspace("one")
+        folder = ws.resolve() / ".claude" / "shims"
+        self.assertEqual(self.agent_env(ws), ["export EPICYCLE_AGENT=1", f'export PATH={folder}:"$PATH"'])
+        (self.scratch / "session.env").write_text("\n".join(self.agent_env(ws)) + "\n")
+        read = subprocess.run(["sh", "-c", '. ./session.env; printf "%s\\n" "$PATH"'], cwd=self.scratch, env=self.env,
+                              capture_output=True, text=True, check=True).stdout
+        self.assertEqual(read.strip().split(os.pathsep), [str(folder), *self.env["PATH"].split(os.pathsep)])
+
+    def test_epc_agent_env_prints_epicycle_agent_alone_without_an_app(self):
+        self.assertEqual(self.agent_env(self.workspace("one")), ["export EPICYCLE_AGENT=1"])
+
+
+class ShimTest(AgentCase):
+    """The gh shim of a workspace of the repo one, loading this kit's lib, ahead of a gh printing its
+    GH_TOKEN and arguments."""
+
+    def setUp(self):
+        super().setUp()
+        self.configure()
+        self.ws = self.workspace("one").resolve()
+        shim = self.ws / harness.GH_SHIM
+        shim.parent.mkdir(parents=True)
+        shim.write_text(harness.GH_SHIM_TEXT.format(lib=os.path.relpath(ROOT / "lib", self.ws)))
+        shim.chmod(0o755)
+        tools = self.scratch / "tools"
+        tools.mkdir()
+        (tools / "gh").write_text('#!/bin/sh\nprintf "%s\\n" "$GH_TOKEN" "$*"\n')
+        (tools / "gh").chmod(0o755)
+        self.env["PATH"] = os.pathsep.join((str(shim.parent), str(tools), self.env["PATH"]))
+
+    def checkout(self, repo):
+        """A checkout in the workspace whose origin is github.com/<repo>."""
+        folder = self.ws / "main" / repo.split("/")[1]
+        subprocess.run(["git", "init", "-q", str(folder)], check=True, env=self.env)
+        subprocess.run(["git", "remote", "add", "origin", f"https://github.com/{repo}.git"], cwd=folder, check=True,
+                       env=self.env)
+        return folder
+
+    def gh(self, *args, cwd=None):
+        """(the token gh ran with, the account it was minted for); asserts gh got args and the shim printed
+        nothing."""
+        run = subprocess.run(["gh", *args], cwd=cwd or self.ws, env=self.env, capture_output=True, text=True,
+                             timeout=60)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stderr, "")
+        token, given = run.stdout.splitlines()
+        self.assertEqual(given, " ".join(args))
+        return token, self.host.minted_for.get(token)
+
+    def test_the_gh_shim_runs_the_next_gh_on_path_with_the_token_of_the_repo_r_names(self):
+        self.host.app(installed=["owner/one", "other/thing"])
+        self.assertEqual(self.gh("pr", "view", "1", "-R", "other/thing")[1], "other")
+        self.assertEqual(self.gh("pr", "view", "1", "--repo=other/thing")[1], "other")
+        self.assertEqual(self.gh("-R", "owner/one", "issue", "list")[1], "owner")
+
+    def test_the_gh_shim_takes_the_token_of_the_repo_a_gh_api_path_names(self):
+        self.host.app(installed=["owner/one", "other/thing"])
+        self.assertEqual(self.gh("api", "repos/other/thing/pulls")[1], "other")
+        self.assertEqual(self.gh("api", "-H", "Accept: x", "/repos/other/thing")[1], "other")
+
+    def test_the_gh_shim_takes_the_token_of_the_cwds_origin_where_the_command_names_no_repo(self):
+        self.host.app(installed=["owner/one", "other/thing"])
+        checkout = self.checkout("other/thing")
+        self.assertEqual(self.gh("pr", "list", cwd=checkout)[1], "other")
+        self.assertEqual(self.gh("api", "repos/{owner}/{repo}/pulls", cwd=checkout)[1], "other")
+        self.assertEqual(self.gh("search", "issues", "x")[1], "owner")
+
+    def test_the_gh_shim_takes_the_token_of_the_cwds_origin_for_a_repo_the_installation_leaves_out(self):
+        self.host.app(installed=["other/thing"])
+        self.assertEqual(self.gh("pr", "view", "1", "-R", "owner/elsewhere", cwd=self.checkout("other/thing"))[1],
+                         "other")
+
+    def test_the_gh_shim_runs_a_local_gh_command_with_the_sessions_own_token_and_mints_none(self):
+        self.host.app(installed=["owner/one"])
+        for args in (["--version"], ["help"], ["config", "set", "editor", "vim"], ["alias", "list"],
+                     ["extension", "list"], ["completion", "-s", "zsh"], ["pr", "view", "--help"]):
+            with self.subTest(args=args):
+                self.assertEqual(self.gh(*args), (self.env["GH_TOKEN"], None))
+        self.assertEqual(self.host.requests, [])
+
+    def test_the_gh_shim_mints_for_an_extensions_exec_and_a_help_option_given_as_another_options_value(self):
+        self.host.app(installed=["owner/one"])
+        for args in (["extension", "exec", "tool"], ["ext", "exec", "tool"], ["pr", "comment", "3", "-b", "-h"],
+                     ["issue", "comment", "3", "--body", "--help"]):
+            with self.subTest(args=args):
+                token, owner = self.gh(*args)
+                self.assertNotEqual(token, self.env["GH_TOKEN"])
+                self.assertEqual(owner, "owner")
+
+    def test_the_gh_shim_gives_gh_a_token_the_host_refuses_where_the_workspaces_epicycle_json_fails_printing_the_refusal(
+            self):
+        self.host.app(installed=["owner/one"])
+        (self.ws / "epicycle.json").write_text("{nope")
+        run = subprocess.run(["gh", "pr", "view", "1"], cwd=self.ws, env=self.env, capture_output=True, text=True,
+                             timeout=60)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.splitlines()[0], agent.NO_TOKEN)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertTrue(run.stderr.startswith("epc gh shim: "), run.stderr)
+        self.assertIn("epicycle.json", run.stderr)
+
+    def test_the_gh_shim_gives_gh_a_token_other_than_the_users_where_the_mint_fails_printing_the_refusal(self):
+        self.host.app(installed=["owner/one"])
+        self.host.refuse(MINT.format(100), 403)
+        run = subprocess.run(["gh", "pr", "view", "1"], cwd=self.ws, env=self.env, capture_output=True, text=True,
+                             timeout=60)
+        token = run.stdout.splitlines()[0]
+        self.assertNotEqual(token, self.env["GH_TOKEN"])
+        self.assertEqual(token, agent.NO_TOKEN)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertIn("epc gh shim: the host minted no token for owner/one: 403 refused", run.stderr)
 
 
 if __name__ == "__main__":

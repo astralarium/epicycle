@@ -2,10 +2,11 @@
 an agent hook calls it, and its failures, which block. The rules run in this process through
 guard.main; a sample of verdicts, and the hook's own failures, run through the hook command.
 
-Case checkouts: a workspace ws/ of the repos app and lib. app's primary checkout main/app/ is on
-main, its feature worktree epic-01-data/app/ on epic/01-data and its task worktree
-.tasks/epic-01-data/1/app/ on task/epic/01-data/1; lib's peers sit beside both, detached and
-locked. Outside it, plain/ on main. `epc` on PATH runs bin/epc.
+Case checkouts: a workspace ws/ of the repos app and lib, its agents' app named in its epicycle.json.
+app's primary checkout main/app/ is on main, its feature worktree epic-01-data/app/ on epic/01-data
+and its task worktree .tasks/epic-01-data/1/app/ on task/epic/01-data/1; lib's peers sit beside both,
+detached and locked. Outside it, plain/ on main, and the workspace bare/ of the repo site, whose
+agents have no app, with its primary checkout main/site/. `epc` on PATH runs bin/epc.
 """
 
 import contextlib
@@ -522,7 +523,7 @@ def peer(primary, folder, rev="HEAD"):
 
 
 def setUpModule():
-    global ENVIRON, TMP, WS, MAIN, FEATURE, TASK, FEATURE_PEER, TASK_PEER, LIB, PLAIN, PLACES
+    global ENVIRON, TMP, WS, MAIN, FEATURE, TASK, FEATURE_PEER, TASK_PEER, LIB, PLAIN, PLACES, BARE, SITE
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-guard.")).resolve()
     WS = TMP / "ws"
     MAIN, LIB = WS / "main" / "app", WS / "main" / "lib"
@@ -532,7 +533,13 @@ def setUpModule():
     PLACES = {"main": MAIN, "feature": FEATURE, "task": TASK, "plain": PLAIN}
     WS.mkdir()
     (WS / "epicycle.json").write_text(json.dumps({"repos": {
-        repo: {"remotes": {"origin": f"https://example.invalid/{repo}.git"}} for repo in ("app", "lib")}}))
+        repo: {"remotes": {"origin": f"https://example.invalid/{repo}.git"}} for repo in ("app", "lib")},
+        "agent": {"app": 1, "key": "app.pem"}}))
+    BARE, SITE = TMP / "bare", TMP / "bare" / "main" / "site"
+    BARE.mkdir()
+    (BARE / "epicycle.json").write_text(json.dumps({"repos": {
+        "site": {"remotes": {"origin": "https://example.invalid/site.git"}}}}))
+    git("init", "-q", "-b", "main", SITE, cwd=TMP)
     for primary in (MAIN, LIB):
         git("init", "-q", "-b", "main", primary, cwd=TMP)
         git("commit", "-q", "--allow-empty", "-m", "chore: start", cwd=primary)
@@ -794,6 +801,56 @@ class RuleTest(unittest.TestCase):
         result = judged(command, cwd)
         self.assertEqual(result.returncode, 2, command)
         self.assertIn(named, result.stderr)
+
+    def test_the_guard_blocks_gh_pr_comment_gh_issue_edit_gh_api_x_post_gh_api_with_a_field_and_gh_api_graphql_with_a_mutation_in_a_workspace_without_an_app_naming_epc_agent_setup(
+            self):
+        for command, named in (("gh pr comment 3 -b hi", "gh pr comment"), ("gh issue edit 3 --title x", "gh issue edit"),
+                               ("gh -R o/r issue close 3", "gh issue close"),
+                               ("gh api -X POST repos/o/r/issues", "gh api -X POST"),
+                               ("gh api repos/o/r/issues --method=patch", "gh api -X patch"),
+                               ("gh api repos/o/r/issues -f title=x", "gh api -f"),
+                               ("gh api repos/o/r/labels --input labels.json", "gh api --input"),
+                               ("gh api graphql -f query='mutation { closeIssue(input: {}) { clientMutationId } }'",
+                                "gh api graphql mutation"),
+                               ("gh api graphql -f query='query { a } mutation { b }'", "gh api graphql mutation"),
+                               ("gh api graphql -f query='# note\n  mutation M { b }'", "gh api graphql mutation"),
+                               ("gh pr create --draft -t x", "gh pr create"), ("gh run rerun 9", "gh run rerun"),
+                               ("gh workflow run ci", "gh workflow run"), ("gh repo fork o/r", "gh repo fork"),
+                               ("gh secret set TOKEN", "gh secret set"), ("gh release upload v1 a.tgz", "gh release upload")):
+            for cwd in (SITE, BARE):
+                with self.subTest(command=command, cwd=cwd.name):
+                    result = judged(command, cwd)
+                    self.assertEqual(result.returncode, 2, command)
+                    self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+                    self.assertIn(f"{named} writes to the host, which takes the agents' app in ", result.stderr)
+                    self.assertIn("; run epc agent setup, or in a cloud environment set the secrets EPICYCLE_APP and "
+                                  "EPICYCLE_APP_KEY", result.stderr)
+
+    def test_the_guard_passes_gh_pr_view_gh_issue_list_gh_api_get_gh_api_x_get_with_fields_gh_api_graphql_with_a_query_gh_search_gh_run_watch_gh_run_download_gh_release_download_gh_repo_clone_gh_browse_and_gh_auth_status_in_a_workspace_without_an_app(
+            self):
+        self.assert_verdicts([(0, command, cwd) for cwd in (SITE, BARE) for command in (
+            "gh pr view 12", "gh issue list", "gh api repos/o/r/pulls", "gh api -X GET search/issues -f q=x",
+            "gh api --method get repos/o/r/issues -F per_page=5",
+            "gh api graphql -f query='query { viewer { login } }'",
+            "gh api graphql -f query='query { search(query: \"mutation\", type: ISSUE, first: 1) { issueCount } }'",
+            "gh api graphql -f query='# mutation\nquery { viewer { login } }'", "gh search issues x", "gh run watch 9",
+            "gh run download 9", "gh release download v1", "gh repo clone o/r", "gh browse 12", "gh auth status",
+            "gh config set editor vim", "gh pr checks 12", "gh pr diff 12")])
+
+    def test_the_guard_passes_a_gh_write_in_a_workspace_with_an_app(self):
+        self.assert_verdicts([(0, command, cwd) for cwd in (*self.checkouts(), WS) for command in (
+            "gh pr comment 3 -b hi", "gh issue edit 3 --title x", "gh api -X POST repos/o/r/issues",
+            "gh api graphql -f query='mutation { x }'", "gh workflow run ci")]
+                             + [(0, command, cwd) for cwd in (MAIN, TASK, SITE, BARE) for command in (
+                                 'cd "$D" && gh pr comment 3 -b hi', "GIT_DIR=x gh pr comment 3 -b hi")])
+        with mock.patch.dict(os.environ, {"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": "key"}):
+            self.assert_verdicts([(0, "gh pr comment 3 -b hi", cwd) for cwd in (SITE, BARE)])
+        config = TMP / "config"
+        (config / "epicycle").mkdir(parents=True)
+        self.addCleanup(shutil.rmtree, config)
+        (config / "epicycle" / "agent.json").write_text(json.dumps({"app": 1, "key": "app.pem"}))
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config)}):
+            self.assert_verdicts([(0, "gh pr comment 3 -b hi", cwd) for cwd in (SITE, BARE)])
 
     def test_the_guard_blocks_gh_pr_view_comments_and_names_epc_pr_view(self):
         for cwd in self.checkouts():
