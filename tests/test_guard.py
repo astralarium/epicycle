@@ -852,6 +852,21 @@ class RuleTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(config)}):
             self.assert_verdicts([(0, "gh pr comment 3 -b hi", cwd) for cwd in (SITE, BARE)])
 
+    def test_the_guard_blocks_an_agent_running_epc_agent_setup(self):
+        for command in ("epc agent setup", "epc agent setup second", "epc --kit 1.2.0 agent setup",
+                        "epc --kit=main agent setup", "../../.epicycle/main/bin/epc agent setup",
+                        "cd /tmp && env A=1 epc agent setup"):
+            for cwd in (MAIN, TASK, WS, SITE, PLAIN):
+                with self.subTest(command=command, cwd=cwd.name):
+                    result = judged(command, cwd)
+                    self.assertEqual(result.returncode, 2, command)
+                    self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+                    self.assertIn("epc agent setup creates an app on the user's GitHub account; ask the user to "
+                                  "run it", result.stderr)
+        self.assert_verdicts([(0, command, cwd) for cwd in (TASK, PLAIN) for command in (
+            "epc agent setup -h", "epc agent token", "epc agent env", "epc setup", "epc --kit 1.2.0 agent token",
+            "echo epc agent setup")])
+
     def test_the_guard_blocks_gh_pr_view_comments_and_names_epc_pr_view(self):
         for cwd in self.checkouts():
             self.assert_blocked_naming("gh pr view 12 --comments", cwd, "run epc pr view <n>")

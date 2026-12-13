@@ -20,6 +20,7 @@ host.app(id, slug, owner, installed) serves the agents' app: GET /app and /apps/
 installation of each repo of installed and its access_tokens, each POST minting the next of host.minted, its
 owner in host.minted_for; a write with a minted token acts as the app's bot. host.bot_app(slug, owner) serves
 another app. host.app_env() names the app by EPICYCLE_APP and EPICYCLE_APP_KEY, a throwaway key's text.
+host.conversion(code, id, slug, pem) answers POST /app-manifests/<code>/conversions with the app it creates.
 host.revoked holds tokens each request answers 401. A next page's Link names its repo /repositories/<id>, as
 GitHub's does; host.requests holds each GET by name, host.authorizations each request's (method, path as sent,
 Authorization header). host.env() points XDG_CONFIG_HOME, XDG_CACHE_HOME and GH_CONFIG_DIR at empty folders
@@ -460,6 +461,13 @@ sys.exit(answer["status"])
         for index, account in enumerate(owners):
             self.server.posts[f"/app/installations/{100 + index}/access_tokens"] = \
                 lambda data, account=account: self.mint(expires, account)
+
+    def conversion(self, code, number, slug, pem, owner=None):
+        """POST /app-manifests/<code>/conversions: the app the manifest flow created, numbered number, with
+        its slug, key's text pem and owner (default: the token's login)."""
+        self.server.posts[f"/app-manifests/{code}/conversions"] = lambda data: (201, {
+            "id": number, "slug": slug, "name": slug, "pem": pem, "owner": user(owner or self.login),
+            "html_url": f"https://github.com/apps/{slug}"})
 
     def bot_app(self, slug, owner, number=2):
         """GET /apps/<slug>: the app of slug, owned by owner."""

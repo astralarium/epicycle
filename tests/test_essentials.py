@@ -18,7 +18,7 @@ COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", 
             "worktree merge", "worktree check", "worktree remove", "worktree list", "task add", "task edit", "task block",
             "task unblock", "task start", "task finish", "task cancel", "task view", "watch", "pr view", "issue view",
             "pr needs", "issue needs", "issue decide", "pr ready", "pr body", "review record", "review view", "plan add",
-            "plan move", "plan cancel", "epic refresh", "agent token", "agent env",
+            "plan move", "plan cancel", "epic refresh", "agent setup", "agent token", "agent env",
             "hook", "guard")
 # The verbs a summary opens with, in the imperative.
 VERBS = {"Add", "Apply", "Block", "Cancel", "Check", "Clone", "Convert", "Edit", "Initialize", "Install", "Land", "List", "Mark", "Merge",
@@ -269,6 +269,30 @@ class EssentialsTest(KitTest):
                      "--yes makes them unasked"):
             with self.subTest(said=said):
                 self.assertIn(said, text)
+
+    def agent_setup_help(self):
+        result = subprocess.run([sys.executable, "-B", str(EPC), "agent", "setup", "-h"], cwd=self.dir, env=self.env,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_epc_agent_setup_h_prints_its_paragraph_of_the_header(self):
+        paragraph, = [p for p in header().strip().split("\n\n") if p.startswith("epc agent setup ")]
+        self.assertTrue(self.agent_setup_help().endswith(f"\n\n{paragraph}\n"))
+        text = " ".join(paragraph.split())
+        for said in ("epc agent setup [<name>]", "<user>-epicycle, or <user>-epicycle-<name>",
+                     "agent.json names the app where none exists", "It opens the app's install page last",
+                     "The user runs it; the guard blocks agents."):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+
+    def test_the_readmes_commands_table_holds_the_epc_agent_setup_row_and_bare_epc_prints_its_summary(self):
+        summary = "Set up the agents' app on GitHub"
+        self.assertIn(("epc agent setup", summary), readme_rows())
+        self.assertIn(("epc agent setup", summary), self.bare_epc())
+
+    def test_epc_agent_setup_h_prints_its_summary_first(self):
+        self.assertEqual(self.agent_setup_help().split("\n\n")[0], "Set up the agents' app on GitHub")
 
     def agent_token_help(self):
         result = subprocess.run([sys.executable, "-B", str(EPC), "agent", "token", "-h"], cwd=self.dir, env=self.env,

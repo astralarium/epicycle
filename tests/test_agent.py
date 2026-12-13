@@ -2,14 +2,21 @@
 throwaway RSA key."""
 
 import base64
+import html.parser
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
@@ -23,6 +30,11 @@ from test_epicycle import isolated_env  # noqa: E402
 
 REPO = "owner/repo"
 MINT = "/app/installations/{}/access_tokens"
+CONVERSION = "/app-manifests/code1/conversions"
+PEM = "-----BEGIN RSA PRIVATE KEY-----\nstub\n-----END RSA PRIVATE KEY-----\n"
+KIT_URL = "https://github.com/astralarium/epicycle"
+# Requests to the local page, past any proxy of the environment.
+LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def setUpModule():
@@ -433,6 +445,180 @@ class ShimTest(AgentCase):
         self.assertEqual(token, agent.NO_TOKEN)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertIn("epc gh shim: the host minted no token for owner/one: 403 refused", run.stderr)
+
+
+class Form(html.parser.HTMLParser):
+    """The action and fields of a page's form."""
+
+    def __init__(self, page):
+        super().__init__()
+        self.action, self.fields = None, {}
+        self.feed(page)
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "form":
+            self.action = attrs.get("action")
+        elif tag == "input":
+            self.fields[attrs.get("name")] = attrs.get("value")
+
+
+class SetupTest(AgentCase):
+    """epc agent setup with the token of the user carol, a stub browser recording each URL it opens, and
+    the test reading the local page and following GitHub's redirect."""
+
+    def setUp(self):
+        super().setUp()
+        self.host.login = "carol"
+        self.opened = self.scratch / "opened"
+        browser = self.scratch / "browser"
+        browser.write_text(f'#!/bin/sh\nprintf "%s\\n" "$1" >> {shlex.quote(str(self.opened))}\n')
+        browser.chmod(0o755)
+        self.env["BROWSER"] = str(browser)
+        self.pem = self.user_config / "carol-epicycle.pem"
+
+    def setup(self, *args, state=None, ok=True):
+        """(the run's output, its errors, the manifest its page posts, the form's action): follows the
+        redirect with the code code1 and the page's state, else state."""
+        process = subprocess.Popen([sys.executable, "-B", str(ROOT / "bin" / "epc"), "agent", "setup", *args],
+                                   cwd=self.scratch, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True)
+        timer = threading.Timer(60, process.kill)
+        timer.start()
+        self.addCleanup(timer.cancel)
+        first = process.stdout.readline()
+        found = re.search(r"http://127\.0\.0\.1:[0-9]+/", first)
+        if found is None:
+            self.fail(first + "".join(process.communicate()))
+        self.page = found.group(0)
+        with LOCAL.open(self.page, timeout=30) as response:
+            form = Form(response.read().decode())
+        data = json.loads(form.fields["manifest"])
+        given = state or urllib.parse.parse_qs(urllib.parse.urlsplit(form.action).query)["state"][0]
+        try:
+            LOCAL.open(f"{data['redirect_url']}?{urllib.parse.urlencode({'code': 'code1', 'state': given})}",
+                       timeout=30).close()
+        except urllib.error.HTTPError as error:
+            error.close()
+        out, err = process.communicate(timeout=60)
+        self.assertEqual(process.returncode == 0, ok, first + out + err)
+        if not ok:
+            self.assertEqual(len(err.splitlines()), 1, err)
+            self.assertTrue(err.startswith("epc agent setup: "), err)
+        return first + out, err, data, form.action
+
+    def opened_urls(self):
+        return self.opened.read_text().splitlines() if self.opened.exists() else []
+
+    def test_epc_agent_setup_posts_a_manifest_naming_the_app_user_epicycle_with_its_description_public_its_webhook_inactive_and_no_events(
+            self):
+        self.host.conversion("code1", 9, "carol-epicycle", PEM)
+        _, _, data, action = self.setup()
+        self.assertTrue(action.startswith("https://github.com/settings/apps/new?state="), action)
+        self.assertEqual(data["name"], "carol-epicycle")
+        self.assertEqual(data["description"], f"Agent workflow on behalf of https://github.com/carol via {KIT_URL}")
+        self.assertIs(data["public"], True)
+        self.assertIs(data["hook_attributes"]["active"], False)
+        self.assertEqual(data["default_events"], [])
+
+    def test_epc_agent_setups_manifest_holds_url_and_hook_attributes_url_naming_the_kits_repo_and_redirect_url_naming_its_local_page(
+            self):
+        self.host.conversion("code1", 9, "carol-epicycle", PEM)
+        _, _, data, _ = self.setup()
+        self.assertEqual(data["url"], KIT_URL)
+        self.assertEqual(data["hook_attributes"]["url"], KIT_URL)
+        self.assertEqual(data["redirect_url"], f"{self.page}callback")
+
+    def test_epc_agent_setup_asks_for_the_permissions_decisions_permissions_and_no_other(self):
+        self.host.conversion("code1", 9, "carol-epicycle", PEM)
+        _, _, data, _ = self.setup()
+        self.assertEqual(data["default_permissions"], {
+            "contents": "write", "issues": "write", "pull_requests": "write", "workflows": "write",
+            "actions": "read", "checks": "read", "statuses": "read", "metadata": "read"})
+
+    def test_epc_agent_setup_names_the_app_user_epicycle_name_for_a_given_name(self):
+        self.host.conversion("code1", 9, "carol-epicycle-second", PEM)
+        _, _, data, _ = self.setup("second")
+        self.assertEqual(data["name"], "carol-epicycle-second")
+        self.assertTrue((self.user_config / "carol-epicycle-second.pem").is_file())
+
+    def test_epc_agent_setup_takes_the_apps_slug_from_the_conversion_where_it_differs_from_the_name_posted(self):
+        self.host.conversion("code1", 9, "carol-agents", PEM)
+        out, _, data, _ = self.setup()
+        self.assertEqual(data["name"], "carol-epicycle")
+        key = self.user_config / "carol-agents.pem"
+        self.assertEqual(key.read_text(), PEM)
+        self.assertFalse(self.pem.exists())
+        self.assertEqual(json.loads((self.user_config / "agent.json").read_text()), {"app": 9, "key": str(key)})
+        self.assertIn("https://github.com/apps/carol-agents/installations/new", out)
+
+    def test_epc_agent_setup_stores_the_converted_key_at_mode_600_in_a_folder_of_mode_700(self):
+        self.host.conversion("code1", 9, "carol-epicycle", PEM)
+        self.setup()
+        self.assertEqual(self.pem.read_text(), PEM)
+        self.assertEqual(self.pem.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.user_config.stat().st_mode & 0o777, 0o700)
+
+    def test_epc_agent_setup_writes_agent_json_naming_the_apps_id_and_key_path_where_none_exists(self):
+        self.host.conversion("code1", 9, "carol-epicycle", PEM)
+        out, _, _, _ = self.setup()
+        self.assertEqual(json.loads((self.user_config / "agent.json").read_text()), {"app": 9, "key": str(self.pem)})
+        self.assertIn(f"{self.user_config / 'agent.json'} names it.", out)
+        with mock.patch.dict(os.environ, self.env):
+            self.assertEqual(agent.find_app(None, {}), agent.App(9, self.pem))
+
+    def test_epc_agent_setup_keeps_an_existing_agent_json_and_prints_the_new_apps_id_and_key_path(self):
+        self.configure(app=1)
+        held = (self.user_config / "agent.json").read_text()
+        self.host.conversion("code1", 9, "carol-epicycle-second", PEM)
+        out, _, _, _ = self.setup("second")
+        self.assertEqual((self.user_config / "agent.json").read_text(), held)
+        key = self.user_config / "carol-epicycle-second.pem"
+        self.assertEqual(key.read_text(), PEM)
+        text = " ".join(out.split())
+        self.assertIn(f"ID 9; its key: {key}.", text)
+        self.assertIn(f'"agent": {{"app": 9, "key": "{key}"}}', text)
+        self.assertIn("EPICYCLE_APP=9 and EPICYCLE_APP_KEY", text)
+
+    def test_epc_agent_setup_rewrites_an_agent_json_naming_the_key_it_replaces(self):
+        self.user_config.mkdir(parents=True)
+        self.pem.write_text("a deleted app's key\n")
+        self.pem.chmod(0o600)
+        self.configure(app=1, key=self.pem)
+        self.host.conversion("code1", 9, "carol-epicycle", PEM)
+        out, _, _, _ = self.setup()
+        self.assertEqual(self.pem.read_text(), PEM)
+        self.assertEqual(json.loads((self.user_config / "agent.json").read_text()), {"app": 9, "key": str(self.pem)})
+        self.assertIn(f"{self.user_config / 'agent.json'} names it.", out)
+
+    def test_epc_agent_setup_refuses_an_app_another_account_owns_storing_nothing(self):
+        self.host.conversion("code1", 66, "mallory-app", PEM, owner="mallory")
+        _, err, _, _ = self.setup(ok=False)
+        self.assertIn("the converted app mallory-app belongs to mallory, not to carol", err)
+        self.assertFalse(self.user_config.exists())
+
+    def test_epc_agent_setup_refuses_a_redirect_whose_state_differs_storing_nothing(self):
+        self.host.conversion("code1", 9, "carol-epicycle", PEM)
+        _, err, _, _ = self.setup(state="forged", ok=False)
+        self.assertIn("state", err)
+        self.assertIn("run epc agent setup again", err)
+        self.assertEqual(self.host.writes, [])
+        self.assertFalse(self.user_config.exists())
+
+    def test_epc_agent_setup_names_the_hosts_answer_where_the_conversion_fails_storing_nothing(self):
+        self.host.conversion("code1", 9, "carol-epicycle", PEM)
+        self.host.refuse(CONVERSION, 422)
+        _, err, _, _ = self.setup(ok=False)
+        self.assertIn("the host converted no app: 422 refused", err)
+        self.assertEqual([path for path, _ in self.host.writes], [CONVERSION])
+        self.assertFalse(self.user_config.exists())
+
+    def test_epc_agent_setup_opens_the_apps_install_page_and_prints_its_url(self):
+        self.host.conversion("code1", 9, "carol-epicycle", PEM)
+        out, _, _, _ = self.setup()
+        install = "https://github.com/apps/carol-epicycle/installations/new"
+        self.assertEqual(self.opened_urls(), [self.page, install])
+        self.assertIn(f"Install it on the workspace's repos: {install}\n", out)
 
 
 if __name__ == "__main__":

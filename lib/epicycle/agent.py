@@ -6,19 +6,23 @@ the user's config, agent.json in ${XDG_CONFIG_HOME:-~/.config}/epicycle/. A toke
 installation token of the repo's owner, minted with a JWT that `openssl dgst -sha256 -sign` signs,
 and cached in ${XDG_CACHE_HOME:-~/.cache}/epicycle/agent/ until five minutes before its expiry, with
 the commit author of the agents' bot where a landing asks for it. EPICYCLE_AGENT marks an agent
-session. The gh shim, <ws>/.claude/shims/gh, runs gh with the token of the command's repo.
+session. The gh shim, <ws>/.claude/shims/gh, runs gh with the token of the command's repo. Setup
+creates the app through GitHub's manifest flow, a page on 127.0.0.1 posting the manifest and taking
+the redirect's code.
 
-Usage: epc agent token [-R <owner>/<repo>]
+Usage: epc agent setup [<name>]
+       epc agent token [-R <owner>/<repo>]
        epc agent env
 
 Environment: EPICYCLE_APP (the app's ID), EPICYCLE_APP_KEY (its private key's text),
-EPICYCLE_AGENT (set in an agent session), XDG_CONFIG_HOME, XDG_CACHE_HOME; those of
-epicycle.provider.
+EPICYCLE_AGENT (set in an agent session), XDG_CONFIG_HOME, XDG_CACHE_HOME, BROWSER (the browser
+command of Python's webbrowser); those of epicycle.provider.
 """
 
 import base64
 import contextlib
 import datetime
+import html
 import json
 import os
 import re
@@ -33,7 +37,7 @@ import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
-from epicycle import config, guard, layout, provider
+from epicycle import config, guard, launcher, layout, provider
 
 # Seconds the JWT's issue time sits back, for the host's clock running behind.
 ISSUED_BACK = 60
@@ -58,6 +62,17 @@ NO_TOKEN = "epicycle-no-token"
 API_VALUES = {"-X", "--method", "-F", "--field", "-f", "--raw-field", "-H", "--header", "--input", "-q", "--jq",
               "-t", "--template", "-p", "--preview", "--cache", "--hostname"}
 API_PATH = re.compile(r"(?:https://[^/]+/)?/?repos/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:[/?#].*)?")
+# The kit's repo: the app's homepage and its inactive webhook's URL.
+KIT_URL = launcher.REMOTE[:-len(".git")]
+# The permissions the app asks for.
+PERMISSIONS = {"contents": "write", "issues": "write", "pull_requests": "write", "workflows": "write",
+               "actions": "read", "checks": "read", "statuses": "read", "metadata": "read"}
+# GitHub's form creating an app on the user's account from a manifest.
+NEW_APP = "https://github.com/settings/apps/new"
+# The local page's path GitHub redirects to with the code.
+CALLBACK = "/callback"
+SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
+AGAIN = "run epc agent setup again"
 
 
 class Failure(config.ConfigError):
@@ -321,7 +336,7 @@ def mint(app, repo):
             raise failed(error, f"installation for {repo}") from None
         slug = app_entry(session)["slug"]
         raise NotInstalled(f"the agents' app {slug} is not installed on {repo}; install it at "
-                           f"https://github.com/apps/{slug}/installations/new") from None
+                           f"{install_page(slug)}") from None
     try:
         data = session.get(f"{base}/app/installations/{installation['id']}/access_tokens", method="POST")[0]
         minted, expires_at = data["token"], data["expires_at"]
@@ -333,6 +348,10 @@ def mint(app, repo):
     if not isinstance(minted, str) or not minted:
         raise Failure(f"the host minted no token for {repo}: malformed answer")
     return minted, expires_at
+
+
+def install_page(slug):
+    return f"https://github.com/apps/{slug}/installations/new"
 
 
 def bot_author(app, token):
@@ -530,6 +549,154 @@ def env(cwd):
     root = layout.find_workspace(Path(cwd))
     if root is not None and has_app(cwd):
         print(f'export PATH={shlex.quote(str(Path(root) / provider.SHIMS))}:"$PATH"')
+    return 0
+
+
+def manifest(login, name, redirect):
+    """The manifest of the agents' app of the user login: <login>-epicycle, -<name> appended where
+    given; GitHub redirects to redirect with the code."""
+    return {"name": f"{login}-epicycle" + (f"-{name}" if name else ""),
+            "description": f"Agent workflow on behalf of https://github.com/{login} via {KIT_URL}",
+            "url": KIT_URL, "hook_attributes": {"url": KIT_URL, "active": False}, "redirect_url": redirect,
+            "public": True, "default_events": [], "default_permissions": dict(PERMISSIONS)}
+
+
+def manifest_page(state, data):
+    """The local page posting the manifest data to GitHub's form with state."""
+    action = html.escape(f"{NEW_APP}?{urllib.parse.urlencode({'state': state})}")
+    return f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>epc agent setup</title></head>
+<body onload="document.forms[0].submit()">
+<form method="post" action="{action}">
+<input type="hidden" name="manifest" value="{html.escape(json.dumps(data))}">
+<button type="submit">Create {html.escape(data["name"])} on GitHub</button>
+</form>
+</body></html>
+"""
+
+
+def redirect_query(login, name):
+    """Serves the manifest page on 127.0.0.1 and opens it; the query of GitHub's redirect, each key's
+    values. Refuses a redirect whose state differs from the page's."""
+    import http.server
+    import secrets
+    import webbrowser
+    state, found = secrets.token_urlsafe(16), []
+
+    class Page(http.server.BaseHTTPRequestHandler):
+        # Seconds an idle connection holds the one-at-a-time server.
+        timeout = 10
+
+        def do_GET(self):
+            path, _, query = self.path.partition("?")
+            if path == "/":
+                self.reply(200, page, "text/html")
+            elif path == CALLBACK:
+                found.append(urllib.parse.parse_qs(query))
+                matched = found[0].get("state") == [state]
+                self.reply(200 if matched else 400, "Return to the terminal." if matched else
+                           f"The redirect's state differs from the page's; {AGAIN}.")
+            else:
+                self.reply(404, "")
+
+        def reply(self, status, text, kind="text/plain"):
+            body = text.encode()
+            self.send_response(status)
+            self.send_header("Content-Type", f"{kind}; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    with http.server.HTTPServer(("127.0.0.1", 0), Page) as server:
+        local = f"http://127.0.0.1:{server.server_port}"
+        page = manifest_page(state, manifest(login, name, local + CALLBACK))
+        print(f"Create the app on GitHub through {local}/; waiting for GitHub's redirect.", flush=True)
+        webbrowser.open(f"{local}/")
+        try:
+            while not found:
+                server.handle_request()
+        except KeyboardInterrupt:
+            raise Failure(f"stopped before GitHub's redirect; {AGAIN}") from None
+    if found[0].get("state") != [state]:
+        raise Failure(f"GitHub's redirect holds a state other than the page's; {AGAIN}")
+    return found[0]
+
+
+def write_private(path, text):
+    """Writes text to path, mode 600, replacing it whole."""
+    handle, scratch = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            out.write(text)
+        os.replace(scratch, path)
+    finally:
+        with contextlib.suppress(OSError):
+            os.unlink(scratch)
+
+
+def names_key(path, key):
+    """Whether the agent config at path names the key file key."""
+    try:
+        entry = json.loads(path.read_text(encoding="utf-8"))
+        return key_path(entry["key"], path.parent).resolve() == key.resolve()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def setup(name):
+    """epc agent setup: creates the agents' app through GitHub's manifest flow, stores its key and,
+    where none exists, agent.json, then opens its install page."""
+    host = provider.PROVIDERS[0]
+    user = host.token()
+    if user is None:
+        raise Failure(host.no_token())
+    session = provider.Session(host, user)
+    try:
+        login = provider.login(session.get(host.user_url())[0])
+    except provider.HostError as error:
+        raise Failure(f"the host gave no user for the token: {answer(error)}") from None
+    query = redirect_query(login, name)
+    code = (query.get("code") or [""])[0]
+    if not code:
+        raise Failure(f"GitHub's redirect holds no code; {AGAIN}")
+    try:
+        app = session.get(f"{host.base()}/app-manifests/{urllib.parse.quote(code, safe='')}/conversions",
+                          method="POST")[0]
+    except provider.HostError as error:
+        raise Failure(f"the host converted no app: {answer(error)}; {AGAIN}") from None
+    number, slug, pem = (app.get(key) for key in ("id", "slug", "pem")) if isinstance(app, dict) else (None,) * 3
+    if not isinstance(number, int) or not isinstance(slug, str) or not SLUG.fullmatch(slug) \
+            or not isinstance(pem, str) or not pem:
+        raise Failure(f"the host converted no app: malformed answer; {AGAIN}")
+    owner = provider.login(app.get("owner"))
+    if owner != login:
+        raise Failure(f"the converted app {slug} belongs to {owner}, not to {login}; {AGAIN}")
+    path = user_config()
+    key = path.parent / f"{slug}.pem"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path.parent.chmod(0o700)
+        write_private(key, pem)
+        kept = path.exists() and not names_key(path, key)
+        if not kept:
+            write_private(path, json.dumps({"app": number, "key": str(key)}, indent=2) + "\n")
+    except OSError as error:
+        raise Failure(f"cannot store the app {slug}'s key in {path.parent}: {error.strerror or error}; delete the app "
+                      f"at https://github.com/settings/apps/{slug} and {AGAIN}") from None
+    print(f"Created the app {slug}, ID {number}; its key: {key}.")
+    if kept:
+        entry = json.dumps({"app": number, "key": str(key)})
+        print(f"{path} names another app and stays. Name this one in a workspace's epicycle.json as \"agent\": "
+              f"{entry}, or in a cloud environment by the secrets EPICYCLE_APP={number} and EPICYCLE_APP_KEY, "
+              "the key's text.")
+    else:
+        print(f"{path} names it.")
+    import webbrowser
+    print(f"Install it on the workspace's repos: {install_page(slug)}")
+    webbrowser.open(install_page(slug))
     return 0
 
 

@@ -153,6 +153,14 @@ epc epic refresh <item> [-R <owner>/<repo>]
   Rewrite the epic's lists, its features with their PRs and its milestones' other open issues, and
   its status: In progress at a first task, Backlog features Todo; Done, closing it, once all merged.
 
+epc agent setup [<name>]
+  Create the agents' app on the user's GitHub account through GitHub's manifest flow in the browser:
+  <user>-epicycle, or <user>-epicycle-<name> for another workspace or a cloud environment. Its key
+  goes to $XDG_CONFIG_HOME/epicycle/<slug>.pem, mode 600, in a folder of mode 700; agent.json names
+  the app where none exists, else setup prints its ID and key path for a workspace's agent field or
+  the cloud secrets. It opens the app's install page last: install it on the workspace's repos. The
+  user runs it; the guard blocks agents.
+
 epc agent token [-R <owner>/<repo>]
   Print the token of the agents' app for the repo (default: the checkout's origin, else the
   workspace's first repo), reused until five minutes before its expiry. The app: EPICYCLE_APP and
@@ -253,6 +261,7 @@ SUMMARIES = (
     (("plan move",), "Move a feature to an epic or the backlog"),
     (("plan cancel",), "Cancel a feature"),
     (("epic refresh",), "Update epic status"),
+    (("agent setup",), "Set up the agents' app on GitHub"),
     (("agent token",), "Print the token of the agents' app"),
     (("agent env",), "Print the agent session's environment"),
     (("hook", "guard"), "Run git hooks and agent guard"),
@@ -1431,6 +1440,7 @@ def main():
     sub.add_argument("item")
     sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
     actions = commands.add_parser("agent").add_subparsers(dest="action", required=True)
+    actions.add_parser("setup").add_argument("name", nargs="?")
     actions.add_parser("token").add_argument("-R", "--repo", metavar="OWNER/REPO")
     actions.add_parser("env")
     args = parser.parse_args()
@@ -1536,6 +1546,8 @@ def dispatch(args, label):
             from epicycle import agent
             if args.action == "env":
                 return agent.env(Path.cwd())
+            if args.action == "setup":
+                return agent.setup(args.name)
             return agent.main(args.repo, Path.cwd())
         if args.command == "doctor":
             return doctor()
