@@ -64,7 +64,7 @@ NO_TOKEN = "epicycle-no-token"
 API_VALUES = {"-X", "--method", "-F", "--field", "-f", "--raw-field", "-H", "--header", "--input", "-q", "--jq",
               "-t", "--template", "-p", "--preview", "--cache", "--hostname"}
 API_PATH = re.compile(r"(?:https://[^/]+/)?/?repos/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:[/?#].*)?")
-# The kit's repo: the app's homepage and its inactive webhook's URL.
+# The kit's repo: the app's homepage.
 KIT_URL = launcher.REMOTE[:-len(".git")]
 # The permissions the app asks for.
 PERMISSIONS = {"contents": "write", "issues": "write", "pull_requests": "write", "workflows": "write",
@@ -380,11 +380,14 @@ def install_page(slug):
     return f"https://github.com/apps/{slug}/installations/new"
 
 
-def again(slug=None):
-    """The fix of a setup refused after GitHub's form, which created the app: delete it, at its settings
-    page where slug names it, then run setup again."""
-    return f"delete the app at {APPS}/{slug}, then {AGAIN}" if slug else \
-        f"delete the app GitHub created at {APPS}, then {AGAIN}"
+def again(slug=None, created=False, possibly=False):
+    """The fix of a refused setup: the rerun; where the conversion created the app, or possibly did, its
+    deletion first, at {APPS}/<slug> where slug is given, else on the user's apps page."""
+    if slug:
+        return f"delete the app at {APPS}/{slug}, then {AGAIN}"
+    if created or possibly:
+        return f"delete the app GitHub created{', if any' if possibly else ''}, at {APPS}, then {AGAIN}"
+    return AGAIN
 
 
 def author_file(app):
@@ -659,7 +662,7 @@ def manifest(login, name, redirect):
     given; GitHub redirects to redirect with the code."""
     return {"name": f"{login}-epicycle" + (f"-{name}" if name else ""),
             "description": f"Agent workflow on behalf of https://github.com/{login} via {KIT_URL}",
-            "url": KIT_URL, "hook_attributes": {"url": KIT_URL, "active": False}, "redirect_url": redirect,
+            "url": KIT_URL, "redirect_url": redirect,
             "public": True, "default_events": [], "default_permissions": dict(PERMISSIONS)}
 
 
@@ -768,11 +771,14 @@ def setup(name):
         app = session.get(f"{host.base()}/app-manifests/{urllib.parse.quote(code, safe='')}/conversions",
                           method="POST")[0]
     except provider.HostError as error:
-        raise Failure(f"the host converted no app: {answer(error)}; {again()}") from None
+        if error.status:
+            raise Failure(f"the host converted no app: {answer(error)}; {again()}") from None
+        raise Failure(f"the host's answer to the conversion went unread: {error}; {again(possibly=True)}") from None
     number, slug, pem = (app.get(key) for key in ("id", "slug", "pem")) if isinstance(app, dict) else (None,) * 3
     if not isinstance(number, int) or not isinstance(slug, str) or not SLUG.fullmatch(slug) \
             or not isinstance(pem, str) or not pem:
-        raise Failure(f"the host converted no app: malformed answer; {again()}")
+        named = slug if isinstance(slug, str) and SLUG.fullmatch(slug) else None
+        raise Failure(f"the host's answer to the conversion is unreadable; {again(named, created=True)}")
     owner = provider.login(app.get("owner"))
     if owner != login:
         raise Failure(f"the converted app {slug} belongs to {owner}, not to {login}; {again(slug)}")
@@ -791,11 +797,12 @@ def setup(name):
     print(f"Created the app {slug}, ID {number}; its key: {key}.")
     if kept:
         entry = json.dumps({"app": number, "key": str(key)})
-        print(f"{path} names another app and stays. Name this one in a workspace's epicycle.json as \"agent\": "
-              f"{entry}, or in a cloud environment by the secrets EPICYCLE_APP={number} and EPICYCLE_APP_KEY, "
-              "the key's text.")
+        print(f"Your default app stays the one in {path}.")
+        print(f"To use this app in a workspace, add \"agent\": {entry} to its epicycle.json.")
+        print(f"To use it in a cloud environment, set the secrets EPICYCLE_APP={number} and EPICYCLE_APP_KEY "
+              "to the key's text.")
     else:
-        print(f"{path} names it.")
+        print(f"Set as your default app in {path}.")
     import webbrowser
     print(f"Install it on the workspace's repos: {install_page(slug)}")
     webbrowser.open(install_page(slug))
