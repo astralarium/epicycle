@@ -6,7 +6,12 @@ attention, a comment, review or review comment by an author with write access, a
 finished, a new item by an author with write access. A body edit alone is none. Each change has its
 writer: a comment's or review's author, a state or assignee change's event actor, a box's editor in
 the body's edit history, an item's author for its opening. A change the agents' bot made is left
-out; a line of another bot's change names the bot. Finished checks count whoever pushed the head.
+out; a line of another bot's change names the bot. With the agents' app, a change by another bot whose
+app's owner has write access counts only on a feature the agents' bot owns, its feature issue's Owner
+line naming that bot, and on that feature's base: each one's feature issue and the PRs whose Closes or
+Feature line names it. A feature issue's Owner line naming the agents' bot at the start or in an edit
+since, and another login at the lists, is the change `owner <login>`, `owner none` where the line goes,
+its writer the editor who last changed the line. Finished checks count whoever pushed the head.
 After the lines of a change holding a merge, it runs `epc sync` in the workspace, then prints
 `since <time>`; a failed sync prints its error and the exit stays 0.
 
@@ -16,15 +21,17 @@ is in, an item of the start is compared, as the list holds it, with its start st
 events of one whose state or assignees changed and the edit history of one with a box checked, then
 its start state takes the list's state and assignees; any other is read through its events and its
 body's edit history, and each is read for its comments and reviews; a stamped PR's checks are read
-again, and checks still pending each interval. Only what is dated before the earliest list's time
-counts: an item stamped later is read through its events and edit history up to then, and the rest
-waits for the next lists. A repo's start read may answer after the second of the first answer; the
-first lists then also read its start items' events dated from the next second on. --since moves the
-start back: for each item stamped from that time on, its comments, reviews and events dated from
-then on count, as does each Needs attention box its body's edit history shows unchecked then and
-checked at the lists, and checks finished since. The last line's time is where a following
-`epc watch --since` resumes. The interval starts at 30 s and lengthens to 5 min over an hour of
-quiet. Network errors, server errors and rate limits are retried; another host failure exits 1.
+again, and checks still pending each interval. With the agents' app, a stamped feature issue whose
+Owner line names a login other than the agents' bot, or none, is read through its body's edit
+history for its Owner line. Only what is dated before the earliest list's time counts: an item
+stamped later is read through its events and edit history up to then, and the rest waits for the
+next lists. A repo's start read may answer after the second of the first answer; the first lists
+then also read its start items' events dated from the next second on. --since moves the start back:
+for each item stamped from that time on, its comments, reviews and events dated from then on count,
+as does each Needs attention box its body's edit history shows unchecked then and checked at the
+lists, and checks finished since. The last line's time is where a following `epc watch --since`
+resumes. The interval starts at 30 s and lengthens to 5 min over an hour of quiet. Network errors,
+server errors and rate limits are retried; another host failure exits 1.
 
 Usage: epc watch [--pr <item>...] [-R <owner>/<repo>] [--since <time>]
   without --pr: every repo of the workspace, else the checkout's, -R naming one repo alone;
@@ -42,7 +49,7 @@ import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from epicycle import body, config, items, launcher, layout, provider, workspace
+from epicycle import body, config, epic, items, launcher, layout, provider, tracking, workspace
 
 START = 30
 CEILING = 300
@@ -150,6 +157,7 @@ class Watch:
         self.session, self.given, self.targets = session, given, []
         self.began = self.since = self.window = None
         self.merged = False  # whether a line printed names a merge
+        self.bases = {}  # owner/repo, lowered -> the keys of the feature issues its owned features' Base lines name
 
     def host_time(self, moment):
         """moment, the host's time at an answer; refuses an answer without one."""
@@ -193,7 +201,7 @@ class Watch:
     def begin(self):
         """Reads each open PR's start checks after the --since lists; the lines of the changes
         dated from --since to those lists."""
-        session, lines = self.session, []
+        session, lines, self.bases = self.session, [], {}
         listed = [(target, *session.stamped(target.repo, self.given)) for target in self.targets] \
             if self.given else []
         upper = min(self.host_time(at) for _, _, at in listed) if listed else self.began
@@ -222,16 +230,28 @@ class Watch:
         with its start state, unless events is set. An item without a start state is read through its
         events from since on. With events or lower, the item is read through its events and its body's
         edit history from lower on (default since). Its comments and reviews count too. A change the
-        agents' bot made is left out."""
+        agents' bot made is left out; so is a peer bot's change on an item outside the owned features and
+        their bases, its Owner line unmoved."""
         before = None if events else target.start.get(details.number)
         history = events or lower is not None
         changes = [] if before is None else \
             self.compared(details, before, target.advanced.get(details.number, self.began), upper)
         if before is None or history:
             changes += self.read_through(details, lower or self.since, upper, history)
+        handed = self.handed(details, before.body, self.began, upper) if before is not None else \
+            self.handed(details, None, lower or self.since, upper)
+        changes += handed
         changes += [(f"{part.kind} by {part.author}", part.author) for part in self.session.parts(details, self.since)
                     if part.time < upper and self.trusted(details, part.author)]
-        whats = [what for what, writer in changes if not self.own(writer)]
+        changes = [(what, writer) for what, writer in changes if not self.own(writer)]
+        moved = any(not self.own(writer) for _, writer in handed)
+        whats, kept = [], None
+        for what, writer in changes:
+            if self.peer(details, writer):
+                kept = (moved or self.followed(details)) if kept is None else kept
+                if not kept:
+                    continue
+            whats.append(what)
         self.merged = self.merged or any(what.partition(" by ")[0] == "merged" for what in whats)
         return [self.line(details, what) for what in dict.fromkeys(whats)]
 
@@ -268,6 +288,66 @@ class Watch:
             by = checkers(edits, upper)
             changes += [self.by(f"checked {text}", by.get(text)) for text in sorted(then[0] & now[1])]
         return changes
+
+    def handed(self, details, start, lower, upper):
+        """[(`owner <login>`, its writer)] of a trusted author's feature issue, with the agents' app, whose
+        Owner line names the agents' bot at lower or in an edit from lower to upper, and another login, or
+        none, at upper; its writer the editor of the last edit changing the line. start: the body at lower,
+        else read from the edit history; the history is read only where the item's Owner line names a login
+        other than the agents' bot, or none."""
+        if self.bot is None or details.kind != "issue" or tracking.title_branch(details.title) is None \
+                or not self.trusted(details, details.author) or self.own(tracking.owner_of(details.body)):
+            return []
+        current_body, edits = self.session.body_edits(details.repo, details.number, lower)
+        owner = tracking.owner_of(body_at(current_body, edits, upper))
+        then = tracking.owner_of(start if start is not None else body_at(current_body, edits, lower))
+        owned, editor = self.own(then), None
+        for edit in edits:
+            if lower <= edit.time < upper:
+                named = tracking.owner_of(edit.body)
+                owned = owned or self.own(named)
+                editor = edit.editor if named != then else editor
+                then = named
+        return [(f"owner {owner or 'none'}", editor)] if owned and not self.own(owner) else []
+
+    def peer(self, details, writer):
+        """Whether writer is a bot of an app whose owner has write access, the agents' bot aside, with the
+        agents' app."""
+        return self.bot is not None and is_bot(writer) and not self.own(writer) and self.trusted(details, writer)
+
+    def followed(self, details):
+        """Whether details is the feature issue of a feature the agents' bot owns, or of such a feature's base,
+        or a PR whose Closes or Feature line names one."""
+        if details.kind == "issue":
+            if tracking.title_branch(details.title) is None or not self.trusted(details, details.author):
+                return False
+            issue = details
+        else:
+            issue = tracking.pull_feature(self.session, details)
+            if issue is None:
+                return False
+        return self.own(tracking.owner_of(issue.body)) or issue.key in self.based(issue.repo)
+
+    def based(self, repo):
+        """The keys of the feature issues the Base lines of repo's open feature issues the agents' bot owns
+        name, read once per lists."""
+        if repo.lower() not in self.bases:
+            issues, keys = tracking.Issues(self.session, [repo]), set()
+            for feature in issues.features():
+                if not self.own(tracking.owner_of(feature.body)):
+                    continue
+                try:
+                    named = tracking.base_named(issues, feature)
+                except workspace.Failure:
+                    continue
+                except provider.HostError as error:
+                    if error.status not in epic.GONE:
+                        raise
+                    continue
+                if named is not None and named[1] is not None:
+                    keys.add(named[1].key)
+            self.bases[repo.lower()] = keys
+        return self.bases[repo.lower()]
 
     def made(self, details, lower, upper):
         """(what, actor) of each of the item's events dated from lower to upper making a change."""
@@ -312,7 +392,7 @@ class Watch:
         """Takes every repo's list of the items stamped since the last lists, then the lines of
         their changes and of the checks pending before; updates the targets once every read
         succeeds, each compared item of the start taking its state and assignees as its start state."""
-        session = self.session
+        session, self.bases = self.session, {}
         listed = [(target, *session.stamped(target.repo, self.window)) for target in self.targets]
         upper = min(self.host_time(at) for _, _, at in listed)
         lines, kept = [], []

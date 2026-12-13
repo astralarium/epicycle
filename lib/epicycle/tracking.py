@@ -632,20 +632,29 @@ def owned_body(session, item):
     if not session.app():
         return None
     if item.kind == "pr":
-        named = membership.feature_named(item)
-        if named is None:
-            return None
-        try:
-            item = session.details(*named)
-        except provider.HostError as error:
-            if error.status not in epic.GONE:
-                raise
-            return None
-        if item.kind != "issue" or not session.trusted(item.repo, item.author):
+        item = pull_feature(session, item)
+        if item is None:
             return None
     branch = title_branch(item.title)
     held = other_owner(session, item.body) if branch else None
     return owned_elsewhere(held, branch) if held else None
+
+
+def pull_feature(session, pull):
+    """The feature issue, Details, the PR pull's Closes or Feature line names, by a trusted author; None for
+    no line, a gone item and any other item."""
+    named = membership.feature_named(pull)
+    if named is None:
+        return None
+    try:
+        found = session.details(*named)
+    except provider.HostError as error:
+        if error.status not in epic.GONE:
+            raise
+        return None
+    if found.kind != "issue" or title_branch(found.title) is None or not session.trusted(found.repo, found.author):
+        return None
+    return found
 
 
 def default_of(issues, repo, primary):
