@@ -163,6 +163,8 @@ undoes an earlier one, or a fifth round ends with one, those left go to the user
 
 Read issues and PRs through `epc issue view` and `epc pr view`; everything else is plain `gh`.
 Work on the repo's own branches. Leave the bookkeeping the conventions block lists to `epc`.
+An unmanaged repo's commits follow its own conventions, and its PR template's content goes within
+Delivers and Verification.
 
 ## Close
 

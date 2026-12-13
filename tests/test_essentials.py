@@ -422,8 +422,8 @@ class UnmanagedTermTest(unittest.TestCase):
 
     def test_development_md_states_an_unmanaged_repo_and_what_the_workspaces_entry_holds_for_it(self):
         text = " ".join((ROOT / "DEVELOPMENT.md").read_text(encoding="utf-8").split())
-        self.assertIn("A repo holding no `epicycle.json` is unmanaged: the workspace's entry for it holds its check "
-                      "and checkout commands.", text)
+        self.assertIn("A repo whose default branch holds no `epicycle.json` is unmanaged: it holds nothing for the "
+                      "kit, and the workspace's entry for it holds its check and checkout commands.", text)
 
 
 if __name__ == "__main__":
