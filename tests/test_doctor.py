@@ -130,6 +130,36 @@ class DoctorTest(KitTest):
                       result.stdout)
         self.assertNotIn(".epicycle/v0.9.0", result.stdout)
 
+    def test_epc_doctor_names_a_checkout_whose_gh_resolved_is_another_remote_s_with_its_fix(self):
+        path = self.consumer()
+        git("remote", "add", "upstream", "https://example.invalid/upstream.git", cwd=path)
+        git("config", "remote.upstream.gh-resolved", "base", cwd=path)
+        result = self.epc(path.parent.parent, "doctor", ok=False)
+        at = f"git -C {path.resolve()} config"
+        self.assertIn("epc doctor: main/consumer: gh's default repo is the remote upstream, and agents work in "
+                      f"origin; make it origin: {at} --unset-all remote.upstream.gh-resolved && "
+                      f"{at} remote.origin.gh-resolved base\n", result.stderr)
+
+    def test_epc_doctor_names_origin_s_gh_resolved_naming_another_repo_with_its_fix(self):
+        path = self.consumer()
+        git("config", "remote.origin.gh-resolved", "acme/proj", cwd=path)
+        result = self.epc(path.parent.parent, "doctor", ok=False)
+        self.assertIn("epc doctor: main/consumer: gh's default repo is acme/proj, from remote.origin.gh-resolved, "
+                      f"and agents work in origin; make it origin: git -C {path.resolve()} config "
+                      "remote.origin.gh-resolved base\n", result.stderr)
+
+    def test_epc_doctor_names_the_remote_gh_picks_among_several_holding_gh_resolved(self):
+        path = self.consumer()
+        for remote in ("fork", "github"):
+            git("remote", "add", remote, f"https://example.invalid/{remote}.git", cwd=path)
+            git("config", f"remote.{remote}.gh-resolved", "base", cwd=path)
+        git("config", "remote.origin.gh-resolved", "base", cwd=path)
+        result = self.epc(path.parent.parent, "doctor", ok=False)
+        at = f"git -C {path.resolve()} config"
+        self.assertIn("epc doctor: main/consumer: gh's default repo is the remote github, and agents work in "
+                      f"origin; make it origin: {at} --unset-all remote.github.gh-resolved && {at} --unset-all "
+                      f"remote.fork.gh-resolved && {at} remote.origin.gh-resolved base\n", result.stderr)
+
     def test_epc_doctor_names_a_missing_shim_in_a_repo_holding_epicycle_json(self):
         path = self.consumer()
         (path / ".git" / "hooks" / "pre-commit").unlink()

@@ -158,6 +158,14 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in (app / ".epicycle").iterdir()), ["v0.9.0"])
         self.assertEqual(self.log.read_text(), f"setup {main}\n")
 
+    def test_epc_convert_sets_remote_origin_gh_resolved_in_a_checkout_with_a_second_remote(self):
+        app = self.checkout(self.pinned(), self.outside / "app")
+        git("remote", "add", "upstream", "https://example.invalid/upstream.git", cwd=app)
+        self.convert(cwd=app)
+        main = app / "main" / "app"
+        self.assertEqual(git("config", "--get-regexp", r"^remote\..*\.gh-resolved$", cwd=main),
+                         "remote.origin.gh-resolved base")
+
     def test_epc_convert_moves_a_checkout_into_its_workspace_keeping_uncommitted_ignored_and_stashed_work_and_its_local_branches(self):
         app = self.checkout(self.remote(), self.outside / "app")
         (app / "src" / "code.txt").write_text("stashed\n")

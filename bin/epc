@@ -367,6 +367,7 @@ import tempfile  # noqa: E402
 from epicycle import check as kit_check  # noqa: E402
 from epicycle import harness, launcher, listing, sync, workspace, worktree  # noqa: E402
 from epicycle.launcher import release_key, short  # noqa: E402
+from epicycle.workspace import gh_default_problem  # noqa: E402
 from epicycle.check import (  # noqa: E402
     AGENTS_IMPORT, AGENTS_MD, CLAUDE_MD, CONVENTIONS, block_problems, find_blocks, first_difference, outside_code, read_lines,
     retired_block, words)
@@ -1180,8 +1181,9 @@ def host_setup(dry_run, yes=False):
 
 def workspace_doctor(workspace):
     """(problems, notices) of the workspace: its config, pin, version folder and harness; each repo's
-    primary checkout, its shims and the kit copy's leftovers and its settings on the code host; the
-    agents' app; repos pinned at another version than the workspace; unused version folders."""
+    primary checkout, its shims, the kit copy's leftovers, gh's default repo and its settings on the
+    code host; the agents' app; repos pinned at another version than the workspace; unused version
+    folders."""
     workspace = layout.Workspace(Path(workspace.root).resolve(), workspace.repos, workspace.version,
                                  workspace.commit)
     problems, tree = workspace_pin_problems(workspace)
@@ -1222,6 +1224,9 @@ def workspace_doctor(workspace):
                 notices.append(f"{rel} pins {pinned}, and the workspace {workspace.version}")
         problems += leftovers(primary, rel)
         problems += moved_worktrees(workspace, repo, rel)
+        gh_default = gh_default_problem(primary)
+        if gh_default:
+            problems.append(f"{rel}: {gh_default}")
         notices += settings_lines(workspace, repo, rel, sessions)
     found = app_lines(workspace)
     problems += found[0]

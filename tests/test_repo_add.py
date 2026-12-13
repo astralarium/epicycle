@@ -113,6 +113,14 @@ class RepoAddTest(unittest.TestCase):
                          [f"setup {ws / 'main' / 'app'}", f"setup {lib}"])
         self.assertEqual(self.epc("doctor", cwd=lib).returncode, 0)
 
+    def test_epc_repo_add_sets_remote_origin_gh_resolved_in_a_checkout_with_a_second_remote(self):
+        ws = self.workspace("app")
+        setup = f"{SETUP} && git remote add upstream https://example.invalid/upstream.git"
+        self.epc("repo", "add", self.remote("lib", config={"version": "v0.9.0", "commit": COMMITS["v0.9.0"],
+                                                           "check": "true", "checkout": {"setup": setup}}), cwd=ws)
+        self.assertEqual(git("config", "--get-regexp", r"^remote\..*\.gh-resolved$", cwd=ws / "main" / "lib"),
+                         "remote.origin.gh-resolved base")
+
     def test_epc_repo_add_writes_the_shims_in_a_new_repo_holding_epicycle_json(self):
         ws = self.workspace("app", "lib")
         self.epc("repo", "add", self.remote("plain", pinned=False), cwd=ws)

@@ -2534,6 +2534,29 @@ class SyncTest(WorktreeTestCase):
         self.assertIn(f"epc: the remote mirror of {primary} names https://example.invalid/mirror.git, and the "
                       "workspace's epicycle.json https://example.invalid/other.git; kept both", out)
 
+    def gh_resolved(self, primary):
+        return run("git", "config", "--get-regexp", r"^remote\..*\.gh-resolved$", cwd=primary, env=self.env,
+                   check=False).stdout.splitlines()
+
+    def test_epc_sync_sets_remote_origin_gh_resolved_where_a_checkout_gained_a_second_remote(self):
+        ws = self.workspace("app")
+        primary = ws / "main" / "app"
+        self.assertEqual(self.gh_resolved(primary), [])
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["repos"]["app"]["remotes"]["upstream"] = str(self.remote("upstream", own_config=False))
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        out = self.sync().stdout
+        self.assertEqual(self.gh_resolved(primary), ["remote.origin.gh-resolved base"])
+        self.assertIn(f"epc: made origin gh's default repo in {primary}", out)
+
+    def test_epc_sync_leaves_a_gh_resolved_another_remote_holds(self):
+        ws = self.workspace("app")
+        primary = ws / "main" / "app"
+        git("remote", "add", "upstream", str(self.remote("upstream", own_config=False)), cwd=primary)
+        git("config", "remote.upstream.gh-resolved", "base", cwd=primary)
+        self.sync()
+        self.assertEqual(self.gh_resolved(primary), ["remote.upstream.gh-resolved base"])
+
     def test_epc_sync_reports_a_checkout_the_config_omits_and_leaves_it_in_place(self):
         ws = self.workspace("app")
         stray = ws / "main" / "stray"
