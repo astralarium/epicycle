@@ -14,14 +14,20 @@ opens with -, a task folder's with --, which no branch folder does. A feature go
 default branch and its base hold its commits, or, through `epc worktree remove <branch>`, once the
 head of its PR closed unmerged holds them; a task once its feature branch holds them. Each goes with
 its branch, its folder's peers and the folders it leaves empty. A cancelled task, or a dropped
-merge, goes with its work (discard). A landing builds and commits the task's one commit in the task
-worktree, then fast-forwards the feature worktree to it; a landed task's finish lands nothing again,
-redoing the push, line and PR that wait; a merge builds its merge commit alike, in
-the task worktree of the task `merge`. With the agents' app, a landing in a repo on GitHub names its
-bot as author, and its push goes to the HTTPS URL of the workspace's entry with the app's token, which a
-credential helper bound to the host the push reaches gives git for that command alone. In an agent
-session without the app, or where the app gives no token, a landing's push and host steps wait. A check
-runs check.merge in a feature worktree and records the head it passed on in the branch's config.
+merge, goes with its work (discard). A landing fetches origin and fast-forwards the feature worktree
+to origin's feature branch, refusing one diverged from it; builds the task's one commit in the task
+worktree; with the agents' app, refuses a feature whose issue's Owner line names another bot; pushes
+the commit to origin's feature branch; and only then fast-forwards the feature worktree to it. A push
+refused where origin's branch moved takes one rebuild onto its new head; any other refused push keeps
+every branch as it was. A merge builds its merge commit alike, in the task worktree of the task
+`merge`, which stays where origin's branch moved. A landing origin holds whose local fast-forward
+failed, and a landed task's finish, land nothing again, redoing the steps left. With the agents' app,
+a landing in a repo on GitHub names its bot as author, and its push goes to the HTTPS URL of the
+workspace's entry with the app's token, which a credential helper bound to the host the push reaches
+gives git for that command alone; where the app gives no token, a landing refuses before its build.
+A repo without origin, and in an agent session without the app every repo, lands locally, its push
+and host steps waiting. A check runs check.merge in a feature worktree and records the head it passed
+on in the branch's config.
 """
 
 import contextlib
@@ -1335,11 +1341,10 @@ class Writer:
     """How a landing writes. All None: the user authors its commits and its push goes to origin as
     configured.
 
-    author   [name, email] of the agents' bot, its commits' author
+    author   [name, email] of the agents' bot, its commits' author; its name is the bot's login
     url      the HTTPS URL on GitHub its push goes to with token; None for none
     token    the app's installation token of that repo
-    waiting  the line of a landing whose push and host steps wait: no app in an agent session, a repo
-             the installation leaves out, or the app's failure
+    waiting  the line of a landing whose push and host steps wait: no app in an agent session
     """
 
     def __init__(self, author=None, url=None, token=None, waiting=None):
@@ -1397,48 +1402,144 @@ def pushed_to(cwd, url, env):
     return url, None
 
 
-def writer_of(ws, repo):
+def writer_of(ws, repo, rerun):
     """The Writer of a landing in ws's repo. Its workspace entry on GitHub: with the agents' app, its
-    bot and the token of the entry's repo, pushing to the entry's HTTPS URL whatever form origin takes,
-    waiting where the app gives no token; without the app, the user, waiting in an agent session. Off
-    GitHub: the user, pushing as configured. Refuses where the app's bot goes unread."""
+    bot and the token of the entry's repo, pushing to the entry's HTTPS URL whatever form origin takes;
+    without the app, the user, waiting in an agent session. Off GitHub: the user, pushing as configured.
+    Refuses where the app gives no token or its bot goes unread, naming rerun, the command landing again."""
     host, served = tracking.served(ws, repo)
     if host is not provider.PROVIDERS[0]:
         return Writer()
     try:
-        token, waiting = agent.token(served, ws.root), None
+        token = agent.token(served, ws.root)
     except agent.NoApp as error:
         return Writer(waiting=str(error)) if agent.in_session() else Writer()
     except agent.Failure as error:
-        token, waiting = None, str(error)
+        raise Failure(f"{error}; then land again: {rerun}") from None
     try:
         author = agent.author(ws.root, token)
     except agent.Failure as error:
         raise Failure(f"the agents' bot, the landing's author, went unread: {error}; land again once it reads") \
             from None
-    return Writer(author, waiting=waiting) if waiting else Writer(author, host.git_url(served), token)
+    return Writer(author, host.git_url(served), token)
 
 
-def push(primary, feature, landing_at, fix, writer):
-    """Pushes feature from its worktree at landing_at, else from primary, where the repo of primary has
-    an origin: to writer's URL with its token, origin's tracking ref and feature's upstream following,
-    else to origin; returns the failures, each ending in fix."""
-    if not has_origin(primary):
-        return []
-    cwd = landing_at if landing_at.is_dir() else primary
+def one_line(text):
+    """text's lines, blank ones dropped, joined by "; "."""
+    return "; ".join(line.strip() for line in str(text).splitlines() if line.strip())
+
+
+class Moved(Failure):
+    """A feature branch that moved under a landing's build, locally or on origin: ref, the branch as
+    named; detail, git's refusal or None."""
+
+    def __init__(self, ref, detail=None):
+        super().__init__(f"{ref} moved" + (f": {detail}" if detail else ""))
+        self.ref, self.detail = ref, detail
+
+
+def push_commit(ws, repo, feature, commit, writer):
+    """Pushes commit to origin's feature from the feature worktree, else the primary checkout, as writer
+    does: to writer's URL with its token, else to origin; origin's tracking ref and feature's upstream
+    follow. With the agents' app, first refuses a feature another bot owns (check_owner). The push's
+    Failure; None where it passed."""
+    check_owner(ws, repo, feature, writer)
+    primary, cwd = layout.path(ws, repo), layout.path(ws, repo, feature)
+    cwd = cwd if cwd.is_dir() else primary
     try:
         if writer.url is None:
-            shown("push", "-q", "-u", "origin", feature, cwd=cwd, echo=True)
-            return []
-        head = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
-        shown("push", "-q", writer.url, f"refs/heads/{feature}:refs/heads/{feature}", cwd=cwd, echo=True,
-              env=writer.push_env(cwd))
+            shown("push", "-q", "origin", f"{commit}:refs/heads/{feature}", cwd=cwd, echo=True)
+        else:
+            shown("push", "-q", writer.url, f"{commit}:refs/heads/{feature}", cwd=cwd, echo=True,
+                  env=writer.push_env(cwd))
+            shown("update-ref", f"refs/remotes/origin/{feature}", commit, cwd=cwd, echo=True)
     except Failure as error:
-        return [f"{error}; {fix}"]
-    shown("update-ref", f"refs/remotes/origin/{feature}", head, cwd=cwd, echo=True)
+        return error
     git("config", f"branch.{feature}.remote", "origin", cwd=primary)
     git("config", f"branch.{feature}.merge", f"refs/heads/{feature}", cwd=primary)
-    return []
+    return None
+
+
+def push(ws, repo, feature, fix, writer):
+    """Pushes the head of feature of ws's repo as push_commit does, where the repo has an origin; returns
+    the failures, each ending in fix."""
+    primary = layout.path(ws, repo)
+    if not has_origin(primary):
+        return []
+    error = push_commit(ws, repo, feature, git("rev-parse", f"refs/heads/{feature}", cwd=primary), writer)
+    return [f"{one_line(error)}; {fix}"] if error else []
+
+
+def diverged(primary, feature, at):
+    """The refusal of feature, its feature worktree at at, holding commits origin's feature lacks while
+    origin's holds commits it lacks; the user keeps them on a branch and moves feature back."""
+    lacked = git("rev-list", "--reverse", f"refs/heads/{feature}", "--not", f"refs/remotes/origin/{feature}",
+                 cwd=primary).split()
+    keep = shlex.join(["git", "-C", str(primary), "branch", f"{feature}-local", feature])
+    reset = shlex.join(["git", "-C", str(at), "reset", "--keep", f"origin/{feature}"])
+    return (f"{feature} and origin/{feature} diverged: {feature} holds {', '.join(c[:12] for c in lacked)}, which "
+            f"origin's lacks; the user keeps them on a branch and moves {feature} back: {keep}, then {reset}; their "
+            "change lands again through a task")
+
+
+def follow_origin(repo, primary, feature, landing_at, rerun):
+    """Fetches origin and fast-forwards feature in its feature worktree at landing_at where origin's
+    feature holds it ahead; refuses a feature diverged from origin's. A branch origin lacks stays.
+    rerun: the command landing again once origin answers."""
+    try:
+        git("fetch", "-q", "--prune", "origin", cwd=primary)
+    except Failure as error:
+        raise Failure(f"{one_line(error)}; {feature} stays as it is: land again once origin answers: {rerun}") \
+            from None
+    remote, local = f"refs/remotes/origin/{feature}", f"refs/heads/{feature}"
+    if not has_ref(primary, remote) or is_ancestor(primary, remote, local):
+        return
+    if not is_ancestor(primary, local, remote):
+        raise Failure(diverged(primary, feature, landing_at))
+    check_feature_worktree(repo, feature, landing_at)
+    shown("merge", "-q", "--ff-only", remote, cwd=landing_at, echo=True)
+
+
+def origin_moved(primary, feature, parent):
+    """Whether origin's feature, fetched again, holds commits parent, the head a refused push built on,
+    lacks."""
+    try:
+        git("fetch", "-q", "--prune", "origin", cwd=primary)
+    except Failure:
+        return False
+    remote = f"refs/remotes/origin/{feature}"
+    return has_ref(primary, remote) and not is_ancestor(primary, remote, parent)
+
+
+def unmoved(primary, feature, landing_at, commit, error, rerun):
+    """The failure of the fast-forward of feature, in its feature worktree at landing_at, to commit, which
+    origin's feature holds already; rerun: the command finishing the landing."""
+    held = f"{one_line(error)}; origin/{feature} holds the landing {commit[:12]}"
+    if git("rev-list", "-1", f"refs/heads/{feature}", "--not", f"refs/remotes/origin/{feature}", cwd=primary):
+        return f"{held}: {diverged(primary, feature, landing_at)}; then finish it: {rerun}"
+    return (f"{held}, and {feature} stays behind it: the user clears what blocks the fast-forward in {landing_at}, "
+            f"then finish it: {rerun}")
+
+
+def check_owner(ws, repo, feature, writer):
+    """Refuses, with the agents' app, a feature whose issue's Owner line names another bot than
+    writer's; an issue unread warns."""
+    if not writer.author:
+        return
+    try:
+        held = tracking.owner(ws, repo, feature)
+    except (provider.HostError, Failure) as error:
+        print(f"epc: the Owner line of {feature} went unread: {error}; landing as its owner", flush=True)
+        return
+    if held is not None and held.lower() != writer.author[0].lower():
+        raise Failure(f"{held} owns {feature}, its feature issue's Owner line says; leave it, or take it over: "
+                      f"epc worktree add {shlex.quote(feature)} --take")
+
+
+def pushed(primary, feature, commit):
+    """Whether origin's feature, as the repo of primary holds it, holds commit."""
+    ref = f"refs/remotes/origin/{feature}"
+    return has_ref(primary, ref) and is_ancestor(primary, commit, ref)
 
 
 def unpushed(primary, feature):
@@ -1447,25 +1548,53 @@ def unpushed(primary, feature):
     return not has_ref(primary, ref) or git("rev-list", "-1", f"refs/heads/{feature}", "--not", ref, cwd=primary) != ""
 
 
-def landed_commit(primary, repo, feature, task):
-    """The newest commit on the first parents of feature in the repo of primary, past its landing
-    branch and base (landed_refs), holding the trailer Task: <task>; None for none or a repo without
-    the branch."""
+def landed_commit(ws, repo, feature, task):
+    """The newest commit on the first parents of feature in ws's repo, past its landing branch and base
+    (landed_refs), holding the trailer Task: <task>; else, origin fetched, that commit of origin's
+    feature where it makes the change of task's branch (same_change): this workspace's landing whose
+    local move failed. None for none or a repo without the branch."""
+    primary = layout.path(ws, repo)
     if not has_ref(primary, f"refs/heads/{feature}"):
         return None
     refs = landed_refs(primary, repo, feature, None)[0]
     found = [commit for named, commit, _ in tracking.landings(primary, refs, feature) if named == task]
+    if found:
+        return found[-1]
+    branch, remote = task_branch(feature, task), f"refs/remotes/origin/{feature}"
+    if not has_origin(primary) or not has_ref(primary, f"refs/heads/{branch}"):
+        return None
+    with contextlib.suppress(Failure):
+        git("fetch", "-q", "--prune", "origin", cwd=primary)
+    if not has_ref(primary, remote):
+        return None
+    found = [commit for named, commit, _ in tracking.landings(primary, refs, feature, remote)
+             if named == task and same_change(primary, feature, branch, commit)]
     return found[-1] if found else None
 
 
+def same_change(primary, feature, branch, commit):
+    """Whether commit, a landing on feature, makes the change the task branch makes since its fork point
+    from feature, by their patch IDs."""
+    try:
+        start = task_start(primary, feature, branch)
+    except Failure:
+        return False
+    wanted = patch_id(primary, raw("diff-tree", "-p", "-U0", "--binary", start, f"refs/heads/{branch}", cwd=primary))
+    made = patch_id(primary, raw("diff-tree", "-p", "-U0", "--binary", f"{commit}^", commit, cwd=primary))
+    return wanted != b"" and made == wanted
+
+
 def land_task(ws, task, message, feature, opening=None):
-    """Lands task on its feature branch as one commit with the trailer Task: <task>: builds it in
-    the task worktree, fast-forwards the feature worktree to it, pushes the feature branch, checks
-    the task's line on the feature issue, opens the feature's PR where it has none, a patch's
-    without the issue, its body as opening gives it, and removes the task folder as remove does. A
-    feature that moves during the build takes one rebuild onto its new head. A failed build puts the
-    task worktree back on its branch, the feature branch unchanged. Prints each git command that
-    changes a ref, the index or a worktree."""
+    """Lands task on its feature branch as one commit with the trailer Task: <task>: takes origin's
+    feature (follow_origin), builds the commit in the task worktree, refuses a feature another bot
+    owns (check_owner), pushes the commit to origin's feature, fast-forwards the feature worktree to
+    it, checks the task's line on the feature issue, opens the feature's PR where it has none, a
+    patch's without the issue, its body as opening gives it, and removes the task folder as remove
+    does. A repo without origin, or a writer waiting, lands locally. A feature that moves during the
+    build, locally or on origin, takes one rebuild onto its new head. A failure puts the task worktree
+    back on its branch, the feature branch unchanged, unless origin holds the landing: then the task
+    worktree stays at it for the finish that removes it. Prints each git command that changes a ref, the
+    index or a worktree."""
     repo = task_repo(ws, feature, task)
     primary = layout.path(ws, repo)
     checkout, landing_at = layout.path(ws, repo, feature, task), layout.path(ws, repo, feature)
@@ -1481,8 +1610,11 @@ def land_task(ws, task, message, feature, opening=None):
     check_landing(repo, feature, checkout, landing_at)
     if not git("diff", "--stat", task_start(primary, feature, branch), f"refs/heads/{branch}", cwd=primary):
         raise Failure(f"{branch} holds no changes to land")
-    author = writer_of(ws, repo)
+    author = writer_of(ws, repo, rerun)
+    remote = has_origin(primary) and not author.waiting
     for rebuild in (False, True):
+        if remote:
+            follow_origin(repo, primary, feature, landing_at, rerun)
         head = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
         try:
             commit = build(ws, repo, primary, checkout, feature, branch, paragraphs, author)
@@ -1493,25 +1625,66 @@ def land_task(ws, task, message, feature, opening=None):
             raise Failure(f"{error}; {feature} stays at {head[:12]}: merge {feature} into {branch} in {checkout}, "
                           f"fix it there, then land again: {rerun}") from None
         try:
-            shown("merge", "-q", "--ff-only", commit, cwd=landing_at, echo=True)
+            settle(ws, repo, feature, task, head, commit, remote, author, rerun)
             break
-        except Failure as error:
+        except Moved as error:
             restore(checkout, branch)
             if rebuild:
-                raise Failure(f"{error}; {feature} moved again: land again: {rerun}") from None
-            print(f"epc: {feature} moved; building the task again onto its new head")
+                detail = f": {error.detail}" if error.detail else ""
+                raise Failure(f"{error.ref} moved again after the rebuild{detail}; {feature} stays at "
+                              f"{git('rev-parse', f'refs/heads/{feature}', cwd=primary)[:12]}, the task in "
+                              f"{checkout}: land again: {rerun}") from None
+            print(f"epc: {error}; building the task again onto its new head", flush=True)
+        except BaseException:
+            if not pushed(primary, feature, commit):
+                restore(checkout, branch)
+            raise
     print(f"epc: landed task {task} on {feature} as {commit[:12]}")
-    return after_landing(ws, repo, feature, task, commit, tracking.summary(message), opening, True, True, author)
+    return after_landing(ws, repo, feature, task, commit, tracking.summary(message), opening,
+                         not remote and has_origin(primary), True, author)
+
+
+def settle(ws, repo, feature, task, head, commit, remote, writer, rerun):
+    """Moves feature of ws's repo from head to commit, task's landing built on it: where remote, first
+    pushes commit to origin's feature (push_commit); then fast-forwards the feature worktree to it.
+    Raises Moved where feature, or origin's on a refused push, moved off head; a push otherwise refused
+    fails naming rerun, a fast-forward failing after the push the command finishing task (unmoved)."""
+    primary, landing_at = layout.path(ws, repo), layout.path(ws, repo, feature)
+    if git("rev-parse", f"refs/heads/{feature}", cwd=primary) != head:
+        raise Moved(feature)
+    if remote:
+        error = push_commit(ws, repo, feature, commit, writer)
+        if error and origin_moved(primary, feature, head):
+            raise Moved(f"origin/{feature}", one_line(error))
+        if error:
+            raise Failure(f"{one_line(error)}; {feature} and the task stay as they were: once origin takes the "
+                          f"push, land again: {rerun}")
+    try:
+        shown("merge", "-q", "--ff-only", commit, cwd=landing_at, echo=True)
+    except Failure as error:
+        if not remote:
+            raise Moved(feature, one_line(error)) from None
+        raise Failure(unmoved(primary, feature, landing_at, commit, error, tracking.finish_command(task, feature))) \
+            from None
 
 
 def finish_landed(ws, repo, task, feature, commit, opening=None):
-    """Finishes task of ws's repo, landed on feature as commit, landing nothing again: pushes feature
-    where origin lacks its head, checks the task's line, opens the PR and removes a task folder left."""
+    """Finishes task of ws's repo, landed on feature as commit, landing nothing again: takes origin's
+    feature (follow_origin), pushes feature where origin lacks its head, checks the task's line, opens
+    the PR and removes a task folder left, a clean task worktree on its branch put at commit where
+    commit makes its branch's change (same_change)."""
     primary = layout.path(ws, repo)
     print(f"epc: task {task} landed on {feature} as {commit[:12]} already")
     title = tracking.summary(git("log", "-1", "--no-show-signature", "--format=%B", commit, cwd=primary))
-    return after_landing(ws, repo, feature, task, commit, title, opening, unpushed(primary, feature), False,
-                         writer_of(ws, repo))
+    rerun = tracking.finish_command(task, feature, None, opening and tracking.SECTIONS, opening and opening.given)
+    writer = writer_of(ws, repo, rerun)
+    if has_origin(primary) and not writer.waiting:
+        follow_origin(repo, primary, feature, layout.path(ws, repo, feature), rerun)
+    checkout, branch = layout.path(ws, repo, feature, task), task_branch(feature, task)
+    if (checkout / ".git").exists() and git("rev-parse", "HEAD", cwd=checkout) != commit \
+            and not git("status", "--porcelain", cwd=checkout) and same_change(primary, feature, branch, commit):
+        shown("switch", "-q", "--detach", commit, cwd=checkout, echo=True)
+    return after_landing(ws, repo, feature, task, commit, title, opening, unpushed(primary, feature), False, writer)
 
 
 def after_landing(ws, repo, feature, task, commit, title, opening, pushing, built, writer):
@@ -1526,8 +1699,8 @@ def after_landing(ws, repo, feature, task, commit, title, opening, pushing, buil
             f"the task's line and PR of {feature} wait"
         failed = [f"{held}: {writer.waiting}; then rerun {rerun}"]
     elif pushing:
-        failed = push(primary, feature, landing_at,
-                      f"the push of {feature} waits, its task's line and PR with it: {rerun}", writer)
+        failed = push(ws, repo, feature, f"the push of {feature} waits, its task's line and PR with it: {rerun}",
+                      writer)
     else:
         failed = []
     if not failed:
@@ -1570,12 +1743,13 @@ def merge_message(base, feature):
 
 
 def merge(feature, base=None, repos=(), resume=False, cwd=None, abort=False):
-    """Takes base's new commits into feature: merges base with --no-ff in the task worktree of the
-    task merge, checks the merge and lands it as land_merge does. A conflict, or a failing check,
-    stops with the task worktree holding the merge; resume checks and lands the merge committed
-    there, abort drops it (abort_merge). The merge holds no line on the feature issue: its commit
-    carries no Task trailer. A feature holding base already, its head a merge on no ref of origin, is
-    pushed: a landed merge's push redone. Refuses a missing or unclean feature worktree before the task's cut."""
+    """Takes base's new commits into feature: takes origin's feature (follow_origin), merges base with
+    --no-ff in the task worktree of the task merge, checks the merge and lands it as land_merge does. A
+    conflict, or a failing check, stops with the task worktree holding the merge; resume checks and
+    lands the merge committed there, abort drops it (abort_merge). The merge holds no line on the
+    feature issue: its commit carries no Task trailer. A feature holding base already, its head a merge
+    on no ref of origin, is pushed: a landed merge's push redone. Refuses a missing or unclean feature
+    worktree before the task's cut."""
     ws = load(cwd)
     if resume or abort:
         if base is not None or repos:
@@ -1583,7 +1757,7 @@ def merge(feature, base=None, repos=(), resume=False, cwd=None, abort=False):
         if abort:
             return abort_merge(ws, feature)
         repo = task_repo(ws, feature, MERGE_TASK)
-        return land_merge(ws, repo, feature, False, writer_of(ws, repo))
+        return land_merge(ws, repo, feature, False, writer_of(ws, repo, continue_command(feature)))
     chosen = chosen_repos(ws, list(repos), cwd or Path.cwd())
     if len(chosen) > 1:
         raise Failure(f"a merge changes one repo; name one of {', '.join(chosen)}")
@@ -1595,7 +1769,11 @@ def merge(feature, base=None, repos=(), resume=False, cwd=None, abort=False):
     if not has_ref(primary, f"refs/heads/{feature}"):
         raise Failure(f"{repo} holds no branch {feature}; add the feature first: "
                       f"epc worktree add {feature} --repo {repo}")
-    if has_origin(primary):
+    rerun = shlex.join(["epc", "worktree", "merge", feature, *([base] if base else []), "--repo", repo])
+    author = writer_of(ws, repo, rerun)
+    if has_origin(primary) and not author.waiting:
+        follow_origin(repo, primary, feature, layout.path(ws, repo, feature), rerun)
+    elif has_origin(primary):
         git("fetch", "-q", "--prune", "origin", cwd=primary)
     name, ref = merge_base_of(ws, repo, primary, feature, base)
     if is_ancestor(primary, ref, f"refs/heads/{feature}"):
@@ -1605,12 +1783,11 @@ def merge(feature, base=None, repos=(), resume=False, cwd=None, abort=False):
                                                             cwd=primary):
             raise Failure(f"{feature} of {repo} holds {name} already; nothing to merge")
         print(f"epc: {feature} of {repo} holds {name} already; pushing it")
-        failed = push_merged(ws, repo, feature, name, writer_of(ws, repo))
+        failed = push_merged(ws, repo, feature, name, author)
         if failed:
             raise Failure("; ".join(failed))
         return 0
     check_feature_worktree(repo, feature, layout.path(ws, repo, feature))
-    author = writer_of(ws, repo)
     failed = add_task(ws, repo, feature, MERGE_TASK)
     checkout = layout.path(ws, repo, feature, MERGE_TASK)
     if failed:
@@ -1652,12 +1829,26 @@ def abort_merge(ws, feature):
     return 0
 
 
+def continue_command(feature):
+    return f"epc worktree merge --continue {shlex.quote(feature)}"
+
+
+def merge_redo(checkout, base, feature, ref):
+    """The redo of the merge of base, at ref, in the task worktree at checkout on the head of feature."""
+    redo = [["reset", "-q", "--hard", feature], ["merge", "--no-ff", "-m", merge_message(base, feature), ref]]
+    return ("merge again on its head: " + " && ".join(shlex.join(["git", "-C", str(checkout), *args]) for args in redo)
+            + f", then land it: {continue_command(feature)}")
+
+
 def land_merge(ws, repo, feature, checked, writer):
     """Lands the task branch of the merge on feature: names the author of writer, the landing's Writer,
-    on the merge commit, fast-forwards the feature worktree to it, pushes the feature branch as writer
-    does and removes the task folder as remove does. Refuses unless the branch holds one merge commit
-    on feature whose second parent sits on the merged base, then one whose check fails; checked: the
-    merge's check already ran. A writer waiting skips the push (push_merged)."""
+    on the merge commit, pushes it to origin's feature (push_commit), fast-forwards the feature worktree
+    to it and removes the task folder as remove does. Where unchecked, takes origin's feature first
+    (follow_origin); a merge commit holding the base that feature holds then finishes, removing the task
+    folder. Refuses unless the branch holds one merge commit on the head of feature whose second parent
+    sits on the merged base, then one whose check fails; checked: the merge's check already ran. A push
+    refused where origin's feature moved takes origin's and names the redo; any refusal keeps the task
+    folder. A repo without origin, or a writer waiting, lands locally (push_merged)."""
     primary = layout.path(ws, repo)
     checkout, landing_at = layout.path(ws, repo, feature, MERGE_TASK), layout.path(ws, repo, feature)
     branch = task_branch(feature, MERGE_TASK)
@@ -1670,15 +1861,21 @@ def land_merge(ws, repo, feature, checked, writer):
         raise Failure(f"{branch} of {repo} names no merged base; drop it: "
                       f"epc worktree merge --abort {shlex.quote(feature)}")
     ref = base_of(primary, repo, base)[1]
+    remote = has_origin(primary) and not writer.waiting
+    if remote and not checked:
+        follow_origin(repo, primary, feature, landing_at, continue_command(feature))
+    held = git("rev-list", "--parents", "-n", "1", f"refs/heads/{branch}", cwd=primary).split()
+    if len(held) == 3 and is_ancestor(primary, ref, held[0]) and is_ancestor(primary, held[0], f"refs/heads/{feature}"):
+        print(f"epc: the merge of {base} landed on {feature} as {held[0][:12]} already")
+        remove_folders(ws, [feature], MERGE_TASK, echo=True, landed=True)
+        return 0
     commits = git("rev-list", "--first-parent", f"refs/heads/{feature}..refs/heads/{branch}", cwd=primary).splitlines()
     merged = commits[-1] if commits else None
     parents = git("rev-list", "--parents", "-n", "1", merged, cwd=primary).split()[1:] if merged else []
     feature_head = git("rev-parse", f"refs/heads/{feature}", cwd=primary)
     if len(parents) != 2 or parents[0] != feature_head or not is_ancestor(primary, parents[1], ref):
-        redo = [["reset", "-q", "--hard", feature], ["merge", "--no-ff", "-m", merge_message(base, feature), ref]]
-        raise Failure(f"{branch} holds no merge of {base} on the head of {feature}; merge again on its head: "
-                      + " && ".join(shlex.join(["git", "-C", str(checkout), *args]) for args in redo)
-                      + f", then land it: epc worktree merge --continue {shlex.quote(feature)}")
+        raise Failure(f"{branch} holds no merge of {base} on the head of {feature}; "
+                      + merge_redo(checkout, base, feature, ref))
     if len(commits) > 1:
         raise Failure(f"{branch} holds {len(commits)} commits on {feature}, which takes the merge commit alone; fold "
                       f"the rest into it: git -C {checkout} reset --soft {merged[:12]} && "
@@ -1692,9 +1889,23 @@ def land_merge(ws, repo, feature, checked, writer):
                           f"git -C {checkout} add -A && git -C {checkout} commit --amend --no-edit, then land it: "
                           f"epc worktree merge --continue {shlex.quote(feature)}") from None
     commit = authored(checkout, feature, branch, commit, writer)
-    shown("merge", "-q", "--ff-only", commit, cwd=landing_at, echo=True)
+    if remote:
+        error = push_commit(ws, repo, feature, commit, writer)
+        if error and origin_moved(primary, feature, feature_head):
+            follow_origin(repo, primary, feature, landing_at, continue_command(feature))
+            raise Failure(f"origin/{feature} moved: {one_line(error)}; the merge stays in {checkout}: "
+                          + merge_redo(checkout, base, feature, ref))
+        if error:
+            raise Failure(f"{one_line(error)}; {feature} and the merge in {checkout} stay as they were: once origin "
+                          f"takes the push, land it again: {continue_command(feature)}")
+    try:
+        shown("merge", "-q", "--ff-only", commit, cwd=landing_at, echo=True)
+    except Failure as error:
+        if not remote:
+            raise
+        raise Failure(unmoved(primary, feature, landing_at, commit, error, continue_command(feature))) from None
     print(f"epc: landed the merge of {base} on {feature} as {commit[:12]}")
-    failed = push_merged(ws, repo, feature, base, writer)
+    failed = [] if remote else push_merged(ws, repo, feature, base, writer)
     try:
         remove_folders(ws, [feature], MERGE_TASK, echo=True, landed=True)
     except Failure as error:
@@ -1710,7 +1921,7 @@ def push_merged(ws, repo, feature, base, writer):
     rerun = shlex.join(["epc", "worktree", "merge", feature, base, "--repo", repo])
     if writer.waiting:
         return [f"{feature} stays unpushed: {writer.waiting}; then push it: {rerun}"]
-    return push(layout.path(ws, repo), feature, layout.path(ws, repo, feature), f"push it: {rerun}", writer)
+    return push(ws, repo, feature, f"push it: {rerun}", writer)
 
 
 def authored(checkout, feature, branch, commit, writer):

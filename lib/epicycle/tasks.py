@@ -13,12 +13,12 @@ Planned. A checked task, a cancelled one and a patch's task, which has no line, 
 Start reads the feature branch from the title of the task's issue, a given branch checked against
 it, and adds the task worktree from the branch's head (worktree.add_task), its line In progress; a
 given branch starts it where the issue goes unread, warning. Finish lands it (worktree.land_task); a
-landed task, its trailer on the feature branch, lands nothing again (worktree.finish_landed).
-Cancel drops its task worktree and branch (worktree.discard), then strikes its line
-`- ~~<task> <title>~~: Cancelled: <reason>`. A patch's task, <repo>#0.1, has no issue: its branch is
-given, else read from its one task folder; its first landing opens its PR holding the sections of
---file and the Epic line of --epic; its cancel comments the reason on its PR closed unmerged
-and drops the patch's worktrees and branches with the task's.
+landed task, its trailer on the feature branch or origin's, lands nothing again
+(worktree.finish_landed). Cancel drops its task worktree and branch (worktree.discard), then strikes
+its line `- ~~<task> <title>~~: Cancelled: <reason>`. A patch's task, <repo>#0.1, has no issue: its
+branch is given, else read from its one task folder; its first landing opens its PR holding the
+sections of --file and the Epic line of --epic; its cancel comments the reason on its PR closed
+unmerged and drops the patch's worktrees and branches with the task's.
 
 View prints a task's context in one read: its line, feature issue, open or closed, and base, its
 worktree, task branch and review range since its last recorded round, its section, its task review's
@@ -430,11 +430,11 @@ def check_trailers(task, branch, message, path=None, epic_name=None):
 def finish(task, message=None, branch=None, path=None, epic_name=None, cwd=None):
     """Lands task on its feature branch as one commit (worktree.land_task), the branch read as start
     reads it, else from the one task folder of a patch's task or of a task whose issue went unread,
-    warning; a task whose trailer the branch holds lands nothing again (worktree.finish_landed). A
-    patch's landing that opens its PR writes into it the sections of the file at path and the epic
-    epic_name names (opening). Refuses a message holding a Task: trailer, path or epic_name for a
-    feature's task, a cancelled or blocked task, a task yet to land without its task folder or without
-    message. The exit status."""
+    warning; a task whose trailer the branch or origin's holds lands nothing again
+    (worktree.finish_landed). A patch's landing that opens its PR writes into it the sections of the
+    file at path and the epic epic_name names (opening). Refuses a message holding a Task: trailer,
+    path or epic_name for a feature's task, a cancelled or blocked task, a task yet to land without its
+    task folder or without message. The exit status."""
     check_trailers(task, branch, message, path, epic_name)
     ws = worktree.load(cwd)
     repo = task_repo_named(ws, task)
@@ -464,7 +464,7 @@ def finish(task, message=None, branch=None, path=None, epic_name=None, cwd=None)
                           f"epc task add {tracking.fix_item(ws, issue)} --title <title>")
         if held is not None:
             blocked(task, held[3])
-    commit = worktree.landed_commit(layout.path(ws, repo), repo, branch, task)
+    commit = worktree.landed_commit(ws, repo, branch, task)
     if unread is not None:
         then = f"{task} lands on {branch}" if commit is None else f"{task} on {branch} stays"
         print(unread_note(unread, task, then, tracking.finish_command(task, branch)), flush=True)

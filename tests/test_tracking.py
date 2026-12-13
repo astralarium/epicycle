@@ -485,7 +485,8 @@ class TrackingTest(HostCase):
         self.assertEqual(run.stdout.count("repo#18.1"), 2)
         self.assertEqual(self.host.writes, [])
 
-    def test_epc_sync_joins_the_missing_pr_to_the_newest_unchecked_task_a_local_landing_included(self):
+    def test_epc_sync_joins_the_missing_pr_to_the_newest_unchecked_task_a_landing_in_an_agent_session_without_the_app_included(
+            self):
         self.workspace("repo")
         self.feature_issue(body="## Tasks\n\n- [ ] repo#18.1 First: Planned\n- [ ] repo#18.2 Second: Planned")
         self.task()
@@ -494,11 +495,8 @@ class TrackingTest(HostCase):
         first = self.landed()
         self.host.down(False)
         self.task("2")
-        primary = self.ws / "main" / "repo"
-        url = git("remote", "get-url", "origin", cwd=primary)
-        git("remote", "set-url", "origin", str(self.ws / "gone.git"), cwd=primary)
-        self.epc("task", "finish", "repo#18.2", "feat/x", "-m", "feat: add the second", ok=False)
-        git("remote", "set-url", "origin", url, cwd=primary)
+        self.epc("task", "finish", "repo#18.2", "feat/x", "-m", "feat: add the second", ok=False,
+                 env={"EPICYCLE_AGENT": "1"})
         self.host.writes.clear()
         run = self.epc("sync")
         self.assertIn(self.unchecked("repo#18.1", first), run.stdout)
@@ -610,29 +608,35 @@ class TrackingTest(HostCase):
         self.assertEqual(run.stdout.count("landed as"), 1, run.stdout)
         self.assertIn(self.unchecked("repo#18.2", commit, "feat/y"), run.stdout)
 
-    def test_a_landing_whose_push_fails_names_epc_task_finish_task(self):
+    def test_a_landing_whose_push_origin_refuses_keeps_the_task_worktree_and_its_line_in_progress_naming_epc_task_finish_in_one_line(
+            self):
         self.workspace("repo")
         self.feature_issue()
-        self.task()
-        git("remote", "set-url", "origin", str(self.ws / "gone.git"), cwd=self.ws / "main" / "repo")
+        checkout = self.task()
+        head = git("rev-parse", "feat/x", cwd=self.ws / "main" / "repo")
+        hook = self.ws / ".remotes" / "repo.git" / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\necho 'the remote refuses every push' >&2\nexit 1\n")
+        hook.chmod(0o755)
         run = self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first", ok=False)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertTrue(run.stderr.startswith("epc task finish: git -C "), run.stderr)
-        self.assertTrue(run.stderr.endswith("; the push of feat/x waits, its task's line and PR with it: "
-                                            "epc task finish repo#18.1 feat/x\n"), run.stderr)
+        self.assertTrue(run.stderr.endswith("; feat/x and the task stay as they were: once origin takes the push, "
+                                            "land again: epc task finish repo#18.1 feat/x -m <message>\n"), run.stderr)
         self.assertEqual(self.body(), "## Tasks\n\n- [ ] repo#18.1 First: In progress (`task/feat/x/repo-18.1`)")
-        self.assertFalse((self.ws / ".tasks" / "feat-x" / "repo-18.1").exists())
+        self.assertEqual(git("rev-parse", "feat/x", cwd=self.ws / "main" / "repo"), head)
+        self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/repo-18.1")
 
-    def test_epc_task_finish_after_a_failed_push_pushes_the_feature_branch_checks_its_line_and_opens_its_pr(self):
+    def test_epc_task_finish_of_a_task_landed_in_an_agent_session_without_the_app_pushes_the_feature_branch_checks_its_line_and_opens_its_pr(
+            self):
         self.workspace("repo")
         self.feature_issue()
         self.task()
-        primary = self.ws / "main" / "repo"
-        git("remote", "set-url", "origin", str(self.ws / "gone.git"), cwd=primary)
-        self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first", ok=False)
-        git("remote", "set-url", "origin", str(self.ws / ".remotes" / "repo.git"), cwd=primary)
+        self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first", ok=False,
+                 env={"EPICYCLE_AGENT": "1"})
         head = self.landed()
+        self.assertEqual(self.body(), "## Tasks\n\n- [ ] repo#18.1 First: In progress (`task/feat/x/repo-18.1`)")
         run = self.epc("task", "finish", "repo#18.1", "feat/x")
-        self.assertIn(" push -q -u origin feat/x\n", run.stdout)
+        self.assertRegex(run.stdout, r" push -q origin [0-9a-f]{40}:refs/heads/feat/x\n")
         self.assertEqual(git("rev-parse", "refs/heads/feat/x", cwd=self.ws / ".remotes" / "repo.git")[:12], head)
         self.assertEqual(self.landed(), head)
         self.assertEqual(self.body(), f"## Tasks\n\n- [x] repo#18.1 First: {head}")
@@ -749,7 +753,8 @@ class FeaturePullTest(HostCase):
         self.assertTrue(pull["draft"])
         self.assertEqual(pull["head"]["ref"], "feat/x")
         self.assertIn("owner/repo#19 opened: draft PR of feat/x into main", run.stdout)
-        self.assertLess(run.stdout.index("push -q -u origin feat/x"), run.stdout.index("owner/repo#19 opened"))
+        self.assertLess(run.stdout.index(":refs/heads/feat/x\n"), run.stdout.index("owner/repo#19 opened"))
+        self.assertIn(" push -q origin ", run.stdout)
 
     def test_the_prs_title_is_the_branchs_type_and_the_issues_summary(self):
         self.workspace("repo")

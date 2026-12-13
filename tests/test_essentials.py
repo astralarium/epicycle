@@ -235,7 +235,14 @@ class EssentialsTest(KitTest):
         self.assertIn("An existing branch, local or origin's, is taken as it is; a new one, named `<type>/<slug>` "
                       "with a commit type, starts at --base (default: the feature issue's Base line, else origin's "
                       "default branch).", text)
-        self.assertIn("checks its line, pushes the branch, opens the feature's draft PR", " ".join(header().split()))
+        self.assertIn("then checks its line, opens the feature's draft PR", " ".join(header().split()))
+
+    def test_the_bin_epc_header_states_that_a_landing_pushes_before_the_local_branch_moves(self):
+        text = " ".join(header().split())
+        self.assertIn("Finish fast-forwards the branch to origin's and lands the task as one checked commit of "
+                      "<message> with `Task: <task>`: it pushes the commit to origin's branch before the local "
+                      "branch moves", text)
+        self.assertIn("It takes origin's branch, commits and pushes as finish does", text)
 
     def test_the_header_names_ask_done_name_answer_and_issue_decide(self):
         text = " ".join(header().split())

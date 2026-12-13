@@ -65,10 +65,11 @@ epc worktree add (<item> | <branch>) [--base <ref>] [--repo <name>[,…]]… [--
 epc worktree merge [--continue | --abort] <feature branch> [<base>] [--repo <name>]
 epc worktree check <branch> [--repo <name>[,…]]…
   Land a checked merge of <base> (default: the PR's base, else the feature's) in a task folder; on a
-  conflict, commit the resolution and rerun with --continue, or drop it with --abort. It commits and
-  pushes as finish does, then removes the task folder; a failure keeps it. A rerun pushes a landed
-  merge origin lacks. Check runs check.merge in each feature worktree of <branch> (default: each
-  repo's), clean and on it, recording its head.
+  conflict, commit the resolution and rerun with --continue, or drop it with --abort. It takes
+  origin's branch, commits and pushes as finish does, then removes the task folder; a failure keeps
+  it, a move of origin's branch naming the redo. A rerun pushes a landed merge origin lacks. Check
+  runs check.merge in each feature worktree of <branch> (default: each repo's), clean and on it,
+  recording its head.
 
 epc worktree remove (<branch>... | <task> [<branch>])
   Remove each feature folder, or the task folder, with its peers and branch, a patch's `<repo>#0.1`
@@ -87,15 +88,18 @@ epc task view <task> [<branch>]
   worktree, branch, range since its last review round, rulings and Decisions of its feature and
   epic; a checked task's commit; a patch's PR and the Decisions of the epic the PR names. Start adds
   `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>` from the head of
-  the branch its issue's title names, its line In progress. Finish lands it as one checked commit of
-  <message> with `Task: <task>`, checks its line, pushes the branch, opens the feature's draft PR
-  and removes the task folder; for a landed task it lands nothing and redoes those steps left
-  undone. With the agents' app, the commit's author is its bot and a push to github.com carries its
-  token over HTTPS; in an agent session (EPICYCLE_AGENT) without it, push and host steps wait and
-  finish exits 1. Cancel drops the task folder and branch with their work and strikes its line,
-  `Cancelled: <reason>`. A patch's `<repo>#0.1` takes its <branch>. Its first finish opens its PR
-  with --file's sections, as pr body writes them, and --epic's Epic line; its cancel drops the
-  patch, commenting the reason on its PR closed unmerged.
+  the branch its issue's title names, its line In progress. Finish fast-forwards the branch to
+  origin's and lands the task as one checked commit of <message> with `Task: <task>`: it pushes the
+  commit to origin's branch before the local branch moves, then checks its line, opens the feature's
+  draft PR and removes the task folder; for a landed task it lands nothing and redoes those steps
+  left undone. Origin's branch moving during the build takes one rebuild; a branch diverged from
+  origin's, an issue's Owner line naming another bot or a refused push keeps every branch and the
+  task folder. With the agents' app, the commit's author is its bot and a push to github.com carries
+  its token over HTTPS; in an agent session (EPICYCLE_AGENT) without it, finish lands locally, push
+  and host steps wait, and it exits 1. Cancel drops the task folder and branch with their work and
+  strikes its line, `Cancelled: <reason>`. A patch's `<repo>#0.1` takes its <branch>. Its first
+  finish opens its PR with --file's sections, as pr body writes them, and --epic's Epic line; its
+  cancel drops the patch, commenting the reason on its PR closed unmerged.
 
 epc worktree list
   Print each feature folder's branch, last landed task, commits ahead of its base and open PR by a

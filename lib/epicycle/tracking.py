@@ -23,6 +23,9 @@ a public repo's PR names no private epic. The host closes the issue at the PR's 
 default branch; an older PR names its issue by `- Feature: #<n>`. A base gives way (merged_base)
 where its feature merged: a new PR and a feature's worktrees take that feature's base.
 
+With the agents' app, the issue's Owner line, ``- Owner: `<login>` ``, names the bot of the
+orchestrator owning the feature (owner).
+
 A patch, a feature of one task, has no issue: its task is <repo>#0.1. Its landing opens its PR,
 where membership.patch_pull finds none, titled by the landed commit, and writes no task line;
 another task, or <repo>#0.1 again once it landed, needs the issue. Once the issue opens, the
@@ -41,9 +44,10 @@ Usage: issue_branch(ws, repo, number) for epc worktree add <n>; feature_issue(ws
        epc task start makes a patch's worktree, start(session, issue, branch, task) after it;
        patch_fix(ws, repo, branch) and landed_patches(ws, repo) for a refusal of a patch's task;
        Based(ws, repos, branch, base) before epc worktree add <branch> makes the worktrees, then
-       .write(repo, base) per repo; land(ws, repo, branch, task, commit, title, opening, rerun)
-       after epc task finish's push; check_features(ws, session, repos, features) in epc sync;
-       finish_command(task, branch) for each epc task finish a fix names.
+       .write(repo, base) per repo; owner(ws, repo, branch) before a landing's push; land(ws, repo,
+       branch, task, commit, title, opening, rerun) after epc task finish's push;
+       check_features(ws, session, repos, features) in epc sync; finish_command(task, branch) for
+       each epc task finish a fix names.
 
 Environment: those of epicycle.provider.
 """
@@ -64,6 +68,7 @@ LINE = re.compile(r"- \[([ xX])\] ([^\s:]+)(.*)")
 # A cancelled task's line, struck through: its task's name, its title, its status.
 STRUCK = re.compile(r"- ~~([^\s:~]+)\s*(.*?)~~:\s*(.*)")
 BASE_LINE = re.compile(r"\s*-\s+Base:\s*(\S+).*")
+OWNER_LINE = re.compile(r"\s*-\s+Owner:\s*`([^`\s]+)`\s*")
 TOP_ITEM = re.compile(r"- \S")
 # A commit header's summary, after its conventional type and scope.
 SUMMARY = re.compile(r"[A-Za-z]+(?:\([^)]*\))?!?: (.+)")
@@ -559,6 +564,21 @@ def base_named(issues, issue):
             raise Failure(f"the Base line of {issue.reference} names {found.reference}, no feature issue")
         return branch, found
     return None
+
+
+def owner(ws, repo, branch):
+    """The login the Owner line of branch's feature issue in ws's repo names; None for no issue, no line
+    or an origin without a provider. Raises provider.HostError for a host failure, Failure for two
+    issues."""
+    host, own = served(ws, repo)
+    if host is None:
+        return None
+    issue = Issues(provider.session_of(host), [own]).feature(branch, own)
+    if issue is None:
+        return None
+    lines = body.lines_of(issue.body)[0]
+    return next((match.group(1) for match in (OWNER_LINE.fullmatch(lines[index]) for index in body.unfenced(lines))
+                 if match), None)
 
 
 def default_of(issues, repo, primary):
