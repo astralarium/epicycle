@@ -392,11 +392,11 @@ def adopt_commands(adopt):
 
 
 class Host:
-    """GitHub as setup reads it: gh on PATH, a Session where the user's token is at hand: the agents'
-    app's, else, for a broken app, which the prerequisites name, the user's alone."""
+    """GitHub as setup reads it: gh on PATH past the shim's folder, a Session where the user's token is at
+    hand: the agents' app's, else, for a broken app, which the prerequisites name, the user's alone."""
 
     def __init__(self):
-        self.gh = shutil.which("gh") is not None
+        self.gh = shutil.which("gh", path=provider.cli_env()["PATH"]) is not None
         self.github = provider.PROVIDERS[0]
         try:
             self.session = provider.session_of(self.github)

@@ -211,9 +211,10 @@ The workspace's `epicycle.json`, in its folder:
 
 Environment: EPICYCLE_REMOTE (kit git URL), EPICYCLE_ARCHIVE (archive URL with {commit}),
 EPICYCLE_CACHE (cache folder; default: ${XDG_CACHE_HOME:-~/.cache}/epicycle), EPICYCLE_GITHUB_API
-(API base URL), GH_TOKEN (the user's token; default, and in an agent session: `gh auth token`),
-EPICYCLE_USER (default: the agents' app's owner, else the token's login); setup's restart step reads
-CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, CODEX_SESSION_ID and CODEX_THREAD_ID.
+(API base URL), EPICYCLE_GITHUB_GIT (push base URL; default https://github.com), GH_TOKEN (the
+user's token; default, and in an agent session: `gh auth token`), EPICYCLE_USER (default: the
+agents' app's owner, else the token's login); setup's restart step reads CLAUDECODE,
+CLAUDE_CODE_ENTRYPOINT, CODEX_SESSION_ID and CODEX_THREAD_ID.
 """
 
 import os

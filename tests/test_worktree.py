@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import urllib.parse
 from pathlib import Path
 
@@ -26,7 +27,7 @@ from test_clone import SETUP, release_kit, snapshot
 from test_epicycle import ENV, EPC, ROOT, git, git_reporting, run
 
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import hooks  # noqa: E402
+from epicycle import hooks, worktree  # noqa: E402
 from hoststub import HostStub  # noqa: E402
 from test_tracking import ENV as HOST_ENV  # noqa: E402
 from test_tracking import REPO, HostCase  # noqa: E402
@@ -2477,15 +2478,13 @@ class SyncTest(WorktreeTestCase):
 
 class AgentLandingTest(HostCase):
     """A workspace of repo whose origin is git@github.com:owner/repo.git, which git's insteadOf turns
-    into its bare remote; https://github.com/owner/repo.git turns into the stub host's git remote
-    serving that bare remote, entries listed ahead of the push's own. Every other HTTP request of git
-    goes through the stub as its proxy, which refuses each tunnel; self.tunnels: the tunnels a test
-    expects."""
+    into its bare remote; EPICYCLE_GITHUB_GIT names the stub host's git remotes, owner/repo.git serving
+    that bare remote at self.pushes_to. Every other HTTP request of git goes through the stub as its
+    proxy, which refuses each tunnel; self.tunnels: the tunnels a test expects."""
 
     BOT = "agents[bot] <4100+agents[bot]@users.noreply.github.com>"
     USER = "t <t@example.invalid>"
     SSH = "git@github.com:owner/repo.git"
-    HTTPS = "https://github.com/owner/repo.git"
 
     @classmethod
     def setUpClass(cls):
@@ -2506,9 +2505,8 @@ class AgentLandingTest(HostCase):
         self.feature_issue()
         self.fetch = (f"url.{self.remote}.insteadOf", self.SSH)
         self.proxy = [("http.proxy", self.host.url), (f"http.{self.host.url}/.proxy", "")]
-        stub = f"{self.host.git_url}/owner/repo.git"
-        self.served = [(f"url.{stub}.insteadOf", self.HTTPS), (f"url.{stub}.pushInsteadOf", self.HTTPS)]
-        self.git_env = self.configs(self.fetch, *self.served, *self.proxy)
+        self.pushes_to = f"{self.host.git_url}/owner/repo.git"
+        self.git_env = self.configs(self.fetch, *self.proxy)
         self.tunnels = []
         self.addCleanup(lambda: self.assertEqual(self.host.connects, self.tunnels))
 
@@ -2522,7 +2520,7 @@ class AgentLandingTest(HostCase):
         return env
 
     def epc(self, *args, ok=True, env=None):
-        return super().epc(*args, ok=ok, env={**self.git_env, **(env or {})})
+        return super().epc(*args, ok=ok, env={"EPICYCLE_GITHUB_GIT": self.host.git_url, **self.git_env, **(env or {})})
 
     def script(self, name, text):
         """An executable shell script name in the workspace's scratch folder, its body text."""
@@ -2635,7 +2633,7 @@ class AgentLandingTest(HostCase):
         token = self.host.minted[-1]
         pushes = [auth for method, path, auth in self.host.git_requests if method == "POST"]
         self.assertEqual(pushes, ["Basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()])
-        self.assertIn("https://github.com/owner/repo.git", log.read_text().splitlines())
+        self.assertIn(self.pushes_to, log.read_text().splitlines())
         self.assertNotIn(token, log.read_text())
         self.assertNotIn(token, " ".join(path for _, path, _ in self.host.git_requests))
         self.assertNotIn(token, (self.primary / ".git" / "config").read_text())
@@ -2651,18 +2649,60 @@ class AgentLandingTest(HostCase):
         self.assertEqual(subprocess.run(["git", "config", "--get-all", "remote.origin.pushurl"], cwd=self.primary,
                                         env=HOST_ENV).returncode, 1)
 
-    def test_epc_task_finish_pushes_over_https_where_the_users_config_rewrites_github_com_to_ssh(self):
+    def refused_push(self, rule, shown):
+        """epc task finish under a global git config holding rule, its push refused in one line naming the
+        rule as shown, the task landed locally, nothing pushed and ssh never run; the run."""
         self.app()
         self.task()
-        user = self.user_config('[url "git@github.com:"]\n\tpushInsteadOf = https://github.com/\n')
+        user = self.user_config(rule)
         ssh = self.script("ssh", f'echo "$@" >>"{self.ws / ".scratch" / "ssh.log"}"\nexit 1\n')
-        self.git_env, self.tunnels = self.configs(self.fetch, *self.proxy), ["github.com:443"]
         run = self.finish(ok=False, env={"GIT_CONFIG_GLOBAL": str(user), "GIT_SSH_COMMAND": str(ssh)})
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        self.assertIn(self.HTTPS, run.stderr)
-        self.assertEqual(self.host.connects, self.tunnels)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertIn(f"git's {shown} rewrites epc's push to {self.pushes_to}; remove that rule", run.stderr)
+        self.assertEqual(host_git("log", "-1", "--format=%s", "feat/x", cwd=self.primary), "feat: add the first")
+        self.assertIsNone(self.pushed())
+        self.assertEqual(self.host.git_requests, [])
         self.assertFalse((self.ws / ".scratch" / "ssh.log").exists())
-        self.assertNotIn(self.host.minted[-1], run.stdout + run.stderr)
+        return run
+
+    def test_epcs_push_refuses_a_users_rule_rewriting_the_full_entry_url_naming_the_rule(self):
+        self.refused_push(f'[url "http://127.0.0.1:9/o/r.git"]\n\tpushInsteadOf = {self.pushes_to}\n',
+                          "url.http://127.0.0.1:9/o/r.git.pushInsteadOf")
+
+    def test_epcs_push_refuses_a_users_rule_rewriting_the_full_entry_url_to_an_ssh_target_naming_the_rule(self):
+        self.refused_push(f'[url "ssh://git@github.com/owner/repo.git"]\n\tpushInsteadOf = {self.pushes_to}\n',
+                          "url.ssh://git@github.com/owner/repo.git.pushInsteadOf")
+
+    def test_epcs_push_refuses_a_users_rule_rewriting_the_full_entry_url_naming_it_without_its_credentials(self):
+        rule = f'[url "https://user:usertoken@git.example.invalid/o/r.git"]\n\tpushInsteadOf = {self.pushes_to}\n'
+        run = self.refused_push(rule, "url.https://<credentials>@git.example.invalid/o/r.git.pushInsteadOf")
+        self.assertNotIn("usertoken", run.stdout + run.stderr)
+
+    def pushed_past(self, rule):
+        """epc task finish under a global git config holding rule, its push carrying the app's token to
+        self.pushes_to; the run."""
+        self.app()
+        self.task()
+        user = self.user_config(rule)
+        ssh = self.script("ssh", f'echo "$@" >>"{self.ws / ".scratch" / "ssh.log"}"\nexit 1\n')
+        run = self.finish(env={"GIT_CONFIG_GLOBAL": str(user), "GIT_SSH_COMMAND": str(ssh)})
+        token = base64.b64encode(f"x-access-token:{self.host.minted[-1]}".encode()).decode()
+        self.assertEqual([auth for method, _, auth in self.host.git_requests if method == "POST"], [f"Basic {token}"])
+        self.assertEqual(self.pushed(), host_git("rev-parse", "feat/x", cwd=self.primary))
+        self.assertFalse((self.ws / ".scratch" / "ssh.log").exists())
+        return run
+
+    def test_epc_task_finish_pushes_over_https_where_the_users_config_rewrites_github_com_to_ssh(self):
+        self.pushed_past(f'[url "git@github.com:"]\n\tpushInsteadOf = {self.host.git_url}/\n')
+
+    def test_epcs_push_carries_the_apps_token_past_a_users_https_insteadof_rewrite_holding_credentials(self):
+        rule = f'[url "https://user:usertoken@git.example.invalid/"]\n\tinsteadOf = {self.host.git_url}/\n'
+        run = self.pushed_past(rule)
+        self.assertNotIn("usertoken", run.stdout + run.stderr)
+
+    def test_epcs_push_carries_the_apps_token_past_a_users_insteadof_rule_naming_the_full_entry_url(self):
+        self.pushed_past(f'[url "http://127.0.0.1:9/o/r.git"]\n\tinsteadOf = {self.pushes_to}\n')
 
     def test_epcs_push_gives_the_apps_token_to_the_github_host_alone_another_host_getting_no_password(self):
         self.app()
@@ -2678,23 +2718,12 @@ class AgentLandingTest(HostCase):
         self.assertNotIn("password=", logs[1].read_text())
         self.assertEqual(self.pushed(), host_git("rev-parse", "feat/x", cwd=self.primary))
 
-    def test_epcs_push_carries_the_apps_token_past_a_users_https_insteadof_rewrite_holding_credentials(self):
-        self.app()
-        self.task()
-        user = self.user_config('[url "https://user:usertoken@git.example.invalid/"]\n\tinsteadOf = https://github.com/\n')
-        self.git_env, self.tunnels = self.configs(self.fetch, *self.proxy), ["github.com:443"]
-        run = self.finish(ok=False, env={"GIT_CONFIG_GLOBAL": str(user)})
-        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        self.assertIn(self.HTTPS, run.stderr)
-        self.assertEqual(self.host.connects, self.tunnels)
-        self.assertNotIn("usertoken", run.stdout + run.stderr)
-
     def test_epcs_push_of_a_checkout_whose_origin_is_an_ssh_host_alias_carries_the_apps_token_to_the_workspace_entrys_github_url(
             self):
         alias = "github-agents:owner/repo.git"
         host_git("remote", "set-url", "origin", alias, cwd=self.primary)
         self.fetch = (f"url.{self.remote}.insteadOf", alias)
-        self.git_env = self.configs(self.fetch, *self.served, *self.proxy)
+        self.git_env = self.configs(self.fetch, *self.proxy)
         self.app()
         self.task()
         self.finish()
@@ -2721,6 +2750,29 @@ class AgentLandingTest(HostCase):
         self.assertEqual(self.host.writes, [])
         self.assertEqual(self.host.git_requests, [])
 
+    def test_a_landing_in_a_repo_the_installation_leaves_out_names_the_agents_bot_as_author(self):
+        self.task()
+        self.app(installed=())
+        self.finish(ok=False)
+        self.assertEqual(self.idents("feat/x"), [self.BOT, self.USER])
+        self.assertIn(("GET", "/users/agents%5Bbot%5D", None), self.host.authorizations)
+        self.assertIsNone(self.pushed())
+
+    def test_a_landing_whose_bot_cannot_be_read_refuses_before_building_its_commit(self):
+        self.task()
+        self.app(installed=())
+        self.host.deny("/users/agents%5Bbot%5D", 503, "unavailable")
+        head = host_git("rev-parse", "feat/x", cwd=self.primary)
+        run = self.finish(ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertEqual(run.stderr.splitlines(), [
+            "epc task finish: the agents' bot, the landing's author, went unread: the host gave no user agents[bot]: "
+            "503 unavailable; land again once it reads"])
+        self.assertNotIn("git commit", run.stdout)
+        self.assertEqual(host_git("rev-parse", "feat/x", cwd=self.primary), head)
+        checkout = self.ws / ".tasks" / "feat-x" / "repo-18.1" / "repo"
+        self.assertEqual(host_git("rev-parse", "--abbrev-ref", "HEAD", cwd=checkout), "task/feat/x/repo-18.1")
+
     def test_epcs_push_empties_a_users_extra_headers_of_the_url_it_reaches(self):
         self.app()
         self.task()
@@ -2732,7 +2784,7 @@ class AgentLandingTest(HostCase):
         self.assertNotIn(f"Basic {user}", [auth for _, _, auth in self.host.git_requests])
         self.assertEqual(self.pushed(), host_git("rev-parse", "feat/x", cwd=self.primary))
 
-    def test_a_landing_whose_mint_fails_names_the_bot_the_token_cache_holds_as_author(self):
+    def test_a_landing_whose_mint_fails_names_the_agents_bot_as_author(self):
         self.app(expires=60)
         self.task()
         self.finish()
@@ -2752,13 +2804,12 @@ class AgentLandingTest(HostCase):
     def test_a_landed_merge_whose_push_failed_names_the_epc_rerun_that_pushes_it(self):
         self.app()
         self.moved_main()
-        self.git_env, self.tunnels = self.configs(self.fetch, *self.proxy), ["github.com:443"]
-        run = self.epc("worktree", "merge", "feat/x", ok=False)
+        self.tunnels = ["github.com:443"]
+        run = self.epc("worktree", "merge", "feat/x", ok=False, env={"EPICYCLE_GITHUB_GIT": "https://github.com"})
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
         self.assertIn("; push it: epc worktree merge feat/x main --repo repo", run.stderr)
         landed = host_git("rev-parse", "feat/x", cwd=self.primary)
         self.assertNotEqual(self.pushed(), landed)
-        self.git_env = self.configs(self.fetch, *self.served, *self.proxy)
         self.epc("worktree", "merge", "feat/x", "main", "--repo", "repo")
         self.assertEqual(self.pushed(), landed)
         self.assertIn("feat/x of repo holds main already; nothing to merge",
@@ -2804,24 +2855,14 @@ class AgentLandingTest(HostCase):
         self.assertIn(f"\nmergetag object {main}\n", host_git("cat-file", "commit", "HEAD", cwd=checkout))
         return checkout, main
 
-    def test_a_landed_merge_keeps_its_mergetag_header(self):
+    def test_epc_worktree_merge_refuses_a_merge_holding_a_mergetag_in_one_line(self):
         self.app()
-        _, main = self.tagged_merge(self.gpg()[0])
-        self.epc("worktree", "merge", "--continue", "feat/x")
-        self.assertIn(f"\nmergetag object {main}\n type commit\n tag v1\n",
-                      host_git("cat-file", "commit", "feat/x", cwd=self.primary))
-        self.assertEqual(self.idents("feat/x"), [self.BOT, self.USER])
-        self.assertEqual(self.pushed(), host_git("rev-parse", "feat/x", cwd=self.primary))
-
-    def test_epc_worktree_merge_continue_refuses_to_sign_a_merge_of_a_signed_tag_naming_the_merge_of_its_commit(self):
-        self.app()
-        gpg = self.gpg()[0]
-        checkout, main = self.tagged_merge(gpg)
+        checkout, main = self.tagged_merge(self.gpg()[0])
         head = host_git("rev-parse", "HEAD", cwd=checkout)
-        self.signing(gpg)
         run = self.epc("worktree", "merge", "--continue", "feat/x", ok=False)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        self.assertIn("merges a signed tag, whose mergetag header a signed copy drops; merge its commit: ", run.stderr)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertIn("merges a signed tag, whose mergetag header the bot's copy drops; merge its commit: ", run.stderr)
         self.assertIn(f"merge --no-ff {main[:12]}, then land it: epc worktree merge --continue feat/x", run.stderr)
         self.assertEqual(host_git("rev-parse", "HEAD", cwd=checkout), head)
         self.assertIsNone(self.pushed())
@@ -2873,6 +2914,30 @@ class AgentLandingTest(HostCase):
         self.assertIsNone(self.pushed())
         self.assertEqual(self.host.writes, [])
         self.assertEqual(self.host.git_requests, [])
+
+
+class PushRuleTest(unittest.TestCase):
+    URL = "http://h.invalid/o/r.git"
+
+    def test_epcs_push_takes_the_rule_git_takes_among_rules_of_equal_length(self):
+        mapped = worktree.config_env([(f"url.{self.URL}.insteadOf", self.URL),
+                                      (f"url.{self.URL}.pushInsteadOf", self.URL)], 0)
+        rules = {"bases": '[url "A/"]\n\tpushInsteadOf = http://h.invalid/\n[url "B/"]\n\tpushInsteadOf = '
+                          'http://h.invalid/o\n[url "A/"]\n\tpushInsteadOf = http://h.invalid/o\n',
+                 "full URL": f'[url "C/"]\n\tpushInsteadOf = {self.URL}\n',
+                 "prefix": '[url "git@h.invalid:"]\n\tpushInsteadOf = http://h.invalid/\n',
+                 "full URL insteadOf": f'[url "C/"]\n\tinsteadOf = {self.URL}\n'}
+        for name, text in rules.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as folder:
+                host_git("init", "-q", cwd=folder)
+                host_git("remote", "add", "probe", self.URL, cwd=folder)
+                with open(Path(folder) / ".git" / "config", "a") as out:
+                    out.write(text)
+                for env in ({}, mapped):
+                    wanted = subprocess.run(["git", "remote", "get-url", "--push", "probe"], cwd=folder,
+                                            capture_output=True, text=True, env=dict(HOST_ENV, **env)).stdout.strip()
+                    with mock.patch.dict(os.environ, HOST_ENV, clear=True):
+                        self.assertEqual(worktree.pushed_to(folder, self.URL, env)[0], wanted)
 
 
 if __name__ == "__main__":

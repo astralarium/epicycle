@@ -4,9 +4,10 @@ The seam rests on what GitHub, GitLab and Codeberg/Forgejo share: a PR or MR, it
 assignees, issues, comments, reviews, an author's permission and a CLI. GitHub is the one provider.
 
 Environment: EPICYCLE_GITHUB_API (the GitHub API's base URL; default https://api.github.com),
-GH_TOKEN (the user's GitHub token outside an agent session; default: `gh auth token`), EPICYCLE_USER
-(the user's login; default: the agents' app's owner, else the token's), EPICYCLE_AGENT (set in an
-agent session); those of epicycle.agent.
+EPICYCLE_GITHUB_GIT (the base URL epc pushes GitHub repos to; default https://github.com), GH_TOKEN
+(the user's GitHub token outside an agent session; default: `gh auth token`), EPICYCLE_USER (the
+user's login; default: the agents' app's owner, else the token's), EPICYCLE_AGENT (set in an agent
+session); those of epicycle.agent.
 """
 
 import datetime
@@ -693,6 +694,11 @@ class GitHub:
     def base(self):
         return os.environ.get("EPICYCLE_GITHUB_API", "https://api.github.com").rstrip("/")
 
+    def git_url(self, repo):
+        """The HTTPS URL epc pushes repo to."""
+        base = os.environ.get("EPICYCLE_GITHUB_GIT", "https://github.com").rstrip("/")
+        return f"{base}/{repo}.git"
+
     def body_history(self, repo, number, after=None):
         """(the GraphQL URL, the query of the item's body and a page of its body edits, newest
         first, after the cursor after)."""
@@ -754,7 +760,8 @@ class GitHub:
         return token or None
 
     def headers(self, token):
-        return {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+        """A request's headers; token None: an anonymous request."""
+        return {**({"Authorization": f"Bearer {token}"} if token else {}), "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28"}
 
     def refused(self, status, headers):

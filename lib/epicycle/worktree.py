@@ -1351,17 +1351,19 @@ class Writer:
 
     def push_env(self, cwd):
         """git's environment of the push from cwd, through GIT_CONFIG_COUNT past the entries it holds: the
-        URL mapped to itself, whose full length beats a rewrite of a prefix, and the token, its helper
-        alone among the credential helpers of the host the push reaches, the extra headers of the URL
-        reached emptied."""
+        URL mapped to itself, whose full length beats a user's rule rewriting a prefix of it, and the token,
+        its helper alone among the credential helpers of the URL's host, the URL's extra headers emptied.
+        Refuses a push a user's rule still rewrites: one naming the full URL, which git ranks first."""
         held = config.project_env().get("GIT_CONFIG_COUNT", "")
         count = int(held) if held.isdigit() else 0
         entries = [(f"url.{self.url}.insteadOf", self.url), (f"url.{self.url}.pushInsteadOf", self.url)]
-        reached = urllib.parse.urlsplit(rewritten(cwd, self.url, config_env(entries, count)))
-        if reached.scheme in ("http", "https"):
-            host = f"{reached.scheme}://{reached.netloc.rpartition('@')[2]}"
-            entries += [(f"credential.{host}.helper", ""), (f"credential.{host}.helper", HELPER),
-                        (f"http.{reached.geturl()}.extraHeader", "")]
+        rule = pushed_to(cwd, self.url, config_env(entries, count))[1]
+        if rule:
+            raise Failure(f"git's {rule} rewrites epc's push to {self.url}; remove that rule or narrow it off that URL")
+        url = urllib.parse.urlsplit(self.url)
+        host = f"{url.scheme}://{url.netloc.rpartition('@')[2]}"
+        entries += [(f"credential.{host}.helper", ""), (f"credential.{host}.helper", HELPER),
+                    (f"http.{self.url}.extraHeader", "")]
         return dict(config_env(entries, count), GIT_TERMINAL_PROMPT="0", **{PUSH_TOKEN: self.token})
 
 
@@ -1373,47 +1375,48 @@ def config_env(entries, count):
     return env
 
 
-def rewritten(cwd, url, env):
-    """The URL a push to url reaches through the config at cwd, env's variables added: url with the
-    longest pushInsteadOf prefix matching it rewritten, else the longest insteadOf one, else url; of
-    equal lengths, the first listed, as git takes it."""
+def pushed_to(cwd, url, env):
+    """(the URL git pushes url to from cwd, env's variables added; the rule rewriting it, as
+    url.<base>.pushInsteadOf or url.<base>.insteadOf, an HTTP(S) base's credentials hidden, None where
+    url stays). As git ranks the rules: the longest pushInsteadOf prefix matching url, else the longest
+    insteadOf one; of equal lengths, the base the config names first, then its first prefix listed."""
     run = subprocess.run(["git", "config", "-z", "--get-regexp", r"^url\..*\.(push)?insteadof$"], cwd=cwd,
                          capture_output=True, text=True, env=dict(config.project_env(), **env))
-    rules = {".pushinsteadof": [], ".insteadof": []}
+    rules = {"pushInsteadOf": {}, "insteadOf": {}}
     for key, _, prefix in (entry.partition("\n") for entry in run.stdout.split("\0") if entry):
-        kind = ".pushinsteadof" if key.endswith(".pushinsteadof") else ".insteadof"
-        if url.startswith(prefix):
-            rules[kind].append((len(prefix), -len(rules[kind]), key[len("url."):-len(kind)], prefix))
-    for found in rules.values():
+        kind = "pushInsteadOf" if key.endswith(".pushinsteadof") else "insteadOf"
+        rules[kind].setdefault(key[len("url."):-len(kind) - 1], []).append(prefix)
+    for kind, bases in rules.items():
+        found = [(len(prefix), -order, -place, base, prefix) for order, (base, prefixes) in enumerate(bases.items())
+                 for place, prefix in enumerate(prefixes) if url.startswith(prefix)]
         if found:
-            _, _, base, prefix = max(found)
-            return base + url[len(prefix):]
-    return url
+            *_, base, prefix = max(found)
+            target = base + url[len(prefix):]
+            hidden = re.sub(r"^(https?://)[^/@]*@", r"\1<credentials>@", base)
+            return target, None if target == url else f"url.{hidden}.{kind}"
+    return url, None
 
 
 def writer_of(ws, repo):
     """The Writer of a landing in ws's repo. Its workspace entry on GitHub: with the agents' app, its
-    bot and the token of the entry's repo, pushing to the entry's HTTPS URL whatever form origin takes;
-    without the app, the user, waiting in an agent session; where the app gives no token, the bot the
-    cache holds, else the user, waiting. Off GitHub: the user, pushing as configured."""
+    bot and the token of the entry's repo, pushing to the entry's HTTPS URL whatever form origin takes,
+    waiting where the app gives no token; without the app, the user, waiting in an agent session. Off
+    GitHub: the user, pushing as configured. Refuses where the app's bot goes unread."""
     host, served = tracking.served(ws, repo)
     if host is not provider.PROVIDERS[0]:
         return Writer()
     try:
-        token, author = agent.credentials(served, ws.root, author=True)
+        token, waiting = agent.token(served, ws.root), None
     except agent.NoApp as error:
         return Writer(waiting=str(error)) if agent.in_session() else Writer()
     except agent.Failure as error:
-        return Writer(cached_bot(ws, served), waiting=str(error))
-    return Writer(author, f"https://github.com/{served}.git", token)
-
-
-def cached_bot(ws, repo):
-    """The bot's [name, email] the token cache of ws's app holds for repo; None for none."""
+        token, waiting = None, str(error)
     try:
-        return agent.cached_author(agent.find_app(*agent.workspace_config(ws.root)), repo)
-    except agent.Failure:
-        return None
+        author = agent.author(ws.root, token)
+    except agent.Failure as error:
+        raise Failure(f"the agents' bot, the landing's author, went unread: {error}; land again once it reads") \
+            from None
+    return Writer(author, waiting=waiting) if waiting else Writer(author, host.git_url(served), token)
 
 
 def push(primary, feature, landing_at, fix, writer):
@@ -1712,49 +1715,32 @@ def push_merged(ws, repo, feature, base, writer):
 
 def authored(checkout, feature, branch, commit, writer):
     """The commit of branch, the merge into feature checked out at checkout, naming writer's author:
-    commit where it does or writer names none, else its copy, its tree, parents, message and headers
-    kept, author and committer of now, branch moved to it. Where commit.gpgSign holds, git commit-tree
-    signs the copy, its encoding kept, and a mergetag header, which commit-tree drops, is refused."""
+    commit where it does or writer names none, else its copy by git commit-tree, its tree, parents,
+    message and encoding kept, signed where commit.gpgSign holds, branch moved to it. Refuses a merge
+    holding a mergetag header, which the copy drops."""
     held = git("log", "-1", "--format=%an%x00%ae", commit, cwd=checkout).split("\0")
     if not writer.author or held == writer.author:
         return commit
-    env = dict(config.project_env(), **writer.author_env())
     head, message = raw("cat-file", "commit", commit, cwd=checkout).split(b"\n\n", 1)
-    headers = re.split(rb"\n(?! )", head)
-    fields = {header.split(b" ", 1)[0]: header for header in headers}
+    fields = {header.split(b" ", 1)[0]: header for header in re.split(rb"\n(?! )", head)}
+    parents = git("rev-list", "--parents", "-n", "1", commit, cwd=checkout).split()[1:]
+    if b"mergetag" in fields:
+        raise Failure(f"{branch} merges a signed tag, whose mergetag header the bot's copy drops; merge its commit: "
+                      f"git -C {checkout} reset -q --hard {parents[0][:12]} && git -C {checkout} merge --no-ff "
+                      f"{parents[1][:12]}, then land it: epc worktree merge --continue {shlex.quote(feature)}")
+    env = dict(config.project_env(), **writer.author_env())
     signing = subprocess.run(["git", "config", "--type=bool", "commit.gpgSign"], cwd=checkout, capture_output=True,
                              text=True, env=env).stdout.strip() == "true"
-    if signing:
-        parents = git("rev-list", "--parents", "-n", "1", commit, cwd=checkout).split()[1:]
-        if b"mergetag" in fields:
-            raise Failure(f"{branch} merges a signed tag, whose mergetag header a signed copy drops; merge its "
-                          f"commit: git -C {checkout} reset -q --hard {parents[0][:12]} && git -C {checkout} merge "
-                          f"--no-ff {parents[1][:12]}, then land it: "
-                          f"epc worktree merge --continue {shlex.quote(feature)}")
-        encoding = fields.get(b"encoding", b"encoding ")[len(b"encoding "):].decode()
-        command = ["git", *(["-c", f"i18n.commitEncoding={encoding}"] if encoding else []), "commit-tree", "-S",
-                   f"{commit}^{{tree}}", *(arg for parent in parents for arg in ("-p", parent))]
-        text = message
-    else:
-        idents = {name: name + b" " + ident(checkout, f"GIT_{name.decode().upper()}_IDENT", env)
-                  for name in (b"author", b"committer")}
-        text = b"\n".join(idents.get(header.split(b" ", 1)[0], header) for header in headers
-                          if header.split(b" ", 1)[0] not in (b"gpgsig", b"gpgsig-sha256")) + b"\n\n" + message
-        command = ["git", "hash-object", "-t", "commit", "-w", "--stdin"]
-    run = subprocess.run(command, cwd=checkout, input=text, capture_output=True, env=env)
+    encoding = fields.get(b"encoding", b"encoding ")[len(b"encoding "):].decode()
+    command = ["git", *(["-c", f"i18n.commitEncoding={encoding}"] if encoding else []), "commit-tree",
+               *(["-S"] if signing else []), f"{commit}^{{tree}}",
+               *(arg for parent in parents for arg in ("-p", parent))]
+    run = subprocess.run(command, cwd=checkout, input=message, capture_output=True, env=env)
     if run.returncode != 0:
         raise Failure(f"{shlex.join(command)}: {run.stderr.decode(errors='replace').strip()}")
     made = run.stdout.decode().strip()
     shown("update-ref", f"refs/heads/{branch}", made, commit, cwd=checkout, echo=True)
     return made
-
-
-def ident(cwd, name, env):
-    """The bytes of git var name, GIT_AUTHOR_IDENT or GIT_COMMITTER_IDENT, at cwd under env."""
-    run = subprocess.run(["git", "var", name], cwd=cwd, capture_output=True, env=env)
-    if run.returncode != 0:
-        raise Failure(f"git var {name}: {run.stderr.decode(errors='replace').strip()}")
-    return run.stdout.strip()
 
 
 def check(feature, repos=(), cwd=None):

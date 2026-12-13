@@ -1341,6 +1341,15 @@ class WorkspaceSetupTest(WorkspaceTestCase):
                 self.assertEqual(out, f"{install}\nThen run {rerun}.\n")
                 self.assertEqual(self.host.requests, [])
 
+    def test_epc_setup_in_an_agent_session_names_gh_not_found_where_gh_is_missing(self):
+        self.unmanaged("lib")
+        shims = self.ws / ".claude" / "shims"
+        self.assertTrue(os.access(shims / "gh", os.X_OK))
+        env = self.without_gh()
+        env.update(PATH=f"{shims}:{env['PATH']}", EPICYCLE_AGENT="1")
+        self.assertEqual(self.setup(env=env).splitlines()[0],
+                         "gh: not found; install it from https://cli.github.com, then run gh auth login")
+
     def test_epc_setup_with_gh_logged_out_names_gh_auth_login_and_stops_before_the_plan(self):
         self.unmanaged("lib")
         for mode, answers, rerun in (([], None, "epc setup"),

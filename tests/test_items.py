@@ -1844,7 +1844,7 @@ class AppTest(WriteCase):
         run = self.run_epc("pr", "view", f"{REPO}#8", app=False, session=True, ok=False)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertIn("run epc agent setup", run.stderr)
-        self.assertIn("gh auth login", run.stderr)
+        self.assertTrue(run.stderr.endswith(", or run gh auth login for host reads\n"), run.stderr)
 
     def test_an_agent_session_without_a_gh_login_names_the_install_page_for_a_repo_the_installation_leaves_out(self):
         self.host.stored = None
@@ -1852,8 +1852,7 @@ class AppTest(WriteCase):
         self.host.issue(REPO, 7, "alice", title="The title")
         run = self.run_epc("issue", "view", f"{REPO}#7", session=True, ok=False)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-        self.assertIn(f"install it at {INSTALL}", run.stderr)
-        self.assertIn("gh auth login", run.stderr)
+        self.assertIn(f"install it at {INSTALL}, or run gh auth login for host reads\n", run.stderr)
 
     def test_epc_reads_the_owner_of_another_bots_app_with_the_items_repos_installation_token(self):
         self.host.app(installed=[REPO])

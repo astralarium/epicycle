@@ -4,8 +4,8 @@ the token of each host request of epc.
 The app: EPICYCLE_APP and EPICYCLE_APP_KEY, else the workspace's epicycle.json field agent, else
 the user's config, agent.json in ${XDG_CONFIG_HOME:-~/.config}/epicycle/. A token is the
 installation token of the repo's owner, minted with a JWT that `openssl dgst -sha256 -sign` signs,
-and cached in ${XDG_CACHE_HOME:-~/.cache}/epicycle/agent/ until five minutes before its expiry, with
-the commit author of the agents' bot where a landing asks for it. EPICYCLE_AGENT marks an agent
+and cached in ${XDG_CACHE_HOME:-~/.cache}/epicycle/agent/ until five minutes before its expiry, beside
+the commit author of the agents' bot. EPICYCLE_AGENT marks an agent
 session. The gh shim, <ws>/.claude/shims/gh, runs gh with the token of the command's repo; without
 the app, a read with the session's own login and a write with a token the host refuses. Setup
 creates the app through GitHub's manifest flow, a page on 127.0.0.1 posting the manifest and taking
@@ -52,7 +52,7 @@ REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 SETUP = "run epc agent setup, or in a cloud environment set the secrets EPICYCLE_APP and EPICYCLE_APP_KEY"
 NO_APP = f"no agents' app; {SETUP}"
 # The fix, after the app's, of an agent session without the user's token.
-READS = "gh auth login serves host reads alone"
+READS = "or run gh auth login for host reads"
 # The gh commands running locally alone, beside guard.GH_LOCAL's groups.
 GH_LOCAL = {"version", "help", "completion"}
 # The refusal of each host write a Tokens refused in this process, in order.
@@ -329,18 +329,21 @@ def expiry(text):
     return stamp.timestamp()
 
 
-def store(app, repo, token, expires_at, author=None):
-    """Writes the token, and the bot's author where given, to the cache, folder 700 and file 600; a
-    cache it cannot write keeps none."""
-    path = cache_file(app, repo)
+def store(app, repo, token, expires_at):
+    """Writes the token to the cache."""
+    write_cache(cache_file(app, repo), {"token": token, "expires_at": expires_at})
+
+
+def write_cache(path, data):
+    """Writes data as JSON to path in the cache, folder 700 and file 600; a cache it cannot write keeps
+    none."""
     with contextlib.suppress(OSError):
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         path.parent.chmod(0o700)
         handle, scratch = tempfile.mkstemp(dir=path.parent, prefix=".token.")
         try:
             with os.fdopen(handle, "w", encoding="utf-8") as out:
-                entry = {"token": token, "expires_at": expires_at}
-                json.dump(dict(entry, author=author) if author else entry, out)
+                json.dump(data, out)
             os.chmod(scratch, 0o600)
             os.replace(scratch, path)
         finally:
@@ -384,9 +387,29 @@ def again(slug=None):
         f"delete the app GitHub created at {APPS}, then {AGAIN}"
 
 
-def bot_author(app, token):
+def author_file(app):
+    return cache_folder() / f"{app.id}.json"
+
+
+def author(cwd, token=None):
+    """[name, email] of the agents' bot of the workspace holding cwd as a commit's author: the cache's,
+    else bot_author's with token, stored. Raises NoApp where no source names the app."""
+    app = find_app(*workspace_config(cwd))
+    try:
+        held = json.loads(author_file(app).read_text(encoding="utf-8")).get("author")
+    except (OSError, ValueError, AttributeError):
+        held = None
+    if is_author(held):
+        return held
+    named = bot_author(app, token)
+    write_cache(author_file(app), {"author": named})
+    return named
+
+
+def bot_author(app, token=None):
     """[name, email] of the agents' bot as a commit's author: <slug>[bot] and
-    <id>+<slug>[bot]@users.noreply.github.com, its id from GET /users/<slug>[bot] with token."""
+    <id>+<slug>[bot]@users.noreply.github.com, its slug from GET /app with the app's JWT, its id from
+    the public GET /users/<slug>[bot], with token where given."""
     login = f"{app_entry(app_session(app))['slug']}[bot]"
     session = provider.Session(provider.PROVIDERS[0], token)
     try:
@@ -405,25 +428,6 @@ def is_author(entry):
     return isinstance(entry, list) and len(entry) == 2 and all(isinstance(part, str) for part in entry)
 
 
-def credentials(repo, cwd, author=False):
-    """(a token for repo good for more than RENEW seconds, the bot's [name, email] where author asks
-    for it, else None): the cache's, else new ones. repo: by default as default_repo gives it.
-    Raises NoApp where no source names the app."""
-    root, data = workspace_config(cwd)
-    app = find_app(root, data)
-    repo = repo or default_repo(cwd, data)
-    if not REPO.fullmatch(repo):
-        raise Failure(f"-R takes <owner>/<repo>: {repo!r}")
-    check_key(app)
-    held = cached(app, repo, time.time()) or {}
-    if held and (not author or is_author(held.get("author"))):
-        return held["token"], held["author"] if author else None
-    minted, expires_at = (held["token"], held["expires_at"]) if held else mint(app, repo)
-    named = bot_author(app, minted) if author else None
-    store(app, repo, minted, expires_at, named)
-    return minted, named
-
-
 def installation_token(app, repo, renew=False):
     """(token, expires_at) of repo good for more than RENEW seconds: the cache's, else a new one,
     stored; renew mints a new one whatever the cache holds."""
@@ -431,17 +435,8 @@ def installation_token(app, repo, renew=False):
     if held:
         return held["token"], held["expires_at"]
     minted, expires_at = mint(app, repo)
-    store(app, repo, minted, expires_at, cached_author(app, repo))
+    store(app, repo, minted, expires_at)
     return minted, expires_at
-
-
-def cached_author(app, repo):
-    """The bot's [name, email] the cache's entry of repo holds, its token expired or not; None for none."""
-    try:
-        found = json.loads(cache_file(app, repo).read_text(encoding="utf-8")).get("author")
-    except (OSError, ValueError, AttributeError):
-        return None
-    return found if is_author(found) else None
 
 
 def host_error(error):
@@ -480,7 +475,7 @@ class Tokens:
             if self.user is None:
                 held = self.held.get(repo.lower()) if repo else None
                 cause = str(held) if isinstance(held, NotInstalled) else NO_APP if self.app is None else None
-                raise provider.HostError(f"{cause}; {READS}" if cause and in_session() else self.host.no_token(),
+                raise provider.HostError(f"{cause}, {READS}" if cause and in_session() else self.host.no_token(),
                                          200)
         return self.user
 
@@ -545,8 +540,15 @@ class Tokens:
 
 
 def token(repo, cwd):
-    """A token for repo good for more than RENEW seconds: the cache's, else a new one."""
-    return credentials(repo, cwd)[0]
+    """A token for repo good for more than RENEW seconds: the cache's, else a new one. repo: by default
+    as default_repo gives it. Raises NoApp where no source names the app."""
+    root, data = workspace_config(cwd)
+    app = find_app(root, data)
+    repo = repo or default_repo(cwd, data)
+    if not REPO.fullmatch(repo):
+        raise Failure(f"-R takes <owner>/<repo>: {repo!r}")
+    check_key(app)
+    return installation_token(app, repo)[0]
 
 
 def main(repo, cwd):
