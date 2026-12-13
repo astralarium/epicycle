@@ -92,6 +92,7 @@ class Event:
     kind: str  # the host's event name: closed, reopened, merged, assigned, renamed, …
     time: str  # ISO 8601 UTC
     rename: tuple = ()  # a renamed event's (old title, new title)
+    actor: str = ""  # the login that made it, a bot's ending in [bot]; ghost for a deleted account
 
 
 @dataclass(frozen=True)
@@ -778,7 +779,7 @@ class GitHub:
     def event(self, data):
         rename = data.get("rename") or {}
         return Event(data.get("event", ""), data.get("created_at", ""),
-                     (rename.get("from", ""), rename.get("to", "")) if rename else ())
+                     (rename.get("from", ""), rename.get("to", "")) if rename else (), login(data.get("actor")))
 
     def check_run(self, data):
         if data.get("status") != "completed":
@@ -965,17 +966,6 @@ class Session:
             if after is None or until is not None and any(edit.time < until for edit in page):
                 break
         return body, sorted(edits, key=lambda edit: edit.time)
-
-    def bodies_at(self, repo, number, *times):
-        """The item's body as it stood at each of times (ISO 8601 UTC), from its edit history: the
-        last edit's before the time, else the original, the earliest edit's where the body was
-        edited."""
-        body, edits = self.body_edits(repo, number, min(times))
-        out = []
-        for time in times:
-            before = [edit for edit in edits if edit.time < time]
-            out.append((before[-1] if before else edits[0]).body if edits else body)
-        return out
 
     def checks(self, repo, pull):
         """The Checks of the PR's head (Details with its sha), by the Checks rule at the host's

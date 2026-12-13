@@ -638,10 +638,12 @@ sys.exit(answer["status"])
             if entry is not None and entry.get("updated_at", "") < time:
                 entry["updated_at"] = time
 
-    def event(self, repo, number, kind, time=None, **fields):
-        """An event of the item, stamping it: closed, reopened, merged, assigned, renamed, …"""
+    def event(self, repo, number, kind, time=None, actor=None, **fields):
+        """An event of the item by actor (default: the login the current write acts as), stamping it:
+        closed, reopened, merged, assigned, renamed, …"""
         time = time or self.now
-        self.answers[f"/repos/{repo}/issues/{number}/events"].append({"event": kind, "created_at": time, **fields})
+        self.answers[f"/repos/{repo}/issues/{number}/events"].append(
+            {"event": kind, "created_at": time, "actor": user(actor or self.actor()), **fields})
         self.stamp(repo, number, time)
 
     def pull(self, repo, number, author, base="main", head="feature", head_repo=None, draft=False, merged=False,
@@ -681,6 +683,14 @@ sys.exit(answer["status"])
                 self.answers[f"/repos/{repo}/contents/.github/workflows/{name}"] = {
                     "name": name, "path": f".github/workflows/{name}", "type": "file", "encoding": "base64",
                     "content": base64.b64encode(text.encode()).decode()}
+
+    def push(self, repo, number, sha, pusher, time=None):
+        """pusher's push of the commit sha as the PR's new head at time (default: now), stamping the PR."""
+        time = time or self.now
+        self.commit(repo, sha, time)
+        self.answers[f"/repos/{repo}/commits/{sha}"].update(author=user(pusher), committer=user(pusher))
+        self.pulls[repo][number]["head"]["sha"] = sha
+        self.stamp(repo, number, time)
 
     def check_run(self, repo, sha, name, status="completed", conclusion="success", time=None):
         """Adds or updates the head's check run name."""

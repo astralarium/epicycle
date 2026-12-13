@@ -3,24 +3,28 @@ per change, then `since <time>`, and exits 0.
 
 A change: a state (merged, closed, reopened, ready, draft), the assignees, a box checked under Needs
 attention, a comment, review or review comment by an author with write access, a PR's pending checks
-finished, a new item by an author with write access. A body edit alone is none. After the lines of
-a change holding a merge, it runs `epc sync` in the workspace, then prints `since <time>`; a failed
-sync prints its error and the exit stays 0.
+finished, a new item by an author with write access. A body edit alone is none. Each change has its
+writer: a comment's or review's author, a state or assignee change's event actor, a box's editor in
+the body's edit history, an item's author for its opening. A change the agents' bot made is left
+out; a line of another bot's change names the bot. Finished checks count whoever pushed the head.
+After the lines of a change holding a merge, it runs `epc sync` in the workspace, then prints
+`since <time>`; a failed sync prints its error and the exit stays 0.
 
 The start reads each repo's open items (with --pr, the PRs named) and each open PR's checks. Each
 interval one request per repo lists the items the host stamped since the last lists; once every list
-is in, an item of the start is compared, as the list holds it, with its start state, any other read
-through its events and its body's edit history, and each is read for its comments and reviews; a
-stamped PR's checks are read again, and checks still pending each interval. Only what is dated
-before the earliest list's time counts: an item stamped later is read through its events and edit
-history up to then, and the rest waits for the next lists. A repo's start read may answer after the
-second of the first answer; the first lists then also read its start items' events dated from the
-next second on. --since moves the start back: for each item stamped from that time on, its
-comments, reviews and events dated from then on count, as does each Needs attention box its body's
-edit history shows unchecked then and checked at the lists, and checks finished since. The last
-line's time is where a following `epc watch --since` resumes. The interval starts at 30 s and
-lengthens to 5 min over an hour of quiet. Network errors, server errors and rate limits are retried;
-another host failure exits 1.
+is in, an item of the start is compared, as the list holds it, with its start state, reading the
+events of one whose state or assignees changed and the edit history of one with a box checked, then
+its start state takes the list's state and assignees; any other is read through its events and its
+body's edit history, and each is read for its comments and reviews; a stamped PR's checks are read
+again, and checks still pending each interval. Only what is dated before the earliest list's time
+counts: an item stamped later is read through its events and edit history up to then, and the rest
+waits for the next lists. A repo's start read may answer after the second of the first answer; the
+first lists then also read its start items' events dated from the next second on. --since moves the
+start back: for each item stamped from that time on, its comments, reviews and events dated from
+then on count, as does each Needs attention box its body's edit history shows unchecked then and
+checked at the lists, and checks finished since. The last line's time is where a following
+`epc watch --since` resumes. The interval starts at 30 s and lengthens to 5 min over an hour of
+quiet. Network errors, server errors and rate limits are retried; another host failure exits 1.
 
 Usage: epc watch [--pr <item>...] [-R <owner>/<repo>] [--since <time>]
   without --pr: every repo of the workspace, else the checkout's, -R naming one repo alone;
@@ -32,6 +36,7 @@ Environment: those of epicycle.provider.
 
 import collections
 import datetime
+import functools
 import sys
 import time
 from dataclasses import dataclass, field, replace
@@ -88,13 +93,40 @@ def event_change(event, assignees):
     return None
 
 
+def is_bot(login):
+    """Whether login, None where unread, is a bot's."""
+    return login is not None and login.lower().endswith("[bot]")
+
+
+def body_at(current, edits, time):
+    """The body at time from its edits, oldest first: the last edit's before time, else the original,
+    the earliest edit's where the body was edited; current, the body, without edits."""
+    before = [edit for edit in edits if edit.time < time]
+    return (before[-1] if before else edits[0]).body if edits else current
+
+
+def checkers(edits, upper):
+    """Needs attention box text -> the editor of the last edit before upper checking it; edits oldest
+    first."""
+    out, held = {}, set()
+    for edit in edits:
+        if edit.time >= upper:
+            break
+        checked = body.boxes(edit.body)[1]
+        out.update((text, edit.editor) for text in checked - held)
+        held = checked
+    return out
+
+
 @dataclass
 class Target:
     """A repo under watch."""
 
     repo: str  # owner/repo
     prs: object  # the numbers --pr names; None watches every item
-    start: dict = field(default_factory=dict)  # number -> Details at the start
+    # number -> Details at the start, a compared item's state and assignees those of the last lists.
+    start: dict = field(default_factory=dict)
+    advanced: dict = field(default_factory=dict)  # number -> the lists' time its start state took
     latest: dict = field(default_factory=dict)  # number -> Details of each open PR as last read
     checks: dict = field(default_factory=dict)  # number -> Checks of each open PR as last read
     # The second after began where its start read answered later: the first poll reads its start
@@ -186,37 +218,75 @@ class Watch:
         return replace(details, fork=pull.fork, sha=pull.sha)
 
     def examine(self, target, details, upper, events=False, lower=None):
-        """The lines of the changes of a stamped item, dated before upper: against its start state
-        unless events is set; through its events dated from lower (default since) on where it has no
-        start state, events is set or lower is given; then its comments and reviews. With events or
-        lower, the Needs attention boxes its body held unchecked at lower and checked at upper."""
-        whats, session = [], self.session
-        opener = self.trusted(details, details.author)
+        """The lines of a stamped item's changes dated before upper. An item of the start is compared
+        with its start state, unless events is set. An item without a start state is read through its
+        events from since on. With events or lower, the item is read through its events and its body's
+        edit history from lower on (default since). Its comments and reviews count too. A change the
+        agents' bot made is left out."""
         before = None if events else target.start.get(details.number)
         history = events or lower is not None
-        lower = lower or self.since
-        if before is not None:
-            if before.state != details.state:
-                whats.append(transition(before.state, details.state))
-            if sorted(before.assignees) != sorted(details.assignees):
-                whats.append(self.assigned(details))
-            if opener:
-                checked = body.boxes(before.body)[0] & body.boxes(details.body)[1]
-                whats += [f"checked {text}" for text in sorted(checked)]
+        changes = [] if before is None else \
+            self.compared(details, before, target.advanced.get(details.number, self.began), upper)
         if before is None or history:
-            if lower <= details.created < upper and opener:
-                whats.append(f"opened by {details.author}")
-            changes = [event_change(event, self.assigned(details))
-                       for event in session.events(details.repo, details.number) if lower <= event.time < upper]
-            whats += [what for what in changes if what and not (what == "closed" and "merged" in changes)]
-            if history and opener and details.created < lower:
-                then, now = (body.boxes(text) for text in
-                             session.bodies_at(details.repo, details.number, lower, upper))
-                whats += [f"checked {text}" for text in sorted(then[0] & now[1])]
-        whats += [f"{part.kind} by {part.author}" for part in session.parts(details, self.since)
-                  if part.time < upper and self.trusted(details, part.author)]
-        self.merged = self.merged or "merged" in whats
+            changes += self.read_through(details, lower or self.since, upper, history)
+        changes += [(f"{part.kind} by {part.author}", part.author) for part in self.session.parts(details, self.since)
+                    if part.time < upper and self.trusted(details, part.author)]
+        whats = [what for what, writer in changes if not self.own(writer)]
+        self.merged = self.merged or any(what.partition(" by ")[0] == "merged" for what in whats)
         return [self.line(details, what) for what in dict.fromkeys(whats)]
+
+    def compared(self, details, before, lower, upper):
+        """(what, writer) of each change of an item of the start since its start state before, taken at
+        lower. A state or assignee change's writers are the actors of the events making it, dated from
+        lower on; a box's writer is the editor who last checked it."""
+        whats = [transition(before.state, details.state)] if before.state != details.state else []
+        if sorted(before.assignees) != sorted(details.assignees):
+            whats.append(self.assigned(details))
+        made = self.made(details, lower, upper) if whats else []
+        changes = [self.by(what, writer) for what in whats
+                   for writer in [actor for change, actor in made if change == what] or [None]]
+        if self.trusted(details, details.author):
+            checked = body.boxes(before.body)[0] & body.boxes(details.body)[1]
+            if checked:
+                by = checkers(self.session.body_edits(details.repo, details.number, self.began)[1], upper)
+                changes += [self.by(f"checked {text}", by.get(text)) for text in sorted(checked)]
+        return changes
+
+    def read_through(self, details, lower, upper, boxes):
+        """(what, writer) of each change dated from lower to upper, read through the item's opening and
+        events; with boxes, also the Needs attention boxes its body's edit history shows unchecked at
+        lower and checked at upper."""
+        opener = self.trusted(details, details.author)
+        changes = [(f"opened by {details.author}", details.author)] if opener and lower <= details.created < upper \
+            else []
+        made = self.made(details, lower, upper)
+        merged = any(what == "merged" for what, _ in made)
+        changes += [self.by(what, writer) for what, writer in made if not (what == "closed" and merged)]
+        if boxes and opener and details.created < lower:
+            current, edits = self.session.body_edits(details.repo, details.number, lower)
+            then, now = (body.boxes(body_at(current, edits, time)) for time in (lower, upper))
+            by = checkers(edits, upper)
+            changes += [self.by(f"checked {text}", by.get(text)) for text in sorted(then[0] & now[1])]
+        return changes
+
+    def made(self, details, lower, upper):
+        """(what, actor) of each of the item's events dated from lower to upper making a change."""
+        changes = [(event_change(event, self.assigned(details)), event.actor)
+                   for event in self.session.events(details.repo, details.number) if lower <= event.time < upper]
+        return [(what, actor) for what, actor in changes if what]
+
+    def by(self, what, writer):
+        """(what, writer), what naming writer where it is a bot."""
+        return (f"{what} by {writer}" if is_bot(writer) else what), writer
+
+    @functools.cached_property
+    def bot(self):
+        """The agents' bot login, lowered; None without the app."""
+        return self.session.tokens.bot().lower() if self.session.app() else None
+
+    def own(self, writer):
+        """Whether writer is the agents' bot."""
+        return writer is not None and self.bot is not None and writer.lower() == self.bot
 
     def settle(self, details, checks, before, upper, lines, lower=None):
         """checks as kept: a finish dated at or after upper kept pending, for the next lists.
@@ -241,12 +311,13 @@ class Watch:
     def poll(self):
         """Takes every repo's list of the items stamped since the last lists, then the lines of
         their changes and of the checks pending before; updates the targets once every read
-        succeeds."""
+        succeeds, each compared item of the start taking its state and assignees as its start state."""
         session = self.session
         listed = [(target, *session.stamped(target.repo, self.window)) for target in self.targets]
         upper = min(self.host_time(at) for _, _, at in listed)
         lines, kept = [], []
         for target, stamped, _ in listed:
+            start, advanced = dict(target.start), dict(target.advanced)
             latest, checks = dict(target.latest), dict(target.checks)
             numbers = {details.number for details, _ in stamped}
             for details, stamp in sorted(stamped, key=lambda pair: pair[0].number):
@@ -259,6 +330,10 @@ class Watch:
                     lines += self.examine(target, details, upper, events=True, lower=late)
                     continue
                 lines += self.examine(target, details, upper, lower=late)
+                if details.number in start:
+                    start[details.number] = replace(start[details.number], state=details.state,
+                                                    assignees=details.assignees)
+                    advanced[details.number] = upper
                 latest.pop(details.number, None)
                 before = checks.pop(details.number, None)
                 if details.kind == "pr" and details.state in ("open", "draft"):
@@ -269,9 +344,10 @@ class Watch:
                 if checks[number].verdict == "pending" and number not in numbers:
                     checks[number] = self.settle(details, session.checks(target.repo, details), checks[number],
                                                  upper, lines)
-            kept.append((target, latest, checks))
-        for target, latest, checks in kept:
-            target.latest, target.checks, target.late = latest, checks, None
+            kept.append((target, start, advanced, latest, checks))
+        for target, start, advanced, latest, checks in kept:
+            target.start, target.advanced, target.latest, target.checks = start, advanced, latest, checks
+            target.late = None
         self.window = upper
         return lines
 
