@@ -14,6 +14,7 @@ import base64
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -3243,6 +3244,79 @@ class AgentLandingTest(HostCase):
         self.assertNotIn(token, " ".join(path for _, path, _ in self.host.git_requests))
         self.assertNotIn(token, (self.primary / ".git" / "config").read_text())
         self.assertNotIn(token, run.stdout + run.stderr)
+
+    def checked(self, step):
+        """The workspace entry's check of repo running step, a shell line given cache, the app's cached token
+        of owner/repo, and held, a scratch file; held."""
+        cache = Path(self.host.env()["XDG_CACHE_HOME"]) / "epicycle" / "agent" / "1.owner.repo.json"
+        held = self.ws / ".scratch" / "held.json"
+        check = self.script("check", step.format(cache=shlex.quote(str(cache)), held=shlex.quote(str(held))))
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["repo"]["check"] = shlex.quote(str(check))
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        return held
+
+    def pushed_after(self, held):
+        """Asserts the one push carried a token minted after the cached token held at the check."""
+        auths = [auth for method, _, auth in self.host.git_requests if method == "POST"]
+        self.assertEqual(len(auths), 1, auths)
+        user, _, token = base64.b64decode(auths[0].removeprefix("Basic ")).decode().partition(":")
+        self.assertEqual(user, "x-access-token")
+        self.assertIn(token, self.host.minted)
+        checked = json.loads(held.read_text())["token"]
+        self.assertGreater(self.host.minted.index(token), self.host.minted.index(checked))
+        self.assertEqual(self.pushed(), host_git("rev-parse", "feat/x", cwd=self.primary))
+
+    def test_epc_task_finish_pushes_with_a_token_read_after_its_check(self):
+        self.app()
+        self.task()
+        held = self.checked("mv {cache} {held}\n")
+        self.finish()
+        self.pushed_after(held)
+
+    def test_epc_task_finish_whose_cached_token_expires_during_its_check_pushes_with_a_renewed_token(self):
+        self.app(expires=worktree.agent.RENEW + 2)
+        self.task()
+        held = self.checked("sleep 3\ncp {cache} {held}\n")
+        self.finish()
+        self.pushed_after(held)
+
+    def test_epc_worktree_merge_pushes_with_a_token_read_after_its_check(self):
+        self.app()
+        self.moved_main()
+        held = self.checked("mv {cache} {held}\n")
+        self.epc("worktree", "merge", "feat/x")
+        self.pushed_after(held)
+
+    def test_epc_task_finish_whose_token_goes_unread_at_its_push_keeps_its_feature_and_names_its_rerun_in_one_line(
+            self):
+        self.app()
+        self.task()
+        head = host_git("rev-parse", "feat/x", cwd=self.primary)
+        config = Path(self.host.env()["XDG_CONFIG_HOME"]) / "epicycle" / "agent.json"
+        self.checked(f"mv {{cache}} {{held}}\nrm {shlex.quote(str(config))}\n")
+        run = self.finish(ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertIn("the app's token for the push went unread: ", run.stderr)
+        self.assertIn("; feat/x and the task stay as they were: once origin takes the push, land again: "
+                      "epc task finish repo#18.1 feat/x -m <message>", run.stderr)
+        self.assertEqual(host_git("rev-parse", "feat/x", cwd=self.primary), head)
+        self.assertIsNone(self.pushed())
+
+    def test_epc_task_finish_whose_workspace_config_breaks_during_its_check_names_its_rerun_in_one_line(self):
+        self.app()
+        self.task()
+        head = host_git("rev-parse", "feat/x", cwd=self.primary)
+        self.checked(f"printf '{{{{nope' >{shlex.quote(str(self.ws / 'epicycle.json'))}\n")
+        run = self.finish(ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertIn("the app's token for the push went unread: ", run.stderr)
+        self.assertIn("; feat/x and the task stay as they were: once origin takes the push, land again: "
+                      "epc task finish repo#18.1 feat/x -m <message>", run.stderr)
+        self.assertEqual(host_git("rev-parse", "feat/x", cwd=self.primary), head)
+        self.assertIsNone(self.pushed())
 
     def test_epc_task_finish_leaves_the_origins_configured_urls_unchanged(self):
         self.app()
