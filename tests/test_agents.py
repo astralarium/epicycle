@@ -91,6 +91,8 @@ PLAN_BLOCKING = {
     "a Base in another repo or without a dependency":
         "a Base naming a feature of another repo, or one the plan shows no dependency on;",
     "contradicting issues": "issues contradicting each other or a Decision;",
+    "a stale open feature":
+        "an open feature the change leaves stale: a Decision or task the change makes wrong or incomplete;",
     "an open choice": "an open choice deciding a task.",
 }
 
@@ -309,6 +311,9 @@ class AgentsTest(unittest.TestCase):
 
     def test_the_reviewer_agent_blocks_issues_contradicting_each_other_or_a_decision_and_an_open_choice_deciding_a_task(self):
         self.assertPlanBlocking("contradicting issues", "an open choice")
+
+    def test_the_reviewers_plan_mode_blocks_on_an_open_feature_the_change_leaves_stale(self):
+        self.assertPlanBlocking("a stale open feature")
 
     def test_the_reviewer_agent_classifies_wording_task_split_and_naming_as_advisory(self):
         self.assertIn("**Advisory**: wording, task split, naming.", self.plan_mode())

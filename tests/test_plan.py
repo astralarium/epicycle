@@ -99,8 +99,12 @@ class PlanTest(unittest.TestCase):
                       section(self.raw, "Posting"))
 
     def test_the_plan_skill_briefs_each_plan_reviewer_with_a_checkout_of_each_repo_the_epic_changes_at_its_base_branch(self):
-        self.assertIn("Each brief names the epic, its feature issues and a checkout of each repo the epic changes, at "
-                      "its base branch.", " ".join(section(self.raw, "Plan review").split()))
+        self.assertIn("and a checkout of each repo the epic changes, at its base branch.",
+                      section(self.raw, "Plan review"))
+
+    def test_the_plan_skill_briefs_each_plan_reviewer_with_the_changed_decisions_and_the_open_features_relying_on_them(self):
+        self.assertIn("Each brief names the epic, its feature issues, any changed Decisions and the open features "
+                      "relying on them,", section(self.raw, "Plan review"))
 
     def test_the_plan_skill_holds_no_rule_on_public_and_private_repos(self):
         for word in ("public", "private"):
@@ -115,6 +119,13 @@ class PlanTest(unittest.TestCase):
     def test_the_plan_skill_runs_the_two_reviewers_on_different_model_families_where_the_harness_offers_two(self):
         self.assertIn("each on a different model family where the harness offers two, else both on the senior model.",
                       section(self.raw, "Plan review"))
+
+    def test_the_plan_skill_runs_plan_review_after_a_changed_decision_that_another_open_feature_relies_on(self):
+        self.assertIn("A changed Decision of an open feature takes plan review where another open feature relies on "
+                      "what it changed;", section(self.raw, "Plan review"))
+
+    def test_the_plan_skill_runs_one_plan_review_for_the_changes_made_together(self):
+        self.assertIn("one review covers the changes made together.", section(self.raw, "Plan review"))
 
     def test_the_plan_skill_runs_no_plan_review_for_a_patch_or_a_task_added_to_an_open_feature(self):
         self.assertIn("A patch and a task added to an open feature take no plan review.",

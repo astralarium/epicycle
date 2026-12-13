@@ -170,8 +170,8 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_deliver_skill_arms_the_watch_on_ask_escalates_a_feature_review_on_convergence_and_reviews_feature_review_fixes_at_the_senior_tier(self):
         items = section(self.raw, "The user's items")
-        self.assertIn("While a PR or issue is the user's, `epc watch` runs in the background, whatever else runs: "
-                      "armed right after `epc pr needs`, `epc issue needs` or `epc pr ready` with the command each "
+        self.assertIn("While an item you raised is open, assigned or not, `epc watch` runs in the background, "
+                      "whatever else runs: armed right after `epc pr needs`, `epc issue needs` or `epc pr ready` with the command each "
                       "prints last.", items)
         self.assertIn("re-arm from the watch's last line, `since <time>`, until the item is done.", items)
         review = section(self.raw, "Feature review")
@@ -210,7 +210,7 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("A harness without a working watch keeps the reads of Resuming",
                       section(self.raw, "The user's items"))
         resuming = section(self.raw, "Resuming")
-        for read in ("the PRs and issues assigned to the user", "the feature issues' task lists",
+        for read in ("the open items on the PRs and issues you own", "the feature issues' task lists",
                      "`epc worktree list`", "`git log --grep 'Task: '`", "the standing note"):
             with self.subTest(read=read):
                 self.assertIn(read, resuming)
@@ -222,10 +222,37 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_skill_puts_an_item_to_the_user_with_epc_pr_needs_or_epc_issue_needs(self):
         items = section(self.raw, "The user's items")
-        self.assertIn("`epc pr needs <n> --ask <name> <text>` puts an item due before the merge to the user; "
-                      "`epc issue needs` puts one due after it", items)
+        self.assertIn("it lists one due before the merge. `epc issue needs` lists one due after it", items)
         self.assertIn("`epc issue needs` on the feature issue puts the open finding to the user.",
                       section(self.raw, "Stop rules"))
+
+    def test_the_deliver_skill_raises_each_item_with_ask_agents_working_on_its_default(self):
+        items = section(self.raw, "The user's items")
+        self.assertIn("Raise each item with `epc pr needs <n> --ask <name> <text>`, agents working on its default;",
+                      items)
+        self.assertIn("The item waits there unassigned; work depending on an item without a default waits.", items)
+
+    def test_the_deliver_skill_assigns_the_user_to_every_item_holding_an_open_item_at_once_with_assign_once_the_features_review_passed_and_only_answers_stand_before_epc_pr_ready_or_each_remaining_task_waits_on_an_answer(
+            self):
+        self.assertIn("Once nothing else can move, assign the user to every PR and issue holding an open item you "
+                      "raised, at once, each with `epc pr needs <n> --assign` or `epc issue needs <n> --assign`: the "
+                      "feature's review passed and only the user's answers stand before `epc pr ready`, each "
+                      "remaining task waits on an answer, or a capped review's findings await the user's ruling.",
+                      section(self.raw, "The user's items"))
+
+    def test_the_deliver_skill_gives_ask_assign_to_an_item_raised_when_nothing_else_can_move(self):
+        self.assertIn("await the user's ruling. An item raised then takes both options: "
+                      "`epc pr needs <n> --ask <name> <text> --assign`.", section(self.raw, "The user's items"))
+
+    def test_the_deliver_skill_holds_questions_in_chat_until_nothing_else_can_move_then_asks_them_together(self):
+        self.assertIn("In chat, hold questions until nothing else can move, then ask them together.",
+                      section(self.raw, "The user's items"))
+
+    def test_the_deliver_skill_sends_a_changed_decision_another_open_feature_relies_on_to_the_plan_skills_plan_review(
+            self):
+        self.assertIn("A changed Decision another open feature relies on goes to the plan skill's Plan review.",
+                      section(self.raw, "The user's items"))
+        self.assertIn("## Plan review", (ROOT / "skills" / "plan" / "SKILL.md").read_text(encoding="utf-8"))
 
     def test_the_deliver_skill_names_epc_pr_needs_ask_name_and_done_name(self):
         items = section(self.raw, "The user's items")
@@ -252,9 +279,9 @@ class DeliverTest(unittest.TestCase):
     def test_the_skill_notes_the_time_before_resumings_reads_and_then_arms_epc_watch_since_it(self):
         resuming = section(self.raw, "Resuming")
         note = resuming.index("note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`)")
-        self.assertLess(note, resuming.index("then read the PRs and issues assigned to the user"))
+        self.assertLess(note, resuming.index("then read the open items on the PRs and issues you own"))
         self.assertLess(resuming.index("the standing note"),
-                        resuming.index("while an item is the user's, arm `epc watch --since <time>`."))
+                        resuming.index("while an item you raised is open, arm `epc watch --since <time>`."))
 
     def test_the_pr_template_opens_with_epcs_closes_and_epic_lines(self):
         first, second = (TEMPLATES / "pr.md").read_text(encoding="utf-8").splitlines()[:2]
@@ -262,7 +289,7 @@ class DeliverTest(unittest.TestCase):
         self.assertEqual("- Epic: <epc's line: the feature's epic, or a patch's --epic>", second)
 
     def test_the_deliver_skill_puts_an_item_due_after_the_merge_on_the_epic_or_a_question_issue(self):
-        self.assertIn("`epc issue needs` puts one due after it (publishing, a release, a repository setting) on the epic "
+        self.assertIn("`epc issue needs` lists one due after it (publishing, a release, a repository setting) on the epic "
                       "or, where you lead, a question issue, and one for a task held after its route on the feature "
                       "issue.",
                       section(self.raw, "The user's items"))
