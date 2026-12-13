@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -16,7 +17,7 @@ GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import HostStub  # noqa: E402
-from epicycle import body, items, review  # noqa: E402
+from epicycle import body, items, provider, review  # noqa: E402
 from test_review import FINDINGS, ReviewCase  # noqa: E402
 from test_tracking import git  # noqa: E402
 
@@ -642,6 +643,206 @@ class NeedsTest(WriteCase):
         run = self.sync()
         self.assertIn("epc: left assignment unchecked: the token is a bot's or has no login", run.stdout)
         self.assertNotIn("#8", run.stdout)
+
+
+class BodyCheckTest(WriteCase):
+    """A body edit checks its write against the item's edit history, here through epc issue needs and
+    epc pr needs."""
+
+    FEATURE = f"/repos/{REPO}/issues/18"
+
+    def ask(self, name="name", text="Choose the name", ok=True, **env):
+        run = self.epc("issue", "needs", f"{REPO}#7", "--ask", name, text, env={"PATH": self.path, **env})
+        if ok:
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        return run
+
+    def patches(self, path=ISSUE):
+        return [data["body"] for written, data in self.host.writes if written == path and "body" in data]
+
+    def item_writes(self):
+        """The writes of the repo's items and GraphQL, an app token's minting aside."""
+        return [path for path, _ in self.host.writes if path.startswith("/repos/") or path == "/graphql"]
+
+    def peer(self, path, change, editor="other[bot]"):
+        """A peer's write of change(body) between epc's read of path and its write."""
+        number = int(path.rpartition("/")[2])
+        self.host.between(path, lambda: self.host.edit(REPO, number, editor=editor,
+                                                        body=change(self.host.answers[path]["body"])))
+
+    def feature(self, owner=None, needs=f"{NEEDS}- [ ] **release.** Which version ships?\n"):
+        """Feature issue 18 of feat/x, its Owner line naming owner, and its PR 8."""
+        lines = f"- Owner: `{owner}`\n\n" if owner else ""
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature",
+                        body=f"{lines}## Tasks\n\n- [ ] repo#18.1 First: Planned\n- [ ] repo#18.2 Second: Planned")
+        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, body=f"- Closes #18\n\n{needs}")
+
+    def test_a_body_edit_with_no_write_between_its_read_and_its_write_writes_once(self):
+        self.host.issue(REPO, 7, "alice", body="Text.")
+        run = self.ask()
+        self.assertEqual(self.patches(), [f"Text.\n\n{NEEDS}- [ ] **name.** Choose the name"])
+        self.assertNotIn("unchecked", run.stdout)
+
+    def test_a_body_edit_writes_once_where_the_historys_body_differs_from_its_own_in_line_endings_and_trailing_whitespace_alone(
+            self):
+        self.host.issue(REPO, 7, "alice", body="Text.")
+
+        def rewritten(data):
+            self.host.patch(ISSUE, {"body": data["body"].replace("\n", "  \r\n") + " \r\n"})
+            return 200, self.host.answers[ISSUE]
+
+        self.host.server.patches[ISSUE] = rewritten
+        run = self.ask()
+        self.assertEqual(len(self.patches()), 1)
+        self.assertNotIn("unchecked", run.stdout)
+
+    def test_a_body_edit_writes_its_change_again_onto_a_peers_body_written_between_its_read_and_its_write_keeping_both_changes(
+            self):
+        self.host.issue(REPO, 7, "alice", body="Text.")
+        self.peer(ISSUE, lambda held: held + "\n\nThe peer's line.")
+        self.ask()
+        self.assertEqual(self.body(ISSUE), f"Text.\n\nThe peer's line.\n\n{NEEDS}- [ ] **name.** Choose the name")
+        self.assertEqual(len(self.patches()), 2)
+
+    def test_epc_pr_needs_keeps_a_task_line_a_peer_checks_between_its_read_and_its_write(self):
+        self.feature()
+        self.peer(self.FEATURE, lambda held: held.replace("- [ ] repo#18.1 First: Planned",
+                                                          "- [x] repo#18.1 First: 0123456789ab"))
+        run = self.epc("pr", "needs", f"{REPO}#8", "--done", "release", "Ship 0.2", env={"PATH": self.path})
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(self.body(self.FEATURE),
+                         "## Tasks\n\n- [x] repo#18.1 First: 0123456789ab\n- [ ] repo#18.2 Second: Planned\n\n"
+                         "## Decisions\n\n- **release.** Ship 0.2")
+
+    def test_a_body_edit_leaves_the_body_as_it_stands_where_a_newer_edit_follows_its_own(self):
+        self.host.issue(REPO, 7, "alice", body="Text.")
+
+        def followed(data):
+            self.host.patch(ISSUE, data)
+            self.host.edit(REPO, 7, editor="other[bot]", body="The peer's body.")
+            return 200, self.host.answers[ISSUE]
+
+        self.host.server.patches[ISSUE] = followed
+        run = self.ask()
+        self.assertEqual(self.body(ISSUE), "The peer's body.")
+        self.assertEqual(len(self.patches()), 1)
+        self.assertNotIn("unchecked", run.stdout)
+
+    def test_a_body_edit_warns_that_a_peers_change_may_be_lost_where_a_newer_edit_follows_its_own_over_a_peers_write(
+            self):
+        self.host.issue(REPO, 7, "alice", body="Text.")
+        self.peer(ISSUE, lambda held: held + "\n\nPeer one.")
+
+        def followed(data):
+            self.host.patch(ISSUE, data)
+            self.host.edit(REPO, 7, editor="third[bot]", body=data["body"] + "\n\nPeer two.")
+            return 200, self.host.answers[ISSUE]
+
+        self.host.server.patches[ISSUE] = followed
+        run = self.ask()
+        self.assertEqual(self.body(ISSUE), f"Text.\n\n{NEEDS}- [ ] **name.** Choose the name\n\nPeer two.")
+        self.assertEqual(len(self.patches()), 1)
+        self.assertIn(f"epc: {REPO}#7: a peer's change may be lost: it fell between this edit's read and its write, "
+                      f"and a newer edit follows; check {REPO}#7\n", run.stdout)
+
+    def test_a_body_edit_repairs_a_peers_write_below_a_second_peers_write_of_its_own_body_keeping_both_changes(self):
+        self.host.issue(REPO, 7, "alice", body="Text.")
+        self.peer(ISSUE, lambda held: held + "\n\nPeer one.")
+
+        def repeated(data):
+            self.host.patch(ISSUE, data)
+            self.host.edit(REPO, 7, editor="third[bot]", body=data["body"])
+            return 200, self.host.answers[ISSUE]
+
+        self.host.server.patches[ISSUE] = repeated
+        self.ask()
+        self.assertEqual(self.body(ISSUE), f"Text.\n\nPeer one.\n\n{NEEDS}- [ ] **name.** Choose the name")
+        self.assertEqual(len(self.patches()), 2)
+
+    def test_a_body_edit_changing_line_endings_and_trailing_whitespace_alone_writes_nothing(self):
+        self.host.issue(REPO, 7, "alice", body="Text.\nMore.")
+        with mock.patch.dict(os.environ, self.host.env()):
+            session = provider.Session(provider.GitHub(), "token")
+            wrote = session.edit_body(REPO, 7, lambda held: held.replace("\n", "  \r\n") + " \r\n")
+        self.assertFalse(wrote)
+        self.assertEqual(self.patches(), [])
+
+    def test_a_repair_that_changes_nothing_writes_nothing(self):
+        self.host.issue(REPO, 7, "alice", body="Text.")
+        self.peer(ISSUE, lambda held: f"{held}\n\n{NEEDS}- [ ] **name.** Choose the name")
+        self.ask()
+        self.assertEqual(self.body(ISSUE), f"Text.\n\n{NEEDS}- [ ] **name.** Choose the name")
+        self.assertEqual(len(self.patches()), 1)
+
+    def test_a_body_edit_whose_own_edit_the_historys_first_page_lacks_keeps_its_write_warns_in_one_line_and_writes_nothing_more(
+            self):
+        self.host.issue(REPO, 7, "alice", body="Text.")
+
+        def unrecorded(data):
+            self.host.answers[ISSUE]["body"] = data["body"]
+            return 200, self.host.answers[ISSUE]
+
+        self.host.server.patches[ISSUE] = unrecorded
+        run = self.ask()
+        self.assertEqual(self.body(ISSUE), f"Text.\n\n{NEEDS}- [ ] **name.** Choose the name")
+        self.assertEqual(len(self.patches()), 1)
+        self.assertIn(f"epc: {REPO}#7: its body's write stands unchecked: the edit history's first page lacks it\n",
+                      run.stdout)
+
+    def test_a_body_edit_whose_history_read_fails_keeps_its_write_and_warns_in_one_line(self):
+        self.host.issue(REPO, 7, "alice", body="Text.")
+        self.host.refuse("/graphql", 502)
+        run = self.ask()
+        self.assertEqual(self.body(ISSUE), f"Text.\n\n{NEEDS}- [ ] **name.** Choose the name")
+        self.assertEqual(len(self.patches()), 1)
+        warned = [line for line in run.stdout.splitlines() if "unchecked" in line]
+        self.assertEqual(len(warned), 1, run.stdout)
+        self.assertTrue(warned[0].startswith(f"epc: {REPO}#7: its body's write stands unchecked: 502 "), warned)
+
+    def test_epc_pr_needs_with_an_app_refuses_a_feature_issue_whose_owner_line_names_another_bot_naming_take_and_writing_nothing(
+            self):
+        self.host.app(installed=[REPO])
+        self.feature(owner="other[bot]")
+        run = self.epc("pr", "needs", f"{REPO}#8", "--done", "release", "Ship 0.2",
+                       env={"PATH": self.path, **self.host.app_env()})
+        self.assertEqual((run.returncode, run.stderr),
+                         (1, "epc pr needs: feat/x is owned by other[bot], its feature issue's Owner line says; leave "
+                             "it, or take it over at the user's word: epc worktree add feat/x --take\n"))
+        self.assertEqual(self.item_writes(), [])
+
+    def test_epc_pr_needs_with_an_app_refuses_a_pr_of_a_feature_whose_owner_line_names_another_bot(self):
+        self.host.app(installed=[REPO])
+        self.feature(owner="other[bot]", needs=NEEDS)
+        run = self.epc("pr", "needs", f"{REPO}#8", "--ask", "name", "Choose the name",
+                       env={"PATH": self.path, **self.host.app_env()})
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("epc worktree add feat/x --take", run.stderr)
+        self.assertEqual(self.item_writes(), [])
+
+    def test_a_body_edit_writes_back_the_body_of_a_peers_take_between_its_read_and_its_write_and_refuses_naming_take(
+            self):
+        self.host.app(installed=[REPO])
+        self.feature(owner="agents[bot]")
+        taken = self.host.answers[self.FEATURE]["body"].replace("agents[bot]", "other[bot]")
+        self.peer(self.FEATURE, lambda held: taken)
+        run = self.epc("issue", "needs", f"{REPO}#18", "--ask", "name", "Choose the name",
+                       env={"PATH": self.path, **self.host.app_env()})
+        written = self.patches(self.FEATURE)
+        self.assertEqual(written[1:], [taken])
+        self.assertIn("**name.**", written[0])
+        self.assertEqual((run.returncode, run.stderr),
+                         (1, "epc issue needs: feat/x is owned by other[bot], its feature issue's Owner line says; "
+                             "leave it, or take it over at the user's word: epc worktree add feat/x --take\n"))
+        self.assertEqual(self.body(self.FEATURE), taken)
+
+    def test_epc_pr_needs_with_an_app_writes_a_pr_of_a_feature_whose_owner_line_names_the_agents_bot(self):
+        self.host.app(installed=[REPO])
+        self.feature(owner="agents[bot]", needs=NEEDS)
+        run = self.epc("pr", "needs", f"{REPO}#8", "--ask", "name", "Choose the name",
+                       env={"PATH": self.path, **self.host.app_env()})
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(self.body(PULL), f"- Closes #18\n\n{NEEDS}- [ ] **name.** Choose the name\n")
+        self.assertNotIn("unchecked", run.stdout)
 
 
 class DecideTest(WriteCase):
@@ -1306,8 +1507,8 @@ class ReadyTest(WriteCase):
         self.pull(8, draft=True)
         self.ready(f"{REPO}#8", **self.host.app_env())
         self.assertFalse(self.draft())
-        self.assertEqual([auth for _, path, auth in self.host.authorizations if path == "/graphql"],
-                         ["Bearer ghs_minted1"])
+        self.assertEqual({auth for _, path, auth in self.host.authorizations if path == "/graphql"},
+                         {"Bearer ghs_minted1"})
         self.assertEqual(self.host.minted_for, {"ghs_minted1": "owner"})
 
     def test_epc_pr_ready_in_an_agent_session_without_an_app_refuses_its_write_in_one_line_naming_epc_agent_setup(self):
@@ -1705,12 +1906,10 @@ class AppTest(WriteCase):
     def ask(self, item=f"{REPO}#8", **options):
         return self.run_epc("pr", "needs", item, "--ask", "name", "Choose the name", **options)
 
-    def tokens(self, writes=False):
-        """The Authorization header of each request of a repo's items or GraphQL, of each write alone
-        where writes."""
-        return [auth for method, path, auth in self.host.authorizations
-                if (path.startswith("/repos/") and not path.endswith("/installation") or path == "/graphql")
-                and (method != "GET" or not writes)]
+    def tokens(self):
+        """The Authorization header of each request of a repo's items or GraphQL."""
+        return [auth for _, path, auth in self.host.authorizations
+                if path.startswith("/repos/") and not path.endswith("/installation") or path == "/graphql"]
 
     def refused_alone(self, run, naming):
         """Checks run exited 1 with one line naming naming, and wrote nothing to the host."""
@@ -1724,7 +1923,7 @@ class AppTest(WriteCase):
         self.host.pull(REPO, 8, "alice", draft=True)
         self.ask()
         self.assertEqual(self.assignees(), ["alice"])
-        self.assertEqual(len(self.tokens(writes=True)), 2)
+        self.assertEqual(len([path for path, _ in self.host.writes if path.startswith("/repos/")]), 2)
         self.assertEqual(set(self.tokens()), {"Bearer ghs_minted1"})
         self.assertEqual(self.host.minted_for, {"ghs_minted1": "owner"})
 
@@ -1733,8 +1932,8 @@ class AppTest(WriteCase):
         self.host.pull(REPO, 8, "alice", title="feat: x")
         self.assertIn("owner/repo#8 returned to draft", self.ask().stdout)
         self.assertTrue(self.host.pulls[REPO][8]["draft"])
-        self.assertEqual([auth for _, path, auth in self.host.authorizations if path == "/graphql"],
-                         ["Bearer ghs_minted1"])
+        self.assertEqual({auth for _, path, auth in self.host.authorizations if path == "/graphql"},
+                         {"Bearer ghs_minted1"})
 
     def test_a_graphql_request_of_epc_carries_the_token_of_its_items_repo(self):
         self.host.repo(OTHER)
@@ -1744,7 +1943,7 @@ class AppTest(WriteCase):
         self.workspace("repo")
         self.ask(f"{OTHER}#8")
         graphql = [auth.removeprefix("Bearer ") for _, path, auth in self.host.authorizations if path == "/graphql"]
-        self.assertEqual([self.host.minted_for.get(token) for token in graphql], ["other"])
+        self.assertEqual({self.host.minted_for.get(token) for token in graphql}, {"other"})
 
     def test_epc_pr_needs_assigns_the_apps_owner_where_epicycle_user_is_unset(self):
         self.host.app(owner="dana", installed=[REPO])

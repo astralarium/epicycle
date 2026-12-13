@@ -1939,5 +1939,64 @@ class OwnerLineTest(HostCase):
         self.assertEqual(self.issue_writes(), [])
 
 
+class BodyCheckTest(HostCase):
+    """The task lines' and Owner line's body edits as they check their write against the edit history."""
+
+    def setUp(self):
+        super().setUp()
+        self.workspace("repo")
+
+    def body_writes(self):
+        return [data["body"] for path, data in self.host.writes if path == ISSUE and "body" in data]
+
+    def test_epc_task_finish_keeps_a_needs_attention_item_a_peer_adds_between_its_read_and_its_write(self):
+        self.feature_issue(body="## Needs attention\n\nNothing: agents are working.\n\n## Tasks\n\n"
+                                "- [ ] repo#18.1 First: Planned")
+        self.task()
+        self.host.between(ISSUE, lambda: self.host.edit(REPO, 18, editor="other[bot]", body=self.body().replace(
+            "Nothing: agents are working.", "- [ ] **release.** Which version ships?")))
+        self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
+        self.assertEqual(self.body(), "## Needs attention\n\n- [ ] **release.** Which version ships?\n\n## Tasks\n\n"
+                                      f"- [x] repo#18.1 First: {self.landed()}")
+
+    def test_a_body_edit_stops_after_three_writes_its_command_warning_with_the_item(self):
+        self.feature_issue()
+        self.epc("worktree", "add", "feat/x")
+        peers = []
+
+        def peer():
+            peers.append(len(peers))
+            self.host.edit(REPO, 18, editor="other[bot]", body=f"{self.body()}\n- peer {len(peers)}")
+            self.host.between(ISSUE, peer)
+
+        self.host.between(ISSUE, peer)
+        run = self.epc("task", "start", "repo#18.1", "feat/x")
+        self.assertEqual(len(self.body_writes()), 3)
+        self.assertIn(f"epc: {REPO}#18: a peer's last change stands overwritten after 3 writes; check {REPO}#18\n",
+                      run.stdout)
+        self.assertIn("- [ ] repo#18.1 First: In progress (`task/feat/x/repo-18.1`)", self.body())
+        self.assertTrue((self.ws / ".tasks" / "feat-x" / "repo-18.1" / "repo" / ".git").exists())
+
+    def test_epc_worktree_add_keeping_another_bots_owner_line_a_peer_writes_between_its_read_and_its_write_prints_only_the_refusal(
+            self):
+        self.host.app(installed=True)
+        self.feature_issue()
+        self.host.between(ISSUE, lambda: self.host.edit(REPO, 18, editor="other[bot]",
+                                                        body=OwnerLineTest.OWNED))
+        run = self.epc("worktree", "add", "feat/x", env=self.host.app_env())
+        self.assertNotIn("Owner: agents[bot]", run.stdout)
+        self.assertIn("epc: feat/x is owned by other[bot], its feature issue's Owner line says; leave it, or take it "
+                      "over at the user's word: epc worktree add feat/x --take\n", run.stdout)
+        self.assertEqual(self.body(), OwnerLineTest.OWNED)
+
+    def test_epc_worktree_add_take_writes_the_owner_line_of_a_feature_another_bot_owns(self):
+        self.host.app(installed=True)
+        self.feature_issue(body=OwnerLineTest.OWNED)
+        run = self.epc("worktree", "add", "feat/x", "--take", "--base", "main", env=self.host.app_env())
+        self.assertEqual(self.body(), "- Base: `main`\n" + OwnerLineTest.OWNED.replace("other[bot]", "agents[bot]"))
+        self.assertIn(f"{REPO}#18 Owner: agents[bot]\n", run.stdout)
+        self.assertNotIn("unchecked", run.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

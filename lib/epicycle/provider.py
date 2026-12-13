@@ -19,6 +19,10 @@ import subprocess
 import urllib.parse
 from dataclasses import dataclass, replace
 
+from epicycle.body import normalised
+
+# Writes a body edit makes at most, its repairs of a peer's write included.
+WRITES = 3
 # Seconds each call of the provider's CLI, and each API request, gets.
 TIMEOUT = 30
 # Concurrent requests of open_pulls.
@@ -1276,16 +1280,66 @@ class Session:
             self.heads[key] = committed, workflows
         return self.heads[key]
 
-    def edit_body(self, repo, number, edit):
-        """Reads the item's body right before the write, writes edit(body) where it differs;
-        whether it wrote."""
-        issue = self.get(self.host.item_url(repo, number))[0]
-        body = issue.get("body") or ""
-        changed = edit(body)
-        if changed == body:
+    def edit_body(self, repo, number, edit, claim=False):
+        """Reads the item's body right before the write, writes edit(body) where it differs beyond line
+        endings and trailing whitespace, then checks the write against the edit history: a peer's body
+        written between the read and the write takes edit and is written again, at most WRITES writes in
+        all, past which a warning names the item. With the agents' app, refuses a write of a body another
+        bot owns (tracking.owned_body), a peer's take written back; claim, the write of an Owner line,
+        passes it. Whether it wrote."""
+        from epicycle import tracking
+        url = self.host.item_url(repo, number)
+        item = self.host.details(repo, self.get(url)[0], None)
+        before = item.body
+        written = edit(before)
+        if normalised(written) == normalised(before):
             return False
-        self.get(self.host.item_url(repo, number), "PATCH", {"body": changed})
+        refusal = None if claim else tracking.owned_body(self, item)
+        if refusal:
+            raise HostError(refusal)
+        for count in range(1, WRITES + 1):
+            self.get(url, "PATCH", {"body": written})
+            peer = self.peer_body(repo, number, before, written)
+            if peer is None:
+                break
+            if count == WRITES:
+                print(f"epc: {item.reference}: a peer's last change stands overwritten after {WRITES} writes; "
+                      f"check {item.reference}", flush=True)
+                break
+            refusal = None if claim else tracking.owned_body(self, replace(item, body=peer))
+            repaired = peer if refusal else edit(peer)
+            if normalised(repaired) == normalised(written):
+                break
+            before, written = written, repaired
+        if refusal:
+            raise HostError(refusal)
         return True
+
+    def peer_body(self, repo, number, before, written):
+        """The body a peer wrote ahead of the write of written over before, the body read or the previous
+        write: on the first page of the item's edit history, the edit below the newest run of edits holding
+        written, its own edit and a peer's same write; None where that edit holds before, or, warning, where
+        a newer edit follows, the history lacks written or goes unread."""
+        reference = f"{repo}#{number}"
+        try:
+            edits = self.host.history_page(self.graphql(repo, self.host.body_history(repo, number)))[1]
+        except HostError as error:
+            print(f"epc: {reference}: its body's write stands unchecked: {error}", flush=True)
+            return None
+        held = [normalised(edit.body) == normalised(written) for edit in edits]
+        if True not in held:
+            print(f"epc: {reference}: its body's write stands unchecked: the edit history's first page lacks it",
+                  flush=True)
+            return None
+        newest = held.index(True)
+        below = next((index for index in range(newest, len(edits)) if not held[index]), len(edits))
+        if below == len(edits) or normalised(edits[below].body) == normalised(before):
+            return None
+        if newest > 0:
+            print(f"epc: {reference}: a peer's change may be lost: it fell between this edit's read and its "
+                  f"write, and a newer edit follows; check {reference}", flush=True)
+            return None
+        return edits[below].body
 
     def create_pull(self, repo, head, base, title, body):
         """The Details of a new draft PR of head into base. A host refusing drafts gets a ready PR,
