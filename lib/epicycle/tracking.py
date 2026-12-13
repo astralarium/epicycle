@@ -46,7 +46,8 @@ Usage: issue_branch(ws, repo, number) for epc worktree add <n>; feature_issue(ws
        patch_fix(ws, repo, branch) and landed_patches(ws, repo) for a refusal of a patch's task;
        Based(ws, repos, branch, base, take) before epc worktree add <branch> makes the worktrees,
        then .write(repo, base) and .own(repo) per repo; owner(ws, repo, branch) before a landing's
-       push; land(ws, repo, branch, task, commit, title, opening, rerun) after epc task finish's push;
+       push; owned_body(session, item) before each body edit (provider.Session.edit_body);
+       land(ws, repo, branch, task, commit, title, opening, rerun) after epc task finish's push;
        check_features(ws, session, repos, features) in epc sync; finish_command(task, branch) for
        each epc task finish a fix names.
 
@@ -624,6 +625,38 @@ def owned_elsewhere(held, branch):
             f"user's word: epc worktree add {shlex.quote(branch)} --take")
 
 
+def owned_body(session, item):
+    """The refusal of a write of item's body, Details, where with the agents' app another bot owns it:
+    a feature issue whose Owner line names another bot, or a PR whose Closes or Feature line names one by
+    a trusted author; None."""
+    if not session.app():
+        return None
+    if item.kind == "pr":
+        item = pull_feature(session, item)
+        if item is None:
+            return None
+    branch = title_branch(item.title)
+    held = other_owner(session, item.body) if branch else None
+    return owned_elsewhere(held, branch) if held else None
+
+
+def pull_feature(session, pull):
+    """The feature issue, Details, the PR pull's Closes or Feature line names, by a trusted author; None for
+    no line, a gone item and any other item."""
+    named = membership.feature_named(pull)
+    if named is None:
+        return None
+    try:
+        found = session.details(*named)
+    except provider.HostError as error:
+        if error.status not in epic.GONE:
+            raise
+        return None
+    if found.kind != "issue" or title_branch(found.title) is None or not session.trusted(found.repo, found.author):
+        return None
+    return found
+
+
 def default_of(issues, repo, primary):
     """The default branch of repo: the host's, else origin's in its checkout primary."""
     return issues.session.default_branch(repo) or (default_base(primary, repo)[0] if primary else "")
@@ -746,7 +779,7 @@ class Based:
 
     def write(self, repo, base):
         """Writes the Base line naming base, a branch name, into repo's issue without one: base's
-        feature issue in repo, or the branch where there is none."""
+        feature issue in repo, or the branch where there is none; with take into another bot's feature."""
         if repo not in self.found or self.found[repo][2]:
             return
         issues, issue, _ = self.found[repo]
@@ -757,7 +790,8 @@ class Based:
                 found = None
             text = f"#{found.number}" if found else f"`{base}`"
             line = f"- Base: {text}"
-            if issues.session.edit_body(issue.repo, issue.number, lambda held: with_base(held, line)):
+            if issues.session.edit_body(issue.repo, issue.number, lambda held: with_base(held, line),
+                                        claim=self.take):
                 print(f"{issue.reference} Base: {text}", flush=True)
         except provider.HostError as error:
             print(f"{issue.reference}: its Base line went unwritten: {error}; add - Base: `{base}`", flush=True)
@@ -781,7 +815,7 @@ class Based:
             return with_owner(held, bot) if take or seen[0] is None else held
 
         try:
-            if session.edit_body(issue.repo, issue.number, edit):
+            if session.edit_body(issue.repo, issue.number, edit, claim=True) and (take or seen[0] is None):
                 print(f"{issue.reference} Owner: {bot}", flush=True)
             if not take:
                 if seen and seen[0] is not None and seen[0].lower() != bot.lower():

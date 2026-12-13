@@ -27,9 +27,13 @@ and review. Plans and progress are recorded as issues on the repo.
 
 Pull requests show the state of work:
 
-- Draft PR, unassigned: agents are working;
-- Ready PR: ready to merge;
+- Draft PR, unassigned: agents are working; its Needs attention lists the questions they hold, each
+  with the default they work on;
+- Ready PR, your review requested: ready to merge;
 - PR or issue assigned to you: something needs attention.
+
+Watch each repo on Participating and @mentions: GitHub then notifies you of each assignment and
+review request.
 
 Agents act on GitHub as your app, which `epc agent setup` creates: its bot authors their commits,
 issues, PRs and comments, you the commits' committer. Each other place running agents takes its

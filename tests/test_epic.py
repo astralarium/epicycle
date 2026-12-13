@@ -463,7 +463,7 @@ class EpicTest(unittest.TestCase):
 
     def test_epc_sync_whose_merged_prs_go_unread_names_the_epics_refresh_still_reports_the_rest_and_exits_1(self):
         self.epic(subs=[self.feature(12, "feat/a", state="closed")])
-        self.host.issue(LIB, 7, "alice", body="## Needs attention\n\n- [ ] C")
+        self.host.issue(LIB, 7, "alice", assignees=["alice"], body="## Needs attention\n\n- [x] C")
         self.primaries()
         self.merged_folder("feat/a")
         self.host.deny(f"/repos/{REPO}/pulls", 500, "down")
@@ -472,8 +472,8 @@ class EpicTest(unittest.TestCase):
         self.assertFalse((self.scratch / "feat-a").exists(), run.stdout)
         self.assertIn("the epic of feat/a of owner/repo went unread: ", run.stderr)
         self.assertIn("; refresh it: epc epic refresh <epic>", run.stderr)
-        self.assertIn("owner/lib#7 lists an unchecked item and alice is unassigned; assign them: "
-                      "epc issue needs owner/lib#7 --ask <name> <text>\n", run.stdout)
+        self.assertIn("owner/lib#7 lists no unchecked item and alice is assigned; unassign them: "
+                      "gh issue edit 7 -R owner/lib --remove-assignee alice\n", run.stdout)
 
     def test_epc_sync_without_a_merge_writes_no_epic(self):
         self.epic(subs=[self.feature(12, "feat/a")])

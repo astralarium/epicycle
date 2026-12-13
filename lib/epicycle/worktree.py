@@ -24,14 +24,15 @@ every branch as it was. A merge builds its merge commit alike, in the task workt
 `merge`, which stays where origin's branch moved. A landing origin holds whose local fast-forward
 failed, and a landed task's finish, land nothing again, redoing the steps left. With the agents' app,
 a landing in a repo on GitHub names its bot as author, and its push goes to the HTTPS URL of the
-workspace's entry with the app's token, which a credential helper bound to the host the push reaches
-gives git for that command alone; where the app gives no token, a landing refuses before its build.
-A repo without origin, and in an agent session without the app every repo, lands locally, its push
-and host steps waiting. A check runs check.merge in a feature worktree and records the head it passed
-on in the branch's config.
+workspace's entry with the app's token, read at each push, which a credential helper bound to the
+host the push reaches gives git for that command alone; where the app gives no token, a landing
+refuses before its build. A repo without origin, and in an agent session without the app every repo,
+lands locally, its push and host steps waiting. A check runs check.merge in a feature worktree and
+records the head it passed on in the branch's config.
 """
 
 import contextlib
+import functools
 import os
 import re
 import shlex
@@ -1439,7 +1440,7 @@ class Writer:
 
     author   [name, email] of the agents' bot, its commits' author; its name is the bot's login
     url      the HTTPS URL on GitHub its push goes to with token; None for none
-    token    the app's installation token of that repo
+    token    the function reading the app's installation token of that repo, called at each push
     waiting  the line of a landing whose push and host steps wait: no app in an agent session
     """
 
@@ -1454,7 +1455,8 @@ class Writer:
         """git's environment of the push from cwd, through GIT_CONFIG_COUNT past the entries it holds: the
         URL mapped to itself, whose full length beats a user's rule rewriting a prefix of it, and the token,
         its helper alone among the credential helpers of the URL's host, the URL's extra headers emptied.
-        Refuses a push a user's rule still rewrites: one naming the full URL, which git ranks first."""
+        Refuses a push a user's rule still rewrites: one naming the full URL, which git ranks first, then one
+        whose token goes unread."""
         held = config.project_env().get("GIT_CONFIG_COUNT", "")
         count = int(held) if held.isdigit() else 0
         entries = [(f"url.{self.url}.insteadOf", self.url), (f"url.{self.url}.pushInsteadOf", self.url)]
@@ -1465,7 +1467,11 @@ class Writer:
         host = f"{url.scheme}://{url.netloc.rpartition('@')[2]}"
         entries += [(f"credential.{host}.helper", ""), (f"credential.{host}.helper", HELPER),
                     (f"http.{self.url}.extraHeader", "")]
-        return dict(config_env(entries, count), GIT_TERMINAL_PROMPT="0", **{PUSH_TOKEN: self.token})
+        try:
+            token = self.token()
+        except (config.ConfigError, layout.LayoutError) as error:
+            raise Failure(f"the app's token for the push went unread: {error}") from None
+        return dict(config_env(entries, count), GIT_TERMINAL_PROMPT="0", **{PUSH_TOKEN: token})
 
 
 def config_env(entries, count):
@@ -1500,10 +1506,10 @@ def pushed_to(cwd, url, env):
 
 def writer_of(ws, repo, rerun):
     """The Writer of a landing in ws's repo. Its workspace entry on GitHub: with the agents' app, its
-    bot and the token of the entry's repo, pushing to the entry's HTTPS URL whatever form origin takes;
-    without the app, the user, waiting in an agent session. Off GitHub: the user, pushing as configured.
-    Refuses where the host lacks the app, its bot goes unread or the app gives no token, naming rerun, the
-    command landing again."""
+    bot and the token of the entry's repo, read again at each push, pushing to the entry's HTTPS URL
+    whatever form origin takes; without the app, the user, waiting in an agent session. Off GitHub: the
+    user, pushing as configured. Refuses where the host lacks the app, its bot goes unread or the app
+    gives no token, naming rerun, the command landing again."""
     host, served = tracking.served(ws, repo)
     if host is not provider.PROVIDERS[0]:
         return Writer()
@@ -1522,7 +1528,7 @@ def writer_of(ws, repo, rerun):
     except agent.Failure as error:
         raise Failure(f"the agents' bot, the landing's author, went unread: {error}; land again once it reads") \
             from None
-    return Writer(author, host.git_url(served), token)
+    return Writer(author, host.git_url(served), functools.partial(agent.token, served, ws.root))
 
 
 def one_line(text):
@@ -1645,12 +1651,12 @@ def unmoved(primary, feature, landing_at, commit, error, rerun):
 
 def check_owner(ws, repo, feature, writer):
     """Refuses, with the agents' app, a feature whose issue's Owner line names another bot than
-    writer's; an issue unread warns."""
+    writer's; an issue unread, or its session's config, warns."""
     if not writer.author:
         return
     try:
         held = tracking.owner(ws, repo, feature)
-    except (provider.HostError, Failure) as error:
+    except (provider.HostError, Failure, config.ConfigError, layout.LayoutError) as error:
         print(f"epc: the Owner line of {feature} went unread: {error}; landing as its owner", flush=True)
         return
     if held is not None and held.lower() != writer.author[0].lower():

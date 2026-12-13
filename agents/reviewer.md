@@ -64,6 +64,7 @@ review runs no check.
 - a foundational change unmarked before or after the next release in its task's Interface field;
 - a Base naming a feature of another repo, or one the plan shows no dependency on;
 - issues contradicting each other or a Decision;
+- an open feature the change leaves stale: a Decision or task the change makes wrong or incomplete;
 - an open choice deciding a task.
 
 **Advisory**: wording, task split, naming.
