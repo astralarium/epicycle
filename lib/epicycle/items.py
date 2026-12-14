@@ -98,16 +98,23 @@ def labelled(author, tier):
     return f"{author} ({tier})"
 
 
-def heading(part, tier):
-    """The line over a part; a review comment's file and line only for a core author."""
+def located(part):
+    """Whether part is a review comment naming its file and line."""
+    return part.kind == "review comment" and bool(part.note)
+
+
+def heading(part, tier, shown=False):
+    """The line over a part; a review comment's file and line where shown."""
     note = f" {part.note}" if part.kind == "review" and part.note else ""
-    where = f" on {part.note}" if part.kind == "review comment" and part.note and tier == provider.CORE else ""
+    where = f" on {part.note}" if shown and located(part) else ""
     return f"{part.kind}{note} by {labelled(part.author, tier)} at {part.time}{where}"
 
 
 def render(details, parts, tier):
     """The lines of an item; tier(author, association) gives an author's tier. A core author's text is
-    printed as it is, the others' fenced."""
+    printed as it is, the others' fenced; a review comment's file and line, which the head branch's
+    pushers chose, sit in the heading where the opener and the commenter are core and the head is the
+    repo's own, else in the fence."""
     kind = "pr (fork)" if details.fork else details.kind
     opener = tier(details.author, details.association)
     lines = [f"{details.reference} {kind} {details.state}", f"author: {labelled(details.author, opener)}",
@@ -123,11 +130,13 @@ def render(details, parts, tier):
         lines += [*base, "", f"title and body by {labelled(details.author, opener)}:", *fence("\n".join(opening))]
     for part in parts:
         held = tier(part.author, part.association)
+        shown = held == opener == provider.CORE and not details.fork
         if held == provider.CORE:
-            lines += ["", heading(part, held), *part.body.rstrip("\n").split("\n")] if part.body.strip() \
-                else ["", heading(part, held)]
+            where = [f"{heading(part, held)}:", *fence(f"on {part.note}")] if located(part) and not shown \
+                else [heading(part, held, shown)]
+            lines += ["", *where, *part.body.rstrip("\n").split("\n")] if part.body.strip() else ["", *where]
         else:
-            text = f"on {part.note}\n\n{part.body}" if part.kind == "review comment" and part.note else part.body
+            text = f"on {part.note}\n\n{part.body}" if located(part) else part.body
             lines += ["", f"{heading(part, held)}:", *fence(text)]
     return lines
 
@@ -188,8 +197,8 @@ def file_text(path, what):
 
 
 def comment_reason(session, item, reason, rerun, out):
-    """Comments reason on item unless a writer's comment holds it; prints which. rerun: the command a
-    host failure names."""
+    """Comments reason on item unless a core author's comment holds it; prints which. rerun: the
+    command a host failure names."""
     try:
         held = any((comment.get("body") or "").strip() == reason
                    and session.trusted(item.repo, provider.login(comment.get("user")))
@@ -235,8 +244,8 @@ def fix_item(details, cwd):
 
 def opened(session, kind, repo, number, command, cwd, on_pr=None, usage=None):
     """The Details of the PR or issue (kind) number for epc <kind> <command>; refuses another kind,
-    a PR naming on_pr(details) where given, an issue naming usage, and one an author without write
-    access opened."""
+    a PR naming on_pr(details) where given, an issue naming usage, and one an author outside the core
+    tier opened."""
     details = session.details(repo, number)
     if details.kind != kind and command == "needs":
         raise Failure(f"{details.reference} is {'a PR' if details.kind == 'pr' else 'an issue'}; "
@@ -249,7 +258,7 @@ def opened(session, kind, repo, number, command, cwd, on_pr=None, usage=None):
     if not session.trusted(repo, details.author):
         shown = "pr (fork)" if details.fork else details.kind
         raise Failure(f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
-                      "without write access; epc writes nothing there")
+                      "outside the core tier; epc writes nothing there")
     return details
 
 
@@ -516,7 +525,7 @@ def watch_line(details, repo, since):
 
 
 def base_pull(session, pull):
-    """The open PR, a writer's, of the branch pull merges into, for a PR into a branch besides the
+    """The open PR, a core author's, of the branch pull merges into, for a PR into a branch besides the
     default; None for none."""
     if not pull.base or pull.base == session.default_branch(pull.repo):
         return None
@@ -557,7 +566,7 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
         if not session.trusted(repo, details.author):
             shown = "pr (fork)" if details.fork else details.kind
             raise Failure(f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
-                          "without write access; epc writes nothing there")
+                          "outside the core tier; epc writes nothing there")
         from epicycle import review
         held, rounds = review.ready_gates(session, details, cwd)
         base, default = base_pull(session, details), session.default_branch(repo)
@@ -664,7 +673,7 @@ def refresh_epic(session, details, cwd, out):
 
 
 def check_assignees(session, repos, out=sys.stdout):
-    """Names each open issue and PR of repos, opened by an author with write access, whose Needs
+    """Names each open issue and PR of repos, opened by a core author, whose Needs
     attention holds no unchecked item while the user is assigned, with its fix; an item without a list
     stays unnamed, as does an unchecked item with the user unassigned, which waits. Returns the
     failures."""

@@ -660,6 +660,10 @@ class GitHub:
         """Whether an error answer's detail refuses a token for its lack of push access."""
         return "must have push access" in detail.lower()
 
+    def rate_limit(self, detail):
+        """Whether an error answer's detail names a rate limit, a secondary one included."""
+        return "rate limit" in detail.lower()
+
     def unpushable(self, data):
         """Whether a repo answer states the token's permissions and grants it no write access; False for an
         answer stating none."""
@@ -964,7 +968,7 @@ def parse_name(text):
 
 class Session:
     """Calls of one host's API, each with token, else with the token tokens (an agent.Tokens) gives its
-    repo; each author's trust, each app's owner and each repo's answer is asked once. now is the host's
+    repo; each author's tier, each app's owner and each repo's answer is asked once. now is the host's
     time at its last answer, started at its first; None for an answer without a Date."""
 
     def __init__(self, host, token=None, tokens=None):
@@ -1546,7 +1550,7 @@ class Session:
         return [self.host.pull_details(repo, data) for data in self.pages(self.host.open_pulls_url(repo))]
 
     def trusted_open(self, pull):
-        """Whether pull is open, a draft included, and opened by an author trusted in its repo."""
+        """Whether pull is open, a draft included, and opened by a core author of its repo."""
         return pull.state in ("open", "draft") and self.trusted(pull.repo, pull.author)
 
     def public(self, repo):
@@ -1623,8 +1627,9 @@ class Session:
     def unpushed(self, repo, error):
         """Whether error, a permission read's, is the host's refusal of a token without push access to repo:
         a final 403 naming it, or one where repo's answer states the token's permissions, push access
-        absent."""
-        if error.status != 403 or not self.host.refused(error.status, error.headers):
+        absent; a 403 naming a rate limit is none, with or without rate-limit headers."""
+        if error.status != 403 or not self.host.refused(error.status, error.headers) \
+                or self.host.rate_limit(error.detail):
             return False
         return self.host.push_refusal(error.detail) or self.host.unpushable(self.repo(repo))
 
@@ -1712,10 +1717,10 @@ def provider(url):
 
 def open_pulls(heads):
     """The Details of the open PR of each (checkout, branch, base) of heads on the code host of the
-    checkout's origin, by a trusted author: the one into base, else the newest; None without one, a
+    checkout's origin, by a core author: the one into base, else the newest; None without one, a
     provider for its host, a token or an answer. One Session per host serves every lookup; threads
-    read the heads' open PRs, the calling thread their authors' trust, asking once for an author and
-    repo whose trust read fails."""
+    read the heads' open PRs, the calling thread their authors' tiers, asking once for an author and
+    repo whose tier read fails."""
     from concurrent.futures import ThreadPoolExecutor
     found = [provider(origin_url(root)) for root, _, _ in heads]
     sessions = {}
@@ -1741,7 +1746,7 @@ def open_pulls(heads):
         except (HostError, KeyError, TypeError, AttributeError):
             return None
 
-    # (host, repo, author) of each trust read that failed.
+    # (host, repo, author) of each tier read that failed.
     failed = set()
 
     def pick(head, origin, pulls):
