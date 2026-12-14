@@ -864,6 +864,81 @@ class WatchTest(unittest.TestCase):
             self.assertEqual(self.changes(push, lambda: self.host.check_run(REPO, sha, "build")),
                              ["owner/repo#3 pr draft: checks passed (build success)"])
 
+    def test_epc_watch_pr_reports_another_bots_owner_line_on_the_feature_issue_the_pr_closes(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(BOT), created=at(-60))
+        self.host.pull(REPO, 3, BOT, draft=True, body="- Closes #1\n\n## Needs attention\n", created=at(-60))
+        with self.app():
+            self.assertWaits(lambda: self.host.comment(REPO, 1, "alice", "Go on.", self.host.now), prs=("3",),
+                             repo=REPO)
+            self.assertEqual(self.changes(lambda: self.host.edit(REPO, 1, body=owned(PEER), editor=PEER),
+                                          prs=("3",), repo=REPO),
+                             ["owner/repo#1 issue open: owner peer[bot]"])
+            self.assertEqual(self.changes(prs=("3",), repo=REPO, since=at(1)),
+                             ["owner/repo#1 issue open: owner peer[bot]"])
+
+    def test_epc_watch_pr_reports_another_bots_owner_line_on_a_feature_issue_of_another_repo(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(BOT), created=at(-60))
+        self.host.pull(LIB, 3, BOT, draft=True, body="- Feature: owner/repo#1\n", created=at(-60))
+        with self.app():
+            self.assertEqual(self.changes(lambda: self.host.edit(REPO, 1, body=owned(PEER), editor=PEER),
+                                          prs=("owner/lib#3",)),
+                             ["owner/repo#1 issue open: owner peer[bot]"])
+
+    def test_epc_watch_pr_leaves_out_an_owner_line_the_agents_bot_wrote_on_the_feature_issue_the_pr_closes(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(BOT), created=at(-60))
+        self.host.pull(REPO, 3, BOT, draft=True, body="- Closes #1\n", created=at(-60))
+        with self.app():
+            self.assertWaits(lambda: self.host.edit(REPO, 1, body=owned(PEER), editor=BOT), prs=("3",), repo=REPO)
+
+    def peer_push(self, number, sha, author=PEER):
+        """PEER's push of sha as PR number's head, its commit by author, alice the committer, its build
+        check running."""
+        self.host.push(REPO, number, sha, PEER)
+        self.host.answers[f"/repos/{REPO}/commits/{sha}"].update(
+            author={"login": author} if author else None, committer={"login": "alice"})
+        self.host.check_run(REPO, sha, "build", status="in_progress")
+
+    def test_epc_watch_skips_the_finished_checks_of_a_pr_another_bot_owns_and_pushed(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(PEER), created=at(-60))
+        self.host.pull(REPO, 3, PEER, draft=True, body="- Closes #1\n", created=at(-60))
+        sha = "a" * 40
+
+        def rerun():
+            self.host.comment(REPO, 3, PEER, "Rerunning.", self.host.now)
+            self.host.check_run(REPO, sha, "build", status="in_progress")
+
+        with self.app():
+            self.assertWaits(lambda: self.peer_push(3, sha), lambda: self.host.check_run(REPO, sha, "build"), rerun,
+                             lambda: self.host.check_run(REPO, sha, "build"))
+        self.assertEqual(sum(path == f"/repos/{REPO}/commits/{sha}" for path in self.host.requests), 1)
+        self.host.edit(REPO, 1, body=owned(BOT))
+        with self.app():
+            self.assertEqual(self.changes(lambda: self.peer_push(3, "b" * 40),
+                                          lambda: self.host.check_run(REPO, "b" * 40, "build")),
+                             ["owner/repo#3 pr draft: checks passed (build success)"])
+
+    def test_epc_watch_reports_the_finished_checks_of_a_head_whose_commit_names_no_author(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(PEER), created=at(-60))
+        self.host.pull(REPO, 3, PEER, draft=True, body="- Closes #1\n", created=at(-60))
+        with self.app():
+            self.assertEqual(self.changes(lambda: self.peer_push(3, "a" * 40, author=None),
+                                          lambda: self.host.check_run(REPO, "a" * 40, "build")),
+                             ["owner/repo#3 pr draft: checks passed (build success)"])
+
+    def test_epc_watch_pr_reports_the_finished_checks_of_a_named_pr_another_bot_pushed(self):
+        self.peer()
+        self.host.pull(REPO, 3, BOT, draft=True, body="A patch.\n", created=at(-60))
+        with self.app():
+            self.assertEqual(self.changes(lambda: self.peer_push(3, "a" * 40),
+                                          lambda: self.host.check_run(REPO, "a" * 40, "build"), prs=("3",), repo=REPO),
+                             ["owner/repo#3 pr draft: checks passed (build success)"])
+            self.assertWaits(lambda: self.peer_push(3, "b" * 40), lambda: self.host.check_run(REPO, "b" * 40, "build"))
+
     def test_epc_watch_without_an_app_reports_a_change_the_tokens_user_made(self):
         self.host.issue(REPO, 1, "alice", created=at(-60))
 

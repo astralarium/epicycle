@@ -11,7 +11,10 @@ app's owner has write access counts only on a feature the agents' bot owns, its 
 line naming that bot, and on that feature's base: each one's feature issue and the PRs whose Closes or
 Feature line names it. A feature issue's Owner line naming the agents' bot at the start or in an edit
 since, and another login at the lists, is the change `owner <login>`, `owner none` where the line goes,
-its writer the editor who last changed the line. Finished checks count whoever pushed the head.
+its writer the editor who last changed the line; with --pr, the feature issue each PR's Closes or
+Feature line names is read at the start, and later for that change alone. Finished checks count
+whoever pushed the head, its commit's author; with the agents' app, a push by another bot whose app's
+owner has write access counts only on a PR --pr names and a PR of an owned feature or its base.
 After the lines of a change holding a merge, it runs `epc sync` in the workspace, then prints
 `since <time>`; a failed sync prints its error and the exit stays 0.
 
@@ -139,6 +142,9 @@ class Target:
     # The second after began where its start read answered later: the first poll reads its start
     # items' events from then on, besides comparing them with their start state.
     late: str = None
+    # With --pr and the agents' app: the numbers of the feature issues the named PRs' Closes or Feature
+    # lines name, read for their Owner line alone.
+    features: set = field(default_factory=set)
 
     def scoped(self, details):
         return self.prs is None or (details.kind == "pr" and details.number in self.prs)
@@ -158,6 +164,7 @@ class Watch:
         self.began = self.since = self.window = None
         self.merged = False  # whether a line printed names a merge
         self.bases = {}  # owner/repo, lowered -> the keys of the feature issues its owned features' Base lines name
+        self.pushers = {}  # (owner/repo lowered, sha) -> the login of the commit's author, None where unlinked
 
     def host_time(self, moment):
         """moment, the host's time at an answer; refuses an answer without one."""
@@ -198,6 +205,30 @@ class Watch:
             target.late = (datetime.datetime.strptime(self.began, provider.STAMP)
                            + datetime.timedelta(seconds=1)).strftime(provider.STAMP)
 
+    def note_features(self):
+        """With the agents' app, notes on each target of a --pr watch the feature issues its PRs' Closes or
+        Feature lines name, adding a target for a repo holding one and no named PR."""
+        if self.bot is None:
+            return
+        held = {target.repo.lower(): target for target in self.targets}
+        for target in list(self.targets):
+            if target.prs is None:
+                continue
+            for details in target.start.values():
+                issue = tracking.pull_feature(self.session, details)
+                if issue is None:
+                    continue
+                if issue.repo.lower() not in held:
+                    held[issue.repo.lower()] = Target(issue.repo, set())
+                    self.targets.append(held[issue.repo.lower()])
+                held[issue.repo.lower()].features.add(issue.number)
+
+    def handoff(self, details, upper):
+        """The `owner <login>` line of a feature issue a --pr watch follows, its Owner line read from
+        since to upper."""
+        return [self.line(details, what) for what, writer in self.handed(details, None, self.since, upper)
+                if not self.own(writer)]
+
     def begin(self):
         """Reads each open PR's start checks after the --since lists; the lines of the changes
         dated from --since to those lists."""
@@ -215,6 +246,8 @@ class Watch:
             for details, _ in sorted(stamped, key=lambda pair: pair[0].number):
                 if target.scoped(details):
                     lines += self.examine(target, self.completed(details), upper, events=True)
+                elif details.number in target.features:
+                    lines += self.handoff(details, upper)
         self.window = upper
         return lines
 
@@ -373,10 +406,22 @@ class Watch:
         Appends the line of checks that finished since before, or at or after lower."""
         if checks.verdict == "pending" or checks.finished >= upper:
             return replace(checks, verdict="pending")
-        if (before is not None and (before.verdict == "pending" or before.head != checks.head)) or (
-                lower is not None and checks.finished >= lower):
+        if ((before is not None and (before.verdict == "pending" or before.head != checks.head)) or (
+                lower is not None and checks.finished >= lower)) and self.counted(details, checks.head):
             lines.append(self.checks_line(details, checks))
         return checks
+
+    def counted(self, details, sha):
+        """Whether the finished checks of the PR's head sha count: another bot's push counts only on a PR
+        --pr names and a PR of an owned feature or its base."""
+        if self.bot is None or any(target.prs is not None and details.number in target.prs
+                                   and target.repo.lower() == details.repo.lower() for target in self.targets):
+            return True
+        key = (details.repo.lower(), sha)
+        if key not in self.pushers:
+            data = self.session.get(self.session.host.commit_url(details.repo, sha))[0]
+            self.pushers[key] = ((data.get("author") if isinstance(data, dict) else None) or {}).get("login")
+        return not self.peer(details, self.pushers[key]) or self.followed(details)
 
     def checks_line(self, details, checks):
         """The line of finished checks: each job's result, counts for an untrusted opener's PR."""
@@ -402,6 +447,8 @@ class Watch:
             numbers = {details.number for details, _ in stamped}
             for details, stamp in sorted(stamped, key=lambda pair: pair[0].number):
                 if not target.scoped(details):
+                    if details.number in target.features:
+                        lines += self.handoff(details, upper)
                     continue
                 details = self.completed(details)
                 late = target.late if details.number in target.start else None
@@ -514,6 +561,7 @@ def main(prs=(), repo_option=None, since=None, cwd=".", out=sys.stdout, err=sys.
             watch.targets.append(target)
         if not watch.targets:
             raise Failure("no repo left to watch; check the token's access to the repos above")
+        attempt(watch.note_features)
         lines = attempt(watch.begin)
         while not lines:
             sleep(schedule(clock() - began))
