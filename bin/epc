@@ -23,16 +23,22 @@ epc setup [--plan | --apply | --end <repo>]
 epc init [<dir>]
   Build an empty workspace in <dir> (default: here), pinned at the newest release.
 
-epc clone [<name>=]<url>... [--dir <dir>]
+epc clone [--fork] [<name>=]<url>... [--dir <dir>]
   Clone each repo to `main/<name>` in <dir> (default, for one URL: its name). A rerun keeps them.
+  --fork clones the user's fork of each <url>, as epc repo add --fork does.
 
 epc convert [[<name>=]<path>...] [--dir <dir>] [--worktrees] [--dry-run]
   Convert the checkout holding <path> (default: here) in place, or gather several into <dir>.
   --worktrees moves linked worktrees in as features; --dry-run prints the plan, each refusal with
   its fix.
 
-epc repo add [<name>=]<url>...
-  Clone each repo to `main/<name>` and list it in the workspace.
+epc repo add [--fork] [<name>=]<url>...
+  Clone each repo to `main/<name>` and list it in the workspace. --fork clones the user's fork of
+  each <url> as origin and lists <url> as upstream: it makes the fork where the user holds none,
+  waiting up to five minutes until GitHub serves it, and turns its issues on, each with the user's
+  token. A fork it makes starts with its Actions off: it prints where to turn them on and, where the
+  agents' app's installation leaves the fork out, the app's install page. The user runs --fork; the
+  guard blocks agents.
 
 epc sync
   Clone missing repos, sync each fork's default branch with its upstream's on the host, a refusal
@@ -252,9 +258,9 @@ sys.path.insert(0, str(KIT / "lib"))
 SUMMARIES = (
     (("setup",), "Set up a folder as an epicycle workspace"),
     (("init",), "Initialize an empty workspace"),
-    (("clone <url>…",), "Clone git repos into a new workspace"),
+    (("clone [--fork] <url>…",), "Clone git repos into a new workspace"),
     (("convert",), "Convert a checkout, or several, into a workspace"),
-    (("repo add <url>…",), "Add repos to the workspace"),
+    (("repo add [--fork] <url>…",), "Add repos to the workspace"),
     (("sync",), "Sync the workspace"),
     (("install",), "Install the epicycle workflow"),
     (("update",), "Update the epicycle workflow"),
@@ -306,7 +312,7 @@ def command_help(words):
         return __doc__.strip()
     usage = " ".join(("epc", *words))
     summaries = [summary for commands, summary in SUMMARIES
-                 if any(command.split(" <")[0] == " ".join(words) for command in commands)]
+                 if any(command.split(" <")[0].split(" [")[0] == " ".join(words) for command in commands)]
     return "\n\n".join([*summaries, *(p for p in __doc__.strip().split("\n\n")
                                        if any(line == usage or line.startswith(usage + " ") for line in p.splitlines()))])
 
@@ -1399,6 +1405,7 @@ def main():
     sub = commands.add_parser("clone")
     sub.add_argument("urls", nargs="+", metavar="[NAME=]URL")
     sub.add_argument("--dir")
+    sub.add_argument("--fork", action="store_true")
     sub = commands.add_parser("convert")
     sub.add_argument("paths", nargs="*", metavar="[NAME=]PATH")
     sub.add_argument("--dir")
@@ -1406,6 +1413,7 @@ def main():
     sub.add_argument("--dry-run", action="store_true")
     sub = commands.add_parser("repo").add_subparsers(dest="action", required=True).add_parser("add")
     sub.add_argument("urls", nargs="+", metavar="[NAME=]URL")
+    sub.add_argument("--fork", action="store_true")
     actions = commands.add_parser("worktree").add_subparsers(dest="action", required=True)
     actions.add_parser("remove").add_argument("names", nargs="+", metavar="branch|task")
     sub = actions.add_parser("merge")
@@ -1552,11 +1560,11 @@ def dispatch(args, label):
         if args.command == "init":
             return workspace.init(args.dir)
         if args.command == "clone":
-            return workspace.clone(args.urls, args.dir)
+            return workspace.clone(args.urls, args.dir, fork=args.fork)
         if args.command == "convert":
             return workspace.convert(args.paths, args.dir, args.dry_run, args.worktrees)
         if args.command == "repo":
-            return workspace.repo_add(args.urls)
+            return workspace.repo_add(args.urls, fork=args.fork)
         if args.command == "worktree" and args.action == "merge":
             return worktree.merge(args.branch, args.base, args.repos, args.resume, abort=args.abort)
         if args.command == "worktree" and args.action == "check":

@@ -2,7 +2,9 @@
 
 The fixture kit is a git repository whose bin/epc is a stub (tests/fixtures/bootstrap/epc),
 tagged v0.9.0 and v0.10.0 and served by a local bare remote and by file:// archives. Each
-test clones a project from its own bare remote; the project's setup logs its directory.
+test clones a project from its own bare remote; the project's setup logs its directory. The --fork
+test serves GitHub's API from tests/hoststub.py and its repos from bare repos under a folder git's
+insteadOf puts in place of https://github.com/.
 """
 
 import json
@@ -14,6 +16,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from hoststub import HostStub
 from test_epicycle import ENV, EPC, FIXTURES, ROOT, git, git_reporting, run
 
 sys.path.insert(0, str(ROOT / "lib"))
@@ -308,6 +311,43 @@ class CloneTest(unittest.TestCase):
         self.assertEqual({k: v for k, v in self.config(ws).items() if k != "repos"}, {"version": "main"})
         self.assertFalse((ws / ".epicycle").exists())
         self.assertFalse((self.dir / "cache").exists())
+
+
+class ForkCloneTest(unittest.TestCase):
+    """epc clone --fork of up/lib, whose fork alice/lib the user holds."""
+
+    setUp_plain = CloneTest.setUp
+    remote = CloneTest.remote
+    clone = CloneTest.clone
+    run_clone = CloneTest.run_clone
+    config = CloneTest.config
+
+    def setUp(self):
+        self.setUp_plain()
+        self.host = HostStub().__enter__()
+        self.addCleanup(self.host.__exit__)
+        self.github = self.dir / "github"
+        upstream = self.github / "up" / "lib.git"
+        run("git", "clone", "-q", "--bare", self.remote(name="lib"), upstream, cwd=self.dir)
+        run("git", "clone", "-q", "--bare", upstream, self.github / "alice" / "lib.git", cwd=self.dir)
+        self.env.update(self.host.env(), GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0=f"url.{self.github}/.insteadOf",
+                        GIT_CONFIG_VALUE_0="https://github.com/")
+        self.host.repo("up/lib")
+        self.host.repo("alice/lib", parent="up/lib")
+        self.host.answers["/repos/alice/lib"]["has_issues"] = True
+        self.host.served("alice/lib")
+
+    def test_epc_clone_fork_builds_a_workspace_holding_the_users_fork_as_origin_upstream_listed(self):
+        upstream, fork = "https://github.com/up/lib.git", "https://github.com/alice/lib.git"
+        self.clone("--fork", upstream, "--dir", "ws")
+        ws = self.outside / "ws"
+        lib = ws / "main" / "lib"
+        # The config holds each URL as git reads it, insteadOf applied.
+        self.assertEqual(self.config(ws)["repos"], {"lib": {"remotes": {
+            "origin": f"{self.github}/alice/lib.git", "upstream": f"{self.github}/up/lib.git"}}})
+        self.assertEqual(git("config", "remote.origin.url", cwd=lib), fork)
+        self.assertEqual(git("config", "remote.upstream.url", cwd=lib), upstream)
+        self.assertEqual(git("rev-parse", "refs/remotes/upstream/main", cwd=lib), git("rev-parse", "HEAD", cwd=lib))
 
 
 if __name__ == "__main__":

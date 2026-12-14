@@ -660,6 +660,19 @@ class GitHub:
         """A POST syncs a branch of the fork repo with its upstream's."""
         return f"{self.api(repo)}/merge-upstream"
 
+    def forks_url(self, repo):
+        """A POST makes the token's user a fork of repo."""
+        return f"{self.api(repo)}/forks"
+
+    def fork_url(self, url, repo):
+        """url, a GitHub URL, naming repo in its place."""
+        match = self.URL.match(url)
+        return url[:match.start(1)] + repo + url[match.end(1):]
+
+    def actions_page(self, repo):
+        """The page of repo's Actions, where a fork's workflows are turned on."""
+        return f"https://github.com/{repo}/actions"
+
     def pushes(self, data):
         """Whether a repo answer grants the token's user write access or more."""
         permissions = data.get("permissions") or {}
@@ -1551,6 +1564,56 @@ class Session:
     def sync_fork(self, repo, branch):
         """Syncs branch of the fork repo with its upstream's on the host."""
         self.get(self.host.merge_upstream_url(repo), "POST", {"branch": branch})
+
+    def user_fork(self, upstream):
+        """The owner/repo of the token's user's fork of upstream under upstream's name; None for none."""
+        login = self.token_user.get("login")
+        if not login:
+            raise HostError(f"{self.host.user_url()}: the token names no user", 200)
+        name = f"{login}/{upstream.split('/', 1)[1]}"
+        try:
+            data = self.get(self.host.repo_url(name))[0]
+        except HostError as error:
+            if error.status == 404:
+                return None
+            raise
+        parent = self.host.parent(data) if isinstance(data, dict) else None
+        if not parent or parent.lower() != upstream.lower():
+            return None
+        self.repos[data["full_name"].lower()] = data
+        return data["full_name"]
+
+    def make_fork(self, upstream):
+        """(owner/repo, whether the host made it now) of the token's user's fork of upstream, which the
+        host answers where the user holds one; the host makes a new fork's content in time."""
+        url = self.host.forks_url(upstream)
+        asked = self.now
+        data = self.get(url, "POST", {})[0]
+        if not isinstance(data, dict) or not isinstance(data.get("full_name"), str):
+            raise HostError(f"{url}: malformed answer", 200)
+        created = data.get("created_at")
+        made = not (asked and isinstance(created, str) and created < asked)
+        self.repos[data["full_name"].lower()] = data
+        return data["full_name"], made
+
+    def serves(self, repo, branch):
+        """Whether the host serves branch of repo."""
+        try:
+            self.get(self.host.branch_url(repo, branch))
+        except HostError as error:
+            if error.status in (404, 409):
+                return False
+            raise
+        return True
+
+    def turn_on_issues(self, repo):
+        """Turns repo's issues on where they are off; whether it did."""
+        url = self.host.repo_url(repo)
+        data = self.get(url)[0]
+        if isinstance(data, dict) and data.get("has_issues") is True:
+            return False
+        self.get(url, "PATCH", {"has_issues": True})
+        return True
 
     def repo(self, repo):
         """repo's answer, asked once."""

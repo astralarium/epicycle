@@ -35,7 +35,9 @@ fetch as is, a push with a Basic password among host.minted alone; host.git_requ
 (method, path with its query, Authorization header). As a proxy, host.url answers each CONNECT 403,
 host.connects holding its target. host.repo(repo, parent=<owner/repo>) serves a fork of parent;
 host.fork_remotes(repo, fork, upstream) has its POST of merge-upstream fast-forward the bare repo fork's branch to
-upstream's.
+upstream's. host.served(repo, unserved) serves repo's default branch, answering its first unserved GETs 404.
+host.forkable(upstream, fork, unserved) has a POST of upstream's forks make the fork repo, its issues off, served
+as host.served serves it; held=True answers the fork the stub serves.
 
 Environment: none.
 """
@@ -97,7 +99,7 @@ class Handler(BaseHTTPRequestHandler):
     next PATCH of path; server.down answers 503; server.cut closes each answered GET's body halfway;
     server.refused[path] answers each write of path its status;
     server.status_refused, paths, a PATCH of its status 422; server.denied[path] each GET of path past
-    its first answered ones."""
+    its first answered ones; server.unserved[path] answers that many GETs of path 404 first."""
 
     def date_time_string(self, timestamp=None):
         now = self.server.stub.now
@@ -127,6 +129,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         path, _, query = self.path.partition("?")
         params = {key: values[0] for key, values in urllib.parse.parse_qs(query).items()}
+        if self.server.unserved.get(path):
+            self.server.unserved[path] -= 1
+            self.answer(404, {"message": "Not Found"})
+            return
         denied = self.server.denied.get(path)
         if denied and denied[2]:
             denied[2] -= 1
@@ -258,7 +264,7 @@ class HostStub:
         self.server.down, self.server.posts, self.server.refused, self.server.deletes = False, {}, {}, {}
         self.server.cut = False
         self.server.denied, self.server.puts, self.server.patches = {}, {}, {}
-        self.server.status_refused, self.server.between = set(), {}
+        self.server.status_refused, self.server.between, self.server.unserved = set(), {}, {}
         self.server.patch, self.server.stub = self.patch, self
         self.answers, self.requests, self.writes = self.server.answers, self.server.requests, self.server.writes
         self.milestones, self.issues, self.pulls = {}, {}, {}
@@ -962,6 +968,26 @@ sys.exit(answer["status"])
         self.answers[f"/repos/{repo}/environments"] = {"total_count": 0, "environments": []}
         if self.everywhere:
             self.install(repo)
+
+    def forkable(self, upstream, fork, unserved=0, held=False):
+        """A POST of /repos/<upstream>/forks makes fork, a fork of upstream with its issues off, created
+        now, answering 202 its repo answer; its default branch answers the first unserved GETs 404.
+        held: the POST answers fork, which the stub serves, as it stands."""
+        def make(data):
+            if not held:
+                self.repo(fork, default=self.answers[f"/repos/{upstream}"]["default_branch"], parent=upstream)
+                self.answers[f"/repos/{fork}"].update(has_issues=False, created_at=self.now or datetime.datetime.now(
+                    datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+                self.served(fork, unserved)
+            return 202, self.answers[f"/repos/{fork}"]
+        self.server.posts[f"/repos/{upstream}/forks"] = make
+
+    def served(self, repo, unserved=0):
+        """repo's default branch, answering the first unserved GETs 404."""
+        default = self.answers[f"/repos/{repo}"]["default_branch"]
+        branch = f"/repos/{repo}/branches/{default}"
+        self.answers[branch] = {"name": default, "commit": {"sha": "f" * 40}}
+        self.server.unserved[branch] = unserved
 
     def fork_remotes(self, repo, fork, upstream):
         """Has merge-upstream of the fork repo fast-forward a branch of the bare repo fork to the

@@ -879,6 +879,24 @@ class RuleTest(unittest.TestCase):
             "epc agent setup -h", "epc agent token", "epc agent env", "epc setup", "epc --kit 1.2.0 agent token",
             "echo epc agent setup")])
 
+    def test_the_guard_blocks_an_agent_running_epc_repo_add_fork_and_epc_clone_fork(self):
+        url = "https://github.com/up/lib.git"
+        for command, run in ((f"epc repo add --fork {url}", "epc repo add --fork"),
+                             (f"epc repo add {url} --fork", "epc repo add --fork"),
+                             (f"epc --kit 1.2.0 repo add --fork lib={url}", "epc repo add --fork"),
+                             (f"epc clone --fork {url} --dir ws", "epc clone --fork"),
+                             (f"../../.epicycle/main/bin/epc clone --dir ws --fork {url}", "epc clone --fork")):
+            for cwd in (MAIN, TASK, WS, SITE, PLAIN):
+                with self.subTest(command=command, cwd=cwd.name):
+                    result = judged(command, cwd)
+                    self.assertEqual(result.returncode, 2, command)
+                    self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+                    self.assertIn(f"{run} makes and sets up a fork on the user's GitHub account with the user's "
+                                  f"token; ask the user to run it", result.stderr)
+        self.assert_verdicts([(0, command, cwd) for cwd in (TASK, PLAIN) for command in (
+            f"epc repo add {url}", f"epc clone {url} --dir ws", "epc repo add --fork -h", "epc clone --fork --help",
+            f"echo epc repo add --fork {url}")])
+
     def test_the_guard_blocks_gh_pr_view_comments_and_names_epc_pr_view(self):
         for cwd in self.checkouts():
             self.assert_blocked_naming("gh pr view 12 --comments", cwd, "run epc pr view <n>")
