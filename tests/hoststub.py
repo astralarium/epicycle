@@ -11,6 +11,8 @@ answers each GET of path status and message until host.deny(path, None). host.no
 is the host's clock: each answer's Date and each write's stamp; None follows the real clock.
 host.dateless leaves the Date header out of each answer. host.between(path, action) runs action
 before the next PATCH of path applies, as a peer's write between epc's read and its write.
+host.meet(path, count, timeout) holds each of the next count GETs of path until all have come, or for
+timeout seconds, and serves each request in a thread of its own from then on.
 host.pull(repo, number, author) adds a PR, whose review requests a POST adds to, refusing its author;
 host.reviewers(repo, number) lists them. host.issue_types(repo, *names) offers those issue types,
 which a POST of an issue may name; host.issue_types(repo, *names, enabled=False) lists them disabled.
@@ -46,6 +48,7 @@ import json
 import os
 import re
 import shutil
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -125,6 +128,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         path, _, query = self.path.partition("?")
         params = {key: values[0] for key, values in urllib.parse.parse_qs(query).items()}
+        meeting = self.server.meetings.get(path)
+        if meeting:
+            meeting[1] -= 1
+            if not meeting[1]:
+                del self.server.meetings[path]
+            try:
+                meeting[0].wait()
+            except threading.BrokenBarrierError:
+                pass
         denied = self.server.denied.get(path)
         if denied and denied[2]:
             denied[2] -= 1
@@ -242,9 +254,18 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-class Server(HTTPServer):
+class Server(socketserver.ThreadingMixIn, HTTPServer):
     # A backlog for every concurrent request of epc's lookup threads; the default 5 resets the rest.
     request_queue_size = 64
+    daemon_threads = True
+    # Whether each request runs in a thread of its own; else they run one at a time.
+    threaded = False
+
+    def process_request(self, request, client_address):
+        if self.threaded:
+            super().process_request(request, client_address)
+        else:
+            HTTPServer.process_request(self, request, client_address)
 
 
 class HostStub:
@@ -256,7 +277,7 @@ class HostStub:
         self.server.down, self.server.posts, self.server.refused, self.server.deletes = False, {}, {}, {}
         self.server.cut = False
         self.server.denied, self.server.puts, self.server.patches = {}, {}, {}
-        self.server.status_refused, self.server.between = set(), {}
+        self.server.status_refused, self.server.between, self.server.meetings = set(), {}, {}
         self.server.patch, self.server.stub = self.patch, self
         self.answers, self.requests, self.writes = self.server.answers, self.server.requests, self.server.writes
         self.milestones, self.issues, self.pulls = {}, {}, {}
@@ -985,6 +1006,12 @@ sys.exit(answer["status"])
     def between(self, path, action):
         """Runs action once before the next PATCH of path applies."""
         self.server.between.setdefault(path, []).append(action)
+
+    def meet(self, path, count=2, timeout=5):
+        """Holds each of the next count GETs of path until all have come, or for timeout seconds;
+        serves each request in a thread of its own from then on."""
+        self.server.threaded = True
+        self.server.meetings[path] = [threading.Barrier(count, timeout=timeout), count]
 
     def after_read(self, path, action):
         """Runs action once after the next GET of path."""

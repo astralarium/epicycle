@@ -287,6 +287,11 @@ class EssentialsTest(KitTest):
         self.assertIn("--round <n> --file <rulings> rules on it by lines `F<n> <ruling>[: <reason>]`, each ruling fixed, "
                       "declined, upheld, overruled or the user's.", " ".join(header().split()))
 
+    def test_the_bin_epc_header_states_that_a_features_task_reviews_sit_in_one_comment_on_its_feature_issue(self):
+        self.assertIn("a feature's task reviews all in one on its feature issue, each task's line `Review <n>`, a "
+                      "task's record moving to a further one where it would pass the host's limit.",
+                      " ".join(header().split()))
+
     def test_the_header_adds_a_feature_worktree_by_its_issue_and_writes_an_item_as_a_bare_n(self):
         text = " ".join(header().split())
         for said in ("epc worktree add (<item> | <branch>) [--base <ref>]",

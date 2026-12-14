@@ -1845,6 +1845,30 @@ class ReadyRecordsTest(ReviewCase):
         self.ready()
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
 
+    def test_epc_pr_ready_passes_a_landed_task_whose_review_passed_in_a_comment_of_its_own(self):
+        self.round()
+        start = self.head("feat/x")
+        self.land("2")
+        data = {"review": "repo#12.2", "rounds": [{"ranges": [{"repo": REPO, "from": start, "to": self.head("feat/x")}],
+                                                   "findings": []}]}
+        self.host.comment(REPO, 12, "alice", f"<!-- epc-review {json.dumps(data)} -->\n### Task review of repo#12.2\n",
+                          T1)
+        self.checked()
+        self.ready()
+        self.assertFalse(self.host.pulls[REPO][13]["draft"])
+
+    def test_epc_pr_ready_passes_a_landed_task_whose_review_passed_in_the_features_record_comment(self):
+        self.round()
+        self.land("2", CLEAN)
+        self.land("3", FINDINGS)
+        self.epc("review", "record", "repo#12.3", "--round", "1", "--file", self.file("rulings", "F1 overruled: moot\n"))
+        self.assertEqual(len(self.comments(12)), 1)
+        self.assertEqual(list(json.loads(review.RECORD.match(self.comments(12)[0]["body"]).group(1))["tasks"]),
+                         ["repo#12.2", "repo#12.3"])
+        self.checked()
+        self.ready()
+        self.assertFalse(self.host.pulls[REPO][13]["draft"])
+
     def test_epc_pr_ready_refuses_a_landed_task_past_the_reviewed_range_whose_task_review_is_unrecorded_or_holds_a_blocking_finding(
             self):
         self.round()
