@@ -1079,6 +1079,51 @@ class TaskViewTest(TaskStartCase):
             "    Evidence: a test.", "  F2 advisory lib/y.py:1: declined: no", "    Claim: a name.",
             "    Evidence: the line."])
 
+    def recorded(self, task, claim, at, head, sheet):
+        """A record comment of task holding one round to head, its blocking finding at at claiming claim:
+        a feature's where sheet, else the task's own."""
+        rounds = [{"ranges": [{"repo": REPO, "from": self.head("feat/x"), "to": head}],
+                   "findings": [{"kind": "blocking", "tier": "worker", "own": 1, "at": at}]}]
+        data = {"tasks": {task: {"rounds": rounds}}} if sheet else {"review": task, "rounds": rounds}
+        title = f"### Task reviews\n\n#### Task review of {task}" if sheet else f"### Task review of {task}"
+        self.host.comment(REPO, 12, "alice", f"<!-- epc-review {json.dumps(data)} -->\n{title}\n\nRound 1, "
+                                             f"`{self.head('feat/x')}..{head}`:\n\n**F1 blocking** {at} (worker's F1)"
+                                             f"\n\n```\n{claim}\n```\n", "2026-01-01T00:00:00Z")
+
+    def test_epc_task_view_reads_a_tasks_record_from_a_comment_of_its_own_where_no_later_comment_holds_it(self):
+        self.started()
+        self.epc("task", "start", "repo#12.2")
+        head = self.commit(self.checkout(), "wip")
+        self.recorded("repo#12.2", "Claim: own.", "lib/x.py:3", head, sheet=False)
+        self.recorded("repo#12.1", "Claim: other.", "lib/w.py:1", self.head("feat/x"), sheet=True)
+        lines = self.view("repo#12.2")
+        at = lines.index("task review: 1 round recorded")
+        self.assertEqual(lines[at + 1:at + 4], [f"round 1 ({self.head('feat/x')}..{head[:12]}):",
+                                                "  F1 blocking lib/x.py:3", "    Claim: own."])
+        self.assertIn(f"range: {head[:12]}..{head[:12]}", lines)
+        self.assertNotIn("    Claim: other.", lines)
+
+    def test_epc_task_view_prints_the_last_rounds_findings_of_its_own_task_from_a_record_comment_holding_several_tasks(
+            self):
+        self.started()
+        self.epc("task", "start", "repo#12.2")
+        self.commit(self.checkout(), "wip")
+        self.recorded("repo#12.1", "Claim: other.", "lib/w.py:1", self.head("feat/x"), sheet=True)
+        self.epc("review", "record", "repo#12.2", "--worker", self.file("f", FINDINGS))
+        self.assertEqual(len(self.host.answers[f"/repos/{REPO}/issues/12/comments"]), 1)
+        lines = self.view("repo#12.2")
+        at = lines.index("task review: 1 round recorded")
+        self.assertEqual(lines[at + 1:at + 8], [
+            f"round 1 ({self.head('feat/x')}..{self.head('task/feat/x/repo-12.2')}):", "  F1 blocking lib/x.py:3",
+            "    Claim: x breaks.", "    Evidence: a test.", "  F2 advisory lib/y.py:1", "    Claim: a name.",
+            "    Evidence: the line."])
+        self.assertNotIn("    Claim: other.", lines)
+        lines = self.view("repo#12.1")
+        at = lines.index("task review: 1 round recorded")
+        self.assertEqual(lines[at + 1:at + 4], [f"round 1 ({self.head('feat/x')}..{self.head('feat/x')}):",
+                                                "  F1 blocking lib/w.py:1", "    Claim: other."])
+        self.assertNotIn("    Claim: x breaks.", lines)
+
     def test_epc_task_view_leaves_out_the_text_of_an_author_without_write_access(self):
         self.workspace("repo")
         self.epic(author="mallory")

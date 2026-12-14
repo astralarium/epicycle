@@ -1462,7 +1462,7 @@ class Writer:
         entries = [(f"url.{self.url}.insteadOf", self.url), (f"url.{self.url}.pushInsteadOf", self.url)]
         rule = pushed_to(cwd, self.url, config_env(entries, count))[1]
         if rule:
-            raise Failure(f"git's {rule} rewrites epc's push to {self.url}; remove that rule or narrow it off that URL")
+            raise Unpushed(f"git's {rule} rewrites epc's push to {self.url}; remove that rule or narrow it off that URL")
         url = urllib.parse.urlsplit(self.url)
         host = f"{url.scheme}://{url.netloc.rpartition('@')[2]}"
         entries += [(f"credential.{host}.helper", ""), (f"credential.{host}.helper", HELPER),
@@ -1470,8 +1470,12 @@ class Writer:
         try:
             token = self.token()
         except (config.ConfigError, layout.LayoutError) as error:
-            raise Failure(f"the app's token for the push went unread: {error}") from None
+            raise Unpushed(f"the app's token for the push went unread: {error}") from None
         return dict(config_env(entries, count), GIT_TERMINAL_PROMPT="0", **{PUSH_TOKEN: token})
+
+
+class Unpushed(Failure):
+    """A push stopped before origin saw it."""
 
 
 def config_env(entries, count):
@@ -1651,12 +1655,16 @@ def unmoved(primary, feature, landing_at, commit, error, rerun):
 
 def check_owner(ws, repo, feature, writer):
     """Refuses, with the agents' app, a feature whose issue's Owner line names another bot than
-    writer's; an issue unread, or its session's config, warns."""
+    writer's. An unread issue warns, landing as its owner; an unread session config warns, leaving
+    the outcome to the push."""
     if not writer.author:
         return
     try:
         held = tracking.owner(ws, repo, feature)
-    except (provider.HostError, Failure, config.ConfigError, layout.LayoutError) as error:
+    except (config.ConfigError, layout.LayoutError) as error:
+        print(f"epc: the Owner line of {feature} went unread: {error}", flush=True)
+        return
+    except (provider.HostError, Failure) as error:
         print(f"epc: the Owner line of {feature} went unread: {error}; landing as its owner", flush=True)
         return
     if held is not None and held.lower() != writer.author[0].lower():
@@ -1774,13 +1782,17 @@ def land_task(ws, task, message, feature, opening=None):
 def settle(ws, repo, feature, task, head, commit, remote, writer, rerun):
     """Moves feature of ws's repo from head to commit, task's landing built on it: where remote, first
     pushes commit to origin's feature (push_commit); then fast-forwards the feature worktree to it.
-    Raises Moved where feature, or origin's on a refused push, moved off head; a push otherwise refused
-    fails naming rerun, a fast-forward failing after the push the command finishing task (unmoved)."""
+    Raises Moved where feature, or origin's on a refused push, moved off head. A push refused, or stopped
+    before origin (Unpushed), fails naming rerun; a fast-forward failing after the push names the command
+    finishing task (unmoved)."""
     primary, landing_at = layout.path(ws, repo), layout.path(ws, repo, feature)
     if git("rev-parse", f"refs/heads/{feature}", cwd=primary) != head:
         raise Moved(feature)
     if remote:
         error = push_commit(ws, repo, feature, commit, writer)
+        if isinstance(error, Unpushed):
+            raise Failure(f"{one_line(error)}; {feature} and the task stay as they were: fix it, then land again: "
+                          f"{rerun}")
         if error and origin_moved(primary, feature, head):
             raise Moved(f"origin/{feature}", one_line(error))
         if error:
@@ -2018,6 +2030,9 @@ def land_merge(ws, repo, feature, checked, writer):
     commit = authored(checkout, feature, branch, commit, writer)
     if remote:
         error = push_commit(ws, repo, feature, commit, writer)
+        if isinstance(error, Unpushed):
+            raise Failure(f"{one_line(error)}; {feature} and the merge in {checkout} stay as they were: fix it, then "
+                          f"land again: {continue_command(feature)}")
         if error and origin_moved(primary, feature, feature_head):
             follow_origin(repo, primary, feature, landing_at, continue_command(feature))
             raise Failure(f"origin/{feature} moved: {one_line(error)}; the merge stays in {checkout}: "
