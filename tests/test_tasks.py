@@ -541,6 +541,33 @@ class TaskTakeTest(TaskStartCase):
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.checkout()), head)
         self.assertEqual(self.body(ISSUE), STARTED)
 
+    def taken(self, off_branch):
+        """repo#12.2 taken after a round recorded to a head absent here, else to a commit off its task branch, then
+        given a commit; (its task branch's start, its head)."""
+        feature = self.held(BODY.replace("Second: Planned", "Second: Review 1 (`task/feat/x/repo-12.2`)"))
+        start = git("rev-parse", "feat/x", cwd=feature)
+        reviewed = git("commit-tree", "-p", start, "-m", "off", f"{start}^{{tree}}", cwd=feature) if off_branch \
+            else "ab" * 20
+        rounds = [{"ranges": [{"repo": REPO, "from": start, "to": reviewed}],
+                   "findings": [{"kind": "blocking", "tier": "worker", "own": 1, "at": "lib/x.py:3"}]}]
+        self.host.comment(REPO, 12, "alice", f"<!-- epc-review {json.dumps({'tasks': {'repo#12.2': {'rounds': rounds}}})}"
+                                             " -->\n### Task reviews\n\n#### Task review of repo#12.2\n\nRound 1, "
+                                             f"`{start[:12]}..{reviewed[:12]}`:\n\n**F1 blocking** lib/x.py:3 (worker's "
+                                             "F1)\n\n```\nClaim: x breaks.\n```\n", "2026-01-01T00:00:00Z")
+        self.start("repo#12.2", "--take")
+        return start, self.commit(self.checkout(), "wip")
+
+    def test_epc_task_view_of_a_task_taken_after_a_recorded_round_gives_a_range_starting_at_the_task_branchs_start(
+            self):
+        start, head = self.taken(off_branch=False)
+        run = self.epc("task", "view", "repo#12.2", env=self.host.app_env())
+        self.assertIn(f"range: {start[:12]}..{head[:12]}", run.stdout.splitlines())
+
+    def test_epc_task_view_of_a_task_whose_recorded_head_lies_off_its_branch_gives_a_range_starting_at_the_task_branchs_start(
+            self):
+        start, head = self.taken(off_branch=True)
+        run = self.epc("task", "view", "repo#12.2", env=self.host.app_env())
+        self.assertIn(f"range: {start[:12]}..{head[:12]}", run.stdout.splitlines())
 
 class TaskFinishTest(TaskStartCase):
     def test_epc_task_finish_repo_12_2_m_feat_x_lands_one_commit_with_its_task_trailer_checks_its_line_and_removes_the_task_folder(

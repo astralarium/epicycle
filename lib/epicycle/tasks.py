@@ -745,8 +745,8 @@ def patch_view(ws, repo, task, branch):
 
 
 def checkout_lines(ws, repo, feature, task, reviewed, missing):
-    """The lines naming task's worktree on feature, its task branch and its range from reviewed, else
-    from where it forked, to its head; missing() gives the fix of a missing worktree."""
+    """The lines naming task's worktree on feature, its task branch and its range to its head, from reviewed where
+    the branch holds it, else from where it forked; missing() gives the fix of a missing worktree."""
     from . import review
     primary, named = layout.path(ws, repo), task_branch(feature, task)
     place = layout.path(ws, repo, feature, task)
@@ -754,5 +754,5 @@ def checkout_lines(ws, repo, feature, task, reviewed, missing):
     if not has_ref(primary, f"refs/heads/{named}"):
         return out
     head = git("rev-parse", f"refs/heads/{named}", cwd=primary)
-    since = reviewed or worktree.task_start(primary, feature, named)
+    since = review.reached(primary, reviewed, head) or worktree.task_start(primary, feature, named)
     return out + [f"branch: {named}", f"range: {review.short(since)}..{review.short(head)}"]

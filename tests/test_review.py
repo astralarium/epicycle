@@ -709,6 +709,51 @@ class TaskRecordTest(ReviewCase):
         self.assertEqual(self.tasks(self.comments(12)[0]), ["repo#12.1", "repo#12.2"])
 
 
+class TaskTakeRecordTest(ReviewCase):
+    """repo#12.2 of feat/x taken after a round recorded to a head off its task branch."""
+
+    def taken(self, off_branch):
+        """repo#12.2 taken after a round recorded to a head absent here, else to a commit off its task branch; its
+        task branch's start."""
+        self.host.app(installed=True)
+        self.feature_issue(body=TASKS.replace("Planned", "Review 1 (`task/feat/x/repo-12.2`)"), number=12)
+        self.epc("worktree", "add", "feat/x")
+        start = self.head("feat/x")
+        reviewed = git("commit-tree", "-p", start, "-m", "off", f"{start}^{{tree}}", cwd=self.primary) if off_branch \
+            else "ab" * 20
+        rounds = [{"ranges": [{"repo": REPO, "from": start, "to": reviewed}],
+                   "findings": [{"kind": "blocking", "tier": "worker", "own": 1, "at": "lib/x.py:3"}]}]
+        self.host.comment(REPO, 12, "alice", f"<!-- epc-review {json.dumps({'tasks': {'repo#12.2': {'rounds': rounds}}})}"
+                                             " -->\n### Task reviews\n\n#### Task review of repo#12.2\n\nRound 1, "
+                                             f"`{start[:12]}..{reviewed[:12]}`:\n\n**F1 blocking** lib/x.py:3 (worker's "
+                                             "F1)\n\n```\nClaim: x breaks.\n```\n", "2026-01-01T00:00:00Z")
+        self.epc("task", "start", "repo#12.2", "--take", env=self.host.app_env())
+        return start
+
+    def recorded_range(self, off_branch):
+        """The range of round 2, recorded once the taken task holds a commit, and the one it should hold."""
+        start = self.taken(off_branch)
+        head = self.commit(self.ws / ".tasks" / "feat-x" / "repo-12.2" / "repo", "wip")
+        self.epc("review", "record", "repo#12.2", "--worker", self.file("f", FINDINGS), env=self.host.app_env())
+        _, data = self.record(12, "repo#12.2")
+        return self.spans(data)[1], ((start, head),)
+
+    def test_epc_review_record_of_a_task_taken_after_a_recorded_round_records_a_range_starting_at_the_task_branchs_start(
+            self):
+        self.assertEqual(*self.recorded_range(off_branch=False))
+
+    def test_epc_review_record_of_a_task_whose_recorded_head_lies_off_its_branch_records_a_range_starting_at_the_task_branchs_start(
+            self):
+        self.assertEqual(*self.recorded_range(off_branch=True))
+
+    def test_epc_review_record_of_a_taken_task_holding_no_commit_past_its_start_refuses_naming_the_commit_to_make(self):
+        start = self.taken(off_branch=False)
+        run = self.epc("review", "record", "repo#12.2", "--worker", self.file("f", FINDINGS), ok=False,
+                       env=self.host.app_env())
+        self.assertEqual((run.returncode, run.stderr),
+                         (1, f"epc review record: the task review of repo#12.2 holds no commit past its start, "
+                             f"{start[:12]}, and round 1 reviewed commits off its branch; commit the work first\n"))
+
 class EpicReposTest(ReviewCase):
     repos = ("repo", "lib")
 

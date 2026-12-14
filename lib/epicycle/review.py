@@ -635,6 +635,18 @@ def last_heads(rounds):
     return {span["repo"].lower(): span["to"] for held in rounds for span in held["ranges"]}
 
 
+def reached(primary, reviewed, head):
+    """reviewed, the head a recorded range reached, where head holds it in the repo of primary; else None, as
+    for a task taken from another workspace."""
+    return reviewed if reviewed and worktree.is_ancestor(primary, reviewed, head) else None
+
+
+def since(span, heads):
+    """Where span's range starts: the head heads, of last_heads, recorded for its repo where span's head holds it;
+    else span's start."""
+    return reached(span.primary, heads.get(span.repo.lower()), span.head) or span.start
+
+
 def record(item, outputs=(), files=(), branch=None, round_number=None, cwd=None, out=sys.stdout):
     """Records a review round of item from the reviewer outputs, each (tier, path), or with
     round_number the rulings of files on that round. The exit status."""
@@ -681,10 +693,13 @@ def recorded(ws, review, outputs, files, found, ruled, round_number, out):
         print(f"{where} {review.label}, round {round_number}: {listed}", file=out)
         return 0
     heads = last_heads(rounds)
-    spans = [{"repo": span.repo, "from": heads.get(span.repo.lower(), span.start), "to": span.head}
-             for span in review.spans]
+    spans = [{"repo": span.repo, "from": since(span, heads), "to": span.head} for span in review.spans]
     moved = [span for span in spans if span["from"] != span["to"]]
     if rounds and not moved:
+        if any(heads.get(span.repo.lower()) != span.head for span in review.spans):
+            starts = ", ".join(short(span.head) for span in review.spans)
+            raise Failure(f"the {review.label} holds no commit past its start, {starts}, and round {len(rounds)} "
+                          "reviewed commits off its branch; commit the work first")
         return unchanged(review, rounds, texts, found, out)
     held = {"ranges": moved or spans,
             "findings": [{name: finding[name] for name in ("kind", "tier", "own", "at")} for finding in found]}
@@ -792,7 +807,7 @@ def view(item, cwd=None, out=sys.stdout):
         lines = [f"{review.holder.reference} {review.label}: {items.plural(len(rounds), 'round')} recorded"]
         for span in review.spans:
             named = "" if len(review.spans) == 1 else f" of {span.repo}"
-            lines.append(f"range{named}: {short(heads.get(span.repo.lower(), span.start))}..{short(span.head)}")
+            lines.append(f"range{named}: {short(since(span, heads))}..{short(span.head)}")
         lines += round_lines(rounds, text)
         for source in review.sources:
             lines += decisions(review.session, source)
