@@ -381,7 +381,7 @@ def stale(session, repo, number, repos):
     repos as for refresh."""
     epic = epic_issue(session, repo, number)
     lists = Refresh(session, epic, [repo, *(other for other in repos if other.lower() != repo.lower())])
-    return lists.edit(epic.body) != epic.body
+    return body.normalised(lists.edit(epic.body)) != body.normalised(epic.body)
 
 
 def sync_host(session, repos, touched, out):

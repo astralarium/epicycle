@@ -16,7 +16,8 @@ is that file posted before: a rerun completes it. A post into an epic ends with 
 --pr <pr> posts one feature for a patch's open PR of a branch of its repo, opened by an author with
 write access: titled "`<branch>`: <summary>", the summary the PR title without its type; its Base the
 PR's base; `## Tasks` holding `- [x] <repo>#<n>.1 <summary>: <commit>`, the commit landing the
-patch's task <repo>#0.1; then the PR body's Decisions. The PR gains `- Closes #<n>`, its Epic line
+patch's task <repo>#0.1; then the PR body's Decisions. With the agents' app, where the workspace holds
+the branch, its Owner line names the agents' bot. The PR gains `- Closes #<n>`, its Epic line
 names the issue's epic, none in the backlog, and it drops its Decisions. A rerun where the branch's
 open feature issue holds that checked line, in the place given, finishes the move: each PR Decision
 whose name the issue lacks joins the issue first; a name both hold with other text, and an unnamed
@@ -399,6 +400,7 @@ class Patch:
     commit: str  # the commit landing the patch's task, twelve hex digits
     made: object  # the branch's open feature issue a run made from the PR; None before
     decisions: tuple  # the PR's Decisions, as body.held_decisions reads them
+    owner: Optional[str] = None  # the login of the Owner line of the issue it opens (patch_owner); None
 
 
 def landed(ws, name, pull):
@@ -468,6 +470,21 @@ def patch_of(session, ws, names, ref):
     return Patch(pull, name, commit, made, decisions)
 
 
+def patch_owner(session, ws, patch, out):
+    """The agents' bot, the Owner of the feature issue patch's PR opens, with the agents' app where the
+    workspace holds the PR's branch; None. An unread bot warns."""
+    pull = patch.pull
+    if not session.app() or not has_ref(layout.path(ws, patch.name), f"refs/heads/{pull.head}"):
+        return None
+    try:
+        return session.tokens.bot()
+    except provider.HostError as error:
+        add = ["epc", "worktree", "add", pull.head, *(["--repo", patch.name] if len(ws.repos) > 1 else [])]
+        print(f"{pull.reference}: the agents' bot went unread: {error}; its feature issue opens without an Owner "
+              f"line; write it: {shlex.join(add)}", file=out, flush=True)
+        return None
+
+
 def without_decisions(text):
     """text without its Decisions section."""
     lines, newline = body.lines_of(text)
@@ -490,6 +507,8 @@ def patch_plan(patch):
     text = "\n".join([f"- Base: `{pull.base}`", "", f"## {tracking.TASKS}", "",
                       f"- [x] {patch.name}#N.1 {summary}: {patch.commit}",
                       *(["", f"## {body.DECISIONS}", "", *held] if held else []), ""])
+    if patch.owner is not None:
+        text = tracking.with_owner(text, patch.owner)
     return Plan(pull.reference, f"`{pull.head}`: {summary}", text, pull.head, patch.name, pull.repo, body.DECISIONS)
 
 
@@ -637,11 +656,14 @@ def main(text, before, files, backlog=False, pull=None, cwd=".", out=sys.stdout)
         if root is None:
             raise items.Failure("--pr takes a PR of a workspace's repo; run it inside the workspace")
         session = provider.session_of(host)
-        patch = patch_of(session, config.load_workspace(root), names, (pull_repo, pull_number))
+        ws = config.load_workspace(root)
+        patch = patch_of(session, ws, names, (pull_repo, pull_number))
         pull_fix = fix_ref(names, (pull_repo, pull_number))
         rerun = [*head, "--pr", pull_fix]
         if patch.made is not None:
             made_place(session, patch, place, names, pull_fix, rerun)
+        else:
+            patch.owner = patch_owner(session, ws, patch, out)
         issue = post(session, place, [patch_plan(patch)], before, epic.served_repos(names), rerun, out,
                      patch.made)[0]
         moved(session, patch, issue, place, rerun, fix_ref(names, (issue.repo, issue.number)), out)

@@ -513,6 +513,39 @@ class PlanAddPullTest(HostCase):
         self.assertIn(f"{REPO}#41 posted: `fix/y`: y\n", out)
         self.assertIn(f"{REPO}#40 Closes #41\n", out)
 
+    def test_epc_plan_add_pr_with_an_app_writes_the_owner_line_on_the_feature_issue_it_opens(self):
+        commit = self.landed_patch()
+        self.host.app(installed=True)
+        self.epc("plan", "add", "33", "--pr", "40", env=self.host.app_env())
+        self.assertEqual(self.host.issues[REPO][41]["body"],
+                         f"- Epic: #33\n- Base: `main`\n- Owner: `agents[bot]`\n\n## Tasks\n\n- [x] repo#41.1 y: "
+                         f"{commit}\n\n## Decisions\n\n- **one.** A Decision.\n  Its second line.\n")
+        self.assertTrue(self.body(PULL).startswith("- Closes #41\n- Epic: #33\n"))
+
+    def test_epc_plan_add_pr_with_an_app_writes_no_owner_line_where_the_workspace_lacks_the_prs_branch(self):
+        self.landed_patch()
+        primary = self.ws / "main" / "repo"
+        git("worktree", "remove", str(self.feature), cwd=primary)
+        git("branch", "-D", "fix/y", cwd=primary)
+        self.host.app(installed=True)
+        self.epc("plan", "add", "33", "--pr", "40", env=self.host.app_env())
+        self.assertTrue(self.host.issues[REPO][41]["body"].startswith("- Epic: #33\n- Base: `main`\n\n## Tasks\n"))
+
+    def test_epc_plan_add_pr_whose_agents_bot_goes_unread_warns_naming_epc_worktree_add_and_opens_the_issue(self):
+        self.landed_patch()
+        self.host.app(installed=True)
+        app = self.host.answers["/app"]
+
+        def malformed_once(params):
+            self.host.answers["/app"] = app
+            return {}
+
+        self.host.answers["/app"] = malformed_once
+        out = self.epc("plan", "add", "33", "--pr", "40", env=self.host.app_env()).stdout
+        self.assertIn(f"{REPO}#40: the agents' bot went unread: ", out)
+        self.assertIn("; its feature issue opens without an Owner line; write it: epc worktree add fix/y\n", out)
+        self.assertTrue(self.host.issues[REPO][41]["body"].startswith("- Epic: #33\n- Base: `main`\n\n## Tasks\n"))
+
     def test_epc_plan_add_pr_moves_the_prs_decisions_to_the_issue(self):
         self.landed_patch()
         self.add()
