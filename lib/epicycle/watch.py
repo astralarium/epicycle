@@ -2,16 +2,17 @@
 per change, then `since <time>`, and exits 0.
 
 A change: a state (merged, closed, reopened, ready, draft), the assignees, a box checked under Needs
-attention, a comment, review or review comment by an author with write access, a PR's pending checks
-finished, a new item by an author with write access. A body edit alone is none. Each change has its
-writer: a comment's or review's author, a state or assignee change's event actor, a box's editor in
-the body's edit history, an item's author for its opening. A change the agents' bot made is left
-out; a line of another bot's change names the bot. With the agents' app, a change by another bot whose
-app's owner has write access counts only on a feature the agents' bot owns, its feature issue's Owner
-line naming that bot, and on that feature's base: each one's feature issue and the PRs whose Closes or
-Feature line names it. A feature issue's Owner line naming the agents' bot at the start or in an edit
-since, and another login at the lists, is the change `owner <login>`, `owner none` where the line goes,
-its writer the editor who last changed the line. Finished checks count whoever pushed the head.
+attention, a comment, review or review comment by a core author, a PR's pending checks finished, a new
+item by a core author. A body edit alone is none. Each change has its writer: a comment's or review's
+author, a state or assignee change's event actor, a box's editor in the body's edit history, an item's
+author for its opening. A change the agents' bot made is left out; a line of another bot's change names
+the bot. Each author a line names carries its tier, `<login> (<tier>)`. With the agents' app, a change
+by another bot whose app's owner is core counts only on a feature the agents' bot owns, its feature
+issue's Owner line naming that bot, and on that feature's base: each one's feature issue and the PRs
+whose Closes or Feature line names it. A feature issue's Owner line naming the agents' bot at the start
+or in an edit since, and another login at the lists, is the change `owner <login>`, `owner none` where
+the line goes, its writer the editor who last changed the line. Finished checks count whoever pushed
+the head.
 After the lines of a change holding a merge, it runs `epc sync` in the workspace, then prints
 `since <time>`; a failed sync prints its error and the exit stays 0.
 
@@ -166,16 +167,23 @@ class Watch:
         return moment
 
     def trusted(self, details, login):
+        """Whether login is of the core tier in details' repo."""
         return self.session.trusted(details.repo, login)
 
+    def named(self, details, login, association=""):
+        """`<login> (<tier>)` in details' repo; association: the host's author_association on login's text."""
+        return items.labelled(login, self.session.tier(details.repo, login, association))
+
     def line(self, details, what):
-        """`<owner>/<repo>#<n> <kind> <state>: <what>`, an untrusted opener's login after the state."""
+        """`<owner>/<repo>#<n> <kind> <state>: <what>`, the opener named after the state where it is
+        outside the core tier."""
         kind = "pr (fork)" if details.fork else details.kind
-        by = "" if self.trusted(details, details.author) else f" by {details.author}"
+        by = "" if self.trusted(details, details.author) else \
+            f" by {self.named(details, details.author, details.association)}"
         return f"{details.reference} {kind} {details.state}{by}: {what}"
 
     def assigned(self, details):
-        """The words of an assignee change; the logins for a trusted opener's item alone."""
+        """The words of an assignee change; the logins for a core opener's item alone."""
         if not self.trusted(details, details.author):
             return "assignees changed"
         return f"assignees {', '.join(sorted(details.assignees)) or 'none'}"
@@ -241,7 +249,8 @@ class Watch:
         handed = self.handed(details, before.body, self.began, upper) if before is not None else \
             self.handed(details, None, lower or self.since, upper)
         changes += handed
-        changes += [(f"{part.kind} by {part.author}", part.author) for part in self.session.parts(details, self.since)
+        changes += [(f"{part.kind} by {self.named(details, part.author, part.association)}", part.author)
+                    for part in self.session.parts(details, self.since)
                     if part.time < upper and self.trusted(details, part.author)]
         changes = [(what, writer) for what, writer in changes if not self.own(writer)]
         moved = any(not self.own(writer) for _, writer in handed)
@@ -263,13 +272,13 @@ class Watch:
         if sorted(before.assignees) != sorted(details.assignees):
             whats.append(self.assigned(details))
         made = self.made(details, lower, upper) if whats else []
-        changes = [self.by(what, writer) for what in whats
+        changes = [self.by(details, what, writer) for what in whats
                    for writer in [actor for change, actor in made if change == what] or [None]]
         if self.trusted(details, details.author):
             checked = body.boxes(before.body)[0] & body.boxes(details.body)[1]
             if checked:
                 by = checkers(self.session.body_edits(details.repo, details.number, self.began)[1], upper)
-                changes += [self.by(f"checked {text}", by.get(text)) for text in sorted(checked)]
+                changes += [self.by(details, f"checked {text}", by.get(text)) for text in sorted(checked)]
         return changes
 
     def read_through(self, details, lower, upper, boxes):
@@ -277,20 +286,20 @@ class Watch:
         events; with boxes, also the Needs attention boxes its body's edit history shows unchecked at
         lower and checked at upper."""
         opener = self.trusted(details, details.author)
-        changes = [(f"opened by {details.author}", details.author)] if opener and lower <= details.created < upper \
-            else []
+        changes = [(f"opened by {self.named(details, details.author)}", details.author)] \
+            if opener and lower <= details.created < upper else []
         made = self.made(details, lower, upper)
         merged = any(what == "merged" for what, _ in made)
-        changes += [self.by(what, writer) for what, writer in made if not (what == "closed" and merged)]
+        changes += [self.by(details, what, writer) for what, writer in made if not (what == "closed" and merged)]
         if boxes and opener and details.created < lower:
             current, edits = self.session.body_edits(details.repo, details.number, lower)
             then, now = (body.boxes(body_at(current, edits, time)) for time in (lower, upper))
             by = checkers(edits, upper)
-            changes += [self.by(f"checked {text}", by.get(text)) for text in sorted(then[0] & now[1])]
+            changes += [self.by(details, f"checked {text}", by.get(text)) for text in sorted(then[0] & now[1])]
         return changes
 
     def handed(self, details, start, lower, upper):
-        """[(`owner <login>`, its writer)] of a trusted author's feature issue, with the agents' app, whose
+        """[(`owner <login>`, its writer)] of a core author's feature issue, with the agents' app, whose
         Owner line names the agents' bot at lower or in an edit from lower to upper, and another login, or
         none, at upper; its writer the editor of the last edit changing the line. start: the body at lower,
         else read from the edit history; the history is read only where the item's Owner line names a login
@@ -311,8 +320,8 @@ class Watch:
         return [(f"owner {owner or 'none'}", editor)] if owned and not self.own(owner) else []
 
     def peer(self, details, writer):
-        """Whether writer is a bot of an app whose owner has write access, the agents' bot aside, with the
-        agents' app."""
+        """Whether writer is a bot of an app whose owner is core, the agents' bot aside, with the agents'
+        app."""
         return self.bot is not None and is_bot(writer) and not self.own(writer) and self.trusted(details, writer)
 
     def followed(self, details):
@@ -355,9 +364,9 @@ class Watch:
                    for event in self.session.events(details.repo, details.number) if lower <= event.time < upper]
         return [(what, actor) for what, actor in changes if what]
 
-    def by(self, what, writer):
-        """(what, writer), what naming writer where it is a bot."""
-        return (f"{what} by {writer}" if is_bot(writer) else what), writer
+    def by(self, details, what, writer):
+        """(what, writer), what naming writer, with its tier in details' repo, where it is a bot."""
+        return (f"{what} by {self.named(details, writer)}" if is_bot(writer) else what), writer
 
     @functools.cached_property
     def bot(self):
@@ -379,7 +388,8 @@ class Watch:
         return checks
 
     def checks_line(self, details, checks):
-        """The line of finished checks: each job's result, counts for an untrusted opener's PR."""
+        """The line of finished checks: each job's result, counts for a PR whose opener is outside the core
+        tier."""
         trusted = self.trusted(details, details.author)
         if not checks.runs or trusted:
             jobs = checks.described(shown=trusted)

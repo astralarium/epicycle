@@ -111,16 +111,18 @@ epc task view <task> [<branch>]
 
 epc worktree list
   Print each feature folder's branch, last landed task, commits ahead of its base and open PR by a
-  trusted author; then the checkouts in trouble.
+  core author; then the checkouts in trouble.
 
 epc watch [--pr <item>...] [-R <owner>/<repo>] [--since <time>]
   Wait for the user's or CI's changes to the workspace's PRs and issues, or to the --pr PRs. Prints
-  a line per change, runs epc sync after a merge, then `since <time>` for the next watch's --since.
+  a line per change, each author it names labelled with its tier, runs epc sync after a merge, then
+  `since <time>` for the next watch's --since.
 
-epc pr view <item> [-R <owner>/<repo>] [--untrusted]
-epc issue view <item> [-R <owner>/<repo>] [--untrusted]
-  Print <item> with its comments and reviews. Text by authors besides writers, the user and bots of
-  their apps is counted; --untrusted prints it fenced.
+epc pr view <item> [-R <owner>/<repo>]
+epc issue view <item> [-R <owner>/<repo>]
+  Print <item> with its comments and reviews, each author labelled with its tier: core (the user,
+  writers and bots of their apps), team (the repo's other members and collaborators) or community
+  (everyone else); team and community text is fenced.
 
 epc pr needs <item> (--ask <name> <text> [--assign] | --assign | --done <name> [<answer>]
     [--topic <topic>])
@@ -1429,7 +1431,6 @@ def main():
         sub = actions.add_parser("view")
         sub.add_argument("item")
         sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
-        sub.add_argument("--untrusted", action="store_true")
         sub = actions.add_parser("needs")
         sub.add_argument("item")
         sub.add_argument("text", nargs="?")
@@ -1563,7 +1564,7 @@ def dispatch(args, label):
                     return items.ready(args.item, args.repo)
                 if args.action == "body":
                     return items.pr_body(args.item, args.file, args.topic, args.repo)
-                return items.view(args.command, args.item, args.repo, args.untrusted)
+                return items.view(args.command, args.item, args.repo)
             except items.Failure as error:
                 raise Failure(str(error)) from None
         if args.command == "review":

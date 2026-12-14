@@ -6,12 +6,14 @@ host.writes each PATCH's, POST's, PUT's and DELETE's (path, data), a GraphQL que
 host.comment(repo, number, author, body, time) adds a comment, which a PATCH rewrites;
 host.down() answers every request 503 until host.down(False); host.cut() closes each answered GET's body
 halfway until host.cut(False); host.refuse(path, status) answers
-each PATCH, POST, PUT and DELETE of path status until host.refuse(path, None); host.deny(path, status, message)
-answers each GET of path status and message until host.deny(path, None). host.now, an ISO 8601 UTC time,
+each PATCH, POST, PUT and DELETE of path status until host.refuse(path, None); host.deny(path, status, message,
+headers=headers) answers each GET of path status and message until host.deny(path, None). host.now, an ISO 8601 UTC time,
 is the host's clock: each answer's Date and each write's stamp; None follows the real clock.
 host.dateless leaves the Date header out of each answer. host.between(path, action) runs action
 before the next PATCH of path applies, as a peer's write between epc's read and its write.
 host.pull(repo, number, author) adds a PR, whose review requests a POST adds to, refusing its author;
+host.association(repo, login, value) gives the items, comments and reviews login adds to repo afterwards
+that author_association (default NONE);
 host.reviewers(repo, number) lists them. host.issue_types(repo, *names) offers those issue types,
 which a POST of an issue may name; host.issue_types(repo, *names, enabled=False) lists them disabled.
 host.sub_issues(repo, number, *refs) sets an issue's sub-issues, which a POST adds to, a PATCH of their
@@ -129,7 +131,7 @@ class Handler(BaseHTTPRequestHandler):
         if denied and denied[2]:
             denied[2] -= 1
         elif denied:
-            self.answer(*denied[:2])
+            self.answer(*denied[:2], headers=denied[3])
             return
         if path not in self.server.answers:
             self.send_response(404)
@@ -222,11 +224,13 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.answer(*answered)
 
-    def answer(self, status, data):
+    def answer(self, status, data, headers=None):
         body = json.dumps(data).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        for keyword, value in (headers or {}).items():
+            self.send_header(keyword, value)
         self.end_headers()
         self.send_body(body)
 
@@ -267,8 +271,8 @@ class HostStub:
         # (repo, number) -> the body edits, newest first, as GitHub's GraphQL userContentEdits,
         # edits_page to a page; rate_limited answers the next GraphQL queries RATE_LIMITED.
         self.edits, self.edits_page, self.rate_limited, self.graphql_queries = {}, 100, 0, 0
-        # The id of the last comment made.
-        self.comment_ids = 0
+        # The id of the last comment made; (repo, login) -> the author_association of login's text in repo.
+        self.comment_ids, self.associations = 0, {}
         self.server.posts["/graphql"] = self.graphql
         self.server.posts["/stub/gh"] = lambda data: (200, self.gh(data))
         # Repos refusing a draft PR, as GitHub does a private repo on a free plan.
@@ -322,12 +326,13 @@ class HostStub:
         else:
             self.server.refused[path] = status
 
-    def deny(self, path, status=403, message="denied", after=0):
-        """Answers each GET of path, past the first after, status and message; None answers them again."""
+    def deny(self, path, status=403, message="denied", after=0, headers=None):
+        """Answers each GET of path, past the first after, status and message, with headers; None answers them
+        again."""
         if status is None:
             self.server.denied.pop(path, None)
         else:
-            self.server.denied[path] = [status, {"message": message}, after]
+            self.server.denied[path] = [status, {"message": message}, after, headers or {}]
 
     def patch(self, path, data):
         """Updates the entry at path with data, a milestone number taking that milestone, a PR's
@@ -570,7 +575,8 @@ sys.exit(answer["status"])
             "assignees": [user(login) for login in assignees], "labels": [], "comments": 0,
             "milestone": {"title": milestone, "number": number_of} if milestone else None,
             "created_at": created, "updated_at": created, "repository_url": f"{self.url}/repos/{repo}",
-            "id": self.ids.setdefault((repo, number), 1000 + len(self.ids))}
+            "id": self.ids.setdefault((repo, number), 1000 + len(self.ids)),
+            "author_association": self.associated(repo, author)}
         self.issues.setdefault(repo, {})[number] = entry
         comments = f"/repos/{repo}/issues/{number}/comments"
         self.answers.setdefault(comments, [])
@@ -705,7 +711,7 @@ sys.exit(answer["status"])
             "number": number, "node_id": node, "draft": draft, "base": {"ref": base, "repo": {"full_name": repo}},
             "head": {"ref": head, "sha": sha, "repo": {"full_name": head_repo or repo}}, "merged_at": merged_at,
             **{name: entry[name] for name in ("state", "title", "body", "user", "assignees", "milestone",
-                                              "created_at", "updated_at")}}
+                                              "created_at", "updated_at", "author_association")}}
         self.answers.setdefault(f"/repos/{repo}/pulls/{number}/reviews", [])
         self.answers.setdefault(f"/repos/{repo}/pulls/{number}/comments", [])
         requested = f"/repos/{repo}/pulls/{number}/requested_reviewers"
@@ -993,7 +999,8 @@ sys.exit(answer["status"])
     def comment(self, repo, number, author, body, time):
         """A comment, stamping the item; a PATCH of /repos/<repo>/issues/comments/<id> rewrites it."""
         self.comment_ids += 1
-        entry = {"id": self.comment_ids, "user": user(author), "body": body, "created_at": time}
+        entry = {"id": self.comment_ids, "user": user(author), "body": body, "created_at": time,
+                 "author_association": self.associated(repo, author)}
         self.answers[f"/repos/{repo}/issues/{number}/comments"].append(entry)
         self.answers[f"/repos/{repo}/issues/comments/{self.comment_ids}"] = entry
         self.stamp(repo, number, time)
@@ -1001,14 +1008,23 @@ sys.exit(answer["status"])
     def review(self, repo, number, author, body, time, state="COMMENTED"):
         """A review, stamping the PR."""
         self.answers[f"/repos/{repo}/pulls/{number}/reviews"].append(
-            {"user": user(author), "body": body, "submitted_at": time, "state": state})
+            {"user": user(author), "body": body, "submitted_at": time, "state": state,
+             "author_association": self.associated(repo, author)})
         self.stamp(repo, number, time)
 
     def review_comment(self, repo, number, author, body, time, path="file.py", line=1):
         """An inline review comment, stamping the PR."""
         self.answers[f"/repos/{repo}/pulls/{number}/comments"].append(
-            {"user": user(author), "body": body, "created_at": time, "path": path, "line": line})
+            {"user": user(author), "body": body, "created_at": time, "path": path, "line": line,
+             "author_association": self.associated(repo, author)})
         self.stamp(repo, number, time)
+
+    def association(self, repo, login, value):
+        """value: OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE, …"""
+        self.associations[(repo, login)] = value
+
+    def associated(self, repo, login):
+        return self.associations.get((repo, login), "NONE")
 
     def permission(self, repo, login, role):
         """role: admin, maintain, write, triage, read or none."""

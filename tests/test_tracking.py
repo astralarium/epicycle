@@ -550,6 +550,19 @@ class TrackingTest(HostCase):
         self.assertIn(self.unchecked("repo#18.2", self.landed()), run.stdout)
         self.assertEqual(self.body(), "## Tasks\n\n- [ ] repo#18.1 First: Planned")
 
+    def test_epc_sync_leaves_a_feature_issue_a_team_author_opened_untracked(self):
+        self.host.association(REPO, "tess", "COLLABORATOR")
+        self.host.permission(REPO, "tess", "triage")
+        self.workspace("repo")
+        self.feature_issue(author="tess")
+        self.epc("worktree", "add", "feat/x")
+        self.commit(self.ws / "feat-x" / "repo", "fix(app): mend the first\n\nTask: repo#18.2")
+        self.host.writes.clear()
+        run = self.epc("sync")
+        self.assertNotIn(self.unchecked("repo#18.2", self.landed()), run.stdout)
+        self.assertEqual(self.body(), "## Tasks\n\n- [ ] repo#18.1 First: Planned")
+        self.assertEqual([path for path, _ in self.host.writes if path.startswith(f"/repos/{REPO}/issues/18")], [])
+
     def test_epc_sync_names_an_open_task_folders_planned_line_with_epc_task_start_which_marks_it(self):
         self.workspace("repo")
         self.feature_issue()
