@@ -650,6 +650,16 @@ class GitHub:
         """Whether a repo answer is a fork."""
         return data.get("fork") is True
 
+    def parent(self, data):
+        """The owner/repo a repo answer forks; None for a repo forking none."""
+        parent = data.get("parent")
+        name = parent.get("full_name") if isinstance(parent, dict) else None
+        return name if isinstance(name, str) and name else None
+
+    def merge_upstream_url(self, repo):
+        """A POST syncs a branch of the fork repo with its upstream's."""
+        return f"{self.api(repo)}/merge-upstream"
+
     def pushes(self, data):
         """Whether a repo answer grants the token's user write access or more."""
         permissions = data.get("permissions") or {}
@@ -1533,6 +1543,14 @@ class Session:
     def default_branch(self, repo):
         """The default branch of repo."""
         return self.host.default_branch(self.repo(repo))
+
+    def parent(self, repo):
+        """The owner/repo repo forks; None for none."""
+        return self.host.parent(self.repo(repo))
+
+    def sync_fork(self, repo, branch):
+        """Syncs branch of the fork repo with its upstream's on the host."""
+        self.get(self.host.merge_upstream_url(repo), "POST", {"branch": branch})
 
     def repo(self, repo):
         """repo's answer, asked once."""

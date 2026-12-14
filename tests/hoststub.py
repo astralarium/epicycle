@@ -33,7 +33,9 @@ token with GH_TOKEN, else GITHUB_TOKEN, else host.stored, gh's stored login; Non
 host.git_remote(repo, path) serves the bare repo at path over git's smart HTTP at host.git_url/<repo>.git: a
 fetch as is, a push with a Basic password among host.minted alone; host.git_requests holds each request's
 (method, path with its query, Authorization header). As a proxy, host.url answers each CONNECT 403,
-host.connects holding its target.
+host.connects holding its target. host.repo(repo, parent=<owner/repo>) serves a fork of parent;
+host.fork_remotes(repo, fork, upstream) has its POST of merge-upstream fast-forward the bare repo fork's branch to
+upstream's.
 
 Environment: none.
 """
@@ -294,6 +296,8 @@ class HostStub:
         self.xdg = Path(tempfile.mkdtemp(prefix="epicycle-xdg."))
         # owner/repo -> the bare repo git_remote serves; each git request's (method, path, Authorization).
         self.remotes, self.git_requests, self.connects = {}, [], []
+        # owner/repo of a fork -> (its bare repo, its upstream's), which merge-upstream fast-forwards.
+        self.forks = {}
         self.git_url = self.url + GIT.rstrip("/")
         self.thread = threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True)
 
@@ -936,13 +940,18 @@ sys.exit(answer["status"])
         self.comment(repo, number, self.actor(), data["body"], self.now or "2026-01-01T00:00:00Z")
         return 201, self.answers[f"/repos/{repo}/issues/{number}/comments"][-1]
 
-    def repo(self, repo, private=False, default="main", fork=False, push=True):
-        """A repo, its default branch default, a fork where fork, the token's user writing to it where
-        push, its lists of PRs, issues and milestones answered, empty at first."""
+    def repo(self, repo, private=False, default="main", fork=False, push=True, parent=None):
+        """A repo, its default branch default, a fork where fork, a fork of the repo parent where given,
+        the token's user writing to it where push, its lists of PRs, issues and milestones answered,
+        empty at first. A fork answers a POST of merge-upstream (merge_upstream)."""
         self.answers[f"/repos/{repo}"] = {"full_name": repo, "private": private, "default_branch": default,
-                                          "visibility": "private" if private else "public", "fork": fork,
+                                          "visibility": "private" if private else "public",
+                                          "fork": fork or parent is not None,
                                           "permissions": {"admin": False, "maintain": False, "push": push,
-                                                          "pull": True}}
+                                                          "pull": True},
+                                          **({"parent": {"full_name": parent}} if parent else {})}
+        if fork or parent is not None:
+            self.server.posts[f"/repos/{repo}/merge-upstream"] = lambda data: self.merge_upstream(repo, data)
         self.answers[f"/repos/{repo}/issues"] = lambda params: self.listed_issues(repo, params)
         self.answers[f"/repos/{repo}/pulls"] = lambda params: self.listed_pulls(repo, params)
         self.server.posts[f"/repos/{repo}/pulls"] = lambda data: self.create_pull(repo, data)
@@ -953,6 +962,27 @@ sys.exit(answer["status"])
         self.answers[f"/repos/{repo}/environments"] = {"total_count": 0, "environments": []}
         if self.everywhere:
             self.install(repo)
+
+    def fork_remotes(self, repo, fork, upstream):
+        """Has merge-upstream of the fork repo fast-forward a branch of the bare repo fork to the
+        bare repo upstream's."""
+        self.forks[repo] = Path(fork), Path(upstream)
+
+    def merge_upstream(self, repo, data):
+        """POST /repos/<repo>/merge-upstream: fast-forwards data's branch of the fork's bare repo to
+        upstream's, as fork_remotes names them; 409 where it cannot."""
+        branch = data.get("branch")
+        if repo not in self.forks:
+            return 200, {"message": "This branch is not behind the upstream", "merge_type": "none"}
+        fork, upstream = self.forks[repo]
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(GITCONFIG))
+        run = subprocess.run(["git", "push", "-q", str(fork), f"refs/heads/{branch}:refs/heads/{branch}"],
+                             cwd=upstream, env=env, capture_output=True, text=True)
+        if run.returncode != 0:
+            return 409, {"message": "There are merge conflicts"}
+        return 200, {"message": f"Successfully fetched and fast-forwarded from upstream {branch}",
+                     "merge_type": "fast-forward"}
 
     def secret(self, repo, name, environment=None):
         """An Actions secret of repo, or of its environment."""

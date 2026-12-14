@@ -31,7 +31,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks, worktree  # noqa: E402
 from hoststub import HostStub  # noqa: E402
 from test_tracking import ENV as HOST_ENV  # noqa: E402
-from test_tracking import REPO, HostCase  # noqa: E402
+from test_tracking import LIB, REPO, HostCase  # noqa: E402
 from test_tracking import git as host_git  # noqa: E402
 
 TEARDOWN = 'echo "teardown $(pwd -P)" >>"$KIT_TEST_LOG"'
@@ -219,6 +219,23 @@ class WorktreeAddTest(WorktreeTestCase):
         self.assertEqual(self.head("HEAD", feature), tip)
         self.assertEqual(self.branch_config("branch.feat/x.remote", feature), "")
         self.assertFalse((ws / "feat-x" / ".epicycle-add").exists())
+
+    def test_epc_worktree_add_starts_a_new_feature_branch_at_upstreams_default_branch_in_a_repo_listing_upstream(self):
+        ws = self.workspace("app")
+        primary = ws / "main" / "app"
+        run("git", "clone", "-q", "--bare", self.dir / "app.git", self.dir / "up.git", cwd=self.dir)
+        tip = self.push_commit("up")
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["repos"]["app"]["remotes"]["upstream"] = str(self.dir / "up.git")
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        git("remote", "add", "upstream", str(self.dir / "up.git"), cwd=primary)
+        out = self.epc("worktree", "add", "feat/x", cwd=ws).stdout
+        feature = ws / "feat-x" / "app"
+        self.assertIn(f"epc: added {feature} on the new branch feat/x from upstream/main", out)
+        self.assertEqual(self.head("HEAD", feature), tip)
+        self.assertNotEqual(self.head("origin/main", primary), tip)
+        self.assertEqual(self.branch_config("branch.feat/x.epicycleBase", feature), "main")
+        self.assertEqual(self.branch_config("branch.feat/x.epicycleStart", feature), tip)
 
     def test_epc_worktree_add_in_a_several_repo_workspace_puts_each_named_repos_worktree_under_the_branch_folder(self):
         ws = self.workspace("app", "lib", "docs")
@@ -1332,6 +1349,92 @@ class WorktreeRemoveClosedPullTest(HostCase):
                 self.assertEqual(run.stderr, "epc worktree remove: feat/x of repo holds commits outside origin/main; "
                                              "merge them first\n")
                 self.assertEqual(self.branches(), ["feat/x", "main"])
+
+
+class ForkSyncTest(HostCase):
+    """A workspace of repo, its origin owner/repo a fork of up/repo, listed as upstream; the stub's
+    merge-upstream fast-forwards origin's bare remote to upstream's."""
+
+    SYNC = f"/repos/{REPO}/merge-upstream"
+
+    def setUp(self):
+        super().setUp()
+        self.workspace("repo")
+        self.primary = self.ws / "main" / "repo"
+        self.origin, self.upstream = self.ws / ".remotes" / "repo.git", self.ws / ".remotes" / "up.git"
+        host_git("clone", "-q", "--bare", str(self.origin), str(self.upstream), cwd=self.ws)
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        data["repos"]["repo"]["remotes"]["upstream"] = "https://github.com/up/repo.git"
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        host_git("remote", "add", "upstream", str(self.upstream), cwd=self.primary)
+        self.host.repo(REPO, parent="up/repo")
+        self.host.fork_remotes(REPO, self.origin, self.upstream)
+
+    def advance(self, remote, name):
+        """Adds a commit of the file name to main of the bare remote; its head."""
+        scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "scratch"
+        host_git("clone", "-q", str(remote), str(scratch), cwd=self.ws)
+        head = self.commit(scratch, f"feat: add {name}", name=name)
+        host_git("push", "-q", "origin", "main", cwd=scratch)
+        return head
+
+    def bare_head(self, remote):
+        return host_git("rev-parse", "refs/heads/main", cwd=remote)
+
+    def notes(self, run):
+        return [line for line in run.stdout.splitlines() if "unsynced with upstream" in line]
+
+    def test_epc_sync_fetches_upstream_in_a_repo_listing_it(self):
+        self.host.refuse(self.SYNC, 409)
+        tip = self.advance(self.upstream, "up.txt")
+        self.epc("sync")
+        self.assertEqual(host_git("rev-parse", "refs/remotes/upstream/main", cwd=self.primary), tip)
+
+    def test_epc_sync_asks_the_host_to_sync_the_forks_default_branch_with_upstreams_then_fast_forwards_the_primary_checkout(self):
+        tip = self.advance(self.upstream, "up.txt")
+        run = self.epc("sync")
+        self.assertIn((self.SYNC, {"branch": "main"}), self.host.writes)
+        self.assertEqual(self.bare_head(self.origin), tip)
+        self.assertEqual(host_git("rev-parse", "HEAD", cwd=self.primary), tip)
+        self.assertEqual(self.notes(run), [])
+
+    def test_epc_sync_prints_one_note_where_the_host_refuses_the_forks_sync_and_goes_on_with_its_other_steps_its_exit_status_unchanged(self):
+        self.advance(self.upstream, "up.txt")
+        fix = "; sync it on the fork's page on GitHub"
+        cases = (("refused", lambda: self.host.refuse(self.SYNC, 409), {}, "409 refused"),
+                 ("not installed", lambda: self.host.app(installed=[LIB]), self.host.app_env(),
+                  f"the agents' app agents is not installed on {REPO}; install it at "
+                  "https://github.com/apps/agents/installations/new"))
+        for name, refuse, env, answer in cases:
+            with self.subTest(name):
+                refuse()
+                tip = self.advance(self.origin, f"{name}.txt")
+                run = self.epc("sync", env=env)
+                self.assertEqual(self.notes(run), [f"epc: the host left main of the fork {REPO} unsynced with upstream: "
+                                                   f"{answer}{fix}"])
+                self.assertEqual(run.stderr, "")
+                self.assertEqual(host_git("rev-parse", "HEAD", cwd=self.primary), tip)
+
+    def test_epc_sync_pushes_nothing_to_the_forks_default_branch(self):
+        self.host.refuse(self.SYNC, 409)
+        before = self.bare_head(self.origin)
+        self.advance(self.upstream, "up.txt")
+        folder, log = Path(tempfile.mkdtemp(dir=self.ws)), self.ws / "git-arguments.log"
+        (folder / "git").write_text(f'#!/bin/sh\nfor arg in "$@"; do printf \'%s\\n\' "$arg"; done >>"{log}"\n'
+                                    f'exec {shutil.which("git")} "$@"\n')
+        (folder / "git").chmod(0o755)
+        self.epc("sync", env={"PATH": f"{folder}{os.pathsep}{HOST_ENV['PATH']}"})
+        self.assertIn("fetch", log.read_text().splitlines())
+        self.assertNotIn("push", log.read_text().splitlines())
+        self.assertEqual(self.bare_head(self.origin), before)
+
+    def test_epc_sync_asks_no_sync_in_a_repo_listing_no_upstream(self):
+        data = json.loads((self.ws / "epicycle.json").read_text())
+        del data["repos"]["repo"]["remotes"]["upstream"]
+        (self.ws / "epicycle.json").write_text(json.dumps(data))
+        run = self.epc("sync")
+        self.assertEqual([path for path, _ in self.host.writes if path.endswith("/merge-upstream")], [])
+        self.assertEqual(self.notes(run), [])
 
 
 class TaskRemoveLineTest(HostCase):

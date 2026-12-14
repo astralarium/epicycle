@@ -104,9 +104,15 @@ class EssentialsTest(KitTest):
     def test_the_header_names_each_config_field_of_a_checkout_and_of_the_workspace(self):
         checkout = {*config.PIN, *config.GROUPS, *(f"{group}.{key}" for group, keys in config.GROUPS.items()
                                                     for key in keys)}
-        workspace = {*config.WORKSPACE_FIELDS, *(f"repos.{field}" for field in config.REPO_FIELDS)}
+        workspace = {*config.WORKSPACE_FIELDS, *(f"repos.{field}" for field in config.REPO_FIELDS),
+                     f"repos.remotes.{config.UPSTREAM}"}
         self.assertEqual(field_table("A checkout's `epicycle.json`"), checkout)
         self.assertEqual(field_table("The workspace's `epicycle.json`"), workspace)
+
+    def test_the_bin_epc_header_names_remotes_upstream(self):
+        self.assertIn("repos.remotes.upstream", field_table("The workspace's `epicycle.json`"))
+        row, = [line.strip() for line in header().splitlines() if line.strip().startswith("[upstream]")]
+        self.assertIn("the repo origin forks", row)
 
     def test_the_header_names_each_environment_variable_epc_reads(self):
         sources = [EPC, *sorted((ROOT / "lib" / "epicycle").glob("*.py"))]
