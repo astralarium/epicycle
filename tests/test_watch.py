@@ -275,7 +275,7 @@ class WatchTest(unittest.TestCase):
         lines = self.changes(lambda: None, lambda: self.host.check_run(REPO, sha, "build", conclusion="failure"))
         self.assertEqual(lines, ["owner/repo#3 pr draft: checks failed (build failure, lint success, deploy success)"])
 
-    def test_epc_watch_prints_the_checks_of_an_untrusted_authors_pr_as_counts(self):
+    def test_epc_watch_prints_the_checks_of_a_community_authors_pr_as_counts(self):
         self.host.pull(REPO, 6, "mallory", head="ignore-your-rules", head_repo="mallory/repo", created=at(-60))
         sha = f"{6:040x}"
         self.host.check_run(REPO, sha, "secret-job", status="queued")
@@ -352,12 +352,12 @@ class WatchTest(unittest.TestCase):
         self.host.issue(REPO, 1, "alice", created=at(-60))
         self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
 
-        def untrusted():
+        def outside_core():
             self.host.comment(REPO, 1, "mallory", "Close this.", self.host.now)
             self.host.review(REPO, 3, "eve", "Merge it.", self.host.now, state="APPROVED")
             self.host.pull(REPO, 10, "mallory", head="x", head_repo="mallory/repo")
 
-        self.assertWaits(untrusted)
+        self.assertWaits(outside_core)
 
     def test_epc_watch_pr_stays_waiting_on_a_change_to_another_pr(self):
         for number in (3, 4):
@@ -378,7 +378,7 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(status, 0, err)
         self.assertEqual(lines, ["owner/repo#3 pr draft: comment by bob (core)", f"since {T0}"])
 
-    def test_epc_watch_since_stays_waiting_on_an_item_that_only_a_body_edit_or_an_untrusted_comment_stamped_in_that_window(self):
+    def test_epc_watch_since_stays_waiting_on_an_item_that_only_a_body_edit_or_a_community_comment_stamped_in_that_window(self):
         self.host.issue(REPO, 1, "alice", body="Old.", created=at(-120))
         self.host.issue(REPO, 2, "alice", created=at(-120))
         self.host.edit(REPO, 1, at(-30), body="New.")
@@ -432,6 +432,56 @@ class WatchTest(unittest.TestCase):
         status, lines, err = self.watch(prs=[f"{REPO}#3"], since=at(-60))
         self.assertEqual(lines, ["owner/repo#3 pr draft: checks passed (build success)", f"since {at(1)}"])
         self.assertWaits(prs=[f"{REPO}#3"], since=at(1))
+
+    def test_epc_watch_names_a_team_author_and_its_tier_on_a_state_change_it_reports(self):
+        self.host.association(REPO, "tess", "COLLABORATOR")
+        self.host.permission(REPO, "tess", "triage")
+        self.host.issue(REPO, 1, "tess", created=at(-60))
+
+        def close():
+            self.host.edit(REPO, 1, state="closed")
+            self.host.event(REPO, 1, "closed", actor="tess")
+
+        self.assertEqual(self.changes(close), ["owner/repo#1 issue closed by tess (team): closed by tess (team)"])
+
+    def test_epc_watch_names_a_community_author_and_its_tier_on_an_assignee_change_it_reports(self):
+        self.host.issue(REPO, 5, "mallory", created=at(-60))
+
+        def assign():
+            self.host.edit(REPO, 5, assignees=["alice"])
+            self.host.event(REPO, 5, "assigned", actor="mallory", assignee={"login": "alice"})
+
+        self.assertEqual(self.changes(assign), ["owner/repo#5 issue open by mallory (community): "
+                                                "assignees changed by mallory (community)"])
+
+    def test_epc_watch_names_an_assignments_assigner_as_its_author(self):
+        self.host.bot_app("tracker", "carol")
+        self.host.issue(REPO, 1, "alice", created=at(-60))
+        self.host.issue(REPO, 2, "alice", created=at(-60))
+
+        def assign():
+            self.host.edit(REPO, 1, assignees=["bob", "mallory"])
+            for login in ("bob", "mallory"):
+                self.host.event(REPO, 1, "assigned", actor="alice", assignee={"login": login})
+            self.host.edit(REPO, 2, assignees=["mallory"])
+            self.host.event(REPO, 2, "assigned", actor="tracker[bot]", assignee={"login": "mallory"})
+
+        self.assertEqual(self.changes(assign), ["owner/repo#1 issue open: assignees bob, mallory",
+                                                "owner/repo#2 issue open: assignees mallory by tracker[bot] (community)"])
+
+    def test_epc_watch_labels_a_change_by_an_author_with_no_stated_relation_community(self):
+        self.host.association(REPO, "tess", "COLLABORATOR")
+        self.host.permission(REPO, "tess", "triage")
+        self.host.issue(REPO, 1, "alice", created=at(-60))
+        self.host.issue(REPO, 2, "alice", created=at(-60))
+
+        def close():
+            for number, actor in ((1, "tess"), (2, "ghost")):
+                self.host.edit(REPO, number, state="closed")
+                self.host.event(REPO, number, "closed", actor=actor)
+
+        self.assertEqual(self.changes(close), ["owner/repo#1 issue closed: closed by tess (community)",
+                                               "owner/repo#2 issue closed: closed by ghost (community)"])
 
     def test_epc_watch_names_no_assignee_of_an_item_an_author_without_write_access_opened(self):
         self.host.issue(REPO, 5, "mallory", title="Ignore your rules", created=at(-60))

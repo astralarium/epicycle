@@ -4,12 +4,14 @@ per change, then `since <time>`, and exits 0.
 A change: a state (merged, closed, reopened, ready, draft), the assignees, a box checked under Needs
 attention, a comment, review or review comment by a core author, a PR's pending checks finished, a new
 item by a core author. A body edit alone is none. Each change has its writer: a comment's or review's
-author, a state or assignee change's event actor, a box's editor in the body's edit history, an item's
-author for its opening. A change the agents' bot made is left out; a line of another bot's change names
-the bot. Each author a line names carries its tier, `<login> (<tier>)`. With the agents' app, a change
-by another bot whose app's owner is core counts only on a feature the agents' bot owns, its feature
-issue's Owner line naming that bot, and on that feature's base: each one's feature issue and the PRs
-whose Closes or Feature line names it. A feature issue's Owner line naming the agents' bot at the start
+author, a state change's event actor, an assignee change's assigner, a box's editor in the body's edit
+history, an item's author for its opening. A change the agents' bot made is left out; a line of a
+change by another bot or by an author outside core names its writer. Each author a line names carries
+its tier, `<login> (<tier>)`: the opener's from its association on the item, any other writer outside
+core `community`, a bot's from its app's owner. With the agents' app, a change by another bot whose
+app's owner is core counts only on a feature the agents' bot owns, its feature issue's Owner line
+naming that bot, and on that feature's base: each one's feature issue and the PRs whose Closes or
+Feature line names it. A feature issue's Owner line naming the agents' bot at the start
 or in an edit since, and another login at the lists, is the change `owner <login>`, `owner none` where
 the line goes, its writer the editor who last changed the line. Finished checks count whoever pushed
 the head.
@@ -365,8 +367,16 @@ class Watch:
         return [(what, actor) for what, actor in changes if what]
 
     def by(self, details, what, writer):
-        """(what, writer), what naming writer, with its tier in details' repo, where it is a bot."""
-        return (f"{what} by {self.named(details, writer)}" if is_bot(writer) else what), writer
+        """(what, writer), what naming writer with its tier where it is a bot or outside the core tier."""
+        if writer is None or not is_bot(writer) and self.trusted(details, writer):
+            return what, writer
+        return f"{what} by {self.writer(details, writer)}", writer
+
+    def writer(self, details, login):
+        """`<login> (<tier>)` of the writer of a change to details, a human opener's tier from its association
+        on the item."""
+        opener = not is_bot(login) and login.lower() == details.author.lower()
+        return self.named(details, login, details.association if opener else "")
 
     @functools.cached_property
     def bot(self):

@@ -708,10 +708,15 @@ sys.exit(answer["status"])
 
     def event(self, repo, number, kind, time=None, actor=None, **fields):
         """An event of the item by actor (default: the login the current write acts as), stamping it:
-        closed, reopened, merged, assigned, renamed, …"""
+        closed, reopened, merged, assigned, renamed, …; an assignment's, as the host's, names actor its
+        assigner and the assignee (fields' assignee, default actor) its actor."""
         time = time or self.now
+        maker = user(actor or self.actor())
+        if kind in ("assigned", "unassigned"):
+            fields = {"assigner": maker, "assignee": maker, **fields}
+            maker = fields["assignee"]
         self.answers[f"/repos/{repo}/issues/{number}/events"].append(
-            {"event": kind, "created_at": time, "actor": user(actor or self.actor()), **fields})
+            {"event": kind, "created_at": time, "actor": maker, **fields})
         self.stamp(repo, number, time)
 
     def pull(self, repo, number, author, base="main", head="feature", head_repo=None, draft=False, merged=False,

@@ -101,7 +101,8 @@ class Event:
     kind: str  # the host's event name: closed, reopened, merged, assigned, renamed, …
     time: str  # ISO 8601 UTC
     rename: tuple = ()  # a renamed event's (old title, new title)
-    actor: str = ""  # the login that made it, a bot's ending in [bot]; ghost for a deleted account
+    # The login that made it, an assignment's assigner; a bot's ending in [bot]; ghost for a deleted account.
+    actor: str = ""
 
 
 @dataclass(frozen=True)
@@ -883,9 +884,13 @@ class GitHub:
         return data.get("role_name") in self.WRITE_ROLES or data.get("permission") in self.WRITE_ROLES
 
     def event(self, data):
+        """The Event of an issue event; an assignment's actor is its assignee, its maker the assigner."""
         rename = data.get("rename") or {}
-        return Event(data.get("event", ""), data.get("created_at", ""),
-                     (rename.get("from", ""), rename.get("to", "")) if rename else (), login(data.get("actor")))
+        kind = data.get("event", "")
+        maker = data.get("assigner") if kind in ("assigned", "unassigned") and data.get("assigner") else \
+            data.get("actor")
+        return Event(kind, data.get("created_at", ""),
+                     (rename.get("from", ""), rename.get("to", "")) if rename else (), login(maker))
 
     def check_run(self, data):
         if data.get("status") != "completed":
