@@ -504,19 +504,24 @@ class ShimTest(AgentCase):
                 self.assertEqual(owner, "owner")
         self.assertEqual(self.gh("repo", "edit", "--help"), (self.env["GH_TOKEN"], None))
 
-    def test_the_gh_shim_runs_a_read_with_the_sessions_login_and_a_write_with_a_token_the_host_refuses_where_no_app_is_configured(
-            self):
+    def test_the_gh_shim_runs_a_read_with_the_sessions_login_where_no_app_is_configured(self):
         (self.user_config / "agent.json").unlink()
         self.assertEqual(self.gh("pr", "view", "1"), (self.env["GH_TOKEN"], None))
+        self.assertEqual(self.host.requests, [])
+
+    def test_the_gh_shim_in_a_session_without_the_app_refuses_a_write_in_one_line_naming_epc_agent_setup(self):
+        (self.user_config / "agent.json").unlink()
         for args in (["pr", "comment", "1", "-b", "hi"], ["repo", "new", "x", "-h", "https://example.com"]):
             with self.subTest(args=args):
                 run = subprocess.run(["gh", *args], cwd=self.ws, env=self.env, capture_output=True, text=True,
                                      timeout=60)
-                self.assertEqual(run.stdout.splitlines()[0], agent.NO_TOKEN)
+                self.assertEqual(run.returncode, 1)
+                self.assertEqual(run.stdout, "")
                 self.assertEqual(run.stderr, f"epc gh shim: {agent.NO_APP}\n")
+                self.assertIn("epc agent setup", run.stderr)
         self.assertEqual(self.host.requests, [])
 
-    def test_the_gh_shim_gives_gh_a_token_the_host_refuses_where_the_workspaces_epicycle_json_fails_printing_the_refusal(
+    def test_the_gh_shim_gives_a_read_a_token_the_host_refuses_where_the_workspaces_epicycle_json_fails_printing_the_refusal(
             self):
         self.host.app(installed=["owner/one"])
         (self.ws / "epicycle.json").write_text("{nope")
@@ -528,7 +533,7 @@ class ShimTest(AgentCase):
         self.assertTrue(run.stderr.startswith("epc gh shim: "), run.stderr)
         self.assertIn("epicycle.json", run.stderr)
 
-    def test_the_gh_shim_gives_gh_a_token_other_than_the_users_where_the_mint_fails_printing_the_refusal(self):
+    def test_the_gh_shim_gives_a_read_a_token_other_than_the_users_where_the_mint_fails_printing_the_refusal(self):
         self.host.app(installed=["owner/one"])
         self.host.refuse(MINT.format(100), 403)
         run = subprocess.run(["gh", "pr", "view", "1"], cwd=self.ws, env=self.env, capture_output=True, text=True,
@@ -538,6 +543,41 @@ class ShimTest(AgentCase):
         self.assertEqual(token, agent.NO_TOKEN)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertIn("epc gh shim: the host minted no token for owner/one: 403 refused", run.stderr)
+
+    def test_the_gh_shim_refuses_a_write_where_the_mint_fails_in_one_line_running_no_gh(self):
+        self.host.app(installed=["owner/one"])
+        self.host.refuse(MINT.format(100), 403)
+        run = subprocess.run(["gh", "pr", "comment", "1", "-b", "hi"], cwd=self.ws, env=self.env,
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(run.stdout, "")
+        self.assertEqual(run.stderr, "epc gh shim: the host minted no token for owner/one: 403 refused\n")
+
+    def test_the_gh_shim_refuses_a_write_where_the_workspaces_epicycle_json_fails_in_one_line_running_no_gh(self):
+        self.host.app(installed=["owner/one"])
+        (self.ws / "epicycle.json").write_text("{nope")
+        run = subprocess.run(["gh", "pr", "comment", "1", "-b", "hi"], cwd=self.ws, env=self.env,
+                             capture_output=True, text=True, timeout=60)
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(run.stdout, "")
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertTrue(run.stderr.startswith("epc gh shim: "), run.stderr)
+        self.assertIn("epicycle.json", run.stderr)
+
+    def test_the_gh_shim_refuses_a_write_to_a_repo_the_installation_leaves_out_naming_the_install_page_running_no_gh(
+            self):
+        self.host.app(installed=["other/thing"])
+        checkout = self.checkout("other/thing")
+        for args, cwd, repo in ((["pr", "comment", "1", "-b", "hi"], self.ws, "owner/one"),
+                                (["pr", "comment", "1", "-b", "hi", "-R", "owner/elsewhere"], checkout,
+                                 "owner/elsewhere")):
+            with self.subTest(args=args):
+                run = subprocess.run(["gh", *args], cwd=cwd, env=self.env, capture_output=True, text=True,
+                                     timeout=60)
+                self.assertEqual(run.returncode, 1)
+                self.assertEqual(run.stdout, "")
+                self.assertEqual(run.stderr, f"epc gh shim: the agents' app agents is not installed on {repo}; "
+                                             f"install it at {agent.install_page('agents')}\n")
 
 
 class Form(html.parser.HTMLParser):
