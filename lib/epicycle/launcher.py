@@ -36,7 +36,8 @@ the current directory, so its path arguments resolve against it. Of the workspac
 `epicycle.json` it reads `repos` and the pin alone; the kit that runs checks the rest.
 
 Environment: EPICYCLE_REMOTE (git URL of the kit), EPICYCLE_ARCHIVE (archive URL with
-{commit}), EPICYCLE_CACHE (cache directory; default: $XDG_CACHE_HOME/epicycle).
+{commit}), EPICYCLE_CACHE (cache directory; default: $XDG_CACHE_HOME/epicycle, else
+~/.cache/epicycle).
 """
 
 import contextlib
@@ -100,9 +101,7 @@ class Releases:
     def __init__(self, remote=None, archive=None, cache=None):
         self.remote = remote or os.environ.get("EPICYCLE_REMOTE") or REMOTE
         self.archive = archive or os.environ.get("EPICYCLE_ARCHIVE") or ARCHIVE
-        cache = cache or os.environ.get("EPICYCLE_CACHE")
-        base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
-        self.cache = Path(cache) if cache else Path(base) / "epicycle"
+        self.cache = Path(cache) if cache else layout.cache_folder()
 
     def tags(self, *patterns):
         """{version: commit} of the remote's release tags matching patterns, annotated tags peeled."""

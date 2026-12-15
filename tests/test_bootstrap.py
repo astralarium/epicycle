@@ -32,7 +32,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 PACKAGE_FILES = ("pyproject.toml", "MANIFEST.in", "packaging", "lib", "README.md", "LICENSE")
 # The kit modules the package ships, under lib/: the launcher's, which read leniently and
 # leave the config's schema to the kit that runs.
-LAUNCHER_MODULES = ("epicycle/__init__.py", "epicycle/launcher.py", "epicycle/layout.py")
+LAUNCHER_MODULES = ("epicycle/__init__.py", "epicycle/launcher.py", "epicycle/layout.py", "epicycle/lock.py")
 # Distribution -> the oldest version the build-system tables require; None for any.
 BUILD_TOOLS = {"build": None, "setuptools": 77, "setuptools-scm": 8}
 
@@ -460,6 +460,14 @@ class PackageTest(unittest.TestCase):
         ws = workspace(self.dir / "package", "main", kit="working tree")
         result = run(venv / "bin" / "epc", "doctor", cwd=ws / "main" / "app" / "src", env=ENV)
         self.assertEqual(result.stdout, "working tree doctor\n")
+
+    def test_the_package_ships_epicycle_lock_py_and_the_installed_epc_imports_it(self):
+        venv = self.venv("epicycle")
+        python = (venv / "bin" / "epc").read_text().splitlines()[0][len("#!"):]
+        found = run(python, "-c", "import epicycle.lock as lock; print(lock.__file__)", cwd=self.dir, env=ENV).stdout
+        found = Path(found.strip()).resolve()
+        self.assertIn(venv.resolve(), found.parents)
+        self.assertEqual(found.parts[-2:], ("epicycle", "lock.py"))
 
     def test_the_package_installs_epc_and_no_epicycle_command(self):
         venv = self.venv("epicycle")
