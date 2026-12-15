@@ -353,12 +353,31 @@ class HarnessTest(unittest.TestCase):
         own = ws / "main/app/.codex/agents/gone.toml"
         own.parent.mkdir(parents=True)
         own.write_text('name = "gone"\n')
-        workspace = config.load_workspace(ws)
-        stale = harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write().stale
-        self.assertIn(".codex/agents/gone.toml is stale; the harness removes it", stale)
         out = self.epc("install", cwd=ws).stdout
         self.assertNotIn("gone.toml", out)
         self.assertEqual(self.link(folder / "gone.toml"), "../../main/app/.codex/agents/gone.toml")
+
+    def test_a_dry_run_names_a_kit_codex_agent_a_repos_own_replaces_in_one_line(self):
+        ws = self.workspace()
+        (ws / ".codex/agents/gone.toml").write_text(harness.CODEX_HEADER.format(source="agents/gone.md") + 'name = "gone"\n')
+        own = ws / "main/app/.codex/agents/gone.toml"
+        own.parent.mkdir(parents=True)
+        own.write_text('name = "gone"\n')
+        workspace = config.load_workspace(ws)
+        stale = harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write().stale
+        self.assertEqual([line for line in stale if "gone.toml" in line],
+                         [".codex/agents/gone.toml is a file; the harness replaces it with its link to "
+                          "../../main/app/.codex/agents/gone.toml"])
+
+    def test_the_harness_keeps_a_file_of_a_link_folder_holding_the_codex_agent_header_as_the_workspaces_own(self):
+        ws = self.workspace()
+        mine = ws / ".claude/agents/agent-one.md"
+        mine.unlink()
+        mine.write_text(harness.CODEX_HEADER.format(source="x"))
+        out = self.epc("install", cwd=ws).stdout
+        self.assertIn("epc: .claude/agents/agent-one.md is the workspace's own and stays; the harness leaves out its own\n", out)
+        self.assertFalse(mine.is_symlink())
+        self.assertEqual(mine.read_text(), harness.CODEX_HEADER.format(source="x"))
 
     def test_the_workspaces_ignore_files_hide_tasks(self):
         ws = self.workspace()

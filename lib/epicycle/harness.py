@@ -266,11 +266,15 @@ class Harness:
         self.changed.append(rel)
 
     def link(self, path, value):
-        """Links path to value; a dry run names the link in place or its absence."""
+        """Links path to value; a dry run names the link or file in place, or its absence."""
         rel = self.rel(path)
         if self.dry:
-            self.stale.append(f"{rel} points at {os.readlink(path)}; the harness links it to {value}"
-                              if path.is_symlink() else f"{rel} is missing; the harness links it to {value}")
+            if path.is_symlink():
+                self.stale.append(f"{rel} points at {os.readlink(path)}; the harness links it to {value}")
+            elif path.exists():
+                self.stale.append(f"{rel} is a file; the harness replaces it with its link to {value}")
+            else:
+                self.stale.append(f"{rel} is missing; the harness links it to {value}")
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
             os.symlink(value, path)
@@ -387,13 +391,14 @@ class Harness:
 
     def place(self, rel, key, wanted):
         """Makes the folder rel hold wanted, name -> ("link", target relative to the root) or
-        ("file", text): removes the harness's other entries and keeps the user's own."""
+        ("file", text): removes the harness's other entries and keeps the user's own. key is the kit
+        tree's folder of a link folder, None for the Codex agents folder."""
         folder = self.folder(rel)
         if folder is None:
             return
         wanted = {name: (kind, os.path.relpath(self.root / value, folder) if kind == "link" else value)
                   for name, (kind, value) in wanted.items()}
-        replaced = set()  # names of a dry run's links pointing elsewhere
+        replaced = set()  # names of a dry run's links pointing elsewhere and kit Codex agents it replaces
         if folder.is_dir():
             for entry in sorted(folder.iterdir()):
                 if self.owned(entry, rel, key):
@@ -402,10 +407,11 @@ class Harness:
                             replaced.add(entry.name)
                         else:
                             self.remove(entry)
-                elif is_kit_codex_agent(entry) and wanted.get(entry.name, ("",))[0] != "file":
-                    self.remove(entry)
+                elif key is None and is_kit_codex_agent(entry) and wanted.get(entry.name, ("",))[0] != "file":
                     if self.dry and entry.name in wanted:
                         replaced.add(entry.name)
+                    else:
+                        self.remove(entry)
         for name, (kind, value) in sorted(wanted.items()):
             path = folder / name
             if kind == "link" and path.is_symlink() and os.readlink(path) == value:
