@@ -1296,10 +1296,11 @@ class Session:
         """Reads the item's body right before the write, writes edit(body) where it differs beyond line
         endings and trailing whitespace, then checks the write against the edit history: a peer's body
         written between the read and the write takes edit and is written again, at most WRITES writes in
-        all, past which a warning names the item; a peer's body edit refuses, or whose check fails, is
-        written back, then the error raised. With the agents' app, refuses a write of a body another bot
-        owns (tracking.owned_body) with tracking.Owned, a peer's take written back; claim, the write of an
-        Owner line, passes it. Whether it wrote."""
+        all, past which a warning names the item; where edit refuses a peer's body, or its owner check
+        refuses or fails, the peer's body is written back (write_back) and the error raised. With the
+        agents' app, refuses a write of a body another bot owns (tracking.owned_body) with
+        tracking.Owned, a peer's take written back; claim, the write of an Owner line, passes it. Whether
+        it wrote."""
         from epicycle import tracking
         url = self.host.item_url(repo, number)
         item = self.host.details(repo, self.get(url)[0], None)

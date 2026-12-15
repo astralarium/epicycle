@@ -383,12 +383,14 @@ def start_issue(ws, repo, task, branch):
     return session, issue, titled
 
 
-def check_owner(session, issue, branch, going):
+def check_owner(session, issue, branch, going=None, rerun=None):
     """Refuses, with the agents' app, a feature whose issue's Owner line names another bot; the agents'
-    bot unread warns with going, the caller's step going on."""
+    bot unread warns with going, the caller's step going on, else refuses naming rerun."""
     try:
         held = tracking.other_owner(session, issue.body)
     except provider.HostError as error:
+        if going is None:
+            raise Failure(f"the agents' bot went unread: {error}; then rerun: {rerun}") from None
         print(f"epc: the agents' bot went unread: {error}; {going}, its Owner line unchecked", flush=True)
         return
     if held is not None:
@@ -586,9 +588,9 @@ def struck(text, reference, task, item, status):
 def cancel(task, reason, branch=None, cwd=None, out=sys.stdout):
     """Removes the task worktree and branch of task, their work dropped and the branch's head
     printed, then strikes its line with reason, its section kept; a struck line stays, its task's
-    worktree and branch removed alike. With the agents' app, refuses a feature another bot owns
-    (check_owner) before any removal. A patch's task cancels as cancel_patch does. The exit
-    status."""
+    worktree and branch removed alike. With the agents' app, refuses before any removal a feature
+    another bot owns (check_owner) and the agents' bot unread, which the owner check needs. A patch's task
+    cancels as cancel_patch does. The exit status."""
     reason = items.one_line(reason, "--reason", "why the task ends")
     ws = worktree.load(cwd)
     repo = task_repo_named(ws, task)
@@ -604,7 +606,7 @@ def cancel(task, reason, branch=None, cwd=None, out=sys.stdout):
         struck(issue.body, issue.reference, task, item, status)
     except ValueError as error:
         raise Failure(str(error)) from None
-    check_owner(session, issue, titled, f"the cancel of {task} goes on")
+    check_owner(session, issue, titled, rerun=rerun)
     failed = worktree.discard(ws, repo, titled, worktree.discarding(ws, repo, titled, rerun, task), rerun)
     if failed:
         raise Failure("; ".join(failed))
