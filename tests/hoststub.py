@@ -6,12 +6,16 @@ host.writes each PATCH's, POST's, PUT's and DELETE's (path, data), a GraphQL que
 host.comment(repo, number, author, body, time) adds a comment, which a PATCH rewrites;
 host.down() answers every request 503 until host.down(False); host.cut() closes each answered GET's body
 halfway until host.cut(False); host.refuse(path, status) answers
-each PATCH, POST, PUT and DELETE of path status until host.refuse(path, None); host.deny(path, status, message)
-answers each GET of path status and message until host.deny(path, None). host.now, an ISO 8601 UTC time,
+each PATCH, POST, PUT and DELETE of path status until host.refuse(path, None); host.deny(path, status, message,
+headers=headers) answers each GET of path status and message until host.deny(path, None). host.now, an ISO 8601 UTC time,
 is the host's clock: each answer's Date and each write's stamp; None follows the real clock.
 host.dateless leaves the Date header out of each answer. host.between(path, action) runs action
 before the next PATCH of path applies, as a peer's write between epc's read and its write.
+host.meet(path, count, timeout) holds each of the next count GETs of path until all have come, or for
+timeout seconds, and serves each request in a thread of its own from then on.
 host.pull(repo, number, author) adds a PR, whose review requests a POST adds to, refusing its author;
+host.association(repo, login, value) gives the items, comments and reviews login adds to repo afterwards
+that author_association (default NONE);
 host.reviewers(repo, number) lists them. host.issue_types(repo, *names) offers those issue types,
 which a POST of an issue may name; host.issue_types(repo, *names, enabled=False) lists them disabled.
 host.sub_issues(repo, number, *refs) sets an issue's sub-issues, which a POST adds to, a PATCH of their
@@ -33,7 +37,11 @@ token with GH_TOKEN, else GITHUB_TOKEN, else host.stored, gh's stored login; Non
 host.git_remote(repo, path) serves the bare repo at path over git's smart HTTP at host.git_url/<repo>.git: a
 fetch as is, a push with a Basic password among host.minted alone; host.git_requests holds each request's
 (method, path with its query, Authorization header). As a proxy, host.url answers each CONNECT 403,
-host.connects holding its target.
+host.connects holding its target. host.repo(repo, parent=<owner/repo>) serves a fork of parent;
+host.fork_remotes(repo, fork, upstream) has its POST of merge-upstream fast-forward the bare repo fork's branch to
+upstream's. host.served(repo, unserved) serves repo's default branch, answering its first unserved GETs 404.
+host.forkable(upstream, fork, unserved) has a POST of upstream's forks make the fork repo, its issues off, served
+as host.served serves it; held=True answers the fork the stub serves, parentless=True leaves out its parent.
 
 Environment: none.
 """
@@ -46,6 +54,7 @@ import json
 import os
 import re
 import shutil
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -95,7 +104,7 @@ class Handler(BaseHTTPRequestHandler):
     next PATCH of path; server.down answers 503; server.cut closes each answered GET's body halfway;
     server.refused[path] answers each write of path its status;
     server.status_refused, paths, a PATCH of its status 422; server.denied[path] each GET of path past
-    its first answered ones."""
+    its first answered ones; server.unserved[path] answers that many GETs of path 404 first."""
 
     def date_time_string(self, timestamp=None):
         now = self.server.stub.now
@@ -125,11 +134,24 @@ class Handler(BaseHTTPRequestHandler):
             return
         path, _, query = self.path.partition("?")
         params = {key: values[0] for key, values in urllib.parse.parse_qs(query).items()}
+        meeting = self.server.meetings.get(path)
+        if meeting:
+            meeting[1] -= 1
+            if not meeting[1]:
+                del self.server.meetings[path]
+            try:
+                meeting[0].wait()
+            except threading.BrokenBarrierError:
+                pass
+        if self.server.unserved.get(path):
+            self.server.unserved[path] -= 1
+            self.answer(404, {"message": "Not Found"})
+            return
         denied = self.server.denied.get(path)
         if denied and denied[2]:
             denied[2] -= 1
         elif denied:
-            self.answer(*denied[:2])
+            self.answer(*denied[:2], headers=denied[3])
             return
         if path not in self.server.answers:
             self.send_response(404)
@@ -222,11 +244,13 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.answer(*answered)
 
-    def answer(self, status, data):
+    def answer(self, status, data, headers=None):
         body = json.dumps(data).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        for keyword, value in (headers or {}).items():
+            self.send_header(keyword, value)
         self.end_headers()
         self.send_body(body)
 
@@ -242,9 +266,18 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-class Server(HTTPServer):
+class Server(socketserver.ThreadingMixIn, HTTPServer):
     # A backlog for every concurrent request of epc's lookup threads; the default 5 resets the rest.
     request_queue_size = 64
+    daemon_threads = True
+    # Whether each request runs in a thread of its own; else they run one at a time.
+    threaded = False
+
+    def process_request(self, request, client_address):
+        if self.threaded:
+            super().process_request(request, client_address)
+        else:
+            HTTPServer.process_request(self, request, client_address)
 
 
 class HostStub:
@@ -257,6 +290,7 @@ class HostStub:
         self.server.cut = False
         self.server.denied, self.server.puts, self.server.patches = {}, {}, {}
         self.server.status_refused, self.server.between = set(), {}
+        self.server.unserved, self.server.meetings = {}, {}
         self.server.patch, self.server.stub = self.patch, self
         self.answers, self.requests, self.writes = self.server.answers, self.server.requests, self.server.writes
         self.milestones, self.issues, self.pulls = {}, {}, {}
@@ -267,8 +301,8 @@ class HostStub:
         # (repo, number) -> the body edits, newest first, as GitHub's GraphQL userContentEdits,
         # edits_page to a page; rate_limited answers the next GraphQL queries RATE_LIMITED.
         self.edits, self.edits_page, self.rate_limited, self.graphql_queries = {}, 100, 0, 0
-        # The id of the last comment made.
-        self.comment_ids = 0
+        # The id of the last comment made; (repo, login) -> the author_association of login's text in repo.
+        self.comment_ids, self.associations = 0, {}
         self.server.posts["/graphql"] = self.graphql
         self.server.posts["/stub/gh"] = lambda data: (200, self.gh(data))
         # Repos refusing a draft PR, as GitHub does a private repo on a free plan.
@@ -294,6 +328,8 @@ class HostStub:
         self.xdg = Path(tempfile.mkdtemp(prefix="epicycle-xdg."))
         # owner/repo -> the bare repo git_remote serves; each git request's (method, path, Authorization).
         self.remotes, self.git_requests, self.connects = {}, [], []
+        # owner/repo of a fork -> (its bare repo, its upstream's), which merge-upstream fast-forwards.
+        self.forks = {}
         self.git_url = self.url + GIT.rstrip("/")
         self.thread = threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True)
 
@@ -322,12 +358,13 @@ class HostStub:
         else:
             self.server.refused[path] = status
 
-    def deny(self, path, status=403, message="denied", after=0):
-        """Answers each GET of path, past the first after, status and message; None answers them again."""
+    def deny(self, path, status=403, message="denied", after=0, headers=None):
+        """Answers each GET of path, past the first after, status and message, with headers; None answers them
+        again."""
         if status is None:
             self.server.denied.pop(path, None)
         else:
-            self.server.denied[path] = [status, {"message": message}, after]
+            self.server.denied[path] = [status, {"message": message}, after, headers or {}]
 
     def patch(self, path, data):
         """Updates the entry at path with data, a milestone number taking that milestone, a PR's
@@ -570,7 +607,8 @@ sys.exit(answer["status"])
             "assignees": [user(login) for login in assignees], "labels": [], "comments": 0,
             "milestone": {"title": milestone, "number": number_of} if milestone else None,
             "created_at": created, "updated_at": created, "repository_url": f"{self.url}/repos/{repo}",
-            "id": self.ids.setdefault((repo, number), 1000 + len(self.ids))}
+            "id": self.ids.setdefault((repo, number), 1000 + len(self.ids)),
+            "author_association": self.associated(repo, author)}
         self.issues.setdefault(repo, {})[number] = entry
         comments = f"/repos/{repo}/issues/{number}/comments"
         self.answers.setdefault(comments, [])
@@ -679,12 +717,18 @@ sys.exit(answer["status"])
             if entry is not None and entry.get("updated_at", "") < time:
                 entry["updated_at"] = time
 
-    def event(self, repo, number, kind, time=None, actor=None, **fields):
+    def event(self, repo, number, kind, time=None, actor=None, assigner=None, assignee=None, **fields):
         """An event of the item by actor (default: the login the current write acts as), stamping it:
-        closed, reopened, merged, assigned, renamed, …"""
+        closed, reopened, merged, assigned, renamed, …. An assignment by assigner (default: actor)
+        of the login assignee (default: the assigner) answers as GitHub does: its actor the assignee."""
         time = time or self.now
+        doer = user(assigner or actor or self.actor())
+        if kind in ("assigned", "unassigned"):
+            assignee = user(assignee) if assignee else doer
+            fields.update(assigner=doer, assignee=assignee)
+            doer = assignee
         self.answers[f"/repos/{repo}/issues/{number}/events"].append(
-            {"event": kind, "created_at": time, "actor": user(actor or self.actor()), **fields})
+            {"event": kind, "created_at": time, "actor": doer, **fields})
         self.stamp(repo, number, time)
 
     def pull(self, repo, number, author, base="main", head="feature", head_repo=None, draft=False, merged=False,
@@ -705,7 +749,7 @@ sys.exit(answer["status"])
             "number": number, "node_id": node, "draft": draft, "base": {"ref": base, "repo": {"full_name": repo}},
             "head": {"ref": head, "sha": sha, "repo": {"full_name": head_repo or repo}}, "merged_at": merged_at,
             **{name: entry[name] for name in ("state", "title", "body", "user", "assignees", "milestone",
-                                              "created_at", "updated_at")}}
+                                              "created_at", "updated_at", "author_association")}}
         self.answers.setdefault(f"/repos/{repo}/pulls/{number}/reviews", [])
         self.answers.setdefault(f"/repos/{repo}/pulls/{number}/comments", [])
         requested = f"/repos/{repo}/pulls/{number}/requested_reviewers"
@@ -936,13 +980,18 @@ sys.exit(answer["status"])
         self.comment(repo, number, self.actor(), data["body"], self.now or "2026-01-01T00:00:00Z")
         return 201, self.answers[f"/repos/{repo}/issues/{number}/comments"][-1]
 
-    def repo(self, repo, private=False, default="main", fork=False, push=True):
-        """A repo, its default branch default, a fork where fork, the token's user writing to it where
-        push, its lists of PRs, issues and milestones answered, empty at first."""
+    def repo(self, repo, private=False, default="main", fork=False, push=True, parent=None):
+        """A repo, its default branch default, a fork where fork, a fork of the repo parent where given,
+        the token's user writing to it where push, its lists of PRs, issues and milestones answered,
+        empty at first. A fork answers a POST of merge-upstream (merge_upstream)."""
         self.answers[f"/repos/{repo}"] = {"full_name": repo, "private": private, "default_branch": default,
-                                          "visibility": "private" if private else "public", "fork": fork,
+                                          "visibility": "private" if private else "public",
+                                          "fork": fork or parent is not None,
                                           "permissions": {"admin": False, "maintain": False, "push": push,
-                                                          "pull": True}}
+                                                          "pull": True},
+                                          **({"parent": {"full_name": parent}} if parent else {})}
+        if fork or parent is not None:
+            self.server.posts[f"/repos/{repo}/merge-upstream"] = lambda data: self.merge_upstream(repo, data)
         self.answers[f"/repos/{repo}/issues"] = lambda params: self.listed_issues(repo, params)
         self.answers[f"/repos/{repo}/pulls"] = lambda params: self.listed_pulls(repo, params)
         self.server.posts[f"/repos/{repo}/pulls"] = lambda data: self.create_pull(repo, data)
@@ -953,6 +1002,49 @@ sys.exit(answer["status"])
         self.answers[f"/repos/{repo}/environments"] = {"total_count": 0, "environments": []}
         if self.everywhere:
             self.install(repo)
+
+    def forkable(self, upstream, fork, unserved=0, held=False, parentless=False):
+        """A POST of /repos/<upstream>/forks makes fork, a fork of upstream with its issues off, created
+        now, answering 202 its repo answer; its default branch answers the first unserved GETs 404.
+        held: the POST answers fork, which the stub serves, as it stands; parentless: the POST's answer
+        leaves out the parent."""
+        def make(data):
+            if not held:
+                self.repo(fork, default=self.answers[f"/repos/{upstream}"]["default_branch"], parent=upstream)
+                self.answers[f"/repos/{fork}"].update(has_issues=False, created_at=self.now or datetime.datetime.now(
+                    datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+                self.served(fork, unserved)
+            answer = self.answers[f"/repos/{fork}"]
+            return 202, {k: v for k, v in answer.items() if k != "parent"} if parentless else answer
+        self.server.posts[f"/repos/{upstream}/forks"] = make
+
+    def served(self, repo, unserved=0):
+        """repo's default branch, answering the first unserved GETs 404."""
+        default = self.answers[f"/repos/{repo}"]["default_branch"]
+        branch = f"/repos/{repo}/branches/{default}"
+        self.answers[branch] = {"name": default, "commit": {"sha": "f" * 40}}
+        self.server.unserved[branch] = unserved
+
+    def fork_remotes(self, repo, fork, upstream):
+        """Has merge-upstream of the fork repo fast-forward a branch of the bare repo fork to the
+        bare repo upstream's."""
+        self.forks[repo] = Path(fork), Path(upstream)
+
+    def merge_upstream(self, repo, data):
+        """POST /repos/<repo>/merge-upstream: fast-forwards data's branch of the fork's bare repo to
+        upstream's, as fork_remotes names them; 409 where it cannot."""
+        branch = data.get("branch")
+        if repo not in self.forks:
+            return 200, {"message": "This branch is not behind the upstream", "merge_type": "none"}
+        fork, upstream = self.forks[repo]
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(GITCONFIG))
+        run = subprocess.run(["git", "push", "-q", str(fork), f"refs/heads/{branch}:refs/heads/{branch}"],
+                             cwd=upstream, env=env, capture_output=True, text=True)
+        if run.returncode != 0:
+            return 409, {"message": "There are merge conflicts"}
+        return 200, {"message": f"Successfully fetched and fast-forwarded from upstream {branch}",
+                     "merge_type": "fast-forward"}
 
     def secret(self, repo, name, environment=None):
         """An Actions secret of repo, or of its environment."""
@@ -986,6 +1078,12 @@ sys.exit(answer["status"])
         """Runs action once before the next PATCH of path applies."""
         self.server.between.setdefault(path, []).append(action)
 
+    def meet(self, path, count=2, timeout=5):
+        """Holds each of the next count GETs of path until all have come, or for timeout seconds;
+        serves each request in a thread of its own from then on."""
+        self.server.threaded = True
+        self.server.meetings[path] = [threading.Barrier(count, timeout=timeout), count]
+
     def after_read(self, path, action):
         """Runs action once after the next GET of path."""
         self.server.after.setdefault(path, []).append(action)
@@ -993,7 +1091,8 @@ sys.exit(answer["status"])
     def comment(self, repo, number, author, body, time):
         """A comment, stamping the item; a PATCH of /repos/<repo>/issues/comments/<id> rewrites it."""
         self.comment_ids += 1
-        entry = {"id": self.comment_ids, "user": user(author), "body": body, "created_at": time}
+        entry = {"id": self.comment_ids, "user": user(author), "body": body, "created_at": time,
+                 "author_association": self.associated(repo, author)}
         self.answers[f"/repos/{repo}/issues/{number}/comments"].append(entry)
         self.answers[f"/repos/{repo}/issues/comments/{self.comment_ids}"] = entry
         self.stamp(repo, number, time)
@@ -1001,14 +1100,23 @@ sys.exit(answer["status"])
     def review(self, repo, number, author, body, time, state="COMMENTED"):
         """A review, stamping the PR."""
         self.answers[f"/repos/{repo}/pulls/{number}/reviews"].append(
-            {"user": user(author), "body": body, "submitted_at": time, "state": state})
+            {"user": user(author), "body": body, "submitted_at": time, "state": state,
+             "author_association": self.associated(repo, author)})
         self.stamp(repo, number, time)
 
     def review_comment(self, repo, number, author, body, time, path="file.py", line=1):
         """An inline review comment, stamping the PR."""
         self.answers[f"/repos/{repo}/pulls/{number}/comments"].append(
-            {"user": user(author), "body": body, "created_at": time, "path": path, "line": line})
+            {"user": user(author), "body": body, "created_at": time, "path": path, "line": line,
+             "author_association": self.associated(repo, author)})
         self.stamp(repo, number, time)
+
+    def association(self, repo, login, value):
+        """value: OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE, …"""
+        self.associations[(repo, login)] = value
+
+    def associated(self, repo, login):
+        return self.associations.get((repo, login), "NONE")
 
     def permission(self, repo, login, role):
         """role: admin, maintain, write, triage, read or none."""

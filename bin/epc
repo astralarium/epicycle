@@ -23,19 +23,26 @@ epc setup [--plan | --apply | --end <repo>]
 epc init [<dir>]
   Build an empty workspace in <dir> (default: here), pinned at the newest release.
 
-epc clone [<name>=]<url>... [--dir <dir>]
+epc clone [--fork] [<name>=]<url>... [--dir <dir>]
   Clone each repo to `main/<name>` in <dir> (default, for one URL: its name). A rerun keeps them.
+  --fork clones the user's fork of each <url>, as epc repo add --fork does.
 
 epc convert [[<name>=]<path>...] [--dir <dir>] [--worktrees] [--dry-run]
   Convert the checkout holding <path> (default: here) in place, or gather several into <dir>.
   --worktrees moves linked worktrees in as features; --dry-run prints the plan, each refusal with
   its fix.
 
-epc repo add [<name>=]<url>...
-  Clone each repo to `main/<name>` and list it in the workspace.
+epc repo add [--fork] [<name>=]<url>...
+  Clone each repo to `main/<name>` and list it in the workspace. --fork clones the user's fork of
+  each <url> as origin and lists <url> as upstream: it makes the fork where the user holds none,
+  waits up to five minutes until GitHub serves each fork and turns its issues on, each with the
+  user's token. A fork it makes starts with its Actions off: it prints where to turn them on. Where
+  the agents' app's installation leaves a fork out, it prints the app's install page. The user runs
+  --fork; the guard blocks agents.
 
 epc sync
-  Clone missing repos, fast-forward each primary checkout, remove merged feature folders and refresh
+  Clone missing repos, sync each fork's default branch with its upstream's on the host, a refusal
+  printing one note, fast-forward each primary checkout, remove merged feature folders and refresh
   their epics' lists and status, closing or reopening it. On the host it writes nothing else: it
   names each task line, PR, base, issue, assignment or epic's lists that differs, with its fix.
 
@@ -51,16 +58,18 @@ epc update [<version>]
 
 epc doctor
 epc host setup [--dry-run | --yes]
-  Doctor names each missing or stale piece of the workspace, the primary checkouts, the agents' app
-  and the host settings of adopted repos and forks; it writes nothing. Host setup applies those
-  settings once confirmed; --dry-run prints each change, --yes makes them unasked.
+  Doctor names each missing or stale piece of the workspace, the primary checkouts, the agents' app,
+  the host settings of adopted repos and forks, and an origin that is no fork of its upstream; it
+  writes nothing. Host setup applies those settings once confirmed; --dry-run prints each change,
+  --yes makes them unasked.
 
 epc worktree add (<item> | <branch>) [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
     [--take]
   Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers (default: all;
   --peers names them). An <item>, an open feature issue, gives the branch its title names in its
   repo. A local branch is taken as it is; a new one, named `<type>/<slug>` with a commit type,
-  starts at --base (default: the feature issue's Base line, else origin's default branch). --take
+  starts at --base (default: the feature issue's Base line, else origin's default branch). In a repo
+  listing upstream, a new branch based on origin's default branch starts at upstream's. --take
   takes over a branch origin holds and the workspace lacks: it creates the branch from origin's,
   fast-forwards a local one origin's is ahead of and refuses one diverged from it. With the agents'
   app, the feature issue's Owner line names the bot owning the feature: add writes it where the
@@ -111,16 +120,18 @@ epc task view <task> [<branch>]
 
 epc worktree list
   Print each feature folder's branch, last landed task, commits ahead of its base and open PR by a
-  trusted author; then the checkouts in trouble.
+  core author; then the checkouts in trouble.
 
 epc watch [--pr <item>...] [-R <owner>/<repo>] [--since <time>]
   Wait for the user's or CI's changes to the workspace's PRs and issues, or to the --pr PRs. Prints
-  a line per change, runs epc sync after a merge, then `since <time>` for the next watch's --since.
+  a line per change, each author it names labelled with its tier, runs epc sync after a merge, then
+  `since <time>` for the next watch's --since.
 
-epc pr view <item> [-R <owner>/<repo>] [--untrusted]
-epc issue view <item> [-R <owner>/<repo>] [--untrusted]
-  Print <item> with its comments and reviews. Text by authors besides writers, the user and bots of
-  their apps is counted; --untrusted prints it fenced.
+epc pr view <item> [-R <owner>/<repo>]
+epc issue view <item> [-R <owner>/<repo>]
+  Print <item> with its comments and reviews, each author labelled with its tier: core (the user,
+  writers and bots of their apps), team (the repo's other members and collaborators) or community
+  (everyone else); team and community text is fenced.
 
 epc pr needs <item> (--ask <name> <text> [--assign] | --assign | --done <name> [<answer>]
     [--topic <topic>])
@@ -147,10 +158,11 @@ epc pr body <item> --file <sections> [--topic <topic>] [-R <owner>/<repo>]
 
 epc review record (<item> | <task> [<branch>]) (--senior <file> | --worker <file>)...
 epc review view <item>
-  Record a round in one comment: a task's on its feature issue, its line `Review <n>`; a feature's
-  on its PR; an epic's on its issue. --round <n> --file <rulings> rules on it by lines
-  `F<n> <ruling>[: <reason>]`, each ruling fixed, declined, upheld, overruled or the user's. View
-  prints the range since the last round, rulings and Decisions.
+  Record a round in one comment: a feature's on its PR; an epic's on its issue; a feature's task
+  reviews all in one on its feature issue, each task's line `Review <n>`, a task's record moving to a
+  further one where it would pass the host's limit. --round <n> --file <rulings> rules on it by
+  lines `F<n> <ruling>[: <reason>]`, each ruling fixed, declined, upheld, overruled or the user's.
+  View prints the range since the last round, rulings and Decisions.
 
 epc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)
   Post each file (title line, blank line, body) in order as a feature issue of the repo its task ids
@@ -198,10 +210,11 @@ epc hook <name> [<git's arguments>]
 epc guard < <PreToolUse payload>
 epc guard --cwd <dir> -- <command>
   Judge an agent's command from its pre-command hook: exit 0 allows it, 2 blocks it with the
-  reason on stderr. A command's target is a literal cd, pushd or git -C ahead of it, else the
-  session's directory; a target outside every workspace passes, but for a linked worktree of a
-  workspace's repo, and an unresolved target is guarded. A workspace whose epicycle.json or pin
-  fails passes every command with a warning; the guard failing to run blocks.
+  reason on stderr. --cwd takes <command> as one quoted argument; split words block. A command's
+  target is a literal cd, pushd or git -C ahead of it, else the session's directory; a target
+  outside every workspace passes, but for a linked worktree of a workspace's repo, and an
+  unresolved target is guarded. A workspace whose epicycle.json or pin fails passes every command
+  with a warning; the guard failing to run blocks.
 
 An <item> is <n>, <owner>/<repo>#<n> or its URL, on GitHub. A <task> is `<repo>#<n>.<k>`:
 task `<k>` of the repo's feature issue `<n>`. A <version> is a release, a tag vMAJOR.MINOR.PATCH
@@ -221,6 +234,7 @@ A checkout's `epicycle.json`, at its root ([optional]; other fields are refused)
 The workspace's `epicycle.json`, in its folder:
   repos              repo name -> its entry:
     remotes          remote name -> URL, origin required
+      [upstream]     the repo origin forks; sync syncs origin's default branch with it
     [check]          as a checkout's, for a repo without `epicycle.json`
     [checkout]       as a checkout's, for a repo without `epicycle.json`
   [version, commit]  the workspace's pin; version main runs the kit's primary checkout in place
@@ -248,9 +262,9 @@ sys.path.insert(0, str(KIT / "lib"))
 SUMMARIES = (
     (("setup",), "Set up a folder as an epicycle workspace"),
     (("init",), "Initialize an empty workspace"),
-    (("clone <url>…",), "Clone git repos into a new workspace"),
+    (("clone [--fork] <url>…",), "Clone git repos into a new workspace"),
     (("convert",), "Convert a checkout, or several, into a workspace"),
-    (("repo add <url>…",), "Add repos to the workspace"),
+    (("repo add [--fork] <url>…",), "Add repos to the workspace"),
     (("sync",), "Sync the workspace"),
     (("install",), "Install the epicycle workflow"),
     (("update",), "Update the epicycle workflow"),
@@ -302,7 +316,7 @@ def command_help(words):
         return __doc__.strip()
     usage = " ".join(("epc", *words))
     summaries = [summary for commands, summary in SUMMARIES
-                 if any(command.split(" <")[0] == " ".join(words) for command in commands)]
+                 if any(command.split(" <")[0].split(" [")[0] == " ".join(words) for command in commands)]
     return "\n\n".join([*summaries, *(p for p in __doc__.strip().split("\n\n")
                                        if any(line == usage or line.startswith(usage + " ") for line in p.splitlines()))])
 
@@ -1092,6 +1106,20 @@ def no_note(workspace, repo):
            "repo's first feature"
 
 
+def user_session(host, sessions):
+    """The Session of host with the user's token, opened once: sessions holds a Session, or the error
+    opening it, per host. Raises provider.HostError where it fails to open."""
+    from epicycle import provider
+    if host.name not in sessions:
+        try:
+            sessions[host.name] = provider.user_session(host)
+        except provider.HostError as error:
+            sessions[host.name] = str(error)
+    if isinstance(sessions[host.name], str):
+        raise provider.HostError(sessions[host.name])
+    return sessions[host.name]
+
+
 def repo_settings(workspace, repo, sessions):
     """(the Session of the code host serving repo's origin, the repo's name there, its Settings), or
     None for an origin no host serves; sessions holds a Session, or the error opening it, per host.
@@ -1103,15 +1131,8 @@ def repo_settings(workspace, repo, sessions):
         else (None, None)
     if host is None:
         return None
-    if host.name not in sessions:
-        try:
-            sessions[host.name] = provider.user_session(host)
-        except provider.HostError as error:
-            sessions[host.name] = str(error)
     try:
-        if isinstance(sessions[host.name], str):
-            raise provider.HostError(sessions[host.name])
-        session = sessions[host.name]
+        session = user_session(host, sessions)
         unmanaged = not (layout.path(workspace, repo) / CONFIG).is_file()
         return session, name, session.settings(name, unmanaged)
     except provider.HostError as error:
@@ -1140,6 +1161,28 @@ def settings_lines(workspace, repo, rel, sessions):
         return []
     _, name, found = read
     return [f"{rel}: {line}" for line in found.differs + tuple(unread_lines(name, found))]
+
+
+def fork_lines(workspace, repo, rel, sessions):
+    """(problems, notices) of repo's origin against the upstream it lists, both on one code host: an
+    origin forking another repo or none, read from the host's parent; a notice where it fails to read."""
+    from epicycle import provider
+    entry = workspace.repos[repo]
+    if kit_config.repo_problems(repo, entry) or kit_config.upstream(entry) is None:
+        return [], []
+    host, name = provider.provider(kit_config.origin(entry))
+    if host is None or host.repo(kit_config.upstream(entry)) is None:
+        return [], []
+    upstream = host.repo(kit_config.upstream(entry))
+    try:
+        parent = user_session(host, sessions).parent(name)
+    except provider.HostError as error:
+        return [], [f"{rel}: the parent of {name} is unread: {error}"]
+    if parent is not None and parent.lower() == upstream.lower():
+        return [], []
+    held = f"it forks {parent}" if parent else "it forks none"
+    return [f"{rel}: origin {name} is no fork of upstream {upstream}, {held}; list the repo origin forks as "
+            f"remotes.upstream in the workspace's {CONFIG}, or rename that remote"], []
 
 
 def host_setup(dry_run, yes=False):
@@ -1201,9 +1244,9 @@ def host_setup(dry_run, yes=False):
 
 def workspace_doctor(workspace):
     """(problems, notices) of the workspace: its config, pin, version folder and harness; each repo's
-    primary checkout, its shims, the kit copy's leftovers, gh's default repo, its settings on the
-    code host and an unmanaged repo's missing conventions note; the agents' app; repos pinned at
-    another version than the workspace; unused version folders."""
+    primary checkout, its shims, the kit copy's leftovers, gh's default repo, its settings on the code
+    host, its origin's fork of its upstream and an unmanaged repo's missing conventions note; the
+    agents' app; repos pinned at another version than the workspace; unused version folders."""
     workspace = layout.Workspace(Path(workspace.root).resolve(), workspace.repos, workspace.version,
                                  workspace.commit)
     problems, tree = workspace_pin_problems(workspace)
@@ -1250,6 +1293,9 @@ def workspace_doctor(workspace):
         if gh_default:
             problems.append(f"{rel}: {gh_default}")
         notices += settings_lines(workspace, repo, rel, sessions)
+        forked = fork_lines(workspace, repo, rel, sessions)
+        problems += forked[0]
+        notices += forked[1]
     found = app_lines(workspace)
     problems += found[0]
     notices += found[1] + unused_versions(workspace)
@@ -1372,6 +1418,7 @@ def main():
     sub = commands.add_parser("clone")
     sub.add_argument("urls", nargs="+", metavar="[NAME=]URL")
     sub.add_argument("--dir")
+    sub.add_argument("--fork", action="store_true")
     sub = commands.add_parser("convert")
     sub.add_argument("paths", nargs="*", metavar="[NAME=]PATH")
     sub.add_argument("--dir")
@@ -1379,6 +1426,7 @@ def main():
     sub.add_argument("--dry-run", action="store_true")
     sub = commands.add_parser("repo").add_subparsers(dest="action", required=True).add_parser("add")
     sub.add_argument("urls", nargs="+", metavar="[NAME=]URL")
+    sub.add_argument("--fork", action="store_true")
     actions = commands.add_parser("worktree").add_subparsers(dest="action", required=True)
     actions.add_parser("remove").add_argument("names", nargs="+", metavar="branch|task")
     sub = actions.add_parser("merge")
@@ -1438,7 +1486,6 @@ def main():
         sub = actions.add_parser("view")
         sub.add_argument("item")
         sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
-        sub.add_argument("--untrusted", action="store_true")
         sub = actions.add_parser("needs")
         sub.add_argument("item")
         sub.add_argument("text", nargs="?")
@@ -1525,11 +1572,11 @@ def dispatch(args, label):
         if args.command == "init":
             return workspace.init(args.dir)
         if args.command == "clone":
-            return workspace.clone(args.urls, args.dir)
+            return workspace.clone(args.urls, args.dir, fork=args.fork)
         if args.command == "convert":
             return workspace.convert(args.paths, args.dir, args.dry_run, args.worktrees)
         if args.command == "repo":
-            return workspace.repo_add(args.urls)
+            return workspace.repo_add(args.urls, fork=args.fork)
         if args.command == "worktree" and args.action == "merge":
             return worktree.merge(args.branch, args.base, args.repos, args.resume, abort=args.abort)
         if args.command == "worktree" and args.action == "check":
@@ -1572,7 +1619,7 @@ def dispatch(args, label):
                     return items.ready(args.item, args.repo)
                 if args.action == "body":
                     return items.pr_body(args.item, args.file, args.topic, args.repo)
-                return items.view(args.command, args.item, args.repo, args.untrusted)
+                return items.view(args.command, args.item, args.repo)
             except items.Failure as error:
                 raise Failure(str(error)) from None
         if args.command == "review":

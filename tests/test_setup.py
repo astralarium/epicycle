@@ -88,6 +88,18 @@ def changes(host, start=0):
     return [(path, data) for path, data in host.writes[start:] if not MINT.fullmatch(path)]
 
 
+def app_reads_no_permissions(host, repo):
+    """GET /repos/<repo> answering every permission false for a token the agents' app minted, as GitHub
+    answers an installation token; the user's token reads the repo's answer as it is."""
+    held = host.answers[f"/repos/{repo}"]
+
+    def answer(params):
+        # The stub answers one request at a time: the last authorization is this GET's.
+        token = (host.authorizations[-1][2] or "").removeprefix("Bearer ")
+        return dict(held, permissions={key: False for key in held["permissions"]}) if token in host.minted else held
+    host.answers[f"/repos/{repo}"] = answer
+
+
 def url_answers(url, adopt=False, name="app"):
     return {"repos": {name: {"url": url, "adopt": adopt}}}
 
@@ -1193,6 +1205,16 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.assertEqual(out[0], f"found: {self.ws}, a workspace")
         self.assertIn("  lib (https://github.com/alice/lib.git): epicycle workflow not set up", out)
 
+    def test_epc_setup_with_the_agents_app_configured_offers_a_repo_the_user_can_write_as_adoptable(self):
+        self.unmanaged("lib")
+        app_reads_no_permissions(self.host, "alice/lib")
+        out = self.setup()
+        self.assertIn("  lib (https://github.com/alice/lib.git): epicycle workflow not set up\n", out)
+        self.assertIn("Adopt the epicycle workflow in lib, or leave it unmanaged. Default: adopt ({}). "
+                      "Key: repos.lib.adopt", out)
+        self.assertNotIn("no write access", out)
+        self.assertEqual(closed_with(self.plan())["repos"]["lib"], {"adopt": {}})
+
     def test_epc_setup_lists_a_repo_holding_epicycle_json_as_epicycle_workflow_set_up(self):
         self.assertIn("  consumer (https://github.com/alice/consumer.git): epicycle workflow set up\n", self.setup())
 
@@ -1888,6 +1910,16 @@ class AdoptTest(AdoptTestCase):
         self.assertEqual(snapshot(self.ws), before)
         self.host.install("alice/lib")
         self.assertEqual(self.items(self.apply(adopting("lib")), "user"), [])
+
+    def test_epc_setup_with_the_agents_app_configured_adopts_a_repo_the_user_can_write(self):
+        self.adoptable("lib")
+        app_reads_no_permissions(self.host, "alice/lib")
+        result = self.apply(adopting("lib"))
+        self.assertIn("opened lib's adoption issue https://github.com/alice/lib/issues/1\n", result.stdout)
+        self.assertEqual(self.issue()["title"], "`chore/epicycle`: adopt the epicycle workflow")
+        opened = [auth for method, path, auth in self.host.authorizations
+                  if (method, path) == ("POST", "/repos/alice/lib/issues")]
+        self.assertEqual([auth.removeprefix("Bearer ") in self.host.minted for auth in opened], [True])
 
     def test_epc_setup_apply_opens_each_adoption_issue_with_needs_attention_reading_nothing_agents_are_working(self):
         self.adoptable("lib")

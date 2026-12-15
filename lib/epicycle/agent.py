@@ -7,7 +7,7 @@ installation token of the repo's owner, minted with a JWT that `openssl dgst -sh
 and cached in ${XDG_CACHE_HOME:-~/.cache}/epicycle/agent/ until five minutes before its expiry, beside
 the commit author of the agents' bot. EPICYCLE_AGENT marks an agent
 session. The gh shim, <ws>/.claude/shims/gh, runs gh with the token of the command's repo; without
-the app, a read with the session's own login and a write with a token the host refuses. Setup
+the app, a read with the session's own login; a write without the app or its token is refused. Setup
 creates the app through GitHub's manifest flow, a page on 127.0.0.1 posting the manifest and taking
 the redirect's code. Doctor checks its config, key, openssl and installations.
 
@@ -57,8 +57,7 @@ READS = "or run gh auth login for host reads"
 GH_LOCAL = {"version", "help", "completion"}
 # The refusal of each host write a Tokens refused in this process, in order.
 REFUSED = []
-# The token the gh shim gives gh where the mint fails, and for a write without the app: one the host
-# refuses.
+# The token the gh shim gives gh for a read where the token fails: one the host refuses.
 NO_TOKEN = "epicycle-no-token"
 # gh api's options taking a value.
 API_VALUES = {"-X", "--method", "-F", "--field", "-f", "--raw-field", "-H", "--header", "--input", "-q", "--jq",
@@ -860,8 +859,8 @@ def command_repo(args):
 
 def shim_token(args, cwd, root):
     """The token the gh shim gives `gh <args>` run in cwd, the shim in the workspace at root: of the
-    repo the command names, else of the checkout's origin, else of the workspace's first repo; of the
-    checkout's origin for a named repo the installation leaves out."""
+    repo the command names, else of the checkout's origin, else of the workspace's first repo; for a
+    read of a named repo the installation leaves out, of the checkout's origin."""
     root, data = workspace_config(root)
     app = find_app(root, data)
     check_key(app)
@@ -871,7 +870,7 @@ def shim_token(args, cwd, root):
         return installation_token(app, repo)[0]
     except NotInstalled:
         fallback = default_repo(cwd, data) if named else repo
-        if fallback.lower() == repo.lower():
+        if fallback.lower() == repo.lower() or guard.gh_write(args):
             raise
         return installation_token(app, fallback)[0]
 
@@ -892,20 +891,21 @@ def local(args):
 def gh(args, shim):
     """The gh shim at the path shim: runs the next gh on PATH past its folder with GH_TOKEN as
     shim_token gives it, a local command as it is; without the app, a read with the session's own
-    login; where the token fails, or for a write without the app, prints the refusal and gives gh
-    NO_TOKEN."""
+    login. Where the token fails, or without the app, a write prints the refusal and exits 1, running
+    no gh; where the token fails, a read prints it and gives gh NO_TOKEN."""
     folder = Path(shim).resolve().parent
     env = dict(os.environ)
     try:
         if not local(args):
             env["GH_TOKEN"] = shim_token(args, os.getcwd(), folder.parent.parent)
-    except NoApp as error:
-        if guard.gh_write(args):
-            print(f"epc gh shim: {error}", file=sys.stderr)
-            env["GH_TOKEN"] = NO_TOKEN
     except (config.ConfigError, layout.LayoutError) as error:
-        print(f"epc gh shim: {error}", file=sys.stderr)
-        env["GH_TOKEN"] = NO_TOKEN
+        write = guard.gh_write(args)
+        if write or not isinstance(error, NoApp):
+            print(f"epc gh shim: {error}", file=sys.stderr)
+        if write:
+            return 1
+        if not isinstance(error, NoApp):
+            env["GH_TOKEN"] = NO_TOKEN
     path = [entry for entry in os.environ.get("PATH", "").split(os.pathsep)
             if entry and Path(entry).resolve() != folder]
     found = shutil.which("gh", path=os.pathsep.join(path))

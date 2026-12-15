@@ -160,6 +160,17 @@ class DoctorTest(KitTest):
                       f"origin; make it origin: {at} --unset-all remote.github.gh-resolved && {at} --unset-all "
                       f"remote.fork.gh-resolved && {at} remote.origin.gh-resolved base\n", result.stderr)
 
+    def test_epc_doctor_reads_ghs_default_repo_from_a_remote_named_upstream_as_gh_does(self):
+        path = self.consumer()
+        git("remote", "add", "Upstream", "https://example.invalid/upstream.git", cwd=path)
+        git("config", "remote.Upstream.gh-resolved", "base", cwd=path)
+        git("config", "remote.origin.gh-resolved", "base", cwd=path)
+        result = self.epc(path.parent.parent, "doctor", ok=False)
+        at = f"git -C {path.resolve()} config"
+        self.assertIn("epc doctor: main/consumer: gh's default repo is the remote Upstream, and agents work in "
+                      f"origin; make it origin: {at} --unset-all remote.Upstream.gh-resolved && "
+                      f"{at} remote.origin.gh-resolved base\n", result.stderr)
+
     def test_epc_doctor_names_a_missing_shim_in_a_repo_holding_epicycle_json(self):
         path = self.consumer()
         (path / ".git" / "hooks" / "pre-commit").unlink()
@@ -421,6 +432,28 @@ class AppTest(HostCase):
         run = self.epc(self.ws, "doctor")
         self.assertEqual(self.app_lines(run), [])
         self.assertIn(f"/repos/{REPO}/installation", self.host.requests)
+
+
+class ForkTest(HostCase):
+    """The workspace's repo listing upstream/consumer as its upstream."""
+
+    def setUp(self):
+        super().setUp()
+        config = json.loads((self.ws / "epicycle.json").read_text())
+        config["repos"]["consumer"]["remotes"]["upstream"] = "https://github.com/upstream/consumer.git"
+        (self.ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
+
+    def test_epc_doctor_names_a_repo_whose_origin_is_no_fork_of_its_upstream(self):
+        fix = "list the repo origin forks as remotes.upstream in the workspace's epicycle.json, or rename that remote"
+        for parent, held in (("other/consumer", "it forks other/consumer"), (None, "it forks none")):
+            with self.subTest(parent=parent):
+                self.host.repo(REPO, parent=parent)
+                run = self.epc(self.ws, "doctor", ok=False)
+                self.assertIn(f"epc doctor: main/consumer: origin {REPO} is no fork of upstream upstream/consumer, "
+                              f"{held}; {fix}\n", run.stderr)
+        self.host.repo(REPO, parent="upstream/consumer")
+        run = self.epc(self.ws, "doctor")
+        self.assertNotIn("no fork", run.stdout + run.stderr)
 
 
 if __name__ == "__main__":

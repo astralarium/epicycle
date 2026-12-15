@@ -11,9 +11,10 @@ workspace, with a warning. The layout names a checkout's kind from its place and
 read as files. A command carrying `-h` or `--help` passes; text the shell refuses to run (an
 unclosed quote) passes. Each block is one line: the command, what it does, the kind of checkout
 found, and its fix. In a workspace whose agents have no app, a `gh` write blocks: a GraphQL
-mutation, a `gh api` request besides a GET, a subcommand of GH_WRITES. `epc agent setup`, the
-user's, blocks everywhere. Scope: an agent's mistakes; a command written to get around the guard is
-out of scope, and the remote's ruleset and PR review are the backstop.
+mutation, a `gh api` request besides a GET, a subcommand of GH_WRITES. `epc agent setup`,
+`epc repo add --fork` and `epc clone --fork`, the user's, block everywhere. Scope: an agent's
+mistakes; a command written to get around the guard is out of scope, and the remote's ruleset and PR
+review are the backstop.
 """
 
 import json
@@ -141,9 +142,11 @@ PULL_FIX = {"primary": "run git pull --ff-only", "peer": PEER_FIX, OTHERWISE: BA
 READY = "epc pr ready <n>"
 CHECKOUT_REASON = "switches this checkout to a pull request's branch"
 NO_APP_REASON = "writes to the host, which takes the agents' app"
-COMMENTS_REASON = "shows comments by authors without write access"
+COMMENTS_REASON = "shows comments without their authors' tiers (core, team, community)"
 MERGE_REASON = "without --ff-only can make a merge commit"
 SETUP_BLOCK = "epc agent setup creates an app on the user's GitHub account; ask the user to run it"
+FORK_BLOCK = ("{} makes and sets up a fork on the user's GitHub account with the user's token; ask the user "
+              "to run it")
 
 RULES = (
     Rule("git commit", ("-n", "--no-verify"), EVERY, "skips the hooks", "fix what the hook refuses"),
@@ -635,15 +638,31 @@ def invocation(name, args, here):
     return command, found, arguments, rest[0] if rest else None, target
 
 
-def agent_setup(args):
-    """Whether `epc <args>` runs epc agent setup."""
+def epc_command(args):
+    """The words of `epc <args>` after the launcher's --kit option."""
     words = iter(args)
     for word in words:
         if word == "--kit":
             next(words, None)
         elif not word.startswith("--kit="):
-            return [word, *words][:2] == ["agent", "setup"]
-    return False
+            return [word, *words]
+    return []
+
+
+def agent_setup(args):
+    """Whether `epc <args>` runs epc agent setup."""
+    return epc_command(args)[:2] == ["agent", "setup"]
+
+
+def user_fork(args):
+    """The command `epc <args>` runs where it takes the user's fork, `epc repo add --fork` or
+    `epc clone --fork`; None for another."""
+    words = epc_command(args)
+    options = words[:words.index("--")] if "--" in words else words
+    for command in (["repo", "add"], ["clone"]):
+        if words[:len(command)] == command and "--fork" in options:
+            return " ".join(["epc", *command, "--fork"])
+    return None
 
 
 def gh_help(args):
@@ -754,6 +773,8 @@ def judge(words, here, stack, checkouts):
     runs_in = None if placed else here
     if name == "epc" and agent_setup(words[1:]) and not HELP.intersection(words[1:]):
         return SETUP_BLOCK, here, stack
+    if name == "epc" and user_fork(words[1:]) and not HELP.intersection(words[1:]):
+        return FORK_BLOCK.format(user_fork(words[1:])), here, stack
     if name in SHELLS:
         script = shell_script(words[1:])
         return (None if script is None else check(script, runs_in, checkouts)), here, stack

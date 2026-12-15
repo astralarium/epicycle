@@ -260,11 +260,14 @@ class DeliverTest(unittest.TestCase):
                       "it, the answer recorded as the Decision `<name>`;", items)
         self.assertIn("`epc issue decide <n> <name> --file <file>` records each one an item leaves out.", items)
 
-    def test_the_deliver_skill_starts_every_task_whose_files_are_disjoint_from_the_work_in_flight_a_later_features_included_and_runs_tasks_sharing_a_file_in_plan_order(self):
-        self.assertIn("Run as much at once as the files allow: every task whose files are disjoint from the work in "
-                      "flight and whose dependencies have landed starts, a later feature's included, its feature "
-                      "branch stacked on its base's head; tasks sharing a file run in plan order.",
-                      section(self.raw, "Task loop"))
+    def test_the_task_loop_starts_a_task_by_the_tasks_its_goal_names_and_its_features_waits(self):
+        loop = section(self.raw, "Task loop")
+        self.assertIn("Run as much at once as the plan allows: a task starts once the tasks its Goal names have landed "
+                      "and the waits its feature's `Depends on` sets for it are met; the planner judged what bears on "
+                      "what, and file lists and review stages decide nothing.",
+                      loop)
+        for rule in ("files allow", "disjoint", "plan order"):
+            self.assertNotIn(rule, loop)
 
     def test_the_deliver_skills_resuming_runs_the_fix_each_mismatch_or_failure_line_of_epc_sync_names(self):
         self.assertTrue(section(self.raw, "Resuming").startswith(
