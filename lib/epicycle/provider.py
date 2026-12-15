@@ -349,9 +349,10 @@ class GitHub:
     AGENT_RULESET = "agent limits"
     # The agent limits ruleset's one bypass actor: the repository admin role, id 5 on GitHub.
     ADMIN_ROLE = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
+    # The line of a default branch without an approval rule; {bypass} words the bypass list it asks for.
     AGENT_LIMITS = ("holds no rule requiring an approval of a PR's last push that the repository admin role alone "
                     "bypasses; require one approval, of the last push too and dismissed by a new push, by a ruleset "
-                    f"the repository admin role alone bypasses in {RULESETS}")
+                    "{bypass} in " + RULESETS)
     # The fields of a ruleset a PUT replaces.
     RULESET_FIELDS = ("name", "target", "enforcement", "bypass_actors", "conditions", "rules")
 
@@ -416,7 +417,8 @@ class GitHub:
         """The ruleset answer existing with wanted's rules: a rule type it lacks added, required check
         contexts joined, the agent limits' pull_request rule made the approval rule; its other rules
         kept. It is made an active branch ruleset including the default branch; the branch rules'
-        ruleset gets an empty bypass list, the agent limits' keeps an empty one and else takes wanted's."""
+        ruleset gets an empty bypass list, the agent limits' keeps an empty one or one holding the
+        repository admin role alone and else takes wanted's."""
         merged = {field: existing[field] for field in self.RULESET_FIELDS if field in existing}
         merged.update(enforcement="active", target="branch")
         if not self.includes_default(existing):
@@ -440,8 +442,8 @@ class GitHub:
             elif rule["type"] == "pull_request" and wanted["name"] == self.AGENT_RULESET:
                 held["parameters"] = self.approved(held.get("parameters") or {})
         merged["rules"] = rules
-        if wanted["name"] == self.BRANCH_RULESET \
-                or (wanted["name"] == self.AGENT_RULESET and existing.get("bypass_actors") != []):
+        kept = self.unbypassed(existing) or self.admins_alone(existing)
+        if wanted["name"] == self.BRANCH_RULESET or (wanted["name"] == self.AGENT_RULESET and not kept):
             merged["bypass_actors"] = list(wanted["bypass_actors"])
         return merged
 
@@ -487,6 +489,10 @@ class GitHub:
             return None
         return len(actors) == 1 and isinstance(actors[0], dict) and actors[0].get("actor_type") == "RepositoryRole" \
             and actors[0].get("actor_id") == self.ADMIN_ROLE["actor_id"]
+
+    def unbypassed(self, data):
+        """Whether a ruleset answer holds an empty bypass list."""
+        return self.bypassed(data) is False
 
     def bypassed(self, data):
         """Whether a ruleset answer holds a bypass list; None where the answer leaves it out."""
@@ -574,14 +580,17 @@ class GitHub:
         if isinstance(limited, Unread):
             unread.append((self.AGENT_RULESET, limited.reason))
         elif not limited:
-            differs.append(f"{repo}'s {branch} {self.AGENT_LIMITS}")
+            unbypassed = self.unbypassed(named.get(self.AGENT_RULESET))
+            differs.append(f"{repo}'s {branch} " + self.AGENT_LIMITS.format(
+                bypass="whose bypass list is empty" if unbypassed else "the repository admin role alone bypasses"))
             changes.append(self.ruleset_change(
                 repo, branch, self.ruleset(self.AGENT_RULESET, [
                     {"type": "pull_request", "parameters": dict(self.PULL_REQUEST, **self.APPROVAL)}],
                     [self.ADMIN_ROLE]), named, self.approval_words(named.get(self.AGENT_RULESET)),
                 f"{repo}'s {branch} then takes a merge once its PR holds an approval: the user approves a PR the "
-                "agents' bot opened and merges it, and merges a PR the user opened with the merge box's bypass or "
-                "gh pr merge --merge --admin"))
+                "agents' bot opened and merges it, and " + (
+                    "a PR the user opened needs another account's approval" if unbypassed else
+                    "merges a PR the user opened with the merge box's bypass or gh pr merge --merge --admin")))
         return Settings(tuple(differs), tuple(unread), tuple(changes))
 
     def approval_words(self, existing):
@@ -591,7 +600,7 @@ class GitHub:
         held = next((rule.get("parameters") for rule in rules if isinstance(rule, dict)
                      and rule.get("type") == "pull_request"), None) if isinstance(rules, list) else None
         count = self.approvals(held if isinstance(held, dict) else {})
-        bypass = "its bypass list empty" if existing is not None and existing.get("bypass_actors") == [] \
+        bypass = "its bypass list empty" if self.unbypassed(existing) \
             else "the repository admin role its one bypass actor"
         return (f"{'one approval' if count == 1 else f'{count} approvals'}, of the last push too and dismissed by "
                 f"a new push, {bypass}")
@@ -1300,9 +1309,9 @@ class Session:
 
     def branch_rules(self, repo, rules_url, rules):
         """(rulesets, limited) of a branch's rules answer: BRANCH_RULES type -> whether each ruleset giving
-        it holds a bypass list, True, False or an Unread where its bypass list fails to read, the
-        pull_request rule of an approval ruleset or of the repo's own agent limits left out where the
-        repository admin role alone bypasses it;
+        it holds a bypass list, True, False or an Unread where its bypass list fails to read; the
+        rules of an approval ruleset, and of the repo's own agent limits whatever rules it holds, left
+        out where the repository admin role alone bypasses it;
         limited, whether a ruleset whose bypass list is empty or that role alone gives an approval rule,
         an Unread where none does while a bypass list fails to read. Both an Unread for malformed rules."""
         given = self.host.branch_rulesets(rules) if self.host.rule_types(rules) is not None else None
@@ -1316,7 +1325,7 @@ class Session:
             data, failed = self.read(lambda: self.get(url)[0], url, admin=True)
             answers[number] = None if failed else data
         admins = {number for number in approving if self.host.admins_alone(answers[number])}
-        skipped = admins | {number for number in given["pull_request"] if self.host.admins_alone(answers[number])
+        skipped = admins | {number for number in answers if self.host.admins_alone(answers[number])
                             and self.host.own_ruleset(answers[number])
                             and answers[number].get("name") == self.host.AGENT_RULESET}
 
@@ -1324,7 +1333,7 @@ class Session:
             held = self.host.bypassed(answers[number])
             return Unread(self.host.ADMIN_READ) if held is None else held
 
-        found = {kind: tuple(bypassed(number) for number in ids if kind != "pull_request" or number not in skipped)
+        found = {kind: tuple(bypassed(number) for number in ids if number not in skipped)
                  for kind, ids in given.items()}
         if any(number in admins or bypassed(number) is False for number in approving):
             return found, True

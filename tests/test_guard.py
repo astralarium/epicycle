@@ -1093,9 +1093,6 @@ class RuleTest(unittest.TestCase):
         self.assert_verdicts([(0, command, cwd) for cwd in (TASK, PLAIN) for command in (
             "echo epc doctor --fix", "grep -r 'epc doctor --fix' .", "git commit -m 'docs: name epc doctor --fix'")])
 
-    def test_no_test_of_the_guard_names_epc_host_setup(self):
-        self.assertNotIn(" ".join(("epc", "host", "setup")), Path(__file__).read_text())
-
     def test_the_guard_passes_epc_setup_in_each_mode_a_heredoc_of_json_included(self):
         answers = '{"repos": {"app": {"adopt": {"check": "make test && git status"}}}}'
         self.assert_verdicts([(0, command, cwd) for cwd in (*self.checkouts(), WS, PLAIN)
