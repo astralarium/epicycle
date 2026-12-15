@@ -91,6 +91,9 @@ PLAN_BLOCKING = {
     "a Depends on leaving out a bearing feature or setting an unsupported point":
         "a `Depends on` that leaves out an open feature bearing on the feature, or sets a point its entry leaves "
         "unsupported;",
+    "a task building on another's work without it in its Waits for, or a Waits for disagreeing with Depends on":
+        "a task building on another's work without it in its Waits for, or a Waits for disagreeing with its "
+        "feature's `Depends on`;",
     "a Base in another repo or without a dependency":
         "a Base naming a feature of another repo, or one the plan shows no dependency on;",
     "contradicting issues": "issues contradicting each other or a Decision;",
@@ -130,8 +133,12 @@ PLANNER_DUTIES = {
     "judges dependence by what the work builds on and would redo":
         r"Judge dependence by what the work builds on and what a change there would make it redo: a shared file alone "
         r"is no dependence, and a change in a separate file can be one\.",
-    "has a task building on another's work say so in its Goal":
-        r"A task that builds on another's work says so in its Goal: `starts once <task> has landed`\.",
+    "lists in a task's Waits for each task whose work it builds on":
+        r"A task that builds on another's work, in its feature or another, lists that task in its Waits for;",
+    "writes into each task's Waits for the task points its feature's Depends on sets for it":
+        r"each task's Waits for holds the named tasks of each point its feature's `Depends on` sets for it\.",
+    "names a sibling feature's task by its branch and number":
+        r"A feature file names a task of a sibling feature planned in the same pass `` `<branch>` task <k> ``\.",
     "re-judges a Depends on given a change":
         r"## Re-judgement Given a feature, its `Depends on` and a change to a feature it names, write the Decision's "
         r"text alone to the file the brief names, each entry confirmed or changed and judged through the named "
@@ -313,6 +320,14 @@ class AgentsTest(unittest.TestCase):
         self.assertPlanBlocking("an unmarked foundational change")
         self.assertPlannerDuty("writes a foundational change's release mark into its task's Interface field")
 
+    def test_the_reviewers_plan_mode_blocks_a_task_building_on_anothers_work_without_it_in_its_waits_for(self):
+        self.assertPlanBlocking(
+            "a task building on another's work without it in its Waits for, or a Waits for disagreeing with Depends on")
+
+    def test_the_reviewers_plan_mode_blocks_a_waits_for_disagreeing_with_its_features_depends_on(self):
+        self.assertPlanBlocking(
+            "a task building on another's work without it in its Waits for, or a Waits for disagreeing with Depends on")
+
     def test_the_reviewer_agent_blocks_a_base_naming_a_feature_the_plan_shows_no_dependency_on(self):
         self.assertPlanBlocking("a Base in another repo or without a dependency")
 
@@ -379,8 +394,19 @@ class AgentsTest(unittest.TestCase):
     def test_the_planner_agent_judges_dependence_by_what_the_work_builds_on_and_would_redo_a_shared_file_alone_being_none(self):
         self.assertPlannerDuty("judges dependence by what the work builds on and would redo")
 
-    def test_the_planner_agent_has_a_task_that_builds_on_anothers_work_say_so_in_its_goal(self):
-        self.assertPlannerDuty("has a task building on another's work say so in its Goal")
+    def test_the_planner_agent_lists_in_a_tasks_waits_for_each_task_whose_work_it_builds_on_in_its_feature_or_another(self):
+        self.assertPlannerDuty("lists in a task's Waits for each task whose work it builds on")
+
+    def test_the_planner_agent_writes_into_each_tasks_waits_for_the_task_points_its_features_depends_on_sets_for_it(self):
+        self.assertPlannerDuty("writes into each task's Waits for the task points its feature's Depends on sets for it")
+
+    def test_the_planner_agent_names_a_sibling_features_task_in_a_feature_file_by_the_siblings_branch_and_the_tasks_number(self):
+        self.assertPlannerDuty("names a sibling feature's task by its branch and number")
+
+    def test_the_planner_agent_holds_no_rule_naming_a_tasks_waits_in_its_goal(self):
+        text = flat(body(PLANNER))
+        self.assertNotIn("in its Goal", text)
+        self.assertNotIn("starts once", text)
 
     def test_the_planner_agent_re_judges_a_depends_on_given_a_change_returning_the_decisions_text_and_each_task_the_change_makes_wrong(self):
         self.assertPlannerDuty("re-judges a Depends on given a change")

@@ -18,6 +18,7 @@ Nothing: agents are working.
 ## <repo>#N.1 <title>
 
 - **Goal**: <what the task achieves>
+- **Waits for**: <the tasks that land before it starts>
 - **Interface**: <what consumers see change>; <a foundational change: before or after the next release>
 - **Files**: <paths>
 - **Spec**: <spec sections and acceptance entries>

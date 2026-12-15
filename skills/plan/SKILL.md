@@ -58,7 +58,8 @@ a feature's fields.
 - A feature issue, from `templates/feature.md`, is its plan, written before work starts. It is
   titled "`<branch>`: summary" and gives its Base: a feature of its repo, else its repo's base
   branch; each task its goal, interface, files, acceptance tests named as sentences, check and
-  Verified by, and the spec sections and acceptance entries, where `AGENTS.md` names them.
+  Verified by, and the spec sections and acceptance entries, where `AGENTS.md` names them. A
+  task's fields hold its Waits for where it waits.
 - A feature issue's Decision `Depends on` holds one entry for each open feature that bears on
   it: `<branch> (#<n>): <what of that feature this one builds on, or would redo if it changed>.
   Tasks wait for <point>; the feature review waits for <point>. Judged through its task <k>.` A
@@ -82,6 +83,11 @@ a feature's fields.
 3. `epc plan move <n> (--epic <epic> [--before <item>] | --backlog)` re-places a posted feature;
    `epc plan cancel <n> --reason <text>` ends one, closed as not planned. The epic's prose naming
    the feature stays yours to edit.
+
+Once `epc plan add` posts the features, write each sibling's task id in place of
+`` `<branch>` task <k> `` with `epc task edit <task> --file <section>`. A task whose point in
+`Depends on` is a PR ready or a merge takes `epc task block <task> <n>`, `<n>` the named
+feature's PR, else its feature issue while it has no PR.
 
 ## Plan review
 

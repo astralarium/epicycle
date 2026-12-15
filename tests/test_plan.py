@@ -25,6 +25,7 @@ TEMPLATE_SECTIONS = {
 DEPENDS_ON = ("- **Depends on.** <`No open feature.`, else an entry for each open feature that bears on this one:>\n"
               "  - <branch> (#<n>): <what of that feature this one builds on, or would redo if it changed>. Tasks wait "
               "for <point>; the feature review waits for <point>. Judged through its task <k>.\n")
+WAITS_FOR = "- **Waits for**: <the tasks that land before it starts>\n"
 FEATURE_TEMPLATE = """- Epic: #<n>, or <owner>/<repo>#<n> for an epic in another repo
 - Base: #<n> or <branch>
 
@@ -261,7 +262,26 @@ class PlanTest(unittest.TestCase):
     def test_the_feature_templates_decisions_hold_a_depends_on_line_and_its_other_sections_stay_as_they_are(self):
         feature = (TEMPLATES / "feature.md").read_text(encoding="utf-8")
         self.assertIn("\n## Decisions\n\n- **<decision>.** <outcome>\n" + DEPENDS_ON + "\n## ", feature)
-        self.assertEqual(feature.replace(DEPENDS_ON, "", 1), FEATURE_TEMPLATE)
+        self.assertEqual(feature.replace(DEPENDS_ON, "", 1).replace(WAITS_FOR, "", 1), FEATURE_TEMPLATE)
+
+    def test_the_feature_templates_task_section_holds_a_waits_for_line_after_its_goal_and_its_other_sections_stay_as_they_are(self):
+        feature = (TEMPLATES / "feature.md").read_text(encoding="utf-8")
+        self.assertIn("\n- **Goal**: <what the task achieves>\n" + WAITS_FOR + "- **Interface**: ", feature)
+        self.assertEqual(feature.count(WAITS_FOR), 1)
+        self.assertEqual(feature.replace(WAITS_FOR, "", 1).replace(DEPENDS_ON, "", 1), FEATURE_TEMPLATE)
+
+    def test_the_plan_skill_gives_a_task_its_waits_for_where_it_waits(self):
+        self.assertIn("A task's fields hold its Waits for where it waits.", section(self.raw, "Issues"))
+
+    def test_the_plan_skill_writes_each_siblings_task_id_into_a_posted_waits_for_through_epc_task_edit(self):
+        self.assertIn("Once `epc plan add` posts the features, write each sibling's task id in place of "
+                      "`` `<branch>` task <k> `` with `epc task edit <task> --file <section>`.",
+                      section(self.raw, "Posting"))
+
+    def test_the_plan_skill_blocks_a_task_whose_point_is_a_pr_ready_or_a_merge_through_epc_task_block_on_that_pr(self):
+        self.assertIn("A task whose point in `Depends on` is a PR ready or a merge takes `epc task block <task> <n>`, "
+                      "`<n>` the named feature's PR, else its feature issue while it has no PR.",
+                      section(self.raw, "Posting"))
 
     def test_the_plan_skills_brief_names_the_epics_open_features(self):
         self.assertIn("- the epic's open features;", section(self.raw, "Brief"))

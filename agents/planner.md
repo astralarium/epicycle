@@ -41,7 +41,9 @@ A plan holds, in order:
      on holds `No open feature.`
    - Judge dependence by what the work builds on and what a change there would make it redo:
      a shared file alone is no dependence, and a change in a separate file can be one.
-   - A task that builds on another's work says so in its Goal: `starts once <task> has landed`.
+   - A task that builds on another's work, in its feature or another, lists that task in its Waits
+     for; each task's Waits for holds the named tasks of each point its feature's `Depends on`
+     sets for it.
    - Another orchestrator's `epc task edit` shows in no state the host holds: weigh that when you
      pick a point in a feature another orchestrator owns.
 4. Open questions: the user's decisions alone, each with a recommendation.
@@ -57,6 +59,8 @@ the folder the brief names: the title line, a blank line, the body.
   Interface field.
 - A Base naming a sibling feature names it by its branch.
 - A feature file holds its `Depends on`, an entry naming a sibling feature by its branch alone.
+- A feature file names a task of a sibling feature planned in the same pass
+  `` `<branch>` task <k> ``.
 - Each of the user's answers is a Decision on the narrowest issue it governs, stated as current
   ground truth.
 
