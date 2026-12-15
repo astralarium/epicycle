@@ -101,13 +101,14 @@ with its fix, and one naming those its token cannot read; these lines leave its 
 | Its CI checks required, by a ruleset or the branch protection | each check a PR gets, read from the head of the PR last merged into the default branch, passes before a merge |
 | One approval required by the ruleset `agent limits`, of the last push too and dismissed by a new push, the repository admin role its one bypass actor | the bot's PR merges once the user approved its last push: the user approves a PR the bot opened and merges it; a PR the user opened or last pushed to merges with the merge box's bypass or `gh pr merge --merge --admin` |
 | No Actions secret a workflow on another branch reads | the agents' bot pushes branches, whose workflows run |
+| Actions approving no pull request: Allow GitHub Actions to create and approve pull requests off | a workflow on a branch the bot pushed approves as another account |
 
 Each branch rule counts where a ruleset with an empty bypass list gives it (`pull_request`,
 `non_fast_forward`, `deletion`) or the branch protection gives it with admins included. A
 `pull_request` rule of a ruleset the repository admin role bypasses, as `agent limits` is, counts
 for none of them.
-Reading the merge methods, the branch protection, a ruleset's bypass list and the Actions
-secrets takes a token with admin access.
+Reading the merge methods, the branch protection, a ruleset's bypass list, the Actions secrets
+and the Actions approvals takes a token with admin access.
 
 Doctor names each repo-level Actions secret, and each of an environment deploying from any
 branch, from protected branches, from a branch besides the default or from a tag; the fix moves it
@@ -120,7 +121,7 @@ Its default branch mirrors upstream's and takes no merges: the settings above ar
 `epc doctor --fix` prints each change and asks `Apply these changes? [y/N]` before applying them;
 `--yes` applies them unasked. The user runs it in a terminal; it refuses in an agent session. It
 creates or updates the repo's rulesets `default branch rules`, `required checks` and
-`agent limits`.
+`agent limits`, and turns the Actions approvals off.
 
 ## Tests
 

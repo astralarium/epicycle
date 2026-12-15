@@ -8,9 +8,11 @@ import pty
 import select
 import subprocess
 import unittest
+from unittest import mock
 
 import hoststub
 import test_epicycle
+from epicycle import provider
 from hoststub import HostStub
 from test_epicycle import EPC, KitTest
 
@@ -18,6 +20,9 @@ REPO = "owner/consumer"
 SHA = "f" * 40
 PULL_REQUESTS = "Settings > General > Pull Requests"
 RULESETS = "Settings > Rules > Rulesets"
+WORKFLOW = f"/repos/{REPO}/actions/permissions/workflow"
+APPROVING_ACTIONS = (f"epc doctor: main/consumer: {REPO}'s Actions approve pull requests; turn off Allow GitHub "
+                     "Actions to create and approve pull requests in Settings > Actions > General")
 
 
 def setUpModule():
@@ -252,6 +257,28 @@ class SettingsTest(HostCase):
         self.host.settings(REPO, reported=["test"], rules=["pull_request", "non_fast_forward", "deletion"],
                            protection=False)
         self.assertEqual(self.doctor(), [])
+
+    def test_epc_doctor_names_a_repo_whose_actions_approve_pull_requests_with_its_fix_in_settings_actions_general(self):
+        self.host.settings(REPO, reported=["test"], actions_approve=True)
+        self.assertEqual(self.doctor(), [APPROVING_ACTIONS])
+
+    def test_epc_doctor_names_nothing_for_a_repo_whose_actions_approve_no_pull_request(self):
+        self.host.settings(REPO, reported=["test"], actions_approve=False, workflow_permissions="write")
+        self.assertEqual(self.doctor(), [])
+        self.assertIn(WORKFLOW, self.host.requests)
+
+    def test_epc_doctor_names_no_actions_approval_setting_differing_or_unread_for_a_repo_the_stubs_repo_answers_by_default(self):
+        lines = self.doctor()
+        self.assertTrue(lines)
+        self.assertIn(WORKFLOW, self.host.requests)
+        self.assertEqual([line for line in lines if "Actions approv" in line], [])
+
+    def test_epc_doctor_names_the_actions_approval_setting_unread_where_its_token_cannot_read_it(self):
+        self.host.settings(REPO, reported=["test"], actions_approve=True)
+        self.host.deny(WORKFLOW, 403, "Resource not accessible by integration")
+        self.assertEqual(self.doctor(), [
+            f"epc doctor: main/consumer: {REPO}'s settings unread: Actions approvals: a token with admin access reads "
+            "them"])
 
 
 def on_terminal(command, cwd, env, answer=None):
@@ -701,6 +728,62 @@ class DoctorFixTest(HostCase):
             f"epc doctor: failed: {REPO}: turn {name} off: 403 Forbidden from {self.host.url}/repos/{REPO}"
             for name in ("squash merging", "auto-merge")])
         self.assertEqual(run.stdout.splitlines()[-2:], self.APPLIED[2:])
+
+    def test_epc_doctor_fix_prints_the_actions_approval_change_among_its_changes_turns_it_off_in_one_write_holding_the_default_workflow_permissions_it_read_and_doctor_then_names_nothing(self):
+        self.host.settings(REPO, reported=["test"], allow_squash_merge=True, actions_approve=True,
+                           workflow_permissions="write")
+        run = self.fix(answer="y\n")
+        self.assertEqual(run.stdout.splitlines(), [
+            f"epc doctor: {REPO}: turn squash merging off", f"epc doctor: {REPO}: turn Actions approvals off",
+            f"{self.ASK}y", f"epc doctor: applied: {REPO}: turn squash merging off",
+            f"epc doctor: applied: {REPO}: turn Actions approvals off"])
+        self.assertEqual([write for write in self.host.writes if write[0] == WORKFLOW], [
+            (WORKFLOW, {"default_workflow_permissions": "write", "can_approve_pull_request_reviews": False})])
+        del self.host.writes[:]
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_doctor_fix_reports_an_actions_approval_write_the_host_refuses_applies_its_other_changes_and_exits_1(self):
+        self.differing(actions_approve=True)
+        self.host.refuse(WORKFLOW, 403)
+        run = self.fix(answer="y\n", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(run.stderr.splitlines(), [
+            f"epc doctor: failed: {REPO}: turn Actions approvals off: 403 Forbidden from {self.host.url}{WORKFLOW}"])
+        self.assertEqual(run.stdout.splitlines()[-4:], self.APPLIED)
+
+    def test_session_apply_reports_an_actions_approval_write_the_host_refuses_and_makes_the_changes_after_it(self):
+        self.differing(actions_approve=True)
+        self.host.refuse(WORKFLOW, 403)
+        with mock.patch.dict(os.environ, self.host.env()):
+            session = provider.Session(provider.GitHub(), "token")
+            changes = session.settings(REPO).changes
+            workflow = [change for change in changes if change.workflow]
+            done, failed = session.apply(REPO, workflow + [change for change in changes if not change.workflow])
+        self.assertEqual(failed, [
+            f"{REPO}: turn Actions approvals off: 403 Forbidden from {self.host.url}{WORKFLOW}"])
+        self.assertEqual(done, [line.removeprefix("epc doctor: applied: ") for line in self.APPLIED])
+
+    def test_epc_doctor_and_epc_doctor_fix_leave_a_forks_actions_approval_setting_unread_and_unchanged_its_actions_approving_pull_requests(self):
+        self.host.settings(REPO, reported=["test"], fork=True, actions_approve=True)
+        self.assertEqual(self.doctor(), [])
+        self.assertEqual(self.fix().stdout.splitlines(), ["epc doctor: nothing to fix"])
+        self.assertNotIn(WORKFLOW, self.host.requests)
+        self.assertEqual(self.host.writes, [])
+        self.assertIs(self.host.answers[WORKFLOW]["can_approve_pull_request_reviews"], True)
+
+    def test_epc_doctor_and_epc_doctor_fix_leave_the_actions_approval_setting_of_a_repo_without_epicycle_json_unread_and_unchanged_its_actions_approving_pull_requests(self):
+        self.host.settings(REPO, reported=["test"], actions_approve=True)
+        self.unmanaged()
+        self.assertEqual(self.doctor(), [])
+        self.assertEqual(self.fix().stdout.splitlines(), ["epc doctor: nothing to fix"])
+        self.assertNotIn(WORKFLOW, self.host.requests)
+        self.assertEqual(self.host.writes, [])
+        self.assertIs(self.host.answers[WORKFLOW]["can_approve_pull_request_reviews"], True)
+
+    def test_development_mds_repository_settings_expect_actions_approving_no_pull_request_because_a_workflow_on_a_branch_the_bot_pushed_approves_as_another_account(self):
+        self.assertIn("| Actions approving no pull request: Allow GitHub Actions to create and approve pull requests "
+                      "off | a workflow on a branch the bot pushed approves as another account |",
+                      self.development_settings())
 
     def unmanaged(self):
         """Makes the repo unmanaged: its primary checkout holds no epicycle.json."""

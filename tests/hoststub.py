@@ -220,7 +220,8 @@ class Handler(BaseHTTPRequestHandler):
             self.answer(*answered)
 
     def answer(self, status, data):
-        body = json.dumps(data).encode()
+        """Answers status and data as JSON; 204 with an empty body, as GitHub answers it."""
+        body = b"" if status == 204 else json.dumps(data).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -769,7 +770,7 @@ sys.exit(answer["status"])
 
     def settings(self, repo, branch="main", sha="f" * 40, merged=True, reported=(), rules=(), bypass=(),
                  protection=None, limits=(ADMIN_ROLE,), approval=APPROVAL, limit_rules=(), limit_enforcement="active",
-                 **fields):
+                 actions_approve=False, workflow_permissions="read", **fields):
         """repo's settings, the kit's where unnamed: fields override the repo answer's, None leaving
         one out; branch, the default; merged numbers the PR last merged into it (True: after the repo's
         items; None: none), its head sha reporting the check runs reported, each required by ruleset 1;
@@ -777,8 +778,10 @@ sys.exit(answer["status"])
         answer); limits, the bypass list of ruleset 0, agent limits (None: no such ruleset), which a
         POST's numbering leaves out: its pull_request rule's parameters approval (None: no such rule),
         then its further rule types limit_rules, given on the branch while limit_enforcement is active;
-        protection, overriding fields of the branch's protection answer, False for an unprotected branch.
-        A POST of a ruleset creates it, its rules given on the default branch."""
+        protection, overriding fields of the branch's protection answer, False for an unprotected branch;
+        actions_approve, whether its Actions approve pull requests, its workflows' default token
+        workflow_permissions, read or write. A POST of a ruleset creates it, its rules given on the default
+        branch; a PUT of the Actions workflow permissions sets the fields it holds."""
         answer = self.answers[f"/repos/{repo}"]
         answer.update(default_branch=branch, allow_merge_commit=True, allow_squash_merge=False,
                       allow_rebase_merge=False, allow_auto_merge=False, delete_branch_on_merge=True, has_issues=True)
@@ -790,6 +793,10 @@ sys.exit(answer["status"])
         answer.update(fields)
         for name in [name for name, value in answer.items() if value is None]:
             del answer[name]
+        workflow = f"/repos/{repo}/actions/permissions/workflow"
+        self.answers[workflow] = {"default_workflow_permissions": workflow_permissions,
+                                  "can_approve_pull_request_reviews": actions_approve}
+        self.server.puts[workflow] = lambda data: self.update_workflow(workflow, data)
         quoted = urllib.parse.quote(branch, safe="")
         limit = [] if approval is None else [{"type": "pull_request", "parameters": dict(approval)}]
         limit += [{"type": kind} for kind in limit_rules]
@@ -827,6 +834,11 @@ sys.exit(answer["status"])
             "enforce_admins": {"enabled": True}, **(protection or {})}
         for name in [name for name, value in self.answers[path].items() if value is None]:
             del self.answers[path][name]
+
+    def update_workflow(self, path, data):
+        """PUT /repos/<repo>/actions/permissions/workflow: sets the fields data holds; 204."""
+        self.answers[path].update(data)
+        return 204, None
 
     def rulesets(self, repo):
         """repo's ruleset answers, by id."""
@@ -927,7 +939,8 @@ sys.exit(answer["status"])
 
     def repo(self, repo, private=False, default="main", fork=False, push=True):
         """A repo, its default branch default, a fork where fork, the token's user writing to it where
-        push, its lists of PRs, issues and milestones answered, empty at first."""
+        push, its lists of PRs, issues and milestones answered, empty at first, its Actions approving no
+        pull request."""
         self.answers[f"/repos/{repo}"] = {"full_name": repo, "private": private, "default_branch": default,
                                           "visibility": "private" if private else "public", "fork": fork,
                                           "permissions": {"admin": False, "maintain": False, "push": push,
@@ -940,6 +953,8 @@ sys.exit(answer["status"])
             entry for entry in self.milestones.get(repo, ()) if params.get("state", "open") in ("all", entry["state"])]
         self.answers[f"/repos/{repo}/actions/secrets"] = {"total_count": 0, "secrets": []}
         self.answers[f"/repos/{repo}/environments"] = {"total_count": 0, "environments": []}
+        self.answers[f"/repos/{repo}/actions/permissions/workflow"] = {
+            "default_workflow_permissions": "read", "can_approve_pull_request_reviews": False}
         if self.everywhere:
             self.install(repo)
 

@@ -146,13 +146,15 @@ class Settings:
 
 @dataclass(frozen=True)
 class Change:
-    """A change of a repo's settings toward the kit's: repo fields or a new ruleset."""
+    """A change of a repo's settings toward the kit's: repo fields, a ruleset or the Actions workflow
+    permissions."""
 
     line: str  # the change as epc doctor --fix prints it
-    fields: dict  # the repo fields it sets by a PATCH of the repo; empty for a ruleset
-    ruleset: dict  # the ruleset it creates, or merges into the existing one; empty for repo fields
+    fields: dict  # the repo fields it sets by a PATCH of the repo; empty for the others
+    ruleset: dict  # the ruleset it creates, or merges into the existing one; empty for the others
     existing: int = None  # the id of the repo's ruleset of the kit's name, which it updates
     note: str = ""  # what the user does once it is made
+    workflow: dict = None  # the Actions workflow permissions it PUTs; None for the others
 
 
 @dataclass(frozen=True)
@@ -596,6 +598,29 @@ class GitHub:
 
     # The Actions secrets as a setting, which a token with admin access reads.
     SECRETS = "Actions secrets"
+    # Actions approving pull requests as a setting, which a token with admin access reads.
+    ACTIONS_APPROVALS = "Actions approvals"
+    APPROVING_ACTIONS = ("Actions approve pull requests; turn off Allow GitHub Actions to create and approve pull "
+                         "requests in Settings > Actions > General")
+
+    def workflow_url(self, repo):
+        """The repo's Actions workflow permissions: the GITHUB_TOKEN's default and whether it approves PRs."""
+        return f"{self.api(repo)}/actions/permissions/workflow"
+
+    def actions_approvals(self, repo, data):
+        """(differs, unread, changes) of the repo's Actions workflow permissions answer data, an Unread where
+        unread: Actions approving no pull request."""
+        if isinstance(data, Unread):
+            return [], [(self.ACTIONS_APPROVALS, data.reason)], []
+        approves = data.get("can_approve_pull_request_reviews") if isinstance(data, dict) else None
+        default = data.get("default_workflow_permissions") if isinstance(data, dict) else None
+        if not isinstance(approves, bool) or not isinstance(default, str):
+            return [], [(self.ACTIONS_APPROVALS, f"{self.workflow_url(repo)}: malformed answer")], []
+        if not approves:
+            return [], [], []
+        return [f"{repo}'s {self.APPROVING_ACTIONS}"], [], [Change(
+            f"{repo}: turn {self.ACTIONS_APPROVALS} off", {}, {}, workflow={
+                "default_workflow_permissions": default, "can_approve_pull_request_reviews": False})]
 
     def secrets_url(self, repo, environment=None):
         """The Actions secrets of repo, or of its environment."""
@@ -984,9 +1009,9 @@ class Session:
         self.now, self.started, self.heads, self.apps = None, None, {}, {}
 
     def get(self, url, method="GET", data=None, repo=None, token=None):
-        """The decoded answer and its next page's URL, or None; data goes as the JSON body; repo: the
-        repo of a request whose URL names none; token, where given, the request's own. A 401 of the
-        app's token renews it, and the request runs once more."""
+        """The decoded answer, None for a 204, and its next page's URL, or None; data goes as the
+        JSON body; repo: the repo of a request whose URL names none; token, where given, the request's
+        own. A 401 of the app's token renews it, and the request runs once more."""
         # Loaded at the first request: importers of this module stay off the network modules.
         import http.client
         import urllib.error
@@ -1001,7 +1026,7 @@ class Session:
             try:
                 with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
                     self.clock(response.headers)
-                    answer = json.load(response)
+                    answer = None if response.status == 204 else json.load(response)
                     link = re.search(r'<([^>]+)>;\s*rel="next"', response.headers.get("Link") or "")
                 return answer, link.group(1) if link else None
             except urllib.error.HTTPError as error:
@@ -1128,9 +1153,9 @@ class Session:
         return frozenset(required - {""}), failed
 
     def settings(self, repo, unmanaged=False):
-        """The Settings of repo against the kit's, its Actions secrets included; reads only. A fork's are
-        FORK_SETTINGS alone, and an unmanaged repo, one yet to adopt the kit, takes a fork's settings
-        alone. Raises HostError where the repo itself fails to read."""
+        """The Settings of repo against the kit's, its Actions approvals and secrets included; reads only.
+        A fork's are FORK_SETTINGS alone, and an unmanaged repo, one yet to adopt the kit, takes a fork's
+        settings alone. Raises HostError where the repo itself fails to read."""
         url = self.host.repo_url(repo)
         data = self.get(url)[0]
         if not isinstance(data, dict):
@@ -1141,6 +1166,10 @@ class Session:
         branch = data.get("default_branch")
         if data.get("fork") is True:
             return found
+        url = self.host.workflow_url(repo)
+        workflow, _ = self.read(lambda: self.get(url)[0], url, admin=True)
+        differs, unread, changes = self.host.actions_approvals(repo, workflow)
+        found = Settings(found.differs + tuple(differs), found.unread + tuple(unread), found.changes + tuple(changes))
         if not isinstance(branch, str) or not branch:
             return replace(found, unread=found.unread + ((self.host.SECRETS, "the repo names no default branch"),))
         secrets = self.secrets(repo, branch)
@@ -1217,9 +1246,9 @@ class Session:
 
     def apply(self, repo, changes):
         """Makes changes, the Changes of repo's Settings: the repo fields in one PATCH of the repo, each new
-        ruleset by a POST, each existing one by a PUT of it merged, read right before; a failed one
-        leaves the rest to run. (a line per change made, a ruleset's naming its id; a line per change
-        that failed, with its error)."""
+        ruleset by a POST, each existing one by a PUT of it merged, read right before, the Actions workflow
+        permissions by a PUT; a failed one leaves the rest to run. (a line per change made, a ruleset's
+        naming its id; a line per change that failed, with its error)."""
         done, failed = [], []
         fields = [change for change in changes if change.fields]
         if fields:
@@ -1230,6 +1259,13 @@ class Session:
             except HostError as error:
                 failed += [f"{change.line}: {error}" for change in fields]
         for change in changes:
+            if change.workflow:
+                try:
+                    self.get(self.host.workflow_url(repo), "PUT", change.workflow)
+                    done.append(change.line)
+                except HostError as error:
+                    failed.append(f"{change.line}: {error}")
+                continue
             if not change.ruleset:
                 continue
             try:
