@@ -14,19 +14,34 @@ it: the commands that change a workspace refuse a git below it, and `epc doctor`
 Once per machine, build the kit's workspace:
 
 ```sh
-pipx install epicycle
+pipx install epicycle                                   # or: uv tool install epicycle
 epc clone https://github.com/astralarium/epicycle.git   # or, in a clone: epc convert
+```
+
+Then, at the workspace's root, install the launcher editable from the primary checkout with the
+same tool, pipx:
+
+```sh
+pipx install --force --editable ./main/epicycle
+```
+
+or with uv:
+
+```sh
+uv tool install --force --editable ./main/epicycle
 ```
 
 A cloud environment's setup script:
 
 ```sh
-pipx install epicycle && epc convert .
+pipx install epicycle && epc convert . && pipx install --force --editable ./main/epicycle
 ```
 
 The workspace pins `main`: every command runs the working tree of the primary checkout,
 `main/epicycle`, and each checkout of the kit runs its own working tree's hooks
-(`lib/epicycle/launcher.py` header).
+(`lib/epicycle/launcher.py` header). The installed `epc` runs the primary checkout's
+`lib/epicycle/launcher.py` too, so a launcher change reaches the workspace as `main` moves, with
+no reinstall; a `pyproject.toml` change takes the editable install again.
 After editing a block in `blocks/`, copy its text between its markers in `AGENTS.md` or the
 `verify` skill.
 
