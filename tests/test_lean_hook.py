@@ -79,13 +79,12 @@ class ConventionsTest(unittest.TestCase):
 
     def test_the_conventions_block_has_a_commit_a_landing_epc_worktree_check_and_epc_check_wait_their_turn_and_one_whose_wait_can_outlast_the_commands_timeout_run_in_the_background(self):
         self.assertIn("A commit, a landing, `epc worktree check` and `epc check` take the machine's check turn where "
-                      "their checkout names a check, printing a waiting line while another check holds it;",
-                      git_section())
-        self.assertIn("and one whose wait can outlast the command's timeout in the background, waited on through its "
+                      "their checkout names a check, printing a waiting line while another check holds it; run one "
+                      "whose wait can outlast the command's timeout in the background, waited on through its "
                       "completion notice.", git_section())
 
     def test_the_conventions_block_runs_check_commit_or_check_merge_alone_through_epc_check(self):
-        self.assertIn("run `check.commit` or `check.merge` alone through `epc check` or `epc check --merge`,",
+        self.assertIn(" Run `check.commit` or `check.merge` alone through `epc check` or `epc check --merge`.",
                       git_section())
 
     def test_the_conventions_block_has_agents_stage_by_path_commit_with_a_plain_git_commit_and_run_nothing_in_that_worktree_until_the_commit_returns(self):

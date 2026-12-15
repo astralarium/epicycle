@@ -86,10 +86,10 @@ land on a feature through `epc worktree merge` as one merge commit. Commit each 
 passes; where `pre-commit` runs `check.commit`, a commit runs the check and a failing check refuses
 it; run the check alone only to diagnose a failure. A commit, a landing, `epc worktree check` and
 `epc check` take the machine's check turn where their checkout names a check, printing a waiting
-line while another check holds it; run `check.commit` or `check.merge` alone through `epc check`
-or `epc check --merge`, and one whose wait can outlast the command's timeout in the background,
-waited on through its completion notice. Stage by path, commit with a plain `git commit`, and run
-nothing in that worktree until the commit returns. Undo with `git revert`.
+line while another check holds it; run one whose wait can outlast the command's timeout in the
+background, waited on through its completion notice. Run `check.commit` or `check.merge` alone
+through `epc check` or `epc check --merge`. Stage by path, commit with a plain `git commit`, and
+run nothing in that worktree until the commit returns. Undo with `git revert`.
 Never merge to `main`, force-push, rewrite pushed history, or skip hooks.
 
 What holds these rules:

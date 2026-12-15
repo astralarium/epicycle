@@ -191,8 +191,9 @@ epc lock [-h] -- <command> [<arguments>]
   user and machine, across workspaces. It waits for the turn, naming its holder, and exits with
   the command's status; a refusal is one line, exit status 75. A command inside a turn, or carrying
   its EPICYCLE_TURN, runs at once. epc hook pre-commit holds a turn where the checkout's
-  epicycle.json holds check.commit. The installed epc serves it; for an older one, run
-  pipx upgrade epicycle.
+  epicycle.json holds check.commit. epc task finish, epc worktree merge, epc worktree check and
+  epc check run their checks, or the commit whose hook runs one, in a turn. The installed epc
+  serves it; for an older one, run pipx upgrade epicycle.
 
 epc hook <name> [<git's arguments>]
   Run the kit's git hook <name>; the hook shims call it.

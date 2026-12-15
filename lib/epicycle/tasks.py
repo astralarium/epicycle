@@ -495,7 +495,7 @@ def hold_waits(ws, repo, task, found, rerun):
     feature = f"refs/heads/{branch}"
     if not has_ref(primary, feature) or all(held_repo != repo for _, held_repo, *_ in waits):
         return
-    others = any(held_repo == repo and found[1].key != issue.key for _, held_repo, found, *_ in waits)
+    others = any(held_repo == repo and held_issue.key != issue.key for _, held_repo, (_, held_issue, _), *_ in waits)
     if others and worktree.has_origin(primary):
         try:
             git("fetch", "-q", "--prune", "origin", cwd=primary)

@@ -233,7 +233,7 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.assertEqual(git("branch", "--show-current", cwd=self.third()), "task/feat/x/repo-12.3")
         self.assertNotIn(f"/repos/{REPO}/issues/14", self.host.requests)
 
-    def test_epc_task_start_of_a_task_without_waits_for_starts_as_before(self):
+    def test_epc_task_start_of_a_task_without_waits_for_starts(self):
         self.waiting(None)
         self.starts()
 

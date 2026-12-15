@@ -10,6 +10,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -170,14 +171,26 @@ class TurnCase(test_worktree.WorktreeTestCase):
         feat/x and its task worktree plain#1.1 with a commit; (the feature worktree, the task worktree)."""
         return self.plain_task(**entry)[1:]
 
-    def unchanged(self, feature, checkout, task, head, stderr):
-        """Asserts feat/x stays at head, the task worktree back on its clean branch, the landing's fix said."""
+    def kept(self, feature, checkout, task, head):
+        """Asserts feat/x stays at head, the task worktree back on its clean branch; that branch."""
         self.assertEqual(self.head("HEAD", feature), head)
         branch = f"task/feat/x/{task.replace('#', '-')}"
         self.assertEqual(git("branch", "--show-current", cwd=checkout), branch)
         self.assertEqual(git("status", "--porcelain", cwd=checkout), "")
+        return branch
+
+    def unchanged(self, feature, checkout, task, head, stderr):
+        """Asserts feat/x stays at head, the task worktree back on its clean branch, the failed check's fix said."""
+        branch = self.kept(feature, checkout, task, head)
         self.assertIn(f"; feat/x stays at {head[:12]}: merge feat/x into {branch} in {checkout}, fix it there, then "
                       f"land again: epc task finish {task} feat/x -m <message>", stderr)
+
+    def refused(self, feature, checkout, task, head, stderr):
+        """Asserts feat/x stays at head, the task worktree back on its clean branch, the rerun alone said."""
+        self.kept(feature, checkout, task, head)
+        self.assertTrue(stderr.endswith(f"; feat/x stays at {head[:12]}; rerun epc task finish {task} feat/x -m "
+                                        "<message>\n"), stderr)
+        self.assertNotIn("fix it there", stderr)
 
     def free(self):
         """Asserts a turn taken now runs at once."""
@@ -290,7 +303,7 @@ class TaskFinishTurnTest(TurnCase):
         self.assertNotIn("said-on", landed.stdout + landed.stderr)
         self.assertEqual(self.head("HEAD~", feature), head)
 
-    def test_a_landing_prints_its_git_c_checkout_commit_line_as_before_in_a_repo_whose_hook_runs_the_check(self):
+    def test_a_landing_prints_its_git_c_checkout_commit_line_in_a_repo_whose_hook_runs_the_check(self):
         feature, checkout = self.hooked(self.probe())
         out = self.finish("app#1.1").stdout.splitlines()
         primary, commit = self.ws / "main" / "app", self.head("HEAD", feature)
@@ -312,7 +325,7 @@ class TaskFinishTurnTest(TurnCase):
         self.assertNotIn(WAITING, result.stderr)
         self.assertEqual(self.head("HEAD~", feature), head)
 
-    def test_a_landing_whose_check_fails_refuses_as_it_does_today_and_frees_the_turn(self):
+    def test_a_landing_whose_check_fails_refuses_keeping_the_feature_branch_and_frees_the_turn(self):
         feature, checkout = self.plain(check="exit 3")
         head = self.head("HEAD", feature)
         stderr = self.finish("plain#1.1", ok=False).stderr
@@ -342,8 +355,40 @@ class TaskFinishTurnTest(TurnCase):
         self.assertIn(f"; allow writes to {blocked / 'cache' / 'lock'}", stderr)
         self.assertEqual(stderr.count(line), 1, stderr)
         self.assertNotIn("failed (exit", stderr)
-        self.unchanged(feature, checkout, "plain#1.1", head, stderr)
+        self.refused(feature, checkout, "plain#1.1", head, stderr)
         self.assertEqual(records(self.record), [])
+
+    def test_a_landing_the_lock_refuses_keeps_the_feature_branch_and_names_the_rerun_alone(self):
+        feature, checkout = self.plain(check=self.probe())
+        head = self.head("HEAD", feature)
+        blocked = self.dir / "blocked"
+        blocked.write_text("a file\n")
+        stderr = self.finish("plain#1.1", ok=False, env=dict(self.env, EPICYCLE_CACHE=str(blocked / "cache"))).stderr
+        line, = stderr.splitlines()
+        self.assertTrue(line.startswith(f"epc task finish: epc lock refused the check `{self.probe()}`: "
+                                        f"epc: cannot write {blocked / 'cache'}"), line)
+        self.assertTrue(line.endswith(f"; allow writes to {blocked / 'cache' / 'lock'}; feat/x stays at {head[:12]}; "
+                                      "rerun epc task finish plain#1.1 feat/x -m <message>"), line)
+        self.kept(feature, checkout, "plain#1.1", head)
+
+    def test_epc_task_finish_ended_while_it_waits_its_turn_leaves_no_epc_lock_behind_and_commits_nothing(self):
+        feature, checkout = self.hooked(self.probe())
+        head, start = self.head("HEAD", feature), self.head("HEAD", checkout)
+        release = self.hold()
+        holder = self.processes[-1]
+        process, out, err = self.start(self.epc_argv("task", "finish", "app#1.1", "feat/x", "-m", MESSAGE),
+                                       cwd=self.ws)
+        self.until(lambda: WAITING in err.read_text(), "the waiting line")
+        process.terminate()
+        self.assertEqual(process.wait(timeout=TIMEOUT), 128 + signal.SIGTERM, out.read_text() + err.read_text())
+        self.assertNotIn("Traceback", err.read_text())
+        release.touch()
+        self.assertEqual(holder.wait(timeout=TIMEOUT), 0)
+        self.free()
+        self.assertEqual(records(self.record), [])
+        self.kept(feature, checkout, "app#1.1", head)
+        self.assertEqual(self.head("HEAD", checkout), start)
+        self.assertEqual(git("log", "-g", "--format=%s", "HEAD", cwd=checkout).count(MESSAGE), 0)
 
     def test_under_an_epc_holding_no_lock_a_landing_refuses_naming_pipx_upgrade_epicycle(self):
         feature, checkout = self.hooked(self.probe())
@@ -357,7 +402,7 @@ class TaskFinishTurnTest(TurnCase):
         self.assertTrue(stderr.startswith("epc task finish: epc lock refused the commit: epc lock: the installed epc "
                                           "holds no check lock; upgrade it: pipx upgrade epicycle; feat/x stays at "),
                         stderr)
-        self.unchanged(feature, checkout, "app#1.1", head, stderr)
+        self.refused(feature, checkout, "app#1.1", head, stderr)
         self.assertEqual(records(self.record), [])
 
     def test_where_epc_is_missing_from_path_a_landing_refuses_naming_pipx_install_epicycle(self):
@@ -367,7 +412,7 @@ class TaskFinishTurnTest(TurnCase):
         stderr = self.finish("plain#1.1", ok=False, env=env).stderr
         self.assertTrue(stderr.startswith("epc task finish: epc is missing from PATH; install it: pipx install "
                                           "epicycle; feat/x stays at "), stderr)
-        self.unchanged(feature, checkout, "plain#1.1", head, stderr)
+        self.refused(feature, checkout, "plain#1.1", head, stderr)
         self.assertEqual(records(self.record), [])
 
     def test_a_process_a_check_leaves_running_holds_no_landing(self):
@@ -397,7 +442,7 @@ class TaskFinishTurnTest(TurnCase):
         self.assertEqual(stderr.count(line), 1, stderr)
         self.assertIn(f"epc task finish: epc lock refused the check `{self.probe()}`: its line above; feat/x stays at ",
                       stderr)
-        self.unchanged(feature, checkout, "plain#1.1", head, stderr)
+        self.refused(feature, checkout, "plain#1.1", head, stderr)
         self.assertEqual(records(self.record), [])
 
     def test_epc_task_finish_run_inside_a_turn_runs_its_check_inside_that_turn(self):

@@ -35,6 +35,7 @@ import re
 import select
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -76,6 +77,8 @@ COMMIT_SHELL = '"$@" 2>&1; status=$?; [ "$status" -ne 75 ] || status=1; exit "$s
 HOLD = 0.2
 # Seconds epc reads epc lock's pipes once the launcher exits.
 DRAIN = 1.0
+# The signals that end epc while it runs epc lock, passed on to the launcher first.
+ENDING = (signal.SIGTERM, signal.SIGHUP)
 
 
 def worktree_name(branch, task=None):
@@ -1332,10 +1335,42 @@ def reading(pipe, target, *args):
     return pipe, thread
 
 
+class Passing:
+    """Handlers of ENDING, unignored, that pass each signal on to the process once it starts.
+
+    process  the launcher, None until it starts
+    taken    the signals taken, in order
+    saved    {signal: its disposition before}
+    """
+
+    def __init__(self):
+        self.process, self.taken = None, []
+        self.saved = {signum: signal.getsignal(signum) for signum in ENDING}
+        for signum, previous in self.saved.items():
+            if previous is not signal.SIG_IGN:
+                signal.signal(signum, self.pass_on)
+
+    def pass_on(self, signum, frame):
+        self.taken.append(signum)
+        if self.process is not None:
+            self.process.send_signal(signum)
+
+    def started(self, process):
+        self.process = process
+        for signum in self.taken:
+            process.send_signal(signum)
+
+    def restore(self):
+        for signum, previous in self.saved.items():
+            signal.signal(signum, previous if previous is not None else signal.SIG_DFL)
+
+
 def in_turn(shell, args, checkout, env, capture=False):
     """Runs `epc lock -- sh -c <shell> sh <args>` from checkout with env, the launcher found as epc on env's
     PATH, its stderr shown as it comes, a refusal's line held back for its failure; once the launcher exits,
     its pipes are read DRAIN seconds more at most, so a process the command leaves running holds nothing.
+    A signal of ENDING passes on to the launcher, a waiting take leaving the queue, a holding one passing it
+    to its command; once the launcher exits, epc exits 128 + its number.
     (its exit status, its stdout where capture, else None, the last line of its stderr, whether that line
     showed). Refuses where PATH holds no epc."""
     epc = shutil.which("epc", path=env.get("PATH", os.defpath))
@@ -1343,21 +1378,28 @@ def in_turn(shell, args, checkout, env, capture=False):
         raise TurnRefused(f"epc is missing from PATH; install it: {hooks.INSTALL}")
     sys.stdout.flush()
     sys.stderr.flush()
-    process = subprocess.Popen([epc, "lock", "--", "sh", "-c", shell, "sh", *args], cwd=checkout, env=env,
-                               stdout=subprocess.PIPE if capture else None, stderr=subprocess.PIPE)
-    relay, out = Relay(process.stderr, sys.stderr.buffer), []
-    readers = [reading(process.stderr, relay.run)]
-    if capture:
-        readers.append(reading(process.stdout, collect, process.stdout, out))
-    status = process.wait()
-    deadline = time.monotonic() + DRAIN
-    for pipe, reader in readers:
-        reader.join(max(0.0, deadline - time.monotonic()))
-        if not reader.is_alive():
-            pipe.close()
+    passing = Passing()
+    try:
+        process = subprocess.Popen([epc, "lock", "--", "sh", "-c", shell, "sh", *args], cwd=checkout, env=env,
+                                   stdout=subprocess.PIPE if capture else None, stderr=subprocess.PIPE)
+        passing.started(process)
+        relay, out = Relay(process.stderr, sys.stderr.buffer), []
+        readers = [reading(process.stderr, relay.run)]
+        if capture:
+            readers.append(reading(process.stdout, collect, process.stdout, out))
+        status = process.wait()
+        deadline = time.monotonic() + DRAIN
+        for pipe, reader in readers:
+            reader.join(max(0.0, deadline - time.monotonic()))
+            if not reader.is_alive():
+                pipe.close()
+    finally:
+        passing.restore()
     held = relay.held
     if status != TURN_REFUSED and held and not readers[0][1].is_alive():
         relay.write(held)
+    if passing.taken:
+        raise SystemExit(128 + passing.taken[0])
     output = b"".join(out).decode(errors="replace") if capture else None
     return status, output, relay.last.decode(errors="replace").strip(), relay.shown
 
@@ -1643,6 +1685,8 @@ def land_task(ws, task, message, feature, opening=None):
             commit = build(ws, repo, primary, checkout, feature, branch, paragraphs, author)
         except BaseException as error:
             restore(checkout, branch)
+            if isinstance(error, TurnRefused):
+                raise Failure(f"{error}; {feature} stays at {head[:12]}; rerun {rerun}") from None
             if not isinstance(error, Failure):
                 raise
             raise Failure(f"{error}; {feature} stays at {head[:12]}: merge {feature} into {branch} in {checkout}, "
