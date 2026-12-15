@@ -790,6 +790,26 @@ class RuleTest(unittest.TestCase):
     def test_gh_pr_merge_is_blocked_in_every_checkout(self):
         self.assert_verdicts([(2, "gh pr merge 12", MAIN), (2, "gh pr merge 12", TASK)])
 
+    def test_the_guard_blocks_git_commit_n_git_stash_and_gh_pr_merge_run_through_epc_lock(self):
+        self.assert_verdicts([(2, command, cwd) for cwd in self.checkouts()
+                              for command in ("epc lock -- git commit -n -m x", "epc lock -- git stash",
+                                              "epc lock -- gh pr merge 12",
+                                              "env X=1 epc lock -- timeout 60 git commit --no-verify -m x",
+                                              "bin/epc lock -- git stash")])
+
+    def test_the_guard_reads_past_epc_locks_options_to_the_command_after_dashdash(self):
+        self.assert_verdicts([(2, command, cwd) for cwd in self.checkouts()
+                              for command in ("epc lock --wait 5 -- git commit -n -m x",
+                                              "epc lock -x -- gh pr merge 12 -- --")])
+
+    def test_the_guard_passes_a_plain_git_commit_and_a_check_script_run_through_epc_lock(self):
+        self.assert_verdicts([(0, "epc lock -- ./check", cwd) for cwd in self.checkouts()]
+                             + [(0, "epc lock -- git commit -m x", TASK), (0, "epc lock -- ./check --full", MAIN),
+                                (2, "epc lock -- git commit -m x", MAIN)])
+
+    def test_the_guard_passes_epc_lock_h(self):
+        self.assert_verdicts([(0, "epc lock -h", cwd) for cwd in self.checkouts()])
+
     def assert_blocked_naming(self, command, cwd, named):
         result = judged(command, cwd)
         self.assertEqual(result.returncode, 2, command)
