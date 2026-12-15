@@ -801,7 +801,8 @@ class NeedsTest(WriteCase):
         run = self.ask("Choose the name")
         self.assertEqual(run.returncode, 0)
         self.assertIn("- [ ] **name.** Choose the name", self.body())
-        self.assertIn("owner/repo#33 issue open mallory: opened by an author", run.stdout)
+        self.assertIn("owner/repo#33 issue open mallory: opened by an author outside the core tier; "
+                      "name an issue you or a writer opened as the epic\n", run.stdout)
         self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), "## Aim")
 
     def test_epc_pr_needs_on_a_feature_whose_milestone_names_a_pr_as_its_epic_lists_the_item_notes_the_refusal_and_exits_0(self):
@@ -1716,7 +1717,8 @@ class ReadyTest(WriteCase):
                        body=f"- Feature: #18\n\n{NEEDS}- [x] Choose the name")
         run = self.ready(f"{REPO}#8")
         self.assertIn("owner/repo#8 ready", run.stdout)
-        self.assertIn("owner/repo#33 issue open mallory: opened by an author", run.stdout)
+        self.assertIn("owner/repo#33 issue open mallory: opened by an author outside the core tier; "
+                      "name an issue you or a writer opened as the epic\n", run.stdout)
         self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), "## Aim")
 
     def test_epc_pr_ready_with_a_bots_token_and_no_epicycle_user_leaves_the_assignment_and_the_review_request_alone(

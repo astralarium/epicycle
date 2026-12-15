@@ -456,8 +456,8 @@ class Watch:
 
     def checks_line(self, details, checks):
         """The line of finished checks: each job's result, counts for a PR whose opener is outside the core
-        tier."""
-        trusted = self.trusted(details, details.author)
+        tier or whose head is another repo's."""
+        trusted = self.trusted(details, details.author) and not details.fork
         if not checks.runs or trusted:
             jobs = checks.described(shown=trusted)
         else:

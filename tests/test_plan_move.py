@@ -232,7 +232,7 @@ class PlanCancelTest(PlanMoveCase):
         self.assertEqual(run.stdout, f"{REPO}#13 is closed, already\n")
         self.assertEqual([comment["body"] for comment in self.host.answers[comments]], ["x"])
 
-    def test_epc_plan_cancel_comments_its_reason_where_only_an_author_without_write_access_wrote_it(self):
+    def test_epc_plan_cancel_comments_its_reason_where_only_an_author_outside_the_core_tier_wrote_it(self):
         self.host.permission(REPO, "mallory", "read")
         self.host.comment(REPO, 13, "mallory", "x", "2026-01-01T00:00:00Z")
         run = self.epc("plan", "cancel", "13", "--reason", "x")
