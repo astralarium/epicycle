@@ -433,9 +433,10 @@ class ApprovalTest(unittest.TestCase):
         self.guard, = [item for item in " ".join(section_text(CONVENTIONS, "## Git").split()).split(" - ")
                        if item.startswith("The agent guard blocks, in every checkout:")]
 
-    def test_the_conventions_block_names_gh_pr_review_approve_among_the_guards_blocks_the_approval_the_users(self):
-        self.assertIn("`gh pr merge`, `gh pr ready` and `gh pr review --approve` (the merge and its approval are the "
-                      "user's: `epc pr ready <n>`);", self.guard)
+    def test_the_conventions_block_names_gh_pr_review_approve_and_a_gh_api_approval_or_merge_among_the_guards_blocks_the_approval_the_users(
+            self):
+        self.assertIn("`gh pr merge`, `gh pr ready`, `gh pr review --approve` and a `gh api` approval or merge of a "
+                      "pull request (the merge and its approval are the user's: `epc pr ready <n>`);", self.guard)
 
     def test_the_conventions_blocks_line_opening_gh_pr_view_comments_and_its_other_sentences_stay_as_they_are_and_its_copy_in_agents_md_matches_it(
             self):
@@ -445,8 +446,9 @@ class ApprovalTest(unittest.TestCase):
             "The agent guard blocks, in every checkout: skipping the hooks (`commit -n`, `commit --no-verify`, "
             "`push --no-verify`); every `git stash` except `list` and `show` (every worktree shares the stash; in a "
             "task worktree commit work in progress on its branch, in a feature worktree or a peer the uncommitted "
-            "work is the user's, elsewhere `epc task start <task>`); `gh pr merge`, `gh pr ready` and "
-            "`gh pr review --approve` (the merge and its approval are the user's: `epc pr ready <n>`); "
+            "work is the user's, elsewhere `epc task start <task>`); `gh pr merge`, `gh pr ready`, "
+            "`gh pr review --approve` and a `gh api` approval or merge of a pull request (the merge and its approval "
+            "are the user's: `epc pr ready <n>`); "
             "`epc doctor --fix` (the repository settings are the user's: ask the user to run it in a terminal outside "
             "the agent session); `gh pr create` without `--draft`; the host reads `epc` serves: "
             "`gh pr view --comments`, `gh issue view --comments` and "
