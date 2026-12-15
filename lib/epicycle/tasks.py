@@ -385,12 +385,14 @@ def start_issue(ws, repo, task, branch):
 
 def check_owner(session, issue, branch, going=None, rerun=None):
     """Refuses, with the agents' app, a feature whose issue's Owner line names another bot; the agents'
-    bot unread warns with going, the caller's step going on, else refuses naming rerun."""
+    bot unread warns with going, the caller's step going on, else refuses naming rerun: after an error
+    naming its fix; else once the host answers."""
     try:
         held = tracking.other_owner(session, issue.body)
     except provider.HostError as error:
         if going is None:
-            raise Failure(f"the agents' bot went unread: {error}; then rerun: {rerun}") from None
+            then = f"then rerun {rerun}" if error.status in (200, 401) else f"rerun {rerun} once the host answers"
+            raise Failure(f"the agents' bot went unread: {error}; {then}") from None
         print(f"epc: the agents' bot went unread: {error}; {going}, its Owner line unchecked", flush=True)
         return
     if held is not None:
@@ -589,8 +591,8 @@ def cancel(task, reason, branch=None, cwd=None, out=sys.stdout):
     """Removes the task worktree and branch of task, their work dropped and the branch's head
     printed, then strikes its line with reason, its section kept; a struck line stays, its task's
     worktree and branch removed alike. With the agents' app, refuses before any removal a feature
-    another bot owns (check_owner) and the agents' bot unread, which the owner check needs. A patch's task
-    cancels as cancel_patch does. The exit status."""
+    another bot owns (check_owner), and one whose Owner line the agents' bot, unread, leaves unchecked.
+    A patch's task cancels as cancel_patch does. The exit status."""
     reason = items.one_line(reason, "--reason", "why the task ends")
     ws = worktree.load(cwd)
     repo = task_repo_named(ws, task)

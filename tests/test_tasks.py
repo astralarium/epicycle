@@ -952,7 +952,7 @@ class TaskCancelTest(TaskStartCase):
         self.kept()
         self.assertEqual(self.body(ISSUE), owned)
 
-    def test_epc_task_cancel_whose_agents_bot_goes_unread_refuses_keeping_the_tasks_worktree_and_branch(self):
+    def test_epc_task_cancel_whose_agents_app_the_host_lacks_refuses_ending_then_rerun_and_the_cancel(self):
         self.cancelled()
         owned = STARTED.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=owned)
@@ -960,8 +960,23 @@ class TaskCancelTest(TaskStartCase):
         del self.host.answers["/app"]
         run = self.cancel("repo#12.2", "--reason", "x", ok=False, env=self.host.app_env())
         self.assertEqual(run.returncode, 1, run.stdout)
-        self.assertRegex(run.stderr, r"^epc task cancel: the agents' bot went unread: .*; then rerun: "
-                                     r"epc task cancel repo#12\.2 --reason x\n$")
+        self.assertRegex(run.stderr, r"^epc task cancel: the agents' bot went unread: the host has no agents' app .*; "
+                                     r"then rerun epc task cancel repo#12\.2 --reason x\n$")
+        self.assertNotIn("dropping", run.stdout)
+        self.kept()
+        self.assertEqual(self.body(ISSUE), owned)
+
+    def test_epc_task_cancel_whose_agents_bot_read_fails_at_the_host_refuses_ending_rerun_and_the_cancel_once_the_host_answers(
+            self):
+        self.cancelled()
+        owned = STARTED.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
+        self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=owned)
+        self.host.app(installed=True)
+        self.host.deny("/app", 502, "bad gateway")
+        run = self.cancel("repo#12.2", "--reason", "x", ok=False, env=self.host.app_env())
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertRegex(run.stderr, r"^epc task cancel: the agents' bot went unread: the host gave no app: 502 .*; "
+                                     r"rerun epc task cancel repo#12\.2 --reason x once the host answers\n$")
         self.assertNotIn("dropping", run.stdout)
         self.kept()
         self.assertEqual(self.body(ISSUE), owned)
@@ -975,7 +990,7 @@ class TaskCancelTest(TaskStartCase):
         del self.host.answers["/app"]
         run = self.cancel("repo#12.2", "--reason", "x", ok=False, env=self.host.app_env())
         self.assertEqual(run.returncode, 1, run.stdout)
-        self.assertRegex(run.stderr, r"^epc task cancel: the agents' bot went unread: .*; then rerun: "
+        self.assertRegex(run.stderr, r"^epc task cancel: the agents' bot went unread: .*; then rerun "
                                      r"epc task cancel repo#12\.2 --reason x\n$")
         self.assertNotIn("dropping", run.stdout)
         self.kept()
