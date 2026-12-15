@@ -17,14 +17,14 @@ recorded round.
 The comment opens with the record as JSON in an HTML comment: each round's ranges and findings by
 ID, kind, tier, location and ruling. Then it shows the rounds, earlier rounds' findings by ID,
 location and ruling and the last round's in full, each finding's text fenced, which epc reads back.
-A record counts where an author with write access wrote it.
+A record counts where a core author wrote it.
 
 A feature's task reviews share one record comment on its feature issue: its JSON holds each task's
 record by task, `{"tasks": {"<task>": {"rounds": […]}}}`, then `### Task reviews` and a part
 `#### Task review of <task>` per task in task order, each shown as a review's comment shows it. A
 task's record that would pass the host's LIMIT there moves to a record comment newer than its own
 with room, else to a new one, written before the old copy goes; each write drops the task from every
-other record comment. A task's record is the newest a trusted comment holds, a task's own comment
+other record comment. A task's record is the newest a core author's comment holds, a task's own comment
 `{"review": "<task>", …}`, written before, included and left unedited. In a workspace, writes of a
 feature's record comments run one at a time under a lock in the git directory of its repo. A task
 review sets the task's line `Review <n> (`<task branch>`)`; a patch's task review has no record: its
@@ -238,7 +238,7 @@ def sheet_of(data, text):
 
 
 def comments(review):
-    """(comment, its record's JSON) of each record comment on review's item by a trusted author, in
+    """(comment, its record's JSON) of each record comment on review's item by a core author, in
     order."""
     session, holder = review.session, review.holder
     for comment in session.pages(session.host.comments_url(holder.repo, holder.number)):
@@ -269,7 +269,7 @@ def task_records(review):
 
 
 def held_record(review):
-    """(the comment's id, the record, the text holding its rounds) of review by a trusted author, the
+    """(the comment's id, the record, the text holding its rounds) of review by a core author, the
     last one; (None, None, None)."""
     if review.task:
         return task_records(review)[1][1:4]
@@ -590,9 +590,9 @@ def item_review(ws, text, cwd, command, ranged=True):
     item = items.fix_item(held, cwd)
     if not session.trusted(own, held.author):
         shown = "pr (fork)" if held.fork else held.kind
-        raise Failure(f"{held.reference} {shown} {held.state} {held.author}: opened by an author without write "
-                      f"access; epc reads no review there: name a writer's feature issue, PR or epic: "
-                      f"epc review {command} <n>")
+        raise Failure(f"{held.reference} {shown} {held.state} {held.author}: opened by an author outside the "
+                      f"core tier; epc reads no review there: name a feature issue, PR or epic you or a writer "
+                      f"opened: epc review {command} <n>")
     rounds = command == "record" and ranged
     if held.kind == "pr":
         if rounds and held.state not in ("open", "draft", "merged"):
@@ -739,9 +739,9 @@ def rule(ws, review, rounds, number, ruled):
 
 
 def decisions(session, item):
-    """The lines naming the Decisions of item, a trusted author's."""
+    """The lines naming the Decisions of item, a core author's."""
     if not session.trusted(item.repo, item.author):
-        return ["", f"Decisions of {item.reference}: left out, by an author without write access"]
+        return ["", f"Decisions of {item.reference}: left out, by an author outside the core tier"]
     lines = body.lines_of(item.body)[0]
     span = body.section(lines, "Decisions")
     held = body.trimmed(lines[span[0] + 1:span[1]]) if span else []

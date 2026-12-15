@@ -433,7 +433,7 @@ class Host:
 
     def adoption(self, url):
         """(the open adoption issue in the GitHub repo at url, why its issues went unread, the refs of
-        its open adoption issues: each trusted author's issue titled for FEATURE); the issue is None where
+        its open adoption issues: each core author's issue titled for FEATURE); the issue is None where
         none or more than one is open. A repo GitHub does not find holds none."""
         host, name = provider.provider(url or "")
         if host is None:

@@ -300,11 +300,11 @@ class PlanAddTest(unittest.TestCase):
         self.assertEqual(self.entry(34)["body"].splitlines()[-1], "- [ ] 34.1 The first: Planned")
         self.assertEqual(len(self.issue_posts()), 1)
 
-    def test_epc_plan_add_refuses_posting_nothing_an_epic_opened_by_an_author_without_write_access_or_a_pr(self):
+    def test_epc_plan_add_refuses_posting_nothing_an_epic_opened_by_an_author_outside_the_core_tier_or_a_pr(self):
         self.host.issue(REPO, 33, "bob", title="The epic", milestone="01 Kit")
         self.host.permission(REPO, "bob", "read")
         run = self.post(self.file("a.md", "`feat/a`: one"), ok=False)
-        self.assert_refused(run, "without write access")
+        self.assert_refused(run, "outside the core tier")
         self.host.pull(REPO, 33, "alice", head="feat/epic", milestone="01 Kit")
         run = self.post(self.file("a.md", "`feat/a`: one"), ok=False)
         self.assert_refused(run, "is a PR")
@@ -318,7 +318,7 @@ class PlanAddTest(unittest.TestCase):
         run = self.post(self.file("a.md", "`feat/a`: one"), ok=False)
         self.assert_refused(run, f"a.md: {REPO} has no open milestone naming {EPIC}")
 
-    def test_epc_plan_add_counts_an_open_feature_issue_only_from_an_author_with_write_access(self):
+    def test_epc_plan_add_counts_an_open_feature_issue_only_from_a_core_author(self):
         self.host.issue(REPO, 20, "bob", title="`feat/a`: a claim")
         self.host.permission(REPO, "bob", "read")
         self.post(self.file("a.md", "`feat/a`: one"))
@@ -565,12 +565,12 @@ class PlanAddPullTest(HostCase):
             "fix/y", cwd=self.ws / "main" / "repo")
         self.refused("a task folder holds repo#0.1 of fix/y; land it first: epc task finish repo#0.1 fix/y -m <message>")
 
-    def test_epc_plan_add_pr_refuses_a_pr_an_author_without_write_access_opened(self):
+    def test_epc_plan_add_pr_refuses_a_pr_an_author_outside_the_core_tier_opened(self):
         commit = self.landed_patch()
         self.host.permission(REPO, "bob", "read")
         self.pull(commit, author="bob")
         self.pulled = PULL_BODY
-        self.refused(f"{REPO}#40 pr draft bob: opened by an author without write access; epc takes no branch from it")
+        self.refused(f"{REPO}#40 pr draft bob: opened by an author outside the core tier; epc takes no branch from it")
 
     def test_epc_plan_add_pr_rerun_moves_a_decision_the_pr_gained_since_the_failed_run(self):
         self.landed_patch()

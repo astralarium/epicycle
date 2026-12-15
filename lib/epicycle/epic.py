@@ -2,7 +2,7 @@
 `<!-- epc-lists -->` lines, keeping the rest of its body.
 
 Features: the epic's sub-issues in order, each with its repo's PRs of its branch, the PRs it
-already lists staying; then the patches, features without an issue: each open PR of a writer whose
+already lists staying; then the patches, features without an issue: each open PR of a core author whose
 body holds the line `Epic: #<n>`, `Epic: <owner>/<repo>#<n>` in another repo, naming the epic and
 that belongs to no sub-issue and holds no Closes or Feature line (membership.feature_named). A
 line naming a repo the host cannot find counts for none. An entry naming a branch in place of an
@@ -60,7 +60,7 @@ def epics_named(description):
 
 
 def pull_lines(session, pull):
-    """The (owner/repo, number) each line `Epic:` of pull's body names, pull a writer's PR of its
+    """The (owner/repo, number) each line `Epic:` of pull's body names, pull a core author's PR of its
     repo's own branch; else none."""
     if pull.kind != "pr" or pull.fork or not session.trusted(pull.repo, pull.author):
         return []
@@ -263,7 +263,7 @@ class Refresh:
                 elif found is not None and found.kind == "pr" and found.fork:
                     self.note(ref, "a fork's PR")
                 elif found is not None and found.kind == "pr" and not self.session.trusted(found.repo, found.author):
-                    self.note(ref, "a PR by an author without write access")
+                    self.note(ref, "a PR by an author outside the core tier")
                 elif found is not None and found.kind == "pr":
                     self.note(ref, "a PR naming no Epic line of it")
                 else:
@@ -317,19 +317,19 @@ def entries(text):
 
 
 class Misdirected(items.Failure):
-    """A refusal of the item a milestone's Epic line names: a PR, or an issue an author without write
-    access opened. The message ends in its one fix."""
+    """A refusal of the item a milestone's Epic line names: a PR, or an issue an author outside the
+    core tier opened. The message ends in its one fix."""
 
 
 def epic_issue(session, repo, number):
-    """The Details of the epic repo#number; refuses a PR and an issue an author without write access
-    opened."""
+    """The Details of the epic repo#number; refuses a PR and an issue an author outside the core
+    tier opened."""
     epic = session.details(repo, number)
     if epic.kind != "issue":
         raise Misdirected(f"{epic.reference} is a PR; an epic is an issue; name an issue as the epic")
     if not session.trusted(repo, epic.author):
         raise Misdirected(f"{epic.reference} {epic.kind} {epic.state} {epic.author}: opened by an author "
-                          "without write access; name an issue a writer opened as the epic")
+                          "outside the core tier; name an issue you or a writer opened as the epic")
     return epic
 
 

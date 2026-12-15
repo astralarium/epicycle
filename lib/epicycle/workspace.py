@@ -134,7 +134,7 @@ def teardown(workspace, repo, root):
 # gh's default repo: the remote whose remote.<name>.gh-resolved is set; `gh repo set-default` writes base,
 # an owner/repo value names that repo.
 GH_RESOLVED = "gh-resolved"
-# The remotes gh reads first, in its order; the rest follow in git's order.
+# The remotes gh reads first, in its order, matched case-blind; the rest follow in git's order.
 GH_RANK = ("upstream", "github", "origin")
 
 
@@ -147,7 +147,7 @@ def gh_resolved(checkout):
         key, _, value = line.partition(" ")
         held[key[len("remote."):-len(f".{GH_RESOLVED}")]] = value
     rank = {name: index for index, name in enumerate(GH_RANK)}
-    return dict(sorted(held.items(), key=lambda item: rank.get(item[0], len(GH_RANK))))
+    return dict(sorted(held.items(), key=lambda item: rank.get(item[0].lower(), len(GH_RANK))))
 
 
 def set_gh_default(checkout):

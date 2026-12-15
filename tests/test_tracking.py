@@ -364,7 +364,7 @@ class TrackingTest(HostCase):
         self.assertRegex(run.stderr, r"owner/repo#1[78] and owner/repo#1[78] are each titled for feat/x; close all "
                                      r"but one")
 
-    def test_epc_task_start_ignores_an_issue_titled_for_the_branch_that_an_author_without_write_access_opened(self):
+    def test_epc_task_start_ignores_an_issue_titled_for_the_branch_that_an_author_outside_the_core_tier_opened(self):
         self.workspace("repo")
         self.feature_issue(number=17, author="bob")
         self.feature_issue()
@@ -865,12 +865,12 @@ class FeaturePullTest(HostCase):
         self.assertEqual([path for path, _ in self.host.writes if "/pulls" in path or path.endswith("/30")],
                          [f"/repos/{REPO}/issues/30"])
 
-    def test_an_open_pr_of_the_branch_into_its_base_by_an_author_without_write_access_is_named_with_its_fix_and_no_pr_is_made(self):
+    def test_an_open_pr_of_the_branch_into_its_base_by_an_author_outside_the_core_tier_is_named_with_its_fix_and_no_pr_is_made(self):
         self.workspace("repo")
         self.feature_issue()
         self.host.pull(REPO, 30, "bob", head="feat/x")
         run = self.land()
-        self.assertIn("owner/repo#30 pr open bob: opened by an author without write access; close it to let epc "
+        self.assertIn("owner/repo#30 pr open bob: opened by an author outside the core tier; close it to let epc "
                       "open the feature's PR", run.stdout)
         self.assertNotIn("went unmade", run.stdout)
         self.assertEqual([path for path, _ in self.host.writes if path == f"/repos/{REPO}/pulls"], [])
@@ -1052,11 +1052,11 @@ class FeaturePullTest(HostCase):
         self.chained("feat/w", w_state="open", w_pull={"base": "side", "body": ""})
         self.assertEqual(self.made()["base"]["ref"], "feat/w")
 
-    def test_a_base_holding_a_trusted_open_pr_beside_its_merged_one_stays_the_base(self):
+    def test_a_base_holding_a_core_authors_open_pr_beside_its_merged_one_stays_the_base(self):
         self.chained("feat/w", w_state="open", draft_w=True)
         self.assertEqual(self.made()["base"]["ref"], "feat/w")
 
-    def test_an_untrusted_authors_merged_pr_whose_feature_line_names_the_bases_issue_counts_as_the_bases_merge(self):
+    def test_a_merged_pr_by_an_author_outside_the_core_tier_whose_feature_line_names_the_bases_issue_counts_as_the_bases_merge(self):
         self.chained("main", v_author="mallory", v_pull={"body": "- Feature: #16"})
         self.assertEqual(self.made()["base"]["ref"], "main")
 
@@ -1184,12 +1184,12 @@ class FeaturePullTest(HostCase):
         self.assertIn("owner/repo#30 Closes #12", run.stdout)
         self.assertEqual(list(self.pulls()), [30])
 
-    def test_a_patchs_pr_opening_with_closes_40_draws_no_untrusted_author_line_and_gains_closes_12_first(self):
+    def test_a_patchs_pr_opening_with_closes_40_draws_no_line_naming_an_author_outside_the_core_tier_and_gains_closes_12_first(self):
         head = self.pushed_patch()
         self.host.pull(REPO, 30, "alice", head="feat/x", sha=head, body="Closes #40\n- Epic: #33\n\n## Needs attention")
         self.feature_issue(body="## Tasks\n\n- [ ] repo#12.1 Second: Planned", number=12)
         run = self.land("1", number=12)
-        self.assertNotIn("opened by an author without write access", run.stdout + run.stderr)
+        self.assertNotIn("opened by an author outside the core tier", run.stdout + run.stderr)
         self.assertEqual(self.host.pulls[REPO][30]["body"],
                          "- Closes #12\n\nCloses #40\n- Epic: #33\n\n## Needs attention")
         self.assertEqual(list(self.pulls()), [30])
@@ -1402,13 +1402,13 @@ class FeaturePullTest(HostCase):
         self.assertIn("owner/repo#33 refreshed", run.stdout)
         self.assertEqual(self.made()["milestone"]["title"], "owner/repo 01")
 
-    def test_a_landing_notes_the_refusal_of_an_epic_an_untrusted_author_opened_with_its_one_fix(self):
+    def test_a_landing_notes_the_refusal_of_an_epic_an_author_outside_the_core_tier_opened_with_its_one_fix(self):
         self.workspace("repo")
         self.epic(REPO)
         self.host.issue(REPO, 33, "mallory", title="An epic", body="## Aim\n\nAn aim.")
         run = self.land()
-        self.assertIn("owner/repo#33 issue open mallory: opened by an author without write access; "
-                      "name an issue a writer opened as the epic\n", run.stdout)
+        self.assertIn("owner/repo#33 issue open mallory: opened by an author outside the core tier; "
+                      "name an issue you or a writer opened as the epic\n", run.stdout)
         self.assertNotIn("rerun epc sync", run.stdout)
         self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), "## Aim\n\nAn aim.")
 
@@ -1652,7 +1652,7 @@ class SettleTest(HostCase):
         run = self.epc("sync")
         self.assertIn("owner/repo#42: its base feat/x merged; retarget it: gh pr edit 42 -R owner/repo --base feat/w\n", run.stdout)
 
-    def test_epc_sync_names_the_retarget_of_a_stacked_pr_past_a_merged_head_holding_an_untrusted_authors_open_pr(self):
+    def test_epc_sync_names_the_retarget_of_a_stacked_pr_past_a_merged_head_holding_an_open_pr_by_an_author_outside_the_core_tier(self):
         self.stacked()
         self.host.pull(REPO, 50, "mallory", head="feat/w")
         run = self.epc("sync")

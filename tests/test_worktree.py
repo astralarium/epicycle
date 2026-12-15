@@ -720,7 +720,7 @@ class WorktreeAddItemTest(WorktreeTestCase):
                          '"`<type>/<slug>`: <summary>"\n')
         self.assertEqual(self.folders(ws), before)
 
-    def test_epc_worktree_add_12_refuses_a_closed_issue_a_pr_and_an_issue_an_author_without_write_access_opened(self):
+    def test_epc_worktree_add_12_refuses_a_closed_issue_a_pr_and_an_issue_an_author_outside_the_core_tier_opened(self):
         ws = self.hosted("app")
         self.host.issue("example/app", 11, "alice", title="`feat/x`: a feature")
         self.host.issue("example/app", 12, "alice", title="`feat/x`: a feature", state="closed")
@@ -732,7 +732,7 @@ class WorktreeAddItemTest(WorktreeTestCase):
                            ("13", "example/app#13 is a PR; name its feature issue: epc worktree add 11"),
                            ("14", "example/app#14 is a PR; name its feature issue, or its branch: "
                                   "epc worktree add feat/x"),
-                           ("15", "example/app#15 issue open mallory: opened by an author without write access; "
+                           ("15", "example/app#15 issue open mallory: opened by an author outside the core tier; "
                                   "epc takes no branch from it")):
             with self.subTest(item=item):
                 self.assertEqual(self.refused(item, cwd=ws), f"epc worktree add: {said}\n")
@@ -2385,7 +2385,7 @@ class WorktreeListTest(WorktreeTestCase):
         self.assertEqual(self.row(self.list(env=env), "feat-x/app"),
                          "no task landed, 0 ahead of main, PR #9 ready into feat/older")
 
-    def test_epc_worktree_list_leaves_out_an_open_pr_an_untrusted_author_opened(self):
+    def test_epc_worktree_list_leaves_out_an_open_pr_an_author_outside_the_core_tier_opened(self):
         host, env = self.hosted()
         host.pull("example/app", 9, "bob", head="feat/x", base="feat/secret-base")
         out = self.list(env=env)

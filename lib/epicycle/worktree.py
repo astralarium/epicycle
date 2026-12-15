@@ -869,7 +869,7 @@ def removal(ws, repo, feature, task, listed, fetch=True, remote_base=False, land
 
 
 def closed_pull(ws, repo, branch):
-    """The newest PR of branch in ws's repo by a writer where it closed unmerged and none is open; None
+    """The newest PR of branch in ws's repo by a core author where it closed unmerged and none is open; None
     for none, a host failure or an origin without a provider."""
     host, own = tracking.served(ws, repo)
     if host is None:
@@ -1855,7 +1855,7 @@ def after_landing(ws, repo, feature, task, commit, title, opening, pushing, buil
 
 
 def pull_base(ws, repo, feature):
-    """The branch the open PR of feature in ws's repo, by a trusted author, targets; None for none
+    """The branch the open PR of feature in ws's repo, by a core author, targets; None for none
     or a host failure, which warns."""
     host, own = tracking.served(ws, repo)
     if host is None:

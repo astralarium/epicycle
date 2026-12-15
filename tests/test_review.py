@@ -241,12 +241,13 @@ class ReviewRecordTest(ReviewCase):
                                   "epic: epc review record <n>")
         self.assertEqual(self.host.writes, [])
 
-    def test_epc_review_record_refuses_a_pr_an_author_without_write_access_opened_and_a_forks_pr_naming_a_fix(self):
+    def test_epc_review_record_refuses_a_pr_an_author_outside_the_core_tier_opened_and_a_forks_pr_naming_a_fix(self):
         self.host.pull(REPO, 14, "mallory", head="feat/z", body="- Closes #12")
         self.host.pull(REPO, 15, "alice", head="feat/w", head_repo="other/repo")
         self.refused("record", "14", "--worker", self.file("f", FINDINGS),
-                     said="owner/repo#14 pr open mallory: opened by an author without write access; epc reads no "
-                          "review there: name a writer's feature issue, PR or epic: epc review record <n>")
+                     said="owner/repo#14 pr open mallory: opened by an author outside the core tier; epc reads "
+                          "no review there: name a feature issue, PR or epic you or a writer opened: "
+                          "epc review record <n>")
         self.refused("record", "15", "--worker", self.file("f", FINDINGS),
                      said="owner/repo#15 is a fork's PR; a feature review sits on a PR of a branch of owner/repo: name "
                           "its feature issue: epc review record <n>")
@@ -682,7 +683,7 @@ class TaskRecordTest(ReviewCase):
                                      % (path, other))
         self.assertEqual(len(self.host.writes), writes)
 
-    def test_a_record_comment_by_an_author_without_write_access_counts_for_no_task(self):
+    def test_a_record_comment_by_an_author_outside_the_core_tier_counts_for_no_task(self):
         start = self.head("feat/x")
         forged = {"tasks": {"repo#12.2": {"rounds": [{"ranges": [{"repo": REPO, "from": start, "to": start}],
                                                       "findings": []}]}}}
@@ -814,7 +815,7 @@ class ReviewViewTest(ReviewCase):
         self.assertEqual(self.epc("review", "view", "12").stdout.splitlines()[0],
                          "owner/repo#13 feature review: 1 round recorded")
 
-    def test_epc_review_view_counts_no_record_by_an_author_without_write_access(self):
+    def test_epc_review_view_counts_no_record_by_an_author_outside_the_core_tier(self):
         start = self.feature_pull()
         forged = {"review": "feature", "rounds": [{"ranges": [{"repo": REPO, "from": start, "to": self.head("feat/x")}],
                                                    "findings": []}]}

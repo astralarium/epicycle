@@ -13,8 +13,8 @@ spans and fenced blocks; a later file's Base line naming its branch in the same 
 An open issue holding a file's title and body, in the epic's milestone or, in the backlog, in none,
 is that file posted before: a rerun completes it. A post into an epic ends with epc epic refresh.
 
---pr <pr> posts one feature for a patch's open PR of a branch of its repo, opened by an author with
-write access: titled "`<branch>`: <summary>", the summary the PR title without its type; its Base the
+--pr <pr> posts one feature for a patch's open PR of a branch of its repo, opened by a core
+author: titled "`<branch>`: <summary>", the summary the PR title without its type; its Base the
 PR's base; `## Tasks` holding `- [x] <repo>#<n>.1 <summary>: <commit>`, the commit landing the
 patch's task <repo>#0.1; then the PR body's Decisions. The PR gains `- Closes #<n>`, its Epic line
 names the issue's epic, none in the backlog, and it drops its Decisions. A rerun where the branch's
@@ -29,9 +29,9 @@ becomes the default branch outside its own epic (its Epic line's, else its miles
 an order ahead of its Base is refused. It writes the body, then the sub-issue, milestone and status,
 then the lists of each epic it leaves or joins; a rerun finishes.
 cancel makes the backlog's edits, comments the reason, removes the feature's local worktrees and
-branch with their work, then closes the issue as not planned. Both refuse a branch with a writer's
-open PR and a feature another open feature's Base line names; move refuses a local worktree, cancel
-a feature whose PR merged.
+branch with their work, then closes the issue as not planned. Both refuse a branch with a core
+author's open PR and a feature another open feature's Base line names; move refuses a local
+worktree, cancel a feature whose PR merged.
 
 Usage: epc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)
        epc plan move <item> (--epic <epic> [--before <item>] | --backlog)
@@ -427,16 +427,16 @@ def made_from(issue, name, commit):
 
 
 def patch_of(session, ws, names, ref):
-    """The Patch of the PR ref, an (owner/repo, number). Refuses an issue, an untrusted author's PR, a
-    fork's, a closed one, a branch outside <type>/<slug>, a repo the workspace lacks, an open task
-    folder of the patch's task, a branch with another feature issue, a PR naming another feature
-    issue and a patch whose task never landed."""
+    """The Patch of the PR ref, an (owner/repo, number). Refuses an issue, a PR by an author
+    outside the core tier, a fork's, a closed one, a branch outside <type>/<slug>, a repo the
+    workspace lacks, an open task folder of the patch's task, a branch with another feature issue, a
+    PR naming another feature issue and a patch whose task never landed."""
     pull = session.details(*ref)
     if pull.kind != "pr":
         raise items.Failure(f"{pull.reference} is an issue; --pr takes a patch's open PR")
     if not session.trusted(pull.repo, pull.author):
         raise items.Failure(f"{pull.reference} {'pr (fork)' if pull.fork else 'pr'} {pull.state} {pull.author}: "
-                            "opened by an author without write access; epc takes no branch from it")
+                            "opened by an author outside the core tier; epc takes no branch from it")
     if pull.fork:
         raise items.Failure(f"{pull.reference} is a fork's PR; --pr takes a PR of a branch of {pull.repo}")
     if pull.state not in ("open", "draft"):
@@ -664,12 +664,12 @@ class Moving:
 
 
 def feature_of(session, ref, names):
-    """(the Details, the branch its title names) of ref's issue, a writer's feature issue; refuses a
+    """(the Details, the branch its title names) of ref's issue, a core author's feature issue; refuses a
     PR and a title naming no branch."""
     issue = session.details(*ref)
     if not session.trusted(issue.repo, issue.author):
-        raise items.Failure(f"{issue.reference} {issue.kind} {issue.state} {issue.author}: opened by an author without "
-                            "write access; name a feature issue a writer opened")
+        raise items.Failure(f"{issue.reference} {issue.kind} {issue.state} {issue.author}: opened by an author outside "
+                            "the core tier; name a feature issue you or a writer opened")
     if issue.kind != "issue":
         held = membership.feature_named(issue)
         raise items.Failure(f"{issue.reference} is a PR; name its feature issue"
@@ -694,7 +694,7 @@ def base_key(session, issue):
 
 
 def check_feature(session, issue, branch, names):
-    """Refuses a feature whose branch has a writer's open PR, and one another open feature's Base line
+    """Refuses a feature whose branch has a core author's open PR, and one another open feature's Base line
     names, by its issue or its branch."""
     pull = next((pull for pull in session.head_pulls(issue.repo, branch, "open") if session.trusted_open(pull)), None)
     if pull is not None:
@@ -724,9 +724,9 @@ def epics_held(session, issue):
 
 def moving(session, issue, place, before):
     """The Moving of issue to place, an epic's (owner/repo, number), or None for the backlog, ahead of
-    the sub-issue before where given. Refuses a PR or an untrusted author's issue as the epic, a repo without the
-    epic's milestone, a --before naming the feature or no sub-issue of the epic, and within its own
-    epic an order placing the feature ahead of its Base's."""
+    the sub-issue before where given. Refuses a PR or an issue by an author outside the core tier as the epic, a
+    repo without the epic's milestone, a --before naming the feature or no sub-issue of the epic, and
+    within its own epic an order placing the feature ahead of its Base's."""
     held = epics_held(session, issue)
     within = place is not None and bool(held) and key(held[0]) == key(place)
     left = [ref for ref in held if place is None or key(ref) != key(place)]
