@@ -214,8 +214,9 @@ The workspace's `epicycle.json`, in its folder:
   [agent]            {"app": <ID>, "key": <path>} over $XDG_CONFIG_HOME/epicycle/agent.json
 
 Environment: EPICYCLE_REMOTE (kit git URL), EPICYCLE_ARCHIVE (archive URL with {commit}),
-EPICYCLE_CACHE (cache folder; default: ${XDG_CACHE_HOME:-~/.cache}/epicycle), EPICYCLE_GITHUB_API
-(API base URL), EPICYCLE_GITHUB_GIT (push base URL; default https://github.com), GH_TOKEN (the
+EPICYCLE_CACHE (the cache folder of kit releases, the check lock and the agents' tokens; default:
+${XDG_CACHE_HOME:-~/.cache}/epicycle), EPICYCLE_GITHUB_API (API base URL), EPICYCLE_GITHUB_GIT
+(push base URL; default https://github.com), GH_TOKEN (the
 user's token; default, and in an agent session: `gh auth token`), EPICYCLE_USER (default: the
 agents' app's owner, else the token's login); setup's restart step reads CLAUDECODE,
 CLAUDE_CODE_ENTRYPOINT, CODEX_SESSION_ID and CODEX_THREAD_ID.

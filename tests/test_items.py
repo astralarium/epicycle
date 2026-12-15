@@ -16,6 +16,7 @@ GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import HostStub  # noqa: E402
+from test_agent import agent_cache  # noqa: E402
 from epicycle import body, items, review  # noqa: E402
 from test_review import FINDINGS, ReviewCase  # noqa: E402
 from test_tracking import ENV, epc_env, git  # noqa: E402
@@ -1760,7 +1761,7 @@ class AppTest(WriteCase):
     def test_epc_renews_the_apps_token_after_a_401_and_retries_the_request_once(self):
         self.host.app(installed=[REPO])
         self.host.issue(REPO, 7, "alice", title="The title")
-        cache = Path(self.host.env()["XDG_CACHE_HOME"]) / "epicycle" / "agent"
+        cache = agent_cache(self.host.env())
         cache.mkdir(parents=True, mode=0o700)
         expires = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3600))
         (cache / "1.owner.repo.json").write_text(json.dumps({"token": "ghs_stale", "expires_at": expires}))

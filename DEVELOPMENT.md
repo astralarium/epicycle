@@ -52,6 +52,10 @@ it opens an adoption issue in the repo and commits an adoption task on the featu
 `chore/epicycle` holding `epc install`'s files and the repo's check; the deliver skill takes the
 feature from there.
 
+Each user and machine holds one cache folder, `EPICYCLE_CACHE`, else `$XDG_CACHE_HOME/epicycle`,
+else `~/.cache/epicycle` (`cache_folder` in `lib/epicycle/layout.py`): the launcher's kit
+releases, the check lock in `lock/` and the agents' tokens in `agent/`.
+
 An adopted repo holds for the kit what follows; `epc install` writes the conventions block and
 `CLAUDE.md` where they are missing, and, in a task worktree, a missing config:
 

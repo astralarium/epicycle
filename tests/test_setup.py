@@ -612,7 +612,8 @@ class SetupTest(FolderTest):
                 with self.subTest(folder=folder.name, mode=mode):
                     self.setup(*mode, cwd=folder, answers=given)
                     self.assertEqual(snapshot(self.outside), before)
-        self.assertFalse((self.dir / "cache").exists())
+        cache = self.dir / "cache"
+        self.assertEqual([f.name for f in cache.iterdir() if f.name != "agent"] if cache.exists() else [], [])
         self.assertEqual(changes(self.host), [])
 
     def test_epc_setup_names_the_resume_step_of_the_agent_and_front_end_running_it(self):

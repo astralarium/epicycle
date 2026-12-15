@@ -4,8 +4,8 @@ the token of each host request of epc.
 The app: EPICYCLE_APP and EPICYCLE_APP_KEY, else the workspace's epicycle.json field agent, else
 the user's config, agent.json in ${XDG_CONFIG_HOME:-~/.config}/epicycle/. A token is the
 installation token of the repo's owner, minted with a JWT that `openssl dgst -sha256 -sign` signs,
-and cached in ${XDG_CACHE_HOME:-~/.cache}/epicycle/agent/ until five minutes before its expiry, beside
-the commit author of the agents' bot. EPICYCLE_AGENT marks an agent
+and cached in agent/ of the kit's cache folder until five minutes before its expiry, beside the
+commit author of the agents' bot. EPICYCLE_AGENT marks an agent
 session. The gh shim, <ws>/.claude/shims/gh, runs gh with the token of the command's repo; without
 the app, a read with the session's own login; a write without the app or its token is refused. Setup
 creates the app through GitHub's manifest flow, a page on 127.0.0.1 posting the manifest and taking
@@ -16,8 +16,9 @@ Usage: epc agent setup [<name>]
        epc agent env
 
 Environment: EPICYCLE_APP (the app's ID), EPICYCLE_APP_KEY (its private key's text),
-EPICYCLE_AGENT (set in an agent session), XDG_CONFIG_HOME, XDG_CACHE_HOME, BROWSER (the browser
-command of Python's webbrowser); those of epicycle.provider.
+EPICYCLE_AGENT (set in an agent session), XDG_CONFIG_HOME, EPICYCLE_CACHE and XDG_CACHE_HOME (the
+cache folder: layout.cache_folder), BROWSER (the browser command of Python's webbrowser); those of
+epicycle.provider.
 """
 
 import base64
@@ -123,8 +124,8 @@ def user_config():
 
 
 def cache_folder():
-    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
-    return Path(base) / "epicycle" / "agent"
+    """The agents' cache: agent/ of the kit's cache folder."""
+    return layout.cache_folder() / "agent"
 
 
 def key_path(text, folder):
