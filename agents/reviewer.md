@@ -62,6 +62,8 @@ review runs no check.
 - a task needing files outside its list, or a later task's work;
 - a missing or wrong `!`;
 - a foundational change unmarked before or after the next release in its task's Interface field;
+- a `Depends on` that leaves out an open feature bearing on the feature, or sets a point its
+  entry leaves unsupported;
 - a Base naming a feature of another repo, or one the plan shows no dependency on;
 - issues contradicting each other or a Decision;
 - an open choice deciding a task.

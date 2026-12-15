@@ -12,6 +12,8 @@ Nothing: agents are working.
 ## Decisions
 
 - **<decision>.** <outcome>
+- **Depends on.** <`No open feature.`, else an entry for each open feature that bears on this one:>
+  - <branch> (#<n>): <what of that feature this one builds on, or would redo if it changed>. Tasks wait for <point>; the feature review waits for <point>. Judged through its task <k>.
 
 ## <repo>#N.1 <title>
 
