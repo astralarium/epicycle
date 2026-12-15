@@ -8,14 +8,15 @@ writer: a comment's or review's author, a state change's event actor, an assigne
 a box's editor in the body's edit history, an item's author for its opening. A box is matched across
 edits by its name where it has one, else by its text. A change the agents' bot made is left out; a
 line of another bot's change names the bot. With the agents' app, a change by another bot whose app's
-owner has write access counts only on a feature the agents' bot owns, its feature issue's Owner line
-naming that bot, and on that feature's base: each one's feature issue and the PRs whose Closes or
-Feature line names it. A feature issue's Owner line naming the agents' bot at the start or in an edit
-since, and another login at the lists, is the change `owner <login>`, `owner none` where the line goes,
-its writer the editor who last changed the line; with --pr, the feature issue each PR's Closes or
-Feature line names is read at the start, and later for that change alone. Finished checks count
-whoever pushed the head, its commit's author; with the agents' app, a push by another bot whose app's
-owner has write access counts only on a PR --pr names and a PR of an owned feature or its base.
+owner has write access counts only on a feature the agents' bot owned when the change was made, its
+feature issue's Owner line then naming that bot, and on the base of a feature it then owned: each one's
+feature issue and the PRs whose Closes or Feature line names it. A feature issue's Owner line naming the
+agents' bot at the start or in an edit since, and another login at the lists, is the change
+`owner <login>`, `owner none` where the line goes, its writer the editor who last changed the line;
+with --pr, the feature issue each PR's Closes or Feature line names is read at the start, and later
+for that change alone. Finished checks count whoever pushed the head, its commit's author; with the
+agents' app, a push by another bot whose app's owner has write access counts only on a PR --pr names
+and a PR of a feature owned, or the base of one owned, when the checks finished.
 After the lines of a change holding a merge, it runs `epc sync` in the workspace, then prints
 `since <time>`; a failed sync prints its error and the exit stays 0.
 
@@ -27,15 +28,16 @@ its start state takes the list's state and assignees; any other is read through 
 body's edit history, and each is read for its comments and reviews; a stamped PR's checks are read
 again, and checks still pending each interval. With the agents' app, a stamped feature issue whose
 Owner line names a login other than the agents' bot, or none, is read through its body's edit
-history for its Owner line. Only what is dated before the earliest list's time counts: an item
-stamped later is read through its events and edit history up to then, and the rest waits for the
-next lists. A repo's start read may answer after the second of the first answer; the first lists
-then also read its start items' events dated from the next second on. --since moves the start back:
-for each item stamped from that time on, its comments, reviews and events dated from then on count,
-as does each Needs attention box its body's edit history shows unchecked or absent then and checked
-at the lists, and checks finished since. The last line's time is where a following
-`epc watch --since` resumes. The interval starts at 30 s and lengthens to 5 min over an hour of
-quiet. Network errors, server errors and rate limits are retried; another host failure exits 1.
+history for its Owner line, as are the feature issue of an item holding another bot's change and the
+open feature issues whose Base lines name it. Only what is dated before the earliest list's time
+counts: an item stamped later is read through its events and edit history up to then, and the rest
+waits for the next lists. A repo's start read may answer after the second of the first answer; the
+first lists then also read its start items' events dated from the next second on. --since moves the
+start back: for each item stamped from that time on, its comments, reviews and events dated from then
+on count, as does each Needs attention box its body's edit history shows unchecked or absent then and
+checked at the lists, and checks finished since. The last line's time is where a following
+`epc watch --since` resumes. The interval starts at 30 s and lengthens to 5 min over an hour of quiet.
+Network errors, server errors and rate limits are retried; another host failure exits 1.
 
 Usage: epc watch [--pr <item>...] [-R <owner>/<repo>] [--since <time>]
   without --pr: every repo of the workspace, else the checkout's, -R naming one repo alone;
@@ -129,16 +131,39 @@ def newly_checked(then, now):
 
 
 def checkers(edits, upper):
-    """Needs attention box key -> the editor of the last edit before upper checking it; edits oldest
-    first."""
+    """Needs attention box key -> (the editor, the time) of the last edit before upper checking it; edits
+    oldest first."""
     out, held = {}, set()
     for edit in edits:
         if edit.time >= upper:
             break
         checked = {box_key(text) for text in body.boxes(edit.body)[1]}
-        out.update((key, edit.editor) for key in checked - held)
+        out.update((key, (edit.editor, edit.time)) for key in checked - held)
         held = checked
     return out
+
+
+class Listed:
+    """session, reading repo's open issues once and serving the details of one of them from that list."""
+
+    def __init__(self, session, repo):
+        self.session, self.repo = session, repo
+
+    def __getattr__(self, name):
+        return getattr(self.session, name)
+
+    @functools.cached_property
+    def opened(self):
+        """number -> the Details of each of repo's open issues."""
+        return {issue.number: issue for issue in self.session.open_issues(self.repo)}
+
+    def open_issues(self, repo):
+        return list(self.opened.values()) if repo.lower() == self.repo.lower() else self.session.open_issues(repo)
+
+    def details(self, repo, number):
+        if repo.lower() == self.repo.lower() and number in self.opened:
+            return self.opened[number]
+        return self.session.details(repo, number)
 
 
 @dataclass
@@ -176,7 +201,9 @@ class Watch:
         self.session, self.given, self.targets = session, given, []
         self.began = self.since = self.window = None
         self.merged = False  # whether a line printed names a merge
-        self.bases = {}  # owner/repo, lowered -> the keys of the feature issues its owned features' Base lines name
+        self.bases = {}  # owner/repo, lowered -> based(owner/repo)
+        self.feature_issues = {}  # an item's key -> the Details of its feature issue, None for none; per lists
+        self.histories = {}  # a feature issue's key -> its body_edits from since on; per lists
         self.pushers = {}  # (owner/repo lowered, sha) -> the login of the commit's author, None where unlinked
 
     def host_time(self, moment):
@@ -245,7 +272,7 @@ class Watch:
     def begin(self):
         """Reads each open PR's start checks after the --since lists; the lines of the changes
         dated from --since to those lists."""
-        session, lines, self.bases = self.session, [], {}
+        session, lines, self.bases, self.feature_issues, self.histories = self.session, [], {}, {}, {}
         listed = [(target, *session.stamped(target.repo, self.given)) for target in self.targets] \
             if self.given else []
         upper = min(self.host_time(at) for _, _, at in listed) if listed else self.began
@@ -277,7 +304,7 @@ class Watch:
         events from since on. With events or lower, the item is read through its events and its body's
         edit history from lower on (default since). Its comments and reviews count too. A change the
         agents' bot made is left out; so is a peer bot's change on an item outside the owned features and
-        their bases, its Owner line unmoved."""
+        their bases at the change's time; an `owner <login>` change counts whoever made it."""
         before = None if events else target.start.get(details.number)
         history = events or lower is not None
         changes = [] if before is None else \
@@ -286,52 +313,51 @@ class Watch:
             changes += self.read_through(details, lower or self.since, upper, history)
         handed = self.handed(details, before.body, self.began, upper) if before is not None else \
             self.handed(details, None, lower or self.since, upper)
-        changes += handed
-        changes += [(f"{part.kind} by {part.author}", part.author) for part in self.session.parts(details, self.since)
-                    if part.time < upper and self.trusted(details, part.author)]
-        changes = [(what, writer) for what, writer in changes if not self.own(writer)]
-        moved = any(not self.own(writer) for _, writer in handed)
-        whats, kept = [], None
-        for what, writer in changes:
-            if self.peer(details, writer):
-                kept = (moved or self.followed(details)) if kept is None else kept
-                if not kept:
-                    continue
-            whats.append(what)
+        parts = [(f"{part.kind} by {part.author}", part.author, part.time)
+                 for part in self.session.parts(details, self.since)
+                 if part.time < upper and self.trusted(details, part.author)]
+        whats = self.counting(details, changes) + [what for what, writer in handed if not self.own(writer)] \
+            + self.counting(details, parts)
         self.merged = self.merged or any(what.partition(" by ")[0] == "merged" for what in whats)
         return [self.line(details, what) for what in dict.fromkeys(whats)]
 
+    def counting(self, details, changes):
+        """The whats of changes, (what, writer, time), that count: the agents' bot's left out, a peer bot's
+        kept on an item followed at its time."""
+        return [what for what, writer, time in changes if not self.own(writer)
+                and (not self.peer(details, writer) or self.followed(details, time))]
+
     def compared(self, details, before, lower, upper):
-        """(what, writer) of each change of an item of the start since its start state before, taken at
+        """(what, writer, time) of each change of an item of the start since its start state before, taken at
         lower. A state or assignee change's writers are the actors of the events making it, dated from
         lower on; a box's writer is the editor who last checked it."""
         whats = [transition(before.state, details.state)] if before.state != details.state else []
         if sorted(before.assignees) != sorted(details.assignees):
             whats.append(self.assigned(details))
         made = self.made(details, lower, upper) if whats else []
-        changes = [self.by(what, writer) for what in whats
-                   for writer in [actor for change, actor in made if change == what] or [None]]
+        changes = [self.by(what, writer, time) for what in whats
+                   for writer, time in [(actor, at) for change, actor, at in made if change == what] or [(None, None)]]
         if self.trusted(details, details.author):
             checked = newly_checked(before.body, details.body)
             if checked:
                 by = checkers(self.session.body_edits(details.repo, details.number, self.began)[1], upper)
-                changes += [self.by(f"checked {text}", by.get(box_key(text))) for text in checked]
+                changes += [self.by(f"checked {text}", *by.get(box_key(text), (None, None))) for text in checked]
         return changes
 
     def read_through(self, details, lower, upper, boxes):
-        """(what, writer) of each change dated from lower to upper, read through the item's opening and
+        """(what, writer, time) of each change dated from lower to upper, read through the item's opening and
         events; with boxes, also the Needs attention boxes its body's edit history shows newly checked
         from lower to upper."""
         opener = self.trusted(details, details.author)
-        changes = [(f"opened by {details.author}", details.author)] if opener and lower <= details.created < upper \
-            else []
+        changes = [(f"opened by {details.author}", details.author, details.created)] \
+            if opener and lower <= details.created < upper else []
         made = self.made(details, lower, upper)
-        merged = any(what == "merged" for what, _ in made)
-        changes += [self.by(what, writer) for what, writer in made if not (what == "closed" and merged)]
+        merged = any(what == "merged" for what, _, _ in made)
+        changes += [self.by(what, writer, time) for what, writer, time in made if not (what == "closed" and merged)]
         if boxes and opener and details.created < lower:
             current, edits = self.session.body_edits(details.repo, details.number, lower)
             by = checkers(edits, upper)
-            changes += [self.by(f"checked {text}", by.get(box_key(text)))
+            changes += [self.by(f"checked {text}", *by.get(box_key(text), (None, None)))
                         for text in newly_checked(*(body_at(current, edits, time) for time in (lower, upper)))]
         return changes
 
@@ -361,27 +387,40 @@ class Watch:
         agents' app."""
         return self.bot is not None and is_bot(writer) and not self.own(writer) and self.trusted(details, writer)
 
-    def followed(self, details):
-        """Whether details is the feature issue of a feature the agents' bot owns, or of such a feature's base,
-        or a PR whose Closes or Feature line names one."""
-        if details.kind == "issue":
-            if tracking.title_branch(details.title) is None or not self.trusted(details, details.author):
-                return False
-            issue = details
-        else:
-            issue = tracking.pull_feature(self.session, details)
-            if issue is None:
-                return False
-        return self.own(tracking.owner_of(issue.body)) or issue.key in self.based(issue.repo)
+    def followed(self, details, time=None):
+        """Whether details is the feature issue of a feature the agents' bot owns at time, or of the base of
+        a feature it owns at time, or a PR whose Closes or Feature line names one."""
+        issue = self.feature(details)
+        return issue is not None and any(self.owned_at(feature, time)
+                                         for feature in [issue, *self.based(issue.repo).get(issue.key, ())])
+
+    def owned_at(self, issue, time):
+        """Whether the Owner line of the feature issue names the agents' bot at time, read from the body's edit
+        history; now for time None."""
+        if time is None:
+            return self.own(tracking.owner_of(issue.body))
+        if issue.key not in self.histories:
+            self.histories[issue.key] = self.session.body_edits(issue.repo, issue.number, self.since)
+        return self.own(tracking.owner_of(body_at(*self.histories[issue.key], time)))
+
+    def feature(self, details):
+        """The Details of details' feature issue: itself for a trusted author's feature issue, a PR's by its
+        Closes or Feature line; None for none."""
+        if details.key not in self.feature_issues:
+            if details.kind == "issue":
+                feature = details if tracking.title_branch(details.title) is not None \
+                    and self.trusted(details, details.author) else None
+            else:
+                feature = tracking.pull_feature(self.session, details)
+            self.feature_issues[details.key] = feature
+        return self.feature_issues[details.key]
 
     def based(self, repo):
-        """The keys of the feature issues the Base lines of repo's open feature issues the agents' bot owns
-        name, read once per lists."""
+        """A feature issue's key -> the Details of repo's open feature issues whose Base lines name it, read
+        once per lists."""
         if repo.lower() not in self.bases:
-            issues, keys = tracking.Issues(self.session, [repo]), set()
+            issues, children = tracking.Issues(Listed(self.session, repo), [repo]), collections.defaultdict(list)
             for feature in issues.features():
-                if not self.own(tracking.owner_of(feature.body)):
-                    continue
                 try:
                     named = tracking.base_named(issues, feature)
                 except workspace.Failure:
@@ -391,19 +430,19 @@ class Watch:
                         raise
                     continue
                 if named is not None and named[1] is not None:
-                    keys.add(named[1].key)
-            self.bases[repo.lower()] = keys
+                    children[named[1].key].append(feature)
+            self.bases[repo.lower()] = children
         return self.bases[repo.lower()]
 
     def made(self, details, lower, upper):
-        """(what, actor) of each of the item's events dated from lower to upper making a change."""
-        changes = [(event_change(event, self.assigned(details)), event.actor)
+        """(what, actor, time) of each of the item's events dated from lower to upper making a change."""
+        changes = [(event_change(event, self.assigned(details)), event.actor, event.time)
                    for event in self.session.events(details.repo, details.number) if lower <= event.time < upper]
-        return [(what, actor) for what, actor in changes if what]
+        return [change for change in changes if change[0]]
 
-    def by(self, what, writer):
-        """(what, writer), what naming writer where it is a bot."""
-        return (f"{what} by {writer}" if is_bot(writer) else what), writer
+    def by(self, what, writer, time):
+        """(what, writer, time), what naming writer where it is a bot."""
+        return (f"{what} by {writer}" if is_bot(writer) else what), writer, time
 
     @functools.cached_property
     def bot(self):
@@ -420,21 +459,21 @@ class Watch:
         if checks.verdict == "pending" or checks.finished >= upper:
             return replace(checks, verdict="pending")
         if ((before is not None and (before.verdict == "pending" or before.head != checks.head)) or (
-                lower is not None and checks.finished >= lower)) and self.counted(details, checks.head):
+                lower is not None and checks.finished >= lower)) and self.counted(details, checks):
             lines.append(self.checks_line(details, checks))
         return checks
 
-    def counted(self, details, sha):
-        """Whether the finished checks of the PR's head sha count: another bot's push counts only on a PR
-        --pr names and a PR of an owned feature or its base."""
+    def counted(self, details, checks):
+        """Whether the PR's finished Checks count: another bot's push counts only on a PR --pr names and a PR
+        of a feature owned, or the base of one owned, when the checks finished."""
         if self.bot is None or any(target.prs is not None and details.number in target.prs
                                    and target.repo.lower() == details.repo.lower() for target in self.targets):
             return True
-        key = (details.repo.lower(), sha)
+        key = (details.repo.lower(), checks.head)
         if key not in self.pushers:
-            data = self.session.get(self.session.host.commit_url(details.repo, sha))[0]
+            data = self.session.get(self.session.host.commit_url(details.repo, checks.head))[0]
             self.pushers[key] = ((data.get("author") if isinstance(data, dict) else None) or {}).get("login")
-        return not self.peer(details, self.pushers[key]) or self.followed(details)
+        return not self.peer(details, self.pushers[key]) or self.followed(details, checks.finished or None)
 
     def checks_line(self, details, checks):
         """The line of finished checks: each job's result, counts for an untrusted opener's PR."""
@@ -450,7 +489,7 @@ class Watch:
         """Takes every repo's list of the items stamped since the last lists, then the lines of
         their changes and of the checks pending before; updates the targets once every read
         succeeds, each compared item of the start taking its state and assignees as its start state."""
-        session, self.bases = self.session, {}
+        session, self.bases, self.feature_issues, self.histories = self.session, {}, {}, {}
         listed = [(target, *session.stamped(target.repo, self.window)) for target in self.targets]
         upper = min(self.host_time(at) for _, _, at in listed)
         lines, kept = [], []
