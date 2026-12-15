@@ -22,6 +22,7 @@ from pathlib import Path
 from test_epicycle import ENV, EPC, KIT_BIN, ROOT, git
 
 from epicycle import hooks, lock
+from epicycle.launcher import LOCK_TAKES
 
 # `PROBE <record> <lock/check> [<status>]`: appends a JSON line to record and exits with status.
 PROBE = r"""
@@ -56,6 +57,23 @@ child = subprocess.Popen(sys.argv[2:])
 with open(sys.argv[1], "w") as f:
     f.write(str(child.pid))
 time.sleep(600)
+"""
+
+# `DESCRIPTORS <fd> <lock file>...`: writes to descriptor fd and prints the descriptors it holds open
+# on the lock files, as a JSON list.
+DESCRIPTORS = r"""
+import json, os, sys
+os.write(int(sys.argv[1]), b"through the caller's descriptor")
+files = {(found.st_dev, found.st_ino) for found in map(os.stat, sys.argv[2:])}
+held = []
+for name in os.listdir("/dev/fd"):
+    try:
+        found = os.fstat(int(name))
+    except (OSError, ValueError):
+        continue
+    if (found.st_dev, found.st_ino) in files:
+        held.append(int(name))
+print(json.dumps(held))
 """
 
 TIMEOUT = 30
@@ -244,8 +262,42 @@ class LauncherLockTest(unittest.TestCase):
                 result = self.run_epc("lock", *args)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertTrue(result.stdout.startswith("usage: epc lock [-h] -- <command> [<arguments>]\n"))
-                self.assertIn("exit status 75", " ".join(result.stdout.split()))
+                said = " ".join(result.stdout.split())
+                self.assertIn("exit status 75", said)
+                self.assertIn("127 for a command it cannot find, 126 for one it cannot run", said)
                 self.assertFalse(made.exists())
+
+    def test_epc_lock_passes_the_callers_open_descriptors_to_its_command(self):
+        written = self.dir / "written"
+        with open(written, "wb") as caller:
+            fd = caller.fileno()
+            result = subprocess.run([str(self.epc), "lock", "--", sys.executable, "-B", "-c", DESCRIPTORS, str(fd),
+                                     str(self.check), str(self.cache / "lock" / "holder")],
+                                    pass_fds=(fd,), cwd=self.dir, env=self.env, capture_output=True, text=True,
+                                    timeout=TIMEOUT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(written.read_text(), "through the caller's descriptor")
+        self.assertEqual(json.loads(result.stdout), [])
+
+    def test_epc_lock_exits_127_for_a_command_it_cannot_find_and_126_for_one_it_cannot_run(self):
+        plain = self.dir / "plain.txt"
+        plain.write_text("text\n")
+        file_last = dict(self.env, PATH=os.pathsep.join((self.env["PATH"], str(plain))))
+        for where, command, status, env in (("a missing path", self.dir / "missing", 127, None),
+                                            ("a name missing on PATH", "epicycle-no-such-command", 127, None),
+                                            ("a name missing on a PATH ending in a file", "epicycle-no-such-command",
+                                             127, file_last),
+                                            ("a file it cannot run", plain, 126, None),
+                                            ("a folder", self.dir, 126, None)):
+            with self.subTest(command=where):
+                result = self.run_epc("lock", "--", command, env=env)
+                self.assertEqual(result.returncode, status, result.stderr)
+                line, = result.stderr.splitlines()
+                self.assertTrue(line.startswith(f"epc: cannot run {command}: "), line)
+                self.assertFreeTurn()
+        with self.subTest(command="an empty name"):
+            result = self.run_epc("lock", "--", "")
+            self.assertEqual((result.returncode, result.stderr), (75, f"{LOCK_TAKES}\n"))
 
     def test_epc_lock_whose_parent_exits_while_it_waits_runs_its_command_in_its_turn(self):
         holder, release = self.hold()
@@ -414,6 +466,7 @@ class LauncherLockTest(unittest.TestCase):
         section = text[text.index("## The consumer interface"):text.index("## Git hooks and agent guard")]
         said = " ".join(section.split())
         for phrase in ("epc lock -- <command> [<arguments>]", "exit status 75", UPGRADE, "lock/check", "lock/holder",
+                       "127 for a command it cannot find and 126 for one it cannot run",
                        "exclusive in v0.2.0's launcher and shared at the least in a later one",
                        "v0.2.0's one option is `-h`", "v0.2.0's launcher runs one check at a time per user and machine",
                        "`<branch> in <workspace>, since <YYYY-MM-DD HH:MM:SS>, pid <pid>`",

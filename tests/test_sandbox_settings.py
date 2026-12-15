@@ -130,16 +130,39 @@ class SandboxSettingsTest(KitTest):
                 self.assert_reports(text, add)
 
     def test_the_harness_reports_nothing_for_a_codex_config_toml_whose_writable_roots_line_holds_the_lock_folder(self):
-        for quote in ('"', "'"):
-            with self.subTest(quote=quote):
-                text = (f'model = "own"\n\n[sandbox_workspace_write]\n'
-                        f'writable_roots = ["/own", {quote}{self.lock}{quote}]\n')
+        shapes = {f"table, {quote} quotes": (f'model = "own"\n\n[sandbox_workspace_write]\n'
+                                             f'writable_roots = ["/own", {quote}{self.lock}{quote}]\n')
+                  for quote in ('"', "'")}
+        shapes["dotted key"] = f'model = "own"\nsandbox_workspace_write.writable_roots = ["/own", "{self.lock}"]\n'
+        shapes["inline table"] = (f'sandbox_workspace_write = {{ network_access = true, '
+                                  f'writable_roots = ["/own", "{self.lock}"] }}\n')
+        for shape, text in shapes.items():
+            with self.subTest(shape=shape):
                 self.codex.write_text(text)
                 result = self.install()
                 self.assertEqual(self.codex.read_text(), text)
                 self.assertNotIn("config.toml", result.stdout + result.stderr)
                 doctor = self.doctor()
                 self.assertNotIn("config.toml", doctor.stdout + doctor.stderr)
+
+    def test_a_multi_line_writable_roots_array_holding_the_lock_folder_is_complete(self):
+        text = (f'[sandbox_workspace_write]\nwritable_roots = [\n  "/own",  # own\n  "{self.lock}",\n]\n'
+                'network_access = true\n')
+        self.codex.write_text(text)
+        result = self.install()
+        self.assertEqual(self.codex.read_text(), text)
+        self.assertNotIn("config.toml", result.stdout + result.stderr)
+        doctor = self.doctor()
+        self.assertNotIn("config.toml", doctor.stdout + doctor.stderr)
+
+    def test_a_writable_roots_line_of_another_table_leaves_the_codex_config_incomplete(self):
+        line = f'to sandbox_workspace_write `writable_roots = ["{self.lock}"]`'
+        for shape, text in (("a table after it", f'[sandbox_workspace_write]\nnetwork_access = true\n\n'
+                                                 f'[profiles.own]\nwritable_roots = ["{self.lock}"]\n'),
+                            ("an inline table within it", f'sandbox_workspace_write = {{ own = {{ '
+                                                          f'writable_roots = ["{self.lock}"] }} }}\n')):
+            with self.subTest(shape=shape):
+                self.assert_reports(text, line)
 
     def test_a_rerun_of_the_harness_changes_neither_file(self):
         before = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in (self.claude, self.codex)}

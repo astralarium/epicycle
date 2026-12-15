@@ -92,7 +92,8 @@ Its interface holds for every v0.2.x kit and every later launcher:
 
 - `epc lock -- <command> [<arguments>]` runs the command, an argument list with no shell, from
   the current directory with the caller's environment and streams, in the machine's check turn.
-- Its exit status is the command's, 128 + n for a command ended by signal n. A refusal by the
+- Its exit status is the command's, 128 + n for a command ended by signal n; 127 for a command
+  it cannot find and 126 for one it cannot run, as `env` and `timeout` give. A refusal by the
   launcher is one line on stderr and exit status 75, the command unrun.
 - Options stand before `--`; v0.2.0's one option is `-h`. An unknown option refuses in one line
   naming `pipx upgrade epicycle`.
