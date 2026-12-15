@@ -671,12 +671,18 @@ sys.exit(answer["status"])
             if entry is not None and entry.get("updated_at", "") < time:
                 entry["updated_at"] = time
 
-    def event(self, repo, number, kind, time=None, actor=None, **fields):
+    def event(self, repo, number, kind, time=None, actor=None, assigner=None, assignee=None, **fields):
         """An event of the item by actor (default: the login the current write acts as), stamping it:
-        closed, reopened, merged, assigned, renamed, …"""
+        closed, reopened, merged, assigned, renamed, …. An assignment by assigner (default: actor)
+        of the login assignee (default: the assigner) answers as GitHub does: its actor the assignee."""
         time = time or self.now
+        doer = user(assigner or actor or self.actor())
+        if kind in ("assigned", "unassigned"):
+            assignee = user(assignee) if assignee else doer
+            fields.update(assigner=doer, assignee=assignee)
+            doer = assignee
         self.answers[f"/repos/{repo}/issues/{number}/events"].append(
-            {"event": kind, "created_at": time, "actor": user(actor or self.actor()), **fields})
+            {"event": kind, "created_at": time, "actor": doer, **fields})
         self.stamp(repo, number, time)
 
     def pull(self, repo, number, author, base="main", head="feature", head_repo=None, draft=False, merged=False,

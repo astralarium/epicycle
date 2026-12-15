@@ -306,7 +306,7 @@ class WatchTest(unittest.TestCase):
         def needs():
             self.host.edit(REPO, 3, draft=True, assignees=["alice"], body="## Needs attention\n\n- [ ] Pick a name\n")
             self.host.event(REPO, 3, "convert_to_draft")
-            self.host.event(REPO, 3, "assigned", assignee={"login": "alice"})
+            self.host.event(REPO, 3, "assigned", assignee="alice")
 
         status, lines, err = self.watch(needs)
         self.assertEqual(lines, ["owner/repo#3 pr draft: draft", "owner/repo#3 pr draft: assignees alice",
@@ -384,6 +384,30 @@ class WatchTest(unittest.TestCase):
         self.host.now = at(2)
         status, lines, err = self.watch(since=at(1), polls=0)
         self.assertEqual(lines, ["owner/repo#3 pr draft: checked Try the login page", f"since {at(2)}"])
+
+    def test_epc_watch_reports_a_box_the_user_checked_that_its_since_predates(self):
+        self.host.pull(REPO, 3, "alice", draft=True, body="## Tasks\n", created=at(-60))
+        asked = "## Needs attention\n\n- [ ] Pick a name\n"
+        self.host.edit(REPO, 3, at(-1), body=asked)
+        self.host.edit(REPO, 3, at(-0.5), body=asked.replace("[ ]", "[x]"), editor="alice")
+        status, lines, err = self.watch(since=at(-2), polls=0)
+        self.assertEqual(lines, ["owner/repo#3 pr draft: checked Pick a name", f"since {T0}"])
+
+    def test_epc_watch_reports_a_box_the_user_checked_that_was_added_during_the_watch(self):
+        self.host.pull(REPO, 3, "alice", draft=True, body="## Tasks\n", created=at(-60))
+        asked = "## Needs attention\n\n- [ ] Pick a name\n"
+        checked = asked.replace("[ ]", "[x]")
+        self.assertEqual(self.changes(lambda: self.host.edit(REPO, 3, body=asked),
+                                      lambda: self.host.edit(REPO, 3, body=checked, editor="alice")),
+                         ["owner/repo#3 pr draft: checked Pick a name"])
+
+    def test_epc_watch_stays_waiting_through_the_rewording_of_a_named_box_checked_before_its_since_or_start(self):
+        checked = "## Needs attention\n\n- [x] **Name.** Pick a name\n"
+        reworded = checked.replace("Pick a name", "Pick the package's name")
+        self.host.pull(REPO, 3, "alice", draft=True, body=checked, created=at(-60))
+        self.host.edit(REPO, 3, at(-1), body=reworded)
+        self.assertWaits(since=at(-2))
+        self.assertWaits(lambda: self.host.edit(REPO, 3, body=checked))
 
     def test_epc_watch_stays_waiting_through_a_comment_made_before_it_started(self):
         self.host.issue(REPO, 1, "alice", created=at(-60))
@@ -569,10 +593,28 @@ class WatchTest(unittest.TestCase):
 
         def assign():
             self.host.edit(REPO, 3, assignees=["alice"])
-            self.host.event(REPO, 3, "assigned", actor=BOT, assignee={"login": "alice"})
+            self.host.event(REPO, 3, "assigned", actor=BOT, assignee="alice")
 
         with self.app():
             self.assertWaits(assign)
+
+    def test_epc_watch_leaves_out_an_assignment_the_agents_bot_made(self):
+        self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
+        self.host.edit(REPO, 3, at(-1), assignees=["alice"])
+        self.host.event(REPO, 3, "assigned", at(-1), assigner=BOT, assignee="alice")
+        with self.app():
+            self.assertWaits(since=at(-2))
+
+    def test_epc_watch_reports_an_assignment_by_its_assigner(self):
+        self.host.bot_app("helper", "alice", number=3)
+        self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
+
+        def assign():
+            self.host.edit(REPO, 3, assignees=["alice"])
+            self.host.event(REPO, 3, "assigned", assigner="helper[bot]", assignee="alice")
+
+        with self.app():
+            self.assertEqual(self.changes(assign), ["owner/repo#3 pr draft: assignees alice by helper[bot]"])
 
     def test_epc_watch_leaves_out_a_ready_a_draft_and_a_close_the_agents_bot_made_and_reports_the_users_merge(self):
         for number, draft in ((3, False), (4, True), (5, False), (6, False)):
@@ -638,11 +680,11 @@ class WatchTest(unittest.TestCase):
 
         def assign():
             self.host.edit(REPO, 3, assignees=["alice"])
-            self.host.event(REPO, 3, "assigned", actor=BOT, assignee={"login": "alice"})
+            self.host.event(REPO, 3, "assigned", actor=BOT, assignee="alice")
 
         def unassign():
             self.host.edit(REPO, 3, assignees=[])
-            self.host.event(REPO, 3, "unassigned", actor="alice", assignee={"login": "alice"})
+            self.host.event(REPO, 3, "unassigned", actor="alice", assignee="alice")
 
         with self.app():
             self.assertEqual(self.changes(assign, unassign), ["owner/repo#3 pr draft: assignees none"])
@@ -677,7 +719,7 @@ class WatchTest(unittest.TestCase):
 
         def change():
             self.host.edit(REPO, 3, assignees=["alice"], body=body.replace("[ ]", "[x]"), editor="alice")
-            self.host.event(REPO, 3, "assigned", actor="alice", assignee={"login": "alice"})
+            self.host.event(REPO, 3, "assigned", actor="alice", assignee="alice")
             self.host.comment(REPO, 3, "alice", "Named it.", self.host.now)
 
         with self.app():
