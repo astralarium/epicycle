@@ -250,8 +250,7 @@ class HarnessTest(unittest.TestCase):
     def test_the_links_of_a_workspace_pinned_to_main_point_into_its_primary_checkout(self):
         files = {"bin/epc": STUB.read_text(), "skills/kit-skill/SKILL.md": "# Kit skill\n",
                  "agents/kit-agent.md": "---\nname: kit-agent\ndescription: The kit's agent.\n---\n\nWork.\n",
-                 "docs/verify/SKILL.md": "# Verify\n", ".claude/skills/verify": "->../../docs/verify",
-                 ".claude/skills/kit-skill": "->../../.epicycle/skills/kit-skill"}
+                 "docs/verify/SKILL.md": "# Verify\n", ".claude/skills/verify": "->../../docs/verify"}
         remote = self.remote("kit", files, config={"check": "true"})
         env = dict(self.env, EPICYCLE_REMOTE=str(self.dir / "absent.git"),
                    EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz")
@@ -338,6 +337,51 @@ class HarnessTest(unittest.TestCase):
                                                      f".epicycle/v0.9.0/agents/{name}.md"))
         self.assertEqual(self.link(folder / "own.toml"), "../../main/app/.codex/agents/own.toml")
 
+    def test_the_harness_links_a_primary_checkouts_own_codex_agent_holding_the_kits_header_as_it_links_any_entry(self):
+        header = harness.CODEX_HEADER.format(source="agents/own.md") + 'name = "own"\n'
+        ws = self.workspace(files={".codex/agents/own.toml": header, ".codex/agents/agent-one.toml": header})
+        folder = ws / ".codex/agents"
+        self.assertEqual(self.link(folder / "own.toml"), "../../main/app/.codex/agents/own.toml")
+        self.assertEqual((folder / "own.toml").read_text(), header)
+        self.assertFalse((folder / "agent-one.toml").is_symlink())
+        self.assertNotEqual((folder / "agent-one.toml").read_text(), header)
+        out = self.epc("install", cwd=ws).stdout
+        self.assertIn("epc: .codex/agents/agent-one.toml of the repo app is left out: the kit's takes the name\n", out)
+        self.assertEqual(self.link(folder / "own.toml"), "../../main/app/.codex/agents/own.toml")
+
+    def test_the_harness_replaces_the_kits_codex_agent_of_a_name_the_kit_dropped_with_the_link_to_a_repos_own(self):
+        ws = self.workspace()
+        folder = ws / ".codex/agents"
+        (folder / "gone.toml").write_text(harness.CODEX_HEADER.format(source="agents/gone.md") + 'name = "gone"\n')
+        own = ws / "main/app/.codex/agents/gone.toml"
+        own.parent.mkdir(parents=True)
+        own.write_text('name = "gone"\n')
+        out = self.epc("install", cwd=ws).stdout
+        self.assertNotIn("gone.toml", out)
+        self.assertEqual(self.link(folder / "gone.toml"), "../../main/app/.codex/agents/gone.toml")
+
+    def test_a_dry_run_names_a_kit_codex_agent_a_repos_own_replaces_in_one_line(self):
+        ws = self.workspace()
+        (ws / ".codex/agents/gone.toml").write_text(harness.CODEX_HEADER.format(source="agents/gone.md") + 'name = "gone"\n')
+        own = ws / "main/app/.codex/agents/gone.toml"
+        own.parent.mkdir(parents=True)
+        own.write_text('name = "gone"\n')
+        workspace = config.load_workspace(ws)
+        stale = harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write().stale
+        self.assertEqual([line for line in stale if "gone.toml" in line],
+                         [".codex/agents/gone.toml is a file; the harness replaces it with its link to "
+                          "../../main/app/.codex/agents/gone.toml"])
+
+    def test_the_harness_keeps_a_file_of_a_link_folder_holding_the_codex_agent_header_as_the_workspaces_own(self):
+        ws = self.workspace()
+        mine = ws / ".claude/agents/agent-one.md"
+        mine.unlink()
+        mine.write_text(harness.CODEX_HEADER.format(source="x"))
+        out = self.epc("install", cwd=ws).stdout
+        self.assertIn("epc: .claude/agents/agent-one.md is the workspace's own and stays; the harness leaves out its own\n", out)
+        self.assertFalse(mine.is_symlink())
+        self.assertEqual(mine.read_text(), harness.CODEX_HEADER.format(source="x"))
+
     def test_the_workspaces_ignore_files_hide_tasks(self):
         ws = self.workspace()
         for rel in (".ignore", ".gitignore"):
@@ -392,6 +436,44 @@ class HarnessTest(unittest.TestCase):
             with self.subTest(rel):
                 self.assertTrue((ws / rel).is_symlink())
                 self.assertIn(f"epc: {rel} is a link", out)
+
+    def test_the_harness_adds_the_guard_hook_to_agent_settings_holding_a_hook_whose_command_is_epc_guard_and_keeps_that_hook(self):
+        ws = self.workspace()
+        settings = ws / harness.CLAUDE_SETTINGS
+        data = json.loads(settings.read_text())
+        bare = {"matcher": "Bash", "hooks": [{"type": "command", "command": "epc guard"}]}
+        data["hooks"]["PreToolUse"] = [bare]
+        settings.write_text(json.dumps(data, indent=2) + "\n")
+        self.epc("install", cwd=ws)
+        data = json.loads(settings.read_text())
+        self.assertIn(bare, data["hooks"]["PreToolUse"])
+        self.assertTrue(harness.has_hook(data, harness.GUARD))
+
+    def test_the_harness_links_a_primarys_own_skill_whose_link_opens_dot_dot_slash_dot_dot_slash_epicycle_as_it_links_any_entry(self):
+        ws = self.workspace(files={".epicycle/skills/own-skill/SKILL.md": "# Own skill\n",
+                                   ".claude/skills/own-skill": "->../../.epicycle/skills/own-skill"})
+        self.assertEqual(self.link(ws / ".claude/skills/own-skill"), "../../main/app/.claude/skills/own-skill")
+        self.assertEqual((ws / ".claude/skills/own-skill/SKILL.md").read_text(), "# Own skill\n")
+
+    def test_the_harness_leaves_a_workspace_link_to_epicycle_skills_name_outside_a_version_folder_as_the_workspaces_own(self):
+        ws = self.workspace()
+        (ws / ".epicycle/skills/skill-one").mkdir(parents=True)
+        (ws / ".claude/skills/skill-one").unlink()
+        (ws / ".claude/skills/skill-one").symlink_to("../../.epicycle/skills/skill-one")
+        out = self.epc("install", cwd=ws).stdout
+        self.assertEqual(self.link(ws / ".claude/skills/skill-one"), "../../.epicycle/skills/skill-one")
+        self.assertIn("epc: .claude/skills/skill-one is the workspace's own and stays; the harness leaves out its own\n",
+                      out)
+
+    def test_the_harness_leaves_a_harness_folder_linked_to_epicycle_skills_as_it_is_with_its_note_and_writes_nothing_under_it(self):
+        ws = self.workspace()
+        (ws / ".epicycle/skills").mkdir()
+        shutil.rmtree(ws / ".claude/skills")
+        (ws / ".claude/skills").symlink_to("../.epicycle/skills")
+        out = self.epc("install", cwd=ws).stdout
+        self.assertEqual(os.readlink(ws / ".claude/skills"), "../.epicycle/skills")
+        self.assertIn("epc: .claude/skills is a link; the harness leaves it as it is and writes nothing under it\n", out)
+        self.assertEqual(list((ws / ".epicycle/skills").iterdir()), [])
 
     def test_the_workspace_block_leaves_out_an_import_the_users_text_holds(self):
         ws = self.workspace()

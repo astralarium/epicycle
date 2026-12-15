@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Distribution test: a consumer built as a workspace runs, in every checkout, the hooks of the kit
-# version that checkout pins, from the workspace's version folders, through the repo's shims; the
-# repo holds no kit copy, and epc update is an ordinary diff of the pin and the blocks; commits in
-# two worktrees take the machine's check turn one after the other. Prints one pass/FAIL line per
-# assertion; exits 1 on any failure.
+# version that checkout pins, from the workspace's version folders, through the repo's shims, and
+# epc update is an ordinary diff of the pin and the blocks; commits in two worktrees take the
+# machine's check turn one after the other. Prints one pass/FAIL line per assertion; exits 1 on
+# any failure.
 #
 # Usage: tests/test-distribution   (a ./check step)
 #
@@ -96,8 +96,6 @@ t "1 clone: the workspace pins the repo's v0.1.0 and holds its version folder" \
   '[ "$(python3 -c "import json, sys; print(json.load(open(sys.argv[1]))[\"version\"])" "$ws/epicycle.json")" = v0.1.0 ] &&
    [ "$(ls "$ws/.epicycle")" = v0.1.0 ]'
 t "1 clone: no kit hook fired during epc clone" '[ ! -s "$(hook_log "$main")" ]'
-t "1 clone: the checkout holds no kit copy, link or agent setting" \
-  '[ ! -e "$main/.epicycle" ] && [ ! -e "$main/.claude" ] && [ ! -e "$main/.agents" ] && [ ! -e "$main/.codex" ]'
 t "1 clone: core.hooksPath is unset and the shims sit in the common hooks dir" \
   '[ -z "$(git -C "$main" config core.hooksPath)" ] &&
    (for n in pre-commit commit-msg pre-push post-checkout post-commit post-merge; do

@@ -51,10 +51,6 @@ CLAUDE_MD = check.CLAUDE_MD
 # any other failing exit for a pass.
 GUARD = ('command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing from PATH; install it: '
          f'{hooks.INSTALL}" >&2; exit 2; }}; exec epc guard')
-# The guard commands GUARD replaces: a checkout's kit copy's, and the bare `epc guard`.
-CHECKOUT_GUARDS = ('"$CLAUDE_PROJECT_DIR"/.epicycle/bin/guard-git-command',
-                   '"$(git rev-parse --show-toplevel)/.epicycle/bin/guard-git-command"')
-REPLACED_GUARDS = (*CHECKOUT_GUARDS, "epc guard")
 CLAUDE_SETTINGS = ".claude/settings.json"
 CODEX_HOOKS = ".codex/hooks.json"
 CODEX_CONFIG = ".codex/config.toml"
@@ -112,8 +108,6 @@ IGNORED = ".tasks/"
 VSCODE_SETTINGS = ".vscode/settings.json"
 # The depth of a checkout below the workspace root: <folder>/<repo>.
 SCAN_DEPTH = 2
-# A checkout-level kit link: ../../.epicycle/<folder>/<name>.
-CHECKOUT_LINK = f"../../{layout.VERSIONS}/"
 
 
 class Failure(config.ConfigError):
@@ -217,20 +211,10 @@ def member(data, key, kind, rel, default):
 
 
 def with_guard(data, rel, claude):
-    """data, an agent settings object, holding the guard hook in place of a checkout's guard, and
-    for Claude's settings the SessionStart hook and the deny and ask entries."""
+    """data, an agent settings object, holding the guard hook beside its other hooks, and for
+    Claude's settings the SessionStart hook and the deny and ask entries."""
     hooks = member(data, "hooks", dict, rel, {})
     entries = member(hooks, "PreToolUse", list, f"{rel}: hooks", [])
-    for entry in list(entries):
-        commands = entry.get("hooks") if isinstance(entry, dict) else None
-        if not isinstance(commands, list):
-            continue
-        kept = [hook for hook in commands if not (isinstance(hook, dict) and hook.get("command") in REPLACED_GUARDS)]
-        if len(kept) != len(commands):
-            if kept:
-                entry["hooks"] = kept
-            else:
-                entries.remove(entry)
     if not has_hook(data, GUARD):
         entries.append({"matcher": "Bash", "hooks": [{"type": "command", "command": GUARD}]})
     if claude and not has_env_hook(data):
@@ -244,22 +228,10 @@ def with_guard(data, rel, claude):
     return data
 
 
-def guard_commands(settings):
-    """The command of each PreToolUse hook settings holds."""
-    hooks = settings.get("hooks") if isinstance(settings, dict) else None
-    entries = hooks.get("PreToolUse") if isinstance(hooks, dict) else None
-    return [hook.get("command") for entry in (entries if isinstance(entries, list) else [])
-            if isinstance(entry, dict) and isinstance(entry.get("hooks"), list)
-            for hook in entry["hooks"] if isinstance(hook, dict)]
-
-
 def settings_gaps(data, claude):
-    """Each way the agent settings data differ from with_guard's: a missing guard hook, a checkout's
-    guard and, for Claude's settings, a missing SessionStart hook and each missing deny and ask
-    entry."""
+    """Each way the agent settings data differ from with_guard's: a missing guard hook and, for
+    Claude's settings, a missing SessionStart hook and each missing deny and ask entry."""
     gaps = [] if has_hook(data, GUARD) else ["lacks the guard hook `epc guard` of the Bash matcher"]
-    gaps += [f"holds the guard `{command}`, which the guard hook replaces"
-             for command in guard_commands(data) if command in REPLACED_GUARDS]
     if claude and not has_env_hook(data):
         gaps.append(f"lacks the SessionStart hook `{ENV_HOOK}`")
     allowed = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
@@ -420,11 +392,15 @@ class Harness:
         self.changed.append(rel)
 
     def link(self, path, value):
-        """Links path to value; a dry run names the link in place or its absence."""
+        """Links path to value; a dry run names the link or file in place, or its absence."""
         rel = self.rel(path)
         if self.dry:
-            self.stale.append(f"{rel} points at {os.readlink(path)}; the harness links it to {value}"
-                              if path.is_symlink() else f"{rel} is missing; the harness links it to {value}")
+            if path.is_symlink():
+                self.stale.append(f"{rel} points at {os.readlink(path)}; the harness links it to {value}")
+            elif path.exists():
+                self.stale.append(f"{rel} is a file; the harness replaces it with its link to {value}")
+            else:
+                self.stale.append(f"{rel} is missing; the harness links it to {value}")
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
             os.symlink(value, path)
@@ -482,15 +458,13 @@ class Harness:
 
     def owned(self, link, rel, key):
         """link, an entry of the harness folder rel, is one the harness writes: to the kit's entry
-        key/<name> in a version folder or a primary checkout, to a primary's own rel/<name>, or
-        to the checkout-level kit copy's .epicycle/key/<name>."""
+        key/<name> in a version folder or a primary checkout, or to a primary's own rel/<name>."""
         if not link.is_symlink():
             return False
         parts, name = self.target(link), link.name
         if parts is None:
             return False
-        if key and (parts == (layout.VERSIONS, key, name) or
-                    (len(parts) == 4 and parts[0] == layout.VERSIONS and parts[2:] == (key, name))):
+        if key and len(parts) == 4 and parts[0] == layout.VERSIONS and parts[2:] == (key, name):
             return True
         for _, primary in self.primaries():
             base = Path(os.path.relpath(primary, self.root)).parts
@@ -498,19 +472,12 @@ class Harness:
                 return True
         return False
 
-    def folder(self, rel, key=None):
-        """The harness folder rel, None where a link or file holds its place, noted; the
-        checkout-level kit copy's folder link, .epicycle/<key>, gives way."""
+    def folder(self, rel):
+        """The harness folder rel, None where a link or file holds its place, noted."""
         folder = self.root / rel
         for at in (folder.parent, folder):
             if at == self.root:
                 continue
-            if at == folder and at.is_symlink() and key and self.target(at) == (layout.VERSIONS, key):
-                if self.dry:
-                    self.stale.append(f"{self.rel(at)} links the checkout's kit copy; the harness makes it a folder")
-                    return None
-                at.unlink()
-                self.changed.append(self.rel(at))
             if at.is_symlink() or (at.exists() and not at.is_dir()):
                 self.note(f"{self.rel(at)} is a {'link' if at.is_symlink() else 'file'}; the harness leaves it "
                           "as it is and writes nothing under it")
@@ -528,9 +495,10 @@ class Harness:
             return sorted(f.name for f in folder.iterdir() if (f / "SKILL.md").is_file())
         return sorted(f.name for f in folder.iterdir() if f.suffix == suffix and f.is_file())
 
-    def repo_entries(self, rel, wanted, kit, keep):
+    def repo_entries(self, rel, wanted, kit, keep=lambda entry: True):
         """Adds to wanted a link to each repo's own entry of its primary's folder rel, a name two
-        repos share and a name kit takes left out; keep(path) tells a repo's own entry."""
+        repos share and a name kit takes left out; keep(path) tells a repo's own entry, by default
+        each entry."""
         found = {}
         for repo, primary in self.primaries():
             folder = primary / rel
@@ -549,13 +517,14 @@ class Harness:
 
     def place(self, rel, key, wanted):
         """Makes the folder rel hold wanted, name -> ("link", target relative to the root) or
-        ("file", text): removes the harness's other entries and keeps the user's own."""
-        folder = self.folder(rel, key)
+        ("file", text): removes the harness's other entries and keeps the user's own. key is the kit
+        tree's folder of a link folder, None for the Codex agents folder."""
+        folder = self.folder(rel)
         if folder is None:
             return
         wanted = {name: (kind, os.path.relpath(self.root / value, folder) if kind == "link" else value)
                   for name, (kind, value) in wanted.items()}
-        replaced = set()  # names of a dry run's links pointing elsewhere
+        replaced = set()  # names of a dry run's links pointing elsewhere and kit Codex agents it replaces
         if folder.is_dir():
             for entry in sorted(folder.iterdir()):
                 if self.owned(entry, rel, key):
@@ -564,8 +533,11 @@ class Harness:
                             replaced.add(entry.name)
                         else:
                             self.remove(entry)
-                elif is_kit_codex_agent(entry) and entry.name not in wanted:
-                    self.remove(entry)
+                elif key is None and is_kit_codex_agent(entry) and wanted.get(entry.name, ("",))[0] != "file":
+                    if self.dry and entry.name in wanted:
+                        replaced.add(entry.name)
+                    else:
+                        self.remove(entry)
         for name, (kind, value) in sorted(wanted.items()):
             path = folder / name
             if kind == "link" and path.is_symlink() and os.readlink(path) == value:
@@ -585,8 +557,7 @@ class Harness:
         for rel, (key, suffix) in LINKS.items():
             kit = {name: ("link", self.rel(self.tree / key / name)) for name in self.kit_names(key, suffix)}
             wanted = dict(kit)
-            self.repo_entries(rel, wanted, kit, lambda entry: not (
-                entry.is_symlink() and os.readlink(entry).startswith(CHECKOUT_LINK)))
+            self.repo_entries(rel, wanted, kit)
             self.place(rel, key, wanted)
 
     def codex_agents(self):
@@ -600,8 +571,7 @@ class Harness:
                 text = None
             wanted[f"{path.stem}.toml"] = ("file", codex_agent(f"agents/{name}", text, f"{source}/agents/{name}"))
         kit = dict(wanted)
-        self.repo_entries(CODEX_AGENTS, wanted, kit, lambda entry: entry.suffix == ".toml"
-                          and not is_kit_codex_agent(entry))
+        self.repo_entries(CODEX_AGENTS, wanted, kit, lambda entry: entry.suffix == ".toml")
         self.place(CODEX_AGENTS, None, wanted)
 
     # --- AGENTS.md and CLAUDE.md

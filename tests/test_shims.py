@@ -267,9 +267,9 @@ class ShimTest(unittest.TestCase):
 
     def test_writing_the_shims_unsets_core_hookspath_and_prints_the_value_it_held(self):
         main = self.workspace() / "main" / "app"
-        self.git("config", "core.hooksPath", ".epicycle/hooks", cwd=main)
+        self.git("config", "core.hooksPath", ".githooks", cwd=main)
         result = self.write_shims(main)
-        self.assertEqual(result.stdout, "unset core.hooksPath, which held .epicycle/hooks\n")
+        self.assertEqual(result.stdout, "unset core.hooksPath, which held .githooks\n")
         self.assertEqual(self.git("config", "--get", "core.hooksPath", cwd=main, check=False).stdout, "")
 
     def test_writing_the_shims_replaces_git_lfss_hook_files_and_stops_at_another_hook_file_naming_it(self):

@@ -101,7 +101,7 @@ def tearDownModule():
     shutil.rmtree(TMP)
 
 
-def checkout(path, *, pin=None, kit=None, files=()):
+def checkout(path, *, pin=None, kit=None):
     """A git checkout at path on main with a commit; pin (version, commit) writes its epicycle.json;
     kit makes it a checkout of the kit, its bin/epc the stub and its lib/release kit."""
     path.mkdir(parents=True)
@@ -114,9 +114,6 @@ def checkout(path, *, pin=None, kit=None, files=()):
         shutil.copy2(STUB, path / "bin" / "epc")
         (path / "lib" / "release").write_text(f"{kit}\n")
         (path / "epicycle.json").write_text(json.dumps({"check": "true"}))
-    for name in files:
-        (path / name).parent.mkdir(parents=True, exist_ok=True)
-        (path / name).write_text(f"{name}\n")
     (path / "src").mkdir()
     (path / "src" / "readme").write_text("src\n")
     git("add", "-A", cwd=path)
@@ -293,7 +290,7 @@ class BootstrapTest(unittest.TestCase):
                 self.assertEqual(self.epc(*command, cwd=own / "src"), f"kit outside {' '.join(command)}\n")
 
     def test_the_epc_command_outside_a_workspace_runs_the_newest_release(self):
-        project = checkout(self.dir / "project", pin=("v0.9.0", COMMITS["v0.9.0"]), files=(".epicycle/bin/epc",))
+        project = checkout(self.dir / "project", pin=("v0.9.0", COMMITS["v0.9.0"]))
         for where in (self.outside, project / "src"):
             with self.subTest(where=where.name):
                 self.assertEqual(self.epc("install", "1.0.0", cwd=where), "v0.10.0 install 1.0.0\n")
