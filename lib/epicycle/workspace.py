@@ -359,7 +359,7 @@ def listed_origin(workspace, found, cwd, holder, hint=""):
     if upstream is None:
         other = f"; else {hint[2:]}" if hint else ""
         raise Failure(unlisted_upstream(workspace, found.name, found.value, holder, other))
-    if not same_origin(found.value, upstream, cwd):
+    if not same_repo(found.value, upstream, cwd):
         raise Failure(f"{holder} holds {found.name} listing upstream {upstream}, and {found.value} is another "
                       f"upstream{hint}")
     return config.origin(entry)
@@ -2243,15 +2243,15 @@ def repo_add(urls, cwd=None, releases=None, fork=False):
             if not fork:
                 check_listed(workspace, found.name, found.value, cwd, "the workspace", rename)
             continue
-        twin = next((held for held in workspace.repos if held.lower() == found.name.lower()), None)
-        if twin:
-            raise Failure(f"the workspace holds {twin}, one name with {found.name} ignoring case{rename}")
         shared = next((held for held, entry in workspace.repos.items()
-                       if same_origin(found.value, config.origin(entry), cwd)
-                       or fork and config.upstream(entry) and same_origin(found.value, config.upstream(entry), cwd)),
+                       if (same_repo if fork else same_origin)(found.value, config.origin(entry), cwd)
+                       or fork and config.upstream(entry) and same_repo(found.value, config.upstream(entry), cwd)),
                       None)
         if shared:
             raise Failure(f"the workspace holds {found.value} as {shared}")
+        twin = next((held for held in workspace.repos if held.lower() == found.name.lower()), None)
+        if twin:
+            raise Failure(f"the workspace holds {twin}, one name with {found.name} ignoring case{rename}")
         target = root / layout.PRIMARY / found.name
         if target.exists() or target.is_symlink():
             raise Failure(f"{target} exists")

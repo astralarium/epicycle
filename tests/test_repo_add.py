@@ -487,6 +487,42 @@ class ForkTest(unittest.TestCase):
                          f"set-url origin <fork>, then run epc sync\n")
         self.assertEqual(self.host.writes, [])
 
+    def test_epc_repo_add_fork_of_an_upstream_the_workspace_lists_in_another_url_form_names_the_repo_it_lists_and_clones_no_second_fork(
+            self):
+        self.held_fork()
+        self.add()
+        data = self.config()
+        data["repos"]["lib"]["remotes"]["upstream"] = "git@github.com:Up/lib"
+        (self.ws / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
+        before, asked = snapshot(self.outside), len(self.host.authorizations)
+        self.add()
+        self.assertEqual(self.refused("--fork", f"up-lib={UPSTREAM}", cwd=self.ws),
+                         f"epc repo add: the workspace holds {UPSTREAM} as lib\n")
+        self.assertEqual(snapshot(self.outside), before)
+        self.assertEqual(len(self.host.authorizations), asked)
+        self.assertEqual(list(self.config()["repos"]), ["app", "lib"])
+
+    def test_epc_repo_add_fork_of_a_listed_upstream_named_in_another_case_names_the_repo_it_lists(self):
+        self.held_fork()
+        self.add()
+        data = self.config()
+        data["repos"]["lib"]["remotes"]["upstream"] = UPSTREAM
+        (self.ws / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
+        before = snapshot(self.outside)
+        self.assertEqual(self.refused("--fork", "https://github.com/UP/LIB/", cwd=self.ws),
+                         "epc repo add: the workspace holds https://github.com/UP/LIB/ as lib\n")
+        self.assertEqual(snapshot(self.outside), before)
+
+    def test_epc_repo_add_fork_of_an_upstream_listed_as_another_repos_origin_in_another_url_form_names_that_repo(self):
+        self.held_fork()
+        data = self.config()
+        data["repos"]["lib"] = {"remotes": {"origin": "git@github.com:up/lib.git"}}
+        (self.ws / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
+        self.assertEqual(self.refused("--fork", f"up-lib={UPSTREAM}", cwd=self.ws),
+                         f"epc repo add: the workspace holds {UPSTREAM} as lib\n")
+        self.assertEqual(self.host.writes, [])
+        self.assertFalse((self.ws / "main" / "up-lib").exists())
+
     def test_epc_repo_add_fork_notes_that_a_fork_it_makes_starts_with_its_actions_off(self):
         self.host.forkable("up/lib", "alice/lib")
         notes = [line for line in self.add().splitlines() if "made the fork" in line]
