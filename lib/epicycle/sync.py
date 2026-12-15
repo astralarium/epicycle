@@ -10,8 +10,8 @@ checkout to the branch it tracks. Then rewrites the harness (lib/epicycle/harnes
 primaries as they now stand. Then removes each feature folder whose branches all merged into
 origin's default branch or their base as origin holds it (a repo without an origin: its local
 branches), with its peers and landed task folders, as `epc worktree remove` does; a folder holding a
-branch at its start commit, one without a start commit, or one tracking no upstream in a repo with
-an origin, stays. Moves each clean peer of a feature folder left to origin's default branch and
+branch at its start commit, one without a start commit, or one tracking no branch of origin in a
+repo with an origin, stays. Moves each clean peer of a feature folder left to origin's default branch and
 deletes each version folder no pin names. On GitHub: refreshes the lists and status of each epic
 whose feature's folder it removed, the epic of that feature's merged PR (lib/epicycle/epic.py);
 writes nothing else but the forks' syncs, naming each mismatch with its fix: a task line, PR, base,
@@ -64,8 +64,8 @@ def repair(primary, places):
 
 
 def update_primary(primary):
-    """Fetches origin and fast-forwards the primary checkout at primary to its upstream; returns the
-    failures."""
+    """Fetches origin and fast-forwards the primary checkout at primary to the branch it tracks;
+    returns the failures."""
     try:
         git("fetch", "-q", "--prune", "origin", cwd=primary)
     except Failure as error:
@@ -73,7 +73,7 @@ def update_primary(primary):
     upstream = subprocess.run(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
                               cwd=primary, capture_output=True, text=True, env=config.project_env())
     if upstream.returncode != 0:
-        return [f"the primary checkout {primary} tracks no upstream; set it: "
+        return [f"the primary checkout {primary} tracks no branch; set the branch it tracks: "
                 f"git -C {primary} branch --set-upstream-to origin/<default branch>"]
     try:
         before = git("rev-parse", "HEAD", cwd=primary)
@@ -122,7 +122,7 @@ def sync_fork(ws, repo, primary, sessions):
 
 def unstarted(primary, repo, branch):
     """Why sync keeps repo's feature branch as fresh: its tip at its start commit, no start commit
-    held, or no upstream tracked in a repo with an origin; None for none."""
+    held, or no branch of origin tracked in a repo with an origin; None for none."""
     start = worktree.branch_config(primary, branch, worktree.START_KEY)
     if start is None:
         return f"{branch} of {repo} holds no start commit (branch.{branch}.{worktree.START_KEY})"
@@ -130,8 +130,8 @@ def unstarted(primary, repo, branch):
                                                                    cwd=primary) == start:
         return f"{branch} of {repo} sits at its start commit: a fresh feature stays"
     if worktree.has_origin(primary) and worktree.branch_config(primary, branch, "remote") is None:
-        return f"{branch} of {repo} tracks no upstream: a fresh feature stays; push it with -u, or remove it: " \
-               f"epc worktree remove {branch}"
+        return f"{branch} of {repo} tracks no branch of origin: a fresh feature stays; push it with -u origin, " \
+               f"or remove it: epc worktree remove {branch}"
     return None
 
 

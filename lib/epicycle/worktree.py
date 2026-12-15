@@ -298,8 +298,9 @@ def upstream_start(ws, repo):
                       f"git -C {primary} remote set-head {config.UPSTREAM} --auto")
     ref = f"refs/remotes/{config.UPSTREAM}/{found}"
     if not has_ref(primary, ref):
-        raise Failure(f"the upstream of {repo} holds no branch {found}, its default branch; fetch it: "
-                      f"git -C {primary} fetch {config.UPSTREAM}, or start from another base: --base <branch>")
+        raise Failure(f"the upstream of {repo} holds no branch {found}, the default branch its HEAD names; "
+                      f"read the current one: git -C {primary} remote set-head {config.UPSTREAM} --auto, or start "
+                      "from another base: --base <branch>")
     return ref
 
 

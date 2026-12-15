@@ -449,14 +449,19 @@ class AgentIdentityTest(unittest.TestCase):
                       "`epc agent setup`.", self.host)
 
     def test_the_conventions_block_gives_the_users_commands_the_users_token(self):
-        self.assertIn("The user's own commands, `epc agent setup` and `epc host setup`, take the user's token.",
-                      self.host)
+        self.assertIn("The user's own commands, `epc agent setup`, `epc host setup`, `epc repo add --fork` and "
+                      "`epc clone --fork`, take the user's token.", self.host)
 
     def test_the_conventions_blocks_guard_bullet_names_epc_agent_setup_and_a_gh_write_without_an_app(self):
         guard, = [item for item in " ".join(section_text(CONVENTIONS, "## Git").split()).split(" - ")
                   if item.startswith("The agent guard blocks, in every checkout:")]
         self.assertIn("`epc agent setup` and, in a workspace without the agents' app, a `gh` write (ask the user to "
                       "run `epc agent setup`).", guard)
+
+    def test_the_conventions_blocks_guard_bullet_names_epc_repo_add_fork_and_epc_clone_fork_as_the_users(self):
+        guard, = [item for item in " ".join(section_text(CONVENTIONS, "## Git").split()).split(" - ")
+                  if item.startswith("The agent guard blocks, in every checkout:")]
+        self.assertIn("`epc repo add --fork` and `epc clone --fork`, the user's (ask the user to run it);", guard)
 
 
 class OwnershipTest(unittest.TestCase):

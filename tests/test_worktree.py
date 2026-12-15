@@ -237,6 +237,27 @@ class WorktreeAddTest(WorktreeTestCase):
         self.assertEqual(self.branch_config("branch.feat/x.epicycleBase", feature), "main")
         self.assertEqual(self.branch_config("branch.feat/x.epicycleStart", feature), tip)
 
+    def test_epc_worktree_add_after_upstream_renames_its_default_branch_names_git_remote_set_head_upstream_auto(self):
+        ws = self.workspace("app")
+        primary = ws / "main" / "app"
+        upstream = self.dir / "up.git"
+        run("git", "clone", "-q", "--bare", self.dir / "app.git", upstream, cwd=self.dir)
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["repos"]["app"]["remotes"]["upstream"] = str(upstream)
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        git("remote", "add", "upstream", str(upstream), cwd=primary)
+        git("fetch", "-q", "upstream", cwd=primary)
+        git("remote", "set-head", "upstream", "main", cwd=primary)
+        git("branch", "-m", "main", "trunk", cwd=upstream)
+        git("symbolic-ref", "HEAD", "refs/heads/trunk", cwd=upstream)
+        result = self.epc("worktree", "add", "feat/x", cwd=ws, check=False)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn(f"the upstream of app holds no branch main, the default branch its HEAD names; read the current "
+                      f"one: git -C {primary} remote set-head upstream --auto", result.stderr)
+        git("remote", "set-head", "upstream", "--auto", cwd=primary)
+        out = self.epc("worktree", "add", "feat/x", cwd=ws).stdout
+        self.assertIn(f"epc: added {ws / 'feat-x' / 'app'} on the new branch feat/x from upstream/trunk", out)
+
     def test_epc_worktree_add_in_a_several_repo_workspace_puts_each_named_repos_worktree_under_the_branch_folder(self):
         ws = self.workspace("app", "lib", "docs")
         self.epc("worktree", "add", "feat/x", "--repo", "app", "--repo", "lib", cwd=ws)
@@ -2939,8 +2960,8 @@ class SyncTest(WorktreeTestCase):
         git("merge", "-q", "--ff-only", "origin/main", cwd=feature)
         self.assertEqual(self.head("HEAD", feature), tip)
         out = self.sync().stdout
-        self.assertIn(f"epc: kept {ws / 'feat-x'}: feat/x of app tracks no upstream: a fresh feature stays; push it "
-                      "with -u, or remove it: epc worktree remove feat/x", out)
+        self.assertIn(f"epc: kept {ws / 'feat-x'}: feat/x of app tracks no branch of origin: a fresh feature stays; "
+                      "push it with -u origin, or remove it: epc worktree remove feat/x", out)
         self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
 
     def test_epc_sync_adds_the_default_peers_a_feature_folder_lacks(self):

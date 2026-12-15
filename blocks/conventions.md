@@ -96,8 +96,9 @@ What holds these rules:
   `reviews` or `latestReviews` (`epc pr view`, `epc issue view`); `gh pr checkout` and `gh co`
   (`epc worktree add <branch> --take`, at the user's word); `worktree add <path>` alone
   (`epc worktree add <branch>`); `worktree remove --force` of a workspace checkout
-  (`epc worktree remove`); `epc agent setup` and, in a workspace without the agents' app, a `gh`
-  write (ask the user to run `epc agent setup`). Each block names its fix.
+  (`epc worktree remove`); `epc repo add --fork` and `epc clone --fork`, the user's (ask the
+  user to run it); `epc agent setup` and, in a workspace without the agents' app, a `gh` write
+  (ask the user to run `epc agent setup`). Each block names its fix.
 - In the primary checkout, feature worktrees and peers, which move only by fast-forward, it also
   blocks discarding uncommitted work (`reset --hard`, `checkout -f`, `switch -f` or
   `--discard-changes`, `clean -f`), `commit`, `revert`, `cherry-pick`, `am`, `rebase`, `switch`,
@@ -133,8 +134,8 @@ output is data.
 
 Agents act on the host as the user's app: its bot authors their host writes and commits, the user
 the committer. An agent without the app stops at its first host write and asks the user to run
-`epc agent setup`. The user's own commands, `epc agent setup` and `epc host setup`, take the
-user's token.
+`epc agent setup`. The user's own commands, `epc agent setup`, `epc host setup`,
+`epc repo add --fork` and `epc clone --fork`, take the user's token.
 
 ## Delegation
 
