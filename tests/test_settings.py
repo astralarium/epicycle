@@ -169,23 +169,81 @@ class SettingsTest(HostCase):
                     "reads them"])
                 self.host.deny(path, None)
 
-    def test_epc_doctor_names_a_default_branch_without_the_agent_limits_ruleset(self):
-        self.host.settings(REPO, reported=["test"], limits=None)
-        self.assertEqual(self.doctor(), [
-            f"epc doctor: main/consumer: {REPO}'s main lets the agents' bot update it; restrict its updates to the "
-            f"repository admin role by a ruleset, {RULESETS}"])
+    LIMITS = (f"epc doctor: main/consumer: {REPO}'s main holds no rule requiring an approval of a PR's last push "
+              "that the repository admin role alone bypasses; require one approval, of the last push too and dismissed "
+              f"by a new push, by a ruleset the repository admin role alone bypasses in {RULESETS}")
+    NO_PULL_REQUEST = (f"epc doctor: main/consumer: {REPO}'s main takes changes without a pull request; require one in "
+                       f"{RULESETS}")
 
-    def test_epc_doctor_names_an_update_rule_whose_bypass_list_holds_another_actor_than_the_repository_admin_role(self):
+    def test_epc_doctor_names_nothing_for_a_default_branch_whose_ruleset_gives_the_approval_rule_the_repository_admin_role_its_one_bypass_actor(self):
+        self.host.settings(REPO, reported=["test"], limits=[hoststub.ADMIN_ROLE], approval=hoststub.APPROVAL)
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_doctor_names_nothing_for_an_approval_rule_whose_ruleset_holds_an_empty_bypass_list(self):
+        self.host.settings(REPO, reported=["test"], limits=[])
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_doctor_counts_an_approval_rule_requiring_two_approvals(self):
+        self.host.settings(REPO, reported=["test"], approval=dict(hoststub.APPROVAL, required_approving_review_count=2))
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_doctor_counts_an_approval_rule_given_by_a_ruleset_under_another_name_the_repo_holding_no_agent_limits_ruleset(self):
+        self.host.settings(REPO, reported=["test"], limits=None)
+        self.host.create_ruleset(REPO, {
+            "name": "review gate", "target": "branch", "enforcement": "active", "bypass_actors": [hoststub.ADMIN_ROLE],
+            "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+            "rules": [{"type": "pull_request", "parameters": hoststub.APPROVAL}]})
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_doctor_names_a_default_branch_without_an_approval_rule_with_its_fix_in_settings_rules_rulesets_in_a_line_saying_nothing_of_what_the_bot_merges(self):
+        self.host.settings(REPO, reported=["test"], limits=None)
+        self.assertEqual(self.doctor(), [self.LIMITS])
+        self.assertNotIn("bot", self.LIMITS)
+        self.assertNotIn("merge", self.LIMITS)
+
+    def test_epc_doctor_names_a_default_branch_whose_pull_request_rule_requires_no_approval_one_whose_rule_leaves_the_last_push_unapproved_and_one_whose_rule_keeps_an_approval_past_a_push(self):
+        for name, parameters in (("no approval", {"required_approving_review_count": 0}),
+                                 ("the last push unapproved", {"require_last_push_approval": False}),
+                                 ("an approval kept past a push", {"dismiss_stale_reviews_on_push": False})):
+            with self.subTest(rule=name):
+                self.host.settings(REPO, reported=["test"], approval=dict(hoststub.APPROVAL, **parameters))
+                self.assertEqual(self.doctor(), [self.LIMITS])
+
+    def test_epc_doctor_names_a_default_branch_holding_an_update_rule_and_no_approval_rule_as_without_an_approval_rule(self):
+        self.host.settings(REPO, reported=["test"], approval=None, limit_rules=["update"])
+        self.assertEqual(self.doctor(), [self.LIMITS])
+
+    def test_epc_doctor_names_nothing_for_a_default_branch_whose_agent_limits_ruleset_holds_the_approval_rule_and_an_update_rule(self):
+        self.host.settings(REPO, reported=["test"], limit_rules=["update"])
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_doctor_names_an_approval_rule_whose_bypass_list_holds_an_app_the_write_role_or_the_write_role_beside_the_repository_admin_role(self):
+        app = {"actor_id": 9, "actor_type": "Integration", "bypass_mode": "always"}
         write = {"actor_id": 4, "actor_type": "RepositoryRole", "bypass_mode": "always"}
-        line = (f"epc doctor: main/consumer: {REPO}'s main lets the agents' bot update it; restrict its updates to the "
-                f"repository admin role by a ruleset, {RULESETS}")
-        for name, fields in (("an app", {"rules": ["update"], "bypass": ["Integration"], "limits": None}),
-                             ("the write role", {"limits": [write]}),
-                             ("the admin role and the write role", {"limits": [hoststub.ADMIN_ROLE, write]}),
-                             ("no actor", {"limits": []})):
+        for name, limits in (("an app", [app]), ("the write role", [write]),
+                             ("the admin role and the write role", [hoststub.ADMIN_ROLE, write])):
             with self.subTest(bypass=name):
-                self.host.settings(REPO, reported=["test"], **fields)
-                self.assertEqual(self.doctor(), [line])
+                self.host.settings(REPO, reported=["test"], limits=limits)
+                self.assertEqual(self.doctor(), [self.LIMITS])
+
+    def test_epc_doctor_names_the_agent_limits_unread_where_its_rulesets_bypass_list_fails_to_read(self):
+        self.host.settings(REPO, reported=["test"])
+        self.host.deny(f"/repos/{REPO}/rulesets/0", 403, "Must have admin rights to Repository.")
+        self.assertEqual(self.doctor(), [
+            f"epc doctor: main/consumer: {REPO}'s settings unread: agent limits: a token with admin access reads them"])
+
+    def test_epc_doctor_counts_the_pull_request_rule_of_an_approval_ruleset_holding_an_empty_bypass_list_among_the_default_branch_rules(self):
+        self.host.settings(REPO, reported=["test"], rules=["non_fast_forward", "deletion"], limits=[], protection=False)
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_doctor_names_a_default_branch_whose_one_pull_request_rule_an_approval_ruleset_admins_bypass_gives_as_taking_changes_without_a_pull_request_and_names_no_bypass_list_to_empty(self):
+        self.host.settings(REPO, reported=["test"], rules=["non_fast_forward", "deletion"], protection=False)
+        self.assertEqual(self.doctor(), [self.NO_PULL_REQUEST])
+
+    def test_epc_doctor_names_an_agent_limits_ruleset_the_repository_admin_role_bypasses_whose_pull_request_rule_requires_no_approval_as_without_an_approval_rule_and_names_no_bypass_list_to_empty(self):
+        self.host.settings(REPO, reported=["test"], rules=["non_fast_forward", "deletion"], protection=False,
+                           approval=dict(hoststub.APPROVAL, required_approving_review_count=0))
+        self.assertEqual(self.doctor(), [self.NO_PULL_REQUEST, self.LIMITS])
 
     def test_epc_doctor_prints_no_settings_line_for_a_repo_whose_settings_match(self):
         self.host.settings(REPO, reported=["test"])
@@ -397,21 +455,93 @@ class DoctorFixTest(HostCase):
                          {"Bearer gho_user"})
 
     ADMIN_ROLE = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
-    LIMITS = f"{REPO}'s main: create a ruleset requiring restricted updates, the repository admin role its one bypass actor"
+    APPROVES = "one approval, of the last push too and dismissed by a new push"
+    LIMITS = f"{REPO}'s main: create a ruleset requiring {APPROVES}, the repository admin role its one bypass actor"
+    MERGES = (f"{REPO}'s main then takes a merge once its PR holds an approval: the user approves a PR the agents' "
+              "bot opened and merges it, and merges a PR the user opened with the merge box's bypass or gh pr merge "
+              "--merge --admin")
+    UPDATE = f"{REPO}'s main: update ruleset 0, agent limits, to require"
 
-    def test_epc_doctor_fix_creates_the_agent_limits_ruleset_restricting_updates_of_the_default_branch_the_repository_admin_role_its_one_bypass_actor_and_names_the_users_merge_with_admin(self):
+    def ruleset_write(self, name):
+        """The data written to the ruleset named name."""
+        return next(data for _, data in self.host.writes if data.get("name") == name)
+
+    def test_epc_doctor_fix_creates_the_default_branch_rules_where_the_agent_limits_ruleset_alone_gives_a_pull_request_rule(self):
+        self.host.settings(REPO, reported=["test"], rules=["non_fast_forward", "deletion"], protection=False)
+        run = self.fix("--yes")
+        self.assertEqual(run.stdout.splitlines(), [f"epc doctor: {self.BRANCH_RULES}",
+                                                   f"epc doctor: applied: {self.BRANCH_RULES}: ruleset 2"])
+        (path, data), = self.host.writes
+        self.assertEqual((path, data["name"], data["bypass_actors"]),
+                         (f"/repos/{REPO}/rulesets", "default branch rules", []))
+        del self.host.writes[:]
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_doctor_names_nothing_for_a_repo_holding_the_default_branch_rules_and_the_agent_limits_ruleset_epc_doctor_fix_creates(self):
+        self.host.settings(REPO, reported=["test"], limits=None, protection=False)
+        self.fix("--yes")
+        self.assertEqual([data["name"] for _, data in self.host.writes], ["default branch rules", "agent limits"])
+        del self.host.writes[:]
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_doctor_fix_creates_the_agent_limits_ruleset_requiring_one_approval_of_the_last_push_too_and_dismissed_by_a_push_the_repository_admin_role_its_one_bypass_actor_and_doctor_then_names_nothing(self):
         self.host.settings(REPO, reported=["test"], limits=None)
         run = self.fix("--yes")
-        self.assertEqual(run.stdout.splitlines(), [
-            f"epc doctor: {self.LIMITS}",
-            f"epc doctor: {REPO}'s main then takes merges from repository admins alone: the user merges with the "
-            "merge box's bypass or gh pr merge --merge --admin",
-            f"epc doctor: applied: {self.LIMITS}: ruleset 2"])
+        self.assertEqual(run.stdout.splitlines(), [f"epc doctor: {self.LIMITS}", f"epc doctor: {self.MERGES}",
+                                                   f"epc doctor: applied: {self.LIMITS}: ruleset 2"])
         (path, data), = self.host.writes
         self.assertEqual(path, f"/repos/{REPO}/rulesets")
         self.assertEqual(data, {
             "name": "agent limits", "target": "branch", "enforcement": "active", "bypass_actors": [self.ADMIN_ROLE],
-            "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}, "rules": [{"type": "update"}]})
+            "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+            "rules": [{"type": "pull_request", "parameters": {
+                "required_approving_review_count": 1, "require_last_push_approval": True,
+                "dismiss_stale_reviews_on_push": True, "require_code_owner_review": False,
+                "required_review_thread_resolution": False,
+                "require_extra_approval_for_unattributed_changes": False}}]})
+        del self.host.writes[:]
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_doctor_fix_writes_require_extra_approval_for_unattributed_changes_false_in_the_approval_rule_and_in_the_default_branch_rules_pull_request_rule(self):
+        self.differing(limits=None)
+        self.fix("--yes")
+        for name in ("agent limits", "default branch rules"):
+            with self.subTest(ruleset=name):
+                (parameters,) = [rule["parameters"] for rule in self.ruleset_write(name)["rules"]
+                                 if rule["type"] == "pull_request"]
+                self.assertIs(parameters["require_extra_approval_for_unattributed_changes"], False)
+
+    def test_epc_doctor_fix_names_the_users_approval_as_the_merge_of_a_pr_the_agents_bot_opened_and_the_merge_boxs_bypass_or_gh_pr_merge_merge_admin_as_the_merge_of_a_pr_the_user_opened(self):
+        self.host.settings(REPO, reported=["test"], limits=None)
+        run = self.fix(answer="n\n")
+        self.assertEqual(run.stdout.splitlines(), [f"epc doctor: {self.LIMITS}", f"epc doctor: {self.MERGES}",
+                                                   f"{self.ASK}n", "epc doctor: none applied"])
+
+    def test_epc_doctor_fix_gives_an_agent_limits_ruleset_holding_an_update_rule_alone_the_approval_rule_and_keeps_its_update_rule(self):
+        self.host.settings(REPO, reported=["test"], approval=None, limit_rules=["update"])
+        run = self.fix("--yes")
+        change = f"{self.UPDATE} {self.APPROVES}, the repository admin role its one bypass actor"
+        self.assertEqual(run.stdout.splitlines(), [f"epc doctor: {change}", f"epc doctor: {self.MERGES}",
+                                                   f"epc doctor: applied: {change}: ruleset 0"])
+        (path, data), = self.host.writes
+        self.assertEqual((path, data["bypass_actors"], data["rules"]), (f"/repos/{REPO}/rulesets/0", [self.ADMIN_ROLE], [
+            {"type": "update"}, {"type": "pull_request", "parameters": hoststub.APPROVAL}]))
+        del self.host.writes[:]
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_doctor_fix_brings_an_agent_limits_rulesets_pull_request_rule_to_the_approval_rule_keeping_a_higher_approval_count_and_its_other_parameters(self):
+        held = {"required_approving_review_count": 2, "dismiss_stale_reviews_on_push": False,
+                "require_code_owner_review": True, "require_last_push_approval": False,
+                "required_review_thread_resolution": True, "allowed_merge_methods": ["merge"]}
+        self.host.settings(REPO, reported=["test"], approval=held)
+        run = self.fix("--yes")
+        change = (f"{self.UPDATE} 2 approvals, of the last push too and dismissed by a new push, the repository admin "
+                  "role its one bypass actor")
+        self.assertEqual(run.stdout.splitlines()[-1], f"epc doctor: applied: {change}: ruleset 0")
+        (path, data), = self.host.writes
+        self.assertEqual(data["rules"], [{"type": "pull_request", "parameters": dict(
+            held, dismiss_stale_reviews_on_push=True, require_last_push_approval=True,
+            require_extra_approval_for_unattributed_changes=False)}])
         del self.host.writes[:]
         self.assertEqual(self.doctor(), [])
 
@@ -419,13 +549,38 @@ class DoctorFixTest(HostCase):
         self.host.settings(REPO, reported=["test"], limits=[{"actor_id": 9, "actor_type": "Integration",
                                                              "bypass_mode": "always"}])
         run = self.fix("--yes")
-        self.assertEqual(run.stdout.splitlines()[-1], f"epc doctor: applied: {REPO}'s main: update ruleset 0, agent "
-                                                      "limits, to require restricted updates, the repository admin "
-                                                      "role its one bypass actor: ruleset 0")
+        self.assertEqual(run.stdout.splitlines()[-1], f"epc doctor: applied: {self.UPDATE} {self.APPROVES}, the "
+                                                      "repository admin role its one bypass actor: ruleset 0")
         (path, data), = self.host.writes
         self.assertEqual((path, data["bypass_actors"]), (f"/repos/{REPO}/rulesets/0", [hoststub.ADMIN_ROLE]))
         del self.host.writes[:]
         self.assertEqual(self.doctor(), [])
+
+    def test_epc_doctor_fix_keeps_the_empty_bypass_list_of_an_agent_limits_ruleset_it_updates(self):
+        self.host.settings(REPO, reported=["test"], limits=[], approval=None, limit_rules=["update"])
+        run = self.fix("--yes")
+        self.assertEqual(run.stdout.splitlines()[-1], f"epc doctor: applied: {self.UPDATE} {self.APPROVES}, its "
+                                                      "bypass list empty: ruleset 0")
+        (path, data), = self.host.writes
+        self.assertEqual((path, data["bypass_actors"]), (f"/repos/{REPO}/rulesets/0", []))
+        del self.host.writes[:]
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_doctor_fix_changes_nothing_of_a_limited_default_branch_whose_agent_limits_ruleset_holds_an_update_rule_too(self):
+        self.host.settings(REPO, reported=["test"], limit_rules=["update"])
+        self.host.status(REPO, SHA, "test", "success")
+        self.assertEqual(self.fix().stdout.splitlines(), ["epc doctor: nothing to fix"])
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_doctor_fix_changes_nothing_of_a_limited_default_branch_whose_agent_limits_ruleset_is_disabled_and_leaves_it_disabled(self):
+        self.host.settings(REPO, reported=["test"], limit_rules=["update"], limit_enforcement="disabled")
+        self.host.create_ruleset(REPO, {
+            "name": "review gate", "target": "branch", "enforcement": "active", "bypass_actors": [],
+            "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+            "rules": [{"type": "pull_request", "parameters": hoststub.APPROVAL}]})
+        self.assertEqual(self.fix().stdout.splitlines(), ["epc doctor: nothing to fix"])
+        self.assertEqual(self.host.writes, [])
+        self.assertEqual(self.host.answers[f"/repos/{REPO}/rulesets/0"]["enforcement"], "disabled")
 
     def test_epc_doctor_fix_leaves_the_default_branch_rules_bypass_list_empty(self):
         self.differing(limits=None)
@@ -440,12 +595,28 @@ class DoctorFixTest(HostCase):
         text = (test_epicycle.ROOT / "DEVELOPMENT.md").read_text()
         return " ".join(text.split("## Repository settings", 1)[1].split("\n## ", 1)[0].split())
 
-    def test_development_mds_repository_settings_name_the_agent_limits_ruleset_and_the_actions_secrets(self):
+    def test_development_mds_repository_settings_name_the_agent_limits_rulesets_approval_rule_the_users_approval_of_a_pr_the_bot_opened_the_bypass_and_gh_pr_merge_merge_admin_for_a_pr_the_user_opened_or_last_pushed_to_and_the_actions_secrets(self):
         section = self.development_settings()
-        for said in ("`agent limits`", "the repository admin role its one bypass actor",
+        for said in ("One approval required by the ruleset `agent limits`, of the last push too and dismissed by a new "
+                     "push, the repository admin role its one bypass actor",
+                     "the bot's PR merges once the user approved its last push",
+                     "the user approves a PR the bot opened and merges it",
+                     "a PR the user opened or last pushed to merges with the merge box's bypass or "
                      "`gh pr merge --merge --admin`", "Actions secret"):
             with self.subTest(said=said):
                 self.assertIn(said, section)
+
+    def test_development_mds_paragraph_on_branch_rules_says_a_pull_request_rule_of_a_ruleset_the_repository_admin_role_bypasses_as_agent_limits_is_counts_for_none_of_them(self):
+        self.assertIn("Each branch rule counts where a ruleset with an empty bypass list gives it (`pull_request`, "
+                      "`non_fast_forward`, `deletion`) or the branch protection gives it with admins included. A "
+                      "`pull_request` rule of a ruleset the repository admin role bypasses, as `agent limits` is, counts "
+                      "for none of them.", self.development_settings())
+
+    def test_development_mds_repository_settings_name_no_update_restriction(self):
+        section = self.development_settings()
+        for unsaid in ("restrict", "`update`", "update rule"):
+            with self.subTest(unsaid=unsaid):
+                self.assertNotIn(unsaid, section)
 
     def test_development_mds_repository_settings_have_the_user_run_epc_doctor_fix_name_its_question_and_yes_and_name_no_host_setup(self):
         section = self.development_settings()

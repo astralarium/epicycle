@@ -65,6 +65,10 @@ def user(login):
 
 # The bypass actor of the repository admin role.
 ADMIN_ROLE = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
+# The parameters of the approval rule epc doctor --fix creates.
+APPROVAL = {"required_approving_review_count": 1, "dismiss_stale_reviews_on_push": True,
+            "require_code_owner_review": False, "require_last_push_approval": True,
+            "required_review_thread_resolution": False, "require_extra_approval_for_unattributed_changes": False}
 
 # A throwaway RSA key the app_env of every stub shares, made at its first use.
 KEY = []
@@ -764,15 +768,17 @@ sys.exit(answer["status"])
                                                          for name in protection_checks]}}}
 
     def settings(self, repo, branch="main", sha="f" * 40, merged=True, reported=(), rules=(), bypass=(),
-                 protection=None, limits=(ADMIN_ROLE,), **fields):
+                 protection=None, limits=(ADMIN_ROLE,), approval=APPROVAL, limit_rules=(), limit_enforcement="active",
+                 **fields):
         """repo's settings, the kit's where unnamed: fields override the repo answer's, None leaving
         one out; branch, the default; merged numbers the PR last merged into it (True: after the repo's
         items; None: none), its head sha reporting the check runs reported, each required by ruleset 1;
         rules, further rule types of ruleset 1, whose bypass list is bypass (None: left out of its
-        answer); limits, the bypass list of ruleset 0, agent limits, giving the rule update (None: no such
-        ruleset), which a POST's numbering leaves out; protection, overriding fields of the branch's
-        protection answer, False for an unprotected branch. A POST of a ruleset creates it, its rules
-        given on the default branch."""
+        answer); limits, the bypass list of ruleset 0, agent limits (None: no such ruleset), which a
+        POST's numbering leaves out: its pull_request rule's parameters approval (None: no such rule),
+        then its further rule types limit_rules, given on the branch while limit_enforcement is active;
+        protection, overriding fields of the branch's protection answer, False for an unprotected branch.
+        A POST of a ruleset creates it, its rules given on the default branch."""
         answer = self.answers[f"/repos/{repo}"]
         answer.update(default_branch=branch, allow_merge_commit=True, allow_squash_merge=False,
                       allow_rebase_merge=False, allow_auto_merge=False, delete_branch_on_merge=True, has_issues=True)
@@ -785,9 +791,12 @@ sys.exit(answer["status"])
         for name in [name for name, value in answer.items() if value is None]:
             del answer[name]
         quoted = urllib.parse.quote(branch, safe="")
+        limit = [] if approval is None else [{"type": "pull_request", "parameters": dict(approval)}]
+        limit += [{"type": kind} for kind in limit_rules]
         self.answers[f"/repos/{repo}/rules/branches/{quoted}"] = [
             {"type": kind, "parameters": {}, "ruleset_id": 1} for kind in rules] + [
-            {"type": "update", "parameters": {}, "ruleset_id": 0} for _ in [limits] if limits is not None] + [
+            {"type": rule["type"], "parameters": rule.get("parameters", {}), "ruleset_id": 0} for rule in limit
+            if limits is not None and limit_enforcement == "active"] + [
             {"type": "required_status_checks", "ruleset_id": 1,
              "parameters": {"required_status_checks": [{"context": name} for name in reported]}}]
         self.answers[f"/repos/{repo}/rulesets/1"] = {"id": 1, "source_type": "Repository", **({} if bypass is None else {
@@ -795,8 +804,8 @@ sys.exit(answer["status"])
         self.answers.pop(f"/repos/{repo}/rulesets/0", None)
         if limits is not None:
             self.answers[f"/repos/{repo}/rulesets/0"] = {
-                "id": 0, "name": "agent limits", "source_type": "Repository", "enforcement": "active",
-                "target": "branch", "bypass_actors": list(limits), "rules": [{"type": "update"}],
+                "id": 0, "name": "agent limits", "source_type": "Repository", "enforcement": limit_enforcement,
+                "target": "branch", "bypass_actors": list(limits), "rules": limit,
                 "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}}
             self.server.puts[f"/repos/{repo}/rulesets/0"] = lambda data: self.update_ruleset(repo, 0, data)
         self.answers[f"/repos/{repo}/branches/{quoted}"] = {"name": branch, "protected": True,
