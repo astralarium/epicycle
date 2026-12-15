@@ -395,6 +395,23 @@ class EssentialsTest(KitTest):
         self.assertIn("The kit runs on git 2.39 or later and Python 3.9 or later; with the agents' app configured, "
                       "also `openssl`", development)
 
+    def test_the_bin_epc_header_has_doctor_write_nothing_in_the_workspace_or_on_the_host(self):
+        paragraph, = [p for p in header().strip().split("\n\n") if p.startswith("epc doctor\n")]
+        text = " ".join(paragraph.split())
+        self.assertIn("a check lock that refuses; it writes nothing in the workspace or on the host.", text)
+
+    def test_the_readme_states_the_lock_its_refusals_and_the_sandbox_entries(self):
+        readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
+        for said in ("Commits take the machine's check turn: a commit's check runs one at a time per user and machine",
+                     "A lock that cannot be taken refuses the commit in one line naming the fix: allow writes to the "
+                     "lock folder, or set `EPICYCLE_CACHE` to a local folder.",
+                     "The lock folder is `lock/` of `$EPICYCLE_CACHE`, else of `${XDG_CACHE_HOME:-~/.cache}/epicycle`.",
+                     "its `.claude/settings.json` holds the folder under `sandbox.filesystem.allowWrite`, and its "
+                     "`.codex/config.toml` under `sandbox_workspace_write.writable_roots`.",
+                     "`epc doctor` reports a missing entry and a lock that refuses."):
+            with self.subTest(said=said):
+                self.assertIn(said, readme)
+
 
 class UnmanagedTermTest(unittest.TestCase):
     """The kit's name for a repo whose default branch holds no epicycle.json."""

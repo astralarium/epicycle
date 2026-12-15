@@ -8,10 +8,15 @@ At the workspace root:
                             outside it
   CLAUDE.md                 imports AGENTS.md
   .claude/settings.json     the guard hook, `epc guard`, a SessionStart hook appending
-                            `epc agent env` to CLAUDE_ENV_FILE, and the deny and ask entries
+                            `epc agent env` to CLAUDE_ENV_FILE, the deny and ask entries, and the
+                            lock folder's absolute path under sandbox.filesystem.allowWrite
   .claude/shims/gh          the gh shim: runs gh with the token of the agents' app for the
                             command's repo, through the kit tree's epicycle.agent
   .codex/hooks.json         the guard hook, `epc guard`
+  .codex/config.toml        the lock folder's absolute path under
+                            sandbox_workspace_write.writable_roots: a table of its own, added
+                            where no line names sandbox_workspace_write; a file naming it stays
+                            as it is, its missing entry reported with the entry to add
   .claude/skills, .agents/skills, .claude/agents
                             links to the skills and agents of the kit tree the workspace pins
                             (its version folder, or the primary checkout for main), and to each
@@ -24,8 +29,10 @@ At the workspace root:
 A rerun changes only what differs. The user's own text, entries and files stay: a name the user's
 own file holds, a name two repos share and a repo's name the kit takes stay unlinked, each
 reported. The harness claims a link alone whose target is one it writes; it writes through no
-link and leaves a link in a harness file's or folder's place as it is, reported. A dry run
-(`epc doctor`) changes nothing and names each piece a write would change.
+link and leaves a link in a harness file's or folder's place as it is, reported. The lock folder,
+`lock/` of the cache folder (lib/epicycle/lock.py), is created where missing. A dry run
+(`epc doctor`) changes nothing and names each piece a write would change, each missing sandbox
+entry among them.
 """
 
 import json
@@ -33,7 +40,7 @@ import os
 import re
 from pathlib import Path
 
-from . import check, config, hooks, launcher, layout
+from . import check, config, hooks, launcher, layout, lock
 
 # The kit holding this module: lib/epicycle/harness.py.
 KIT = Path(__file__).resolve().parent.parent.parent
@@ -50,6 +57,10 @@ CHECKOUT_GUARDS = ('"$CLAUDE_PROJECT_DIR"/.epicycle/bin/guard-git-command',
 REPLACED_GUARDS = (*CHECKOUT_GUARDS, "epc guard")
 CLAUDE_SETTINGS = ".claude/settings.json"
 CODEX_HOOKS = ".codex/hooks.json"
+CODEX_CONFIG = ".codex/config.toml"
+# The Codex table and key holding the lock folder, read in .codex/config.toml as text.
+CODEX_TABLE = "sandbox_workspace_write"
+CODEX_ROOTS = "writable_roots"
 # The SessionStart hook giving a Claude session the exports of epc agent env.
 ENV_HOOK = 'epc agent env >> "$CLAUDE_ENV_FILE"'
 GH_SHIM = ".claude/shims/gh"
@@ -245,6 +256,33 @@ def settings_gaps(data, claude):
         present = allowed.get(kind) if isinstance(allowed.get(kind), list) else []
         gaps += [f"lacks the permissions.{kind} entry {entry}" for entry in wanted if entry not in present]
     return gaps
+
+
+def lock_folder():
+    """The lock folder, `lock/` of the cache folder, as an absolute real path."""
+    return lock.lock_paths()[0]
+
+
+def allow_writes(data, rel):
+    """sandbox.filesystem.allowWrite of the Claude settings data, created where missing."""
+    sandbox = member(data, "sandbox", dict, rel, {})
+    filesystem = member(sandbox, "filesystem", dict, f"{rel}: sandbox", {})
+    return member(filesystem, "allowWrite", list, f"{rel}: sandbox.filesystem", [])
+
+
+def codex_roots_line(folder):
+    return f"{CODEX_ROOTS} = [{toml_string(str(folder))}]"
+
+
+def codex_roots_lines(text):
+    """The lines of the Codex config text naming writable_roots, comments left out."""
+    return [line for line in text.splitlines() if CODEX_ROOTS in line and not line.lstrip().startswith("#")]
+
+
+def codex_holds(text, folder):
+    """A writable_roots line of the Codex config text holds folder as a TOML string."""
+    spellings = (toml_string(str(folder)), f"'{folder}'")
+    return any(s in line for line in codex_roots_lines(text) for s in spellings)
 
 
 def json_text(data, before):
@@ -552,6 +590,47 @@ class Harness:
             elif not text or json.loads(text) != data:
                 self.write_file(path, json_text(data, text))
 
+    def sandbox(self):
+        """The lock folder, created, and its entry in Claude's and Codex's sandbox settings."""
+        folder = lock_folder()
+        if not self.dry:
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+            except OSError as error:
+                self.note(f"cannot create the lock folder {folder}: {error.strerror or error}; create it")
+        path = self.root / CLAUDE_SETTINGS
+        if self.folder(str(Path(CLAUDE_SETTINGS).parent)) is not None and self.writable(path):
+            text, data = read_json(path, CLAUDE_SETTINGS)
+            allowed = allow_writes(data, CLAUDE_SETTINGS)
+            if str(folder) not in allowed:
+                allowed.append(str(folder))
+                if self.dry:
+                    if text:
+                        self.stale.append(f"{CLAUDE_SETTINGS} lacks the sandbox.filesystem.allowWrite entry {folder}")
+                else:
+                    self.write_file(path, json_text(data, text))
+        path = self.root / CODEX_CONFIG
+        if self.folder(str(Path(CODEX_CONFIG).parent)) is None or not self.writable(path):
+            return
+        try:
+            text = path.read_text(encoding="utf-8") if path.is_file() else ""
+        except (OSError, UnicodeDecodeError) as error:
+            raise Failure(f"{CODEX_CONFIG} is no text file epc can read: {error}")
+        if any(CODEX_TABLE in line for line in text.splitlines()):
+            if not codex_holds(text, folder):
+                add = (f"`{toml_string(str(folder))}` to its {CODEX_ROOTS}" if codex_roots_lines(text)
+                       else f"to {CODEX_TABLE} `{codex_roots_line(folder)}`")
+                self.note(f"{CODEX_CONFIG} names {CODEX_TABLE} and lacks the lock folder in its {CODEX_ROOTS}; "
+                          f"the harness leaves it as it is: add {add}")
+            return
+        table = f"[{CODEX_TABLE}]\n{codex_roots_line(folder)}\n"
+        if self.dry and path.is_file():
+            self.stale.append(f"{CODEX_CONFIG} lacks the table [{CODEX_TABLE}] holding the lock folder {folder} in "
+                              f"{CODEX_ROOTS}")
+            return
+        self.write_file(path, text + ("\n" if text and not text.endswith("\n") else "") + ("\n" if text.strip() else "")
+                        + table)
+
     def ignores(self):
         for rel in IGNORES:
             path = self.root / rel
@@ -586,6 +665,7 @@ class Harness:
         self.agents_md()
         self.claude_md()
         self.settings()
+        self.sandbox()
         self.gh_shim()
         self.ignores()
         self.vscode()

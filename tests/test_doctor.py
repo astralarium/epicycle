@@ -353,8 +353,12 @@ class AppTest(HostCase):
     def test_epc_doctor_names_openssl_missing_from_path_where_an_app_is_configured_and_leaves_it_unnamed_without_one(self):
         tools = self.dir / "tools"
         tools.mkdir()
-        for name, path in (("git", shutil.which("git")), ("python3", sys.executable)):
+        for name, path in (("git", shutil.which("git")), ("python3", sys.executable),
+                           ("dirname", shutil.which("dirname")), ("true", shutil.which("true"))):
             (tools / name).symlink_to(path)
+        # The tests' epc, which finds its lib through dirname, serves doctor's `epc lock -- true`.
+        (tools / "epc").write_text(f'#!/bin/sh\nexec "{test_epicycle.KIT_BIN / "epc"}" "$@"\n')
+        (tools / "epc").chmod(0o755)
         self.env = dict(self.env, PATH=str(tools))
         self.assertNotIn("openssl", self.epc(self.ws, "doctor").stdout)
         self.configure()

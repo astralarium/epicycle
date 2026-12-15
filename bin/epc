@@ -53,8 +53,9 @@ epc update [<version>]
 epc doctor
 epc host setup [--dry-run | --yes]
   Doctor names each missing or stale piece of the workspace, the primary checkouts, the agents' app
-  and the host settings of adopted repos and forks; it writes nothing. Host setup applies those
-  settings once confirmed; --dry-run prints each change, --yes makes them unasked.
+  and the host settings of adopted repos and forks, and a check lock that refuses; it writes nothing
+  in the workspace or on the host. Host setup applies those settings once confirmed; --dry-run
+  prints each change, --yes makes them unasked.
 
 epc worktree add (<item> | <branch>) [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
   Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers (default: all;
@@ -376,6 +377,7 @@ import json  # noqa: E402
 import re  # noqa: E402
 import shlex  # noqa: E402
 import shutil  # noqa: E402
+import signal  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 
@@ -1269,6 +1271,33 @@ def report(problems, notices, ok):
     return 1 if problems else 0
 
 
+# Seconds doctor's take of the check turn runs: a take still waiting then has a working lock.
+LOCK_WAIT = 2
+
+
+def lock_problems():
+    """The refusal of `epc lock -- true`, the launcher on PATH taking the check turn, in one line; none
+    for a take that runs, or still waits after LOCK_WAIT seconds, which doctor ends."""
+    try:
+        take = subprocess.Popen(["epc", "lock", "--", "true"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True)
+    except OSError as error:
+        return [f"the check lock: cannot run epc from PATH: {error.strerror or error}; install it: {kit_hooks.INSTALL}"]
+    try:
+        err = take.communicate(timeout=LOCK_WAIT)[1]
+    except subprocess.TimeoutExpired:
+        return []
+    finally:
+        if take.poll() is None:
+            with contextlib.suppress(OSError):
+                os.killpg(take.pid, signal.SIGTERM)
+            take.communicate()
+    if take.returncode == 0:
+        return []
+    lines = [line.strip() for line in err.splitlines() if line.strip()]
+    return [f"the check lock refuses: {lines[-1] if lines else f'epc lock -- true exited {take.returncode}'}"]
+
+
 def pin_label(version, commit):
     return f"{version} ({short(commit)})" if isinstance(commit, str) and commit else str(version)
 
@@ -1283,6 +1312,7 @@ def doctor():
             raise Failure("examines a checkout; run it inside one")
         return report(checkout_problems(workspace, place.root), [], pin_label(*launcher.read_pin(place.root)))
     problems, notices = workspace_doctor(workspace)
+    problems += lock_problems()
     pinned = pin_label(workspace.version, workspace.commit)
     return report(problems, notices, "the kit's working tree" if workspace.version == layout.MAIN else pinned)
 
