@@ -394,13 +394,9 @@ ALLOWED = [
     "git push origin +epic/01-data",
     "git config pull.rebase true",
     "git config core.hooksPath /dev/null",
-    "epc host setup",
-    "epc host setup -h",
-    "epc host setup --dry-run",
-    "epc host setup --yes",
-    "epc --kit 0.2.0 host setup",
-    ".epicycle/main/bin/epc host setup --yes",
     "epc doctor",
+    "epc doctor -h",
+    "epc doctor --fix --help",
 ]
 
 # (want, checkout, command): 2 blocked, 0 allowed.
@@ -1070,12 +1066,35 @@ class RuleTest(unittest.TestCase):
         self.assert_verdicts([(0, command, cwd) for cwd in self.checkouts()
                               for command in ("gh pr edit 12 --body x", "gh pr close 12", "gh issue close 3")])
 
-    def test_the_guard_passes_epc_host_setup_in_each_form(self):
-        for command in ("epc host setup", "epc host setup --dry-run", "epc host setup --yes",
-                        "epc --kit 0.2.0 host setup --yes", ".epicycle/main/bin/epc host setup"):
-            for cwd in self.checkouts():
-                with self.subTest(command=command, cwd=cwd):
-                    self.assertEqual(judged(command, cwd).returncode, 0)
+    def assert_doctor_fix_blocked(self, commands):
+        for command in commands:
+            for cwd in (*self.checkouts(), WS, SITE, PLAIN):
+                with self.subTest(command=command, cwd=cwd.name):
+                    result = judged(command, cwd)
+                    self.assertEqual(result.returncode, 2, command)
+                    self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+                    self.assertIn("epc doctor --fix changes repository settings on the host, the user's; ask the "
+                                  "user to run it in a terminal outside the agent session", result.stderr)
+
+    def test_the_guard_blocks_epc_doctor_fix_and_epc_doctor_fix_yes_in_every_checkout_naming_the_repository_settings_as_the_users_and_the_users_run_in_a_terminal_outside_the_agent_session(
+            self):
+        self.assert_doctor_fix_blocked(("epc doctor --fix", "epc doctor --fix --yes", "epc doctor --yes --fix"))
+
+    def test_the_guard_blocks_epc_doctor_fix_behind_kit_by_a_path_to_bin_epc_and_after_cd_or_env(self):
+        self.assert_doctor_fix_blocked(("epc --kit 1.2.0 doctor --fix", "epc --kit=main doctor --fix --yes",
+                                        "../../.epicycle/main/bin/epc doctor --fix",
+                                        "cd /tmp && epc doctor --fix", "env A=1 epc doctor --fix --yes"))
+
+    def test_the_guard_passes_epc_doctor_epc_doctor_h_and_epc_doctor_fix_help(self):
+        self.assert_verdicts([(0, command, cwd) for cwd in (*self.checkouts(), WS, PLAIN) for command in (
+            "epc doctor", "epc doctor -h", "epc doctor --fix --help", "epc --kit 1.2.0 doctor --fix -h")])
+
+    def test_the_guard_passes_a_command_holding_epc_doctor_fix_as_text(self):
+        self.assert_verdicts([(0, command, cwd) for cwd in (TASK, PLAIN) for command in (
+            "echo epc doctor --fix", "grep -r 'epc doctor --fix' .", "git commit -m 'docs: name epc doctor --fix'")])
+
+    def test_no_test_of_the_guard_names_epc_host_setup(self):
+        self.assertNotIn(" ".join(("epc", "host", "setup")), Path(__file__).read_text())
 
     def test_the_guard_passes_epc_setup_in_each_mode_a_heredoc_of_json_included(self):
         answers = '{"repos": {"app": {"adopt": {"check": "make test && git status"}}}}'
@@ -1209,12 +1228,20 @@ class ConventionsTest(unittest.TestCase):
     def block(self):
         return (ROOT / "blocks" / "conventions.md").read_text()
 
-    def test_the_conventions_block_has_the_agent_run_epc_host_setup_only_after_the_user_confirms_the_dry_runs_changes_and_names_it_in_no_guard_line(self):
-        text = " ".join(self.block().split())
-        self.assertIn("`epc host setup` applies them on the user's word alone: run `epc host setup --dry-run`, show "
-                      "the user its changes, and once the user confirms them, run `epc host setup --yes`.", text)
-        guard_line, = [item for item in self.block().split("\n- ") if item.startswith("The agent guard blocks")]
-        self.assertNotIn("host setup", guard_line)
+    def test_the_conventions_block_names_epc_doctor_fix_among_the_guards_blocks_the_repository_settings_the_users_run_in_a_terminal_outside_the_agent_session(
+            self):
+        guard_line, = [" ".join(item.split()) for item in self.block().split("\n- ")
+                       if item.startswith("The agent guard blocks")]
+        self.assertIn("(the merge and its approval are the user's: `epc pr ready <n>`); `epc doctor --fix` (the "
+                      "repository settings are the user's: ask the user to run it in a terminal outside the agent "
+                      "session); `gh pr create` without `--draft`;", guard_line)
+
+    def test_the_conventions_block_has_epc_doctor_name_each_setting_that_differs_and_the_user_run_epc_doctor_fix_in_a_terminal_outside_the_agent_session(
+            self):
+        self.assertIn("- The remote's branch protection keeps `main`; the settings the kit expects: the kit's "
+                      "`DEVELOPMENT.md`, Repository settings. `epc doctor` names each that differs; `epc doctor --fix` "
+                      "applies them, run by the user in a terminal outside the agent session.",
+                      " ".join(self.block().split()))
 
     def test_the_conventions_block_and_the_kits_agents_md_hold_the_same_text(self):
         marker = "<!-- epicycle:conventions -->\n"
