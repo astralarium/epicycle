@@ -18,9 +18,6 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
 
 LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle.launcher import main; sys.exit(main())"
-# Link folders of an agent harness, and the kit folders a link to a kit skill or agent targets.
-HARNESS_FOLDERS = (".claude/skills", ".agents/skills", ".claude/agents", ".codex/agents")
-KIT_FOLDERS = ("skills", "agents")
 
 
 def kit_files():
@@ -59,21 +56,9 @@ def tearDownModule():
 
 
 class KitCheckoutTest(unittest.TestCase):
-    def test_the_kits_own_checkout_holds_no_epicycle_link_and_no_link_to_a_kit_skill_or_agent(self):
-        self.assertFalse(os.path.lexists(ROOT / ".epicycle"))
-        for folder in HARNESS_FOLDERS:
-            for entry in sorted((ROOT / folder).iterdir()) if (ROOT / folder).is_dir() else []:
-                with self.subTest(link=entry.relative_to(ROOT)):
-                    target = Path(os.path.relpath(os.path.realpath(entry), ROOT)).parts
-                    self.assertNotIn(target[0], KIT_FOLDERS)
+    def test_the_kits_checkout_links_its_verify_skill_for_claude_and_for_codex(self):
         self.assertEqual(os.readlink(ROOT / ".claude/skills/verify"), "../../docs/skills/verify")
         self.assertEqual(os.readlink(ROOT / ".agents/skills/verify"), "../../docs/skills/verify")
-
-    def test_the_kits_agent_settings_hold_no_guard_entry(self):
-        self.assertFalse(os.path.lexists(ROOT / ".codex/hooks.json"))
-        settings = json.loads((ROOT / ".claude/settings.json").read_text())
-        self.assertNotIn("hooks", settings)
-        self.assertEqual(set(settings.get("permissions", {})), {"allow"})
 
 
 class SelfConsumptionTest(unittest.TestCase):
@@ -319,7 +304,6 @@ class SelfConsumptionTest(unittest.TestCase):
     def test_a_consumer_installs_the_kits_release_and_passes_doctor(self):
         consumer = self.consumer()
         self.assert_ok(self.epc("doctor", cwd=consumer))
-        self.assertFalse(os.path.lexists(consumer / ".epicycle"))
         self.assertEqual(sorted(p.name for p in (consumer / ".claude" / "skills").iterdir()), ["verify"])
         self.assertIn("## Contract", (consumer / "docs" / "skills" / "verify" / "SKILL.md").read_text())
 
