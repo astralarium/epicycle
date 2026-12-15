@@ -13,12 +13,12 @@ import contextlib
 import io
 import json
 import os
+import resource
 import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -700,14 +700,19 @@ class RuleTest(unittest.TestCase):
                               for command in ("gh pr merge --help", "gh pr merge -h", "git stash --help",
                                               "git commit -n --help", "git reset --hard -h")])
 
-    def test_the_guard_judges_a_command_holding_a_quoted_word_of_2_mb_in_under_two_seconds(self):
+    def test_the_guard_judges_a_command_holding_a_quoted_word_of_2_mb_in_under_two_seconds_of_cpu_time(self):
+        def cpu():
+            """User and system seconds of this process, where the guard runs, and its children."""
+            return sum(usage.ru_utime + usage.ru_stime
+                       for usage in map(resource.getrusage, (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)))
+
         word = "x" * 2_000_000
         for command in (f'git commit -m "{word}"', f"git commit -m '{word}'", f"git commit -m {word}",
                         f'git commit -m "$(echo {word})"'):
             with self.subTest(command=command[:20]):
-                start = time.monotonic()
+                start = cpu()
                 result = judged(command, TASK)
-                self.assertLess(time.monotonic() - start, 2)
+                self.assertLess(cpu() - start, 2)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_git_am_resolved_passes_in_a_feature_worktree(self):

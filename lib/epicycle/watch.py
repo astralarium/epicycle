@@ -4,11 +4,12 @@ per change, then `since <time>`, and exits 0.
 A change: a state (merged, closed, reopened, ready, draft), the assignees, a box checked under Needs
 attention, a comment, review or review comment by an author with write access, a PR's pending checks
 finished, a new item by an author with write access. A body edit alone is none. Each change has its
-writer: a comment's or review's author, a state or assignee change's event actor, a box's editor in
-the body's edit history, an item's author for its opening. A change the agents' bot made is left
-out; a line of another bot's change names the bot. With the agents' app, a change by another bot whose
-app's owner has write access counts only on a feature the agents' bot owns, its feature issue's Owner
-line naming that bot, and on that feature's base: each one's feature issue and the PRs whose Closes or
+writer: a comment's or review's author, a state change's event actor, an assignee change's assigner,
+a box's editor in the body's edit history, an item's author for its opening. A box is matched across
+edits by its name where it has one, else by its text. A change the agents' bot made is left out; a
+line of another bot's change names the bot. With the agents' app, a change by another bot whose app's
+owner has write access counts only on a feature the agents' bot owns, its feature issue's Owner line
+naming that bot, and on that feature's base: each one's feature issue and the PRs whose Closes or
 Feature line names it. A feature issue's Owner line naming the agents' bot at the start or in an edit
 since, and another login at the lists, is the change `owner <login>`, `owner none` where the line goes,
 its writer the editor who last changed the line; with --pr, the feature issue each PR's Closes or
@@ -31,10 +32,10 @@ stamped later is read through its events and edit history up to then, and the re
 next lists. A repo's start read may answer after the second of the first answer; the first lists
 then also read its start items' events dated from the next second on. --since moves the start back:
 for each item stamped from that time on, its comments, reviews and events dated from then on count,
-as does each Needs attention box its body's edit history shows unchecked then and checked at the
-lists, and checks finished since. The last line's time is where a following `epc watch --since`
-resumes. The interval starts at 30 s and lengthens to 5 min over an hour of quiet. Network errors,
-server errors and rate limits are retried; another host failure exits 1.
+as does each Needs attention box its body's edit history shows unchecked or absent then and checked
+at the lists, and checks finished since. The last line's time is where a following
+`epc watch --since` resumes. The interval starts at 30 s and lengthens to 5 min over an hour of
+quiet. Network errors, server errors and rate limits are retried; another host failure exits 1.
 
 Usage: epc watch [--pr <item>...] [-R <owner>/<repo>] [--since <time>]
   without --pr: every repo of the workspace, else the checkout's, -R naming one repo alone;
@@ -115,15 +116,27 @@ def body_at(current, edits, time):
     return (before[-1] if before else edits[0]).body if edits else current
 
 
+def box_key(text):
+    """The key matching a Needs attention box across edits: its name, else its text."""
+    return body.name_of(text) or text
+
+
+def newly_checked(then, now):
+    """The texts of the Needs attention boxes checked in body now and unchecked or absent in body then,
+    sorted."""
+    held = {box_key(text) for text in body.boxes(then)[1]}
+    return sorted(text for text in body.boxes(now)[1] if box_key(text) not in held)
+
+
 def checkers(edits, upper):
-    """Needs attention box text -> the editor of the last edit before upper checking it; edits oldest
+    """Needs attention box key -> the editor of the last edit before upper checking it; edits oldest
     first."""
     out, held = {}, set()
     for edit in edits:
         if edit.time >= upper:
             break
-        checked = body.boxes(edit.body)[1]
-        out.update((text, edit.editor) for text in checked - held)
+        checked = {box_key(text) for text in body.boxes(edit.body)[1]}
+        out.update((key, edit.editor) for key in checked - held)
         held = checked
     return out
 
@@ -299,16 +312,16 @@ class Watch:
         changes = [self.by(what, writer) for what in whats
                    for writer in [actor for change, actor in made if change == what] or [None]]
         if self.trusted(details, details.author):
-            checked = body.boxes(before.body)[0] & body.boxes(details.body)[1]
+            checked = newly_checked(before.body, details.body)
             if checked:
                 by = checkers(self.session.body_edits(details.repo, details.number, self.began)[1], upper)
-                changes += [self.by(f"checked {text}", by.get(text)) for text in sorted(checked)]
+                changes += [self.by(f"checked {text}", by.get(box_key(text))) for text in checked]
         return changes
 
     def read_through(self, details, lower, upper, boxes):
         """(what, writer) of each change dated from lower to upper, read through the item's opening and
-        events; with boxes, also the Needs attention boxes its body's edit history shows unchecked at
-        lower and checked at upper."""
+        events; with boxes, also the Needs attention boxes its body's edit history shows newly checked
+        from lower to upper."""
         opener = self.trusted(details, details.author)
         changes = [(f"opened by {details.author}", details.author)] if opener and lower <= details.created < upper \
             else []
@@ -317,9 +330,9 @@ class Watch:
         changes += [self.by(what, writer) for what, writer in made if not (what == "closed" and merged)]
         if boxes and opener and details.created < lower:
             current, edits = self.session.body_edits(details.repo, details.number, lower)
-            then, now = (body.boxes(body_at(current, edits, time)) for time in (lower, upper))
             by = checkers(edits, upper)
-            changes += [self.by(f"checked {text}", by.get(text)) for text in sorted(then[0] & now[1])]
+            changes += [self.by(f"checked {text}", by.get(box_key(text)))
+                        for text in newly_checked(*(body_at(current, edits, time) for time in (lower, upper)))]
         return changes
 
     def handed(self, details, start, lower, upper):

@@ -862,9 +862,12 @@ class GitHub:
         return data.get("role_name") in self.WRITE_ROLES or data.get("permission") in self.WRITE_ROLES
 
     def event(self, data):
+        """The Event of an events entry; an assignment's actor is its assignee, its author its assigner."""
         rename = data.get("rename") or {}
-        return Event(data.get("event", ""), data.get("created_at", ""),
-                     (rename.get("from", ""), rename.get("to", "")) if rename else (), login(data.get("actor")))
+        kind = data.get("event", "")
+        author = (data.get("assigner") if kind in ("assigned", "unassigned") else None) or data.get("actor")
+        return Event(kind, data.get("created_at", ""),
+                     (rename.get("from", ""), rename.get("to", "")) if rename else (), login(author))
 
     def check_run(self, data):
         if data.get("status") != "completed":
