@@ -3,6 +3,9 @@ and `cancel`: feature and task folders at the layout's paths, each checkout with
 its creation and its teardown before its removal; a task lands on its feature branch as one commit,
 a base's new commits as one merge commit.
 
+Each check epc runs, and a landing's or a merge's commit whose hook runs the check, takes the
+machine's check turn through `epc lock`, the launcher found as epc on PATH.
+
 A feature worktree sits at <ws>/<branch folder>/<repo> on its branch, created from its base after
 a fetch; its base and peer choice go to the branch's config. The task <repo>#<n>.<k> has its
 worktree at <ws>/.tasks/<branch folder>/<repo>-<n>.<k>/<repo> on
@@ -29,9 +32,13 @@ import contextlib
 import functools
 import os
 import re
+import select
 import shlex
+import shutil
 import subprocess
 import sys
+import threading
+import time
 import urllib.parse
 from pathlib import Path
 
@@ -58,6 +65,17 @@ PUSH_TOKEN = "EPICYCLE_PUSH_TOKEN"
 # git's credential helper giving the token of PUSH_TOKEN as an installation token's password.
 HELPER = (f'!f() {{ if [ "$1" = get ]; then echo username=x-access-token; echo "password=${PUSH_TOKEN}"; fi; }}; '
           "f")
+# epc lock's exit status of a refusal, the command unrun.
+TURN_REFUSED = 75
+# The shell epc lock runs a check in, the check its one argument: the check's own exit status 75 becomes 1.
+CHECK_SHELL = '/bin/sh -c "$1"; status=$?; [ "$status" -ne 75 ] || status=1; exit "$status"'
+# The shell epc lock runs a commit in, git's arguments its own: git's stderr joins its stdout.
+COMMIT_SHELL = '"$@" 2>&1; status=$?; [ "$status" -ne 75 ] || status=1; exit "$status"'
+# Seconds the last complete line of epc lock's stderr waits before it shows: a refusal's line, the
+# launcher exiting at once, shows in its failure alone.
+HOLD = 0.2
+# Seconds epc reads epc lock's pipes once the launcher exits.
+DRAIN = 1.0
 
 
 def worktree_name(branch, task=None):
@@ -1254,24 +1272,149 @@ class CheckFailed(Failure):
     """A check that ran and failed."""
 
 
+class TurnRefused(Failure):
+    """A check or commit that took no check turn: epc lock refused it, or PATH holds no epc."""
+
+
+class Relay:
+    """The copy of the bytes of pipe, a file, to sink as they come, a last complete line held back until
+    more comes or HOLD seconds pass.
+
+    held   the line held back, b"" for none
+    last   the last line read
+    shown  whether last went to sink
+    """
+
+    def __init__(self, pipe, sink):
+        self.pipe, self.sink = pipe, sink
+        self.held, self.last, self.shown = b"", b"", False
+
+    def write(self, data):
+        self.sink.write(data)
+        self.sink.flush()
+
+    def run(self):
+        """Copies to the pipe's end."""
+        while True:
+            fd = self.pipe.fileno()
+            if not select.select([fd], [], [], HOLD if self.held else None)[0]:
+                self.write(self.held)
+                self.held, self.shown = b"", True
+                continue
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                return
+            data = self.held + chunk
+            lines = [line for line in data.splitlines() if line.strip()]
+            if lines:
+                self.last = lines[-1]
+            self.held = b""
+            if data.endswith(b"\n"):
+                cut = data.rfind(b"\n", 0, len(data) - 1) + 1
+                data, self.held = data[:cut], data[cut:]
+            self.shown = not self.held.strip()
+            self.write(data)
+
+
+def collect(pipe, chunks):
+    """Appends to chunks the bytes of pipe, a file, as they come, to its end."""
+    while True:
+        chunk = os.read(pipe.fileno(), 65536)
+        if not chunk:
+            return
+        chunks.append(chunk)
+
+
+def reading(pipe, target, *args):
+    """(pipe, target run on a daemon thread with args)."""
+    thread = threading.Thread(target=target, args=args, daemon=True)
+    thread.start()
+    return pipe, thread
+
+
+def in_turn(shell, args, checkout, env, capture=False):
+    """Runs `epc lock -- sh -c <shell> sh <args>` from checkout with env, the launcher found as epc on env's
+    PATH, its stderr shown as it comes, a refusal's line held back for its failure; once the launcher exits,
+    its pipes are read DRAIN seconds more at most, so a process the command leaves running holds nothing.
+    (its exit status, its stdout where capture, else None, the last line of its stderr, whether that line
+    showed). Refuses where PATH holds no epc."""
+    epc = shutil.which("epc", path=env.get("PATH", os.defpath))
+    if epc is None:
+        raise TurnRefused(f"epc is missing from PATH; install it: {hooks.INSTALL}")
+    sys.stdout.flush()
+    sys.stderr.flush()
+    process = subprocess.Popen([epc, "lock", "--", "sh", "-c", shell, "sh", *args], cwd=checkout, env=env,
+                               stdout=subprocess.PIPE if capture else None, stderr=subprocess.PIPE)
+    relay, out = Relay(process.stderr, sys.stderr.buffer), []
+    readers = [reading(process.stderr, relay.run)]
+    if capture:
+        readers.append(reading(process.stdout, collect, process.stdout, out))
+    status = process.wait()
+    deadline = time.monotonic() + DRAIN
+    for pipe, reader in readers:
+        reader.join(max(0.0, deadline - time.monotonic()))
+        if not reader.is_alive():
+            pipe.close()
+    held = relay.held
+    if status != TURN_REFUSED and held and not readers[0][1].is_alive():
+        relay.write(held)
+    output = b"".join(out).decode(errors="replace") if capture else None
+    return status, output, relay.last.decode(errors="replace").strip(), relay.shown
+
+
+def refused(what, line, seen):
+    """The refusal of what, epc lock's turn refused: the launcher's line, else, where that line showed
+    already, a pointer to it; else its exit status."""
+    if line and seen:
+        return TurnRefused(f"epc lock refused {what}: its line above")
+    return TurnRefused(f"epc lock refused {what}: {line or f'exit {TURN_REFUSED}'}")
+
+
+def check_in_turn(command, checkout):
+    """Runs the check command from checkout in the machine's check turn, through epc lock, with the
+    environment of a check. A failing check raises CheckFailed; a refusal by the lock, or PATH holding no
+    epc, TurnRefused."""
+    status, _, line, seen = in_turn(CHECK_SHELL, [command], checkout, config.project_env())
+    if status == TURN_REFUSED:
+        raise refused(f"the check `{command}`", line, seen)
+    if status != 0:
+        raise CheckFailed(f"the check `{command}` failed (exit {status})")
+
+
+def landing_commit(checkout, args, env, turn):
+    """Runs git args in checkout, printed first as shown prints it, env's variables added to git's
+    environment; turn: through epc lock, git's output shown on failure alone. A failing git raises
+    Failure with its output; a refusal by the lock TurnRefused."""
+    if not turn:
+        return shown(*args, cwd=checkout, echo=True, env=env)
+    command = shlex.join(["git", "-C", str(checkout), *args])
+    print(command)
+    status, out, line, seen = in_turn(COMMIT_SHELL, ["git", *args], checkout, dict(config.project_env(), **env),
+                                      capture=True)
+    if status == TURN_REFUSED:
+        raise refused("the commit", line, seen)
+    if status != 0:
+        raise Failure(f"{command}: {out.strip()}")
+    return out.strip()
+
+
 def run_check(ws, repo, checkout, always=False, kind="commit"):
-    """Runs the check.<kind>, commit or merge, of the checkout of repo at checkout where the commit's
-    pre-commit hook leaves it out, or always; warns where it holds no check. A failing check raises
-    CheckFailed."""
+    """Runs the check.<kind>, commit or merge, of the checkout of repo at checkout in the machine's check
+    turn where the commit's pre-commit hook leaves it out, or always; warns where it holds no check. A
+    failing check raises CheckFailed. Returns whether the commit's hook runs the check in its place, the
+    commit then taking the turn."""
     try:
         command = getattr(config.checkout_commands(ws, repo, checkout), f"check_{kind}")
     except config.ConfigError as error:
         raise Failure(f"cannot read the {layout.CONFIG} of {checkout}: {error}") from None
     if command is None:
         config.warn_no_check("epc", repo, checkout)
-        return
+        return False
     if not always and hook_checks(checkout):
-        return
+        return True
     print(f"epc: running the check `{command}` in {checkout}")
-    sys.stdout.flush()
-    status = subprocess.run(command, shell=True, cwd=checkout, env=config.project_env()).returncode
-    if status != 0:
-        raise CheckFailed(f"the check `{command}` failed (exit {status})")
+    check_in_turn(command, checkout)
+    return False
 
 
 def build(ws, repo, primary, checkout, feature, branch, paragraphs, writer):
@@ -1290,9 +1433,9 @@ def build(ws, repo, primary, checkout, feature, branch, paragraphs, writer):
     if patch_id(checkout, raw("diff-index", "-p", "-U0", "--binary", "--cached", "HEAD", cwd=checkout)) != wanted:
         raise Failure(f"the change {branch} makes on {feature} differs from the task's own, "
                       f"{start[:12]}..{branch}")
-    run_check(ws, repo, checkout)
-    shown("commit", "-q", *(arg for text in paragraphs for arg in ("-m", text)), cwd=checkout, echo=True,
-          env=writer.author_env())
+    turn = run_check(ws, repo, checkout)
+    landing_commit(checkout, ["commit", "-q", *(arg for text in paragraphs for arg in ("-m", text))],
+                   writer.author_env(), turn)
     return git("rev-parse", "HEAD", cwd=checkout)
 
 
@@ -1639,8 +1782,8 @@ def merge(feature, base=None, repos=(), resume=False, cwd=None, abort=False):
         raise Failure(f"merging {name} into {feature} conflicts in {', '.join(conflicts)}; resolve them, then "
                       f"{then}; to drop it: epc worktree merge --abort {shlex.quote(feature)}") from None
     try:
-        run_check(ws, repo, checkout)
-        shown("commit", "-q", "--no-edit", cwd=checkout, echo=True, env=author.author_env())
+        turn = run_check(ws, repo, checkout)
+        landing_commit(checkout, ["commit", "-q", "--no-edit"], author.author_env(), turn)
     except Failure as error:
         raise Failure(f"{error}; the merge stays: fix it, then {then}") from None
     return land_merge(ws, repo, feature, True, author)
@@ -1781,6 +1924,9 @@ def check(feature, repos=(), cwd=None):
         except CheckFailed as error:
             raise Failure(f"{error} on {head[:12]} of {feature} in {repo}, which stays unchecked; land a fix, then "
                           f"rerun epc worktree check {shlex.quote(feature)}") from None
+        except TurnRefused as error:
+            raise Failure(f"{error}; {head[:12]} of {feature} in {repo} stays unchecked; rerun epc worktree check "
+                          f"{shlex.quote(feature)}") from None
         git("config", f"branch.{feature}.{CHECKED_KEY}", head, cwd=layout.path(ws, repo))
         print(f"epc: checked {feature} of {repo} at {head[:12]}")
     return 0
