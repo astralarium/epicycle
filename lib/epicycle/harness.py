@@ -402,8 +402,10 @@ class Harness:
                             replaced.add(entry.name)
                         else:
                             self.remove(entry)
-                elif is_kit_codex_agent(entry) and entry.name not in wanted:
+                elif is_kit_codex_agent(entry) and wanted.get(entry.name, ("",))[0] != "file":
                     self.remove(entry)
+                    if self.dry and entry.name in wanted:
+                        replaced.add(entry.name)
         for name, (kind, value) in sorted(wanted.items()):
             path = folder / name
             if kind == "link" and path.is_symlink() and os.readlink(path) == value:
@@ -437,8 +439,7 @@ class Harness:
                 text = None
             wanted[f"{path.stem}.toml"] = ("file", codex_agent(f"agents/{name}", text, f"{source}/agents/{name}"))
         kit = dict(wanted)
-        self.repo_entries(CODEX_AGENTS, wanted, kit, lambda entry: entry.suffix == ".toml"
-                          and not is_kit_codex_agent(entry))
+        self.repo_entries(CODEX_AGENTS, wanted, kit, lambda entry: entry.suffix == ".toml")
         self.place(CODEX_AGENTS, None, wanted)
 
     # --- AGENTS.md and CLAUDE.md

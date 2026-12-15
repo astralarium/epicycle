@@ -577,7 +577,7 @@ def install_checkout(place, requested, update):
     problems = pin_field_problems(config, pinned=True) if newest and update else []
     if problems:
         raise Failure("\n".join(f"{CONFIG}: {p}" for p in problems))
-    if newest and update and not RELEASE.fullmatch(pinned[0]):
+    if (from_pin or newest and update) and not RELEASE.fullmatch(pinned[0]):
         raise Failure(f"{CONFIG} pins {pinned[0]}, which is no release version (vMAJOR.MINOR.PATCH); "
                       "run epc update <version>")
     listed = releases.listed_releases() if newest else []
@@ -588,7 +588,7 @@ def install_checkout(place, requested, update):
     commit = releases.listed.get(version) or releases.resolve(version)
     if from_pin and pinned[1] and pinned[1] != commit:
         raise Failure(f"{version} points at {short(commit)}, but {CONFIG} pins {short(pinned[1])}")
-    notes = None  # (heading, [(release, its notes)]) for update to the newest release
+    notes = None  # [(release, its notes)] since the pin, for update to the newest release
     if newest and update:
         if pinned == [version, commit]:
             print(f"epc: already on the newest release {version} ({short(commit)})")
@@ -597,7 +597,7 @@ def install_checkout(place, requested, update):
         if since > last:
             raise Failure(f"{CONFIG} pins {pinned[0]}, past {version}, the newest release of {releases.remote}")
         after = sorted((v for v in listed if since < release_key(v) <= last), key=release_key)
-        notes = (f"since {pinned[0]}", releases.notes(after)) if after else None
+        notes = releases.notes(after) if after else None
     # The notes name the edits an update needs, so a refused update prints them too.
     try:
         folder = launcher.workspace_release(place.workspace, version, commit, releases)
@@ -610,7 +610,7 @@ def install_checkout(place, requested, update):
         return lay_out(root, update, text, config, version, commit, kit_check.kit_blocks(folder))
     finally:
         if notes:
-            print_notes(*notes)
+            print_notes(pinned[0], notes)
 
 
 def checkout_config(place):
@@ -704,9 +704,9 @@ def lay_out(root, update, text, config, version, commit, texts):
     return 0
 
 
-def print_notes(heading, notes):
-    """The release notes of each release in notes; heading names which."""
-    print(f"epc: release notes {heading}; make the edits they name:")
+def print_notes(pin, notes):
+    """Prints notes, [(release, its notes)], the releases since the version pin."""
+    print(f"epc: release notes since {pin}; make the edits they name:")
     for version, message in notes:
         print(f"{version}:")
         for line in (message or "(a lightweight tag: no notes)").splitlines():
@@ -794,7 +794,7 @@ def pin_problems(releases, config):
     if not isinstance(version, str) or not version:
         return []
     if not RELEASE.fullmatch(version):
-        return [f"{CONFIG}: {version} is not a release version (vMAJOR.MINOR.PATCH)"]
+        return [f"{CONFIG}: {version} is not a release version (vMAJOR.MINOR.PATCH); run epc update <version>"]
     try:
         resolved = releases.resolve(version)
     except launcher.Failure as error:

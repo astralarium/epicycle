@@ -334,6 +334,32 @@ class HarnessTest(unittest.TestCase):
                                                      f".epicycle/v0.9.0/agents/{name}.md"))
         self.assertEqual(self.link(folder / "own.toml"), "../../main/app/.codex/agents/own.toml")
 
+    def test_the_harness_links_a_primary_checkouts_own_codex_agent_holding_the_kits_header_as_it_links_any_entry(self):
+        header = harness.CODEX_HEADER.format(source="agents/own.md") + 'name = "own"\n'
+        ws = self.workspace(files={".codex/agents/own.toml": header, ".codex/agents/agent-one.toml": header})
+        folder = ws / ".codex/agents"
+        self.assertEqual(self.link(folder / "own.toml"), "../../main/app/.codex/agents/own.toml")
+        self.assertEqual((folder / "own.toml").read_text(), header)
+        self.assertFalse((folder / "agent-one.toml").is_symlink())
+        self.assertNotEqual((folder / "agent-one.toml").read_text(), header)
+        out = self.epc("install", cwd=ws).stdout
+        self.assertIn("epc: .codex/agents/agent-one.toml of the repo app is left out: the kit's takes the name\n", out)
+        self.assertEqual(self.link(folder / "own.toml"), "../../main/app/.codex/agents/own.toml")
+
+    def test_the_harness_replaces_the_kits_codex_agent_of_a_name_the_kit_dropped_with_the_link_to_a_repos_own(self):
+        ws = self.workspace()
+        folder = ws / ".codex/agents"
+        (folder / "gone.toml").write_text(harness.CODEX_HEADER.format(source="agents/gone.md") + 'name = "gone"\n')
+        own = ws / "main/app/.codex/agents/gone.toml"
+        own.parent.mkdir(parents=True)
+        own.write_text('name = "gone"\n')
+        workspace = config.load_workspace(ws)
+        stale = harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write().stale
+        self.assertIn(".codex/agents/gone.toml is stale; the harness removes it", stale)
+        out = self.epc("install", cwd=ws).stdout
+        self.assertNotIn("gone.toml", out)
+        self.assertEqual(self.link(folder / "gone.toml"), "../../main/app/.codex/agents/gone.toml")
+
     def test_the_workspaces_ignore_files_hide_tasks(self):
         ws = self.workspace()
         for rel in (".ignore", ".gitignore"):

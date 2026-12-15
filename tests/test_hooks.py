@@ -591,7 +591,7 @@ class HookTest(unittest.TestCase):
         git("add", ".gitattributes", cwd=work)
         git("commit", "-q", "--no-verify", "-m", "chore: track data with Git LFS", cwd=work, env=self.env)
         git("switch", "-q", "-c", "unknown", cwd=work, env=self.env)
-        (work / "epicycle.json").write_text(json.dumps(config(lfs=True), indent=2) + "\n")
+        (work / "epicycle.json").write_text(json.dumps(config(extra=True), indent=2) + "\n")
         git("commit", "-q", "--no-verify", "-am", "chore: hold an unknown field", cwd=work, env=self.env)
         (self.dir / "lfs.log").unlink(missing_ok=True)
         result = git("switch", "-q", "main", cwd=work, env=self.env, check=False)

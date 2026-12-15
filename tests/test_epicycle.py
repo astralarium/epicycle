@@ -349,14 +349,18 @@ class EpicycleTest(KitTest):
         self.assertEqual(self.pin(path), ("v0.9.0", KIT_FIRST))
         self.assertEqual(git("status", "--porcelain", cwd=path), "")
 
-    def test_epc_update_moves_a_checkouts_pin_refills_its_blocks_from_the_new_versions_folder_and_prints_the_release_notes_since_the_old_pin(self):
+    def test_epc_update_prints_the_release_notes_since_the_pin(self):
         path = self.consumer()
         result = self.epc(path, "update")
-        self.assertIn(f"updated v0.9.0 ({KIT_FIRST[:12]}) to v0.10.0 ({KIT_SECOND[:12]})", result.stdout)
         self.assertTrue(result.stdout.endswith(
             "epc: release notes since v0.9.0; make the edits they name:\nv0.10.0:\n"
             "  - block-one names a third bullet\n  - skill-one adds reference.md\n"), result.stdout)
         self.assertNotIn("First release", result.stdout)
+
+    def test_epc_update_moves_a_checkouts_pin_and_refills_its_blocks_from_the_new_versions_folder(self):
+        path = self.consumer()
+        result = self.epc(path, "update")
+        self.assertIn(f"updated v0.9.0 ({KIT_FIRST[:12]}) to v0.10.0 ({KIT_SECOND[:12]})", result.stdout)
         self.assertEqual(self.pin(path), ("v0.10.0", KIT_SECOND))
         self.assertEqual(block((path / "AGENTS.md").read_text(), "block-one"),
                          (FIXTURES / "kit-update/blocks/block-one.md").read_text())
@@ -687,12 +691,12 @@ class EpicycleTest(KitTest):
         self.assertIn(f"epc doctor: main/consumer: .epicycle/notes.md:1: block block-one differs from kit commit "
                       f"{KIT_FIRST[:12]}", result.stderr)
 
-    def test_epc_doctor_names_a_pin_whose_version_is_its_commit_as_no_release_version(self):
+    def test_epc_doctor_names_a_pin_whose_version_is_its_commit_with_the_fix_epc_update_version(self):
         path = self.consumer()
         self.edit_config(path, version=KIT_FIRST, commit=KIT_FIRST)
         result = self.epc(path, "doctor", ok=False)
         self.assertIn(f"epc doctor: main/consumer: epicycle.json: {KIT_FIRST} is not a release version "
-                      "(vMAJOR.MINOR.PATCH)\n", result.stderr)
+                      "(vMAJOR.MINOR.PATCH); run epc update <version>\n", result.stderr)
 
     def test_epc_update_with_a_version_moves_a_pin_whose_version_is_no_release_version(self):
         path = self.consumer()
@@ -738,6 +742,17 @@ class DefaultVersionTest(KitTest):
         result = self.epc(path, "update", ok=False)
         self.assertEqual((result.stdout, result.stderr), (
             "", f"epc update: epicycle.json pins {KIT_SECOND}, which is no release version (vMAJOR.MINOR.PATCH); "
+                "run epc update <version>\n"))
+        self.assertEqual(tree(path.parent.parent), before)
+
+    def test_epc_install_without_a_version_refuses_a_pin_whose_version_is_no_release_version_naming_epc_update_version(self):
+        path = self.consumer()
+        self.edit_config(path, version=KIT_FIRST, commit=KIT_FIRST)
+        commit(path, "chore: pin a commit")
+        before = tree(path.parent.parent)
+        result = self.epc(path, "install", ok=False)
+        self.assertEqual((result.stdout, result.stderr), (
+            "", f"epc install: epicycle.json pins {KIT_FIRST}, which is no release version (vMAJOR.MINOR.PATCH); "
                 "run epc update <version>\n"))
         self.assertEqual(tree(path.parent.parent), before)
 

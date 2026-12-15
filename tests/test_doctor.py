@@ -151,7 +151,7 @@ class DoctorTest(KitTest):
         (path / ".claude" / "skills").mkdir(parents=True)
         os.symlink("../../.epicycle/skills/own-skill", path / ".claude" / "skills" / "own-skill")
         hooks = [{"matcher": "Bash", "hooks": [{"type": "command", "command": command}]}
-                 for command in ('"$CLAUDE_PROJECT_DIR"/.epicycle/bin/guard-git-command', "epc guard")]
+                 for command in ("fmt", "epc guard")]
         (path / harness.CLAUDE_SETTINGS).write_text(json.dumps({"hooks": {"PreToolUse": hooks}}))
         test_epicycle.commit(path, "chore: own skill and settings")
         self.harness(path)
