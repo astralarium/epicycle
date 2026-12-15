@@ -473,6 +473,30 @@ class TaskTakeTest(TaskStartCase):
         self.no_task()
         self.assertEqual(self.body(ISSUE), OWNED)
 
+    def test_epc_task_start_of_a_feature_a_peer_takes_between_its_read_and_its_write_prints_the_owner_refusal_alone(
+            self):
+        self.started()
+        self.host.between(ISSUE, lambda: self.host.edit(REPO, 12, editor="other[bot]", body=OWNED))
+        run = self.start("repo#12.2", ok=False)
+        self.assertEqual((run.returncode, run.stderr), (1, f"epc task start: {OWNED_ELSEWHERE}\n"))
+        self.assertEqual(self.body(ISSUE), OWNED)
+
+    def test_epc_task_start_stopped_by_a_peers_take_prints_its_failed_setup_ahead_of_the_owner_refusal(self):
+        self.started()
+        config = json.loads((self.ws / "epicycle.json").read_text())
+        config["repos"]["repo"]["checkout"] = {"setup": "exit 3"}
+        (self.ws / "epicycle.json").write_text(json.dumps(config))
+        self.host.between(ISSUE, lambda: self.host.edit(REPO, 12, editor="other[bot]", body=OWNED))
+        run = self.start("repo#12.2", ok=False)
+        self.assertEqual((run.returncode, run.stderr), (1, f"epc task start: {OWNED_ELSEWHERE}\n"))
+        self.assertIn(f"epc: checkout.setup exited 3 in {self.checkout()}: exit 3; ", run.stdout)
+
+    def test_epc_task_add_on_a_feature_another_bot_owns_prints_the_owner_refusal_alone(self):
+        self.held(OWNED)
+        run = self.epc("task", "add", "12", "--title", "Fix x", ok=False, env=self.host.app_env())
+        self.assertEqual((run.returncode, run.stderr), (1, f"epc task add: {OWNED_ELSEWHERE}\n"))
+        self.unwritten()
+
     def test_epc_task_start_take_refuses_a_feature_whose_owner_line_names_another_bot(self):
         self.held(OWNED.replace("Second: Planned", "Second: In progress (`task/feat/x/repo-12.2`)"))
         run = self.start("repo#12.2", "--take", ok=False)
@@ -916,6 +940,31 @@ class TaskCancelTest(TaskStartCase):
         self.assertEqual(run.returncode, 1)
         self.assertRegex(run.stderr, r"^epc task cancel: owner/repo#12 went unread: .*; rerun once the host answers\n$")
         self.kept()
+
+    def test_epc_task_cancel_of_a_feature_another_bot_owns_prints_the_owner_refusal_removing_nothing(self):
+        self.cancelled()
+        owned = STARTED.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
+        self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=owned)
+        self.host.app(installed=True)
+        run = self.cancel("repo#12.2", "--reason", "x", ok=False, env=self.host.app_env())
+        self.assertEqual((run.returncode, run.stderr), (1, f"epc task cancel: {OWNED_ELSEWHERE}\n"), run.stdout)
+        self.assertNotIn("dropping", run.stdout)
+        self.kept()
+        self.assertEqual(self.body(ISSUE), owned)
+
+    def test_epc_task_cancel_whose_agents_bot_goes_unread_warns_naming_the_cancel_and_drops_the_task(self):
+        self.cancelled()
+        self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature",
+                        body=STARTED.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n"))
+        self.host.app(installed=True)
+        del self.host.answers["/app"]
+        run = self.cancel("repo#12.2", "--reason", "x", ok=False, env=self.host.app_env())
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertTrue(run.stderr.startswith(f"epc task cancel: {REPO}#12: its task lines went unwritten: "),
+                        run.stderr)
+        self.assertRegex(run.stdout, r"(?m)^epc: the agents' bot went unread: .*; the cancel of repo#12\.2 goes on, "
+                                     r"its Owner line unchecked$")
+        self.no_task()
 
     def test_epc_task_cancel_of_a_struck_line_exits_0_and_writes_nothing(self):
         self.started(CANCELLED)

@@ -1859,12 +1859,13 @@ class OwnerLineTest(HostCase):
         self.add()
         self.assertEqual(self.body(), "- Owner: `agents[bot]`\n\n## Tasks\n\n- [ ] repo#18.1 First: Planned")
 
-    def test_epc_worktree_add_warns_where_another_bot_writes_its_owner_line_between_the_read_and_the_write(self):
+    def test_epc_worktree_add_refuses_where_another_bot_writes_its_owner_line_between_the_read_and_the_write(self):
         self.feature_issue()
         self.host.after_read(f"/repos/{REPO}/issues", lambda: self.host.answers[ISSUE].update(body=self.OWNED))
-        run = self.add()
-        self.assertIn("epc: feat/x is owned by other[bot], its feature issue's Owner line says; leave it, or take it "
-                      "over at the user's word: epc worktree add feat/x --take\n", run.stdout)
+        run = self.add(ok=False)
+        self.assertEqual((run.returncode, run.stderr),
+                         (1, "epc worktree add: feat/x is owned by other[bot], its feature issue's Owner line says; "
+                             "leave it, or take it over at the user's word: epc worktree add feat/x --take\n"))
         self.assertEqual(self.body(), self.OWNED)
 
     def test_epc_worktree_add_with_an_app_warns_where_the_feature_issue_goes_unread_that_its_owner_line_went_unwritten(
@@ -1977,17 +1978,64 @@ class BodyCheckTest(HostCase):
         self.assertIn("- [ ] repo#18.1 First: In progress (`task/feat/x/repo-18.1`)", self.body())
         self.assertTrue((self.ws / ".tasks" / "feat-x" / "repo-18.1" / "repo" / ".git").exists())
 
-    def test_epc_worktree_add_keeping_another_bots_owner_line_a_peer_writes_between_its_read_and_its_write_prints_only_the_refusal(
+    def test_a_body_edit_whose_transform_refuses_the_peers_body_writes_the_peers_body_back(self):
+        self.feature_issue()
+        peer = "## Tasks\n\n- [x] repo#18.1 First: 0123456789ab"
+        self.host.between(ISSUE, lambda: self.host.edit(REPO, 18, editor="other[bot]", body=peer))
+        run = self.epc("task", "edit", "repo#18.1", "--title", "Renamed", ok=False)
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("repo#18.1 is checked", run.stderr)
+        self.assertEqual(self.body_writes(), ["## Tasks\n\n- [ ] repo#18.1 Renamed: Planned", peer])
+        self.assertEqual(self.body(), peer)
+
+    def test_epc_worktree_add_of_a_feature_a_peer_takes_between_its_read_and_its_write_prints_the_owner_refusal_alone_with_or_without_base(
             self):
         self.host.app(installed=True)
+        for number, branch, args in ((18, "feat/x", ()), (19, "feat/y", ("--base", "main"))):
+            with self.subTest(args=args):
+                path = f"/repos/{REPO}/issues/{number}"
+                self.feature_issue(number=number, branch=branch)
+                self.host.between(path, lambda number=number: self.host.edit(REPO, number, editor="other[bot]",
+                                                                             body=OwnerLineTest.OWNED))
+                run = self.epc("worktree", "add", branch, *args, ok=False, env=self.host.app_env())
+                self.assertEqual((run.returncode, run.stderr),
+                                 (1, f"epc worktree add: {branch} is owned by other[bot], its feature issue's Owner "
+                                     f"line says; leave it, or take it over at the user's word: epc worktree add "
+                                     f"{branch} --take\n"))
+                self.assertNotIn("Owner: agents[bot]", run.stdout)
+                self.assertEqual(self.body(path), OwnerLineTest.OWNED)
+
+    def test_epc_worktree_add_stopped_by_a_peers_take_prints_its_failed_setup_ahead_of_the_owner_refusal(self):
+        self.host.app(installed=True)
+        config = json.loads((self.ws / "epicycle.json").read_text())
+        config["repos"]["repo"]["checkout"] = {"setup": "exit 3"}
+        (self.ws / "epicycle.json").write_text(json.dumps(config))
         self.feature_issue()
-        self.host.between(ISSUE, lambda: self.host.edit(REPO, 18, editor="other[bot]",
-                                                        body=OwnerLineTest.OWNED))
-        run = self.epc("worktree", "add", "feat/x", env=self.host.app_env())
-        self.assertNotIn("Owner: agents[bot]", run.stdout)
-        self.assertIn("epc: feat/x is owned by other[bot], its feature issue's Owner line says; leave it, or take it "
-                      "over at the user's word: epc worktree add feat/x --take\n", run.stdout)
-        self.assertEqual(self.body(), OwnerLineTest.OWNED)
+        self.host.between(ISSUE, lambda: self.host.edit(REPO, 18, editor="other[bot]", body=OwnerLineTest.OWNED))
+        run = self.epc("worktree", "add", "feat/x", ok=False, env=self.host.app_env())
+        self.assertEqual((run.returncode, run.stderr),
+                         (1, "epc worktree add: feat/x is owned by other[bot], its feature issue's Owner line says; "
+                             "leave it, or take it over at the user's word: epc worktree add feat/x --take\n"))
+        self.assertIn(f"epc: checkout.setup exited 3 in {self.ws / 'feat-x' / 'repo'}: exit 3; ", run.stdout)
+
+    def test_a_body_edit_whose_write_back_of_a_peers_take_fails_warns_naming_the_item_and_prints_the_owner_refusal(
+            self):
+        self.host.app(installed=True)
+        self.feature_issue(body=OwnerLineTest.OWNED.replace("other[bot]", "agents[bot]"))
+
+        def take():
+            self.host.edit(REPO, 18, editor="other[bot]", body=OwnerLineTest.OWNED)
+            self.host.between(ISSUE, lambda: self.host.refuse(ISSUE, 422))
+
+        self.host.between(ISSUE, take)
+        run = self.epc("task", "edit", "repo#18.1", "--title", "Renamed", ok=False, env=self.host.app_env())
+        self.assertEqual((run.returncode, run.stderr),
+                         (1, "epc task edit: feat/x is owned by other[bot], its feature issue's Owner line says; "
+                             "leave it, or take it over at the user's word: epc worktree add feat/x --take\n"))
+        self.assertIn(f"epc: {REPO}#18: a peer's change stands overwritten: its write-back failed: ", run.stdout)
+        self.assertIn(f"; check {REPO}#18\n", run.stdout)
+        self.assertEqual(self.body_writes()[-1], OwnerLineTest.OWNED)
+        self.assertEqual(self.body(), "- Owner: `agents[bot]`\n\n## Tasks\n\n- [ ] repo#18.1 Renamed: Planned")
 
     def test_epc_worktree_add_take_writes_the_owner_line_of_a_feature_another_bot_owns(self):
         self.host.app(installed=True)

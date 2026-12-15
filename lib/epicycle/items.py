@@ -329,7 +329,7 @@ def needs(kind, item, ask=None, done=None, text=None, topic=None, repo_option=No
             raise Failure(f"{details.reference} is {details.state}; epc lists items on open ones alone")
         refusal = tracking.owned_body(session, details)
         if refusal:
-            raise Failure(refusal)
+            raise tracking.Owned(refusal)
         if done is not None:
             probe = Edit(details.reference, body.check_need, name)
             probe(details.body)
@@ -581,7 +581,7 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
         from epicycle import review, tracking
         refusal = tracking.owned_body(session, details)
         if refusal:
-            raise Failure(refusal)
+            raise tracking.Owned(refusal)
         held, rounds = review.ready_gates(session, details, cwd)
         base, default = base_pull(session, details), session.default_branch(repo)
         if base is None and default and details.base != default:

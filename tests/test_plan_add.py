@@ -39,9 +39,10 @@ class PlanAddTest(unittest.TestCase):
         self.host.issue(REPO, 13, "alice", title="`feat/next`: a later feature", milestone="01 Kit")
         self.host.sub_issues(REPO, 33, (REPO, 12), (REPO, 13))
 
-    def epc(self, *args, ok=True):
+    def epc(self, *args, ok=True, env=None):
+        given = env or {}
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))}
-        env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", **self.host.env())
+        env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", **self.host.env(), **given)
         run = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "epc"), *args], cwd=self.scratch,
                              env=env, capture_output=True, text=True, timeout=60)
         if ok:
@@ -268,6 +269,18 @@ class PlanAddTest(unittest.TestCase):
         self.assertTrue(self.entry(35)["body"].startswith("- Epic: #33\n- Base: #34\n"))
         self.assertTrue(self.entry(36)["body"].startswith("- Epic: #33\n- Base: #35\n"))
         self.assertEqual(self.subs(), [12, 13, 34, 35, 36])
+
+    def test_epc_plan_add_of_a_feature_a_peer_takes_between_its_post_and_its_task_ids_prints_the_owner_refusal_alone(
+            self):
+        self.host.app(installed=True)
+        taken = "- Owner: `other[bot]`\n\n## Tasks\n\n- [ ] N.1 The first: Planned\n"
+        self.host.between(f"/repos/{REPO}/issues/34",
+                          lambda: self.host.edit(REPO, 34, editor="other[bot]", body=taken))
+        run = self.epc("plan", "add", EPIC, self.file("a.md", "`feat/a`: one"), ok=False, env=self.host.app_env())
+        self.assertEqual((run.returncode, run.stderr),
+                         (1, "epc plan add: feat/a is owned by other[bot], its feature issue's Owner line says; leave "
+                             "it, or take it over at the user's word: epc worktree add feat/a --take\n"))
+        self.assertEqual(self.entry(34)["body"], taken)
 
     def test_a_rerun_after_a_failed_sub_issue_step_places_the_issue_posted_earlier(self):
         self.host.refuse(f"/repos/{REPO}/issues/33/sub_issues")

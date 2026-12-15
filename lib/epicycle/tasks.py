@@ -383,14 +383,13 @@ def start_issue(ws, repo, task, branch):
     return session, issue, titled
 
 
-def check_owner(session, issue, task, branch):
+def check_owner(session, issue, branch, going):
     """Refuses, with the agents' app, a feature whose issue's Owner line names another bot; the agents'
-    bot unread warns."""
+    bot unread warns with going, the caller's step going on."""
     try:
         held = tracking.other_owner(session, issue.body)
     except provider.HostError as error:
-        print(f"epc: the agents' bot went unread: {error}; {task} goes on {branch}, its Owner line unchecked",
-              flush=True)
+        print(f"epc: the agents' bot went unread: {error}; {going}, its Owner line unchecked", flush=True)
         return
     if held is not None:
         raise Failure(tracking.owned_elsewhere(held, branch))
@@ -426,7 +425,7 @@ def start(task, branch=None, cwd=None, take=False):
         except ValueError as error:
             raise Failure(str(error)) from None
         blocked(task, status)
-        check_owner(session, issue, task, branch)
+        check_owner(session, issue, branch, f"{task} goes on {branch}")
         if not take and session.app():
             check_elsewhere(ws, repo, task, branch, rank, status)
     else:
@@ -434,7 +433,11 @@ def start(task, branch=None, cwd=None, take=False):
     worktree.check_feature_folder(repo, branch, layout.path(ws, repo, branch), f"epc worktree add {fix}")
     failed = worktree.add_task(ws, repo, branch, task)
     if found is not None and (layout.path(ws, repo, branch, task) / ".git").exists():
-        tracking.start(session, issue, branch, task)
+        try:
+            tracking.start(session, issue, branch, task)
+        except tracking.Owned:
+            tracking.owned_after(failed)
+            raise
     if failed:
         raise Failure("; ".join(failed))
     return 0
@@ -583,7 +586,8 @@ def struck(text, reference, task, item, status):
 def cancel(task, reason, branch=None, cwd=None, out=sys.stdout):
     """Removes the task worktree and branch of task, their work dropped and the branch's head
     printed, then strikes its line with reason, its section kept; a struck line stays, its task's
-    worktree and branch removed alike. A patch's task cancels as cancel_patch does. The exit
+    worktree and branch removed alike. With the agents' app, refuses a feature another bot owns
+    (check_owner) before any removal. A patch's task cancels as cancel_patch does. The exit
     status."""
     reason = items.one_line(reason, "--reason", "why the task ends")
     ws = worktree.load(cwd)
@@ -600,6 +604,7 @@ def cancel(task, reason, branch=None, cwd=None, out=sys.stdout):
         struck(issue.body, issue.reference, task, item, status)
     except ValueError as error:
         raise Failure(str(error)) from None
+    check_owner(session, issue, titled, f"the cancel of {task} goes on")
     failed = worktree.discard(ws, repo, titled, worktree.discarding(ws, repo, titled, rerun, task), rerun)
     if failed:
         raise Failure("; ".join(failed))

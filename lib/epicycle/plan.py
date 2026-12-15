@@ -345,7 +345,7 @@ def post(session, place, plans, before, repos, rerun, out=sys.stdout, made=None)
     """Posts plans, each in its repo, as the epic place's sub-issues, ahead of before's (a reference)
     where given, then refreshes the epic; for place None, in the backlog. Completes a plan's issue
     posted before, made included. A failed step stops the post, naming each step left undone and
-    rerun, the command completing it. Returns the issues posted."""
+    rerun, the command completing it; tracking.Owned stops it as it is. Returns the issues posted."""
     found = checked(session, place, plans, before, made)
     epic_name = place and named(place)
     where = f"its place among {epic_name}'s sub-issues"
@@ -380,6 +380,8 @@ def post(session, place, plans, before, repos, rerun, out=sys.stdout, made=None)
             todo[epic_name] = ["its lists: epc epic refresh " + epic_name]
             failing = f"{epic_name}: {todo[epic_name][0]}"
             epic.refresh(session, *place, repos, out)
+    except tracking.Owned:
+        raise
     except (provider.HostError, items.Failure) as error:
         parts = [f"{reference} lacks {', '.join(steps)}" for reference, steps in todo.items() if steps]
         left = [plan.path for plan in plans[len(posted):]]
@@ -805,7 +807,8 @@ def moved_body(text, epic_ref, base):
 def write_move(session, issue, place, found, names, rerun, out):
     """Writes the move found of issue to place, an epic or None for the backlog: the body's Epic and
     Base lines, then the sub-issue, milestone and status, then the lists of each epic it leaves or
-    joins. A failure names its step, rerun and each epic left to refresh."""
+    joins. A failure names its step, rerun and each epic left to refresh; tracking.Owned stops it as
+    it is."""
     refreshed, step = [], "its Epic and Base lines"
     try:
         session.edit_body(issue.repo, issue.number,
@@ -827,6 +830,8 @@ def write_move(session, issue, place, found, names, rerun, out):
             step = f"the lists of {named(ref)}"
             epic.refresh(session, *ref, epic.served_repos(names), out)
             refreshed.append(ref)
+    except tracking.Owned:
+        raise
     except (provider.HostError, items.Failure) as error:
         later = [f", then epc epic refresh {fix_ref(names, ref)}" for ref in found.left if ref not in refreshed]
         raise items.Failure(f"{issue.reference}: {step} failed: {error}; rerun {shlex.join(rerun)}{''.join(later)}") \

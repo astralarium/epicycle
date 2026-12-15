@@ -434,7 +434,7 @@ def check_patch(ws, repo, branch, task):
 
 def start(session, issue, branch, task):
     """Moves the line of task on issue In progress on branch, and issue's status; a host failure
-    warns."""
+    warns, and Owned, another bot's feature, raises."""
     try:
         write(session, issue, [(task, STARTED, started(branch, task), None)])
     except provider.HostError as error:
@@ -459,7 +459,8 @@ def land(ws, repo, branch, task, commit, title, opening, rerun):
     head, a task without a line gaining one, title its title; then opens the feature's PR where none
     belongs to it (open_pull), refreshing the lists of the issue's epic. A patch's task opens the
     patch's PR alone, titled by title, its body and epic as opening gives them. A failure warns,
-    naming rerun, the epc task finish redoing it, or the epc epic refresh of the lists alone."""
+    naming rerun, the epc task finish redoing it, or the epc epic refresh of the lists alone; Owned,
+    another bot's feature, warns as it is."""
     host, own = served(ws, repo)
     if host is None:
         return
@@ -480,10 +481,15 @@ def land(ws, repo, branch, task, commit, title, opening, rerun):
             print(skipped(issue, task), flush=True)
     except provider.HostError as error:
         unwritten(issue, task, error, rerun)
+    except Owned as error:
+        print(f"epc: {error}", flush=True)
     try:
         pull = open_pull(issues, issue, ws, repo, branch, base_branch(issues, issue, ws, repo, branch),
                          head=commit, title=title, opening=opening)
         found = pull and (epic_of(session, issue) if issue is not None else opening and opening.epic)
+    except Owned as error:
+        print(f"epc: {error}", flush=True)
+        return
     except (provider.HostError, Failure) as error:
         print(f"epc: the PR of {branch} in {own} went unmade: {error}; rerun {rerun}", flush=True)
         return
@@ -625,6 +631,17 @@ def owned_elsewhere(held, branch):
             f"user's word: epc worktree add {shlex.quote(branch)} --take")
 
 
+class Owned(items.Failure):
+    """The refusal of a write of a body another bot owns (owned_body), printed as it is."""
+
+
+def owned_after(failed):
+    """Prints each of failed, the failures gathered before Owned stops a command, as an epc: line, so
+    the refusal stands alone."""
+    for failure in failed:
+        print(f"epc: {failure}", flush=True)
+
+
 def owned_body(session, item):
     """The refusal of a write of item's body, Details, where with the agents' app another bot owns it:
     a feature issue whose Owner line names another bot, or a PR whose Closes or Feature line names one by
@@ -730,7 +747,7 @@ class Based:
     """The feature's base and owner of epc worktree add <branch>, with --take where take, from each
     repo's issue, read before the worktrees: bases, repo -> the base its issue's Base line gives; a
     base differing from it refused. With the agents' app, owners, repo -> (the login its issue's Owner
-    line names or None, the agents' bot). A host failure warns."""
+    line names or None, the agents' bot). A host failure warns; Owned, another bot's feature, raises."""
 
     def __init__(self, ws, repos, branch, base, take=False):
         self.ws, self.branch, self.take = ws, branch, take
@@ -779,7 +796,8 @@ class Based:
 
     def write(self, repo, base):
         """Writes the Base line naming base, a branch name, into repo's issue without one: base's
-        feature issue in repo, or the branch where there is none; with take into another bot's feature."""
+        feature issue in repo, or the branch where there is none; with take into another bot's feature.
+        A host failure warns; without take, another bot's feature raises Owned."""
         if repo not in self.found or self.found[repo][2]:
             return
         issues, issue, _ = self.found[repo]
@@ -800,7 +818,7 @@ class Based:
         """With the agents' app, writes the Owner line naming its bot into repo's issue: where the issue
         holds none, or with take in place of the line it holds, then reads the issue again. Returns the
         failures: with take, an Owner line naming another bot after the write, an issue unread or a
-        write failed; else a failed write, or another bot's line, warns."""
+        write failed; else a failed write warns, and another bot's line raises Owned."""
         take, rerun = self.take, self.rerun(repo)
         if take and repo in self.unread and agent.has_app(self.ws.root):
             return [f"the Owner line of {self.branch} in {repo} went unwritten: {self.unread[repo]}; rerun {rerun}"]
@@ -819,7 +837,7 @@ class Based:
                 print(f"{issue.reference} Owner: {bot}", flush=True)
             if not take:
                 if seen and seen[0] is not None and seen[0].lower() != bot.lower():
-                    print(f"epc: {owned_elsewhere(seen[0], self.branch)}", flush=True)
+                    raise Owned(owned_elsewhere(seen[0], self.branch))
                 return []
             held = owner_of(session.details(issue.repo, issue.number).body)
         except provider.HostError as error:

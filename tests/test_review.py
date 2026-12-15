@@ -516,6 +516,19 @@ class ReviewRecordTest(ReviewCase):
                      said="owner/repo#12 has no open PR, which holds its feature review; its draft PR opens at its "
                           "first landing: epc task finish <task> -m <message>")
 
+    def test_epc_review_record_on_a_feature_another_bot_owns_prints_the_owner_refusal_alone(self):
+        self.task_review()
+        self.host.app(installed=True)
+        owned = "- Owner: `other[bot]`\n\n" + FEATURE.replace("Planned", "In progress (`task/feat/x/repo-12.2`)")
+        self.feature_issue(body=owned, number=12)
+        run = self.epc("review", "record", "repo#12.2", "--worker", self.file("f", FINDINGS), ok=False,
+                       env=self.host.app_env())
+        self.assertEqual((run.returncode, run.stderr),
+                         (1, "epc review record: feat/x is owned by other[bot], its feature issue's Owner line says; "
+                             "leave it, or take it over at the user's word: epc worktree add feat/x --take\n"))
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/12"), owned)
+        self.assertEqual(self.comments(12), [])
+
 
 class TaskRecordTest(ReviewCase):
     """The task reviews of feat/x, whose feature issue 12 lists repo#12.1 and repo#12.2, each started
