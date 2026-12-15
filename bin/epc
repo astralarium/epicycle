@@ -180,6 +180,12 @@ epc agent env
   EPICYCLE_AGENT and, in a workspace, PATH led by the gh shim's folder. The shim runs gh with the
   app's token for the command's repo.
 
+epc check [--merge]
+  Run check.commit, with --merge check.merge, of the checkout holding the current directory, from its
+  root, in the machine's check turn: of its own epicycle.json, else of the workspace's entry for its
+  repo. A failing check, or a refusal by the lock, exits 1; a checkout holding no check warns. It
+  refuses outside a git checkout, and in one outside a workspace holding no epicycle.json.
+
 epc lock [-h] -- <command> [<arguments>]
   Run <command> with its arguments, no shell, in the machine's check turn: one check at a time per
   user and machine, across workspaces. It waits for the turn, naming its holder, and exits with
@@ -282,6 +288,7 @@ SUMMARIES = (
     (("agent setup",), "Set up the agents' app on GitHub"),
     (("agent token",), "Print the token of the agents' app"),
     (("agent env",), "Print the agent session's environment"),
+    (("check",), "Run the checkout's check in the check turn"),
     (("lock",), "Run a command in the machine's check turn"),
     (("hook", "guard"), "Run git hooks and agent guard"),
 )
@@ -386,7 +393,7 @@ from epicycle import harness, launcher, listing, sync, workspace, worktree  # no
 from epicycle.launcher import release_key, short  # noqa: E402
 from epicycle.check import (  # noqa: E402
     AGENTS_IMPORT, AGENTS_MD, CLAUDE_MD, CONVENTIONS, block_problems, find_blocks, first_difference, outside_code, read_lines,
-    retired_block, words)
+    words)
 
 # A leftover kit copy of a checkout, which the project's marked files leave out.
 COPY = ".epicycle"
@@ -720,9 +727,7 @@ def lay_out(root, update, text, config, version, commit, texts):
     for rel, lines, found in project_blocks(root):
         unknown = sorted({b.name for b in found if b.name not in texts})
         if unknown:
-            raise Failure(f"{rel}: kit {version or 'working tree'} has no block " + ", ".join(
-                f"{name} ({retired_block(name, texts)})" if retired_block(name, texts) else name
-                for name in unknown))
+            raise Failure(f"{rel}: kit {version or 'working tree'} has no block " + ", ".join(unknown))
         new = filled(lines, found, texts)
         if new != lines:
             edits[(root / rel).resolve()] = new
@@ -1298,6 +1303,37 @@ def since_time(text):
         raise argparse.ArgumentTypeError(f"{text!r} is no ISO 8601 time") from None
 
 
+def check(merge):
+    """Runs check.commit, with merge check.merge, of the checkout holding the current directory, from its
+    root, in the machine's check turn; warns where it holds no check. The exit status."""
+    found = layout.find_workspace(Path.cwd())
+    if found is None:
+        root, repo = layout.checkout_root(Path.cwd()), None
+    else:
+        place = layout.place(kit_config.load_workspace(found), Path.cwd())
+        root, repo = place.root, place.repo
+    if root is None:
+        raise Failure("runs inside a git checkout; cd into one")
+    if not (root / CONFIG).is_file() and repo is None:
+        if found is not None:
+            raise Failure(f"{root} holds no {CONFIG}, and the workspace lists no repo of it; "
+                          "list it: epc repo add <url>")
+        held = layout.stray_workspace(root)
+        raise Failure(f"{root} holds no {CONFIG}, and no workspace holds it; move this worktree into its workspace: "
+                      f"epc convert --worktrees {held}" if held else
+                      f"{root} holds no {CONFIG}, and no workspace lists it; make a workspace of it: epc convert")
+    try:
+        commands = kit_config.load(root) if repo is None else kit_config.checkout_commands(place.workspace, repo, root)
+    except Failure as error:
+        raise Failure(f"cannot read the {CONFIG} of {root}: {error}") from None
+    command = commands.check_merge if merge else commands.check_commit
+    if command is None:
+        kit_config.warn_no_check("epc check", repo or root.name, root)
+        return 0
+    worktree.check_in_turn(command, root)
+    return 0
+
+
 class Help(argparse.Action):
     """-h: prints the command's summary and paragraph of the header and exits 0."""
 
@@ -1336,13 +1372,10 @@ class Parser(argparse.ArgumentParser):
 
 # The commands that change nothing; each other one refuses a git below kit_config.GIT_FLOOR.
 READ_ONLY = ("doctor", "watch", "worktree list", "task view", "pr view", "issue view", "review view", "agent token",
-             "agent env")
+             "agent env", "check")
 
 
 def main():
-    if sys.argv[1:2] == ["check"]:
-        print("epc check: renamed; run epc doctor", file=sys.stderr)
-        return 1
     parser = Parser(prog="epc")
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("install", "update"):
@@ -1417,6 +1450,7 @@ def main():
     sub = actions.add_parser("view")
     sub.add_argument("task")
     sub.add_argument("branch", nargs="?")
+    commands.add_parser("check").add_argument("--merge", action="store_true")
     sub = commands.add_parser("watch")
     sub.add_argument("--pr", dest="prs", nargs="+", action="extend", default=[], metavar="ITEM")
     sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
@@ -1544,6 +1578,8 @@ def dispatch(args, label):
             if args.action == "view":
                 return tasks.view(args.task, args.branch)
             return tasks.unblock(args.task)
+        if args.command == "check":
+            return check(args.merge)
         if args.command == "watch":
             from epicycle import watch
             return watch.main(args.prs, args.repo, args.since, Path.cwd())
