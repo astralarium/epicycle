@@ -15,7 +15,9 @@ Holding the lock it passes a termination and a hangup on to the command and igno
 interrupt, which the terminal sends the command's group. A signal ignored at the start stays
 ignored and is passed to no one.
 
-A refusal is one line on stderr and exit status 75, the command unrun.
+A refusal is one line on stderr and exit status 75, the command unrun. A command that fails to
+start exits 127 where it is missing, else 126. The command inherits the caller's descriptors; the
+lock's own stay closed to it.
 
 Environment: EPICYCLE_CACHE (the cache folder: layout.cache_folder), EPICYCLE_TURN (the marker).
 """
@@ -246,10 +248,12 @@ class Turn:
     def run(self, command, env):
         """Runs command as a child with env; its exit status, 128 + n for a command ended by signal n."""
         try:
-            child = subprocess.Popen(command, env=env)
+            child = subprocess.Popen(command, env=env, close_fds=False)
         except OSError as error:
             print(f"epc: cannot run {command[0]}: {error.strerror or error}", file=sys.stderr)
-            return 127 if error.errno == errno.ENOENT else 126
+            # A name searched on PATH whose last entry is a file fails with ENOTDIR; execvp skips it.
+            missing = error.errno == errno.ENOENT or error.errno == errno.ENOTDIR and "/" not in command[0]
+            return 127 if missing else 126
         self.child = child
         for signum in self.pending:
             child.send_signal(signum)

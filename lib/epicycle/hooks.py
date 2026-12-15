@@ -138,7 +138,7 @@ def pre_push(args, refs):
 
 def lfs_pass_through(hook, args):
     """Runs `git lfs <hook>` when Git LFS is on and git-lfs is installed. It reads no config
-    field, so a checkout of a branch holding an old epicycle.json passes through all the same."""
+    field, so a checkout whose epicycle.json holds an unknown field passes through all the same."""
     try:
         root = config.checkout_root()
     except config.ConfigError as error:

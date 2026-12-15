@@ -74,10 +74,11 @@ LOCK_USAGE = """usage: epc lock [-h] -- <command> [<arguments>]
 Runs <command> with its arguments, no shell, from the current directory with the caller's
 environment and streams, in the machine's check turn: one check at a time per user and machine.
 While another turn holds the lock it prints `epc: waiting for the check of <holder>` and waits,
-without limit. A command inside a turn, a child of its holder or one carrying its EPICYCLE_TURN,
-runs at once. Its exit status is the command's, 128 + n for a command ended by signal n; a refusal
-is one line on stderr and exit status 75, the command unrun. The lock: lock/check and lock/holder
-of EPICYCLE_CACHE, else of $XDG_CACHE_HOME/epicycle, else of ~/.cache/epicycle.
+without limit. A command inside a turn, a descendant of its holder or one carrying its
+EPICYCLE_TURN, runs at once. Its exit status is the command's, 128 + n for a command ended by
+signal n; 127 for a command it cannot find, 126 for one it cannot run; a refusal is one line on
+stderr and exit status 75, the command unrun. The lock: lock/check and lock/holder of
+EPICYCLE_CACHE, else of $XDG_CACHE_HOME/epicycle, else of ~/.cache/epicycle.
 
   -h  print this usage and run no command"""
 LOCK_UNKNOWN = ("epc lock: unknown option {option}, -h its one option; a later epc may add it: "
@@ -474,7 +475,7 @@ def serve_lock(arguments):
     if first == "-h":
         print(LOCK_USAGE)
         return 0
-    if first is None and command:
+    if first is None and command and command[0]:
         return lock.take(command)
     unknown_option = first is not None and first.startswith("-") and first != "-"
     print(LOCK_UNKNOWN.format(option=first) if unknown_option else LOCK_TAKES, file=sys.stderr)

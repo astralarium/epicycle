@@ -53,8 +53,9 @@ epc update [<version>]
 epc doctor
 epc host setup [--dry-run | --yes]
   Doctor names each missing or stale piece of the workspace, the primary checkouts, the agents' app
-  and the host settings of adopted repos and forks; it writes nothing. Host setup applies those
-  settings once confirmed; --dry-run prints each change, --yes makes them unasked.
+  and the host settings of adopted repos and forks, and a check lock that refuses; it writes nothing
+  in the workspace or on the host. Host setup applies those settings once confirmed; --dry-run
+  prints each change, --yes makes them unasked.
 
 epc worktree add (<item> | <branch>) [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
   Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers (default: all;
@@ -152,9 +153,13 @@ epc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)
 epc plan move <item> (--epic <epic> [--before <item>] | --backlog)
 epc plan cancel <item> --reason <text>
   Move places a feature as add does, status Todo (Backlog in a Backlog epic), its Base the repo's
-  base branch outside its own epic, then refreshes each epic it leaves or joins. Cancel makes
-  --backlog's edits, comments <text>, drops its local worktrees and branch and closes it as not
-  planned. Both refuse an open PR and a feature another's Base names; move, a local worktree.
+  base branch outside its own epic, then refreshes each epic it leaves or joins; within its own epic
+  a status of In progress or In review stays. Cancel makes --backlog's edits, comments <text>, drops
+  its local worktrees and branch and closes it as not planned. A cancel, or a move to the backlog or
+  another epic, refuses while a feature outside that epic has a Base naming this one, naming that
+  feature's move, its Base then the default branch. Move keeps each feature after the one its Base
+  names, and refuses a local worktree or an open PR where the Base or the epic changes; cancel
+  refuses an open PR.
 
 epc epic refresh <item> [-R <owner>/<repo>]
   Rewrite the epic's lists, its features with their PRs and its milestones' other open issues, and
@@ -386,6 +391,7 @@ import json  # noqa: E402
 import re  # noqa: E402
 import shlex  # noqa: E402
 import shutil  # noqa: E402
+import signal  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 
@@ -395,35 +401,6 @@ from epicycle.launcher import release_key, short  # noqa: E402
 from epicycle.check import (  # noqa: E402
     AGENTS_IMPORT, AGENTS_MD, CLAUDE_MD, CONVENTIONS, block_problems, find_blocks, first_difference, outside_code, read_lines,
     words)
-
-# A leftover kit copy of a checkout, which the project's marked files leave out.
-COPY = ".epicycle"
-
-WORKFLOW = "## Workflow"
-OWN_PROSE = "a section of the project's own in AGENTS.md states it"
-# Key of the removed ## Workflow section of AGENTS.md -> where its value lives now.
-WORKFLOW_HOMES = {
-    "Models": "deliver and the conventions block state the model tier per role; delete it",
-    "Spec": OWN_PROSE,
-    "Increments": OWN_PROSE,
-    "Epic preconditions": OWN_PROSE,
-    "Plan": "the plan skill states it: the epic issue and its feature issues; delete it",
-    "Commit format": "the conventions block states it; delete it",
-    "Branches": "the conventions block states them: <type>/<slug>; delete it",
-    "Worktree": "deliver names its epc worktree commands; delete it",
-    "Base check": "the verify skill holds it, else check.commit of the repo's epicycle.json, or, in a repo without "
-                  "its own epicycle.json, of the workspace's entry for the repo",
-    "Gates": "the verify skill holds the check per change kind, else check.commit of the repo's epicycle.json, or, "
-             "in a repo without its own epicycle.json, of the workspace's entry for the repo; "
-             "check.merge runs at each feature's end, before its PR is marked ready",
-    "Always reviewed": "deliver reviews every task and each feature at its end; delete it",
-    "Architecture": OWN_PROSE,
-    "Acceptance": OWN_PROSE,
-    "User checks": "the verify skill holds them",
-    "UI driver": "found by its block markers: the skill holding ui-workflow, the agent holding "
-                 "ui-driver; delete it",
-    "Design phase": OWN_PROSE,
-}
 
 RELEASE = launcher.RELEASE
 COMMIT = launcher.COMMIT
@@ -471,12 +448,6 @@ class Releases(launcher.Releases):
             return tag_messages(scratch, versions)
         finally:
             shutil.rmtree(scratch, ignore_errors=True)
-
-    def lacking(self, commit, versions):
-        """The versions after the highest release at commit; None for a commit no release tags, as
-        the shallow tags hold no history to place it among them."""
-        at = [release_key(v) for v, c in self.listed.items() if c == commit]
-        return [v for v in versions if release_key(v) > max(at)] if at else None
 
 
 def requested_version(version):
@@ -537,9 +508,8 @@ def pins_commit(config):
 # --- blocks ------------------------------------------------------------------------------
 
 def marked_files(root):
-    """Project files holding a block marker, outside a leftover kit copy and nested consumers."""
-    run = git("grep", "-lIz", "--untracked", "-F", "-e", MARKER_TEXT, "--", ".", f":!{COPY}",
-              cwd=root, check=False)
+    """Project files holding a block marker, outside nested consumers."""
+    run = git("grep", "-lIz", "--untracked", "-F", "-e", MARKER_TEXT, "--", ".", cwd=root, check=False)
     if run.returncode not in (0, 1):
         raise Failure(f"git grep: {run.stderr.decode(errors='replace').strip()}")
     rels = sorted(p for p in run.stdout.decode().split("\0") if p)
@@ -641,6 +611,9 @@ def install_checkout(place, requested, update):
     problems = pin_field_problems(config, pinned=True) if newest and update else []
     if problems:
         raise Failure("\n".join(f"{CONFIG}: {p}" for p in problems))
+    if (from_pin or newest and update) and not RELEASE.fullmatch(pinned[0]):
+        raise Failure(f"{CONFIG} pins {pinned[0]}, which is no release version (vMAJOR.MINOR.PATCH); "
+                      "run epc update <version>")
     listed = releases.listed_releases() if newest else []
     version = requested or (pinned[0] if from_pin else newest_release(releases, listed) if newest
                             else place.workspace.version)
@@ -649,23 +622,16 @@ def install_checkout(place, requested, update):
     commit = releases.listed.get(version) or releases.resolve(version)
     if from_pin and pinned[1] and pinned[1] != commit:
         raise Failure(f"{version} points at {short(commit)}, but {CONFIG} pins {short(pinned[1])}")
-    notes = None  # (heading, [(release, its notes)]) for update to the newest release
+    notes = None  # [(release, its notes)] since the pin, for update to the newest release
     if newest and update:
         if pinned == [version, commit]:
             print(f"epc: already on the newest release {version} ({short(commit)})")
             return 0
         since, last = release_key(pinned[0]), release_key(version)
-        if since and since > last:
+        if since > last:
             raise Failure(f"{CONFIG} pins {pinned[0]}, past {version}, the newest release of {releases.remote}")
-        after = sorted((v for v in listed if (since or ()) < release_key(v) <= last), key=release_key)
-        heading = f"since {pinned[0]}"
-        if not since:
-            lacking = releases.lacking(pinned[1], after)
-            if lacking is None:
-                heading = f"of every release to {version}, as the pin {short(pinned[1])} is a commit"
-            else:
-                after, heading = lacking, f"since {short(pinned[1])}"
-        notes = (heading, releases.notes(after)) if after else None
+        after = sorted((v for v in listed if since < release_key(v) <= last), key=release_key)
+        notes = releases.notes(after) if after else None
     # The notes name the edits an update needs, so a refused update prints them too.
     try:
         folder = launcher.workspace_release(place.workspace, version, commit, releases)
@@ -678,7 +644,7 @@ def install_checkout(place, requested, update):
         return lay_out(root, update, text, config, version, commit, kit_check.kit_blocks(folder))
     finally:
         if notes:
-            print_notes(*notes)
+            print_notes(pinned[0], notes)
 
 
 def checkout_config(place):
@@ -770,9 +736,9 @@ def lay_out(root, update, text, config, version, commit, texts):
     return 0
 
 
-def print_notes(heading, notes):
-    """The release notes of each release in notes; heading names which."""
-    print(f"epc: release notes {heading}; make the edits they name:")
+def print_notes(pin, notes):
+    """Prints notes, [(release, its notes)], the releases since the version pin."""
+    print(f"epc: release notes since {pin}; make the edits they name:")
     for version, message in notes:
         print(f"{version}:")
         for line in (message or "(a lightweight tag: no notes)").splitlines():
@@ -853,40 +819,14 @@ def check_claude_import(root):
     return [f"{CLAUDE_MD} imports no {AGENTS_MD}; add the line @{AGENTS_MD}"]
 
 
-def check_workflow(root):
-    """A leftover ## Workflow section of AGENTS.md, and per key in it, where its value lives."""
-    path = root / AGENTS_MD
-    if not path.is_file():
-        return []
-    try:
-        lines = read_lines(root, AGENTS_MD)
-    except Failure as error:
-        return [str(error)]
-    start = next((i for i, line in outside_code(lines) if line.strip() == WORKFLOW), None)
-    if start is None:
-        return []
-    problems = [f"{AGENTS_MD}:{start + 1}: the {WORKFLOW} section is removed; move each value to its "
-                "home, then delete the section"]
-    for i, line in outside_code(lines):
-        if i <= start:
-            continue
-        if re.match(r"#{1,2}\s", line) or line.startswith(MARKER_TEXT):
-            break
-        match = re.match(r"\s*[-*+]\s+(\*\*|__)(.+?)\1\s*:", line)
-        key = match and match.group(2).strip()
-        if key in WORKFLOW_HOMES:
-            problems.append(f"{AGENTS_MD}:{i + 1}: Workflow key {key}: {WORKFLOW_HOMES[key]}")
-    return problems
-
-
 def pin_problems(releases, config):
     """The pinned version against the pinned commit, as install compares them; a version that is
     no non-empty string is config_problems' to report."""
     version, commit = config.get("version"), config["commit"]
-    if not isinstance(version, str) or not version or version == commit:
+    if not isinstance(version, str) or not version:
         return []
     if not RELEASE.fullmatch(version):
-        return [f"{CONFIG}: {version} is not a release version (vMAJOR.MINOR.PATCH)"]
+        return [f"{CONFIG}: {version} is not a release version (vMAJOR.MINOR.PATCH); run epc update <version>"]
     try:
         resolved = releases.resolve(version)
     except launcher.Failure as error:
@@ -920,8 +860,7 @@ def pinned_blocks(workspace, config):
 
 def checkout_problems(workspace, root):
     """Each missing or stale piece of the checkout at root: its config and pin, its marked blocks
-    against its pinned version's, the conventions block, CLAUDE.md and its import and a leftover
-    Workflow section."""
+    against its pinned version's, the conventions block, CLAUDE.md and its import."""
     kit = is_kit(root)
     # A workspace pinned to main runs the kit primary's working tree for every checkout.
     primary = launcher.kit_primary(workspace) if workspace.version == layout.MAIN else None
@@ -961,7 +900,6 @@ def checkout_problems(workspace, root):
     elif not claude.is_file():
         problems.append(f"{CLAUDE_MD} is no file; delete it, then epc install")
     problems += check_claude_import(root)
-    problems += check_workflow(root)
     return problems
 
 
@@ -1029,41 +967,6 @@ def workspace_pin_problems(workspace):
             return problems + [f"{label}: {p.split(': ', 1)[1]}" for p in found], None
     folder, found = placed_folder(workspace, version, "at the workspace root")
     return problems + found, folder
-
-
-# Agent settings of a checkout, which hold no guard entry in a workspace.
-AGENT_SETTINGS = (harness.CLAUDE_SETTINGS, harness.CODEX_HOOKS)
-
-
-def leftovers(primary, rel):
-    """Each leftover of the kit copy in the primary checkout at primary, with its new home; rel
-    names the checkout."""
-    out = []
-    copy = primary / COPY
-    if copy.exists() or copy.is_symlink():
-        out.append(f"{rel}/{COPY} is a leftover of the kit copy; the workspace's version folders, "
-                   f"<workspace>/{COPY}/<version>/, hold the kit now: delete it")
-    inside = os.path.normpath(copy)
-    for folder in (*harness.LINKS, harness.CODEX_AGENTS):
-        path = primary / folder
-        entries = [path] if path.is_symlink() else sorted(path.iterdir()) if path.is_dir() else []
-        for entry in entries:
-            target = os.path.normpath(entry.parent / os.readlink(entry)) if entry.is_symlink() else None
-            if (target and (target == inside or target.startswith(inside + os.sep))) or \
-                    harness.is_kit_codex_agent(entry):
-                out.append(f"{rel}/{entry.relative_to(primary).as_posix()} is a leftover of the kit copy; "
-                           f"the workspace root's {folder} holds the kit's now: delete it")
-    for settings in AGENT_SETTINGS:
-        try:
-            _, data = harness.read_json(primary / settings, settings)
-        except harness.Failure as error:
-            out.append(f"{rel}/{error}")
-            continue
-        for command in harness.guard_commands(data):
-            if command in harness.REPLACED_GUARDS or command == harness.GUARD:
-                out.append(f"{rel}/{settings} holds the guard entry `{command}`; the workspace root's {settings} "
-                           "runs `epc guard` now: delete it")
-    return out
 
 
 def unused_versions(workspace):
@@ -1203,8 +1106,8 @@ def host_setup(dry_run, yes=False):
 
 def workspace_doctor(workspace):
     """(problems, notices) of the workspace: its config, pin, version folder and harness; each repo's
-    primary checkout, its shims and the kit copy's leftovers and its settings on the code host; the
-    agents' app; repos pinned at another version than the workspace; unused version folders."""
+    primary checkout, its shims and its settings on the code host; the agents' app; repos pinned at
+    another version than the workspace; unused version folders."""
     workspace = layout.Workspace(Path(workspace.root).resolve(), workspace.repos, workspace.version,
                                  workspace.commit)
     problems, tree = workspace_pin_problems(workspace)
@@ -1243,7 +1146,6 @@ def workspace_doctor(workspace):
             pinned = launcher.read_pin(primary)[0]
             if released and pinned and pinned != workspace.version:
                 notices.append(f"{rel} pins {pinned}, and the workspace {workspace.version}")
-        problems += leftovers(primary, rel)
         problems += moved_worktrees(workspace, repo, rel)
         notices += settings_lines(workspace, repo, rel, sessions)
     found = app_lines(workspace)
@@ -1277,6 +1179,33 @@ def report(problems, notices, ok):
     return 1 if problems else 0
 
 
+# Seconds doctor's take of the check turn runs: a take still waiting then has a working lock.
+LOCK_WAIT = 2
+
+
+def lock_problems():
+    """The refusal of `epc lock -- true`, the launcher on PATH taking the check turn, in one line; none
+    for a take that runs, or still waits after LOCK_WAIT seconds, which doctor ends."""
+    try:
+        take = subprocess.Popen(["epc", "lock", "--", "true"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True)
+    except OSError as error:
+        return [f"the check lock: cannot run epc from PATH: {error.strerror or error}; install it: {kit_hooks.INSTALL}"]
+    try:
+        err = take.communicate(timeout=LOCK_WAIT)[1]
+    except subprocess.TimeoutExpired:
+        return []
+    finally:
+        if take.poll() is None:
+            with contextlib.suppress(OSError):
+                os.killpg(take.pid, signal.SIGTERM)
+            take.communicate()
+    if take.returncode == 0:
+        return []
+    lines = [line.strip() for line in err.splitlines() if line.strip()]
+    return [f"the check lock refuses: {lines[-1] if lines else f'epc lock -- true exited {take.returncode}'}"]
+
+
 def pin_label(version, commit):
     return f"{version} ({short(commit)})" if isinstance(commit, str) and commit else str(version)
 
@@ -1291,6 +1220,7 @@ def doctor():
             raise Failure("examines a checkout; run it inside one")
         return report(checkout_problems(workspace, place.root), [], pin_label(*launcher.read_pin(place.root)))
     problems, notices = workspace_doctor(workspace)
+    problems += lock_problems()
     pinned = pin_label(workspace.version, workspace.commit)
     return report(problems, notices, "the kit's working tree" if workspace.version == layout.MAIN else pinned)
 

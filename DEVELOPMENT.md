@@ -14,19 +14,34 @@ it: the commands that change a workspace refuse a git below it, and `epc doctor`
 Once per machine, build the kit's workspace:
 
 ```sh
-pipx install epicycle
+pipx install epicycle                                   # or: uv tool install epicycle
 epc clone https://github.com/astralarium/epicycle.git   # or, in a clone: epc convert
+```
+
+Then, at the workspace's root, install the launcher editable from the primary checkout with the
+same tool, pipx:
+
+```sh
+pipx install --force --editable ./main/epicycle
+```
+
+or with uv:
+
+```sh
+uv tool install --force --editable ./main/epicycle
 ```
 
 A cloud environment's setup script:
 
 ```sh
-pipx install epicycle && epc convert .
+pipx install epicycle && epc convert . && pipx install --force --editable ./main/epicycle
 ```
 
 The workspace pins `main`: every command runs the working tree of the primary checkout,
 `main/epicycle`, and each checkout of the kit runs its own working tree's hooks
-(`lib/epicycle/launcher.py` header).
+(`lib/epicycle/launcher.py` header). The installed `epc` runs the primary checkout's
+`lib/epicycle/launcher.py` too, so a launcher change reaches the workspace as `main` moves, with
+no reinstall; a `pyproject.toml` change takes the editable install again.
 After editing a block in `blocks/`, copy its text between its markers in `AGENTS.md` or the
 `verify` skill.
 
@@ -77,8 +92,9 @@ Its interface holds for every v0.2.x kit and every later launcher:
 
 - `epc lock -- <command> [<arguments>]` runs the command, an argument list with no shell, from
   the current directory with the caller's environment and streams, in the machine's check turn.
-- Its exit status is the command's, 128 + n for a command ended by signal n. A refusal by the
-  launcher is one line on stderr and exit status 75, the command unrun.
+- Its exit status is the command's, 128 + n for a command ended by signal n; 127 for a command
+  it cannot find and 126 for one it cannot run. A refusal by the launcher is one line on stderr
+  and exit status 75, the command unrun.
 - Options stand before `--`; v0.2.0's one option is `-h`. An unknown option refuses in one line
   naming `pipx upgrade epicycle`.
 - A waiting take says so on stderr and waits without limit.

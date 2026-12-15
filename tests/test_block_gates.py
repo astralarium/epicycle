@@ -138,7 +138,7 @@ class SyncTest(BlockCase):
 class DoctorTest(BlockCase):
     hosted = False
 
-    def test_epc_doctor_names_a_differing_block_and_a_differing_shim_as_before(self):
+    def test_epc_doctor_names_a_differing_block_and_a_differing_shim(self):
         edited(self.agents, "first bullet", "first changed bullet")
         shim = self.main / ".git" / "hooks" / "commit-msg"
         shim.write_text(shim.read_text() + "# edited\n")

@@ -1,7 +1,8 @@
 """The environments the tests pass to git and epc: each resolves the lock's folder under a temporary
 folder, whatever cache folder its caller holds, and each built on the host stub runs the tests' epc.
 Each module is imported afresh under a caller holding a cache folder and a turn's marker of its own;
-each epc helper's environment is read as the helper passes it to subprocess.run."""
+each epc helper's environment is read as the helper passes it to subprocess.run. DEVELOPMENT.md's Tests
+section states them."""
 
 import importlib.util
 import os
@@ -128,6 +129,22 @@ class EnvironmentsTest(unittest.TestCase):
             with self.subTest(where=where):
                 self.assertEqual(envs[0]["XDG_CACHE_HOME"], cache)
                 self.assertNotIn("EPICYCLE_CACHE", envs[0])
+
+
+class DevelopmentTest(unittest.TestCase):
+    def test_development_md_states_each_test_environments_cache_folder_and_epc(self):
+        text = (ROOT / "DEVELOPMENT.md").read_text(encoding="utf-8")
+        section = text[text.index("\n## Tests\n"):]
+        said = " ".join(section[:section.index("\n## ", 1)].split())
+        for phrase in ("`tests/run-tests` gives each job a cache folder of its own under its temporary root as "
+                       "`XDG_CACHE_HOME` and drops `EPICYCLE_CACHE` and the marker `EPICYCLE_TURN`",
+                       "a module-level `ENV` names one of its own",
+                       "an environment built on the host stub (`tests/hoststub.py`) takes the stub's",
+                       "`isolated_env` of `tests/test_epicycle.py`",
+                       "hold `tests/bin` first on `PATH`: its `epc` runs the working tree's `bin/epc` for a fixture's "
+                       "hooks", *(f"`tests/{name}.py`" for name in HOST_STUB)):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, said)
 
 
 if __name__ == "__main__":
