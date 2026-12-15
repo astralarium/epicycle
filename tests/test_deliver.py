@@ -559,8 +559,26 @@ class UnmanagedRepoTest(unittest.TestCase):
     def test_the_deliver_skill_raises_an_unmanaged_repos_required_sign_off_to_the_user_as_an_item_on_each_features_pr(self):
         self.assertIn("Where the note records a required sign-off (a DCO check, a `Signed-off-by` rule or its guide), "
                       "raise the item `Sign-off` on each feature's PR, naming the rule: a sign-off is the user's "
-                      "statement, so the kit adds none. A required CLA is the user's item too.", self.host)
+                      "statement, so the kit adds none.", self.host)
+        self.assertIn("A required CLA is the user's item too.", self.host)
         self.assertNotIn("the user as author", self.host)
+
+    def test_the_deliver_skills_sign_off_item_for_an_unmanaged_repo_listing_no_upstream_names_its_rule_and_its_route_the_fork_listed_as_origin_and_the_repo_as_upstream_then_epc_sync(self):
+        self.assertIn("raise the item `Sign-off` on each feature's PR, naming the rule:", self.host)
+        self.assertIn("In a repo whose entry lists no `upstream`, the item also names its route: the user moves the "
+                      "repo onto their fork, listing the fork as origin and the repo as `upstream` in "
+                      "`repos.<repo>.remotes` of `epicycle.json`, then runs "
+                      "`git -C <primary> remote set-url origin <fork>` and `epc sync`, the steps "
+                      "`epc repo add --fork <url>` prints for a listed repo; each send then carries the user's "
+                      "sign-off.", self.host)
+
+    def test_the_deliver_skills_sign_off_item_for_a_repo_listing_upstream_names_its_rule_alone(self):
+        self.assertIn("raise the item `Sign-off` on each feature's PR, naming the rule:", self.host)
+        opens = self.host.index("In a repo whose entry lists no `upstream`, the item also names its route:")
+        closes = self.host.index(". ", opens)
+        for step in ("`repos.<repo>.remotes`", "remote set-url origin <fork>", "--fork"):
+            self.assertEqual(self.host.count(step), 1, step)
+            self.assertTrue(opens < self.host.index(step) < closes, step)
 
 
 if __name__ == "__main__":

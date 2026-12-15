@@ -190,7 +190,12 @@ remote, else from origin. Its sources, by weight:
 The note's sections: Commit, Trailers, PR title and body, Merge style, Required checks, Sources;
 each rule names its source. Where the note records a required sign-off (a DCO check, a
 `Signed-off-by` rule or its guide), raise the item `Sign-off` on each feature's PR, naming the rule:
-a sign-off is the user's statement, so the kit adds none. A required CLA is the user's item too.
+a sign-off is the user's statement, so the kit adds none. In a repo whose entry lists no `upstream`,
+the item also names its route: the user moves the repo onto their fork, listing the fork as origin
+and the repo as `upstream` in `repos.<repo>.remotes` of `epicycle.json`, then runs
+`git -C <primary> remote set-url origin <fork>` and `epc sync`, the steps `epc repo add --fork <url>`
+prints for a listed repo; each send then carries the user's sign-off. A required CLA is the user's
+item too.
 
 ## Close
 
