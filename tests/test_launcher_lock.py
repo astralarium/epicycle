@@ -425,9 +425,18 @@ class LauncherLockTest(unittest.TestCase):
 
 
 def ended(pid):
-    """pid has exited: gone, or a zombie awaiting its reaper."""
-    run = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
-    return not run.stdout.strip() or run.stdout.strip().startswith("Z")
+    """pid has exited: gone, or a zombie awaiting its reaper. Its state from /proc where it
+    exists, else from ps."""
+    if os.path.isdir("/proc/self"):
+        try:
+            with open(f"/proc/{pid}/stat", "rb") as f:
+                stat = f.read().decode("utf-8", "replace")
+        except OSError:
+            return True
+        state = stat[stat.rindex(")") + 2:]
+    else:
+        state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return not state or state.startswith("Z")
 
 
 if __name__ == "__main__":
