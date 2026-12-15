@@ -1,19 +1,22 @@
 """The check pre-commit runs, `epicycle.json` check.commit alone from the checkout root; and the
 verification of a checkout's marked blocks.
 
-The verification compares the marked blocks in `AGENTS.md` and the verify skill, if any, with
-the `blocks/` of the kit holding this module, and reads nothing else.
+The verification compares the marked blocks in `AGENTS.md` and the verify skill, if any, of a
+working tree or a commit, with the `blocks/` of a kit tree: by default the kit holding this module,
+for epc sync and epc pr ready the kit a checkout pins.
 
 Usage: python3 -m epicycle.check [<checkout>]   the verification of <checkout> (default: the
 current directory's checkout)
 """
 
+import io
+import json
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-from . import config
+from . import config, launcher, layout
 
 # The kit holding this module: lib/epicycle/check.py.
 KIT = Path(__file__).resolve().parent.parent.parent
@@ -192,21 +195,129 @@ def kit_blocks(kit):
     return {path.stem: path.read_text(encoding="utf-8") for path in sorted(folder.glob("*.md"))}
 
 
-def verification(root, kit=KIT):
-    """Each way the marked blocks of `AGENTS.md` and the verify skill differ from the kit's."""
-    texts = kit_blocks(kit)
-    at = "the kit's blocks/" if Path(root).resolve() == Path(kit).resolve() else f"the kit's blocks/ at {kit}"
-    problems, seen = [], set()
+def pinned_blocks(workspace, version):
+    """(the block texts, the kit's name) of the kit tree version pins, a version folder of
+    workspace; for no version, of the kit tree the workspace pins. Raises ConfigError naming the fix."""
+    if version:
+        tree = launcher.version_tree(workspace.root, version)
+        if tree is None:
+            raise config.ConfigError(f"the version folder {Path(workspace.root) / layout.VERSIONS / version} is "
+                                     "missing; epc install in the checkout fetches it")
+    else:
+        try:
+            tree = launcher.pinned_tree(workspace)
+        except launcher.Failure as error:
+            raise config.ConfigError(str(error)) from None
+    return kit_blocks(tree), f"the kit's blocks/ at {tree}"
+
+
+def decoded(rel, data):
+    """The text of a file's bytes; raises ConfigError for bytes that are not UTF-8."""
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise config.ConfigError(f"{rel}: is not valid UTF-8 ({error.reason} at byte {error.start})")
+
+
+def lines_of(rel, data):
+    """The lines of a file's bytes with their newlines, as read_lines reads them."""
+    return io.StringIO(decoded(rel, data), newline="").readlines()
+
+
+def commit_files(repository, commit, rels):
+    """{rel: its bytes} of each file of rels that commit holds in repository, links within its tree
+    followed."""
+    asked = "".join(f"{commit}:{rel}\n" for rel in rels).encode()
+    run = subprocess.run(["git", "cat-file", "--batch", "--follow-symlinks"], input=asked, cwd=repository,
+                         capture_output=True, env=config.project_env())
+    if run.returncode != 0:
+        said = run.stderr.decode(errors="replace").strip() or f"exit {run.returncode}"
+        raise config.ConfigError(f"git cat-file in {repository}: {said}")
+    found, at = {}, 0
+    for rel in rels:
+        end = run.stdout.index(b"\n", at)
+        fields, at = run.stdout[at:end].split(b" "), end + 1
+        if fields[-1] in (b"missing", b"ambiguous"):
+            continue
+        size = int(fields[1] if len(fields) == 2 else fields[2])
+        if fields[1:2] == [b"blob"]:
+            found[rel] = run.stdout[at:at + size]
+        at += size + 1
+    return found
+
+
+def commit_blocks(repository, commit):
+    """(the block texts, the kit's name) of the blocks/ commit holds in repository."""
+    listed = subprocess.run(["git", "ls-tree", "-z", commit, "--", "blocks/"], cwd=repository, capture_output=True,
+                            env=config.project_env())
+    rels = [entry.split(b"\t", 1)[1].decode() for entry in listed.stdout.split(b"\0")
+            if b"\t" in entry and entry.split(b" ")[1] == b"blob" and entry.endswith(b".md")]
+    if listed.returncode != 0 or not rels:
+        raise config.ConfigError(f"the kit at commit {launcher.short(commit)} has no blocks/")
+    return ({Path(rel).stem: decoded(rel, data) for rel, data in commit_files(repository, commit, rels).items()},
+            f"the blocks/ of commit {launcher.short(commit)}")
+
+
+def commit_pin(repository, commit):
+    """(the version commit's epicycle.json pins or None, whether commit is the kit's own: it holds
+    bin/epc and an epicycle.json pinning nothing)."""
+    kit = launcher.COMMAND.as_posix()
+    files = commit_files(repository, commit, [layout.CONFIG, kit])
+    try:
+        data = json.loads(files.get(layout.CONFIG, b"{}").decode("utf-8"))
+    except ValueError:
+        data = {}
+    version = data.get("version") if isinstance(data, dict) else None
+    version = version if isinstance(version, str) and version else None
+    return version, version is None and layout.CONFIG in files and kit in files
+
+
+def held_files(root, commit=None):
+    """[(rel, its lines or the ConfigError reading them)] of `AGENTS.md` and the verify skill: of the
+    working tree at root, each file once; else of commit in the repository at root."""
+    if commit:
+        found = commit_files(root, commit, [AGENTS_MD, VERIFY_SKILL])
+        out = []
+        for rel, data in found.items():
+            try:
+                out.append((rel, lines_of(rel, data)))
+            except config.ConfigError as error:
+                out.append((rel, error))
+        return out
+    out, seen = [], set()
     for rel in (AGENTS_MD, VERIFY_SKILL):
         path = Path(root) / rel
         if not path.is_file() or path.resolve() in seen:
             continue
         seen.add(path.resolve())
         try:
-            lines = read_lines(root, rel)
-            problems += block_problems(rel, lines, find_blocks(rel, lines), texts, at)
+            out.append((rel, read_lines(root, rel)))
+        except config.ConfigError as error:
+            out.append((rel, error))
+    return out
+
+
+def verification(root, kit=KIT, commit=None):
+    """Each way the marked blocks of `AGENTS.md` and the verify skill, of the working tree at root or
+    of commit in its repository, differ from the kit's. kit: a kit tree; or a function returning
+    (the block texts, the kit's name), called once a file holds a marked block."""
+    problems, marked = [], []
+    for rel, lines in held_files(root, commit):
+        try:
+            if isinstance(lines, config.ConfigError):
+                raise lines
+            marked.append((rel, lines, find_blocks(rel, lines)))
         except config.ConfigError as error:
             problems.append(str(error))
+    if callable(kit):
+        if not any(found for _, _, found in marked):
+            return problems
+        texts, at = kit()
+    else:
+        texts = kit_blocks(kit)
+        at = "the kit's blocks/" if Path(root).resolve() == Path(kit).resolve() else f"the kit's blocks/ at {kit}"
+    for rel, lines, found in marked:
+        problems += block_problems(rel, lines, found, texts, at)
     return problems
 
 

@@ -58,7 +58,8 @@ def tearDownModule():
 
 
 CONVENTIONS_IMPORT = "@.epicycle/v0.9.0/blocks/conventions.md"
-HOLDS_CONVENTIONS = "# app\n\n<!-- epicycle:conventions -->\nThe conventions.\n<!-- epicycle:conventions -->\n"
+HOLDS_CONVENTIONS = ("# app\n\n<!-- epicycle:conventions -->\n" + (ROOT / "blocks" / "conventions.md").read_text(encoding="utf-8")
+                     + "<!-- epicycle:conventions -->\n")
 OWN_SKILL = {".claude/skills/own-skill/SKILL.md": "# Own skill\n"}
 OWN_AGENT = {".codex/agents/own.toml": 'name = "own"\n'}
 

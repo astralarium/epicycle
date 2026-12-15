@@ -37,7 +37,8 @@ epc repo add [<name>=]<url>...
 epc sync
   Clone missing repos, fast-forward each primary checkout, remove merged feature folders and refresh
   their epics' lists and status, closing or reopening it. On the host it writes nothing else: it
-  names each task line, PR, base, issue, assignment or epic's lists that differs, with its fix.
+  names each task line, PR, base, issue, assignment or epic's lists that differs, with its fix. A
+  primary checkout's marked block that differs from the kit it pins fails, naming the fix.
 
 epc install [<version>]
   In a checkout: pin <version> (default: the pin, else the workspace's), fill the marked blocks, add
@@ -124,9 +125,11 @@ epc pr body <item> --file <sections> [--topic <topic>] [-R <owner>/<repo>]
   Mark the PR ready to merge, its issue In review, after #<base PR> where its base has an open PR;
   ends with its epc watch. Refuses a base besides the default without an open PR, a failed check, a
   pending one outside the base's required checks, an unchecked item, a head epc worktree check
-  passed on none, no feature review or a last round holding a blocking finding not overruled or the
-  user's, or a later commit but a task its review clears or a clean base merge. Both write Review
-  from the records; body the file's sections, Decisions by name as decide does, keeping the rest.
+  passed on none, a head commit holding a marked block that differs from the kit it pins, fetched
+  where the workspace lacks it, no feature review or a last round holding a blocking finding not
+  overruled or the user's, or a later commit but a task its review clears or a clean base merge.
+  Both write Review from the records; body the file's sections, Decisions by name as decide does,
+  keeping the rest.
 
 epc review record (<item> | <task> [<branch>]) (--senior <file> | --worker <file>)...
 epc review view <item>
