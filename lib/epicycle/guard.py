@@ -150,6 +150,7 @@ RULES = (
          {**DISCARD_FIXES, "task": "commit work in progress on its branch"}, allow=("list", "show")),
     Rule("gh pr", ("merge",), EVERY, "merges a pull request", f"the merge is the user's: {READY}"),
     Rule("gh pr ready", (), EVERY, "marks a pull request ready", f"run {READY}", unless=("--undo",)),
+    Rule("gh pr review", ("-a", "--approve"), EVERY, "approves a pull request", f"the approval is the user's: {READY}"),
     Rule("gh pr create", (), EVERY, "opens a pull request ready for review",
          f"add --draft; {READY} marks it ready", unless=("-d", "--draft", "--dry-run")),
     Rule("gh pr view", (), EVERY, COMMENTS_REASON, "run epc pr view <n>", match=reads_comments),
@@ -219,6 +220,7 @@ SUBCOMMAND_OPTIONS = {
     "git stash": Options(short="m", long=frozenset({"--message", "--pathspec-from-file"})),
     "gh pr": Options(short="Rbt", long=frozenset({"--repo", "--body", "--subject"})),
     "gh pr ready": GH_OPTIONS,
+    "gh pr review": Options(short="bFR", long=frozenset({"--body", "--body-file", "--repo"})),
     "gh pr create": Options(short="aBbFHlmprtTR", long=frozenset({
         "--assignee", "--base", "--body", "--body-file", "--head", "--label", "--milestone", "--project",
         "--reviewer", "--title", "--template", "--recover", "--repo"})),

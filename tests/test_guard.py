@@ -924,6 +924,44 @@ class RuleTest(unittest.TestCase):
                                                            "run epc pr ready <n>")
         self.assert_verdicts([(0, "gh pr ready 12 --undo", cwd) for cwd in self.checkouts()])
 
+    def test_the_guard_blocks_gh_pr_review_approve_and_gh_pr_review_a_in_every_checkout_naming_the_approval_as_the_users_and_epc_pr_ready(self):
+        self.assert_blocked_naming("gh pr review 12 --approve", TASK,
+                                   "gh pr review --approve approves a pull request in a task worktree; "
+                                   "the approval is the user's: epc pr ready <n>")
+        self.assert_blocked_naming("gh pr review -a 12", MAIN,
+                                   "gh pr review -a approves a pull request in the primary checkout; "
+                                   "the approval is the user's: epc pr ready <n>")
+        self.assert_verdicts([(2, command, cwd) for cwd in self.checkouts()
+                              for command in ("gh pr review 12 --approve", "gh pr review -a 12",
+                                              "gh pr review --approve -b lgtm", "gh -R o/r pr review 12 -a",
+                                              "gh pr -R o/r review --approve")])
+
+    def test_the_guard_blocks_gh_pr_review_a_clustered_with_another_short_option(self):
+        self.assert_blocked_naming("gh pr review 12 -ab lgtm", FEATURE, "gh pr review -a approves a pull request")
+        self.assert_verdicts([(2, command, cwd) for cwd in self.checkouts()
+                              for command in ("gh pr review 12 -ab lgtm", "gh pr review 12 -aF notes.md",
+                                              "gh pr review 12 -abLGTM")])
+
+    def test_the_guard_passes_gh_pr_review_comment_and_gh_pr_review_request_changes(self):
+        self.assert_verdicts([(0, command, cwd) for cwd in self.checkouts()
+                              for command in ("gh pr review 12 --comment -b x", "gh pr review 12 -c -b x",
+                                              "gh pr review 12 --request-changes -b x", "gh pr review 12 -r -b x",
+                                              "gh pr review 12 -rF notes.md")])
+
+    def test_the_guard_passes_a_gh_pr_review_whose_bodys_value_is_approve(self):
+        self.assert_verdicts([(0, command, cwd) for cwd in self.checkouts()
+                              for command in ("gh pr review 12 --comment --body --approve",
+                                              "gh pr review 12 -c -b --approve", "gh pr review 12 -r -b -a",
+                                              "gh pr review 12 --comment --body=--approve",
+                                              "gh pr review 12 -c -b--approve", "gh pr review 12 -cb-a",
+                                              "gh pr review 12 -r --body-file --approve",
+                                              "gh pr review 12 -r -F -a")])
+
+    def test_the_guard_passes_gh_pr_review_help(self):
+        self.assert_verdicts([(0, command, cwd) for cwd in self.checkouts()
+                              for command in ("gh pr review --help", "gh pr review -h",
+                                              "gh pr review 12 --approve --help")])
+
     def test_the_guard_blocks_gh_pr_create_t_x_b_y_and_passes_gh_pr_create_draft_t_x_and_gh_pr_create_d_b_d(self):
         self.assert_blocked_naming("gh pr create -t x -b y", FEATURE, "add --draft; epc pr ready <n> marks it ready")
         self.assert_verdicts([(2, 'gh pr create -t "-d" -b y', MAIN), (2, "gh pr create --body --draft", MAIN)]

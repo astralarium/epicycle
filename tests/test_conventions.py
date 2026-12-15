@@ -428,6 +428,32 @@ class ReviewNamesTest(unittest.TestCase):
                       senior)
 
 
+class ApprovalTest(unittest.TestCase):
+    def setUp(self):
+        self.guard, = [item for item in " ".join(section_text(CONVENTIONS, "## Git").split()).split(" - ")
+                       if item.startswith("The agent guard blocks, in every checkout:")]
+
+    def test_the_conventions_block_names_gh_pr_review_approve_among_the_guards_blocks_the_approval_the_users(self):
+        self.assertIn("`gh pr merge`, `gh pr ready` and `gh pr review --approve` (the merge and its approval are the "
+                      "user's: `epc pr ready <n>`);", self.guard)
+
+    def test_the_conventions_blocks_line_opening_gh_pr_view_comments_and_its_other_sentences_stay_as_they_are_and_its_copy_in_agents_md_matches_it(
+            self):
+        self.assertIn("  `gh pr view --comments`, `gh issue view --comments` and a `--json` naming `comments`,",
+                      CONVENTIONS.splitlines())
+        self.assertTrue(self.guard.startswith(
+            "The agent guard blocks, in every checkout: skipping the hooks (`commit -n`, `commit --no-verify`, "
+            "`push --no-verify`); every `git stash` except `list` and `show` (every worktree shares the stash; in a "
+            "task worktree commit work in progress on its branch, in a feature worktree or a peer the uncommitted "
+            "work is the user's, elsewhere `epc task start <task>`); `gh pr merge`, `gh pr ready` and "
+            "`gh pr review --approve` (the merge and its approval are the user's: `epc pr ready <n>`); `gh pr create` "
+            "without `--draft`; the host reads `epc` serves: `gh pr view --comments`, `gh issue view --comments` and "
+            "a `--json` naming `comments`, `reviews` or `latestReviews` (`epc pr view`, `epc issue view`); "
+            "`gh pr checkout`"), self.guard)
+        self.assertTrue(self.guard.endswith("Each block names its fix."), self.guard)
+        self.assertEqual(block((ROOT / "AGENTS.md").read_text(), "conventions"), CONVENTIONS)
+
+
 class AgentIdentityTest(unittest.TestCase):
     def setUp(self):
         self.host = " ".join(section_text(CONVENTIONS, "### The host").split())

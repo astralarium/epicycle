@@ -85,8 +85,9 @@ What holds these rules:
   `commit --no-verify`, `push --no-verify`); every `git stash` except `list` and `show` (every
   worktree shares the stash; in a task worktree commit work in progress on its branch, in a
   feature worktree or a peer the uncommitted work is the user's, elsewhere
-  `epc task start <task>`); `gh pr merge` and `gh pr ready` (the merge is the user's:
-  `epc pr ready <n>`); `gh pr create` without `--draft`; the host reads `epc` serves:
+  `epc task start <task>`); `gh pr merge`, `gh pr ready` and `gh pr review --approve` (the merge
+  and its approval are the user's: `epc pr ready <n>`); `gh pr create` without `--draft`; the
+  host reads `epc` serves:
   `gh pr view --comments`, `gh issue view --comments` and a `--json` naming `comments`,
   `reviews` or `latestReviews` (`epc pr view`, `epc issue view`); `gh pr checkout`, `gh co` and
   `worktree add <path>` alone (`epc worktree add <branch>`); `worktree remove --force` of a
