@@ -320,6 +320,7 @@ class ForkCloneTest(unittest.TestCase):
     remote = CloneTest.remote
     clone = CloneTest.clone
     run_clone = CloneTest.run_clone
+    refused = CloneTest.refused
     config = CloneTest.config
 
     def setUp(self):
@@ -348,6 +349,18 @@ class ForkCloneTest(unittest.TestCase):
         self.assertEqual(git("config", "remote.origin.url", cwd=lib), fork)
         self.assertEqual(git("config", "remote.upstream.url", cwd=lib), upstream)
         self.assertEqual(git("rev-parse", "refs/remotes/upstream/main", cwd=lib), git("rev-parse", "HEAD", cwd=lib))
+
+    def test_epc_clone_fork_into_a_workspace_listing_the_fork_with_no_upstream_names_setting_its_remotes_upstream(self):
+        upstream, fork = "https://github.com/up/lib.git", "https://github.com/alice/lib.git"
+        self.clone(fork, "--dir", "ws")
+        ws = (self.outside / "ws").resolve()
+        before = (ws / "epicycle.json").read_text()
+        self.assertEqual(self.refused("--fork", upstream, "--dir", "ws"),
+                         f"epc clone: {ws} holds lib from {self.github}/alice/lib.git listing no upstream; where it is "
+                         f"the fork of {upstream}, set repos.lib.remotes.upstream to {upstream} in "
+                         f"{ws / 'epicycle.json'}, then run epc sync; else name the new repo: "
+                         f"epc repo add --fork up-lib={upstream}\n")
+        self.assertEqual((ws / "epicycle.json").read_text(), before)
 
 
 if __name__ == "__main__":

@@ -24,8 +24,8 @@ from pathlib import Path
 from . import config, harness, hooks, launcher, layout
 
 CONFIG = layout.CONFIG
-# Seconds --fork waits for the host to serve a fork it made; the first pause between reads, doubling
-# up to FORK_PAUSE_MAX.
+# Seconds --fork waits for the host to serve each fork; the first pause between reads, doubling up to
+# FORK_PAUSE_MAX.
 FORK_WAIT = 300
 FORK_PAUSE = 0.25
 FORK_PAUSE_MAX = 5
@@ -309,7 +309,8 @@ def clone(urls, path=None, cwd=None, releases=None, fork=False):
             raise Failure(f"{root} is a workspace without {', '.join(s.name for s in specs if s.name not in workspace.repos)}; "
                           f"add the repo to it: epc repo add {'--fork ' if fork else ''}{' '.join(unlisted)}")
         for found in specs:
-            url = listed_origin(workspace, found, cwd, root) if fork else found.value
+            rename = f"; name the new repo: epc repo add --fork {other_name(found.value, found.name)}={found.value}"
+            url = listed_origin(workspace, found, cwd, root, rename) if fork else found.value
             listed_repo(workspace, found.name, url, cwd, root)
         return finish(root, releases)
     if root.exists() and (not root.is_dir() or any(root.iterdir())):
@@ -345,14 +346,41 @@ def listed_repo(workspace, name, url, cwd, holder, hint=""):
 
 def listed_origin(workspace, found, cwd, holder, hint=""):
     """The origin of the repo found names, which the workspace lists with found's URL as its upstream;
-    refuses another upstream, naming the workspace as holder and the way out as hint."""
+    refuses an entry from that URL itself, an entry listing no upstream, naming the edit listing found's
+    URL, and another upstream, naming the workspace as holder and the way out, "; <fix>", as hint."""
     entry = workspace.repos[found.name]
     upstream = config.upstream(entry)
-    if upstream is None or not same_origin(found.value, upstream, cwd):
-        listed = f"upstream {upstream}" if upstream else "no upstream"
-        raise Failure(f"{holder} holds {found.name} listing {listed}, and {found.value} is another upstream{hint}")
-    check_listed(workspace, found.name, config.origin(entry), cwd, holder, hint)
+    if upstream is None and same_repo(found.value, config.origin(entry), cwd):
+        primary = layout.path(workspace, found.name)
+        raise Failure(f"{holder} holds {found.name} from {found.value}, the upstream itself; to work in the user's "
+                      f"fork, list it as origin and {found.value} as {config.UPSTREAM} in repos.{found.name}.remotes "
+                      f"of {workspace.root / CONFIG}, point the checkout at it: git -C {primary} remote set-url "
+                      f"origin <fork>, then run epc sync")
+    if upstream is None:
+        other = f"; else {hint[2:]}" if hint else ""
+        raise Failure(unlisted_upstream(workspace, found.name, found.value, holder, other))
+    if not same_origin(found.value, upstream, cwd):
+        raise Failure(f"{holder} holds {found.name} listing upstream {upstream}, and {found.value} is another "
+                      f"upstream{hint}")
     return config.origin(entry)
+
+
+def unlisted_upstream(workspace, name, upstream, holder, other=""):
+    """The refusal of upstream for the repo name, which the workspace, holder, lists with no upstream,
+    naming the edit listing it, then other, "; <fix>" where name is another repo."""
+    return (f"{holder} holds {name} from {config.origin(workspace.repos[name])} listing no upstream; where it is "
+            f"the fork of {upstream}, set repos.{name}.remotes.{config.UPSTREAM} to {upstream} in "
+            f"{workspace.root / CONFIG}, then run epc sync{other}")
+
+
+def same_repo(url, origin, cwd):
+    """url, as given in cwd, names the repo of origin: one owner/repo on one code host, ignoring case,
+    or same_origin."""
+    from . import provider
+    (host, repo), (held_host, held) = provider.provider(url), provider.provider(origin)
+    if host is not None and held_host is host and repo.lower() == held.lower():
+        return True
+    return same_origin(url, origin, cwd)
 
 
 def check_listed(workspace, name, url, cwd, holder, hint=""):
@@ -2055,15 +2083,16 @@ def fork_target(found):
 
 def take_forks(specs, cwd, rerun):
     """(a Spec per spec of specs naming the user's fork of its URL, name -> upstream URL): finds the
-    user's fork of each upstream, else makes one and waits up to FORK_WAIT seconds until the host
-    serves it, then turns its issues on, each host request with the user's token. A fork it makes
-    prints a note that its Actions start off; each fork, once served, the install page of the agents'
-    app where its installation leaves the fork out. Past the wait it refuses, naming the fork and
-    rerun."""
+    user's fork of each upstream, else makes one, waits up to FORK_WAIT seconds until the host serves
+    it, then turns its issues on, each host request with the user's token. A fork it makes prints a
+    note that its Actions start off; the forks, once served, the install page of the agents' app
+    where its installation leaves one out. A host failure names its step and rerun; past the wait it
+    refuses, naming the fork and rerun."""
     from . import agent, provider
     targets = [fork_target(found) for found in specs]
-    sessions, forks, upstreams, installation = {}, [], {}, Installation(cwd)
+    sessions, forks, upstreams, served = {}, [], {}, []
     for found, (host, upstream) in zip(specs, targets):
+        step = f"finding the user's fork of {upstream}"
         try:
             if host.name not in sessions:
                 sessions[host.name] = provider.user_session(host)
@@ -2072,20 +2101,29 @@ def take_forks(specs, cwd, rerun):
                 raise Failure(f"{upstream} is the user's own repo; add it without --fork")
             fork, made = session.user_fork(upstream), False
             if fork is None:
+                step = f"making the fork of {upstream}"
                 fork, made = session.make_fork(upstream)
+                parent = session.parent(fork)
+                if (parent or "").lower() != upstream.lower():
+                    fix = f"add {parent} with --fork, or rerun" if parent else "rerun"
+                    raise Failure(f"the host answers {fork}, a fork of {parent or 'no repo'}, as the user's fork of "
+                                  f"{upstream}; {fix} once {fork} is gone: {rerun}")
             if made:
                 print(f"epc: made the fork {fork} of {upstream}; its Actions start off: turn them on at "
                       f"{host.actions_page(fork)} where its workflows should run", flush=True)
+            step = f"reading the default branch of the fork {fork}"
             await_fork(session, fork, upstream, rerun)
-            install = installation.note(fork)
-            if install:
-                print(install)
-            session.turn_on_issues(fork)
+            step = f"turning on the issues of the fork {fork}"
+            if session.turn_on_issues(fork):
+                print(f"epc: turned on the issues of the fork {fork}")
         except provider.HostError as error:
-            raise Failure(f"the fork of {upstream} on {host.name} failed: {agent.answer(error)}; rerun: {rerun}") \
-                from None
+            raise Failure(f"{step} failed on {host.name}: {agent.answer(error)}; rerun: {rerun}") from None
         forks.append(Spec(found.given, found.name, host.fork_url(found.value, fork)))
         upstreams[found.name] = found.value
+        served.append(fork)
+    install = install_note(cwd, served)
+    if install:
+        print(install)
     return forks, upstreams
 
 
@@ -2102,41 +2140,22 @@ def await_fork(session, fork, upstream, rerun):
         pause = min(pause * 2, FORK_PAUSE_MAX)
 
 
-class Installation:
-    """The agents' app of the workspace holding cwd, read once: names its install page for a fork its
-    installation leaves out."""
-
-    def __init__(self, cwd):
-        self.cwd, self.read = cwd, None
-
-    def app(self):
-        """(the app's JWT session, its slug), (None, a note where it fails to read) or (None, None)
-        without the app; read once."""
-        from . import agent
-        if self.read is None:
-            try:
-                app = agent.find_app(*agent.workspace_agent(self.cwd))
-                session = agent.app_session(app)
-                self.read = session, agent.app_entry(app, session)["slug"]
-            except agent.NoApp:
-                self.read = None, None
-            except agent.Failure as error:
-                self.read = None, f"epc: the agents' app is unread: {error}"
-        return self.read
-
-    def note(self, fork):
-        """The note naming the app's install page where its installation leaves fork out; None without
-        the app or where it covers fork."""
-        from . import agent, provider
-        session, slug = self.app()
-        if session is None:
-            return slug
-        try:
-            if agent.installed(session, fork):
-                return None
-        except provider.HostError as error:
-            return f"epc: the agents' app's installation on {fork} is unread: {agent.answer(error)}"
-        return f"epc: install the agents' app {slug} on the fork {fork} at {agent.install_page(slug)}"
+def install_note(cwd, forks):
+    """The note naming the install page of the agents' app of the workspace holding cwd where its
+    installation leaves out forks, each owner/repo on GitHub, or naming what left it unread; None
+    without the app or where it covers each."""
+    from . import agent, provider
+    if not forks:
+        return None
+    try:
+        slug, left = agent.uninstalled(cwd, forks)
+    except agent.NoApp:
+        return None
+    except agent.Failure as error:
+        return f"epc: the agents' app is unread: {error}"
+    except provider.HostError as error:
+        return f"epc: the agents' app's installation on {', '.join(forks)} is unread: {agent.answer(error)}"
+    return f"epc: {agent.not_installed(slug, ', '.join(left))}" if left else None
 
 
 def add_to_config(root, repos):
@@ -2242,6 +2261,11 @@ def repo_add(urls, cwd=None, releases=None, fork=False):
     upstreams = {}
     if fork:
         new, upstreams = take_forks(new, cwd, f"epc repo add --fork {given}")
+        for found in new:
+            held = next((name for name, entry in workspace.repos.items() if config.upstream(entry) is None
+                         and same_repo(found.value, config.origin(entry), cwd)), None)
+            if held:
+                raise Failure(unlisted_upstream(workspace, held, upstreams[found.name], "the workspace"))
     added = clone_all(new, root, cwd, {config.origin(entry): name for name, entry in workspace.repos.items()},
                         upstreams)
     if added:

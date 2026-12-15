@@ -35,10 +35,10 @@ epc convert [[<name>=]<path>...] [--dir <dir>] [--worktrees] [--dry-run]
 epc repo add [--fork] [<name>=]<url>...
   Clone each repo to `main/<name>` and list it in the workspace. --fork clones the user's fork of
   each <url> as origin and lists <url> as upstream: it makes the fork where the user holds none,
-  waiting up to five minutes until GitHub serves it, and turns its issues on, each with the user's
-  token. A fork it makes starts with its Actions off: it prints where to turn them on and, where the
-  agents' app's installation leaves the fork out, the app's install page. The user runs --fork; the
-  guard blocks agents.
+  waits up to five minutes until GitHub serves each fork and turns its issues on, each with the
+  user's token. A fork it makes starts with its Actions off: it prints where to turn them on. Where
+  the agents' app's installation leaves a fork out, it prints the app's install page. The user runs
+  --fork; the guard blocks agents.
 
 epc sync
   Clone missing repos, sync each fork's default branch with its upstream's on the host, a refusal

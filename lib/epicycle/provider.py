@@ -1585,7 +1585,8 @@ class Session:
 
     def make_fork(self, upstream):
         """(owner/repo, whether the host made it now) of the token's user's fork of upstream, which the
-        host answers where the user holds one; the host makes a new fork's content in time."""
+        host answers where the user holds one; the host makes a new fork's content in time. An answer
+        naming the fork's parent is kept as the fork's answer."""
         url = self.host.forks_url(upstream)
         asked = self.now
         data = self.get(url, "POST", {})[0]
@@ -1593,7 +1594,8 @@ class Session:
             raise HostError(f"{url}: malformed answer", 200)
         created = data.get("created_at")
         made = not (asked and isinstance(created, str) and created < asked)
-        self.repos[data["full_name"].lower()] = data
+        if self.host.parent(data):
+            self.repos[data["full_name"].lower()] = data
         return data["full_name"], made
 
     def serves(self, repo, branch):
@@ -1607,12 +1609,13 @@ class Session:
         return True
 
     def turn_on_issues(self, repo):
-        """Turns repo's issues on where they are off; whether it did."""
+        """Turns repo's issues on, FORK_SETTINGS' issues field, where they are off; whether it did."""
+        field, value = next((field, value) for field, value, name, _ in self.host.FORK_SETTINGS if name == "issues")
         url = self.host.repo_url(repo)
         data = self.get(url)[0]
-        if isinstance(data, dict) and data.get("has_issues") is True:
+        if isinstance(data, dict) and data.get(field) == value:
             return False
-        self.get(url, "PATCH", {"has_issues": True})
+        self.get(url, "PATCH", {field: value})
         return True
 
     def repo(self, repo):

@@ -274,6 +274,7 @@ class ForkTest(unittest.TestCase):
     setUp_plain = RepoAddTest.setUp
     remote = RepoAddTest.remote
     epc = RepoAddTest.epc
+    refused = RepoAddTest.refused
     workspace = RepoAddTest.workspace
     config = RepoAddTest.config
 
@@ -355,6 +356,137 @@ class ForkTest(unittest.TestCase):
         self.assertEqual(self.host.writes, [("/repos/alice/lib", {"has_issues": True})])
         self.assertIs(self.host.answers["/repos/alice/lib"]["has_issues"], True)
 
+    def test_epc_repo_add_fork_prints_a_line_where_it_turned_the_forks_issues_on(self):
+        self.held_fork(issues=False)
+        notes = [line for line in self.add().splitlines() if "issues" in line]
+        self.assertEqual(notes, ["epc: turned on the issues of the fork alice/lib"])
+
+    def test_epc_repo_add_fork_names_the_step_whose_host_write_failed(self):
+        self.held_fork(issues=False)
+        self.host.refuse("/repos/alice/lib", 403)
+        before = snapshot(self.ws)
+        self.assertEqual(self.refused("--fork", UPSTREAM, cwd=self.ws),
+                         f"epc repo add: turning on the issues of the fork alice/lib failed on GitHub: 403 refused; "
+                         f"rerun: epc repo add --fork {UPSTREAM}\n")
+        self.assertEqual(snapshot(self.ws), before)
+        self.host.refuse("/repos/alice/lib", None)
+        self.host.refuse("/repos/up/lib/forks", 403)
+        self.host.answers.pop("/repos/alice/lib")
+        self.assertEqual(self.refused("--fork", UPSTREAM, cwd=self.ws),
+                         f"epc repo add: making the fork of up/lib failed on GitHub: 403 refused; "
+                         f"rerun: epc repo add --fork {UPSTREAM}\n")
+
+    def test_epc_repo_add_fork_names_the_step_whose_host_read_failed(self):
+        self.held_fork()
+        self.host.deny("/repos/alice/lib")
+        self.assertEqual(self.refused("--fork", UPSTREAM, cwd=self.ws),
+                         f"epc repo add: finding the user's fork of up/lib failed on GitHub: 403 denied; "
+                         f"rerun: epc repo add --fork {UPSTREAM}\n")
+        self.host.deny("/repos/alice/lib", None)
+        self.host.deny("/repos/alice/lib/branches/main")
+        self.assertEqual(self.refused("--fork", UPSTREAM, cwd=self.ws),
+                         f"epc repo add: reading the default branch of the fork alice/lib failed on GitHub: 403 denied; "
+                         f"rerun: epc repo add --fork {UPSTREAM}\n")
+        self.assertNotIn("lib", self.config()["repos"])
+
+    def test_epc_repo_add_fork_reads_a_fork_it_makes_whose_answer_names_no_parent(self):
+        self.host.forkable("up/lib", "alice/lib", parentless=True)
+        self.add()
+        paths = [path for _, path, _ in self.host.authorizations]
+        self.assertIn("/repos/alice/lib", paths[paths.index("/repos/up/lib/forks"):])
+        self.assertEqual(self.config()["repos"]["lib"]["remotes"]["origin"], self.read("alice/lib"))
+
+    def test_epc_repo_add_fork_refuses_a_fork_whose_parent_is_another_repo_naming_the_fork_and_its_parent(self):
+        self.host.repo("up/other")
+        self.host.repo("alice/lib", parent="up/other")
+        self.host.served("alice/lib")
+        self.host.forkable("up/lib", "alice/lib", held=True)
+        before = snapshot(self.ws)
+        self.assertEqual(self.refused("--fork", UPSTREAM, cwd=self.ws),
+                         f"epc repo add: the host answers alice/lib, a fork of up/other, as the user's fork of up/lib; "
+                         f"add up/other with --fork, or rerun once alice/lib is gone: epc repo add --fork {UPSTREAM}\n")
+        self.assertEqual(snapshot(self.ws), before)
+        self.assertEqual(self.host.writes, [("/repos/up/lib/forks", {})])
+
+    def test_epc_repo_add_fork_of_the_upstream_of_a_listed_fork_with_no_upstream_names_setting_its_remotes_upstream(
+            self):
+        self.held_fork()
+        self.epc("repo", "add", FORK, cwd=self.ws)
+        before = snapshot(self.outside)
+        self.assertEqual(self.refused("--fork", UPSTREAM, cwd=self.ws),
+                         f"epc repo add: the workspace holds lib from {self.read('alice/lib')} listing no upstream; "
+                         f"where it is the fork of {UPSTREAM}, set repos.lib.remotes.upstream to {UPSTREAM} in "
+                         f"{self.ws.resolve() / 'epicycle.json'}, then run epc sync; else name the new repo: "
+                         f"epc repo add --fork up-lib={UPSTREAM}\n")
+        self.assertEqual(snapshot(self.outside), before)
+        self.assertEqual(self.host.writes, [])
+        data = self.config()
+        data["repos"]["lib"]["remotes"]["upstream"] = UPSTREAM
+        (self.ws / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
+        self.epc("sync", cwd=self.ws)
+        self.assertEqual(git("config", "remote.upstream.url", cwd=self.ws / "main" / "lib"), UPSTREAM)
+        self.add()
+
+    def test_epc_repo_add_fork_of_the_upstream_of_a_fork_listed_under_another_name_names_setting_its_remotes_upstream(
+            self):
+        self.held_fork()
+        self.epc("repo", "add", f"mine={FORK}", cwd=self.ws)
+        self.assertEqual(self.refused("--fork", UPSTREAM, cwd=self.ws),
+                         f"epc repo add: the workspace holds mine from {self.read('alice/lib')} listing no upstream; "
+                         f"where it is the fork of {UPSTREAM}, set repos.mine.remotes.upstream to {UPSTREAM} in "
+                         f"{self.ws.resolve() / 'epicycle.json'}, then run epc sync\n")
+        self.assertNotIn("lib", self.config()["repos"])
+        self.assertFalse((self.ws / "main" / "lib").exists())
+
+    def test_epc_repo_add_fork_of_the_upstream_of_a_fork_listed_under_another_url_form_names_setting_its_upstream(self):
+        self.held_fork()
+        data = self.config()
+        data["repos"]["mine"] = {"remotes": {"origin": "git@github.com:Alice/lib"}}
+        (self.ws / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
+        self.assertEqual(self.refused("--fork", UPSTREAM, cwd=self.ws),
+                         f"epc repo add: the workspace holds mine from git@github.com:Alice/lib listing no upstream; "
+                         f"where it is the fork of {UPSTREAM}, set repos.mine.remotes.upstream to {UPSTREAM} in "
+                         f"{self.ws.resolve() / 'epicycle.json'}, then run epc sync\n")
+        self.assertFalse((self.ws / "main" / "lib").exists())
+
+    def test_epc_repo_add_fork_of_an_upstream_whose_name_a_repo_from_another_origin_holds_names_the_new_name(self):
+        self.held_fork()
+        other = self.dir / "lib.git"
+        self.epc("repo", "add", other, cwd=self.ws)
+        self.assertEqual(self.refused("--fork", UPSTREAM, cwd=self.ws),
+                         f"epc repo add: the workspace holds lib from {other} listing no upstream; where it is the "
+                         f"fork of {UPSTREAM}, set repos.lib.remotes.upstream to {UPSTREAM} in "
+                         f"{self.ws.resolve() / 'epicycle.json'}, then run epc sync; else name the new repo: "
+                         f"epc repo add --fork up-lib={UPSTREAM}\n")
+        self.epc("repo", "add", "--fork", f"up-lib={UPSTREAM}", cwd=self.ws)
+        self.assertEqual(self.config()["repos"]["up-lib"],
+                         {"remotes": {"origin": self.read("alice/lib"), "upstream": self.read("up/lib")}})
+
+    def test_epc_repo_add_fork_of_an_upstream_the_workspace_lists_itself_names_it_the_upstream_itself(self):
+        self.held_fork()
+        self.epc("repo", "add", UPSTREAM, cwd=self.ws)
+        ws = self.ws.resolve()
+        self.assertEqual(self.refused("--fork", UPSTREAM, cwd=self.ws),
+                         f"epc repo add: the workspace holds lib from {UPSTREAM}, the upstream itself; to work in the "
+                         f"user's fork, list it as origin and {UPSTREAM} as upstream in repos.lib.remotes of "
+                         f"{ws / 'epicycle.json'}, point the checkout at it: git -C {ws / 'main' / 'lib'} remote "
+                         f"set-url origin <fork>, then run epc sync\n")
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_repo_add_fork_of_an_upstream_the_workspace_lists_in_another_url_form_names_it_the_upstream_itself(
+            self):
+        self.held_fork()
+        data = self.config()
+        data["repos"]["lib"] = {"remotes": {"origin": "git@github.com:up/lib.git"}}
+        (self.ws / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
+        ws = self.ws.resolve()
+        self.assertEqual(self.refused("--fork", UPSTREAM, cwd=self.ws),
+                         f"epc repo add: the workspace holds lib from {UPSTREAM}, the upstream itself; to work in the "
+                         f"user's fork, list it as origin and {UPSTREAM} as upstream in repos.lib.remotes of "
+                         f"{ws / 'epicycle.json'}, point the checkout at it: git -C {ws / 'main' / 'lib'} remote "
+                         f"set-url origin <fork>, then run epc sync\n")
+        self.assertEqual(self.host.writes, [])
+
     def test_epc_repo_add_fork_notes_that_a_fork_it_makes_starts_with_its_actions_off(self):
         self.host.forkable("up/lib", "alice/lib")
         notes = [line for line in self.add().splitlines() if "made the fork" in line]
@@ -374,7 +506,7 @@ class ForkTest(unittest.TestCase):
     def test_epc_repo_add_fork_prints_the_apps_install_page_for_a_fork_it_makes_where_the_agents_have_an_app(self):
         self.with_app(installed=["up/lib"])
         self.host.forkable("up/lib", "alice/lib")
-        self.assertIn("epc: install the agents' app agents on the fork alice/lib at "
+        self.assertIn("epc: the agents' app agents is not installed on alice/lib; install it at "
                       "https://github.com/apps/agents/installations/new", self.add().splitlines())
 
     def test_epc_repo_add_fork_reads_the_apps_installation_on_a_fork_it_makes_once_the_host_serves_it(self):
@@ -395,7 +527,7 @@ class ForkTest(unittest.TestCase):
         self.host.served("alice/lib")
         out = self.add()
         self.assertNotIn("made the fork", out)
-        self.assertIn("epc: install the agents' app agents on the fork alice/lib at "
+        self.assertIn("epc: the agents' app agents is not installed on alice/lib; install it at "
                       "https://github.com/apps/agents/installations/new", out.splitlines())
 
     def test_epc_repo_add_fork_waits_until_the_host_serves_a_fork_the_user_holds(self):
@@ -423,7 +555,7 @@ class ForkTest(unittest.TestCase):
     def test_epc_sync_after_epc_repo_add_fork_names_no_remote_of_the_new_repo(self):
         self.held_fork()
         self.add()
-        out = self.epc("sync", cwd=self.ws, check=False).stdout
+        out = self.epc("sync", cwd=self.ws).stdout
         self.assertNotIn("the remote", out)
 
 

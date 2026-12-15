@@ -37,7 +37,7 @@ host.connects holding its target. host.repo(repo, parent=<owner/repo>) serves a 
 host.fork_remotes(repo, fork, upstream) has its POST of merge-upstream fast-forward the bare repo fork's branch to
 upstream's. host.served(repo, unserved) serves repo's default branch, answering its first unserved GETs 404.
 host.forkable(upstream, fork, unserved) has a POST of upstream's forks make the fork repo, its issues off, served
-as host.served serves it; held=True answers the fork the stub serves.
+as host.served serves it; held=True answers the fork the stub serves, parentless=True leaves out its parent.
 
 Environment: none.
 """
@@ -969,17 +969,19 @@ sys.exit(answer["status"])
         if self.everywhere:
             self.install(repo)
 
-    def forkable(self, upstream, fork, unserved=0, held=False):
+    def forkable(self, upstream, fork, unserved=0, held=False, parentless=False):
         """A POST of /repos/<upstream>/forks makes fork, a fork of upstream with its issues off, created
         now, answering 202 its repo answer; its default branch answers the first unserved GETs 404.
-        held: the POST answers fork, which the stub serves, as it stands."""
+        held: the POST answers fork, which the stub serves, as it stands; parentless: the POST's answer
+        leaves out the parent."""
         def make(data):
             if not held:
                 self.repo(fork, default=self.answers[f"/repos/{upstream}"]["default_branch"], parent=upstream)
                 self.answers[f"/repos/{fork}"].update(has_issues=False, created_at=self.now or datetime.datetime.now(
                     datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
                 self.served(fork, unserved)
-            return 202, self.answers[f"/repos/{fork}"]
+            answer = self.answers[f"/repos/{fork}"]
+            return 202, {k: v for k, v in answer.items() if k != "parent"} if parentless else answer
         self.server.posts[f"/repos/{upstream}/forks"] = make
 
     def served(self, repo, unserved=0):
