@@ -1,6 +1,14 @@
 """The installed `epc` command: picks the kit a command runs and runs that kit's `bin/epc`.
 
 Usage: epc [--kit <version>] <command> [<arguments>]
+       epc lock [-h] -- <command> [<arguments>]
+
+`epc lock` is the launcher's own, served in any directory before it picks a kit: it runs the
+command in the machine's check turn (lib/epicycle/lock.py), whose files live in `lock/` of the
+cache folder. `epc hook pre-commit` in a checkout whose `epicycle.json` holds a check.commit, a
+command as `check` included, runs the kit's `bin/epc hook pre-commit` as its child inside a turn,
+watching git, its parent, while it waits; a config that fails to read holds no check here, and the
+kit that runs reports it. Every other command replaces the launcher with the kit's `bin/epc`.
 
 The kit a command runs (kit_tree), from the current directory:
 
@@ -36,7 +44,9 @@ the current directory, so its path arguments resolve against it. Of the workspac
 `epicycle.json` it reads `repos` and the pin alone; the kit that runs checks the rest.
 
 Environment: EPICYCLE_REMOTE (git URL of the kit), EPICYCLE_ARCHIVE (archive URL with
-{commit}), EPICYCLE_CACHE (cache directory; default: $XDG_CACHE_HOME/epicycle).
+{commit}), EPICYCLE_CACHE (cache directory, its `lock/` the check lock's; default:
+$XDG_CACHE_HOME/epicycle, else ~/.cache/epicycle), EPICYCLE_TURN (the marker of the turn a
+command runs in).
 """
 
 import contextlib
@@ -55,6 +65,24 @@ REMOTE = "https://github.com/astralarium/epicycle.git"
 ARCHIVE = "https://github.com/astralarium/epicycle/archive/{commit}.tar.gz"
 COMMAND = Path("bin") / "epc"
 HOOK = "hook"
+# The hook the launcher runs inside a turn, where its checkout holds a check.
+PRE_COMMIT = "pre-commit"
+# The launcher's own command: a command run in the machine's check turn.
+LOCK = "lock"
+LOCK_USAGE = """usage: epc lock [-h] -- <command> [<arguments>]
+
+Runs <command> with its arguments, no shell, from the current directory with the caller's
+environment and streams, in the machine's check turn: one check at a time per user and machine.
+While another turn holds the lock it prints `epc: waiting for the check of <holder>` and waits,
+without limit. A command inside a turn, a child of its holder or one carrying its EPICYCLE_TURN,
+runs at once. Its exit status is the command's, 128 + n for a command ended by signal n; a refusal
+is one line on stderr and exit status 75, the command unrun. The lock: lock/check and lock/holder
+of EPICYCLE_CACHE, else of $XDG_CACHE_HOME/epicycle, else of ~/.cache/epicycle.
+
+  -h  print this usage and run no command"""
+LOCK_UNKNOWN = ("epc lock: unknown option {option}, -h its one option; a later epc may add it: "
+                "pipx upgrade epicycle")
+LOCK_TAKES = "epc lock: takes -- and a command: epc lock [-h] -- <command> [<arguments>]"
 # The agent guard: any failure to run it blocks the command, exit 2.
 GUARD = "guard"
 # The guard's warning on a workspace config error, which passes the command.
@@ -100,9 +128,7 @@ class Releases:
     def __init__(self, remote=None, archive=None, cache=None):
         self.remote = remote or os.environ.get("EPICYCLE_REMOTE") or REMOTE
         self.archive = archive or os.environ.get("EPICYCLE_ARCHIVE") or ARCHIVE
-        cache = cache or os.environ.get("EPICYCLE_CACHE")
-        base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
-        self.cache = Path(cache) if cache else Path(base) / "epicycle"
+        self.cache = Path(cache) if cache else layout.cache_folder()
 
     def tags(self, *patterns):
         """{version: commit} of the remote's release tags matching patterns, annotated tags peeled."""
@@ -426,6 +452,35 @@ def kit_tree(directory, command, releases=None):
         raise PinFailure(f"{error}; {REPIN}")
 
 
+def check_commit(root):
+    """check.commit of the epicycle.json at root, a command as check included; None where root is
+    None, or its config holds none or fails to read, which the kit that runs reports."""
+    try:
+        data = layout.read_config(root) if root is not None else None
+    except (layout.LayoutError, OSError):
+        data = None
+    check = data.get("check") if data else None
+    command = check.get("commit") if isinstance(check, dict) else check
+    return command if isinstance(command, str) and command.strip() else None
+
+
+def serve_lock(arguments):
+    """Runs `epc lock` with arguments, its options before `--` and the command after; its exit
+    status, the lock's refusal status for a call it refuses."""
+    from . import lock
+    split = arguments.index("--") if "--" in arguments else len(arguments)
+    options, command = arguments[:split], arguments[split + 1:]
+    first = options[0] if options else None
+    if first == "-h":
+        print(LOCK_USAGE)
+        return 0
+    if first is None and command:
+        return lock.take(command)
+    unknown_option = first is not None and first.startswith("-") and first != "-"
+    print(LOCK_UNKNOWN.format(option=first) if unknown_option else LOCK_TAKES, file=sys.stderr)
+    return lock.REFUSED
+
+
 def split_kit(argv):
     """(the --kit version or None, the remaining arguments); --kit leads the arguments."""
     if argv[:1] == ["--kit"]:
@@ -456,6 +511,8 @@ def main(argv=None):
     guarding = False
     try:
         version, arguments = split_kit(argv)
+        if arguments[:1] == [LOCK]:
+            return serve_lock(arguments[1:])
         guarding = arguments[:1] == [GUARD] and arguments[1:] not in (["-h"], ["--help"])
         if guarding and not version:
             tree = guard_tree(Path.cwd())
@@ -467,6 +524,9 @@ def main(argv=None):
         command = tree / COMMAND
         if guarding:
             return run_guard(command, arguments)
+        if arguments[:2] == [HOOK, PRE_COMMIT] and check_commit(layout.checkout_root(Path.cwd())):
+            from . import lock
+            return lock.take([str(command), *arguments], watch=True)
         try:
             os.execv(str(command), [str(command), *arguments])
         except OSError as error:

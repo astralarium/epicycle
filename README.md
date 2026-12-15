@@ -94,4 +94,5 @@ Workspace folder structure:
 | `epc agent setup`                 | Set up the agents' app on GitHub                 |
 | `epc agent token`                 | Print the token of the agents' app               |
 | `epc agent env`                   | Print the agent session's environment            |
+| `epc lock`                        | Run a command in the machine's check turn        |
 | `epc hook`, `epc guard`           | Run git hooks and agent guard                    |

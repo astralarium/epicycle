@@ -37,7 +37,8 @@ epc repo add [<name>=]<url>...
 epc sync
   Clone missing repos, fast-forward each primary checkout, remove merged feature folders and refresh
   their epics' lists and status, closing or reopening it. On the host it writes nothing else: it
-  names each task line, PR, base, issue, assignment or epic's lists that differs, with its fix.
+  names each task line, PR, base, issue, assignment or epic's lists that differs, with its fix. A
+  primary checkout's marked block that differs from the kit it pins fails, naming the fix.
 
 epc install [<version>]
   In a checkout: pin <version> (default: the pin, else the workspace's), fill the marked blocks, add
@@ -124,9 +125,11 @@ epc pr body <item> --file <sections> [--topic <topic>] [-R <owner>/<repo>]
   Mark the PR ready to merge, its issue In review, after #<base PR> where its base has an open PR;
   ends with its epc watch. Refuses a base besides the default without an open PR, a failed check, a
   pending one outside the base's required checks, an unchecked item, a head epc worktree check
-  passed on none, no feature review or a last round holding a blocking finding not overruled or the
-  user's, or a later commit but a task its review clears or a clean base merge. Both write Review
-  from the records; body the file's sections, Decisions by name as decide does, keeping the rest.
+  passed on none, a head commit holding a marked block that differs from the kit it pins, fetched
+  where the workspace lacks it, no feature review or a last round holding a blocking finding not
+  overruled or the user's, or a later commit but a task its review clears or a clean base merge.
+  Both write Review from the records; body the file's sections, Decisions by name as decide does,
+  keeping the rest.
 
 epc review record (<item> | <task> [<branch>]) (--senior <file> | --worker <file>)...
 epc review view <item>
@@ -175,6 +178,14 @@ epc agent env
   EPICYCLE_AGENT and, in a workspace, PATH led by the gh shim's folder. The shim runs gh with the
   app's token for the command's repo.
 
+epc lock [-h] -- <command> [<arguments>]
+  Run <command> with its arguments, no shell, in the machine's check turn: one check at a time per
+  user and machine, across workspaces. It waits for the turn, naming its holder, and exits with
+  the command's status; a refusal is one line, exit status 75. A command inside a turn, or carrying
+  its EPICYCLE_TURN, runs at once. epc hook pre-commit holds a turn where the checkout's
+  epicycle.json holds check.commit. The installed epc serves it; for an older one, run
+  pipx upgrade epicycle.
+
 epc hook <name> [<git's arguments>]
   Run the kit's git hook <name>; the hook shims call it.
 
@@ -211,8 +222,9 @@ The workspace's `epicycle.json`, in its folder:
   [agent]            {"app": <ID>, "key": <path>} over $XDG_CONFIG_HOME/epicycle/agent.json
 
 Environment: EPICYCLE_REMOTE (kit git URL), EPICYCLE_ARCHIVE (archive URL with {commit}),
-EPICYCLE_CACHE (cache folder; default: ${XDG_CACHE_HOME:-~/.cache}/epicycle), EPICYCLE_GITHUB_API
-(API base URL), EPICYCLE_GITHUB_GIT (push base URL; default https://github.com), GH_TOKEN (the
+EPICYCLE_CACHE (the cache folder of kit releases, the check lock and the agents' tokens; default:
+${XDG_CACHE_HOME:-~/.cache}/epicycle), EPICYCLE_GITHUB_API (API base URL), EPICYCLE_GITHUB_GIT
+(push base URL; default https://github.com), GH_TOKEN (the
 user's token; default, and in an agent session: `gh auth token`), EPICYCLE_USER (default: the
 agents' app's owner, else the token's login); setup's restart step reads CLAUDECODE,
 CLAUDE_CODE_ENTRYPOINT, CODEX_SESSION_ID and CODEX_THREAD_ID.
@@ -268,6 +280,7 @@ SUMMARIES = (
     (("agent setup",), "Set up the agents' app on GitHub"),
     (("agent token",), "Print the token of the agents' app"),
     (("agent env",), "Print the agent session's environment"),
+    (("lock",), "Run a command in the machine's check turn"),
     (("hook", "guard"), "Run git hooks and agent guard"),
 )
 
@@ -301,9 +314,14 @@ if __name__ == "__main__" and not sys.argv[1:]:
     print(command_list())
     sys.exit(0)
 
-if __name__ == "__main__" and sys.argv[1:2] in (["guard"], ["hook"]) and sys.argv[2:] in (["-h"], ["--help"]):
+if __name__ == "__main__" and sys.argv[1:2] in (["guard"], ["hook"], ["lock"]) and sys.argv[2:] in (["-h"], ["--help"]):
     print(command_help(sys.argv[1:2]))
     sys.exit(0)
+
+# The launcher serves epc lock; one older than the lock passes it here.
+if __name__ == "__main__" and sys.argv[1:2] == ["lock"]:
+    print("epc lock: the installed epc holds no check lock; upgrade it: pipx upgrade epicycle", file=sys.stderr)
+    sys.exit(75)
 
 # guard and hook run on every agent command and git hook: each loads its own modules alone.
 if __name__ == "__main__" and sys.argv[1:2] == ["guard"]:

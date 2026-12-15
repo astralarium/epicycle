@@ -9,6 +9,7 @@ installed git-lfs and look for the object in the remote; where git-lfs is missin
 the stub, and the test of the other kind reports a skip.
 """
 
+import atexit
 import json
 import os
 import shutil
@@ -25,11 +26,14 @@ ROOT = Path(__file__).resolve().parent.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 KIT_PATHS = ("hooks", "bin", "lib", "blocks")
 
+# The cache folder ENV names, empty at first: git and epc take their turns there.
+CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
+atexit.register(shutil.rmtree, CACHE, True)
 ENV = {k: v for k, v in os.environ.items()
        if not k.startswith(("GIT_", "EPICYCLE_", "KIT_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
 ENV.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", XDG_CONFIG_HOME=os.devnull,
            GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.invalid",
-           GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid")
+           GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid", XDG_CACHE_HOME=CACHE)
 
 # Logs the checkout it runs in to the worktree's git dir; fails under KIT_TEST_CHECK_FAIL; waits
 # (up to 20 s) for the file KIT_TEST_CHECK_WAIT names, to hold a commit open.
