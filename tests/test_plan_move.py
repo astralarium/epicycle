@@ -122,11 +122,11 @@ class PlanMoveTest(PlanMoveCase):
                                                 f"gh pr close 40 -R {REPO}"),
                  (("cancel", "13", "--reason", "x"), f"{REPO}#40, the PR of feat/y, is open; close it first: "
                                                       f"gh pr close 40 -R {REPO}"),
-                 (("move", "11", "--epic", "34"), f"the Base line of {REPO}#12 names {REPO}#11; move it off first: "
-                                                  "epc plan move 12 --backlog, or epc plan cancel 12 --reason <text>"),
-                 (("cancel", "11", "--reason", "x"), f"the Base line of {REPO}#12 names {REPO}#11; move it off "
-                                                     "first: epc plan move 12 --backlog, or epc plan cancel 12 "
-                                                     "--reason <text>"))
+                 (("move", "11", "--backlog"), f"the Base line of {REPO}#12 names {REPO}#11; unstack it first, "
+                                               "its Base becoming main: epc plan move 12 --backlog"),
+                 (("cancel", "11", "--reason", "x"), f"the Base line of {REPO}#12 names {REPO}#11; unstack it "
+                                                     "first, its Base becoming main: epc plan move 12 --backlog, or "
+                                                     "cancel it: epc plan cancel 12 --reason <text>"))
         for args, said in cases:
             with self.subTest(args=args):
                 self.refused(*args, said=said)
@@ -134,8 +134,68 @@ class PlanMoveTest(PlanMoveCase):
 
     def test_epc_plan_move_refuses_a_feature_another_open_features_base_names_by_its_branch(self):
         self.host.edit(REPO, 13, body=f"- Epic: #33\n- Base: `feat/x`\n\n{TASKS.format(n=13)}")
-        self.refused("move", "12", "--backlog", said=f"the Base line of {REPO}#13 names {REPO}#12; move it off first: "
-                                                     "epc plan move 13 --backlog, or epc plan cancel 13 --reason <text>")
+        self.refused("move", "12", "--backlog", said=f"the Base line of {REPO}#13 names {REPO}#12; unstack it first, "
+                                                     "its Base becoming main: epc plan move 13 --backlog")
+
+    def test_epc_plan_move_of_a_feature_within_its_epic_to_a_place_ahead_of_the_feature_whose_base_names_it_reorders_the_epic(
+            self):
+        self.epc("plan", "move", "13", "--epic", "33", "--before", "11")
+        body = self.entry(11)["body"]
+        run = self.epc("plan", "move", "11", "--epic", "33", "--before", "13")
+        self.assertEqual(self.subs(), [11, 13, 12])
+        self.assertEqual(self.entry(11)["body"], body)
+        self.assertTrue(run.stdout.endswith(f"{REPO}#11 moved to {REPO}#33\n"), run.stdout)
+
+    def test_epc_plan_move_of_a_feature_within_its_epic_to_a_place_after_the_feature_whose_base_names_it_refuses_naming_the_move_that_keeps_the_order(
+            self):
+        keep = "; keep it ahead: epc plan move 11 --epic 33 --before 12"
+        for args, placing in ((("--before", "13"), f"--before {REPO}#13"), ((), "a move to last")):
+            with self.subTest(args=args):
+                self.refused("move", "11", "--epic", "33", *args,
+                             said=f"{placing} places {REPO}#11 after {REPO}#12, whose Base line names it, among "
+                                  f"{REPO}#33's sub-issues{keep}")
+        self.assertEqual(self.subs(), [11, 12, 13])
+        self.assertEqual(self.epic_writes(), [])
+
+    def test_epc_plan_move_of_a_feature_to_another_epic_refuses_naming_the_move_that_unstacks_the_feature_whose_base_names_it(
+            self):
+        self.refused("move", "11", "--epic", "34",
+                     said=f"the Base line of {REPO}#12 names {REPO}#11; unstack it first, its Base becoming main: "
+                          "epc plan move 12 --epic 34")
+        self.assertEqual(self.epic_writes(), [])
+        self.epc("plan", "move", "12", "--epic", "34")
+        self.assertEqual(self.entry(12)["body"], f"- Epic: #34\n- Base: `main`\n\n{TASKS.format(n=12)}")
+        self.epc("plan", "move", "11", "--epic", "34")
+        self.assertEqual((self.subs(), self.subs(34)), ([13], [14, 12, 11]))
+
+    def test_epc_plan_move_of_a_feature_into_the_epic_of_the_feature_whose_base_names_it_refuses_an_order_after_it_naming_the_move_that_keeps_it_ahead(
+            self):
+        body = f"- Epic: #33\n- Base: `feat/b`\n\n{TASKS.format(n=13)}"
+        self.host.edit(REPO, 13, body=body)
+        self.refused("move", "20", "--epic", "33",
+                     said=f"a move to last places {REPO}#20 after {REPO}#13, whose Base line names it, among "
+                          f"{REPO}#33's sub-issues; keep it ahead: epc plan move 20 --epic 33 --before 13")
+        self.assertEqual(self.epic_writes(), [])
+        self.epc("plan", "move", "20", "--epic", "33", "--before", "13")
+        self.assertEqual(self.subs(), [11, 12, 20, 13])
+        self.assertEqual(self.entry(13)["body"], body)
+
+    def test_epc_plan_move_and_epc_plan_cancel_of_a_feature_two_features_base_lines_name_list_each_in_sub_issue_order(
+            self):
+        self.host.edit(REPO, 13, body=f"- Epic: #33\n- Base: `feat/w`\n\n{TASKS.format(n=13)}")
+        self.refused("move", "11", "--epic", "33",
+                     said=f"a move to last places {REPO}#11 after {REPO}#12, {REPO}#13, whose Base lines name it, "
+                          f"among {REPO}#33's sub-issues; keep it ahead: epc plan move 11 --epic 33 --before 12")
+        self.host.sub_issues(REPO, 33, (REPO, 13), (REPO, 11), (REPO, 12))
+        self.refused("move", "11", "--epic", "33", "--before", "12",
+                     said=f"--before {REPO}#12 places {REPO}#11 after {REPO}#13, whose Base line names it, among "
+                          f"{REPO}#33's sub-issues; keep it ahead: epc plan move 11 --epic 33 --before 13")
+        self.host.sub_issues(REPO, 33, (REPO, 11), (REPO, 12), (REPO, 13))
+        self.refused("cancel", "11", "--reason", "x",
+                     said=f"the Base lines of {REPO}#12, {REPO}#13 name {REPO}#11; unstack each first, their Bases "
+                          "becoming main: epc plan move 12 --backlog, then epc plan move 13 --backlog, or cancel "
+                          "each: epc plan cancel 12 --reason <text>, then epc plan cancel 13 --reason <text>")
+        self.assertEqual(self.epic_writes(), [])
 
     def test_epc_plan_move_20_epic_33_rerun_after_its_sub_issue_write_failed_adds_the_sub_issue_milestone_and_status_and_keeps_the_base_it_wrote(
             self):
@@ -273,6 +333,27 @@ class PlanLocalTest(PlanMoveCase):
         self.workspace("repo")
         self.epc("worktree", "add", "feat/y")
         self.checkout = self.ws / "feat-y" / "repo"
+
+    def test_epc_plan_move_of_a_feature_with_a_local_worktree_and_a_dependent_within_its_epic_reorders_the_epic(
+            self):
+        self.host.edit(REPO, 12, body=f"- Epic: #33\n- Base: #13\n\n{TASKS.format(n=12)}")
+        self.host.sub_issues(REPO, 33, (REPO, 13), (REPO, 11), (REPO, 12))
+        body = self.entry(13)["body"]
+        run = self.epc("plan", "move", "13", "--epic", "33", "--before", "12")
+        self.assertEqual(self.subs(), [11, 13, 12])
+        self.assertEqual(self.entry(13)["body"], body)
+        self.assertTrue(self.checkout.exists())
+        self.assertTrue(run.stdout.endswith(f"{REPO}#13 moved to {REPO}#33\n"), run.stdout)
+
+    def test_epc_plan_move_of_a_feature_with_a_local_worktree_and_a_dependent_refuses_the_dependent_first(self):
+        self.host.edit(REPO, 12, body=f"- Epic: #33\n- Base: `feat/y`\n\n{TASKS.format(n=12)}")
+        for args in (("--backlog",), ("--epic", "34")):
+            with self.subTest(args=args):
+                where = " ".join(args)
+                self.refused("move", "13", *args,
+                             said=f"the Base line of {REPO}#12 names {REPO}#13; unstack it first, its Base becoming "
+                                  f"main: epc plan move 12 {where}")
+        self.assertEqual(self.subs(), [11, 12, 13])
 
     def test_epc_plan_move_refusing_one_local_worktree_reads_holds_naming_epc_worktree_remove_branch(self):
         self.refused("move", "13", "--backlog",

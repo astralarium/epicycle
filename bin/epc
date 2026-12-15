@@ -149,7 +149,10 @@ epc plan cancel <item> --reason <text>
   Move places a feature as add does, status Todo (Backlog in a Backlog epic), its Base the repo's
   base branch outside its own epic, then refreshes each epic it leaves or joins. Cancel makes
   --backlog's edits, comments <text>, drops its local worktrees and branch and closes it as not
-  planned. Both refuse an open PR and a feature another's Base names; move, a local worktree.
+  planned. Both refuse an open PR, and a feature another's Base names on a cancel or a move other
+  than a reorder within its own epic, unless that other sits in the epic it joins, naming the move
+  that unstacks the other first. Move refuses an order of an epic's sub-issues placing a feature
+  ahead of the feature its Base names, and a local worktree outside a reorder within its own epic.
 
 epc epic refresh <item> [-R <owner>/<repo>]
   Rewrite the epic's lists, its features with their PRs and its milestones' other open issues, and
