@@ -148,7 +148,7 @@ class Settings:
 class Change:
     """A change of a repo's settings toward the kit's: repo fields or a new ruleset."""
 
-    line: str  # the change as epc host setup prints it
+    line: str  # the change as epc doctor --fix prints it
     fields: dict  # the repo fields it sets by a PATCH of the repo; empty for a ruleset
     ruleset: dict  # the ruleset it creates, or merges into the existing one; empty for repo fields
     existing: int = None  # the id of the repo's ruleset of the kit's name, which it updates
@@ -336,7 +336,7 @@ class GitHub:
     def rulesets_url(self, repo):
         return f"{self.api(repo)}/rulesets"
 
-    # The names of the rulesets epc host setup creates.
+    # The names of the rulesets epc doctor --fix creates.
     BRANCH_RULESET = "default branch rules"
     CHECKS_RULESET = "required checks"
     AGENT_RULESET = "agent limits"

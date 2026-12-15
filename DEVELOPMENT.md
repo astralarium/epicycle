@@ -89,9 +89,8 @@ no such stash exists.
 ## Repository settings
 
 The kit expects these settings of each repo on GitHub holding `epicycle.json`, and of every fork
-the one below. `epc doctor` and `epc host setup` cover those repos: doctor prints a line for each
-setting that differs, with its fix, and one naming those its token cannot read; they leave its
-result as it is.
+the one below. `epc doctor` covers those repos: it prints a line for each setting that differs,
+with its fix, and one naming those its token cannot read; these lines leave its result as it is.
 
 | Setting | Why |
 |---|---|
@@ -116,10 +115,10 @@ A repo whose origin is a fork, an unmanaged one included, expects one setting: i
 a new fork starts with off.
 Its default branch mirrors upstream's and takes no merges: the settings above are upstream's.
 
-`epc host setup` prints each change and makes them once the user confirms; `--yes` makes them
-unasked. An agent runs it on the user's word: `epc host setup --dry-run`, its changes shown to the
-user, then `epc host setup --yes` once the user confirms them. It creates or updates the repo's
-rulesets `default branch rules`, `required checks` and `agent limits`.
+`epc doctor --fix` prints each change and asks `Apply these changes? [y/N]` before applying them;
+`--yes` applies them unasked. The user runs it in a terminal; it refuses in an agent session. It
+creates or updates the repo's rulesets `default branch rules`, `required checks` and
+`agent limits`.
 
 ## Tests
 

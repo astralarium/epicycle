@@ -1566,33 +1566,36 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.assertIn(f"  epc doctor: {line}\n", out)
         self.assertNotIn(READY, out)
 
-    def test_epc_setup_names_apply_the_repos_repository_settings_epc_host_setup_as_the_agents_item_on_the_users_word_for_a_repo_whose_settings_differ(self):
+    def test_epc_setup_names_apply_the_repos_repository_settings_epc_doctor_fix_as_the_users_item_for_a_repo_whose_settings_differ_and_no_settings_step_among_the_agents_items(self):
         self.host.settings("alice/consumer", reported=["test"], allow_squash_merge=True)
-        item = "apply consumer's repository settings: epc host setup, on the user's word"
+        item = "apply consumer's repository settings: epc doctor --fix"
         out = self.setup()
         self.assertIn("  epc doctor: main/consumer: ", out)
         self.assertNotIn(READY, out)
-        self.assertIn(f"  the agent's item: {item}\n", self.plan())
+        plan = self.plan()
+        self.assertIn(f"  the user's item: {item}\n", plan)
+        self.assertNotIn("the agent's item", plan)
         out = self.setup("--apply", answers={})
-        self.assertIn(f"  the agent: {item}\n", out)
-        self.assertNotIn("  the user: ", out)
-        self.assertEqual(out.splitlines()[-1],
-                         "Next, on the user's word, apply consumer's repository settings: epc host setup")
+        self.assertIn(f"  the user: {item}\n", out)
+        self.assertNotIn("  the agent: ", out)
 
-    def test_epc_setup_after_the_merges_names_the_repository_settings_step_where_the_settings_differ(self):
+    def test_epc_setup_s_next_step_the_settings_step_alone_left_waits_for_the_users_items(self):
         self.host.settings("alice/consumer", reported=["test"], allow_squash_merge=True)
         out = self.setup()
-        self.assertIn("  the agent: apply consumer's repository settings: epc host setup, on the user's word\n", out)
+        self.assertIn("  the user: apply consumer's repository settings: epc doctor --fix\n", out)
+        self.assertNotIn("  the agent: ", out)
         self.assertNotIn("Questions:", out)
-        self.assertNotIn("Default answers:", out)
         self.assertNotIn("epc doctor: passes", out)
         self.assertEqual(out.splitlines()[-1],
-                         "Next, on the user's word, apply consumer's repository settings: epc host setup")
+                         "Next, once the user acts on their items, run epc setup --plan with the default answers as "
+                         "JSON on stdin")
+        out = self.setup("--apply", answers={})
+        self.assertEqual(out.splitlines()[-1], f"Next, once the user acts on their items, run {AGAIN}")
 
-    def test_epc_setup_names_epc_host_setup_as_the_users_item_for_a_repo_whose_settings_are_unread_without_admin_access(self):
+    def test_epc_setup_names_an_admins_epc_doctor_fix_as_the_users_item_for_a_repo_whose_settings_are_unread_without_admin_access(self):
         for setting in ADMIN_READ:
             del self.host.answers["/repos/alice/consumer"][setting]
-        item = "consumer's settings unread without admin access: an admin runs epc host setup"
+        item = "consumer's settings unread without admin access: an admin runs epc doctor --fix"
         out = self.setup()
         self.assertIn("  epc doctor: main/consumer: alice/consumer's settings unread: merge commits", out)
         self.assertNotIn(READY, out)
@@ -1612,12 +1615,12 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.assertNotIn("  the agent: ", out)
         self.assertEqual(out.splitlines()[-1], f"Next, once the user acts on their items, run {AGAIN}")
 
-    def test_epc_setup_apply_runs_no_epc_host_setup(self):
+    def test_epc_setup_apply_runs_no_epc_doctor_fix(self):
         self.host.settings("alice/consumer", reported=["test"], allow_squash_merge=True)
         result = self.run_setup("--apply", answers={})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn("run: epc host setup", result.stdout)
-        self.assertNotIn("epc host setup: made", result.stdout)
+        self.assertNotIn("run: epc doctor --fix", result.stdout)
+        self.assertNotIn("epc doctor: applied", result.stdout)
         self.assertEqual(changes(self.host), [])
 
     def test_epc_setup_plan_refuses_a_settings_key_as_unknown(self):

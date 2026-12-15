@@ -49,11 +49,11 @@ epc update [<version>]
   Move the pin to <version> (default: the newest release) and print the release notes since; make
   their edits in the same change.
 
-epc doctor
-epc host setup [--dry-run | --yes]
+epc doctor [--fix [--yes]]
   Doctor names each missing or stale piece of the workspace, the primary checkouts, the agents' app
-  and the host settings of adopted repos and forks; it writes nothing. Host setup applies those
-  settings once confirmed; --dry-run prints each change, --yes makes them unasked.
+  and the host settings of adopted repos and forks; it writes nothing. --fix prints each change
+  bringing the host settings to the kit's and asks before applying them; --yes applies them unasked,
+  and without a terminal --fix needs --yes. The user runs --fix, which refuses in an agent session.
 
 epc worktree add (<item> | <branch>) [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
   Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers (default: all;
@@ -238,8 +238,7 @@ SUMMARIES = (
     (("sync",), "Sync the workspace"),
     (("install",), "Install the epicycle workflow"),
     (("update",), "Update the epicycle workflow"),
-    (("doctor",), "Check workflow setup"),
-    (("host setup",), "Apply the repository settings on the git host"),
+    (("doctor",), "Check the setup; --fix applies the host settings"),
     (("worktree add",), "Start a feature worktree"),
     (("worktree merge",), "Merge the base into the worktree"),
     (("worktree check",), "Run the merge check and record its head"),
@@ -1118,10 +1117,15 @@ def settings_lines(workspace, repo, rel, sessions):
     return [f"{rel}: {line}" for line in found.differs + tuple(unread_lines(name, found))]
 
 
-def host_setup(dry_run, yes=False):
-    """Prints each change toward the kit's settings of each repo's code host and makes them once the
-    user confirms, or unasked where yes; dry_run prints them alone. 1 where a read or a change failed."""
-    from epicycle import provider
+def fix_settings(yes):
+    """Prints each change toward the kit's settings of each repo's code host and applies them once the
+    user answers yes at the terminal, or unasked where yes. 1 where a read or a change failed."""
+    from epicycle import agent, provider
+    if agent.in_session():
+        raise Failure("the repository settings are the user's; run epc doctor --fix in a terminal outside the "
+                      "agent session")
+    if not yes and not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise Failure("--fix asks at a terminal; run epc doctor --fix --yes to apply the changes unasked")
     place = layout.locate(Path.cwd())
     if place is None:
         raise Failure(CONVERT)
@@ -1131,7 +1135,7 @@ def host_setup(dry_run, yes=False):
         try:
             read = repo_settings(workspace, repo, sessions)
         except provider.HostError as error:
-            print(f"epc host setup: {rel}: {error}", file=sys.stderr)
+            print(f"epc doctor: {rel}: {error}", file=sys.stderr)
             failed = True
             continue
         if read is None:
@@ -1139,38 +1143,32 @@ def host_setup(dry_run, yes=False):
         session, name, found = read
         unread = unread or bool(found.unread)
         for line in unread_lines(name, found):
-            print(f"epc host setup: {line}")
+            print(f"epc doctor: {line}")
         for change in found.changes:
-            print(f"epc host setup: {change.line}")
+            print(f"epc doctor: {change.line}")
             if change.note:
-                print(f"epc host setup: {change.note}")
+                print(f"epc doctor: {change.note}")
         if found.changes:
             planned.append((session, name, found.changes))
-    count = sum(len(changes) for _, _, changes in planned)
-    if not count:
-        print("epc host setup: nothing to change" + " among the settings read" * unread)
-        return 1 if failed else 0
-    counted = f"{count} change" + "s" * (count > 1)
-    if dry_run:
-        print(f"epc host setup: {counted}; --dry-run makes none")
+    if not planned:
+        print("epc doctor: nothing to fix" + " among the settings read" * unread)
         return 1 if failed else 0
     if not yes:
-        print(f"epc host setup: make the {counted}? [y/N] ", end="", flush=True)
+        print("epc doctor: Apply these changes? [y/N] ", end="", flush=True)
         try:
             answer = input()
         except EOFError:
             answer = ""
-        if not sys.stdin.isatty():
             print()
         if answer.strip().lower() not in ("y", "yes"):
-            print("epc host setup: none made")
+            print("epc doctor: none applied")
             return 1 if failed else 0
     for session, name, changes in planned:
         done, refused = session.apply(name, changes)
         for line in done:
-            print(f"epc host setup: made: {line}")
+            print(f"epc doctor: applied: {line}")
         for line in refused:
-            print(f"epc host setup: failed: {line}", file=sys.stderr)
+            print(f"epc doctor: failed: {line}", file=sys.stderr)
         failed = failed or bool(refused)
     return 1 if failed else 0
 
@@ -1255,7 +1253,9 @@ def pin_label(version, commit):
     return f"{version} ({short(commit)})" if isinstance(commit, str) and commit else str(version)
 
 
-def doctor():
+def doctor(fix=False, yes=False):
+    if fix:
+        return fix_settings(yes)
     place = layout.locate(Path.cwd())
     if place is None:
         raise Failure(CONVERT)
@@ -1314,7 +1314,8 @@ class Parser(argparse.ArgumentParser):
             self._intermixed = False
 
 
-# The commands that change nothing; each other one refuses a git below kit_config.GIT_FLOOR.
+# The commands that leave each git repository as it is; each other one refuses a git below
+# kit_config.GIT_FLOOR.
 READ_ONLY = ("doctor", "watch", "worktree list", "task view", "pr view", "issue view", "review view", "agent token",
              "agent env")
 
@@ -1327,11 +1328,9 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("install", "update"):
         commands.add_parser(name).add_argument("version", nargs="?")
-    commands.add_parser("doctor")
-    sub = commands.add_parser("host").add_subparsers(dest="action", required=True).add_parser("setup")
-    mode = sub.add_mutually_exclusive_group()
-    mode.add_argument("--dry-run", action="store_true")
-    mode.add_argument("--yes", action="store_true")
+    doctor_parser = commands.add_parser("doctor", allow_abbrev=False)
+    doctor_parser.add_argument("--fix", action="store_true")
+    doctor_parser.add_argument("--yes", action="store_true")
     commands.add_parser("sync")
     sub = commands.add_parser("setup")
     mode = sub.add_mutually_exclusive_group()
@@ -1464,6 +1463,8 @@ def main():
     actions.add_parser("token").add_argument("-R", "--repo", metavar="OWNER/REPO")
     actions.add_parser("env")
     args = parser.parse_args()
+    if args.command == "doctor" and args.yes and not args.fix:
+        doctor_parser.error("--yes needs --fix")
     label = " ".join(filter(None, (args.command, getattr(args, "action", None))))
     return refused_writes(label, dispatch(args, label))
 
@@ -1570,9 +1571,7 @@ def dispatch(args, label):
                 return agent.setup(args.name)
             return agent.main(args.repo, Path.cwd())
         if args.command == "doctor":
-            return doctor()
-        if args.command == "host":
-            return host_setup(args.dry_run, args.yes)
+            return doctor(args.fix, args.yes)
         if args.command == "sync":
             return sync.sync()
         return install(args, update=args.command == "update")

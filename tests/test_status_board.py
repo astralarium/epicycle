@@ -84,13 +84,13 @@ class StatusBoardTest(unittest.TestCase):
                      "A push after your approval asks for it again."):
             self.assertIn(text, usage)
 
-    def test_the_readmes_usage_ends_in_the_approval_paragraph_after_the_folder_structure_block_and_keeps_its_three_board_lines(
+    def test_the_readmes_usage_ends_in_the_paragraph_opening_under_the_repository_settings_epc_doctor_fix_applies_after_the_folder_structure_block_and_keeps_its_three_board_lines(
             self):
         text = (ROOT / "README.md").read_text(encoding="utf-8")
         usage = text[text.index("## Usage\n"):text.index("\n## Commands\n")]
         paragraphs = usage.strip().split("\n\n")
         last = " ".join(paragraphs[-1].split())
-        self.assertTrue(last.startswith("Under the repository settings `epc host setup` applies,"), last)
+        self.assertTrue(last.startswith("Under the repository settings `epc doctor --fix` applies,"), last)
         self.assertTrue(last.endswith("merges through the merge box's bypass."), last)
         self.assertTrue(paragraphs[-2].startswith("```\n<workspace>/") and paragraphs[-2].endswith("```"),
                         paragraphs[-2])

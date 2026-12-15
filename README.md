@@ -50,7 +50,7 @@ Workspace folder structure:
   .notes/                                  local notes, untracked
 ```
 
-Under the repository settings `epc host setup` applies, a ready PR your app opened takes your
+Under the repository settings `epc doctor --fix` applies, a ready PR your app opened takes your
 approval, then your merge. Approve a stacked PR once its base merged and the PR took the default
 branch. A push after your approval asks for it again. A PR you opened yourself merges through the
 merge box's bypass.
@@ -69,8 +69,7 @@ merge box's bypass.
 | `epc sync`                        | Sync the workspace                               |
 | `epc install`                     | Install the epicycle workflow                    |
 | `epc update`                      | Update the epicycle workflow                     |
-| `epc doctor`                      | Check workflow setup                             |
-| `epc host setup`                  | Apply the repository settings on the git host    |
+| `epc doctor`                      | Check the setup; --fix applies the host settings |
 | `epc worktree add`                | Start a feature worktree                         |
 | `epc worktree merge`              | Merge the base into the worktree                 |
 | `epc worktree check`              | Run the merge check and record its head          |
