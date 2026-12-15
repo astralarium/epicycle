@@ -71,9 +71,13 @@ edits each consumer makes.
 
 | Hook | Refuses |
 |---|---|
-| `pre-commit` | a commit whose marked blocks differ from `blocks/`, or while `./check` fails (`epicycle.json` check.commit); a repo without check.commit passes with a warning |
+| `pre-commit` | a commit while `./check` fails (`epicycle.json` check.commit), run in the machine's check turn; a repo without check.commit passes with a warning |
 | `commit-msg` | a message outside the Git section of `AGENTS.md`; any well-formed scope passes |
 | `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref |
+
+In the kit, each commit's `./check` verifies the marked blocks against `blocks/`. In a consumer,
+`epc sync` and `epc doctor` verify the primary checkouts' blocks against the kit's, and
+`epc pr ready` a PR head's.
 
 `git push --no-verify`, the user's own override, skips `pre-push` and its Git LFS upload. Git LFS
 is on where a tracked `.gitattributes` sets `filter=lfs` on a non-comment line.

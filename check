@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The kit's check: the verification pre-commit runs, on the kit's working tree, then the script
-# tests as parallel jobs (tests/run-tests) beside the distribution test; --full adds the package
-# tests. Prints each step's result; a failing step prints its full output.
+# The kit's check: the verification of the working tree's marked blocks against its blocks/, then
+# the script tests as parallel jobs (tests/run-tests) beside the distribution test; --full adds the
+# package tests. Prints each step's result; a failing step prints its full output.
 #
 # Usage: ./check [--full]
 #
@@ -23,7 +23,7 @@ esac
 
 step() { echo "==> $*"; }
 
-step "the verification of the kit's marked blocks, as pre-commit runs it (lib/epicycle/check.py)"
+step "the kit's marked blocks against its blocks/ (lib/epicycle/check.py)"
 (cd "$ROOT/lib" && python3 -B -m epicycle.check "$ROOT")
 if [ -n "$full" ]; then
   step "package tests (tests/test_bootstrap.py, PackageTest)"

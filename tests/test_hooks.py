@@ -456,7 +456,7 @@ class HookTest(unittest.TestCase):
         path = Path(git("rev-parse", "--absolute-git-dir", cwd=work).stdout.strip()) / "check.log"
         return path.read_text().split() if path.exists() else []
 
-    def test_pre_commit_runs_check_commit_from_the_checkout_root_and_refuses_the_commit_when_it_fails(self):
+    def test_pre_commit_runs_check_commit_from_the_checkout_root_and_refuses_the_commit_while_it_fails(self):
         work = self.dir / "work"
         work.mkdir()
         consumer(work, config(), self.env)
@@ -472,7 +472,7 @@ class HookTest(unittest.TestCase):
         self.assertIn(f"pre-commit: the check `{CHECK}` failed (exit 1)", refused.stderr)
         self.assertEqual(git("rev-list", "--count", "HEAD", cwd=work).stdout.strip(), "2")
 
-    def test_the_pre_commit_hook_in_a_repo_without_check_commit_warns_and_passes(self):
+    def test_a_commit_in_a_repo_without_check_commit_passes_with_its_warning(self):
         work = self.dir / "work"
         work.mkdir()
         consumer(work, config(check=None), self.env)
@@ -507,8 +507,8 @@ class HookTest(unittest.TestCase):
         self.assertEqual(self.check_log(work), [str(work.resolve())] * 2)
 
     def marked_consumer(self, conventions):
-        """A consumer whose AGENTS.md holds `conventions` between conventions markers, and nothing
-        else of the kit's: no links, no agent settings."""
+        """A consumer whose AGENTS.md holds `conventions` between conventions markers, its change
+        staged."""
         work = self.dir / "work"
         work.mkdir()
         marker = "<!-- epicycle:conventions -->\n"
@@ -518,21 +518,14 @@ class HookTest(unittest.TestCase):
         git("add", "code.txt", cwd=work)
         return work
 
-    def test_pre_commit_refuses_a_commit_in_a_checkout_whose_marked_block_differs_from_the_kits_before_running_the_check(self):
+    def test_pre_commit_passes_a_commit_whose_marked_block_differs_from_the_kits(self):
         kit = (ROOT / "blocks" / "conventions.md").read_text()
         self.assertIn("fewest words", kit)
         work = self.marked_consumer(kit.replace("fewest words", "fewest possible words"))
-        refused = self.commit(work, "feat: add code", ok=False)
-        self.assertIn('pre-commit: AGENTS.md:3: block conventions differs from the kit\'s blocks/ at '
-                      f'{(work / ".epicycle").resolve()} at word', refused.stderr)
-        self.assertEqual(self.check_log(work), [])
-
-    def test_pre_commits_verification_passes_in_a_checkout_whose_links_and_agent_settings_are_missing(self):
-        work = self.marked_consumer((ROOT / "blocks" / "conventions.md").read_text())
-        for missing in (".claude", ".agents", ".codex"):
-            self.assertFalse((work / missing).exists())
-        self.commit(work, "feat: add code")
+        result = self.commit(work, "feat: add code")
+        self.assertEqual(result.stderr, "")
         self.assertEqual(self.check_log(work), [str(work.resolve())])
+        self.assertEqual(git("rev-list", "--count", "HEAD", cwd=work).stdout.strip(), "2")
 
     def lfs_consumer(self, lfs):
         """A consumer on a feature branch with a remote; lfs: a tracked .gitattributes sets filter=lfs."""

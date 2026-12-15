@@ -1,12 +1,11 @@
-"""The check pre-commit runs: the verification of the checkout's marked blocks, and in a
-workspace the repo's hook shims, then `epicycle.json` check.commit from the checkout root.
+"""The check pre-commit runs, `epicycle.json` check.commit alone from the checkout root; and the
+verification of a checkout's marked blocks.
 
 The verification compares the marked blocks in `AGENTS.md` and the verify skill, if any, with
-the `blocks/` of the kit holding this module, and reads nothing else. The shims are checked
-against this kit's text (lib/epicycle/hooks.py).
+the `blocks/` of the kit holding this module, and reads nothing else.
 
-Usage: python3 -m epicycle.check [<checkout>]   the verification alone, of <checkout> (default:
-the current directory's checkout)
+Usage: python3 -m epicycle.check [<checkout>]   the verification of <checkout> (default: the
+current directory's checkout)
 """
 
 import re
@@ -14,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import config, hooks, layout
+from . import config
 
 # The kit holding this module: lib/epicycle/check.py.
 KIT = Path(__file__).resolve().parent.parent.parent
@@ -215,18 +214,12 @@ def verification(root, kit=KIT):
 
 
 def run(hook="pre-commit"):
+    """Runs check.commit of the checkout's `epicycle.json`, alone, from the checkout root."""
     try:
         root = config.checkout_root()
         cfg = config.load(root)
-        problems = verification(root)
-        if layout.find_workspace(root) is not None:
-            problems += hooks.shim_problems(root)
-    except (config.ConfigError, layout.LayoutError) as error:
+    except config.ConfigError as error:
         print(f"{hook}: {error}", file=sys.stderr)
-        return 1
-    for problem in problems:
-        print(f"{hook}: {problem}", file=sys.stderr)
-    if problems:
         return 1
     if cfg.check_commit is None:
         config.warn_no_check(hook, root.name, root)
