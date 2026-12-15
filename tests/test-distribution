@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Distribution test: a consumer built as a workspace runs, in every checkout, the hooks of the kit
 # version that checkout pins, from the workspace's version folders, through the repo's shims, and
-# epc update is an ordinary diff of the pin and the blocks. Prints one pass/FAIL line per
-# assertion; exits 1 on any failure.
+# epc update is an ordinary diff of the pin and the blocks; commits in two worktrees take the
+# machine's check turn one after the other. Prints one pass/FAIL line per assertion; exits 1 on
+# any failure.
 #
 # Usage: tests/test-distribution   (a ./check step)
 #
@@ -136,7 +137,9 @@ git -C "$main" worktree add -q -b feat/a "$ws/feat-a/consumer" || die "worktree 
 git -C "$main" worktree add -q -b feat/b "$ws/feat-b/consumer" || die "worktree add feat-b"
 : >"$(hook_log "$ws/feat-a/consumer")"
 : >"$(hook_log "$ws/feat-b/consumer")"
-# busy <worktree>: three commits, each held open 1 s by pre-commit, marking $T/busy meanwhile.
+# busy <worktree>: three commits, each held open 1 s by pre-commit, marking $T/busy meanwhile; the
+# consumer's check.commit puts each pre-commit in a turn of the launcher's lock in $T/cache, and a
+# commit waiting for the other's turn prints its waiting line to $T/busy-<worktree>.err.
 mkdir "$T/busy"
 busy() {
   local dir=$1 i
@@ -147,12 +150,14 @@ busy() {
       return 1
   done
 }
-busy "$ws/feat-a/consumer" & pa=$!
-busy "$ws/feat-b/consumer" & pb=$!
+busy "$ws/feat-a/consumer" 2>"$T/busy-feat-a.err" & pa=$!
+busy "$ws/feat-b/consumer" 2>"$T/busy-feat-b.err" & pb=$!
 wait $pa; ca=$?
 wait $pb; cb=$?
 t "2 concurrent: both worktrees' commits succeeded" '[ $ca = 0 ] && [ $cb = 0 ]'
-t "2 concurrent: a commit's pre-commit ran while the other worktree's was open" '[ -e "$T/busy/overlap" ]'
+t "2 concurrent: the two worktrees run their pre-commit hooks one after the other" '[ ! -e "$T/busy/overlap" ]'
+t "2 concurrent: a commit waited for the other worktree's turn" \
+  'grep -q "^epc: waiting for the check of " "$T"/busy-*.err'
 for w in feat-a feat-b; do
   t "2 concurrent: $w has 3 new commits, each firing pre-commit, commit-msg and post-commit" \
     '[ "$(git -C "$main" rev-list --count main..${w/-//})" = 3 ] &&

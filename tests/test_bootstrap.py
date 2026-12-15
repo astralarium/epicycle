@@ -3,7 +3,8 @@
 The fixture kit is a git repository whose bin/epc is a stub printing the kit's lib/release
 and its arguments (tests/fixtures/bootstrap/epc), tagged v0.9.0 and v0.10.0 (as strings, v0.10.0 sorts first), served by a local
 bare remote and by file:// archives; the launcher runs it in throwaway workspaces. The package tests build in a throwaway repository tagged as
-a release and install into fresh virtual environments, offline. They run under KIT_PACKAGE_TESTS
+a release and install into fresh virtual environments, offline, the editable install from a
+throwaway checkout with this Python's build tools. They run under KIT_PACKAGE_TESTS
 (`./check --full` sets it) and need build, setuptools and setuptools-scm in the Python running
 them, failing without them; otherwise they skip.
 """
@@ -32,7 +33,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 PACKAGE_FILES = ("pyproject.toml", "MANIFEST.in", "packaging", "lib", "README.md", "LICENSE")
 # The kit modules the package ships, under lib/: the launcher's, which read leniently and
 # leave the config's schema to the kit that runs.
-LAUNCHER_MODULES = ("epicycle/__init__.py", "epicycle/launcher.py", "epicycle/layout.py")
+LAUNCHER_MODULES = ("epicycle/__init__.py", "epicycle/launcher.py", "epicycle/layout.py", "epicycle/lock.py")
 # Distribution -> the oldest version the build-system tables require; None for any.
 BUILD_TOOLS = {"build": None, "setuptools": 77, "setuptools-scm": 8}
 
@@ -65,6 +66,12 @@ def missing_build_tools():
         if found is None or (major and found < major):
             missing.append(f"{name}>={major}" if major else name)
     return missing
+
+
+def build_tools_path():
+    """A PYTHONPATH holding this Python's setuptools and setuptools-scm, their requirements beside them."""
+    return os.pathsep.join(dict.fromkeys(str(importlib.metadata.distribution(name).locate_file(""))
+                                         for name in ("setuptools", "setuptools-scm")))
 
 
 def setUpModule():
@@ -379,6 +386,12 @@ class BootstrapTest(unittest.TestCase):
 
 
 class PackageSourceTest(unittest.TestCase):
+    def test_development_md_has_the_kits_workspace_install_the_launcher_editable_from_its_primary_checkout(self):
+        setup = re.search(r"^## Setup\n(.*?)^## ", (ROOT / "DEVELOPMENT.md").read_text(), re.M | re.S).group(1)
+        for tool in ("pipx install", "uv tool install"):
+            with self.subTest(tool=tool):
+                self.assertRegex(setup, rf"(?m)^{tool} .*--editable \S*main/epicycle$")
+
     def test_the_launcher_modules_import_no_other_kit_module(self):
         for module in LAUNCHER_MODULES:
             imported = re.findall(r"^from \.(\w*) import (.+)$", (ROOT / "lib" / module).read_text(), re.M)
@@ -457,6 +470,62 @@ class PackageTest(unittest.TestCase):
         ws = workspace(self.dir / "package", "main", kit="working tree")
         result = run(venv / "bin" / "epc", "doctor", cwd=ws / "main" / "app" / "src", env=ENV)
         self.assertEqual(result.stdout, "working tree doctor\n")
+
+    def editable(self):
+        """A throwaway checkout of the package files and a fresh virtual environment holding its
+        editable install, built with this Python's build tools."""
+        type(self).venvs += 1
+        source, venv = self.dir / f"checkout-{self.venvs}", self.dir / f"venv-{self.venvs}"
+        run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
+        copy_package_files(ROOT, source)
+        git("add", "-A", cwd=source)
+        git("commit", "-qm", "feat: package", cwd=source)
+        run(sys.executable, "-m", "venv", venv, cwd=self.dir)
+        run(venv / "bin" / "python", "-m", "pip", "install", "-q", "--disable-pip-version-check",
+            "--no-build-isolation", "--no-index", "--no-deps", "-e", source,
+            cwd=self.dir, env=dict(ENV, PYTHONPATH=build_tools_path()))
+        return source, venv
+
+    def epc_module(self, venv, module):
+        """The file module resolves to in the interpreter of venv's epc."""
+        python = (venv / "bin" / "epc").read_text().splitlines()[0][len("#!"):]
+        found = run(python, "-c", f"import {module} as m; print(m.__file__)", cwd=self.dir, env=ENV).stdout
+        return Path(found.strip()).resolve()
+
+    def test_an_editable_install_of_the_package_from_a_checkout_installs_epc_which_runs_that_checkouts_lib_epicycle_launcher_py(self):
+        source, venv = self.editable()
+        launcher = source / "lib" / "epicycle" / "launcher.py"
+        launcher.write_text(launcher.read_text().replace('"""usage: epc lock ', '"""usage: checkout epc lock ', 1))
+        self.assertTrue(run(venv / "bin" / "epc", "lock", "-h", cwd=self.dir, env=ENV).stdout.startswith("usage: checkout epc lock "))
+        ws = workspace(self.dir / "editable", "main", kit="working tree")
+        result = run(venv / "bin" / "epc", "doctor", cwd=ws / "main" / "app" / "src", env=ENV)
+        self.assertEqual(result.stdout, "working tree doctor\n")
+
+    def test_an_edit_to_the_checkouts_launcher_shows_at_the_next_epc_with_no_reinstall(self):
+        source, venv = self.editable()
+        self.assertTrue(run(venv / "bin" / "epc", "lock", "-h", cwd=self.dir, env=ENV).stdout.startswith("usage: epc lock "))
+        launcher = source / "lib" / "epicycle" / "launcher.py"
+        launcher.write_text(launcher.read_text().replace('"""usage: epc lock ', '"""usage: edited epc lock ', 1))
+        self.assertTrue(run(venv / "bin" / "epc", "lock", "-h", cwd=self.dir, env=ENV).stdout.startswith("usage: edited epc lock "))
+
+    def test_an_editable_install_serves_epc_lock_from_the_checkouts_lock_module(self):
+        source, venv = self.editable()
+        lock = source / "lib" / "epicycle" / "lock.py"
+        lock.write_text(lock.read_text().replace('MARKER = "EPICYCLE_TURN"', 'MARKER = "EPICYCLE_CHECKOUT_TURN"', 1))
+        cache = self.dir / "editable-cache"
+        result = run(venv / "bin" / "epc", "lock", "--", sys.executable, "-c",
+                     "import os; print(os.environ['EPICYCLE_CHECKOUT_TURN'])",
+                     cwd=self.dir, env=dict(ENV, EPICYCLE_CACHE=str(cache)))
+        pid, _, check = result.stdout.strip().partition(":")
+        self.assertTrue(pid.isdigit(), result.stdout)
+        self.assertEqual(check, str(cache.resolve() / "lock" / "check"))
+        self.assertTrue((cache / "lock" / "check").is_file())
+
+    def test_the_package_ships_epicycle_lock_py_and_the_installed_epc_imports_it(self):
+        venv = self.venv("epicycle")
+        found = self.epc_module(venv, "epicycle.lock")
+        self.assertIn(venv.resolve(), found.parents)
+        self.assertEqual(found.parts[-2:], ("epicycle", "lock.py"))
 
     def test_the_package_installs_epc_and_no_epicycle_command(self):
         venv = self.venv("epicycle")

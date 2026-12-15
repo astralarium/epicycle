@@ -25,6 +25,15 @@ Open sessions at the workspace folder and prompt the agent as normal. It uses th
 skills to plan epics, divide work into features, and develop them in cycles of implementation
 and review. Plans and progress are recorded as issues on the repo.
 
+Commits take the machine's check turn: a commit's check runs one at a time per user and machine,
+across workspaces, and a commit waiting for its turn prints the check it waits for. A lock that
+cannot be taken refuses the commit in one line naming the fix: allow writes to the lock folder,
+or set `EPICYCLE_CACHE` to a local folder. The lock folder is `lock/` of `$EPICYCLE_CACHE`, else
+of `${XDG_CACHE_HOME:-~/.cache}/epicycle`. The workspace lets the agents' sandboxes write it:
+its `.claude/settings.json` holds the folder under `sandbox.filesystem.allowWrite`, and its
+`.codex/config.toml` under `sandbox_workspace_write.writable_roots`. `epc doctor` reports a
+missing entry and a lock that refuses.
+
 Pull requests show the state of work:
 
 - Draft PR, unassigned: agents are working;
@@ -94,4 +103,5 @@ Workspace folder structure:
 | `epc agent setup`                 | Set up the agents' app on GitHub                 |
 | `epc agent token`                 | Print the token of the agents' app               |
 | `epc agent env`                   | Print the agent session's environment            |
+| `epc lock`                        | Run a command in the machine's check turn        |
 | `epc hook`, `epc guard`           | Run git hooks and agent guard                    |

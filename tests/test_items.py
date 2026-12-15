@@ -16,9 +16,10 @@ GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import HostStub  # noqa: E402
+from test_agent import agent_cache  # noqa: E402
 from epicycle import body, items, review  # noqa: E402
 from test_review import FINDINGS, ReviewCase  # noqa: E402
-from test_tracking import git  # noqa: E402
+from test_tracking import ENV, epc_env, git  # noqa: E402
 
 REPO = "owner/repo"
 T1, T2, T3, T4 = (f"2026-01-0{day}T00:00:00Z" for day in range(1, 5))
@@ -44,7 +45,7 @@ class HostCase(unittest.TestCase):
                **(env or {})}
         env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", **self.host.env())
         return subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "epc"), *args], cwd=cwd or self.scratch,
-                              env=env, capture_output=True, text=True, timeout=60)
+                              env=epc_env(env), capture_output=True, text=True, timeout=60)
 
     def view(self, kind, *args, **options):
         run = self.epc(kind, "view", *args, **options)
@@ -590,14 +591,11 @@ class NeedsTest(WriteCase):
         (self.scratch / "epicycle.json").write_text(json.dumps({"repos": {
             "repo": {"remotes": {"origin": "https://github.com/owner/repo.git"}, "check": "true"}}}))
         remote, source = self.scratch / "remote.git", self.scratch / "source"
-        env = dict(os.environ, GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t",
-                   GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t",
-                   GIT_COMMITTER_EMAIL="t@example.invalid")
         for args in (["init", "-q", "--bare", "-b", "main", str(remote)], ["init", "-q", "-b", "main", str(source)],
                      ["-C", str(source), "commit", "-q", "--allow-empty", "-m", "chore: start"],
                      ["-C", str(source), "push", "-q", str(remote), "main"],
                      ["clone", "-q", str(remote), str(self.scratch / "main" / "repo")]):
-            subprocess.run(["git", *args], check=True, capture_output=True, env=env)
+            subprocess.run(["git", *args], check=True, capture_output=True, env=ENV)
 
     def sync(self):
         run = self.epc("sync", env={"PATH": self.path})
@@ -1763,7 +1761,7 @@ class AppTest(WriteCase):
     def test_epc_renews_the_apps_token_after_a_401_and_retries_the_request_once(self):
         self.host.app(installed=[REPO])
         self.host.issue(REPO, 7, "alice", title="The title")
-        cache = Path(self.host.env()["XDG_CACHE_HOME"]) / "epicycle" / "agent"
+        cache = agent_cache(self.host.env())
         cache.mkdir(parents=True, mode=0o700)
         expires = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3600))
         (cache / "1.owner.repo.json").write_text(json.dumps({"token": "ghs_stale", "expires_at": expires}))

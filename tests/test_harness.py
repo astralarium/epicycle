@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from test_clone import STUB, snapshot
 from test_epicycle import ENV, EPC, FIXTURES, ROOT, git, run
@@ -58,7 +59,8 @@ def tearDownModule():
 
 
 CONVENTIONS_IMPORT = "@.epicycle/v0.9.0/blocks/conventions.md"
-HOLDS_CONVENTIONS = "# app\n\n<!-- epicycle:conventions -->\nThe conventions.\n<!-- epicycle:conventions -->\n"
+HOLDS_CONVENTIONS = ("# app\n\n<!-- epicycle:conventions -->\n" + (ROOT / "blocks" / "conventions.md").read_text(encoding="utf-8")
+                     + "<!-- epicycle:conventions -->\n")
 OWN_SKILL = {".claude/skills/own-skill/SKILL.md": "# Own skill\n"}
 OWN_AGENT = {".codex/agents/own.toml": 'name = "own"\n'}
 
@@ -269,7 +271,8 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("\n@main/app/AGENTS.md\n", (ws / "AGENTS.md").read_text())
         git("-c", "core.hooksPath=/dev/null", "revert", "--no-edit", "HEAD", cwd=main)
         workspace = config.load_workspace(ws)
-        self.assertEqual(harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write().stale, [])
+        with mock.patch.dict(os.environ, EPICYCLE_CACHE=self.env["EPICYCLE_CACHE"]):
+            self.assertEqual(harness.Harness(workspace, harness.kit_tree(workspace), dry=True).write().stale, [])
 
     def test_the_workspace_agents_md_imports_each_repo_s_agents_md_under_main(self):
         ws = self.workspace()

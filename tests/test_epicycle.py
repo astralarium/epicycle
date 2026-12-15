@@ -437,14 +437,18 @@ class EpicycleTest(KitTest):
                       f"main/consumer: the version folder {folder} is missing; epc install in the checkout fetches it"):
             self.assertIn(f"epc doctor: {named}", result.stderr)
 
-    def test_install_and_doctor_pass_with_a_cache_that_cannot_be_written(self):
+    def test_install_passes_and_doctor_names_the_locks_refusal_with_a_cache_that_cannot_be_written(self):
         path = self.consumer(install=False)
         blocked = self.dir / "cache-file"
         blocked.write_text("a file where the cache directory would go\n")
         self.env["EPICYCLE_CACHE"] = str(blocked)
         self.epc(path, "install", "v0.9.0")
         self.harness(path)
-        self.epc(path, "doctor")
+        lock = Path(os.path.realpath(blocked)) / "lock"
+        result = self.epc(path, "doctor", ok=False)
+        self.assertIn(f"epc doctor: the check lock refuses: epc: cannot write {lock}: ", result.stderr)
+        self.assertIn(f"; allow writes to {lock}\n", result.stderr)
+        self.assertIn("epc doctor: 1 failed\n", result.stderr)
 
     def test_doctor_names_a_missing_or_non_string_version_without_failing_itself(self):
         path = self.consumer()

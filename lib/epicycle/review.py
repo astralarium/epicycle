@@ -19,7 +19,7 @@ ID, kind, tier, location and ruling. Then it shows the rounds, earlier rounds' f
 location and ruling and the last round's in full, each finding's text fenced, which epc reads back.
 A record counts where an author with write access wrote it. A task review sets the task's line
 `Review <n> (`<task branch>`)`; a patch's task review has no record: its feature review sits on its
-PR. epc pr ready reads the records alone (ready_gates).
+PR. epc pr ready reads the records and the head commit's marked blocks (ready_gates).
 
 Usage: epc review record (<item> | <task> [<branch>]) (--senior <file> | --worker <file>)...
        epc review record (<item> | <task>) --round <n> --file <rulings>
@@ -36,7 +36,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import body, config, epic, items, layout, membership, provider, tasks, tracking, workspace, worktree
+from . import body, check, config, epic, items, layout, membership, provider, tasks, tracking, workspace, worktree
 from .branches import default_base, has_ref, task_branch
 from .items import Failure, file_text
 from .layout import TASK
@@ -744,11 +744,35 @@ def feature_rounds(session, pull):
     return data["rounds"] if data else []
 
 
+def block_gate(ws, primary, pull):
+    """Each marked block of pull's head commit, read in primary, that differs from the kit the
+    head's epicycle.json pins, else the workspace's, in the kit's own repo from the head's blocks/,
+    as check.verification compares them, with its fix. Fetches a head primary lacks first; a head
+    still missing passes here, the head's gate of ready_gates naming it."""
+    if not pull.sha:
+        return []
+    if not has_ref(primary, f"{pull.sha}^{{commit}}"):
+        subprocess.run(["git", "fetch", "-q", "origin", pull.sha], cwd=primary, capture_output=True,
+                       env=config.project_env())
+        if not has_ref(primary, f"{pull.sha}^{{commit}}"):
+            return []
+    try:
+        version, own = check.commit_pin(primary, pull.sha)
+        kit = (lambda: check.commit_blocks(primary, pull.sha)) if own else (lambda: check.pinned_blocks(ws, version))
+        problems = check.verification(primary, kit, pull.sha)
+    except config.ConfigError as error:
+        return [f"the marked blocks of the head {short(pull.sha)} went unread: {error}"]
+    fix = "copy the block's text from blocks/ between its markers" if own \
+        else f"epc install in a task worktree of {pull.head} fills it from the kit"
+    return [f"the head {short(pull.sha)} holds {problem}: {fix}" for problem in problems]
+
+
 def ready_gates(session, pull, cwd):
     """(the unmet gates of epc pr ready on pull, each naming its fix, the rounds of its feature
-    review they read), read from epc's records alone: check.merge passed on its head; its feature
-    review's last round holding no blocking finding ruled outside PASSING; each first-parent commit
-    past that round passing unreviewed."""
+    review they read), read from epc's records and pull's head commit: its marked blocks as the kit
+    holds them (block_gate); check.merge passed on its head; its feature review's last round holding
+    no blocking finding ruled outside PASSING; each first-parent commit past that round passing
+    unreviewed."""
     root = layout.find_workspace(Path(cwd))
     if root is None:
         raise Failure(f"epc pr ready reads the records of the workspace holding {pull.repo}; run it there")
@@ -756,7 +780,7 @@ def ready_gates(session, pull, cwd):
     repo = repo_of(ws, pull.repo)
     primary = layout.path(ws, repo)
     item = items.fix_item(pull, cwd)
-    held = []
+    held = block_gate(ws, primary, pull)
     checked = worktree.branch_config(primary, pull.head, worktree.CHECKED_KEY)
     local = has_ref(primary, f"refs/heads/{pull.head}") and rev(primary, f"refs/heads/{pull.head}")
     fetched = pull.sha and local and has_ref(primary, f"{pull.sha}^{{commit}}")
