@@ -405,6 +405,36 @@ class HarnessTest(unittest.TestCase):
         for entry in ("Edit(/epicycle.json)", "Edit(/**/epicycle.json)", "Write(/**/epicycle.json)"):
             self.assertIn(entry, ask)
 
+    def test_the_harness_writes_the_gh_shim_and_a_session_start_hook_appending_epc_agent_env_to_claude_env_file(self):
+        ws = self.workspace()
+        shim = ws / harness.GH_SHIM
+        self.assertEqual(shim.read_text(), harness.GH_SHIM_TEXT.format(lib=".epicycle/v0.9.0/lib"))
+        self.assertTrue(os.access(shim, os.X_OK))
+        settings = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())
+        hooks = [hook["command"] for entry in settings["hooks"]["SessionStart"] for hook in entry["hooks"]]
+        self.assertEqual(hooks, [harness.ENV_HOOK])
+        exports = self.dir / "session.env"
+        for app in ({}, {"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": "key"}):
+            with self.subTest(app=bool(app)):
+                exports.write_text("")
+                env = dict(self.env, CLAUDE_ENV_FILE=str(exports), **app)
+                run("sh", "-c", hooks[0], cwd=ws, env=env)
+                read = run("sh", "-c", '. "$CLAUDE_ENV_FILE"; printf "%s\\n%s\\n" "$EPICYCLE_AGENT" "$PATH"', cwd=ws,
+                           env=env).stdout.splitlines()
+                self.assertEqual(read[0], "1")
+                self.assertEqual(read[1].split(os.pathsep)[0], str(shim.parent))
+        doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
+        self.assertNotIn(".claude/", doctor.stdout + doctor.stderr)
+        shim.chmod(0o644)
+        doctor = run(sys.executable, "-B", EPC, "doctor", cwd=ws, env=self.env, check=False)
+        self.assertIn(".claude/shims/gh lacks its executable mode", doctor.stdout + doctor.stderr)
+
+    def test_the_harnesss_claude_settings_ask_before_an_edit_of_the_gh_shim(self):
+        ws = self.workspace()
+        ask = json.loads((ws / harness.CLAUDE_SETTINGS).read_text())["permissions"]["ask"]
+        for entry in ("Edit(/.claude/shims/gh)", "Write(/.claude/shims/gh)"):
+            self.assertIn(entry, ask)
+
 
 def agent_parts(text):
     """The name, description and body of a fixture agent file."""

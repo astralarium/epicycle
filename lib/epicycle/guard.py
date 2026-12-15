@@ -10,8 +10,10 @@ target takes the every-checkout rules. A workspace whose `epicycle.json` fails s
 workspace, with a warning. The layout names a checkout's kind from its place and its peer lock,
 read as files. A command carrying `-h` or `--help` passes; text the shell refuses to run (an
 unclosed quote) passes. Each block is one line: the command, what it does, the kind of checkout
-found, and its fix. Scope: an agent's mistakes; a command written to get around the guard is out
-of scope, and the remote's ruleset and PR review are the backstop.
+found, and its fix. In a workspace whose agents have no app, a `gh` write blocks: a GraphQL
+mutation, a `gh api` request besides a GET, a subcommand of GH_WRITES. `epc agent setup`, the
+user's, blocks everywhere. Scope: an agent's mistakes; a command written to get around the guard is
+out of scope, and the remote's ruleset and PR review are the backstop.
 """
 
 import json
@@ -136,8 +138,10 @@ BRANCH_FIXES = {"peer": PEER_FIX, OTHERWISE: WORKTREE_FIX}
 PULL_FIX = {"primary": "run git pull --ff-only", "peer": PEER_FIX, OTHERWISE: BASE_FIX}
 READY = "epc pr ready <n>"
 CHECKOUT_REASON = "switches this checkout to a pull request's branch"
+NO_APP_REASON = "writes to the host, which takes the agents' app"
 COMMENTS_REASON = "shows comments by authors without write access"
 MERGE_REASON = "without --ff-only can make a merge commit"
+SETUP_BLOCK = "epc agent setup creates an app on the user's GitHub account; ask the user to run it"
 
 RULES = (
     Rule("git commit", ("-n", "--no-verify"), EVERY, "skips the hooks", "fix what the hook refuses"),
@@ -222,6 +226,22 @@ SUBCOMMAND_OPTIONS = {
     "gh issue view": GH_VIEW_OPTIONS,
     "gh pr checkout": Options(short="bR", long=frozenset({"--branch", "--repo"})),
 }
+
+# The gh subcommands writing to the host, new gh's alias of create, and gh workflow's.
+GH_WRITES = {"create", "new", "edit", "comment", "close", "reopen", "ready", "review", "merge", "update-branch", "delete",
+             "rerun", "cancel", "lock", "unlock", "transfer", "pin", "unpin", "develop", "fork", "sync", "rename",
+             "archive", "unarchive", "set", "upload"}
+WORKFLOW_WRITES = {"run", "enable", "disable"}
+# gh's groups acting on its local config alone.
+GH_LOCAL = {"config", "alias", "extension", "extensions", "ext"}
+GH_API_OPTIONS = Options(short="XFfHqtp", long=frozenset({
+    "--method", "--field", "--raw-field", "--header", "--input", "--jq", "--template", "--preview", "--cache",
+    "--hostname"}))
+FIELDS = ("-F", "-f", "--field", "--raw-field")
+# A GraphQL mutation operation: the keyword opening the document or following an operation's
+# closing brace.
+MUTATION = re.compile(r"(?:\A|\})\s*mutation\b")
+GRAPHQL_COMMENT = re.compile(r"#[^\n]*")
 
 OPERATOR_CHARS = ";<>|&"
 # A run of characters with no meaning to the shell: plain word text, read in one step.
@@ -616,6 +636,46 @@ def invocation(name, args, here):
     return command, found, arguments, rest[0] if rest else None, target
 
 
+def agent_setup(args):
+    """Whether `epc <args>` runs epc agent setup."""
+    words = iter(args)
+    for word in words:
+        if word == "--kit":
+            next(words, None)
+        elif not word.startswith("--kit="):
+            return [word, *words][:2] == ["agent", "setup"]
+    return False
+
+
+def gh_help(args):
+    """The options asking `gh <args>` for help: HELP, but --help alone for gh repo edit and gh repo create
+    (or new), whose -h is --homepage."""
+    words = read_options(args, GH_OPTIONS, first=True)[1]
+    action = read_options(words[1:], GH_OPTIONS, first=True)[1][:1]
+    return {"--help"} if words[:1] == ["repo"] and action in (["edit"], ["create"], ["new"]) else HELP
+
+
+def gh_write(args):
+    """The form of `gh <args>` writing to the host, as the words naming it after gh; None for a read."""
+    arguments = read_options(args, GH_OPTIONS, first=True)[1]
+    if not arguments or arguments[0] in GH_LOCAL:
+        return None
+    group, rest = arguments[0], arguments[1:]
+    if group == "api":
+        found, arguments = read_options(rest, GH_API_OPTIONS)
+        if arguments[:1] == ["graphql"]:
+            queries = [value.partition("=")[2] for option, value in found
+                       if option in FIELDS and value.partition("=")[0] == "query"]
+            return "api graphql mutation" if any(MUTATION.search(GRAPHQL_COMMENT.sub("", query)) for query in queries) else None
+        method = next((value for option, value in reversed(found) if option in ("-X", "--method")), None)
+        if method is not None:
+            return None if method.upper() == "GET" else f"api -X {method}"
+        return next((f"api {option}" for option, _ in found if option in FIELDS + ("--input",)), None)
+    action = read_options(rest, GH_OPTIONS, first=True)[1][:1]
+    writes = WORKFLOW_WRITES if group == "workflow" else GH_WRITES
+    return f"{group} {action[0]}" if action and action[0] in writes else None
+
+
 class Checkouts:
     """The kind of checkout per directory: the layout's primary, feature, peer or task; OTHER for
     any other directory in a workspace and a linked worktree of a workspace's repo outside it;
@@ -630,6 +690,8 @@ class Checkouts:
         self.warnings = []
         # The directories each `git init` earlier in the command makes a repo of.
         self.initialized = []
+        # Directory -> whether its workspace's agents have an app.
+        self.apps = {}
 
     def __call__(self, directory):
         if directory is None:
@@ -653,6 +715,13 @@ class Checkouts:
                     self.warnings.append(str(error))
                 self.cache[str(found)] = None
         return self.cache[str(found)]
+
+    def app(self, directory):
+        """Whether the agents of the workspace holding directory have an app (epicycle.agent.has_app)."""
+        if directory not in self.apps:
+            from . import agent
+            self.apps[directory] = agent.has_app(directory)
+        return self.apps[directory]
 
     @staticmethod
     def read(directory):
@@ -684,6 +753,8 @@ def judge(words, here, stack, checkouts):
             return None, None, ()
         return (None, stack[-1], stack[:-1]) if stack else (None, here, stack)
     runs_in = None if placed else here
+    if name == "epc" and agent_setup(words[1:]) and not HELP.intersection(words[1:]):
+        return SETUP_BLOCK, here, stack
     if name in SHELLS:
         script = shell_script(words[1:])
         return (None if script is None else check(script, runs_in, checkouts)), here, stack
@@ -692,7 +763,7 @@ def judge(words, here, stack, checkouts):
         return None, here, stack
     command, found, arguments, following, target = parsed
     options = {option for option, _ in found}
-    if options & HELP:
+    if options & (gh_help(words[1:]) if name == "gh" else HELP):
         return None, here, stack
     if command == "git init" and target is not None:
         initialized = resolve(arguments[0], target) if arguments else target
@@ -720,6 +791,11 @@ def judge(words, here, stack, checkouts):
             named = f"{command} {form}" if form else named
         fix = rule.fix if isinstance(rule.fix, str) else rule.fix.get(kind, rule.fix[OTHERWISE])
         return f"{named} {rule.reason} in {KIND_NAMES[kind]}; {fix}", here, stack
+    # An unresolved target leaves the workspace, and so its app, unknown: the write passes.
+    form = gh_write(words[1:]) if name == "gh" and target is not None else None
+    if form and checkouts(target) and not checkouts.app(target):
+        from . import agent
+        return f"gh {form} {NO_APP_REASON} in {KIND_NAMES[checkouts(target)]}; {agent.SETUP}", here, stack
     return None, here, stack
 
 

@@ -1,9 +1,14 @@
 # The tests' global git config: detached auto-maintenance off, as it writes into a test's repos
 # after its command returns; git refuses to guess an identity, on every platform alike. A local
 # receive-pack drops GIT_CONFIG_* variables and reads this file.
+# No test's git reaches a remote host: HTTP goes to a closed local port, ssh runs `false`.
 [maintenance]
 	auto = false
 [receive]
 	autogc = false
+[http]
+	proxy = http://127.0.0.1:9
+[core]
+	sshCommand = false
 [user]
 	useConfigOnly = true

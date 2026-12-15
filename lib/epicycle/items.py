@@ -148,7 +148,7 @@ def view(kind, text, repo_option=None, untrusted=False, cwd=".", out=sys.stdout)
     """Prints the PR or issue (kind) named text; the exit status."""
     host, repo, number = resolve(text, repo_option, cwd)
     try:
-        session = provider.session_of(host)
+        session = provider.session_of(host, cwd)
         details = session.details(repo, number)
         if details.kind != kind:
             raise Failure(f"{details.reference} is {'a PR' if details.kind == 'pr' else 'an issue'}; "
@@ -313,7 +313,7 @@ def needs(kind, item, ask=None, done=None, text=None, topic=None, repo_option=No
     begun = now()
     armed = False
     try:
-        session = provider.session_of(host)
+        session = provider.session_of(host, cwd)
         details = opened(session, kind, repo, number, "needs", cwd)
         if details.state not in ("open", "draft"):
             raise Failure(f"{details.reference} is {details.state}; epc lists items on open ones alone")
@@ -370,7 +370,7 @@ def decide(item, name, path, topic=None, repo_option=None, cwd=".", out=sys.stdo
         return f"decide on its feature issue: epc issue decide {fix_item(holder, cwd)} {rest}"
 
     try:
-        session = provider.session_of(host)
+        session = provider.session_of(host, cwd)
         write_decision(session, opened(session, "issue", repo, number, "decide", cwd, on_pr), name, text, topic, out)
     except provider.HostError as error:
         raise Failure(str(error)) from None
@@ -462,7 +462,7 @@ def pr_body(item, path, topic=None, repo_option=None, cwd=".", out=sys.stdout):
     sections = Sections(path)
     host, repo, number = resolve(item, repo_option, cwd)
     try:
-        session = provider.session_of(host)
+        session = provider.session_of(host, cwd)
         pull = opened(session, "pr", repo, number, "body", cwd,
                       usage=f"epc pr body <n> --file {shlex.quote(str(path))}")
         holder = decision_holder(session, pull) if sections.decisions else pull
@@ -524,7 +524,7 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     host, repo, number = resolve(item, repo_option, cwd)
     begun = now()
     try:
-        session = provider.session_of(host)
+        session = provider.session_of(host, cwd)
         details = session.details(repo, number)
         if details.kind != "pr":
             raise Failure(f"{details.reference} is an issue; epc pr ready takes a PR")

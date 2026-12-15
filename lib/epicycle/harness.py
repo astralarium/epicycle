@@ -7,7 +7,10 @@ At the workspace root:
                             it, and each primary checkout's AGENTS.md; the user's text stays
                             outside it
   CLAUDE.md                 imports AGENTS.md
-  .claude/settings.json     the guard hook, `epc guard`, and the deny and ask entries
+  .claude/settings.json     the guard hook, `epc guard`, a SessionStart hook appending
+                            `epc agent env` to CLAUDE_ENV_FILE, and the deny and ask entries
+  .claude/shims/gh          the gh shim: runs gh with the token of the agents' app for the
+                            command's repo, through the kit tree's epicycle.agent
   .codex/hooks.json         the guard hook, `epc guard`
   .claude/skills, .agents/skills, .claude/agents
                             links to the skills and agents of the kit tree the workspace pins
@@ -47,8 +50,23 @@ CHECKOUT_GUARDS = ('"$CLAUDE_PROJECT_DIR"/.epicycle/bin/guard-git-command',
 REPLACED_GUARDS = (*CHECKOUT_GUARDS, "epc guard")
 CLAUDE_SETTINGS = ".claude/settings.json"
 CODEX_HOOKS = ".codex/hooks.json"
+# The SessionStart hook giving a Claude session the exports of epc agent env.
+ENV_HOOK = 'epc agent env >> "$CLAUDE_ENV_FILE"'
+GH_SHIM = ".claude/shims/gh"
+# The gh shim, loading epicycle.agent from the kit tree's lib, {lib} relative to the workspace root.
+GH_SHIM_TEXT = """#!/usr/bin/env python3
+# Written by epc: runs the next gh on PATH with the token of the agents' app for the command's repo.
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / {lib!r}))
+from epicycle import agent  # noqa: E402
+
+sys.exit(agent.gh(sys.argv[1:], __file__))
+"""
 # Required Claude permissions: deny skipping the commit hooks; ask before edits to the kit
-# (.epicycle/), the kit config and the agent settings.
+# (.epicycle/), the kit config, the agent settings and the gh shim.
 DENY = (
     "Bash(git commit --no-verify:*)",
     "Bash(git commit -n:*)",
@@ -56,7 +74,7 @@ DENY = (
 ASK = tuple(
     f"{tool}({path})"
     for path in ("/.epicycle/**", "/epicycle.json", "/.claude/settings.json",
-                 "/.claude/settings.local.json", "/.codex/hooks.json")
+                 "/.claude/settings.local.json", "/.codex/hooks.json", f"/{GH_SHIM}")
     for tool in ("Edit", "Write")
 )
 # The workspace asks also before edits to each repo's config, in every checkout.
@@ -159,6 +177,15 @@ def has_hook(settings, command):
     return False
 
 
+def has_env_hook(settings):
+    """settings holds a SessionStart hook running ENV_HOOK."""
+    hooks = settings.get("hooks") if isinstance(settings, dict) else None
+    entries = hooks.get("SessionStart") if isinstance(hooks, dict) else None
+    return any(isinstance(hook, dict) and hook.get("type") == "command" and hook.get("command") == ENV_HOOK
+               for entry in (entries if isinstance(entries, list) else []) if isinstance(entry, dict)
+               for hook in (entry.get("hooks") if isinstance(entry.get("hooks"), list) else []))
+
+
 def member(data, key, kind, rel, default):
     """data[key], set to default where missing; a value of another kind is refused."""
     value = data.setdefault(key, default)
@@ -167,9 +194,9 @@ def member(data, key, kind, rel, default):
     return value
 
 
-def with_guard(data, rel, permissions):
+def with_guard(data, rel, claude):
     """data, an agent settings object, holding the guard hook in place of a checkout's guard, and
-    with permissions the deny and ask entries."""
+    for Claude's settings the SessionStart hook and the deny and ask entries."""
     hooks = member(data, "hooks", dict, rel, {})
     entries = member(hooks, "PreToolUse", list, f"{rel}: hooks", [])
     for entry in list(entries):
@@ -184,7 +211,10 @@ def with_guard(data, rel, permissions):
                 entries.remove(entry)
     if not has_hook(data, GUARD):
         entries.append({"matcher": "Bash", "hooks": [{"type": "command", "command": GUARD}]})
-    if permissions:
+    if claude and not has_env_hook(data):
+        member(hooks, "SessionStart", list, f"{rel}: hooks", []).append(
+            {"hooks": [{"type": "command", "command": ENV_HOOK}]})
+    if claude:
         allowed = member(data, "permissions", dict, rel, {})
         for kind, wanted in (("deny", DENY), ("ask", WORKSPACE_ASK)):
             present = member(allowed, kind, list, f"{rel}: permissions", [])
@@ -201,14 +231,17 @@ def guard_commands(settings):
             for hook in entry["hooks"] if isinstance(hook, dict)]
 
 
-def settings_gaps(data, permissions):
+def settings_gaps(data, claude):
     """Each way the agent settings data differ from with_guard's: a missing guard hook, a checkout's
-    guard and, with permissions, each missing deny and ask entry."""
+    guard and, for Claude's settings, a missing SessionStart hook and each missing deny and ask
+    entry."""
     gaps = [] if has_hook(data, GUARD) else ["lacks the guard hook `epc guard` of the Bash matcher"]
     gaps += [f"holds the guard `{command}`, which the guard hook replaces"
              for command in guard_commands(data) if command in REPLACED_GUARDS]
+    if claude and not has_env_hook(data):
+        gaps.append(f"lacks the SessionStart hook `{ENV_HOOK}`")
     allowed = data.get("permissions") if isinstance(data.get("permissions"), dict) else {}
-    for kind, wanted in (("deny", DENY), ("ask", WORKSPACE_ASK)) if permissions else ():
+    for kind, wanted in (("deny", DENY), ("ask", WORKSPACE_ASK)) if claude else ():
         present = allowed.get(kind) if isinstance(allowed.get(kind), list) else []
         gaps += [f"lacks the permissions.{kind} entry {entry}" for entry in wanted if entry not in present]
     return gaps
@@ -295,19 +328,24 @@ class Harness:
                 return False
         return True
 
-    def write_file(self, path, text):
-        """Writes text to path where it differs, writing through no link."""
+    def write_file(self, path, text, executable=False):
+        """Writes text to path where it differs, writing through no link; executable: mode 755."""
         if not self.writable(path):
             return
-        if path.is_file() and path.read_bytes() == text.encode():
+        same = path.is_file() and path.read_bytes() == text.encode()
+        if same and (not executable or os.access(path, os.X_OK)):
             return
         if self.dry:
-            state = "differs from what the harness writes" if path.is_file() else "is missing"
+            state = "lacks its executable mode" if same else "differs from what the harness writes" if path.is_file() \
+                else "is missing"
             self.stale.append(f"{self.rel(path)} {state}")
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
-            with open(path, "w", encoding="utf-8", newline="") as f:
-                f.write(text)
+            if not same:
+                with open(path, "w", encoding="utf-8", newline="") as f:
+                    f.write(text)
+            if executable:
+                path.chmod(0o755)
         self.changed.append(self.rel(path))
 
     def target(self, link):
@@ -498,15 +536,19 @@ class Harness:
 
     # --- settings
 
+    def gh_shim(self):
+        if self.folder(str(Path(GH_SHIM).parent)) is not None:
+            self.write_file(self.root / GH_SHIM, GH_SHIM_TEXT.format(lib=f"{self.rel(self.tree)}/lib"), executable=True)
+
     def settings(self):
-        for rel, permissions in ((CLAUDE_SETTINGS, True), (CODEX_HOOKS, False)):
+        for rel, claude in ((CLAUDE_SETTINGS, True), (CODEX_HOOKS, False)):
             path = self.root / rel
             if self.folder(str(Path(rel).parent)) is None or not self.writable(path):
                 continue
             text, data = read_json(path, rel)
-            data = with_guard(data, rel, permissions)
+            data = with_guard(data, rel, claude)
             if self.dry and text:
-                self.stale += [f"{rel} {gap}" for gap in settings_gaps(json.loads(text), permissions)]
+                self.stale += [f"{rel} {gap}" for gap in settings_gaps(json.loads(text), claude)]
             elif not text or json.loads(text) != data:
                 self.write_file(path, json_text(data, text))
 
@@ -544,6 +586,7 @@ class Harness:
         self.agents_md()
         self.claude_md()
         self.settings()
+        self.gh_shim()
         self.ignores()
         self.vscode()
         return self

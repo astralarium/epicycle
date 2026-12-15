@@ -4,8 +4,10 @@ The seam rests on what GitHub, GitLab and Codeberg/Forgejo share: a PR or MR, it
 assignees, issues, comments, reviews, an author's permission and a CLI. GitHub is the one provider.
 
 Environment: EPICYCLE_GITHUB_API (the GitHub API's base URL; default https://api.github.com),
-GH_TOKEN (the GitHub token; default: `gh auth token`), EPICYCLE_USER (the user's login; default: the
-token's).
+EPICYCLE_GITHUB_GIT (the base URL epc pushes GitHub repos to; default https://github.com), GH_TOKEN
+(the user's GitHub token outside an agent session; default: `gh auth token`), EPICYCLE_USER (the
+user's login; default: the agents' app's owner, else the token's), EPICYCLE_AGENT (set in an agent
+session); those of epicycle.agent.
 """
 
 import datetime
@@ -13,10 +15,9 @@ import functools
 import json
 import os
 import re
-import shlex
 import subprocess
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 # Seconds each call of the provider's CLI, and each API request, gets.
 TIMEOUT = 30
@@ -56,6 +57,7 @@ class Details:
     created: str = ""  # ISO 8601 UTC
     id: int = 0  # an issue's id on the host, which its sub-issue calls take; 0 for a PR read from its pulls entry
     status: str = ""  # an issue's status, of STATUSES or past them; empty where the host gives none
+    node: str = ""  # a PR's GraphQL node id; empty for an issue, or a PR read from the issues list
 
     @property
     def reference(self):
@@ -91,6 +93,16 @@ class Event:
     kind: str  # the host's event name: closed, reopened, merged, assigned, renamed, …
     time: str  # ISO 8601 UTC
     rename: tuple = ()  # a renamed event's (old title, new title)
+    actor: str = ""  # the login that made it, a bot's ending in [bot]; ghost for a deleted account
+
+
+@dataclass(frozen=True)
+class Edit:
+    """An edit of an item's body: the body it left."""
+
+    time: str  # ISO 8601 UTC
+    editor: str  # the editor's login, a bot's ending in [bot]; ghost for a deleted account
+    body: str
 
 
 @dataclass(frozen=True)
@@ -140,6 +152,7 @@ class Change:
     fields: dict  # the repo fields it sets by a PATCH of the repo; empty for a ruleset
     ruleset: dict  # the ruleset it creates, or merges into the existing one; empty for repo fields
     existing: int = None  # the id of the repo's ruleset of the kit's name, which it updates
+    note: str = ""  # what the user does once it is made
 
 
 @dataclass(frozen=True)
@@ -188,13 +201,31 @@ class GitHub:
         match = self.ITEM_URL.match(url)
         return (match.group(1), int(match.group(2))) if match else None
 
-    def draft_command(self, repo, number):
-        """Returns the open PR to draft."""
-        return ["gh", "pr", "ready", "--undo", str(number), "--repo", repo]
+    def ready_mutation(self, node, ready):
+        """(the GraphQL URL, the mutation marking the PR of node ready where ready, else returning it to
+        draft)."""
+        name = "markPullRequestReadyForReview" if ready else "convertPullRequestToDraft"
+        return f"{self.base()}/graphql", {
+            "query": f"mutation($id: ID!) {{ {name}(input: {{pullRequestId: $id}}) {{ pullRequest {{ isDraft }} }} }}",
+            "variables": {"id": node}}
 
-    def ready_command(self, repo, number):
-        """Marks the draft PR ready."""
-        return ["gh", "pr", "ready", str(number), "--repo", repo]
+    # The owner of the host's own apps, whose bots no trust reaches.
+    HOST_APPS = "github"
+
+    def app_url(self, slug):
+        """The app of slug, its owner included."""
+        return f"{self.base()}/apps/{urllib.parse.quote(slug)}"
+
+    def request_repo(self, url):
+        """The owner/repo of a request's URL under /repos/; None for another."""
+        match = re.match(re.escape(self.base()) + r"/repos/([^/?#]+/[^/?#]+)", url)
+        return match.group(1) if match else None
+
+    def request_writes(self, url, method, data):
+        """Whether a request writes: a GraphQL mutation, any other method than GET elsewhere."""
+        if url.partition("?")[0] == f"{self.base()}/graphql":
+            return str((data or {}).get("query", "")).lstrip().startswith("mutation")
+        return method != "GET"
 
     def issues_url(self, repo, since):
         """The repo's PRs and issues updated at or after since (ISO 8601 UTC), oldest first."""
@@ -308,12 +339,18 @@ class GitHub:
     # The names of the rulesets epc host setup creates.
     BRANCH_RULESET = "default branch rules"
     CHECKS_RULESET = "required checks"
+    AGENT_RULESET = "agent limits"
+    # The agent limits ruleset's one bypass actor: the repository admin role, id 5 on GitHub.
+    ADMIN_ROLE = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
+    AGENT_LIMITS = ("lets the agents' bot update it; restrict its updates to the repository admin role by a "
+                    f"ruleset, {RULESETS}")
+    ADMIN_MERGE = "merges with the merge box's bypass or gh pr merge --merge --admin"
     # The fields of a ruleset a PUT replaces.
     RULESET_FIELDS = ("name", "target", "enforcement", "bypass_actors", "conditions", "rules")
 
-    def ruleset(self, name, rules):
-        """A new ruleset of the default branch, its bypass list empty."""
-        return {"name": name, "target": "branch", "enforcement": "active", "bypass_actors": [],
+    def ruleset(self, name, rules, bypass=()):
+        """A new ruleset of the default branch, its bypass list bypass."""
+        return {"name": name, "target": "branch", "enforcement": "active", "bypass_actors": list(bypass),
                 "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}, "rules": rules}
 
     def rulesets_list_url(self, repo):
@@ -338,20 +375,20 @@ class GitHub:
             fixes.append("add the default branch to it")
         return fixes
 
-    def ruleset_change(self, repo, branch, wanted, named, gives):
+    def ruleset_change(self, repo, branch, wanted, named, gives, note=""):
         """The Change creating the ruleset wanted, or updating the repo's ruleset of its name (named:
         name -> its ruleset answer) to it; gives words what it requires."""
         existing = named.get(wanted["name"])
         if existing is None:
-            return Change(f"{repo}'s {branch}: create a ruleset requiring {gives}", {}, wanted)
+            return Change(f"{repo}'s {branch}: create a ruleset requiring {gives}", {}, wanted, note=note)
         fixes = "".join(f"; {fix}" for fix in self.ruleset_fixes(existing))
         return Change(f"{repo}'s {branch}: update ruleset {existing['id']}, {wanted['name']}, to require {gives}"
-                      f"{fixes}", {}, wanted, existing["id"])
+                      f"{fixes}", {}, wanted, existing["id"], note)
 
     def merged_ruleset(self, existing, wanted):
         """The ruleset answer existing with wanted's rules: a rule type it lacks added, required check
         contexts joined; its other rules kept. It is made an active branch ruleset including the
-        default branch; the branch rules' ruleset gets an empty bypass list."""
+        default branch; the branch rules' ruleset gets an empty bypass list, the agent limits' wanted's."""
         merged = {field: existing[field] for field in self.RULESET_FIELDS if field in existing}
         merged.update(enforcement="active", target="branch")
         if not self.includes_default(existing):
@@ -373,8 +410,8 @@ class GitHub:
                            if check["context"] not in contexts]
                 held["parameters"] = dict(parameters, required_status_checks=checks)
         merged["rules"] = rules
-        if wanted["name"] == self.BRANCH_RULESET:
-            merged["bypass_actors"] = []
+        if wanted["name"] in (self.BRANCH_RULESET, self.AGENT_RULESET):
+            merged["bypass_actors"] = list(wanted["bypass_actors"])
         return merged
 
     def repo_fields(self, repo, data, expected):
@@ -411,6 +448,15 @@ class GitHub:
                  for kind, *_ in self.BRANCH_RULES}
         return None if not all(isinstance(number, int) for ids in found.values() for number in ids) else found
 
+    def admins_alone(self, data):
+        """Whether a ruleset answer's bypass list holds the repository admin role alone; None where the
+        answer leaves the list out."""
+        actors = data.get("bypass_actors") if isinstance(data, dict) else None
+        if not isinstance(actors, list):
+            return None
+        return len(actors) == 1 and isinstance(actors[0], dict) and actors[0].get("actor_type") == "RepositoryRole" \
+            and actors[0].get("actor_id") == self.ADMIN_ROLE["actor_id"]
+
     def bypassed(self, data):
         """Whether a ruleset answer holds a bypass list; None where the answer leaves it out."""
         actors = data.get("bypass_actors") if isinstance(data, dict) else None
@@ -428,20 +474,21 @@ class GitHub:
             return isinstance(found, dict)
         return isinstance(found, dict) and found.get("enabled") is value
 
-    def settings(self, repo, data, rulesets, protection, reported, required, named=None):
+    def settings(self, repo, data, rulesets, protection, reported, required, named=None, limited=True):
         """The Settings of a repo answer data; of its default branch: BRANCH_RULES type -> whether
         each ruleset giving it holds a bypass list, True, False or an Unread (rulesets), the
         protection answer ({} unprotected), the checks a merged PR's head reports (reported) and
         the required checks; each of the last four an Unread where unread; named, the repo's
-        own rulesets of the kit's names, name -> its ruleset answer. A fork's are FORK_SETTINGS alone."""
+        own rulesets of the kit's names, name -> its ruleset answer; limited, whether a rule restricts
+        its updates, or an Unread. A fork's are FORK_SETTINGS alone."""
         named = named or {}
         if data.get("fork") is True:
             return Settings(*map(tuple, self.repo_fields(repo, data, self.FORK_SETTINGS)))
         differs, unread, changes = self.repo_fields(repo, data, self.REPO_SETTINGS)
         branch = data.get("default_branch")
         if not isinstance(branch, str) or not branch:
-            unread += [(name, "the repo names no default branch")
-                       for name in [rule[3] for rule in self.BRANCH_RULES] + [self.ADMINS, "required checks"]]
+            unread += [(name, "the repo names no default branch") for name in
+                       [rule[3] for rule in self.BRANCH_RULES] + [self.ADMINS, "required checks", self.AGENT_RULESET]]
             return Settings(tuple(differs), tuple(unread), tuple(changes))
         ruled = len(differs)
 
@@ -492,7 +539,55 @@ class GitHub:
                     "strict_required_status_checks_policy": False,
                     "required_status_checks": [{"context": name} for name in sorted(reported)]}}]), named,
                 f"the checks {', '.join(sorted(reported))}"))
+        if isinstance(limited, Unread):
+            unread.append((self.AGENT_RULESET, limited.reason))
+        elif not limited:
+            differs.append(f"{repo}'s {branch} {self.AGENT_LIMITS}")
+            changes.append(self.ruleset_change(
+                repo, branch, self.ruleset(self.AGENT_RULESET, [{"type": "update"}], [self.ADMIN_ROLE]), named,
+                "restricted updates, the repository admin role its one bypass actor",
+                f"{repo}'s {branch} then takes merges from repository admins alone: the user {self.ADMIN_MERGE}"))
         return Settings(tuple(differs), tuple(unread), tuple(changes))
+
+    # The Actions secrets as a setting, which a token with admin access reads.
+    SECRETS = "Actions secrets"
+
+    def secrets_url(self, repo, environment=None):
+        """The Actions secrets of repo, or of its environment."""
+        place = f"/environments/{urllib.parse.quote(environment, safe='')}" if environment else "/actions"
+        return f"{self.api(repo)}{place}/secrets?per_page=100"
+
+    def environments_url(self, repo):
+        return f"{self.api(repo)}/environments?per_page=100"
+
+    def branch_policies_url(self, repo, environment):
+        return (f"{self.api(repo)}/environments/{urllib.parse.quote(environment, safe='')}"
+                "/deployment-branch-policies?per_page=100")
+
+    def custom_policies(self, environment):
+        """Whether an environment answer deploys from its custom branch and tag policies alone, rather than
+        from any branch or any protected one."""
+        policy = environment.get("deployment_branch_policy")
+        return isinstance(policy, dict) and policy.get("custom_branch_policies") is True \
+            and policy.get("protected_branches") is not True
+
+    def past(self, policies, branch):
+        """Whether a branch policies list lets a branch besides branch, or a tag, deploy."""
+        return any(entry.get("type", "branch") != "branch" or entry.get("name") != branch for entry in policies)
+
+    def secret_line(self, repo, branch, name, environment=None):
+        """The line naming the secret name, of repo or its environment, which a workflow on a branch
+        besides branch reads, with its fix."""
+        where = f" of the environment {environment}" if environment else ""
+        reach = "a branch or tag besides " + branch if environment else "any branch"
+        return (f"{repo}'s Actions secret {name}{where} is readable by a workflow on {reach}; move it to an "
+                f"environment deploying from {branch} alone")
+
+    def secret_names(self, secrets):
+        """The names of a secrets list; None for a malformed one."""
+        if not all(isinstance(entry, dict) and isinstance(entry.get("name"), str) for entry in secrets):
+            return None
+        return [entry["name"] for entry in secrets]
 
     def ruled_checks(self, rules):
         """The status check contexts the rules of a rules list require; None for a malformed list."""
@@ -517,8 +612,8 @@ class GitHub:
         return checks | set(names)
 
     def refuses_drafts(self, detail):
-        """Whether a failure's detail, an API answer or gh's output, is the host refusing a draft
-        in the repo. gh's wording for draft_command is unconfirmed on a repo refusing drafts."""
+        """Whether a failure's detail, an API answer or a GraphQL error, is the host refusing a draft
+        in the repo."""
         detail = detail.lower()
         return "draft" in detail and "not supported" in detail
 
@@ -599,12 +694,17 @@ class GitHub:
     def base(self):
         return os.environ.get("EPICYCLE_GITHUB_API", "https://api.github.com").rstrip("/")
 
+    def git_url(self, repo):
+        """The HTTPS URL epc pushes repo to."""
+        base = os.environ.get("EPICYCLE_GITHUB_GIT", "https://github.com").rstrip("/")
+        return f"{base}/{repo}.git"
+
     def body_history(self, repo, number, after=None):
         """(the GraphQL URL, the query of the item's body and a page of its body edits, newest
         first, after the cursor after)."""
         owner, name = repo.split("/", 1)
         fields = ("body userContentEdits(first: 100, after: $after) "
-                  "{ nodes { editedAt diff } pageInfo { hasNextPage endCursor } }")
+                  "{ nodes { editedAt diff editor { login __typename } } pageInfo { hasNextPage endCursor } }")
         query = ("query($owner: String!, $name: String!, $number: Int!, $after: String) "
                  "{ repository(owner: $owner, name: $name) "
                  f"{{ issueOrPullRequest(number: $number) {{ ... on Issue {{ {fields} }} "
@@ -613,25 +713,46 @@ class GitHub:
             "owner": owner, "name": name, "number": number, "after": after}}
 
     def history_page(self, data):
-        """(the body, the edits, the next page's cursor or None) of a body_history answer."""
+        """(the body, the edits as Edit, newest first, the next page's cursor or None) of a body_history
+        answer."""
         item = ((data.get("data") or {}).get("repository") or {}).get("issueOrPullRequest") or {}
         edits = item.get("userContentEdits") or {}
         info = edits.get("pageInfo") or {}
-        return (item.get("body") or "", [edit for edit in edits.get("nodes") or () if edit],
+        return (item.get("body") or "", [Edit(edit.get("editedAt") or "", self.editor(edit.get("editor")),
+                                              edit.get("diff") or "") for edit in edits.get("nodes") or () if edit],
                 info.get("endCursor") if info.get("hasNextPage") else None)
 
+    def editor(self, actor):
+        """The login of a GraphQL actor, a bot's taking [bot] as REST names it; ghost for none."""
+        found = login(actor)
+        return f"{found}[bot]" if isinstance(actor, dict) and actor.get("__typename") == "Bot" else found
+
     def graphql_error(self, url, errors):
-        """The HostError of a GraphQL answer's errors: a rate limit is retried as REST's is."""
+        """The HostError of a GraphQL answer's errors, their messages its detail: a rate limit is retried
+        as REST's is."""
         if any(error.get("type") == "RATE_LIMITED" for error in errors):
             return HostError(f"{url}: rate limited", 429)
-        return HostError(f"{url}: {errors[0].get('message', 'GraphQL error')}", 200)
+        message = errors[0].get("message", "GraphQL error")
+        return HostError(f"{url}: {message}", 200, "\n".join(str(error.get("message", "")) for error in errors))
+
+    def no_token(self):
+        """The refusal without the user's token, naming its fix: in an agent session gh's login."""
+        if os.environ.get("EPICYCLE_AGENT", "").strip():
+            return f"no {self.name} token; run gh auth login"
+        return f"no {self.name} token; set GH_TOKEN or run gh auth login"
 
     def token(self):
-        """The API token, or None."""
-        if os.environ.get("GH_TOKEN"):
+        """The user's token, or None: GH_TOKEN outside an agent session, else `gh auth token`, in an
+        agent session with GH_TOKEN, GITHUB_TOKEN and GH_ENTERPRISE_TOKEN unset."""
+        session = bool(os.environ.get("EPICYCLE_AGENT", "").strip())
+        if os.environ.get("GH_TOKEN") and not session:
             return os.environ["GH_TOKEN"]
+        env = cli_env()
+        if session:
+            for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"):
+                env.pop(name, None)
         try:
-            run = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True,
+            run = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, env=env,
                                  stdin=subprocess.DEVNULL, timeout=TIMEOUT)
         except (OSError, subprocess.TimeoutExpired):
             return None
@@ -639,7 +760,8 @@ class GitHub:
         return token or None
 
     def headers(self, token):
-        return {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+        """A request's headers; token None: an anonymous request."""
+        return {**({"Authorization": f"Bearer {token}"} if token else {}), "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28"}
 
     def refused(self, status, headers):
@@ -672,7 +794,8 @@ class GitHub:
                        milestone=milestone.get("title") or "",
                        base=((pull or {}).get("base") or {}).get("ref", ""), head=head.get("ref", ""), fork=fork,
                        sha=head.get("sha", ""), created=issue.get("created_at", ""), id=issue.get("id") or 0,
-                       status=self.status_name(issue) if "pull_request" not in issue else "")
+                       status=self.status_name(issue) if "pull_request" not in issue else "",
+                       node=(pull or {}).get("node_id") or "")
 
     def status_name(self, issue):
         """The name of an issues entry's status; empty for none or one of another shape."""
@@ -691,7 +814,7 @@ class GitHub:
                        milestone=(pull.get("milestone") or {}).get("title") or "",
                        base=(pull.get("base") or {}).get("ref", ""), head=head.get("ref", ""),
                        fork=(head.get("repo") or {}).get("full_name", "").lower() != repo.lower(),
-                       sha=head.get("sha", ""), created=pull.get("created_at", ""))
+                       sha=head.get("sha", ""), created=pull.get("created_at", ""), node=pull.get("node_id") or "")
 
     def entry_repo(self, data):
         """The owner/repo of an issues entry."""
@@ -726,9 +849,12 @@ class GitHub:
         return data.get("role_name") in self.WRITE_ROLES or data.get("permission") in self.WRITE_ROLES
 
     def event(self, data):
+        """The Event of an events entry; an assignment's actor is its assignee, its author its assigner."""
         rename = data.get("rename") or {}
-        return Event(data.get("event", ""), data.get("created_at", ""),
-                     (rename.get("from", ""), rename.get("to", "")) if rename else ())
+        kind = data.get("event", "")
+        author = (data.get("assigner") if kind in ("assigned", "unassigned") else None) or data.get("actor")
+        return Event(kind, data.get("created_at", ""),
+                     (rename.get("from", ""), rename.get("to", "")) if rename else (), login(author))
 
     def check_run(self, data):
         if data.get("status") != "completed":
@@ -752,6 +878,18 @@ class GitHub:
         """The login of a user answer; None for a bot."""
         found = data.get("login") or ""
         return None if data.get("type") == "Bot" or found.endswith("[bot]") or not found else found
+
+
+# The folder of the kit's gh shim, under a workspace: <ws>/.claude/shims.
+SHIMS = os.path.join(".claude", "shims")
+
+
+def cli_env():
+    """The environment epc runs the provider's CLI with: the shim's folder off PATH."""
+    env = dict(os.environ)
+    env["PATH"] = os.pathsep.join(folder for folder in env.get("PATH", "").split(os.pathsep)
+                                  if not os.path.normpath(folder).endswith(os.sep + SHIMS))
+    return env
 
 
 def contexts(checks):
@@ -792,38 +930,57 @@ def parse_name(text):
 
 
 class Session:
-    """Calls of one host's API with one token; each author's permission and each repo's
-    answer is asked once. now is the host's time at its last answer, started at its first;
-    None for an answer without a Date."""
+    """Calls of one host's API, each with token, else with the token tokens (an agent.Tokens) gives its
+    repo; each author's trust, each app's owner and each repo's answer is asked once. now is the host's
+    time at its last answer, started at its first; None for an answer without a Date."""
 
-    def __init__(self, host, token):
-        self.host, self.headers, self.permissions, self.repos = host, host.headers(token), {}, {}
-        self.now, self.started, self.heads = None, None, {}
+    def __init__(self, host, token=None, tokens=None):
+        self.host, self.token, self.tokens, self.permissions, self.repos = host, token, tokens, {}, {}
+        self.now, self.started, self.heads, self.apps = None, None, {}, {}
 
-    def get(self, url, method="GET", data=None):
-        """The decoded answer and its next page's URL, or None; data goes as the JSON body."""
+    def get(self, url, method="GET", data=None, repo=None, token=None):
+        """The decoded answer and its next page's URL, or None; data goes as the JSON body; repo: the
+        repo of a request whose URL names none; token, where given, the request's own. A 401 of the
+        app's token renews it, and the request runs once more."""
         # Loaded at the first request: importers of this module stay off the network modules.
         import http.client
         import urllib.error
         import urllib.request
-        headers = dict(self.headers, **({"Content-Type": "application/json"} if data is not None else {}))
-        request = urllib.request.Request(url, headers=headers, method=method,
-                                         data=None if data is None else json.dumps(data).encode())
-        try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-                self.clock(response.headers)
-                data = json.load(response)
-                link = re.search(r'<([^>]+)>;\s*rel="next"', response.headers.get("Link") or "")
-        except urllib.error.HTTPError as error:
+        repo = repo or self.host.request_repo(url)
+        for renewed in (False, True):
+            held = token or (self.token if self.tokens is None else
+                             self.tokens.token(repo, self.host.request_writes(url, method, data)))
+            headers = dict(self.host.headers(held), **({"Content-Type": "application/json"} if data is not None else {}))
+            request = urllib.request.Request(url, headers=headers, method=method,
+                                             data=None if data is None else json.dumps(data).encode())
             try:
-                detail = error.read().decode(errors="replace")
-            except (OSError, http.client.HTTPException):
-                detail = ""
-            error.close()
-            raise HostError(f"{error.code} {error.reason} from {url}", error.code, detail, error.headers) from error
-        except (OSError, ValueError, http.client.HTTPException) as error:
-            raise HostError(f"{url}: {' '.join(str(error).split())}") from error
-        return data, link.group(1) if link else None
+                with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+                    self.clock(response.headers)
+                    answer = json.load(response)
+                    link = re.search(r'<([^>]+)>;\s*rel="next"', response.headers.get("Link") or "")
+                return answer, link.group(1) if link else None
+            except urllib.error.HTTPError as error:
+                try:
+                    detail = error.read().decode(errors="replace")
+                except (OSError, http.client.HTTPException):
+                    detail = ""
+                error.close()
+                if error.code == 401 and not renewed and token is None and self.tokens is not None \
+                        and self.tokens.renew(repo):
+                    continue
+                raise HostError(f"{error.code} {error.reason} from {url}", error.code, detail,
+                                error.headers) from error
+            except (OSError, ValueError, http.client.HTTPException) as error:
+                raise HostError(f"{url}: {' '.join(str(error).split())}") from error
+
+    def graphql(self, repo, request):
+        """The answer of request, (the GraphQL URL, its query), which takes the token of repo; raises
+        graphql_error's HostError for an answer holding errors."""
+        url, query = request
+        data = self.get(url, "POST", query, repo=repo)[0]
+        if data.get("errors"):
+            raise self.host.graphql_error(url, data["errors"])
+        return data
 
     def clock(self, headers):
         """Sets now, and started at the first answer, from an answer's Date header."""
@@ -836,24 +993,13 @@ class Session:
         if self.started is None:
             self.started = self.now
 
-    def cli(self, command):
-        """Runs the provider's CLI; raises HostError, its output the detail, where it fails."""
-        try:
-            run = subprocess.run(command, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=TIMEOUT)
-        except OSError as error:
-            raise HostError(f"{command[0]} cannot run ({error.strerror})") from error
-        except subprocess.TimeoutExpired as error:
-            raise HostError(f"{command[0]} ran past {TIMEOUT}s") from error
-        if run.returncode != 0:
-            output = (run.stderr or run.stdout).strip()
-            last = output.splitlines()[-1] if output else f"exited {run.returncode}"
-            raise HostError(f"{shlex.join(command)}: {last}", detail=output)
-
-    def pages(self, url, key=None):
-        """Every entry of a paged list; key names the list inside each page's object."""
+    def pages(self, url, key=None, repo=None):
+        """Every entry of a paged list; key names the list inside each page's object. Each page takes
+        the token of repo, by default the first URL's: the host's next pages name the repo by its id."""
+        repo = repo or self.host.request_repo(url)
         out = []
         while url:
-            data, url = self.get(url)
+            data, url = self.get(url, repo=repo)
             out += data if key is None else data.get(key) or []
         return out
 
@@ -872,7 +1018,7 @@ class Session:
         data, url = self.get(self.host.issues_url(repo, since))
         at = self.now
         return [(self.host.details(repo, entry, None), entry.get("updated_at") or "")
-                for entry in data + (self.pages(url) if url else [])], at
+                for entry in data + (self.pages(url, repo=repo) if url else [])], at
 
     def open_items(self, repo):
         """The Details of the repo's open issues and PRs, each PR from its pulls entry."""
@@ -883,26 +1029,18 @@ class Session:
     def events(self, repo, number):
         return [self.host.event(data) for data in self.pages(self.host.events_url(repo, number))]
 
-    def bodies_at(self, repo, number, *times):
-        """The item's body as it stood at each of times (ISO 8601 UTC), from its edit history: the
-        last edit's before the time, else the original, the earliest edit's where the body was
-        edited. Pages the edits, newest first, until one precedes every time."""
+    def body_edits(self, repo, number, until=None):
+        """(the item's body, its edits as Edit, oldest first, the earliest the original body where it
+        was edited). Pages the edits, newest first, until one precedes until (ISO 8601 UTC) where
+        given, else to the first."""
         edits, after = [], None
         while True:
-            url, query = self.host.body_history(repo, number, after)
-            data = self.get(url, "POST", query)[0]
-            if data.get("errors"):
-                raise self.host.graphql_error(url, data["errors"])
-            body, page, after = self.host.history_page(data)
+            body, page, after = self.host.history_page(
+                self.graphql(repo, self.host.body_history(repo, number, after)))
             edits += page
-            if after is None or any((edit.get("editedAt") or "") < min(times) for edit in page):
+            if after is None or until is not None and any(edit.time < until for edit in page):
                 break
-        edits.sort(key=lambda edit: edit.get("editedAt") or "")
-        out = []
-        for time in times:
-            before = [edit for edit in edits if (edit.get("editedAt") or "") < time]
-            out.append((before[-1] if before else edits[0]).get("diff") or "" if edits else body)
-        return out
+        return body, sorted(edits, key=lambda edit: edit.time)
 
     def checks(self, repo, pull):
         """The Checks of the PR's head (Details with its sha), by the Checks rule at the host's
@@ -945,20 +1083,35 @@ class Session:
         return frozenset(required - {""}), failed
 
     def settings(self, repo, unmanaged=False):
-        """The Settings of repo against the kit's; reads only. An unmanaged repo, one yet to adopt the
-        kit, takes a fork's settings alone. Raises HostError where the repo itself fails to read."""
+        """The Settings of repo against the kit's, its Actions secrets included; reads only. A fork's are
+        FORK_SETTINGS alone, and an unmanaged repo, one yet to adopt the kit, takes a fork's settings
+        alone. Raises HostError where the repo itself fails to read."""
         url = self.host.repo_url(repo)
         data = self.get(url)[0]
         if not isinstance(data, dict):
             raise HostError(f"{url}: malformed answer", 200)
         if unmanaged and data.get("fork") is not True:
             return Settings((), ())
+        found = self.branch_settings(repo, data)
+        branch = data.get("default_branch")
+        if data.get("fork") is True:
+            return found
+        if not isinstance(branch, str) or not branch:
+            return replace(found, unread=found.unread + ((self.host.SECRETS, "the repo names no default branch"),))
+        secrets = self.secrets(repo, branch)
+        if isinstance(secrets, Unread):
+            return replace(found, unread=found.unread + ((self.host.SECRETS, secrets.reason),))
+        return replace(found, differs=found.differs + tuple(secrets))
+
+    def branch_settings(self, repo, data):
+        """The Settings of repo, its answer data, its Actions secrets aside."""
         branch = data.get("default_branch")
         if data.get("fork") is True or not isinstance(branch, str) or not branch:
             return self.host.settings(repo, data, *[None] * 4)
         rules_url = self.host.rules_url(repo, branch)
         rules, _ = self.read(lambda: self.pages(rules_url), rules_url)
         rulesets = rules if isinstance(rules, Unread) else self.rulesets(repo, rules_url, rules)
+        limited = rules if isinstance(rules, Unread) else self.limited(repo, rules_url, rules)
         protection, _ = self.read(lambda: self.get(self.host.protection_url(repo, branch))[0],
                                   self.host.protection_url(repo, branch), admin=True, unprotected=True)
         if not isinstance(protection, (dict, Unread)):
@@ -967,14 +1120,50 @@ class Session:
         reported, _ = self.read(lambda: self.merged_checks(repo, branch), self.host.merged_pulls_url(repo, branch))
         named = self.named_rulesets(repo)
         return self.host.settings(repo, data, rulesets, protection, reported,
-                                  Unread(failed) if failed else required, named)
+                                  Unread(failed) if failed else required, named, limited)
+
+    def secrets(self, repo, branch):
+        """The secret_line of each Actions secret a workflow on a branch besides branch, or on a tag, reads:
+        the repo's own and its environments' deploying past branch; an Unread where a list fails to read."""
+        url = self.host.secrets_url(repo)
+        listed, failed = self.read(lambda: self.pages(url, "secrets"), url, admin=True)
+        if failed:
+            return failed
+        names = self.host.secret_names(listed)
+        if names is None:
+            return Unread(f"{url}: malformed answer")
+        out = [self.host.secret_line(repo, branch, name) for name in names]
+        listing = self.host.environments_url(repo)
+        environments, failed = self.read(lambda: self.pages(listing, "environments"), listing, admin=True)
+        if failed:
+            return failed
+        for environment in environments:
+            name = environment.get("name") if isinstance(environment, dict) else None
+            if not isinstance(name, str):
+                return Unread(f"{listing}: malformed answer")
+            if self.host.custom_policies(environment):
+                url = self.host.branch_policies_url(repo, name)
+                policies, failed = self.read(lambda: self.pages(url, "branch_policies"), url, admin=True)
+                if failed:
+                    return failed
+                if not all(isinstance(entry, dict) for entry in policies):
+                    return Unread(f"{url}: malformed answer")
+                if not self.host.past(policies, branch):
+                    continue
+            url = self.host.secrets_url(repo, name)
+            listed, failed = self.read(lambda: self.pages(url, "secrets"), url, admin=True)
+            names = None if failed else self.host.secret_names(listed)
+            if names is None:
+                return failed or Unread(f"{url}: malformed answer")
+            out += [self.host.secret_line(repo, branch, secret, name) for secret in names]
+        return out
 
     def named_rulesets(self, repo):
         """The repo's own rulesets of the kit's names: name -> its ruleset answer, else its list entry
         where that fails to read; none where the list fails to read."""
         url = self.host.rulesets_list_url(repo)
         listed, _ = self.read(lambda: self.pages(url), url)
-        names = (self.host.BRANCH_RULESET, self.host.CHECKS_RULESET)
+        names = (self.host.BRANCH_RULESET, self.host.CHECKS_RULESET, self.host.AGENT_RULESET)
         named = {}
         for entry in () if isinstance(listed, Unread) else listed:
             if self.host.own_ruleset(entry) and entry.get("name") in names:
@@ -1043,6 +1232,24 @@ class Session:
             bypass[number] = Unread(self.host.ADMIN_READ) if held is None else held
         return {kind: tuple(bypass[number] for number in ids) for kind, ids in given.items()}
 
+    def limited(self, repo, rules_url, rules):
+        """Whether a ruleset giving the rule update in rules holds the repository admin role alone as its
+        bypass list; an Unread for malformed rules, and where none does while a bypass list fails to read."""
+        ids = {rule.get("ruleset_id") for rule in rules if rule["type"] == "update"} \
+            if self.host.rule_types(rules) is not None else None
+        if ids is None or not all(isinstance(number, int) for number in ids):
+            return Unread(f"{rules_url}: malformed answer")
+        unread = None
+        for number in sorted(ids):
+            url = self.host.ruleset_url(repo, number)
+            data, failed = self.read(lambda: self.get(url)[0], url, admin=True)
+            held = None if failed else self.host.admins_alone(data)
+            if held:
+                return True
+            if held is None:
+                unread = Unread(self.host.ADMIN_READ)
+        return unread or False
+
     def merged_checks(self, repo, branch):
         """The names of the checks the head of the PR last merged into branch reports; an Unread
         without one. Reads one page: the 100 closed PRs into branch most recently updated."""
@@ -1097,10 +1304,10 @@ class Session:
         return self.host.pull_details(repo, answer)
 
     def to_draft(self, details):
-        """Returns the open PR to draft; a host refusing drafts gets DRAFT_PREFIX on its title.
-        Whether the title took the prefix."""
+        """Returns the open PR, Details with its node, to draft; a host refusing drafts gets DRAFT_PREFIX
+        on its title. Whether the title took the prefix."""
         try:
-            self.cli(self.host.draft_command(details.repo, details.number))
+            self.graphql(details.repo, self.host.ready_mutation(details.node, False))
         except HostError as error:
             if not self.host.refuses_drafts(error.detail):
                 raise
@@ -1109,11 +1316,11 @@ class Session:
         return False
 
     def ready(self, repo, number):
-        """Marks the PR ready, read right before: a draft through the CLI, a title opening with
+        """Marks the PR ready, read right before: a draft by its mutation, a title opening with
         DRAFT_PREFIX without it. Whether the title lost the prefix."""
         data = self.get(self.host.pull_url(repo, number))[0]
         if data.get("draft"):
-            self.cli(self.host.ready_command(repo, number))
+            self.graphql(repo, self.host.ready_mutation(data.get("node_id") or "", True))
         if drafted(data):
             self.set_title(repo, number, data["title"][len(DRAFT_PREFIX):])
             return True
@@ -1288,22 +1495,58 @@ class Session:
         return sorted((part for part in found if part is not None), key=lambda part: part.time)
 
     def trusted(self, repo, author):
-        """Whether the host gives author write access or more in repo, or author is the token's own
-        login, a bot's included."""
+        """Whether author is trusted in repo: the host gives it write access or more, it is the user or,
+        without the agents' app, the token's own login, a bot's included; or it is a bot whose app's
+        owner is trusted, the host's own apps aside."""
         key = (repo.lower(), author.lower())
         if key not in self.permissions:
-            url = self.host.permission_url(repo, author)
+            self.permissions[key] = self.judged(repo, author)
+        return self.permissions[key]
+
+    def judged(self, repo, author):
+        name = author.lower()
+        if name.endswith("[bot]"):
+            if name == self.own_login() or self.app() and name == self.tokens.bot().lower():
+                return True
+            owner = self.app_owner(author[:-len("[bot]")], repo)
+            return owner is not None and owner.lower() != self.host.HOST_APPS and self.trusted(repo, owner)
+        url = self.host.permission_url(repo, author)
+        try:
+            data = self.get(url)[0]
+        except HostError as error:
+            if error.status != 404:
+                raise
+            data = {}
+        if not isinstance(data, dict):
+            raise HostError(f"{url}: malformed answer", 200)
+        return self.host.writes(data) or name == self.own_login() or name == (self.user or "").lower()
+
+    def app(self):
+        """Whether the agents' app serves this Session's requests."""
+        return self.tokens is not None and self.tokens.app is not None
+
+    def own_login(self):
+        """The token's login, lowered; None with the agents' app, whose tokens are its bot's."""
+        if self.app():
+            return None
+        return (self.token_user.get("login") or "").lower()
+
+    def app_owner(self, slug, repo):
+        """The login of the owner of the app of slug, read with the token of repo, the item's whose text
+        the app's bot wrote; None for an app the host lacks."""
+        if slug.lower() not in self.apps:
+            url = self.host.app_url(slug)
             try:
-                data = self.get(url)[0]
+                data = self.get(url, repo=repo)[0]
             except HostError as error:
                 if error.status != 404:
                     raise
-                data = {}
+                data = {"owner": None}
             if not isinstance(data, dict):
                 raise HostError(f"{url}: malformed answer", 200)
-            self.permissions[key] = (self.host.writes(data)
-                                     or author.lower() == (self.token_user.get("login") or "").lower())
-        return self.permissions[key]
+            found = login(data.get("owner"))
+            self.apps[slug.lower()] = None if found == "ghost" else found
+        return self.apps[slug.lower()]
 
     @functools.cached_property
     def token_user(self):
@@ -1321,20 +1564,28 @@ class Session:
 
     @functools.cached_property
     def user(self):
-        """The user's login: EPICYCLE_USER, else the token's; None for a bot's token and one with
-        no login."""
+        """The user's login: EPICYCLE_USER, else the agents' app's owner, else the token's; None for a
+        bot's token and one with no login."""
         held = os.environ.get("EPICYCLE_USER", "").strip()
-        return held or self.host.person(self.token_user)
+        owner = None if held or self.tokens is None else self.tokens.owner()
+        return held or owner or self.host.person(self.token_user)
 
 
 PROVIDERS = (GitHub(),)
 
 
-def session_of(host):
-    """A Session of host with its token; raises HostError without one."""
+def session_of(host, cwd=None):
+    """A Session of host whose requests take agent.Tokens' tokens, the agents' app found from cwd
+    (default: the current directory); raises HostError without a token or for a broken app."""
+    from epicycle import agent
+    return Session(host, tokens=agent.Tokens(host, cwd))
+
+
+def user_session(host):
+    """A Session of host with the user's token alone; raises HostError without one."""
     token = host.token()
     if token is None:
-        raise HostError(f"no {host.name} token; set GH_TOKEN or run gh auth login")
+        raise HostError(host.no_token())
     return Session(host, token)
 
 

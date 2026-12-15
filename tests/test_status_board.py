@@ -3,10 +3,8 @@
 import re
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -44,16 +42,6 @@ class StatusBoardTest(unittest.TestCase):
                     "/srv/repo.git", "https://github.com/owner", ""):
             self.assertIsNone(github.repo(url), url)
         self.assertEqual(provider.provider("https://gitlab.com/owner/repo.git"), (None, None))
-
-    def test_a_gh_running_past_the_timeout_fails_naming_the_timeout(self):
-        with tempfile.TemporaryDirectory(prefix="epicycle-") as scratch:
-            gh = Path(scratch) / "gh"
-            gh.write_text("#!/bin/sh\nexec sleep 5\n")
-            gh.chmod(0o755)
-            session = provider.Session(provider.GitHub(), "token")
-            with mock.patch.object(provider, "TIMEOUT", 0.2), \
-                    self.assertRaisesRegex(provider.HostError, r"ran past 0\.2s"):
-                session.cli([str(gh), "pr", "ready", "1", "--repo", "owner/repo"])
 
     def test_a_host_answer_cut_off_mid_read_raises_hosterror_naming_its_url(self):
         with HostStub() as host:

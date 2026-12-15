@@ -428,6 +428,29 @@ class ReviewNamesTest(unittest.TestCase):
                       senior)
 
 
+class AgentIdentityTest(unittest.TestCase):
+    def setUp(self):
+        self.host = " ".join(section_text(CONVENTIONS, "### The host").split())
+
+    def test_the_conventions_block_states_that_agents_act_on_the_host_as_the_users_app_its_bot_the_author_of_their_writes_and_commits(self):
+        self.assertIn("Agents act on the host as the user's app: its bot authors their host writes and commits, the "
+                      "user the committer.", self.host)
+
+    def test_the_conventions_block_has_an_agent_without_the_app_stop_at_its_first_host_write_and_ask_the_user_to_run_epc_agent_setup(self):
+        self.assertIn("An agent without the app stops at its first host write and asks the user to run "
+                      "`epc agent setup`.", self.host)
+
+    def test_the_conventions_block_gives_the_users_commands_the_users_token(self):
+        self.assertIn("The user's own commands, `epc agent setup` and `epc host setup`, take the user's token.",
+                      self.host)
+
+    def test_the_conventions_blocks_guard_bullet_names_epc_agent_setup_and_a_gh_write_without_an_app(self):
+        guard, = [item for item in " ".join(section_text(CONVENTIONS, "## Git").split()).split(" - ")
+                  if item.startswith("The agent guard blocks, in every checkout:")]
+        self.assertIn("`epc agent setup` and, in a workspace without the agents' app, a `gh` write (ask the user to "
+                      "run `epc agent setup`).", guard)
+
+
 def section_text(text, heading):
     """The text from the heading to the next heading of its level or higher."""
     rest = text[text.index(heading + "\n") + len(heading) + 1:]

@@ -4,7 +4,7 @@ Agentic development with the human outside the loop.
 
 ## Install
 
-Requirements: git 2.39+, Python 3.9+, pipx, gh.
+Requirements: git 2.39+, Python 3.9+, pipx, gh, openssl.
 
 ```sh
 pipx install epicycle
@@ -30,6 +30,14 @@ Pull requests show the state of work:
 - Draft PR, unassigned: agents are working;
 - Ready PR: ready to merge;
 - PR or issue assigned to you: something needs attention.
+
+Agents act on GitHub as your app, which `epc agent setup` creates: its bot authors their commits,
+issues, PRs and comments, you the commits' committer. Each other place running agents takes its
+own app:
+
+- a second workspace: run `epc agent setup <name>` and follow what it prints;
+- a cloud environment: run `epc agent setup <name>` on your machine and give the environment
+  the secrets `EPICYCLE_APP`, the app's ID, and `EPICYCLE_APP_KEY`, its key's text.
 
 Workspace folder structure:
 
@@ -83,4 +91,7 @@ Workspace folder structure:
 | `epc plan move`                   | Move a feature to an epic or the backlog         |
 | `epc plan cancel`                 | Cancel a feature                                 |
 | `epc epic refresh`                | Update epic status                               |
+| `epc agent setup`                 | Set up the agents' app on GitHub                 |
+| `epc agent token`                 | Print the token of the agents' app               |
+| `epc agent env`                   | Print the agent session's environment            |
 | `epc hook`, `epc guard`           | Run git hooks and agent guard                    |

@@ -16,26 +16,69 @@ priority reorders and a DELETE removes from; host.subs[(repo, number)] holds the
 host.set_status(repo, number, name) gives an issue a status, as GitHub's issue statuses do: a PATCH of
 its status moves it and its state, a close sets Done or Not planned; refused=True answers each write of
 its status 422. host.status_name(repo, number) reads it.
+host.app(id, slug, owner, installed) serves the agents' app: GET /app and /apps/<slug>, its bot's user, the
+installation of each repo of installed (True: every repo) and its access_tokens, each POST minting the next of host.minted, its
+owner in host.minted_for; a write with a minted token acts as the app's bot. host.bot_app(slug, owner) serves
+another app. host.app_env() names the app by EPICYCLE_APP and EPICYCLE_APP_KEY, a throwaway key's text.
+host.conversion(code, id, slug, pem) answers POST /app-manifests/<code>/conversions with the app it creates.
+host.revoked holds tokens each request answers 401. host.secret(repo, name, environment) adds an Actions
+secret; host.environment(repo, name, policies, protected) an environment and its deployment branch policies. A
+next page's Link names its repo /repositories/<id>, as GitHub's does; host.requests holds each GET by name,
+host.authorizations each request's (method, path as sent, Authorization header). host.env() points
+XDG_CONFIG_HOME, XDG_CACHE_HOME and GH_CONFIG_DIR at empty folders of its own. The stub gh answers gh auth
+token with GH_TOKEN, else GITHUB_TOKEN, else host.stored, gh's stored login; None is logged out.
+host.git_remote(repo, path) serves the bare repo at path over git's smart HTTP at host.git_url/<repo>.git: a
+fetch as is, a push with a Basic password among host.minted alone; host.git_requests holds each request's
+(method, path with its query, Authorization header). As a proxy, host.url answers each CONNECT 403,
+host.connects holding its target.
 
 Environment: none.
 """
 
+import atexit
 import base64
 import datetime
 import email.utils
 import json
 import os
+import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 # Entries per page where a request names no per_page.
 PAGE = 30
+# The path under which the stub serves git remotes.
+GIT = "/git/"
+# The tests' global git config, which git http-backend reads.
+GITCONFIG = Path(__file__).resolve().parent / "fixtures" / "gitconfig"
 
 
 def user(login):
     return {"login": login}
+
+
+# The bypass actor of the repository admin role.
+ADMIN_ROLE = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
+
+# A throwaway RSA key the app_env of every stub shares, made at its first use.
+KEY = []
+
+
+def app_key():
+    """The text of the throwaway key."""
+    if not KEY:
+        folder = Path(tempfile.mkdtemp(prefix="epicycle-key."))
+        atexit.register(shutil.rmtree, folder, True)
+        subprocess.run(["openssl", "genrsa", "-out", str(folder / "app.pem"), "2048"], check=True,
+                       capture_output=True)
+        KEY.append((folder / "app.pem").read_text())
+    return KEY[0]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -69,8 +112,13 @@ class Handler(BaseHTTPRequestHandler):
         return self.server.down
 
     def do_GET(self):
+        if self.path.startswith(GIT):
+            self.server.stub.serve_git(self)
+            return
+        self.server.stub.authorizations.append(("GET", self.path.partition("?")[0], self.headers.get("Authorization")))
+        self.path = self.server.stub.by_name(self.path)
         self.server.requests.append(self.path)
-        if self.unavailable():
+        if self.unavailable() or self.unauthorized():
             return
         path, _, query = self.path.partition("?")
         params = {key: values[0] for key, values in urllib.parse.parse_qs(query).items()}
@@ -91,7 +139,7 @@ class Handler(BaseHTTPRequestHandler):
             size, page = int(params.get("per_page", PAGE)), int(params.get("page", 1))
             if page * size < len(data):
                 following = urllib.parse.urlencode(dict(params, page=page + 1))
-                link = f'<http://127.0.0.1:{self.server.server_port}{path}?{following}>; rel="next"'
+                link = f'<http://127.0.0.1:{self.server.server_port}{self.server.stub.by_id(path)}?{following}>; rel="next"'
             data = data[(page - 1) * size:page * size]
         body = json.dumps(data).encode()
         self.send_response(200)
@@ -105,11 +153,25 @@ class Handler(BaseHTTPRequestHandler):
         for action in self.server.after.pop(path, ()):
             action()
 
+    def unauthorized(self):
+        """Answers 401 for a revoked token; whether it did."""
+        revoked = (self.headers.get("Authorization") or "").removeprefix("Bearer ") in self.server.stub.revoked
+        if revoked:
+            self.answer(401, {"message": "Bad credentials"})
+        return revoked
+
+    def do_CONNECT(self):
+        self.server.stub.connects.append(self.path)
+        self.answer(403, {"message": "no tunnels"})
+
     def do_PATCH(self):
         patches = self.handled(self.server.patches)
         self.write(lambda path, data: patches(path, data) if path in self.server.patches else self.patched(path, data))
 
     def do_POST(self):
+        if self.path.startswith(GIT):
+            self.server.stub.serve_git(self)
+            return
         self.write(self.handled(self.server.posts))
 
     def do_DELETE(self):
@@ -134,12 +196,19 @@ class Handler(BaseHTTPRequestHandler):
         """Answers a write of the path server.refused[path] where it is refused, else handler(path, data),
         (status, answer); 404 where handler gives None."""
         path = self.path.partition("?")[0]
+        self.server.stub.authorizations.append((self.command, path, self.headers.get("Authorization")))
         data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-        if self.unavailable():
+        if self.unavailable() or self.unauthorized():
             return
         self.server.writes.append((path, data))
-        answered = (self.server.refused[path], {"message": "refused"}) if path in self.server.refused \
-            else handler(path, data)
+        stub = self.server.stub
+        token = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
+        stub.acting = stub.bot if token in stub.minted and stub.bot else None
+        try:
+            answered = (self.server.refused[path], {"message": "refused"}) if path in self.server.refused \
+                else handler(path, data)
+        finally:
+            stub.acting = None
         if answered is None:
             self.send_response(404)
             self.end_headers()
@@ -194,15 +263,31 @@ class HostStub:
         # The id of the last comment made.
         self.comment_ids = 0
         self.server.posts["/graphql"] = self.graphql
+        self.server.posts["/stub/gh"] = lambda data: (200, self.gh(data))
         # Repos refusing a draft PR, as GitHub does a private repo on a free plan.
         self.no_drafts = set()
         # The login of the token, author of each PR the API makes; a login ending in [bot] is a bot's.
         self.login = "alice"
+        # The agents' bot, author of each write a minted token makes; the login a write acts as.
+        self.bot, self.acting = None, None
+        # The app's installations by account; whether the app is installed on each repo added.
+        self.installations, self.everywhere = {}, False
+        # The token of gh's stored login, None for none; tokens answered 401.
+        self.stored, self.revoked = None, set()
+        # A PR's node id -> (repo, number); owner/repo -> its id, which its next pages name.
+        self.nodes, self.repo_ids = {}, {}
         self.now, self.dateless = None, False
         self.answers["/user"] = lambda params: {"login": self.login,
                                                 "type": "Bot" if self.login.endswith("[bot]") else "User"}
-        self.server.posts["/stub/gh"] = lambda args: (200, self.gh(args))
         self.url = f"http://127.0.0.1:{self.server.server_port}"
+        # Each request's (method, path, Authorization header); the tokens POST access_tokens minted, and
+        # minted token -> the owner of its installation.
+        self.authorizations, self.minted, self.minted_for = [], [], {}
+        # The folders of XDG_CONFIG_HOME and XDG_CACHE_HOME env() names, empty at first.
+        self.xdg = Path(tempfile.mkdtemp(prefix="epicycle-xdg."))
+        # owner/repo -> the bare repo git_remote serves; each git request's (method, path, Authorization).
+        self.remotes, self.git_requests, self.connects = {}, [], []
+        self.git_url = self.url + GIT.rstrip("/")
         self.thread = threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True)
 
     def __enter__(self):
@@ -213,6 +298,7 @@ class HostStub:
         self.server.shutdown()
         self.server.server_close()
         self.thread.join()
+        shutil.rmtree(self.xdg, ignore_errors=True)
 
     def down(self, down=True):
         """Answers every request 503 while down."""
@@ -255,7 +341,7 @@ class HostStub:
         if self.now is not None and rest.isdigit():
             data = dict(data, updated_at=self.now)
         if "body" in data and rest.isdigit():
-            self.record(repo, int(rest), data["body"], self.now or "2026-01-01T00:00:00Z")
+            self.record(repo, int(rest), data["body"], self.now or "2026-01-01T00:00:00Z", self.actor())
         self.answers[path].update(data)
         pull = self.pulls.get(repo, {}).get(int(rest)) if rest.isdigit() else None
         if pull is not None:
@@ -274,7 +360,7 @@ class HostStub:
                and entry["base"]["ref"] == data["base"] for entry in self.pulls.get(repo, {}).values()):
             return 422, {"message": "Validation Failed", "errors": [{"message": "A pull request already exists"}]}
         number = max(self.issues.get(repo, {0: None})) + 1
-        self.pull(repo, number, self.login, base=data["base"], head=data["head"], draft=bool(data.get("draft")),
+        self.pull(repo, number, self.actor(), base=data["base"], head=data["head"], draft=bool(data.get("draft")),
                   title=data.get("title", ""), body=data.get("body", ""))
         return 201, self.pulls[repo][number]
 
@@ -287,7 +373,8 @@ class HostStub:
         number = max(self.issues.get(repo, {0: None})) + 1
         milestone = next((m["title"] for m in self.milestones.get(repo, ()) if m["number"] == data.get("milestone")),
                          None)
-        self.issue(repo, number, self.login, title=data.get("title", ""), body=data.get("body", ""), milestone=milestone)
+        self.issue(repo, number, self.actor(), title=data.get("title", ""), body=data.get("body", ""),
+                   milestone=milestone)
         self.issues[repo][number]["type"] = {"name": kind} if kind else None
         return 201, self.issues[repo][number]
 
@@ -297,13 +384,33 @@ class HostStub:
         self.answers[f"/repos/{repo}/issue-types"] = [{"id": index, "name": name, "is_enabled": enabled}
                                                       for index, name in enumerate(names, 1)]
 
+    def by_id(self, path):
+        """path with /repos/<owner>/<repo> named /repositories/<id>, as GitHub's next pages name it."""
+        match = re.match(r"/repos/([^/]+/[^/]+)(.*)", path)
+        if match is None:
+            return path
+        number = self.repo_ids.setdefault(match.group(1), 500 + len(self.repo_ids))
+        return f"/repositories/{number}{match.group(2)}"
+
+    def by_name(self, path):
+        """path with /repositories/<id> named /repos/<owner>/<repo>."""
+        match = re.match(r"/repositories/([0-9]+)(.*)", path)
+        names = {number: repo for repo, number in self.repo_ids.items()}
+        return f"/repos/{names[int(match.group(1))]}{match.group(2)}" if match and int(match.group(1)) in names \
+            else path
+
+    def actor(self):
+        """The login the current write acts as."""
+        return self.acting or self.login
+
     def cli(self, folder):
         """Writes folder/gh, a stub gh asking this stub; the PATH holding it."""
         gh = folder / "gh"
         gh.write_text(f"""#!{sys.executable}
 import json, os, sys, urllib.request
+held = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
 request = urllib.request.Request(os.environ["EPICYCLE_GITHUB_API"] + "/stub/gh", method="POST",
-                                 data=json.dumps(sys.argv[1:]).encode())
+                                 data=json.dumps({{"args": sys.argv[1:], "token": held}}).encode())
 with urllib.request.urlopen(request) as response:
     answer = json.load(response)
 sys.stdout.write(answer["stdout"])
@@ -313,21 +420,15 @@ sys.exit(answer["status"])
         gh.chmod(0o755)
         return f"{folder}:{os.environ.get('PATH', '')}"
 
-    def gh(self, args):
-        """{status, stdout, stderr} of gh run with args: gh pr ready --undo <n> --repo <repo> drafts
-        the PR, refused where the repo refuses drafts; gh pr ready <n> --repo <repo> marks it ready."""
-        if args[:3] == ["pr", "ready", "--undo"] and args[4:5] == ["--repo"]:
-            repo, number = args[5], int(args[3])
-            if repo in self.no_drafts:
-                return {"status": 1, "stdout": "", "stderr": "GraphQL: Draft pull requests are not supported in "
-                                                             "this repository. (convertPullRequestToDraft)\n"}
-            self.pulls[repo][number]["draft"] = self.issues[repo][number]["draft"] = True
-            return {"status": 0, "stdout": f"Pull request {repo}#{number} is converted to \"draft\"\n", "stderr": ""}
-        if args[:2] == ["pr", "ready"] and args[3:4] == ["--repo"] and len(args) == 5:
-            repo, number = args[4], int(args[2])
-            self.pulls[repo][number]["draft"] = self.issues[repo][number]["draft"] = False
-            return {"status": 0, "stdout": f"Pull request {repo}#{number} is marked as \"ready for review\"\n",
-                    "stderr": ""}
+    def gh(self, data):
+        """{status, stdout, stderr} of gh run with data's args, data's token the one its environment
+        holds: gh auth token prints that token, else host.stored, else fails."""
+        args = data["args"]
+        token = data["token"] or self.stored
+        if args == ["auth", "token"] and token:
+            return {"status": 0, "stdout": f"{token}\n", "stderr": ""}
+        if args == ["auth", "token"]:
+            return {"status": 1, "stdout": "", "stderr": "no oauth token found for github.com\n"}
         return {"status": 1, "stdout": "", "stderr": f"stub gh: unknown command: {' '.join(args)}\n"}
 
     def assignees(self, repo, number, data, add):
@@ -342,7 +443,113 @@ sys.exit(answer["status"])
         return (201 if add else 200), entry
 
     def env(self, token="token"):
-        return {"EPICYCLE_GITHUB_API": self.url, "GH_TOKEN": token}
+        config, cache, gh = self.xdg / "config", self.xdg / "cache", self.xdg / "gh"
+        for folder in (config, cache, gh):
+            folder.mkdir(exist_ok=True)
+        return {"EPICYCLE_GITHUB_API": self.url, "GH_TOKEN": token, "XDG_CONFIG_HOME": str(config),
+                "XDG_CACHE_HOME": str(cache), "GH_CONFIG_DIR": str(gh)}
+
+    def app_env(self, number=1):
+        """The environment naming the app numbered number by its ID and the throwaway key's text."""
+        return {"EPICYCLE_APP": str(number), "EPICYCLE_APP_KEY": app_key()}
+
+    def app(self, number=1, slug="agents", owner="alice", installed=(), expires=3600, bot=4100):
+        """The agents' app numbered number: GET /app answers its slug and owner, GET /users/<slug>[bot] its
+        bot, numbered bot; each repo of installed answers its installation, one per owner, whose POST of
+        access_tokens mints a token expiring expires seconds after now. installed=True installs it on each
+        repo the stub serves, and on each repo added later."""
+        self.answers["/app"] = {"id": number, "slug": slug, "owner": user(owner)}
+        self.bot_app(slug, owner, number)
+        self.answers[f"/users/{slug}%5Bbot%5D"] = {"login": f"{slug}[bot]", "id": bot, "type": "Bot"}
+        self.bot = f"{slug}[bot]"
+        for path in [path for path in self.answers if re.fullmatch(r"/repos/[^/]+/[^/]+/installation", path)]:
+            del self.answers[path]
+        self.everywhere = installed is True
+        if installed is True:
+            installed = [path[len("/repos/"):] for path in self.answers if re.fullmatch(r"/repos/[^/]+/[^/]+", path)]
+        self.installations, self.expires = {}, expires
+        for account in sorted({repo.split("/")[0] for repo in installed}):
+            self.installation(account)
+        for repo in installed:
+            self.install(repo)
+
+    def installation(self, account):
+        """The app's installation on account, whose POST of access_tokens mints a token expiring
+        self.expires seconds after now."""
+        number = 100 + len(self.installations)
+        self.installations[account] = {"id": number, "account": user(account), "app_slug": self.answers["/app"]["slug"]}
+        self.server.posts[f"/app/installations/{number}/access_tokens"] = lambda data: self.mint(self.expires, account)
+
+    def install(self, repo):
+        """The installation of the app on repo's owner covering repo."""
+        account = repo.split("/")[0]
+        if account not in self.installations:
+            self.installation(account)
+        self.answers[f"/repos/{repo}/installation"] = self.installations[account]
+
+    def conversion(self, code, number, slug, pem, owner=None):
+        """POST /app-manifests/<code>/conversions: the app the manifest flow created, numbered number, with
+        its slug, key's text pem and owner (default: the token's login)."""
+        self.server.posts[f"/app-manifests/{code}/conversions"] = lambda data: (201, {
+            "id": number, "slug": slug, "name": slug, "pem": pem, "owner": user(owner or self.login),
+            "html_url": f"https://github.com/apps/{slug}"})
+
+    def bot_app(self, slug, owner, number=2):
+        """GET /apps/<slug>: the app of slug, owned by owner."""
+        self.answers[f"/apps/{slug}"] = {"id": number, "slug": slug, "owner": user(owner)}
+
+    def git_remote(self, repo, path):
+        """Serves the bare repo at path as git_url/<repo>.git."""
+        self.remotes[repo] = Path(path)
+
+    def serve_git(self, handler):
+        """Answers a git smart HTTP request through git http-backend; a push's requests take a Basic
+        password among self.minted, else 401."""
+        path, _, query = handler.path.partition("?")
+        auth = handler.headers.get("Authorization")
+        self.git_requests.append((handler.command, handler.path, auth))
+        match = re.fullmatch(r"([^/]+/[^/]+)\.git(/.*)", path[len(GIT):])
+        remote = self.remotes.get(match.group(1)) if match else None
+        body = handler.rfile.read(int(handler.headers.get("Content-Length", 0)))
+        if remote is None:
+            handler.answer(404, {"message": "Not Found"})
+            return
+        password = None
+        if auth and auth.startswith("Basic "):
+            password = base64.b64decode(auth[len("Basic "):]).decode().partition(":")[2]
+        if "git-receive-pack" in handler.path and password not in self.minted:
+            handler.send_response(401)
+            handler.send_header("WWW-Authenticate", 'Basic realm="stub"')
+            handler.send_header("Content-Length", "0")
+            handler.end_headers()
+            return
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        env.update(GIT_PROJECT_ROOT=str(remote.parent), GIT_HTTP_EXPORT_ALL="1", GIT_CONFIG_NOSYSTEM="1",
+                   GIT_CONFIG_GLOBAL=str(GITCONFIG), PATH_INFO="/" + remote.name + match.group(2),
+                   QUERY_STRING=query, REQUEST_METHOD=handler.command, REMOTE_USER="stub", REMOTE_ADDR="127.0.0.1",
+                   CONTENT_TYPE=handler.headers.get("Content-Type", ""), CONTENT_LENGTH=str(len(body)),
+                   HTTP_CONTENT_ENCODING=handler.headers.get("Content-Encoding", ""))
+        run = subprocess.run(["git", "http-backend"], input=body, env=env, capture_output=True)
+        head, _, answer = run.stdout.partition(b"\r\n\r\n")
+        headers = [line.partition(":") for line in head.decode().split("\r\n") if line]
+        status = next((int(value.split()[0]) for key, _, value in headers if key.lower() == "status"), 200)
+        handler.send_response(status)
+        for key, _, value in headers:
+            if key.lower() != "status":
+                handler.send_header(key, value.strip())
+        handler.send_header("Content-Length", str(len(answer)))
+        handler.end_headers()
+        handler.wfile.write(answer)
+
+    def mint(self, expires, account=None):
+        """POST /app/installations/<id>/access_tokens: the next token of the installation on account,
+        expiring expires seconds after now."""
+        now = datetime.datetime.strptime(self.now, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc) \
+            if self.now else datetime.datetime.now(datetime.timezone.utc)
+        self.minted.append(f"ghs_minted{len(self.minted) + 1}")
+        self.minted_for[self.minted[-1]] = account
+        stamp = (now + datetime.timedelta(seconds=expires)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return 201, {"token": self.minted[-1], "expires_at": stamp}
 
     def issue(self, repo, number, author, title="", body="", assignees=(), milestone=None, state="open",
               created=None):
@@ -390,9 +597,10 @@ sys.exit(answer["status"])
             found.sort(key=lambda entry: entry["updated_at"], reverse=params.get("direction") != "asc")
         return found
 
-    def edit(self, repo, number, time=None, **fields):
+    def edit(self, repo, number, time=None, editor=None, **fields):
         """Sets fields of the PR or issue, its pulls entry too, and stamps it at time (default:
-        now, else 2026-01-01); merged=True merges a PR."""
+        now, else 2026-01-01); merged=True merges a PR; a body edit is editor's (default: the token's
+        login)."""
         time = time or self.now or "2026-01-01T00:00:00Z"
         entry = self.issues[repo][number]
         pull = self.pulls.get(repo, {}).get(number)
@@ -402,25 +610,34 @@ sys.exit(answer["status"])
         if "assignees" in fields:
             fields["assignees"] = [user(login) for login in fields["assignees"]]
         if "body" in fields:
-            self.record(repo, number, fields["body"], time)
+            self.record(repo, number, fields["body"], time, editor or self.login)
         entry.update(fields, updated_at=time)
         if pull is not None:
             pull.update({name: value for name, value in fields.items() if name in pull}, updated_at=time)
 
-    def record(self, repo, number, body, time):
-        """Records a body edit at time; the first records the original body too, as GitHub does."""
+    def record(self, repo, number, body, time, editor):
+        """Records editor's body edit at time; the first records the original body too, its author's,
+        as GitHub does. GraphQL names a bot editor without [bot]."""
         entry = self.issues[repo][number]
         edits = self.edits.setdefault((repo, number), [])
+
+        def actor(login):
+            bot = login.endswith("[bot]")
+            return {"login": login.removesuffix("[bot]"), "__typename": "Bot" if bot else "User"}
+
         if not edits:
-            edits.append({"editedAt": entry["created_at"], "diff": entry["body"]})
-        edits.insert(0, {"editedAt": time, "diff": body})
+            edits.append({"editedAt": entry["created_at"], "diff": entry["body"], "editor": actor(entry["user"]["login"])})
+        edits.insert(0, {"editedAt": time, "diff": body, "editor": actor(editor)})
 
     def graphql(self, data):
-        """POST /graphql: the body and a page of body edits of the item the variables name, after
-        the cursor after."""
+        """POST /graphql: a mutation marking a PR ready or returning it to draft, by its node id, refused
+        where the repo refuses drafts; else the body and a page of body edits of the item the variables
+        name, after the cursor after."""
         if self.rate_limited:
             self.rate_limited -= 1
             return 200, {"data": None, "errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]}
+        if data["query"].lstrip().startswith("mutation"):
+            return self.mutation(data)
         self.graphql_queries += 1
         variables = data["variables"]
         repo = f"{variables['owner']}/{variables['name']}"
@@ -434,16 +651,38 @@ sys.exit(answer["status"])
             "body": entry["body"], "userContentEdits": {
                 "nodes": edits[start:end], "pageInfo": {"hasNextPage": end < len(edits), "endCursor": str(end)}}}}}}
 
+    def mutation(self, data):
+        """POST /graphql of markPullRequestReadyForReview or convertPullRequestToDraft."""
+        draft = "convertPullRequestToDraft" in data["query"]
+        found = self.nodes.get(data["variables"].get("id"))
+        if found is None:
+            return 200, {"data": None, "errors": [{"type": "NOT_FOUND", "message": "Could not resolve to a node"}]}
+        repo, number = found
+        if draft and repo in self.no_drafts:
+            return 200, {"data": None, "errors": [{"message": "Draft pull requests are not supported in this "
+                                                              "repository."}]}
+        self.pulls[repo][number]["draft"] = self.issues[repo][number]["draft"] = draft
+        name = "convertPullRequestToDraft" if draft else "markPullRequestReadyForReview"
+        return 200, {"data": {name: {"pullRequest": {"isDraft": draft}}}}
+
     def stamp(self, repo, number, time):
         """Stamps the item at time, where that is later than its stamp."""
         for entry in (self.issues[repo][number], self.pulls.get(repo, {}).get(number)):
             if entry is not None and entry.get("updated_at", "") < time:
                 entry["updated_at"] = time
 
-    def event(self, repo, number, kind, time=None, **fields):
-        """An event of the item, stamping it: closed, reopened, merged, assigned, renamed, …"""
+    def event(self, repo, number, kind, time=None, actor=None, assigner=None, assignee=None, **fields):
+        """An event of the item by actor (default: the login the current write acts as), stamping it:
+        closed, reopened, merged, assigned, renamed, …. An assignment by assigner (default: actor)
+        of the login assignee (default: the assigner) answers as GitHub does: its actor the assignee."""
         time = time or self.now
-        self.answers[f"/repos/{repo}/issues/{number}/events"].append({"event": kind, "created_at": time, **fields})
+        doer = user(assigner or actor or self.actor())
+        if kind in ("assigned", "unassigned"):
+            assignee = user(assignee) if assignee else doer
+            fields.update(assigner=doer, assignee=assignee)
+            doer = assignee
+        self.answers[f"/repos/{repo}/issues/{number}/events"].append(
+            {"event": kind, "created_at": time, "actor": doer, **fields})
         self.stamp(repo, number, time)
 
     def pull(self, repo, number, author, base="main", head="feature", head_repo=None, draft=False, merged=False,
@@ -458,8 +697,10 @@ sys.exit(answer["status"])
         merged_at = "2026-01-02T00:00:00Z" if merged else None
         entry.update(pull_request={"merged_at": merged_at}, draft=draft)
         sha = sha or f"{number:040x}"
+        node = f"PR_{len(self.nodes) + 1}"
+        self.nodes[node] = (repo, number)
         self.answers[f"/repos/{repo}/pulls/{number}"] = self.pulls.setdefault(repo, {})[number] = {
-            "number": number, "draft": draft, "base": {"ref": base, "repo": {"full_name": repo}},
+            "number": number, "node_id": node, "draft": draft, "base": {"ref": base, "repo": {"full_name": repo}},
             "head": {"ref": head, "sha": sha, "repo": {"full_name": head_repo or repo}}, "merged_at": merged_at,
             **{name: entry[name] for name in ("state", "title", "body", "user", "assignees", "milestone",
                                               "created_at", "updated_at")}}
@@ -481,6 +722,14 @@ sys.exit(answer["status"])
                 self.answers[f"/repos/{repo}/contents/.github/workflows/{name}"] = {
                     "name": name, "path": f".github/workflows/{name}", "type": "file", "encoding": "base64",
                     "content": base64.b64encode(text.encode()).decode()}
+
+    def push(self, repo, number, sha, pusher, time=None):
+        """pusher's push of the commit sha as the PR's new head at time (default: now), stamping the PR."""
+        time = time or self.now
+        self.commit(repo, sha, time)
+        self.answers[f"/repos/{repo}/commits/{sha}"].update(author=user(pusher), committer=user(pusher))
+        self.pulls[repo][number]["head"]["sha"] = sha
+        self.stamp(repo, number, time)
 
     def check_run(self, repo, sha, name, status="completed", conclusion="success", time=None):
         """Adds or updates the head's check run name."""
@@ -515,13 +764,15 @@ sys.exit(answer["status"])
                                                          for name in protection_checks]}}}
 
     def settings(self, repo, branch="main", sha="f" * 40, merged=True, reported=(), rules=(), bypass=(),
-                 protection=None, **fields):
+                 protection=None, limits=(ADMIN_ROLE,), **fields):
         """repo's settings, the kit's where unnamed: fields override the repo answer's, None leaving
         one out; branch, the default; merged numbers the PR last merged into it (True: after the repo's
         items; None: none), its head sha reporting the check runs reported, each required by ruleset 1;
         rules, further rule types of ruleset 1, whose bypass list is bypass (None: left out of its
-        answer); protection, overriding fields of the branch's protection answer, False for an
-        unprotected branch. A POST of a ruleset creates it, its rules given on the default branch."""
+        answer); limits, the bypass list of ruleset 0, agent limits, giving the rule update (None: no such
+        ruleset), which a POST's numbering leaves out; protection, overriding fields of the branch's
+        protection answer, False for an unprotected branch. A POST of a ruleset creates it, its rules
+        given on the default branch."""
         answer = self.answers[f"/repos/{repo}"]
         answer.update(default_branch=branch, allow_merge_commit=True, allow_squash_merge=False,
                       allow_rebase_merge=False, allow_auto_merge=False, delete_branch_on_merge=True, has_issues=True)
@@ -536,10 +787,18 @@ sys.exit(answer["status"])
         quoted = urllib.parse.quote(branch, safe="")
         self.answers[f"/repos/{repo}/rules/branches/{quoted}"] = [
             {"type": kind, "parameters": {}, "ruleset_id": 1} for kind in rules] + [
+            {"type": "update", "parameters": {}, "ruleset_id": 0} for _ in [limits] if limits is not None] + [
             {"type": "required_status_checks", "ruleset_id": 1,
              "parameters": {"required_status_checks": [{"context": name} for name in reported]}}]
         self.answers[f"/repos/{repo}/rulesets/1"] = {"id": 1, "source_type": "Repository", **({} if bypass is None else {
             "bypass_actors": [{"actor_type": actor, "bypass_mode": "always"} for actor in bypass]})}
+        self.answers.pop(f"/repos/{repo}/rulesets/0", None)
+        if limits is not None:
+            self.answers[f"/repos/{repo}/rulesets/0"] = {
+                "id": 0, "name": "agent limits", "source_type": "Repository", "enforcement": "active",
+                "target": "branch", "bypass_actors": list(limits), "rules": [{"type": "update"}],
+                "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}}
+            self.server.puts[f"/repos/{repo}/rulesets/0"] = lambda data: self.update_ruleset(repo, 0, data)
         self.answers[f"/repos/{repo}/branches/{quoted}"] = {"name": branch, "protected": True,
                                                             "protection": {"required_status_checks": {"contexts": []}}}
         if merged is True:
@@ -653,8 +912,8 @@ sys.exit(answer["status"])
         return 200, self.issues[repo][number]
 
     def post_comment(self, repo, number, data):
-        """POST /repos/<repo>/issues/<n>/comments: a comment of the token's login, at now."""
-        self.comment(repo, number, self.login, data["body"], self.now or "2026-01-01T00:00:00Z")
+        """POST /repos/<repo>/issues/<n>/comments: a comment of the login the write acts as, at now."""
+        self.comment(repo, number, self.actor(), data["body"], self.now or "2026-01-01T00:00:00Z")
         return 201, self.answers[f"/repos/{repo}/issues/{number}/comments"][-1]
 
     def repo(self, repo, private=False, default="main", fork=False, push=True):
@@ -670,6 +929,32 @@ sys.exit(answer["status"])
         self.server.posts[f"/repos/{repo}/issues"] = lambda data: self.create_issue(repo, data)
         self.answers[f"/repos/{repo}/milestones"] = lambda params: [
             entry for entry in self.milestones.get(repo, ()) if params.get("state", "open") in ("all", entry["state"])]
+        self.answers[f"/repos/{repo}/actions/secrets"] = {"total_count": 0, "secrets": []}
+        self.answers[f"/repos/{repo}/environments"] = {"total_count": 0, "environments": []}
+        if self.everywhere:
+            self.install(repo)
+
+    def secret(self, repo, name, environment=None):
+        """An Actions secret of repo, or of its environment."""
+        place = f"/environments/{urllib.parse.quote(environment, safe='')}" if environment else "/actions"
+        secrets = self.answers[f"/repos/{repo}{place}/secrets"]
+        secrets["secrets"].append({"name": name, "created_at": "2026-01-01T00:00:00Z"})
+        secrets["total_count"] = len(secrets["secrets"])
+
+    def environment(self, repo, name, policies=None, protected=False):
+        """An environment of repo deploying from any branch; from protected branches where protected;
+        from policies alone where given, each (name, type): branch or tag. Its secrets list is empty."""
+        policy = None if policies is None and not protected else {
+            "protected_branches": protected, "custom_branch_policies": not protected}
+        listed = self.answers[f"/repos/{repo}/environments"]
+        listed["environments"].append({"id": len(listed["environments"]) + 1, "name": name,
+                                       "deployment_branch_policy": policy})
+        listed["total_count"] = len(listed["environments"])
+        quoted = urllib.parse.quote(name, safe="")
+        entries = [{"id": number, "name": rule, "type": kind} for number, (rule, kind) in enumerate(policies or (), 1)]
+        self.answers[f"/repos/{repo}/environments/{quoted}/deployment-branch-policies"] = {
+            "total_count": len(entries), "branch_policies": entries}
+        self.answers[f"/repos/{repo}/environments/{quoted}/secrets"] = {"total_count": 0, "secrets": []}
 
     def file(self, repo, path, text=""):
         """The file path of repo, at every ref."""

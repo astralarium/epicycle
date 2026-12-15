@@ -18,9 +18,11 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import HostStub  # noqa: E402
 from test_epicycle import git_reporting  # noqa: E402
-from epicycle import watch  # noqa: E402
+from epicycle import agent, provider, watch  # noqa: E402
 
 REPO, LIB = "owner/repo", "owner/lib"
+# The agents' bot of the app WatchTest.app serves.
+BOT = "agents[bot]"
 # Git's settings for the repos a test builds, with the tests' identity.
 GIT_ENV = {"GIT_CONFIG_GLOBAL": str(ROOT / "tests" / "fixtures" / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.invalid",
@@ -33,6 +35,11 @@ def at(minutes, start=T0):
     """The host's time minutes after start."""
     return (datetime.datetime.strptime(start, "%Y-%m-%dT%H:%M:%SZ") + datetime.timedelta(minutes=minutes)).strftime(
         "%Y-%m-%dT%H:%M:%SZ")
+
+
+def epoch(stamp):
+    """The epoch seconds of a time in the host's format."""
+    return datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp()
 
 
 class Quiet(Exception):
@@ -61,9 +68,9 @@ class WatchTest(unittest.TestCase):
             for name, repo in origins.items()}}))
 
     def watch(self, *steps, prs=(), repo=None, since=None, polls=3, synced=None):
-        """Runs epc watch at the workspace's root: each wait moves the host's clock 30 s on, runs
-        the next of steps, then moves it 30 s more; polls more waits end a quiet watch;
-        synced(cwd, out) stands for epc sync, by default recording cwd in self.synced.
+        """Runs epc watch at the workspace's root, its current directory: each wait moves the host's
+        clock 30 s on, runs the next of steps, then moves it 30 s more; polls more waits end a quiet
+        watch; synced(cwd, out) stands for epc sync, by default recording cwd in self.synced.
         (the status, stdout's lines, or None for a watch still waiting, stderr)."""
         out, err, waits, start = io.StringIO(), io.StringIO(), [], self.host.now
 
@@ -79,13 +86,17 @@ class WatchTest(unittest.TestCase):
             waits.append(seconds)
             self.host.now = at(len(waits), start)
 
-        with mock.patch.dict(os.environ, self.host.env()):
-            try:
+        held = os.getcwd()
+        os.chdir(self.ws)
+        try:
+            with mock.patch.dict(os.environ, self.host.env()):
                 status = watch.main(list(prs), repo, since and watch.stamp(since), str(self.ws), out=out, err=err,
                                     sleep=sleep, clock=lambda: 0.0,
                                     synced=lambda cwd: (synced or record)(cwd, out))
-            except Quiet:
-                return None, None, err.getvalue()
+        except Quiet:
+            return None, None, err.getvalue()
+        finally:
+            os.chdir(held)
         return status, out.getvalue().splitlines(), err.getvalue()
 
     def changes(self, *steps, **options):
@@ -295,7 +306,7 @@ class WatchTest(unittest.TestCase):
         def needs():
             self.host.edit(REPO, 3, draft=True, assignees=["alice"], body="## Needs attention\n\n- [ ] Pick a name\n")
             self.host.event(REPO, 3, "convert_to_draft")
-            self.host.event(REPO, 3, "assigned", assignee={"login": "alice"})
+            self.host.event(REPO, 3, "assigned", assignee="alice")
 
         status, lines, err = self.watch(needs)
         self.assertEqual(lines, ["owner/repo#3 pr draft: draft", "owner/repo#3 pr draft: assignees alice",
@@ -373,6 +384,30 @@ class WatchTest(unittest.TestCase):
         self.host.now = at(2)
         status, lines, err = self.watch(since=at(1), polls=0)
         self.assertEqual(lines, ["owner/repo#3 pr draft: checked Try the login page", f"since {at(2)}"])
+
+    def test_epc_watch_reports_a_box_the_user_checked_that_its_since_predates(self):
+        self.host.pull(REPO, 3, "alice", draft=True, body="## Tasks\n", created=at(-60))
+        asked = "## Needs attention\n\n- [ ] Pick a name\n"
+        self.host.edit(REPO, 3, at(-1), body=asked)
+        self.host.edit(REPO, 3, at(-0.5), body=asked.replace("[ ]", "[x]"), editor="alice")
+        status, lines, err = self.watch(since=at(-2), polls=0)
+        self.assertEqual(lines, ["owner/repo#3 pr draft: checked Pick a name", f"since {T0}"])
+
+    def test_epc_watch_reports_a_box_the_user_checked_that_was_added_during_the_watch(self):
+        self.host.pull(REPO, 3, "alice", draft=True, body="## Tasks\n", created=at(-60))
+        asked = "## Needs attention\n\n- [ ] Pick a name\n"
+        checked = asked.replace("[ ]", "[x]")
+        self.assertEqual(self.changes(lambda: self.host.edit(REPO, 3, body=asked),
+                                      lambda: self.host.edit(REPO, 3, body=checked, editor="alice")),
+                         ["owner/repo#3 pr draft: checked Pick a name"])
+
+    def test_epc_watch_stays_waiting_through_the_rewording_of_a_named_box_checked_before_its_since_or_start(self):
+        checked = "## Needs attention\n\n- [x] **Name.** Pick a name\n"
+        reworded = checked.replace("Pick a name", "Pick the package's name")
+        self.host.pull(REPO, 3, "alice", draft=True, body=checked, created=at(-60))
+        self.host.edit(REPO, 3, at(-1), body=reworded)
+        self.assertWaits(since=at(-2))
+        self.assertWaits(lambda: self.host.edit(REPO, 3, body=checked))
 
     def test_epc_watch_stays_waiting_through_a_comment_made_before_it_started(self):
         self.host.issue(REPO, 1, "alice", created=at(-60))
@@ -528,6 +563,213 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(lines, ["owner/repo#3 pr draft: checked Try the login page", f"since {at(1)}"])
         self.assertEqual(err.count("epc watch: retrying after"), 1)
         self.assertIn("rate limited", err)
+
+    def test_epc_watch_renews_the_apps_token_as_it_nears_its_expiry(self):
+        self.host.app(installed=[REPO], expires=600)
+        self.host.issue(REPO, 1, "alice", created=at(-60))
+        with mock.patch.dict(os.environ, self.host.app_env()), \
+                mock.patch.object(agent.time, "time", lambda: epoch(self.host.now)):
+            self.assertWaits(polls=8)
+        self.assertEqual(self.host.minted, ["ghs_minted1", "ghs_minted2"])
+        reads = [auth for _, path, auth in self.host.authorizations if path.startswith(f"/repos/{REPO}/issues")]
+        self.assertEqual((reads[0], reads[-1]), ("Bearer ghs_minted1", "Bearer ghs_minted2"))
+
+    @contextlib.contextmanager
+    def app(self):
+        """The agents' app, its bot BOT, owned by alice and installed on REPO; its tokens timed by the
+        host's clock."""
+        self.host.app(installed=[REPO])
+        with mock.patch.dict(os.environ, self.host.app_env()), \
+                mock.patch.object(agent.time, "time", lambda: epoch(self.host.now)):
+            yield
+
+    def test_epc_watch_leaves_out_a_comment_the_agents_bot_wrote(self):
+        self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
+        with self.app():
+            self.assertWaits(lambda: self.host.comment(REPO, 3, BOT, "Done.", self.host.now))
+
+    def test_epc_watch_leaves_out_an_assignment_the_agents_bot_made_on_a_start_item(self):
+        self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
+
+        def assign():
+            self.host.edit(REPO, 3, assignees=["alice"])
+            self.host.event(REPO, 3, "assigned", actor=BOT, assignee="alice")
+
+        with self.app():
+            self.assertWaits(assign)
+
+    def test_epc_watch_leaves_out_an_assignment_the_agents_bot_made(self):
+        self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
+        self.host.edit(REPO, 3, at(-1), assignees=["alice"])
+        self.host.event(REPO, 3, "assigned", at(-1), assigner=BOT, assignee="alice")
+        with self.app():
+            self.assertWaits(since=at(-2))
+
+    def test_epc_watch_reports_an_assignment_by_its_assigner(self):
+        self.host.bot_app("helper", "alice", number=3)
+        self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
+
+        def assign():
+            self.host.edit(REPO, 3, assignees=["alice"])
+            self.host.event(REPO, 3, "assigned", assigner="helper[bot]", assignee="alice")
+
+        with self.app():
+            self.assertEqual(self.changes(assign), ["owner/repo#3 pr draft: assignees alice by helper[bot]"])
+
+    def test_epc_watch_leaves_out_a_ready_a_draft_and_a_close_the_agents_bot_made_and_reports_the_users_merge(self):
+        for number, draft in ((3, False), (4, True), (5, False), (6, False)):
+            self.host.pull(REPO, number, "alice", draft=draft, created=at(-60))
+
+        def change():
+            self.host.edit(REPO, 4, draft=False)
+            self.host.event(REPO, 4, "ready_for_review", actor=BOT)
+            self.host.edit(REPO, 5, draft=True)
+            self.host.event(REPO, 5, "convert_to_draft", actor=BOT)
+            self.host.edit(REPO, 6, state="closed")
+            self.host.event(REPO, 6, "closed", actor=BOT)
+            self.host.edit(REPO, 3, merged=True)
+            self.host.event(REPO, 3, "merged", actor="alice")
+            self.host.event(REPO, 3, "closed", actor="alice")
+
+        with self.app():
+            self.assertEqual(self.changes(change), ["owner/repo#3 pr merged: merged"])
+
+    def test_epc_watch_leaves_out_a_needs_attention_box_the_agents_bot_checked(self):
+        body = "## Needs attention\n\n- [ ] Pick a name\n"
+        self.host.pull(REPO, 3, "alice", draft=True, body=body, created=at(-60))
+        with self.app():
+            self.assertWaits(lambda: self.host.edit(REPO, 3, body=body.replace("[ ]", "[x]"), editor=BOT))
+            self.assertWaits(since=T0)
+
+    def test_epc_watch_leaves_out_an_item_the_agents_bot_opened(self):
+        with self.app():
+            self.assertWaits(lambda: self.host.issue(REPO, 9, BOT, title="A feature"))
+
+    def test_epc_watch_reports_the_users_reopening_of_an_item_the_agents_bot_closed(self):
+        self.host.issue(REPO, 1, "alice", created=at(-60))
+
+        def close():
+            self.host.edit(REPO, 1, state="closed")
+            self.host.event(REPO, 1, "closed", actor=BOT)
+
+        def reopen():
+            self.host.edit(REPO, 1, state="open")
+            self.host.event(REPO, 1, "reopened", actor="alice")
+
+        with self.app():
+            self.assertEqual(self.changes(close, reopen), ["owner/repo#1 issue open: reopened"])
+
+    def test_epc_watch_leaves_out_the_agents_bots_close_after_the_users_close_and_reopen_within_one_poll(self):
+        self.host.issue(REPO, 1, "alice", created=at(-60))
+
+        def close_and_reopen():
+            self.host.edit(REPO, 1, state="closed")
+            self.host.event(REPO, 1, "closed", actor="alice")
+            self.host.edit(REPO, 1, state="open")
+            self.host.event(REPO, 1, "reopened", actor="alice")
+
+        def close():
+            self.host.edit(REPO, 1, state="closed")
+            self.host.event(REPO, 1, "closed", actor=BOT)
+
+        with self.app():
+            self.assertWaits(close_and_reopen, close)
+
+    def test_epc_watch_reports_the_users_unassignment_after_the_agents_bot_assigned_the_user(self):
+        self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
+
+        def assign():
+            self.host.edit(REPO, 3, assignees=["alice"])
+            self.host.event(REPO, 3, "assigned", actor=BOT, assignee="alice")
+
+        def unassign():
+            self.host.edit(REPO, 3, assignees=[])
+            self.host.event(REPO, 3, "unassigned", actor="alice", assignee="alice")
+
+        with self.app():
+            self.assertEqual(self.changes(assign, unassign), ["owner/repo#3 pr draft: assignees none"])
+
+    def test_epc_watch_reports_the_users_ready_after_the_agents_bot_returned_a_pr_to_draft(self):
+        self.host.pull(REPO, 3, "alice", created=at(-60))
+
+        def draft():
+            self.host.edit(REPO, 3, draft=True)
+            self.host.event(REPO, 3, "convert_to_draft", actor=BOT)
+
+        def ready():
+            self.host.edit(REPO, 3, draft=False)
+            self.host.event(REPO, 3, "ready_for_review", actor="alice")
+
+        with self.app():
+            self.assertEqual(self.changes(draft, ready), ["owner/repo#3 pr open: ready"])
+
+    def test_epc_watch_reports_a_box_the_user_checked_again_after_the_agents_bot_checked_and_the_user_unchecked_it(self):
+        body = "## Needs attention\n\n- [ ] Pick a name\n"
+        checked = body.replace("[ ]", "[x]")
+        self.host.pull(REPO, 3, "alice", draft=True, body=body, created=at(-60))
+        with self.app():
+            self.assertEqual(self.changes(lambda: self.host.edit(REPO, 3, body=checked, editor=BOT),
+                                          lambda: self.host.edit(REPO, 3, body=body, editor="alice"),
+                                          lambda: self.host.edit(REPO, 3, body=checked, editor="alice")),
+                             ["owner/repo#3 pr draft: checked Pick a name"])
+
+    def test_epc_watch_reports_the_users_assignment_checked_box_and_comment(self):
+        body = "## Needs attention\n\n- [ ] Pick a name\n"
+        self.host.pull(REPO, 3, "alice", draft=True, body=body, created=at(-60))
+
+        def change():
+            self.host.edit(REPO, 3, assignees=["alice"], body=body.replace("[ ]", "[x]"), editor="alice")
+            self.host.event(REPO, 3, "assigned", actor="alice", assignee="alice")
+            self.host.comment(REPO, 3, "alice", "Named it.", self.host.now)
+
+        with self.app():
+            self.assertEqual(self.changes(change), ["owner/repo#3 pr draft: assignees alice",
+                                                    "owner/repo#3 pr draft: checked Pick a name",
+                                                    "owner/repo#3 pr draft: comment by alice"])
+
+    def test_epc_watch_reports_a_change_by_a_bot_of_another_of_the_users_apps_naming_the_bot(self):
+        self.host.bot_app("helper", "alice", number=3)
+        self.host.issue(REPO, 1, "alice", created=at(-60))
+
+        def close():
+            self.host.edit(REPO, 1, state="closed")
+            self.host.event(REPO, 1, "closed", actor="helper[bot]")
+            self.host.comment(REPO, 1, "helper[bot]", "Closed as done.", self.host.now)
+
+        with self.app():
+            self.assertEqual(self.changes(close), ["owner/repo#1 issue closed: closed by helper[bot]",
+                                                   "owner/repo#1 issue closed: comment by helper[bot]"])
+
+    def test_epc_watch_reports_finished_checks_on_a_head_the_agents_bot_pushed(self):
+        self.host.pull(REPO, 3, BOT, draft=True, created=at(-60))
+        sha = "a" * 40
+
+        def push():
+            self.host.push(REPO, 3, sha, BOT)
+            self.host.check_run(REPO, sha, "build", status="in_progress")
+
+        with self.app():
+            self.assertEqual(self.changes(push, lambda: self.host.check_run(REPO, sha, "build")),
+                             ["owner/repo#3 pr draft: checks passed (build success)"])
+
+    def test_epc_watch_without_an_app_reports_a_change_the_tokens_user_made(self):
+        self.host.issue(REPO, 1, "alice", created=at(-60))
+
+        def change():
+            self.host.edit(REPO, 1, state="closed")
+            self.host.event(REPO, 1, "closed", actor=self.host.login)
+            self.host.comment(REPO, 1, self.host.login, "Done.", self.host.now)
+
+        self.assertEqual(self.changes(change), ["owner/repo#1 issue closed: closed",
+                                                "owner/repo#1 issue closed: comment by alice"])
+
+    def test_a_bodys_edit_history_names_a_bot_editor_with_bot(self):
+        self.host.pull(REPO, 3, "alice", draft=True, body="Old.", created=at(-60))
+        self.host.edit(REPO, 3, at(-30), body="New.", editor="agents[bot]")
+        with mock.patch.dict(os.environ, self.host.env()):
+            body, edits = provider.Session(provider.GitHub(), "token").body_edits(REPO, 3)
+        self.assertEqual([(edit.time, edit.editor, edit.body) for edit in edits],
+                         [(at(-60), "alice", "Old."), (at(-30), "agents[bot]", "New.")])
 
     def test_epc_watch_exits_1_on_an_answer_without_a_date(self):
         self.host.dateless = True
