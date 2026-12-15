@@ -686,10 +686,10 @@ sys.exit(answer["status"])
         self.stamp(repo, number, time)
 
     def pull(self, repo, number, author, base="main", head="feature", head_repo=None, draft=False, merged=False,
-             sha=None, **fields):
-        """A PR; head_repo names the repo of a fork's head (default: repo); a merged PR is closed.
-        Its head commit sha (default: one of the PR's own) is committed at its creation, with no
-        checks and no workflow file."""
+             sha=None, merge_commit=None, **fields):
+        """A PR; head_repo names the repo of a fork's head (default: repo); a merged PR is closed, its
+        merge_commit_sha merge_commit. Its head commit sha (default: one of the PR's own) is committed at
+        its creation, with no checks and no workflow file."""
         if merged:
             fields["state"] = "closed"
         self.issue(repo, number, author, **fields)
@@ -702,6 +702,7 @@ sys.exit(answer["status"])
         self.answers[f"/repos/{repo}/pulls/{number}"] = self.pulls.setdefault(repo, {})[number] = {
             "number": number, "node_id": node, "draft": draft, "base": {"ref": base, "repo": {"full_name": repo}},
             "head": {"ref": head, "sha": sha, "repo": {"full_name": head_repo or repo}}, "merged_at": merged_at,
+            "merge_commit_sha": merge_commit,
             **{name: entry[name] for name in ("state", "title", "body", "user", "assignees", "milestone",
                                               "created_at", "updated_at")}}
         self.answers.setdefault(f"/repos/{repo}/pulls/{number}/reviews", [])

@@ -54,6 +54,7 @@ class Details:
     head: str  # a PR's head branch; empty for an issue
     fork: bool  # a PR whose head lives in another repo
     sha: str = ""  # a PR's head commit; empty for an issue, or a PR read from the issues list
+    merge_commit_sha: str = ""  # a merged PR's merge or squash commit; else empty
     created: str = ""  # ISO 8601 UTC
     id: int = 0  # an issue's id on the host, which its sub-issue calls take; 0 for a PR read from its pulls entry
     status: str = ""  # an issue's status, of STATUSES or past them; empty where the host gives none
@@ -793,6 +794,7 @@ class GitHub:
                        assignees=tuple(login(user) for user in issue.get("assignees") or ()),
                        milestone=milestone.get("title") or "",
                        base=((pull or {}).get("base") or {}).get("ref", ""), head=head.get("ref", ""), fork=fork,
+                       merge_commit_sha=merge_commit(pull),
                        sha=head.get("sha", ""), created=issue.get("created_at", ""), id=issue.get("id") or 0,
                        status=self.status_name(issue) if "pull_request" not in issue else "",
                        node=(pull or {}).get("node_id") or "")
@@ -813,6 +815,7 @@ class GitHub:
                        assignees=tuple(login(user) for user in pull.get("assignees") or ()),
                        milestone=(pull.get("milestone") or {}).get("title") or "",
                        base=(pull.get("base") or {}).get("ref", ""), head=head.get("ref", ""),
+                       merge_commit_sha=merge_commit(pull),
                        fork=(head.get("repo") or {}).get("full_name", "").lower() != repo.lower(),
                        sha=head.get("sha", ""), created=pull.get("created_at", ""), node=pull.get("node_id") or "")
 
@@ -904,6 +907,12 @@ def contexts(checks):
 def drafted(data):
     """Whether an API PR's title marks it a draft."""
     return (data.get("title") or "").startswith(DRAFT_PREFIX)
+
+
+def merge_commit(pull):
+    """The merge_commit_sha of a merged PR's pulls entry; empty for none or an unmerged PR."""
+    found = (pull or {}).get("merge_commit_sha") if (pull or {}).get("merged_at") else None
+    return found if isinstance(found, str) else ""
 
 
 def login(user):
