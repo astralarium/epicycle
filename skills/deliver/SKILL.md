@@ -75,10 +75,10 @@ designs; else the design skill proposes it and its acceptance goes to the user a
 warns at each checkout it adds where a repo holds no `check.commit`; on it, raise the `epc pr needs`
 item `check` per repo once the first landing opens the draft PR, proposing a `check.commit`: the
 verify skill's check, where it gives one. Where neither gives a check, skip the base check; each
-task's check and `check.merge` are the tasks' tests. Run as much at once as the files allow: every
-task whose files are disjoint from the work in flight and whose dependencies have landed starts, a
-later feature's included, its feature branch stacked on its base's head; tasks sharing a file run
-in plan order. Worktrees: a feature's `epc worktree add <n>`, a patch's `epc worktree add <branch>`;
+task's check and `check.merge` are the tasks' tests. Run as much at once as the plan allows: a
+task starts once the tasks its Goal names have landed and the waits its feature's `Depends on` sets
+for it are met; the planner judged what bears on what, and file lists and review stages decide
+nothing. Worktrees: a feature's `epc worktree add <n>`, a patch's `epc worktree add <branch>`;
 a task's `epc task start <repo>#<n>.<k>`, a patch's `epc task start <repo>#0.1 <branch>`; a fix
 task takes its line from `epc task add` first.
 
