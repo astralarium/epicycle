@@ -46,12 +46,12 @@ After editing a block in `blocks/`, copy its text between its markers in `AGENTS
 A workspace holds a project's repos and, in `.epicycle/<version>/`, each kit release they pin. A
 repo whose default branch holds no `epicycle.json` is unmanaged: it holds nothing for the kit, and
 the workspace's entry for it holds its check and checkout commands. The workspace's `AGENTS.md`,
-which the harness writes, imports each repo's `AGENTS.md`, followed for an unmanaged repo by its
-conventions note, `<ws>/.notes/unmanaged/<repo>.md`, which the deliver skill writes, and the kit's
-`conventions` block where no repo's `AGENTS.md` holds it. `epc setup` makes the current folder the
-workspace by default and adopts the repos the user picks: per repo, it opens an adoption issue in
-the repo and commits an adoption task on the feature `chore/epicycle` holding `epc install`'s files
-and the repo's check; the deliver skill takes the feature from there.
+which the harness writes, imports the kit's `conventions` block where no repo's `AGENTS.md` holds
+it, then each repo's `AGENTS.md`, followed for an unmanaged repo by its conventions note,
+`<ws>/.notes/unmanaged/<repo>.md`, which the deliver skill writes. `epc setup` makes the current
+folder the workspace by default and adopts the repos the user picks: per repo, it opens an adoption
+issue in the repo and commits an adoption task on the feature `chore/epicycle` holding
+`epc install`'s files and the repo's check; the deliver skill takes the feature from there.
 
 An adopted repo holds for the kit what follows; `epc install` writes the conventions block and
 `CLAUDE.md` where they are missing, and, in a task worktree, a missing config:

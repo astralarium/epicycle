@@ -1123,7 +1123,7 @@ def user_session(host, sessions):
 def repo_settings(workspace, repo, sessions):
     """(the Session of the code host serving repo's origin, the repo's name there, its Settings), or
     None for an origin no host serves; sessions holds a Session, or the error opening it, per host.
-    An unmanaged repo, one whose primary checkout holds no epicycle.json, takes a fork's settings alone.
+    An unmanaged repo, and one whose primary checkout is missing, takes a fork's settings alone.
     Raises provider.HostError, naming the repo, where its settings fail to read."""
     from epicycle import provider
     entry = workspace.repos[repo]
@@ -1133,7 +1133,8 @@ def repo_settings(workspace, repo, sessions):
         return None
     try:
         session = user_session(host, sessions)
-        unmanaged = not (layout.path(workspace, repo) / CONFIG).is_file()
+        primary = layout.path(workspace, repo)
+        unmanaged = harness.unmanaged(primary) or not (primary / ".git").exists()
         return session, name, session.settings(name, unmanaged)
     except provider.HostError as error:
         raise provider.HostError(f"{name}'s settings are unread: {error}") from None

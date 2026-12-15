@@ -519,7 +519,7 @@ class UnmanagedRepoTest(unittest.TestCase):
                 if line.startswith("| Conventions note:")]
         self.assertEqual(rows, ["| Conventions note: an unmanaged repo's commit, PR and merge rules, each with its source | "
                                 "`<ws>/.notes/unmanaged/<repo>.md`, written by the deliver skill | "
-                                "the repo leaves the workspace |"])
+                                "the repo adopts the kit or leaves the workspace |"])
 
     def test_development_md_states_an_unmanaged_repo_holds_nothing_for_the_kit_and_names_the_workspaces_entry_as_its_source_of_check_and_checkout(self):
         text = (ROOT / "DEVELOPMENT.md").read_text(encoding="utf-8")

@@ -504,11 +504,12 @@ class Harness:
                 return True
         return False
 
-    def block_text(self, held):
+    def block_text(self, held, block):
         """The workspace block: the kit's text, then an import of the kit tree's conventions block
         where no repo's primary AGENTS.md holds it, then of each repo's primary AGENTS.md, present
-        or not, each unmanaged repo's followed by its conventions note, present or not; the imports
-        held, those the user's text holds, left out."""
+        or not, each unmanaged repo's followed by its conventions note, present or not, and a repo's
+        whose primary checkout is missing by the note import the block holds; the imports held,
+        those the user's text holds, left out. block: the lines the workspace block holds now."""
         source = self.tree / "blocks" / f"{BLOCK}.md"
         text = (source if source.is_file() else KIT / "blocks" / f"{BLOCK}.md").read_text(encoding="utf-8")
         conventions = self.tree / "blocks" / f"{check.CONVENTIONS}.md"
@@ -516,8 +517,9 @@ class Harness:
         for repo in self.workspace.repos:
             primary = layout.path(self.workspace, repo)
             imports.append(f"@{self.rel(primary / AGENTS_MD)}")
-            if unmanaged(primary):
-                imports.append(f"@{self.rel(conventions_note(self.workspace, repo))}")
+            note = f"@{self.rel(conventions_note(self.workspace, repo))}"
+            if unmanaged(primary) or not (primary / ".git").exists() and note in block:
+                imports.append(note)
         imports = [line for line in imports if line not in held]
         return text.rstrip("\n") + "\n" + ("\n" + "\n".join(imports) + "\n" if imports else "")
 
@@ -529,7 +531,7 @@ class Harness:
         found = [b for b in check.find_blocks(AGENTS_MD, lines) if b.name == BLOCK]
         inside = {i for b in found for i in range(b.start, b.end + 1)}
         held = {word for i, line in check.outside_code(lines) if i not in inside for word in line.split()}
-        text = self.block_text(held)
+        text = self.block_text(held, {lines[i].strip() for i in inside})
         if not found:
             lines = check.with_block(lines, BLOCK, text)
         else:

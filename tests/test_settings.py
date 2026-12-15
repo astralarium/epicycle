@@ -10,7 +10,7 @@ import unittest
 import hoststub
 import test_epicycle
 from hoststub import HostStub
-from test_epicycle import EPC, KitTest
+from test_epicycle import EPC, KitTest, git
 
 REPO = "owner/consumer"
 SHA = "f" * 40
@@ -418,8 +418,12 @@ class HostSetupTest(HostCase):
                                                         f"epc host setup: made: {self.CHECKS}: ruleset 3"])
 
     def unmanaged(self):
-        """Makes the repo unmanaged: its primary checkout holds no epicycle.json."""
-        (self.ws / "main" / "consumer" / "epicycle.json").unlink()
+        """Makes the repo unmanaged, its primary checkout's HEAD holding no epicycle.json, and rewrites
+        the harness."""
+        primary = self.ws / "main" / "consumer"
+        git("rm", "-q", "epicycle.json", cwd=primary)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: leave epicycle", cwd=primary)
+        self.harness(primary)
 
     def test_epc_doctor_names_no_repository_setting_of_a_repo_without_epicycle_json(self):
         self.differing()

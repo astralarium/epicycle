@@ -308,6 +308,22 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("\n@main/app/AGENTS.md\n@main/lib/AGENTS.md\n", agents)
         self.assertNotIn("@.notes/", agents)
 
+    def test_epc_sync_drops_the_note_import_once_the_repos_default_branch_holds_epicycle_json(self):
+        ws = self.workspace()
+        self.epc("repo", "add", self.remote("lib", files={"epicycle.json": None}), cwd=ws)
+        self.assertIn("\n@main/lib/AGENTS.md\n@.notes/unmanaged/lib.md\n", (ws / "AGENTS.md").read_text())
+        source = self.dir / "lib-source"
+        (source / "epicycle.json").write_text(json.dumps({"version": "v0.9.0", "commit": COMMITS["v0.9.0"],
+                                                          "check": "true"}))
+        git("add", "epicycle.json", cwd=source)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: take epicycle", cwd=source)
+        git("push", "-q", self.dir / "lib.git", "main", cwd=source)
+        self.epc("sync", cwd=ws)
+        self.assertTrue((ws / "main/lib/epicycle.json").is_file())
+        agents = (ws / "AGENTS.md").read_text()
+        self.assertIn("\n@main/lib/AGENTS.md\n", agents)
+        self.assertNotIn("@.notes/", agents)
+
     def test_epc_sync_drops_the_import_once_an_adopted_repos_primary_holds_the_block(self):
         ws = self.workspace()
         self.assertIn(CONVENTIONS_IMPORT, (ws / "AGENTS.md").read_text())

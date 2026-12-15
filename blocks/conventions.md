@@ -40,7 +40,7 @@ no edit justifications, no debugging history.
 | Record | the epic and feature issues, PR bodies, commits, the repo's docs | never |
 | Standing note: where work stands, how to resume, record waiting for its home | one local file per epic, kept by the epic's lead, rewritten in place | each part has moved to its home |
 | Private reference: names kept out of repos, research, briefs | local notes | it is spent |
-| Conventions note: an unmanaged repo's commit, PR and merge rules, each with its source | `<ws>/.notes/unmanaged/<repo>.md`, written by the deliver skill | the repo leaves the workspace |
+| Conventions note: an unmanaged repo's commit, PR and merge rules, each with its source | `<ws>/.notes/unmanaged/<repo>.md`, written by the deliver skill | the repo adopts the kit or leaves the workspace |
 | Scratch: logs, output, drafts, probes | the session scratchpad | the session ends |
 
 Write to the record where it has a home, else to the standing note. A note points to the
