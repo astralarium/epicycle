@@ -287,7 +287,8 @@ def codex_roots_line(folder):
 
 def toml_statements(text):
     """The table headers and key/value pairs of TOML text, read loosely: comments dropped, strings
-    as written, a value through its closing bracket."""
+    as written, a value through its closing bracket; a leading byte order mark dropped."""
+    text = text.removeprefix("\ufeff")
     statements, current, depth, i = [], [], 0, 0
     while i < len(text):
         c = text[i]

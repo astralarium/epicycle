@@ -155,6 +155,15 @@ class SandboxSettingsTest(KitTest):
         doctor = self.doctor()
         self.assertNotIn("config.toml", doctor.stdout + doctor.stderr)
 
+    def test_a_codex_config_opening_with_a_byte_order_mark_and_the_sandbox_workspace_write_header_holds_the_lock_folder_its_writable_roots_holds(self):
+        text = "﻿" + roots_table(self.lock)
+        self.codex.write_text(text, encoding="utf-8")
+        result = self.install()
+        self.assertEqual(self.codex.read_text(encoding="utf-8"), text)
+        self.assertNotIn("config.toml", result.stdout + result.stderr)
+        doctor = self.doctor()
+        self.assertNotIn("config.toml", doctor.stdout + doctor.stderr)
+
     def test_a_writable_roots_line_of_another_table_leaves_the_codex_config_incomplete(self):
         line = f'to sandbox_workspace_write `writable_roots = ["{self.lock}"]`'
         for shape, text in (("a table after it", f'[sandbox_workspace_write]\nnetwork_access = true\n\n'
