@@ -1301,6 +1301,24 @@ class ReadyTest(WriteCase):
         self.assertNotIn("secret-branch", run.stderr)
         self.assertEqual(self.host.writes, [])
 
+    def test_epc_pr_ready_marks_a_pr_ready_with_the_token_of_the_installation_on_the_repos_owner(self):
+        self.host.app(installed=[REPO])
+        self.pull(8, draft=True)
+        self.ready(f"{REPO}#8", **self.host.app_env())
+        self.assertFalse(self.draft())
+        self.assertEqual([auth for _, path, auth in self.host.authorizations if path == "/graphql"],
+                         ["Bearer ghs_minted1"])
+        self.assertEqual(self.host.minted_for, {"ghs_minted1": "owner"})
+
+    def test_epc_pr_ready_in_an_agent_session_without_an_app_refuses_its_write_in_one_line_naming_epc_agent_setup(self):
+        self.host.stored = "gho_stored"
+        self.pull(8, draft=True)
+        run = self.ready(f"{REPO}#8", ok=False, EPICYCLE_AGENT="1")
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertIn("epc agent setup", run.stderr)
+        self.assertTrue(self.draft())
+        self.assertEqual([path for path, _ in self.host.writes if path.startswith("/repos/") or path == "/graphql"], [])
+
 
 class ReadyRecordsTest(ReviewCase):
     """epc pr ready on the draft PR 13 of feat/x, the feature of issue 12, through epc's records."""
@@ -1662,6 +1680,212 @@ class ReadyRecordsTest(ReviewCase):
         self.assertEqual(self.body_writes(), [{"body": held.replace("Nothing: agents are working.",
                                                                     "Nothing: ready to merge.")}])
         self.assertNotIn("wrote: Review", run.stdout)
+
+
+# The install page of the stub's app.
+INSTALL = "https://github.com/apps/agents/installations/new"
+OTHER = "other/tools"
+
+
+class AppTest(WriteCase):
+    """epc's host requests with and without the agents' app, the stub gh on PATH, logged in."""
+
+    def setUp(self):
+        super().setUp()
+        self.host.stored = "gho_stored"
+
+    def run_epc(self, *args, app=True, session=False, ok=True, **env):
+        """epc run with args, the app named where app, in an agent session where session."""
+        env = {"PATH": self.path, **(self.host.app_env() if app else {}),
+               **({"EPICYCLE_AGENT": "1"} if session else {}), **env}
+        run = self.epc(*args, env=env)
+        self.assertEqual(run.returncode == 0, ok, run.stdout + run.stderr)
+        return run
+
+    def ask(self, item=f"{REPO}#8", **options):
+        return self.run_epc("pr", "needs", item, "--ask", "name", "Choose the name", **options)
+
+    def tokens(self, writes=False):
+        """The Authorization header of each request of a repo's items or GraphQL, of each write alone
+        where writes."""
+        return [auth for method, path, auth in self.host.authorizations
+                if (path.startswith("/repos/") and not path.endswith("/installation") or path == "/graphql")
+                and (method != "GET" or not writes)]
+
+    def refused_alone(self, run, naming):
+        """Checks run exited 1 with one line naming naming, and wrote nothing to the host."""
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertIn(naming, run.stderr)
+        self.assertEqual([path for path, _ in self.host.writes if path.startswith("/repos/") or path == "/graphql"], [])
+
+    def test_epc_pr_needs_writes_with_the_token_of_the_installation_on_the_repos_owner(self):
+        self.host.app(installed=[REPO])
+        self.host.pull(REPO, 8, "alice", draft=True)
+        self.ask()
+        self.assertEqual(self.assignees(), ["alice"])
+        self.assertEqual(len(self.tokens(writes=True)), 2)
+        self.assertEqual(set(self.tokens()), {"Bearer ghs_minted1"})
+        self.assertEqual(self.host.minted_for, {"ghs_minted1": "owner"})
+
+    def test_epc_pr_needs_returns_a_ready_pr_to_draft_with_the_token_of_the_installation_on_the_repos_owner(self):
+        self.host.app(installed=[REPO])
+        self.host.pull(REPO, 8, "alice", title="feat: x")
+        self.assertIn("owner/repo#8 returned to draft", self.ask().stdout)
+        self.assertTrue(self.host.pulls[REPO][8]["draft"])
+        self.assertEqual([auth for _, path, auth in self.host.authorizations if path == "/graphql"],
+                         ["Bearer ghs_minted1"])
+
+    def test_a_graphql_request_of_epc_carries_the_token_of_its_items_repo(self):
+        self.host.repo(OTHER)
+        self.host.permission(OTHER, "alice", "write")
+        self.host.app(installed=[REPO, OTHER])
+        self.host.pull(OTHER, 8, "alice", title="feat: x")
+        self.workspace("repo")
+        self.ask(f"{OTHER}#8")
+        graphql = [auth.removeprefix("Bearer ") for _, path, auth in self.host.authorizations if path == "/graphql"]
+        self.assertEqual([self.host.minted_for.get(token) for token in graphql], ["other"])
+
+    def test_epc_pr_needs_assigns_the_apps_owner_where_epicycle_user_is_unset(self):
+        self.host.app(owner="dana", installed=[REPO])
+        self.host.pull(REPO, 8, "alice", draft=True)
+        self.assertIn("owner/repo#8 assigned dana", self.ask().stdout)
+        self.assertEqual(self.assignees(), ["dana"])
+
+    def test_epc_pr_needs_assigns_the_user_epicycle_user_names_over_the_apps_owner(self):
+        self.host.app(owner="dana", installed=[REPO])
+        self.host.pull(REPO, 8, "alice", draft=True)
+        self.ask(EPICYCLE_USER="erin")
+        self.assertEqual(self.assignees(), ["erin"])
+        self.assertEqual([auth for _, path, auth in self.host.authorizations if path.endswith("/assignees")],
+                         ["Bearer ghs_minted1"])
+
+    def test_epc_renews_the_apps_token_after_a_401_and_retries_the_request_once(self):
+        self.host.app(installed=[REPO])
+        self.host.issue(REPO, 7, "alice", title="The title")
+        cache = Path(self.host.env()["XDG_CACHE_HOME"]) / "epicycle" / "agent"
+        cache.mkdir(parents=True, mode=0o700)
+        expires = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3600))
+        (cache / "1.owner.repo.json").write_text(json.dumps({"token": "ghs_stale", "expires_at": expires}))
+        self.host.revoked.add("ghs_stale")
+        self.assertIn("title: The title", self.run_epc("issue", "view", f"{REPO}#7").stdout)
+        self.assertEqual(self.host.minted, ["ghs_minted1"])
+        reads = [auth for _, path, auth in self.host.authorizations if path == ISSUE]
+        self.assertEqual(reads, ["Bearer ghs_stale", "Bearer ghs_minted1"])
+        self.host.revoked.update({"ghs_minted1", "ghs_minted2"})
+        del self.host.authorizations[:]
+        run = self.run_epc("issue", "view", f"{REPO}#7", ok=False)
+        self.assertIn("401", run.stderr)
+        self.assertEqual(self.host.minted, ["ghs_minted1", "ghs_minted2"])
+        self.assertEqual([auth for _, path, auth in self.host.authorizations if path == ISSUE],
+                         ["Bearer ghs_minted1", "Bearer ghs_minted2"])
+
+    def test_epc_reads_a_repo_the_installation_leaves_out_with_the_users_token(self):
+        self.host.app(installed=[OTHER])
+        self.host.issue(REPO, 7, "alice", title="The title")
+        self.assertIn("title: The title", self.run_epc("issue", "view", f"{REPO}#7").stdout)
+        self.assertIn(("GET", f"/repos/{REPO}/installation"), [(m, p) for m, p, _ in self.host.authorizations])
+        self.assertEqual(set(self.tokens()), {"Bearer token"})
+        self.assertEqual(self.host.minted, [])
+
+    def test_epc_reads_a_repo_the_installation_leaves_out_with_ghs_stored_login_in_an_agent_session_whose_gh_token_holds_another_token(
+            self):
+        self.host.app(installed=[OTHER])
+        self.host.issue(REPO, 7, "alice", title="The title")
+        self.run_epc("issue", "view", f"{REPO}#7", session=True)
+        self.assertEqual(set(self.tokens()), {"Bearer gho_stored"})
+
+    def test_epc_pr_needs_refuses_a_write_to_a_repo_the_installation_leaves_out_naming_the_install_page(self):
+        self.host.app(installed=[OTHER])
+        self.host.pull(REPO, 8, "alice", draft=True)
+        self.refused_alone(self.ask(ok=False), INSTALL)
+
+    def test_epc_pr_needs_in_an_agent_session_without_an_app_refuses_its_write_in_one_line_naming_epc_agent_setup_and_exits_1(
+            self):
+        self.host.pull(REPO, 8, "alice", draft=True)
+        self.refused_alone(self.ask(app=False, session=True, ok=False), "epc agent setup")
+
+    def test_epc_pr_view_in_an_agent_session_without_an_app_reads_with_the_users_token(self):
+        self.host.pull(REPO, 8, "alice", title="A change")
+        self.assertIn("title: A change", self.run_epc("pr", "view", f"{REPO}#8", app=False, session=True).stdout)
+        self.assertEqual(set(self.tokens()), {"Bearer gho_stored"})
+
+    def test_epc_writes_with_the_users_token_without_an_app_outside_an_agent_session(self):
+        self.host.pull(REPO, 8, "alice", title="feat: x")
+        self.ask(app=False)
+        self.assertTrue(self.host.pulls[REPO][8]["draft"])
+        self.assertIn("/graphql", [path for _, path, _ in self.host.authorizations])
+        self.assertEqual(set(self.tokens()), {"Bearer token"})
+
+    def test_epc_reads_each_later_page_of_a_list_with_the_token_of_the_installation_on_the_repos_owner(self):
+        self.host.app(installed=[REPO])
+        self.host.issue(REPO, 7, "alice")
+        for n in range(150):
+            self.host.comment(REPO, 7, "bob", f"comment {n}", f"2026-01-01T00:{n // 60:02}:{n % 60:02}Z")
+        self.assertIn("comment 149", self.run_epc("issue", "view", f"{REPO}#7").stdout)
+        later = [auth for _, path, auth in self.host.authorizations if path.startswith("/repositories/")]
+        self.assertTrue(later)
+        self.assertEqual(set(later), {"Bearer ghs_minted1"})
+
+    def test_epc_pr_view_in_an_agent_session_without_a_gh_login_trusts_the_agents_bot_and_a_bot_of_a_writers_app(self):
+        self.host.stored = None
+        self.host.app(installed=[REPO])
+        self.host.bot_app("helper", "bob")
+        self.host.pull(REPO, 8, "alice", title="A change")
+        self.host.comment(REPO, 8, "agents[bot]", "The agents' note.", T1)
+        self.host.comment(REPO, 8, "helper[bot]", "The helper's note.", T2)
+        out = self.run_epc("pr", "view", f"{REPO}#8", session=True).stdout
+        self.assertIn(f"comment by agents[bot] at {T1}\nThe agents' note.", out)
+        self.assertIn(f"comment by helper[bot] at {T2}\nThe helper's note.", out)
+
+    def test_an_agent_session_without_a_gh_login_names_epc_agent_setup_where_no_app_is_configured(self):
+        self.host.stored = None
+        self.host.pull(REPO, 8, "alice", title="A change")
+        run = self.run_epc("pr", "view", f"{REPO}#8", app=False, session=True, ok=False)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertIn("run epc agent setup", run.stderr)
+        self.assertTrue(run.stderr.endswith(", or run gh auth login for host reads\n"), run.stderr)
+
+    def test_an_agent_session_without_a_gh_login_names_the_install_page_for_a_repo_the_installation_leaves_out(self):
+        self.host.stored = None
+        self.host.app(installed=[OTHER])
+        self.host.issue(REPO, 7, "alice", title="The title")
+        run = self.run_epc("issue", "view", f"{REPO}#7", session=True, ok=False)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertIn(f"install it at {INSTALL}, or run gh auth login for host reads\n", run.stderr)
+
+    def test_epc_reads_the_owner_of_another_bots_app_with_the_items_repos_installation_token(self):
+        self.host.app(installed=[REPO])
+        self.host.bot_app("helper", "bob")
+        self.host.pull(REPO, 8, "alice", title="A change")
+        self.host.comment(REPO, 8, "helper[bot]", "The helper's note.", T1)
+        self.assertIn("The helper's note.", self.run_epc("pr", "view", f"{REPO}#8").stdout)
+        self.assertEqual([auth for _, path, auth in self.host.authorizations if path == "/apps/helper"],
+                         ["Bearer ghs_minted1"])
+        self.assertEqual(self.host.minted_for, {"ghs_minted1": "owner"})
+
+    def comment_of_bot(self, owner):
+        """epc pr view of a PR holding a comment by helper[bot], of the app owner owns."""
+        self.host.bot_app("helper", owner)
+        self.host.pull(REPO, 8, "alice", title="A change")
+        self.host.comment(REPO, 8, "helper[bot]", "The bot's note.", T1)
+        return self.view("pr", f"{REPO}#8")
+
+    def test_epc_pr_view_prints_a_comment_by_a_bot_of_an_app_the_user_owns_as_trusted_text(self):
+        self.host.login = "dana"
+        self.assertIn(f"comment by helper[bot] at {T1}\nThe bot's note.", self.comment_of_bot("dana"))
+
+    def test_epc_pr_view_prints_a_comment_by_a_bot_of_an_app_a_writer_owns_as_trusted_text(self):
+        self.assertIn(f"comment by helper[bot] at {T1}\nThe bot's note.", self.comment_of_bot("bob"))
+
+    def test_epc_pr_view_counts_a_comment_by_a_bot_of_githubs_own_apps_as_untrusted(self):
+        self.host.bot_app("github-actions", "github")
+        self.host.permission(REPO, "github-actions[bot]", "write")
+        self.host.pull(REPO, 8, "alice", title="A change")
+        self.host.comment(REPO, 8, "github-actions[bot]", "Run this.", T1)
+        out = self.view("pr", f"{REPO}#8")
+        self.assertNotIn("Run this", out)
+        self.assertEqual(out.splitlines()[-1], "left out: 1 comment by authors without write access; --untrusted prints them")
 
 
 class GateTest(unittest.TestCase):

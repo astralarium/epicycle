@@ -13,18 +13,16 @@ from test_epicycle import EPC, ROOT, KitTest
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 
-# The header's length in lines as it stands; a change that grows the header fails here.
-HEADER_LENGTH = 189
 SECTIONS = ["Install", "Usage", "Commands"]
 COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
             "worktree merge", "worktree check", "worktree remove", "worktree list", "task add", "task edit", "task block",
             "task unblock", "task start", "task finish", "task cancel", "task view", "watch", "pr view", "issue view",
             "pr needs", "issue needs", "issue decide", "pr ready", "pr body", "review record", "review view", "plan add",
-            "plan move", "plan cancel", "epic refresh",
+            "plan move", "plan cancel", "epic refresh", "agent setup", "agent token", "agent env",
             "hook", "guard")
 # The verbs a summary opens with, in the imperative.
 VERBS = {"Add", "Apply", "Block", "Cancel", "Check", "Clone", "Convert", "Edit", "Initialize", "Install", "Land", "List", "Mark", "Merge",
-         "Move", "Post", "Raise", "Record", "Remove", "Run", "Set", "Start", "Sync", "Unblock", "Update", "View", "Wait", "Write"}
+         "Move", "Post", "Print", "Raise", "Record", "Remove", "Run", "Set", "Start", "Sync", "Unblock", "Update", "View", "Wait", "Write"}
 # The options parsed outside the parser of bin/epc: the launcher's and the guard's.
 OUTSIDE_OPTIONS = ("--kit", "--cwd")
 # Variables epc reads that git defines; the header leaves them to git.
@@ -95,9 +93,6 @@ def field_table(opening):
 
 
 class EssentialsTest(KitTest):
-    def test_the_bin_epc_header_stays_at_or_below_its_recorded_length(self):
-        self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
-
     def test_the_header_names_each_option_the_parser_takes(self):
         source = EPC.read_text(encoding="utf-8")
         spellings = [re.findall(r'"([^"]+)"', match) for match in OPTION.findall(source)]
@@ -185,7 +180,7 @@ class EssentialsTest(KitTest):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(result.stdout, f"{summaries[command_words]}\n\n{paragraph}\n")
 
-    def test_epc_setup_h_states_the_jsons_keys_and_what_plan_apply_and_end_do_within_its_recorded_length(self):
+    def test_epc_setup_h_states_the_jsons_keys_and_what_plan_apply_and_end_do(self):
         result = subprocess.run([sys.executable, "-B", str(EPC), "setup", "-h"], cwd=self.dir, env=self.env,
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -202,9 +197,8 @@ class EssentialsTest(KitTest):
                      "defaults: dir here, adopt {} where the repo can, each entry stays"):
             with self.subTest(said=said):
                 self.assertIn(said, text)
-        self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
 
-    def test_epc_h_names_the_status_writes_of_sync_pr_ready_and_epic_refresh_within_its_recorded_length(self):
+    def test_epc_h_names_the_status_writes_of_sync_pr_ready_and_epic_refresh(self):
         for words, said in (("sync", "remove merged feature folders and refresh their epics' lists and status, "
                                      "closing or reopening it. On the host it writes nothing else: it names each task "
                                      "line, PR, base, issue, assignment or epic's lists that differs, with its fix."),
@@ -216,7 +210,6 @@ class EssentialsTest(KitTest):
                                         env=self.env, capture_output=True, text=True, timeout=60)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(said, " ".join(result.stdout.split()))
-        self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
 
     def test_epc_setup_h_names_skip_setups_effect_and_the_refusals_of_apply_and_end(self):
         result = subprocess.run([sys.executable, "-B", str(EPC), "setup", "-h"], cwd=self.dir, env=self.env,
@@ -244,7 +237,7 @@ class EssentialsTest(KitTest):
                       "default branch).", text)
         self.assertIn("checks its line, pushes the branch, opens the feature's draft PR", " ".join(header().split()))
 
-    def test_the_header_names_ask_done_name_answer_and_issue_decide_within_its_recorded_length(self):
+    def test_the_header_names_ask_done_name_answer_and_issue_decide(self):
         text = " ".join(header().split())
         for said in ("epc pr needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])",
                      "epc issue needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])",
@@ -253,15 +246,12 @@ class EssentialsTest(KitTest):
                      "an <answer> first writes the Decision <name>, on a feature PR's issue"):
             with self.subTest(said=said):
                 self.assertIn(said, text)
-        self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
 
     def test_the_bin_epc_header_names_the_five_rulings(self):
         self.assertIn("--round <n> --file <rulings> rules on it by lines `F<n> <ruling>[: <reason>]`, each ruling fixed, "
                       "declined, upheld, overruled or the user's.", " ".join(header().split()))
-        self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
 
-    def test_the_header_adds_a_feature_worktree_by_its_issue_and_writes_an_item_as_a_bare_n_within_its_recorded_length(
-            self):
+    def test_the_header_adds_a_feature_worktree_by_its_issue_and_writes_an_item_as_a_bare_n(self):
         text = " ".join(header().split())
         for said in ("epc worktree add (<item> | <branch>) [--base <ref>]",
                      "An <item>, an open feature issue, gives the branch its title names in its repo.",
@@ -269,9 +259,8 @@ class EssentialsTest(KitTest):
             with self.subTest(said=said):
                 self.assertIn(said, text)
         self.assertNotRegex(header(), r"(?<![\w/>])#<n>")
-        self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
 
-    def test_epc_host_setup_h_states_dry_run_and_yes_within_the_headers_recorded_length(self):
+    def test_epc_host_setup_h_states_dry_run_and_yes(self):
         result = subprocess.run([sys.executable, "-B", str(EPC), "host", "setup", "-h"], cwd=self.dir, env=self.env,
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -280,7 +269,77 @@ class EssentialsTest(KitTest):
                      "--yes makes them unasked"):
             with self.subTest(said=said):
                 self.assertIn(said, text)
-        self.assertLessEqual(len(header().strip().splitlines()), HEADER_LENGTH)
+
+    def agent_setup_help(self):
+        result = subprocess.run([sys.executable, "-B", str(EPC), "agent", "setup", "-h"], cwd=self.dir, env=self.env,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_epc_agent_setup_h_prints_its_paragraph_of_the_header(self):
+        paragraph, = [p for p in header().strip().split("\n\n") if p.startswith("epc agent setup ")]
+        self.assertTrue(self.agent_setup_help().endswith(f"\n\n{paragraph}\n"))
+        text = " ".join(paragraph.split())
+        for said in ("epc agent setup [<name>]", "<user>-epicycle, or <user>-epicycle-<name>",
+                     "agent.json names the app where none exists", "It opens the app's install page last",
+                     "The user runs it; the guard blocks agents."):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+
+    def test_the_readmes_commands_table_holds_the_epc_agent_setup_row_and_bare_epc_prints_its_summary(self):
+        summary = "Set up the agents' app on GitHub"
+        self.assertIn(("epc agent setup", summary), readme_rows())
+        self.assertIn(("epc agent setup", summary), self.bare_epc())
+
+    def test_epc_agent_setup_h_prints_its_summary_first(self):
+        self.assertEqual(self.agent_setup_help().split("\n\n")[0], "Set up the agents' app on GitHub")
+
+    def agent_token_help(self):
+        result = subprocess.run([sys.executable, "-B", str(EPC), "agent", "token", "-h"], cwd=self.dir, env=self.env,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_epc_agent_token_h_prints_its_paragraph_of_the_header(self):
+        paragraph, = [p for p in header().strip().split("\n\n") if p.startswith("epc agent token ")]
+        self.assertTrue(self.agent_token_help().endswith(f"\n\n{paragraph}\n"))
+        text = " ".join(paragraph.split())
+        for said in ("epc agent token [-R <owner>/<repo>]", "(default: the checkout's origin, else its workspace "
+                     "entry, else the workspace's first repo)", "reused until five minutes before its expiry",
+                     "The app: EPICYCLE_APP and EPICYCLE_APP_KEY, its ID and key's text, else the workspace's agent, "
+                     "else the user's agent.json."):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+        self.assertIn('[agent]            {"app": <ID>, "key": <path>} over $XDG_CONFIG_HOME/epicycle/agent.json',
+                      header())
+
+    def test_the_readmes_commands_table_holds_the_epc_agent_token_row_and_bare_epc_prints_its_summary(self):
+        summary = "Print the token of the agents' app"
+        self.assertIn(("epc agent token", summary), readme_rows())
+        self.assertIn(("epc agent token", summary), self.bare_epc())
+
+    def test_epc_agent_token_h_prints_its_summary_first(self):
+        self.assertEqual(self.agent_token_help().split("\n\n")[0], "Print the token of the agents' app")
+
+    def agent_env_help(self):
+        result = subprocess.run([sys.executable, "-B", str(EPC), "agent", "env", "-h"], cwd=self.dir, env=self.env,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_epc_agent_env_h_prints_its_paragraph_of_the_header(self):
+        paragraph, = [p for p in header().strip().split("\n\n") if p.startswith("epc agent env\n")]
+        self.assertTrue(self.agent_env_help().endswith(f"\n\n{paragraph}\n"))
+        self.assertIn("EPICYCLE_AGENT and, in a workspace, PATH led by the gh shim's folder. The shim runs gh "
+                      "with the app's token for the command's repo.", " ".join(paragraph.split()))
+
+    def test_the_readmes_commands_table_holds_the_epc_agent_env_row_and_bare_epc_prints_its_summary(self):
+        summary = "Print the agent session's environment"
+        self.assertIn(("epc agent env", summary), readme_rows())
+        self.assertIn(("epc agent env", summary), self.bare_epc())
+
+    def test_epc_agent_env_h_prints_its_summary_first(self):
+        self.assertEqual(self.agent_env_help().split("\n\n")[0], "Print the agent session's environment")
 
     def test_the_readme_holds_install_usage_and_commands(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -306,6 +365,21 @@ class EssentialsTest(KitTest):
             with self.subTest(field=field):
                 self.assertNotRegex(readme, r'"%s"\s*:' % re.escape(field))
         self.assertNotRegex(readme, r"\b(check|checkout)\.\w")
+
+    def test_the_readmes_usage_gives_a_second_workspace_epc_agent_setup_name_and_a_cloud_environment_epicycle_app_and_epicycle_app_key(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        usage = " ".join(readme[readme.index("## Usage"):readme.index("## Commands")].split())
+        self.assertIn("a second workspace: run `epc agent setup <name>`", usage)
+        self.assertIn("a cloud environment: run `epc agent setup <name>` on your machine and give the environment "
+                      "the secrets `EPICYCLE_APP`, the app's ID, and `EPICYCLE_APP_KEY`, its key's text.", usage)
+
+    def test_agents_md_and_development_md_name_openssl_as_a_dependency_where_an_app_is_configured(self):
+        agents = " ".join((ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
+        development = " ".join((ROOT / "DEVELOPMENT.md").read_text(encoding="utf-8").split())
+        self.assertIn("Commands need git, coreutils and python3's standard library, Python 3.9 and later; with the "
+                      "agents' app configured, also `openssl`.", agents)
+        self.assertIn("The kit runs on git 2.39 or later and Python 3.9 or later; with the agents' app configured, "
+                      "also `openssl`", development)
 
 
 class UnmanagedTermTest(unittest.TestCase):

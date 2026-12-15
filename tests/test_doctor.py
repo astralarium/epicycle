@@ -1,7 +1,8 @@
 """epc doctor (bin/epc): one scope, the workspace, from anywhere in it.
 
 Runs against test_epicycle's fixture kit, tagged v0.9.0 and v0.10.0; each consumer is the
-primary checkout of a one-repo workspace pinning v0.9.0, installed and its harness written.
+primary checkout of a one-repo workspace pinning v0.9.0, installed and its harness written. The
+agents' app's checks run against the GitHub stub, the consumer's origin on GitHub.
 """
 
 import json
@@ -9,9 +10,12 @@ import os
 import shutil
 import sys
 import unittest
+from pathlib import Path
 
+import hoststub
 import test_epicycle
 from test_clone import snapshot
+from test_settings import REPO, HostCase
 from test_epicycle import ROOT, KitTest, block, git, git_reporting, run, with_block
 
 sys.path.insert(0, str(ROOT / "lib"))
@@ -292,6 +296,85 @@ class DoctorTest(KitTest):
                 result = self.epc(cwd, "doctor", ok=False)
                 self.assertEqual((result.stdout, result.stderr),
                                  ("", "epc doctor: runs inside a workspace; make one of this checkout: epc convert\n"))
+
+
+class AppTest(HostCase):
+    """The workspace's agents' app, the user's config naming it and its key."""
+
+    NO_APP = ("epc doctor: no agents' app; run epc agent setup, or in a cloud environment set the secrets EPICYCLE_APP "
+              "and EPICYCLE_APP_KEY\n")
+
+    def configure(self):
+        """The user's config folder, mode 700, holding agent.json and the app's key, mode 600; the key's path."""
+        folder = Path(self.env["XDG_CONFIG_HOME"]) / "epicycle"
+        folder.mkdir(mode=0o700)
+        key = folder / "agents.pem"
+        key.write_text(hoststub.app_key())
+        key.chmod(0o600)
+        (folder / "agent.json").write_text(json.dumps({"app": 1, "key": str(key)}))
+        return key
+
+    def app_lines(self, run):
+        """The lines of the run naming the agents' app, its key, its config folder or openssl."""
+        return [line for line in (run.stdout + run.stderr).splitlines()
+                if any(word in line for word in ("agents'", "app's key", "openssl"))]
+
+    def test_epc_doctor_names_a_workspace_whose_agents_have_no_app_naming_epc_agent_setup_and_exits_0(self):
+        run = self.epc(self.ws, "doctor")
+        self.assertIn(self.NO_APP, run.stdout)
+        self.assertEqual(run.stderr, "")
+
+    def test_epc_doctor_names_a_missing_key_and_fails(self):
+        key = self.configure()
+        key.unlink()
+        run = self.epc(self.ws, "doctor", ok=False)
+        self.assertIn(f"epc doctor: the app's key {key} is missing; restore it, or run epc agent setup for a new app\n",
+                      run.stderr)
+
+    def test_epc_doctor_names_a_key_wider_than_600_and_a_config_folder_wider_than_700_each_with_its_chmod_and_fails(self):
+        key = self.configure()
+        key.chmod(0o644)
+        key.parent.chmod(0o755)
+        run = self.epc(self.ws, "doctor", ok=False)
+        self.assertIn(f"epc doctor: the app's key {key} has mode 644, wider than 600; run chmod 600 {key}\n", run.stderr)
+        self.assertIn(f"epc doctor: the agents' config folder {key.parent} has mode 755, wider than 700; run chmod 700 "
+                      f"{key.parent}\n", run.stderr)
+        self.assertIn("epc doctor: 2 failed\n", run.stderr)
+
+    def test_epc_doctor_names_a_key_openssl_cannot_sign_with_and_fails(self):
+        key = self.configure()
+        key.write_text("no key\n")
+        run = self.epc(self.ws, "doctor", ok=False)
+        self.assertIn(f"epc doctor: openssl cannot sign with the app's key {key}: ", run.stderr)
+        self.env = dict(self.env, EPICYCLE_APP="1", EPICYCLE_APP_KEY="no key\n")
+        run = self.epc(self.ws, "doctor", ok=False)
+        self.assertIn("epc doctor: openssl cannot sign with the app's key EPICYCLE_APP_KEY: ", run.stderr)
+
+    def test_epc_doctor_names_openssl_missing_from_path_where_an_app_is_configured_and_leaves_it_unnamed_without_one(self):
+        tools = self.dir / "tools"
+        tools.mkdir()
+        for name, path in (("git", shutil.which("git")), ("python3", sys.executable)):
+            (tools / name).symlink_to(path)
+        self.env = dict(self.env, PATH=str(tools))
+        self.assertNotIn("openssl", self.epc(self.ws, "doctor").stdout)
+        self.configure()
+        run = self.epc(self.ws, "doctor", ok=False)
+        self.assertIn("epc doctor: signing the app's token needs openssl; install it on PATH\n", run.stderr)
+
+    def test_epc_doctor_names_a_repo_the_installation_leaves_out_with_the_install_page(self):
+        self.configure()
+        self.host.app(installed=["owner/other"])
+        run = self.epc(self.ws, "doctor")
+        self.assertEqual(self.app_lines(run), [
+            f"epc doctor: main/consumer: the agents' app agents is not installed on {REPO}; install it at "
+            "https://github.com/apps/agents/installations/new"])
+
+    def test_epc_doctor_names_no_app_problem_where_the_app_is_installed_on_every_repo(self):
+        self.configure()
+        self.host.app(installed=[REPO])
+        run = self.epc(self.ws, "doctor")
+        self.assertEqual(self.app_lines(run), [])
+        self.assertIn(f"/repos/{REPO}/installation", self.host.requests)
 
 
 if __name__ == "__main__":

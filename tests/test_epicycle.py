@@ -8,6 +8,7 @@ remote holding the tags and by file:// archives. The tags are annotated with rel
 the release workflow writes them. Each consumer is the primary checkout of a one-repo workspace.
 """
 
+import atexit
 import json
 import os
 import re
@@ -33,11 +34,21 @@ from epicycle import hooks  # noqa: E402
 KIT_BIN = ROOT / "tests" / "bin"
 
 
+# The folders of XDG_CONFIG_HOME and XDG_CACHE_HOME isolated_env names, empty at first: the tests read
+# no app of the developer's config and no token of its cache.
+XDG = Path(tempfile.mkdtemp(prefix="epicycle-xdg."))
+atexit.register(shutil.rmtree, XDG, True)
+for folder in ("config", "cache"):
+    (XDG / folder).mkdir()
+
+
 def isolated_env(environ):
-    """environ for the tests: git's and epc's variables replaced, KIT_BIN first on PATH."""
+    """environ for the tests: git's and epc's variables replaced, the XDG config and cache folders
+    XDG's, KIT_BIN first on PATH."""
     env = {k: v for k, v in environ.items()
            if not k.startswith(("GIT_", "EPICYCLE_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
     env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1",
+               XDG_CONFIG_HOME=str(XDG / "config"), XDG_CACHE_HOME=str(XDG / "cache"),
                GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.invalid",
                GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid",
                PATH=os.pathsep.join((str(KIT_BIN), environ.get("PATH", os.defpath))))

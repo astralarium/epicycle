@@ -14,10 +14,11 @@ epc setup [--plan | --apply | --end <repo>]
   restart; in the workspace it opens each adopted repo's issue and commits its task, then prints its
   action items and next step; a rerun resumes. It stops in one line at a failing checkout setup or
   check commit, or origin's chore/epicycle from a past adoption; it refuses empty stdin or stale
-  answers, naming --plan, and, like --end, a missing Python 3.9+ or gh login. Each mode stops at a
-  repo holding several open adoption issues, one GitHub leaves unread, or one it converts or adds by
-  URL holding an open adoption issue. --end <repo> ends that repo's adoption and closes its issue as
-  not planned; it refuses a repo whose PR merged, and one holding no open adoption issue.
+  answers, naming --plan, and, like --end, a missing Python 3.9+ or gh login or agents' app; it
+  refuses an adopted repo outside the app's installation. Each mode stops at a repo holding several
+  open adoption issues, one GitHub leaves unread, or one it converts or adds by URL holding an open
+  adoption issue. --end <repo> ends that repo's adoption and closes its issue as not planned; it
+  refuses a repo whose PR merged, and one holding no open adoption issue.
 
 epc init [<dir>]
   Build an empty workspace in <dir> (default: here), pinned at the newest release.
@@ -50,9 +51,9 @@ epc update [<version>]
 
 epc doctor
 epc host setup [--dry-run | --yes]
-  Doctor names each missing or stale piece of the workspace, the primary checkouts and the host
-  settings of adopted repos and forks; it writes nothing. Host setup applies those settings once
-  confirmed; --dry-run prints each change, --yes makes them unasked.
+  Doctor names each missing or stale piece of the workspace, the primary checkouts, the agents' app
+  and the host settings of adopted repos and forks; it writes nothing. Host setup applies those
+  settings once confirmed; --dry-run prints each change, --yes makes them unasked.
 
 epc worktree add (<item> | <branch>) [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
   Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers (default: all;
@@ -63,10 +64,11 @@ epc worktree add (<item> | <branch>) [--base <ref>] [--repo <name>[,…]]… [--
 
 epc worktree merge [--continue | --abort] <feature branch> [<base>] [--repo <name>]
 epc worktree check <branch> [--repo <name>[,…]]…
-  Land a checked merge of <base> (default: the PR's base, else the feature's) through a task folder;
-  on a conflict, commit the resolution and rerun with --continue, or drop the merge with --abort.
-  It pushes the branch and removes the task folder; a failure leaves it as is. Check runs check.merge
-  in each feature worktree of <branch> (default: each repo's), clean and on it, recording its head.
+  Land a checked merge of <base> (default: the PR's base, else the feature's) in a task folder; on a
+  conflict, commit the resolution and rerun with --continue, or drop it with --abort. It commits and
+  pushes as finish does, then removes the task folder; a failure keeps it. A rerun pushes a landed
+  merge origin lacks. Check runs check.merge in each feature worktree of <branch> (default: each
+  repo's), clean and on it, recording its head.
 
 epc worktree remove (<branch>... | <task> [<branch>])
   Remove each feature folder, or the task folder, with its peers and branch, a patch's `<repo>#0.1`
@@ -83,14 +85,16 @@ epc task view <task> [<branch>]
   Add lists a Planned task after --after's, else the last, with --file's section; edit rewrites it.
   Block sets its line `Blocked by <item>`; unblock clears it. View prints its line, section, base,
   worktree, branch, range since its last review round, rulings and Decisions of its feature and
-  epic; a checked task's commit; a patch's PR and the Decisions of the epic the PR names.
-  Start adds `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>` from
-  the head of the branch its issue's title names, its line In progress. Finish lands it as one
-  checked commit of <message> with `Task: <task>`, checks its line, pushes the branch, opens the
-  feature's draft PR and removes the task folder; for a landed task it lands nothing and redoes
-  those steps left undone. Cancel drops the task folder and branch with their work and strikes its
-  line, `Cancelled: <reason>`. A patch's `<repo>#0.1` takes its <branch>. Its first finish opens its
-  PR with --file's sections, as pr body writes them, and --epic's Epic line; its cancel drops the
+  epic; a checked task's commit; a patch's PR and the Decisions of the epic the PR names. Start adds
+  `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>` from the head of
+  the branch its issue's title names, its line In progress. Finish lands it as one checked commit of
+  <message> with `Task: <task>`, checks its line, pushes the branch, opens the feature's draft PR
+  and removes the task folder; for a landed task it lands nothing and redoes those steps left
+  undone. With the agents' app, the commit's author is its bot and a push to github.com carries its
+  token over HTTPS; in an agent session (EPICYCLE_AGENT) without it, push and host steps wait and
+  finish exits 1. Cancel drops the task folder and branch with their work and strikes its line,
+  `Cancelled: <reason>`. A patch's `<repo>#0.1` takes its <branch>. Its first finish opens its PR
+  with --file's sections, as pr body writes them, and --epic's Epic line; its cancel drops the
   patch, commenting the reason on its PR closed unmerged.
 
 epc worktree list
@@ -103,8 +107,8 @@ epc watch [--pr <item>...] [-R <owner>/<repo>] [--since <time>]
 
 epc pr view <item> [-R <owner>/<repo>] [--untrusted]
 epc issue view <item> [-R <owner>/<repo>] [--untrusted]
-  Print <item> with its comments and reviews. Text by authors without write access is counted;
-  --untrusted prints it fenced.
+  Print <item> with its comments and reviews. Text by authors besides writers, the user and bots of
+  their apps is counted; --untrusted prints it fenced.
 
 epc pr needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])
 epc issue needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])
@@ -151,16 +155,37 @@ epc epic refresh <item> [-R <owner>/<repo>]
   Rewrite the epic's lists, its features with their PRs and its milestones' other open issues, and
   its status: In progress at a first task, Backlog features Todo; Done, closing it, once all merged.
 
+epc agent setup [<name>]
+  Create the agents' app on the user's GitHub account through GitHub's manifest flow in the browser:
+  <user>-epicycle, or <user>-epicycle-<name> for another workspace or a cloud environment. Its key
+  goes to $XDG_CONFIG_HOME/epicycle/<slug>.pem, mode 600, in a folder of mode 700; agent.json names
+  the app where none exists, else setup prints its ID and key path for a workspace's agent field or
+  the cloud secrets. It opens the app's install page last: install it on the workspace's repos. The
+  user runs it; the guard blocks agents.
+
+epc agent token [-R <owner>/<repo>]
+  Print the token of the agents' app for the repo (default: the checkout's origin, else its
+  workspace entry, else the workspace's first repo), reused until five minutes before its expiry.
+  The app: EPICYCLE_APP and EPICYCLE_APP_KEY, its ID and key's text, else the workspace's agent,
+  else the user's agent.json. epc's host requests take its token, the user's for a read of a repo
+  it leaves out; an agent session without it writes nothing to the host.
+
+epc agent env
+  Print an agent session's exports, which the workspace's Claude settings load at its start:
+  EPICYCLE_AGENT and, in a workspace, PATH led by the gh shim's folder. The shim runs gh with the
+  app's token for the command's repo.
+
 epc hook <name> [<git's arguments>]
   Run the kit's git hook <name>; the hook shims call it.
 
 epc guard < <PreToolUse payload>
 epc guard --cwd <dir> -- <command>
   Judge an agent's command from its pre-command hook: exit 0 allows it, 2 blocks it with the
-  reason on stderr. A command's target is a literal cd, pushd or git -C ahead of it, else the
-  session's directory; a target outside every workspace passes, but for a linked worktree of a
-  workspace's repo, and an unresolved target is guarded. A workspace whose epicycle.json or pin
-  fails passes every command with a warning; the guard failing to run blocks.
+  reason on stderr. --cwd takes <command> as one quoted argument; split words block. A command's
+  target is a literal cd, pushd or git -C ahead of it, else the session's directory; a target
+  outside every workspace passes, but for a linked worktree of a workspace's repo, and an
+  unresolved target is guarded. A workspace whose epicycle.json or pin fails passes every command
+  with a warning; the guard failing to run blocks.
 
 An <item> is <n>, <owner>/<repo>#<n> or its URL, on GitHub. A <task> is `<repo>#<n>.<k>`:
 task `<k>` of the repo's feature issue `<n>`. A <version> is a release, a tag vMAJOR.MINOR.PATCH
@@ -183,11 +208,14 @@ The workspace's `epicycle.json`, in its folder:
     [check]          as a checkout's, for a repo without `epicycle.json`
     [checkout]       as a checkout's, for a repo without `epicycle.json`
   [version, commit]  the workspace's pin; version main runs the kit's primary checkout in place
+  [agent]            {"app": <ID>, "key": <path>} over $XDG_CONFIG_HOME/epicycle/agent.json
 
 Environment: EPICYCLE_REMOTE (kit git URL), EPICYCLE_ARCHIVE (archive URL with {commit}),
-EPICYCLE_CACHE (cache folder; default: ${XDG_CACHE_HOME:-~/.cache}/epicycle), GH_TOKEN (default:
-`gh auth token`), EPICYCLE_GITHUB_API (API base URL), EPICYCLE_USER (default: the token's login);
-setup's restart step reads CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, CODEX_SESSION_ID and CODEX_THREAD_ID.
+EPICYCLE_CACHE (cache folder; default: ${XDG_CACHE_HOME:-~/.cache}/epicycle), EPICYCLE_GITHUB_API
+(API base URL), EPICYCLE_GITHUB_GIT (push base URL; default https://github.com), GH_TOKEN (the
+user's token; default, and in an agent session: `gh auth token`), EPICYCLE_USER (default: the
+agents' app's owner, else the token's login); setup's restart step reads CLAUDECODE,
+CLAUDE_CODE_ENTRYPOINT, CODEX_SESSION_ID and CODEX_THREAD_ID.
 """
 
 import os
@@ -237,6 +265,9 @@ SUMMARIES = (
     (("plan move",), "Move a feature to an epic or the backlog"),
     (("plan cancel",), "Cancel a feature"),
     (("epic refresh",), "Update epic status"),
+    (("agent setup",), "Set up the agents' app on GitHub"),
+    (("agent token",), "Print the token of the agents' app"),
+    (("agent env",), "Print the agent session's environment"),
     (("hook", "guard"), "Run git hooks and agent guard"),
 )
 
@@ -1050,7 +1081,7 @@ def repo_settings(workspace, repo, sessions):
         return None
     if host.name not in sessions:
         try:
-            sessions[host.name] = provider.session_of(host)
+            sessions[host.name] = provider.user_session(host)
         except provider.HostError as error:
             sessions[host.name] = str(error)
     try:
@@ -1111,6 +1142,8 @@ def host_setup(dry_run, yes=False):
             print(f"epc host setup: {line}")
         for change in found.changes:
             print(f"epc host setup: {change.line}")
+            if change.note:
+                print(f"epc host setup: {change.note}")
         if found.changes:
             planned.append((session, name, found.changes))
     count = sum(len(changes) for _, _, changes in planned)
@@ -1144,8 +1177,8 @@ def host_setup(dry_run, yes=False):
 
 def workspace_doctor(workspace):
     """(problems, notices) of the workspace: its config, pin, version folder and harness; each repo's
-    primary checkout, its shims and the kit copy's leftovers and its settings on the code host; repos
-    pinned at another version than the workspace; unused version folders."""
+    primary checkout, its shims and the kit copy's leftovers and its settings on the code host; the
+    agents' app; repos pinned at another version than the workspace; unused version folders."""
     workspace = layout.Workspace(Path(workspace.root).resolve(), workspace.repos, workspace.version,
                                  workspace.commit)
     problems, tree = workspace_pin_problems(workspace)
@@ -1187,8 +1220,22 @@ def workspace_doctor(workspace):
         problems += leftovers(primary, rel)
         problems += moved_worktrees(workspace, repo, rel)
         notices += settings_lines(workspace, repo, rel, sessions)
-    notices += unused_versions(workspace)
+    found = app_lines(workspace)
+    problems += found[0]
+    notices += found[1] + unused_versions(workspace)
     return problems, notices
+
+
+def app_lines(workspace):
+    """(problems, notices) of the agents' app, for a workspace holding a repo whose origin is on GitHub."""
+    from epicycle import agent, provider
+    repos = []
+    for repo, entry in workspace.repos.items():
+        host, name = provider.provider(kit_config.origin(entry)) if not kit_config.repo_problems(repo, entry) \
+            else (None, None)
+        if host is provider.PROVIDERS[0]:
+            repos.append((Path(os.path.relpath(layout.path(workspace, repo), workspace.root)).as_posix(), name))
+    return agent.doctor(workspace.root, repos) if repos else ([], [])
 
 
 def report(problems, notices, ok):
@@ -1268,7 +1315,8 @@ class Parser(argparse.ArgumentParser):
 
 
 # The commands that change nothing; each other one refuses a git below kit_config.GIT_FLOOR.
-READ_ONLY = ("doctor", "watch", "worktree list", "task view", "pr view", "issue view", "review view")
+READ_ONLY = ("doctor", "watch", "worktree list", "task view", "pr view", "issue view", "review view", "agent token",
+             "agent env")
 
 
 def main():
@@ -1411,8 +1459,27 @@ def main():
     sub = commands.add_parser("epic").add_subparsers(dest="action", required=True).add_parser("refresh")
     sub.add_argument("item")
     sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
+    actions = commands.add_parser("agent").add_subparsers(dest="action", required=True)
+    actions.add_parser("setup").add_argument("name", nargs="?")
+    actions.add_parser("token").add_argument("-R", "--repo", metavar="OWNER/REPO")
+    actions.add_parser("env")
     args = parser.parse_args()
     label = " ".join(filter(None, (args.command, getattr(args, "action", None))))
+    return refused_writes(label, dispatch(args, label))
+
+
+def refused_writes(label, status):
+    """status, or 1 after a command that exited 0 past a host write the agents' app's tokens refused,
+    printing that refusal."""
+    agent = sys.modules.get("epicycle.agent")
+    if status == 0 and agent is not None and agent.REFUSED:
+        refuse(label, agent.REFUSED[0])
+        return 1
+    return status
+
+
+def dispatch(args, label):
+    """Runs the command args names, label its words; the exit status."""
     try:
         if label not in READ_ONLY:
             kit_config.require_git()
@@ -1495,6 +1562,13 @@ def main():
                 return epic.main(args.item, args.repo)
             except items.Failure as error:
                 raise Failure(str(error)) from None
+        if args.command == "agent":
+            from epicycle import agent
+            if args.action == "env":
+                return agent.env(Path.cwd())
+            if args.action == "setup":
+                return agent.setup(args.name)
+            return agent.main(args.repo, Path.cwd())
         if args.command == "doctor":
             return doctor()
         if args.command == "host":

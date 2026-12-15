@@ -438,6 +438,40 @@ class TrackingTest(HostCase):
         self.assertEqual(self.body(), "## Tasks\n\n- [ ] repo#18.1 First: In progress (`task/feat/x/repo-18.1`)")
         self.assertEqual(self.host.writes, [])
 
+    def test_epc_task_start_in_an_agent_session_without_an_app_adds_the_task_worktree_names_epc_agent_setup_in_one_line_and_exits_1(
+            self):
+        self.workspace("repo")
+        self.feature_issue()
+        self.epc("worktree", "add", "feat/x")
+        stubs = self.ws / ".stubs"
+        stubs.mkdir()
+        self.host.cli(stubs)
+        self.host.stored = "gho_stored"
+        run = self.epc("task", "start", "repo#18.1", "feat/x", ok=False,
+                       env={"EPICYCLE_AGENT": "1", "PATH": f"{stubs}{os.pathsep}{ENV['PATH']}"})
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertIn("epc agent setup", run.stderr)
+        self.assertNotIn("rerun", run.stdout)
+        self.assertTrue((self.ws / ".tasks" / "feat-x" / "repo-18.1" / "repo").is_dir())
+        self.assertEqual(self.body(), "## Tasks\n\n- [ ] repo#18.1 First: Planned")
+
+    def test_epc_sync_tracks_a_feature_issue_the_agents_bot_opened(self):
+        self.host.app(installed=[REPO, LIB])
+        self.workspace("repo")
+        self.feature_issue(author="agents[bot]")
+        self.task()
+        self.host.down()
+        self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first")
+        self.host.down(False)
+        self.host.pull(REPO, 40, "alice", head="feat/x", body="- Closes #18", draft=True)
+        del self.host.authorizations[:]
+        run = self.epc("sync", env=self.host.app_env())
+        self.assertIn(self.unchecked("repo#18.1", self.landed()), run.stdout)
+        self.assertEqual({auth for _, path, auth in self.host.authorizations
+                          if path.startswith(f"/repos/{REPO}/") and not path.endswith("/installation")},
+                         {"Bearer ghs_minted1"})
+
     def test_epc_sync_names_a_pushed_landed_task_with_its_line_unchecked_and_no_pr_in_one_line_with_one_fix(self):
         self.workspace("repo")
         self.feature_issue()

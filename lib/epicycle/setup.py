@@ -12,6 +12,8 @@ no part of the state. The answers:
   repos.<name>.adopt      false: the repo stays unmanaged; an object: its keys go in the
                           adoption's epicycle.json; default: {} where the repo can adopt
   repos.<name>.skip_setup true: commit checkout.setup unrun
+The plan opens with the install page of each adopted repo the agents' app's installation leaves out;
+--apply refuses while one is left out.
 
 --apply runs each step still missing, so a rerun resumes. Outside a workspace: epc init or epc
 convert --worktrees, epc repo add per URL, the moves, then the step restarting the agent session in
@@ -21,12 +23,12 @@ install's files and its check. Setup ends there; the deliver skill reviews and l
 failing checkout setup or check commit stops in one line. The merge closes the repo's adoption issue;
 then epc sync fast-forwards its primary checkout. It closes with the action items and the next step.
 
-Each mode first checks Python 3.9 or later and gh, on PATH and logged in: plain setup and --plan
-list what is missing and stop; --apply and --end refuse, naming the first. Each mode prints the
-repos' status and stops where a repo holds several open adoption issues; the user decides which
-adoption stays. It also stops where GitHub leaves a repo's adoption issues or PRs unread, and where a
-repo it converts or adds by URL, not set up, holds an open adoption issue: an adoption begun in another
-workspace.
+Each mode first checks Python 3.9 or later, gh, on PATH and logged in, and the agents' app: plain
+setup and --plan list what is missing and stop; --apply and --end refuse, naming the first. Each mode
+prints the repos' status and stops where a repo holds several open adoption issues; the user decides
+which adoption stays. It also stops where GitHub leaves a repo's adoption issues or PRs unread, and
+where a repo it converts or adds by URL, not set up, holds an open adoption issue: an adoption begun in
+another workspace.
 
 --end <repo> ends that repo's adoption and closes its issue as not planned: it closes the repo's PR,
 strikes its task lines, `Cancelled: adoption ended`, removes its worktrees and local branches. It
@@ -50,7 +52,7 @@ import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import body, config, launcher, layout, provider, tracking, workspace, worktree
+from . import agent, body, config, launcher, layout, provider, tracking, workspace, worktree
 
 # The feature adopting the repos.
 FEATURE = "chore/epicycle"
@@ -198,6 +200,8 @@ DOCTOR = {
     "unread": re.compile(r"settings (are )?unread"),  # repo_settings, unread_lines: settings left unread
     "admin": re.compile(r"admin access reads them"),  # unread_lines: settings unread for want of admin access
     "no check": re.compile(r"holds no check"),  # config.no_check: a repo without check.commit
+    "not installed": re.compile(r"the agents' app \S+ is not installed on "),  # agent.not_installed
+    "secret": re.compile(r"'s Actions secret .*; move it to an environment"),  # provider's secret_line
 }
 # (command, the doctor line it fixes): the fixes --apply runs at the root.
 FIXES = (("epc sync", DOCTOR["sync"]), ("epc install", DOCTOR["install"]))
@@ -388,15 +392,22 @@ def adopt_commands(adopt):
 
 
 class Host:
-    """GitHub as setup reads it: gh on PATH, a Session where a token is at hand."""
+    """GitHub as setup reads it: gh on PATH past the shim's folder, a Session where the user's token is at
+    hand: the agents' app's, else, for a broken app, which the prerequisites name, the user's alone; and
+    user_session, the user's Session, reading a repo's write access, which an installation token's answer
+    leaves false."""
 
     def __init__(self):
-        self.gh = shutil.which("gh") is not None
+        self.gh = shutil.which("gh", path=provider.cli_env()["PATH"]) is not None
         self.github = provider.PROVIDERS[0]
         try:
             self.session = provider.session_of(self.github)
+            self.user_session = provider.Session(self.github, self.session.tokens.user_token())
         except provider.HostError:
-            self.session = None
+            try:
+                self.session = self.user_session = provider.user_session(self.github)
+            except provider.HostError:
+                self.session = self.user_session = None
 
     def offer(self, url):
         """(the status of the repo at url that takes no adoption offer, why the host went unread), each
@@ -408,7 +419,7 @@ class Host:
         if host is None:
             return OFF_GITHUB, None
         try:
-            data = self.session.repo(name)
+            data = self.user_session.repo(name)
             if host.fork(data):
                 return FORK, None
             if not host.pushes(data):
@@ -452,24 +463,28 @@ class Host:
         return (found[-1] if found else None), None
 
 
-def prerequisite_lines(host, python=tuple(sys.version_info[:2])):
+def prerequisite_lines(host, cwd, python=tuple(sys.version_info[:2])):
     """One status line per prerequisite missing or too old, each naming its fix: Python at
-    PYTHON_FLOOR, gh on PATH and logged in, its token accepted. bin/epc refuses a git below
-    config.GIT_FLOOR first."""
+    PYTHON_FLOOR, gh on PATH and logged in, its token accepted, the agents' app of the workspace
+    holding cwd. bin/epc refuses a git below config.GIT_FLOOR first."""
     floor = ".".join(map(str, PYTHON_FLOOR))
     out = []
     if python < PYTHON_FLOOR:
         out.append(f"python3: {'.'.join(map(str, python))}, below {floor}; install Python {floor} or later")
+    return out + list(filter(None, [gh_line(host), agent.app_problem(cwd)]))
+
+
+def gh_line(host):
+    """The status line of gh missing, logged out or its login unread; None where it is logged in."""
     if not host.gh:
-        out.append(f"gh: not found; install it from {GH_INSTALL}, then run gh auth login")
-        return out
+        return f"gh: not found; install it from {GH_INSTALL}, then run gh auth login"
     try:
         if host.session is not None and host.session.token_user is not None:
-            return out
+            return None
     except provider.HostError as error:
         if error.status != 401:
-            return out + [f"gh: its login went unread: {error}; run epc setup once GitHub answers"]
-    return out + ["gh: logged out; run gh auth login"]
+            return f"gh: its login went unread: {error}; run epc setup once GitHub answers"
+    return "gh: logged out; run gh auth login"
 
 
 def web_url(details):
@@ -689,6 +704,8 @@ class Doctor:
     # the unmanaged repos' primary folders, which adoption gives a check
     unmanaged: list = field(default_factory=list)
     names: dict = field(default_factory=dict)  # each repo's name by its primary folder
+    # the repos whose missing installation of the agents' app the plan names itself
+    installs: list = field(default_factory=list)
 
     @property
     def passed(self):
@@ -708,10 +725,15 @@ class Doctor:
         return line.split(":", 1)[0] in self.unmanaged and bool(DOCTOR["no check"].search(line))
 
     def items(self):
-        """The lines no fix covers, settings lines and unmanaged repos' missing checks aside, each the
-        agent's item."""
-        return [line for line in self.problems + self.notices
-                if not self.fixed(line) and not self.on_settings(line) and not self.adopts(line)]
+        """The lines no fix covers, settings lines, unmanaged repos' missing checks, secrets and the agents'
+        app's installations aside, each the agent's item."""
+        return [line for line in self.problems + self.notices if not self.fixed(line) and not self.on_settings(line)
+                and not self.adopts(line) and not DOCTOR["secret"].search(line)
+                and not DOCTOR["not installed"].search(line)]
+
+    def secrets(self):
+        """The lines naming an Actions secret a workflow on another branch reads: the user's to move."""
+        return [line for line in self.notices if DOCTOR["secret"].search(line)]
 
     @staticmethod
     def on_settings(line):
@@ -734,23 +756,27 @@ class Doctor:
         return [name for name in self.repos_of("differs") if name not in unread]
 
     def user_items(self):
-        """The user's items: epc host setup for each repo whose settings want admin access to read."""
-        return [f"{name}'s settings unread without admin access: an admin runs epc host setup" for name in self.unread()]
+        """The user's items: epc host setup for each repo whose settings want admin access to read, then
+        each secret to move."""
+        return [f"{name}'s settings unread without admin access: an admin runs epc host setup"
+                for name in self.unread()] + self.secrets()
 
     def settings_items(self):
         """The agent's items: epc host setup for each repo whose settings differ, on the user's word."""
         return [f"{settings_step([name])}, on the user's word" for name in self.settings()]
 
     def shown(self):
-        """The lines setup relays: each but an unmanaged repo's missing check and settings left unread
-        for a reason other than admin access."""
+        """The lines setup relays: each but an unmanaged repo's missing check, settings left unread for a
+        reason other than admin access and the missing installations the plan names."""
         return [line for line in self.problems + self.notices if not self.adopts(line)
-                and (not DOCTOR["unread"].search(line) or DOCTOR["admin"].search(line))]
+                and (not DOCTOR["unread"].search(line) or DOCTOR["admin"].search(line))
+                and not (DOCTOR["not installed"].search(line)
+                         and self.names.get(line.split(":", 1)[0]) in self.installs)]
 
     @property
     def pending(self):
         """Whether a fix or an item waits."""
-        return bool(self.fixes() or self.items() or self.settings() or self.unread())
+        return bool(self.fixes() or self.items() or self.settings() or self.unread() or self.secrets())
 
 
 def run_doctor(held):
@@ -1187,9 +1213,11 @@ def resolved(state, answers, repos):
     return defaults(state, repos, answers)
 
 
-def plan_closing(state, repos, answers, held=(), pending=True):
+def plan_closing(state, repos, answers, held=(), pending=True, install=False):
     """The line closing a plan: the user's confirmation and the --apply command where --apply has steps
-    pending, else the next step."""
+    pending or install, the agents' app's install, waits; else the next step."""
+    if install:
+        return [confirm_line(answers, held, install)]
     line = closing(state, repos, answers, PLAN, held=held)
     if line and line.startswith(CONFIRM):
         return [line]
@@ -1243,11 +1271,42 @@ def plan_lines(state, answers, repos, env):
     found = refusals(state)
     if found:
         return out + [f"  {step}" for step in steps] + refusal_lines(found) + [closing(state, repos, answers, PLAN)]
-    steps += add_steps(root, repos)
-    steps += move_steps(state, answers)
+    install = install_steps(state, repos, answers)
+    steps = install + steps + add_steps(root, repos) + move_steps(state, answers)
     steps.append(f"{restart(env, root, state.folder)} the command below")
     steps += adoption_steps(state, repos, answers)
-    return out + [f"  {step}" for step in steps] + plan_closing(state, repos, answers)
+    return out + [f"  {step}" for step in steps] + plan_closing(state, repos, answers, install=bool(install))
+
+
+def install_steps(state, repos, answers):
+    """The plan's steps installing the agents' app on each adopted repo its installation leaves out."""
+    slug, left = uninstalled(state, repos, answers.adopted)
+    return [f"first, the user installs the agents' app {slug} on {repo}: {agent.install_page(slug)}" for repo in left]
+
+
+def check_installed(state, repos, answers):
+    """Refuses while the agents' app's installation leaves out an adopted repo."""
+    slug, left = uninstalled(state, repos, answers.adopted)
+    if left:
+        raise Failure(f"{agent.not_installed(slug, joined(left))}, then run {AGAIN}")
+
+
+def uninstalled(state, repos, names):
+    """(the agents' app's slug, the owner/repo of each repo of names on GitHub its installation leaves
+    out); stops where the app fails or GitHub leaves it or an installation unread."""
+    found = [provider.provider(repo.url or "") for repo in repos if repo.name in names]
+    on = [name for host, name in found if host is provider.PROVIDERS[0]]
+    if not on:
+        return None, []
+    try:
+        return agent.uninstalled(state.folder, on)
+    except agent.Failure as error:
+        if error.status in (200, 401):
+            raise Failure(str(error)) from None
+        reason = str(error)
+    except provider.HostError as error:
+        reason = agent.answer(error)
+    raise Failure(UNREAD.format(reasons=f"the agents' app's installations are unread on GitHub: {reason}"))
 
 
 def move_steps(state, answers):
@@ -1291,11 +1350,13 @@ def workspace_plan_lines(state, answers, repos):
     """Every step --apply takes in the workspace, then the closing line: the user's confirmation
     where nothing of the adoption ran yet; else the next step's command."""
     root = state.folder
+    state.doctor.installs = answers.adopted
     out = found_lines(state, repos)
     out.append("the plan:")
     adopting = working(repos, answers.adopted)
     held = blocked(state, adopting)
-    steps = [f"first, the user {delete_item(repo, 'deletes')}" for repo in held]
+    install = install_steps(state, repos, answers)
+    steps = install + [f"first, the user {delete_item(repo, 'deletes')}" for repo in held]
     if state.update:
         steps.append(f"epc update: pin {state.update}, from {state.workspace.version}")
     steps += add_steps(root, repos) + move_steps(state, answers)
@@ -1308,7 +1369,7 @@ def workspace_plan_lines(state, answers, repos):
     pending = bool(state.update or add_steps(root, repos) or moves_of(state, answers, PLAN)[0] or state.doctor.fixes()
                    or any(repo.stage == MERGED for repo in repos)
                    or any(unbuilt(repo, answers) for repo in adopting))
-    return out + [f"  {step}" for step in steps] + plan_closing(state, repos, answers, held, pending)
+    return out + [f"  {step}" for step in steps] + plan_closing(state, repos, answers, held, pending, bool(install))
 
 
 # --- the building -----------------------------------------------------------------------------
@@ -1390,6 +1451,7 @@ def apply(state, given, repos, env):
         add_and_move(built, given, moves_of(state, given, APPLY)[0], AGAIN)
         return [f"found: {built}, {WORKSPACE}", resume_line(env, built, folder, given)]
     check_answers(state, given, repos, APPLY)
+    check_installed(state, repos, given)
     found = refusals(state)
     if found:
         return found_lines(state, repos) + refusal_lines(found) + [closing(state, repos, given, APPLY)]
@@ -1410,6 +1472,7 @@ def apply_workspace(held, state, repos, given, host):
     commit; then the action items. Each re-read stops where stop_at_issues does."""
     answers = replace(given, dir=None)
     check_answers(state, answers, repos, APPLY)
+    check_installed(state, repos, answers)
     moves, elsewhere = moves_of(state, answers, APPLY)
     add_and_move(state.folder, answers, moves, AGAIN)
     answers = replace(answers, move={})
@@ -1646,7 +1709,8 @@ def delete_item(repo, verb="delete"):
 
 def item_lines(state, repos):
     """The action items in a workspace: the user's (a closed PR's reopening, settings wanting admin
-    access to read), then the agent's (settings that differ, doctor's lines no step covers)."""
+    access to read, secrets to move), then the agent's (settings that differ, doctor's lines no step
+    covers)."""
     if state.doctor is None:
         return []
     user = [repo.filled(REOPEN_ITEM) for repo in repos if repo.stage == CLOSED]
@@ -1662,10 +1726,11 @@ def deletion(held):
     return f"the user deletes the remote branch {FEATURE} of {', '.join(repo.name for repo in held)}"
 
 
-def confirm_line(answers, held=()):
-    """The line closing a plan for the user's confirmation, and the deletion of the remote branch of
-    the repos held, then the --apply command."""
-    then = f"they confirm and {deletion(held)}" if held else "they confirm"
+def confirm_line(answers, held=(), install=False):
+    """The line closing a plan for the user's confirmation, after the agents' app's install where
+    install, and the deletion of the remote branch of the repos held, then the --apply command."""
+    then = "they install the agents' app and confirm" if install else "they confirm"
+    then += f" and {deletion(held)}" if held else ""
     return f"{CONFIRM} {then}, run:\n{apply_command(answers)}"
 
 
@@ -1703,7 +1768,7 @@ def closing(state, repos, answers, mode, asked=(), held=()):
         return f"Next, act on the agent's items, then run {command}"
     if state.doctor.settings():
         return f"Next, on the user's word, {settings_step(state.doctor.settings())}"
-    if state.doctor.unread():
+    if state.doctor.unread() or state.doctor.secrets():
         return f"Next, once the user acts on their items, run {command}"
     if settled(state, repos):
         return None
@@ -1813,7 +1878,7 @@ def main(args, cwd=None, env=None):
     cwd = Path(cwd or Path.cwd()).resolve()
     env = os.environ if env is None else env
     host = Host()
-    missing = prerequisite_lines(host)
+    missing = prerequisite_lines(host, cwd)
     if missing and (args.apply or args.end):
         raise Failure(missing[0])
     if missing:

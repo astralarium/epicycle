@@ -53,7 +53,7 @@ import shlex
 import subprocess
 import sys
 
-from . import body, config, epic, items, layout, membership, provider
+from . import agent, body, config, epic, items, layout, membership, provider
 from .branches import default_base, has_ref, task_branch
 from .layout import TASK
 from .workspace import Failure, git
@@ -318,6 +318,9 @@ def unread(branch, error, then):
 
 
 def unwritten(issue, task, error, rerun):
+    """The line of task's line left unwritten; none for a refused write, which epc names on stderr."""
+    if str(error) in agent.REFUSED:
+        return
     print(f"{issue.reference}: task {task}'s line went unwritten: {error}; rerun {rerun}")
     sys.stdout.flush()
 
