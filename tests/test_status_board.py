@@ -70,6 +70,35 @@ class StatusBoardTest(unittest.TestCase):
         for name in filter(None, tracked):
             self.assertNotIn("action-needed", (ROOT / name).read_text(encoding="utf-8", errors="replace"), name)
 
+    def test_the_readmes_usage_has_the_user_approve_a_ready_pr_the_app_opened_then_merge_it_and_merge_a_pr_of_their_own_through_the_merge_boxs_bypass(
+            self):
+        usage = section(flat(ROOT / "README.md"), "Usage")
+        for text in ("a ready PR your app opened takes your approval, then your merge.",
+                     "A PR you opened yourself merges through the merge box's bypass."):
+            self.assertIn(text, usage)
+
+    def test_the_readmes_usage_has_the_user_approve_a_stacked_pr_once_its_base_merged_and_the_pr_took_the_default_branch_and_approve_again_after_a_push(
+            self):
+        usage = section(flat(ROOT / "README.md"), "Usage")
+        for text in ("Approve a stacked PR once its base merged and the PR took the default branch.",
+                     "A push after your approval asks for it again."):
+            self.assertIn(text, usage)
+
+    def test_the_readmes_usage_ends_in_the_approval_paragraph_after_the_folder_structure_block_and_keeps_its_three_board_lines(
+            self):
+        text = (ROOT / "README.md").read_text(encoding="utf-8")
+        usage = text[text.index("## Usage\n"):text.index("\n## Commands\n")]
+        paragraphs = usage.strip().split("\n\n")
+        last = " ".join(paragraphs[-1].split())
+        self.assertTrue(last.startswith("Under the repository settings `epc host setup` applies,"), last)
+        self.assertTrue(last.endswith("merges through the merge box's bypass."), last)
+        self.assertTrue(paragraphs[-2].startswith("```\n<workspace>/") and paragraphs[-2].endswith("```"),
+                        paragraphs[-2])
+        self.assertEqual(paragraphs[-3], "Workspace folder structure:")
+        board = [line for line in usage.splitlines()
+                 if line.startswith(("- Draft PR, unassigned:", "- Ready PR", "- PR or issue assigned to you:"))]
+        self.assertEqual(len(board), 3, board)
+
 
 if __name__ == "__main__":
     unittest.main()
