@@ -355,7 +355,8 @@ def feature_plan(ws, repo, branch, base, based=None, take=False):
         found = default_base(primary, repo)
     if has_ref(primary, remote):
         if not take:
-            raise Failure(f"{branch} exists on origin; take it: {take_command(ws, repo, branch)}")
+            raise Failure(f"{branch} exists on origin; leave it, or take it over at the user's word: "
+                          f"{take_command(ws, repo, branch)}")
         run = subprocess.run(["git", "merge-base", remote, found[1]], cwd=primary, capture_output=True, text=True,
                              env=config.project_env())
         if run.returncode != 0:
@@ -515,7 +516,9 @@ def add(branch, repos=(), base=None, peers=None, cwd=None, take=False):
     feature folder's peers. take: takes over a feature origin holds (feature_plan, forward_of),
     refusing one no chosen repo's origin holds unless another bot owns it. With the agents' app, the
     feature issue's Owner line names its bot (tracking.Based.own); a plain add refuses a feature
-    another bot owns. Every refusal comes before any worktree is added; a failing setup keeps its
+    another bot owns. Every refusal comes before any worktree is added but one: another bot's take
+    between the Owner line's read and the Base or Owner line's write raises tracking.Owned after the
+    worktrees, each failure gathered printed first (tracking.owned_after). A failing setup keeps its
     worktree and exits 1."""
     cwd = Path(cwd or Path.cwd())
     ws = load(cwd)
@@ -564,12 +567,16 @@ def add(branch, repos=(), base=None, peers=None, cwd=None, take=False):
         if repo not in (found[0] for found in forwards):
             print(f"epc: {layout.path(ws, repo, branch)} is on {branch} already")
     failed = add_all(ws, plans + peer_plans)
-    for plan in plans:
-        if base is not None and (plan.target / ".git").exists():
-            based.write(plan.repo, plan.config[BASE_KEY])
-    for repo in chosen:
-        if (layout.path(ws, repo, branch) / ".git").exists():
-            failed += based.own(repo)
+    try:
+        for plan in plans:
+            if base is not None and (plan.target / ".git").exists():
+                based.write(plan.repo, plan.config[BASE_KEY])
+        for repo in chosen:
+            if (layout.path(ws, repo, branch) / ".git").exists():
+                failed += based.own(repo)
+    except tracking.Owned:
+        tracking.owned_after(failed)
+        raise
     if failed:
         raise Failure("; ".join(failed))
     return 0
@@ -1145,7 +1152,7 @@ def remove(names, cwd=None):
 def replan(ws, repo, feature, task):
     """Sets the line of task, In progress on feature's issue in ws's repo, back to Planned, so a later
     start begins afresh; a Blocked line, and the line of a feature another bot owns, stay. A failure
-    warns."""
+    warns; tracking.Owned warns as it is."""
     if tracking.served(ws, repo)[0] is None:
         return
     reference, owner = f"{repo}#{layout.task_issue(task)}", []
@@ -1166,6 +1173,8 @@ def replan(ws, repo, feature, task):
             print(f"{reference} task {task}: Planned", flush=True)
         elif owner and owner[0]:
             print(f"epc: {reference}: task {task}'s line stays as it is: {owner[0]} owns {feature}", flush=True)
+    except tracking.Owned as error:
+        print(f"epc: {error}", flush=True)
     except (tracking.Unread, Failure, provider.HostError) as error:
         reason = error.reason if isinstance(error, tracking.Unread) else error
         print(f"epc: {reference}: task {task}'s line went unwritten: {reason}; its line stays as it is, so start "

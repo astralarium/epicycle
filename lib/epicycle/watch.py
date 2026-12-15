@@ -5,16 +5,19 @@ A change: a state (merged, closed, reopened, ready, draft), the assignees, a box
 attention, a comment, review or review comment by a core author, a PR's pending checks finished, a new
 item by a core author. A body edit alone is none. Each change has its writer: a comment's or review's
 author, a state change's event actor, an assignee change's assigner, a box's editor in the body's edit
-history, an item's author for its opening. A change the agents' bot made is left out; a line of a
-change by another bot or by an author outside core names its writer. Each author a line names carries
-its tier, `<login> (<tier>)`: the opener's from its association on the item, any other writer outside
-core `community`, a bot's from its app's owner. With the agents' app, a change by another bot whose
-app's owner is core counts only on a feature the agents' bot owns, its feature issue's Owner line
-naming that bot, and on that feature's base: each one's feature issue and the PRs whose Closes or
-Feature line names it. A feature issue's Owner line naming the agents' bot at the start
-or in an edit since, and another login at the lists, is the change `owner <login>`, `owner none` where
-the line goes, its writer the editor who last changed the line. Finished checks count whoever pushed
-the head.
+history, an item's author for its opening. A box is matched across edits by its name where it has one,
+else by its text. A change the agents' bot made is left out; a line of a change by another bot or by an
+author outside core names its writer. Each author a line names carries its tier, `<login> (<tier>)`: the
+opener's from its association on the item, any other writer outside core `community`, a bot's from its
+app's owner. With the agents' app, a change by another bot whose app's owner is core counts only on a
+feature the agents' bot owns, its feature issue's Owner line naming that bot, and on that feature's
+base: each one's feature issue and the PRs whose Closes or Feature line names it. A feature issue's
+Owner line naming the agents' bot at the start or in an edit since, and another login at the lists, is
+the change `owner <login>`, `owner none` where the line goes, its writer the editor who last changed the
+line; with --pr, the feature issue each PR's Closes or Feature line names is read at the start, and
+later for that change alone. Finished checks count whoever pushed the head, its commit's author; with
+the agents' app, a push by another bot whose app's owner is core counts only on a PR --pr names and a
+PR of an owned feature or its base.
 After the lines of a change holding a merge, it runs `epc sync` in the workspace, then prints
 `since <time>`; a failed sync prints its error and the exit stays 0.
 
@@ -31,10 +34,10 @@ stamped later is read through its events and edit history up to then, and the re
 next lists. A repo's start read may answer after the second of the first answer; the first lists
 then also read its start items' events dated from the next second on. --since moves the start back:
 for each item stamped from that time on, its comments, reviews and events dated from then on count,
-as does each Needs attention box its body's edit history shows unchecked then and checked at the
-lists, and checks finished since. The last line's time is where a following `epc watch --since`
-resumes. The interval starts at 30 s and lengthens to 5 min over an hour of quiet. Network errors,
-server errors and rate limits are retried; another host failure exits 1.
+as does each Needs attention box its body's edit history shows unchecked or absent then and checked
+at the lists, and checks finished since. The last line's time is where a following
+`epc watch --since` resumes. The interval starts at 30 s and lengthens to 5 min over an hour of
+quiet. Network errors, server errors and rate limits are retried; another host failure exits 1.
 
 Usage: epc watch [--pr <item>...] [-R <owner>/<repo>] [--since <time>]
   without --pr: every repo of the workspace, else the checkout's, -R naming one repo alone;
@@ -115,15 +118,27 @@ def body_at(current, edits, time):
     return (before[-1] if before else edits[0]).body if edits else current
 
 
+def box_key(text):
+    """The key matching a Needs attention box across edits: its name, else its text."""
+    return body.name_of(text) or text
+
+
+def newly_checked(then, now):
+    """The texts of the Needs attention boxes checked in body now and unchecked or absent in body then,
+    sorted."""
+    held = {box_key(text) for text in body.boxes(then)[1]}
+    return sorted(text for text in body.boxes(now)[1] if box_key(text) not in held)
+
+
 def checkers(edits, upper):
-    """Needs attention box text -> the editor of the last edit before upper checking it; edits oldest
+    """Needs attention box key -> the editor of the last edit before upper checking it; edits oldest
     first."""
     out, held = {}, set()
     for edit in edits:
         if edit.time >= upper:
             break
-        checked = body.boxes(edit.body)[1]
-        out.update((text, edit.editor) for text in checked - held)
+        checked = {box_key(text) for text in body.boxes(edit.body)[1]}
+        out.update((key, edit.editor) for key in checked - held)
         held = checked
     return out
 
@@ -142,6 +157,9 @@ class Target:
     # The second after began where its start read answered later: the first poll reads its start
     # items' events from then on, besides comparing them with their start state.
     late: str = None
+    # With --pr and the agents' app: the numbers of the feature issues the named PRs' Closes or Feature
+    # lines name, read for their Owner line alone.
+    features: set = field(default_factory=set)
 
     def scoped(self, details):
         return self.prs is None or (details.kind == "pr" and details.number in self.prs)
@@ -161,6 +179,7 @@ class Watch:
         self.began = self.since = self.window = None
         self.merged = False  # whether a line printed names a merge
         self.bases = {}  # owner/repo, lowered -> the keys of the feature issues its owned features' Base lines name
+        self.pushers = {}  # (owner/repo lowered, sha) -> the login of the commit's author, None where unlinked
 
     def host_time(self, moment):
         """moment, the host's time at an answer; refuses an answer without one."""
@@ -208,6 +227,30 @@ class Watch:
             target.late = (datetime.datetime.strptime(self.began, provider.STAMP)
                            + datetime.timedelta(seconds=1)).strftime(provider.STAMP)
 
+    def note_features(self):
+        """With the agents' app, notes on each target of a --pr watch the feature issues its PRs' Closes or
+        Feature lines name, adding a target for a repo holding one and no named PR."""
+        if self.bot is None:
+            return
+        held = {target.repo.lower(): target for target in self.targets}
+        for target in list(self.targets):
+            if target.prs is None:
+                continue
+            for details in target.start.values():
+                issue = tracking.pull_feature(self.session, details)
+                if issue is None:
+                    continue
+                if issue.repo.lower() not in held:
+                    held[issue.repo.lower()] = Target(issue.repo, set())
+                    self.targets.append(held[issue.repo.lower()])
+                held[issue.repo.lower()].features.add(issue.number)
+
+    def handoff(self, details, upper):
+        """The `owner <login>` line of a feature issue a --pr watch follows, its Owner line read from
+        since to upper."""
+        return [self.line(details, what) for what, writer in self.handed(details, None, self.since, upper)
+                if not self.own(writer)]
+
     def begin(self):
         """Reads each open PR's start checks after the --since lists; the lines of the changes
         dated from --since to those lists."""
@@ -225,6 +268,8 @@ class Watch:
             for details, _ in sorted(stamped, key=lambda pair: pair[0].number):
                 if target.scoped(details):
                     lines += self.examine(target, self.completed(details), upper, events=True)
+                elif details.number in target.features:
+                    lines += self.handoff(details, upper)
         self.window = upper
         return lines
 
@@ -277,16 +322,16 @@ class Watch:
         changes = [self.by(details, what, writer) for what in whats
                    for writer in [actor for change, actor in made if change == what] or [None]]
         if self.trusted(details, details.author):
-            checked = body.boxes(before.body)[0] & body.boxes(details.body)[1]
+            checked = newly_checked(before.body, details.body)
             if checked:
                 by = checkers(self.session.body_edits(details.repo, details.number, self.began)[1], upper)
-                changes += [self.by(details, f"checked {text}", by.get(text)) for text in sorted(checked)]
+                changes += [self.by(details, f"checked {text}", by.get(box_key(text))) for text in checked]
         return changes
 
     def read_through(self, details, lower, upper, boxes):
         """(what, writer) of each change dated from lower to upper, read through the item's opening and
-        events; with boxes, also the Needs attention boxes its body's edit history shows unchecked at
-        lower and checked at upper."""
+        events; with boxes, also the Needs attention boxes its body's edit history shows newly checked
+        from lower to upper."""
         opener = self.trusted(details, details.author)
         changes = [(f"opened by {self.named(details, details.author)}", details.author)] \
             if opener and lower <= details.created < upper else []
@@ -295,9 +340,9 @@ class Watch:
         changes += [self.by(details, what, writer) for what, writer in made if not (what == "closed" and merged)]
         if boxes and opener and details.created < lower:
             current, edits = self.session.body_edits(details.repo, details.number, lower)
-            then, now = (body.boxes(body_at(current, edits, time)) for time in (lower, upper))
             by = checkers(edits, upper)
-            changes += [self.by(details, f"checked {text}", by.get(text)) for text in sorted(then[0] & now[1])]
+            changes += [self.by(details, f"checked {text}", by.get(box_key(text)))
+                        for text in newly_checked(*(body_at(current, edits, time) for time in (lower, upper)))]
         return changes
 
     def handed(self, details, start, lower, upper):
@@ -392,10 +437,22 @@ class Watch:
         Appends the line of checks that finished since before, or at or after lower."""
         if checks.verdict == "pending" or checks.finished >= upper:
             return replace(checks, verdict="pending")
-        if (before is not None and (before.verdict == "pending" or before.head != checks.head)) or (
-                lower is not None and checks.finished >= lower):
+        if ((before is not None and (before.verdict == "pending" or before.head != checks.head)) or (
+                lower is not None and checks.finished >= lower)) and self.counted(details, checks.head):
             lines.append(self.checks_line(details, checks))
         return checks
+
+    def counted(self, details, sha):
+        """Whether the finished checks of the PR's head sha count: another bot's push counts only on a PR
+        --pr names and a PR of an owned feature or its base."""
+        if self.bot is None or any(target.prs is not None and details.number in target.prs
+                                   and target.repo.lower() == details.repo.lower() for target in self.targets):
+            return True
+        key = (details.repo.lower(), sha)
+        if key not in self.pushers:
+            data = self.session.get(self.session.host.commit_url(details.repo, sha))[0]
+            self.pushers[key] = ((data.get("author") if isinstance(data, dict) else None) or {}).get("login")
+        return not self.peer(details, self.pushers[key]) or self.followed(details)
 
     def checks_line(self, details, checks):
         """The line of finished checks: each job's result, counts for a PR whose opener is outside the core
@@ -422,6 +479,8 @@ class Watch:
             numbers = {details.number for details, _ in stamped}
             for details, stamp in sorted(stamped, key=lambda pair: pair[0].number):
                 if not target.scoped(details):
+                    if details.number in target.features:
+                        lines += self.handoff(details, upper)
                     continue
                 details = self.completed(details)
                 late = target.late if details.number in target.start else None
@@ -534,6 +593,7 @@ def main(prs=(), repo_option=None, since=None, cwd=".", out=sys.stdout, err=sys.
             watch.targets.append(target)
         if not watch.targets:
             raise Failure("no repo left to watch; check the token's access to the repos above")
+        attempt(watch.note_features)
         lines = attempt(watch.begin)
         while not lines:
             sleep(schedule(clock() - began))

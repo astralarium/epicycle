@@ -284,16 +284,17 @@ def write_decision(session, holder, name, text, topic, out):
 
 def needs(kind, item, ask=None, done=None, text=None, topic=None, repo_option=None, assign=False, cwd=".",
           out=sys.stdout):
-    """With ask, lists text as the item named ask, unchecked under Needs attention of the PR or issue
-    (kind) named item, its first line after the bold name and each further line a sub-bullet, keeping
-    the assignment; a ready PR returns to draft and gains the user as assignee. A rerun of the same
-    text writes nothing and redoes the rest. With assign, alone or with ask, assigns the user to an
-    item whose Needs attention holds an unchecked item; refuses one holding none. With done, writes
-    text, the answer, as the Decision of that name on the item decision_holder gives, then checks the
-    item named done, unassigning the user once none is left unchecked. With ask or done, refreshes the
-    lists of the item's epic. With ask or assign, prints the epc watch that waits on the item from
-    before the writes, last, once the item is listed or found to hold one, a later failure included.
-    The exit status."""
+    """Refuses an item whose body tracking.owned_body refuses before any write. With ask, lists text
+    as the item named ask, unchecked under Needs attention of the PR or issue (kind) named item, its
+    first line after the bold name and each further line a sub-bullet, keeping the assignment; a
+    ready PR returns to draft and gains the user as assignee, refusing before any write where the
+    token names no user, as does assign. A rerun of the same text writes nothing and redoes the
+    rest. With assign, alone or with ask, assigns the user to an item whose Needs attention holds an
+    unchecked item; refuses one holding none. With done, writes text, the answer, as the Decision of
+    that name on the item decision_holder gives, then checks the item named done, unassigning the
+    user once none is left unchecked. With ask or done, refreshes the lists of the item's epic. With
+    ask or assign, prints the epc watch that waits on the item from before the writes, last, once
+    the item is listed or found to hold one, a later failure included. The exit status."""
     if ask is not None and done is not None:
         raise Failure("pass --ask <name> <text> or --done <name>, not both")
     if assign and done is not None:
@@ -313,6 +314,7 @@ def needs(kind, item, ask=None, done=None, text=None, topic=None, repo_option=No
         raise Failure("the item's text is empty; pass --ask <name> <text>")
     if ask is not None:
         text = "\n".join(line.strip() for line in text.splitlines() if line.strip())
+    from epicycle import tracking
     host, repo, number = resolve(item, repo_option, cwd)
     begun = now()
     armed = False
@@ -321,6 +323,9 @@ def needs(kind, item, ask=None, done=None, text=None, topic=None, repo_option=No
         details = opened(session, kind, repo, number, "needs", cwd)
         if details.state not in ("open", "draft"):
             raise Failure(f"{details.reference} is {details.state}; epc lists items on open ones alone")
+        refusal = tracking.owned_body(session, details)
+        if refusal:
+            raise tracking.Owned(refusal)
         if done is not None:
             probe = Edit(details.reference, body.check_need, name)
             probe(details.body)
@@ -345,11 +350,13 @@ def needs(kind, item, ask=None, done=None, text=None, topic=None, repo_option=No
             armed = True
             hand(session, details, out)
         else:
+            readied = details.kind == "pr" and details.state == "open"
+            if assign or readied:
+                needed_user(session)
             written = session.edit_body(repo, number, Edit(details.reference, body.put_need, name, text))
             armed = True
             print(f"{details.reference} {'needs attention' if written else 'already needs attention'}: {name}",
                   file=out)
-            readied = details.kind == "pr" and details.state == "open"
             if assign or readied:
                 hand(session, details, out)
             if readied:
@@ -545,13 +552,13 @@ def unopened_base(session, pull):
 
 def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     """Marks the PR named item ready, where its head's checks passed, or none failed and each
-    pending one is a required check of its base branch, its Needs attention holds no unchecked item
-    and its records pass review.ready_gates, read in the workspace holding cwd, and a base branch
-    besides the default holds an open PR: a draft or DRAFT_PREFIX title is made ready, then one body
-    edit ends Needs attention in body.ready_line, naming that base PR, and writes Review of the
-    rounds the gates read, and the user is unassigned; its feature issue's status turns In review,
-    best effort; then refreshes the lists of its epic and requests the user's review, as
-    request_review does.
+    pending one is a required check of its base branch, its Needs attention holds no unchecked item,
+    its body passes tracking.owned_body and its records pass review.ready_gates, read in the
+    workspace holding cwd, and a base branch besides the default holds an open PR: a draft or
+    DRAFT_PREFIX title is made ready, then one body edit ends Needs attention in body.ready_line,
+    naming that base PR, and writes Review of the rounds the gates read, and the user is
+    unassigned; its feature issue's status turns In review, best effort; then refreshes the lists of
+    its epic and requests the user's review, as request_review does.
     Once the PR is ready, prints the epc watch that waits on it from before the writes, last, a
     later failure included. The exit status."""
     host, repo, number = resolve(item, repo_option, cwd)
@@ -567,7 +574,10 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
             shown = "pr (fork)" if details.fork else details.kind
             raise Failure(f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
                           "outside the core tier; epc writes nothing there")
-        from epicycle import review
+        from epicycle import review, tracking
+        refusal = tracking.owned_body(session, details)
+        if refusal:
+            raise tracking.Owned(refusal)
         held, rounds = review.ready_gates(session, details, cwd)
         base, default = base_pull(session, details), session.default_branch(repo)
         if base is None and default and details.base != default:

@@ -247,14 +247,14 @@ class WorktreeAddTest(WorktreeTestCase):
         self.assertEqual(self.branch_config("branch.patch-1.remote", feature), "origin")
         self.assertEqual(self.branch_config("branch.patch-1.merge", feature), "refs/heads/patch-1")
 
-    def test_epc_worktree_add_refuses_a_branch_origin_holds_and_the_workspace_lacks_naming_take(self):
+    def test_epc_worktree_add_of_a_branch_on_origin_names_taking_it_over_at_the_users_word(self):
         ws = self.workspace("app")
         self.push_commit("app", "feat/x")
         for args in ((), ("--base", "main")):
             with self.subTest(args=args):
                 stderr = self.refused("feat/x", *args, cwd=ws)
-                self.assertEqual(stderr, "epc worktree add: feat/x exists on origin; take it: "
-                                         "epc worktree add feat/x --take\n")
+                self.assertEqual(stderr, "epc worktree add: feat/x exists on origin; leave it, or take it over at the "
+                                         "user's word: epc worktree add feat/x --take\n")
                 self.assertFalse((ws / "feat-x").exists())
                 self.assertEqual(git("branch", "--list", "feat/x", cwd=ws / "main" / "app"), "")
 
@@ -1387,6 +1387,19 @@ class TaskRemoveLineTest(HostCase):
         self.assertNotIn("Planned", run.stdout)
         self.assertFalse(self.folder.exists())
         self.assertEqual(self.body(self.ISSUE), self.STARTED)
+
+    def test_epc_worktree_remove_of_a_task_of_a_feature_a_peer_takes_between_its_read_and_its_write_prints_the_owner_refusal_alone(
+            self):
+        self.epc("task", "start", "repo#18.1")
+        owned = f"- Owner: `other[bot]`\n\n{self.STARTED}"
+        self.host.app(installed=True)
+        self.host.between(self.ISSUE, lambda: self.host.edit(REPO, 18, editor="other[bot]", body=owned))
+        run = self.epc("worktree", "remove", "repo#18.1", env=self.host.app_env())
+        self.assertIn("epc: feat/x is owned by other[bot], its feature issue's Owner line says; leave it, or take "
+                      "it over at the user's word: epc worktree add feat/x --take\n", run.stdout)
+        self.assertNotIn("went unwritten", run.stdout)
+        self.assertFalse(self.folder.exists())
+        self.assertEqual(self.body(self.ISSUE), owned)
 
     def test_epc_worktree_remove_of_a_task_of_a_feature_another_bot_owns_keeps_its_line_saying_so(self):
         self.epc("task", "start", "repo#18.1")
@@ -3676,6 +3689,20 @@ class AgentLandingTest(HostCase):
         self.assertIsNone(self.pushed())
         self.assertEqual(self.host.git_requests, [])
         self.assertEqual(host_git("rev-parse", "feat/x", cwd=self.primary), head)
+
+    def test_epc_task_finish_of_a_feature_a_peer_takes_between_its_read_and_its_write_lands_warning_with_the_owner_refusal_alone(
+            self):
+        self.app()
+        self.task()
+        taken = self.body().replace("agents[bot]", "other[bot]")
+        self.assertNotEqual(taken, self.body())
+        self.host.between(f"/repos/{REPO}/issues/18", lambda: self.host.edit(REPO, 18, editor="other[bot]", body=taken))
+        run = self.finish()
+        self.assertIn("epc: feat/x is owned by other[bot], its feature issue's Owner line says; leave it, or take "
+                      "it over at the user's word: epc worktree add feat/x --take\n", run.stdout)
+        self.assertNotIn("went unwritten", run.stdout)
+        self.assertEqual(self.body(), taken)
+        self.assertEqual(self.pushed(), host_git("rev-parse", "feat/x", cwd=self.primary))
 
     def test_epc_task_finish_with_an_app_warns_where_the_owner_line_goes_unread_and_lands(self):
         self.app()

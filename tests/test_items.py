@@ -713,6 +713,35 @@ class NeedsTest(WriteCase):
         self.assertIn("set EPICYCLE_USER=<login>", run.stderr)
         self.assertEqual(self.host.writes, [])
 
+    def test_epc_pr_needs_ask_on_a_ready_pr_with_a_bots_token_and_no_user_named_refuses_writing_nothing(self):
+        self.host.login = "ci[bot]"
+        self.host.pull(REPO, 8, "alice", title="feat: x", body=f"{NEEDS}Nothing: agents are working.")
+        run = self.ask("Choose the name", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("set EPICYCLE_USER=<login>", run.stderr)
+        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
+        self.assertFalse(self.host.pulls[REPO][8]["draft"])
+        self.assertEqual(self.body(), f"{NEEDS}Nothing: agents are working.")
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_pr_needs_ask_assign_on_a_draft_with_a_bots_token_and_no_user_named_refuses_writing_nothing(self):
+        self.host.login = "ci[bot]"
+        self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}Nothing: agents are working.")
+        run = self.ask("Choose the name", "--assign", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("set EPICYCLE_USER=<login>", run.stderr)
+        self.assertEqual(self.body(), f"{NEEDS}Nothing: agents are working.")
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_issue_needs_ask_assign_with_a_bots_token_and_no_user_named_refuses_writing_nothing(self):
+        self.host.login = "ci[bot]"
+        self.host.issue(REPO, 7, "alice", body=f"{NEEDS}Nothing: agents are working.")
+        run = self.ask("Choose the name", "--assign", kind="issue", item=f"{REPO}#7", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("set EPICYCLE_USER=<login>", run.stderr)
+        self.assertEqual(self.body(ISSUE), f"{NEEDS}Nothing: agents are working.")
+        self.assertEqual(self.host.writes, [])
+
     def test_epc_pr_needs_ask_on_a_draft_lists_the_item_with_a_bots_token_and_no_epicycle_user(self):
         self.host.login = "ci[bot]"
         self.host.pull(REPO, 8, "alice", draft=True)
@@ -1023,6 +1052,16 @@ class BodyCheckTest(WriteCase):
                        env={"PATH": self.path, **self.host.app_env()})
         self.assertEqual(run.returncode, 1)
         self.assertIn("epc worktree add feat/x --take", run.stderr)
+        self.assertEqual(self.item_writes(), [])
+
+    def test_epc_pr_needs_assign_on_a_pr_of_a_feature_whose_owner_line_names_another_bot_refuses_writing_nothing(self):
+        self.host.app(installed=[REPO])
+        self.feature(owner="other[bot]")
+        run = self.epc("pr", "needs", f"{REPO}#8", "--assign", env={"PATH": self.path, **self.host.app_env()})
+        self.assertEqual((run.returncode, run.stderr),
+                         (1, "epc pr needs: feat/x is owned by other[bot], its feature issue's Owner line says; leave "
+                             "it, or take it over at the user's word: epc worktree add feat/x --take\n"))
+        self.assertEqual(self.assignees(), [])
         self.assertEqual(self.item_writes(), [])
 
     def test_a_body_edit_writes_back_the_body_of_a_peers_take_between_its_read_and_its_write_and_refuses_naming_take(
@@ -1765,6 +1804,17 @@ class ReadyTest(WriteCase):
         self.assertEqual({auth for _, path, auth in self.host.authorizations if path == "/graphql"},
                          {"Bearer ghs_minted1"})
         self.assertEqual(self.host.minted_for, {"ghs_minted1": "owner"})
+
+    def test_epc_pr_ready_with_an_app_refuses_a_pr_of_a_feature_whose_owner_line_names_another_bot_writing_nothing(self):
+        self.host.app(installed=[REPO])
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", body="- Owner: `other[bot]`\n\n## Tasks\n")
+        self.pull(8, head="feat/x", draft=True, assignees=["alice"], body=f"- Closes #18\n\n{NEEDS}- [x] Done\n")
+        run = self.ready(f"{REPO}#8", ok=False, **self.host.app_env())
+        self.assertEqual(run.stderr, "epc pr ready: feat/x is owned by other[bot], its feature issue's Owner line says; "
+                                     "leave it, or take it over at the user's word: epc worktree add feat/x --take\n")
+        self.assertTrue(self.draft())
+        self.assertEqual(self.assignees(), ["alice"])
+        self.assertEqual([path for path, _ in self.host.writes if path.startswith("/repos/") or path == "/graphql"], [])
 
     def test_epc_pr_ready_in_an_agent_session_without_an_app_refuses_its_write_in_one_line_naming_epc_agent_setup(self):
         self.host.stored = "gho_stored"

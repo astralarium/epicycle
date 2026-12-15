@@ -884,13 +884,12 @@ class GitHub:
         return data.get("role_name") in self.WRITE_ROLES or data.get("permission") in self.WRITE_ROLES
 
     def event(self, data):
-        """The Event of an issue event; an assignment's actor is its assignee, its maker the assigner."""
+        """The Event of an issue event; an assignment's actor is its assignee, its author its assigner."""
         rename = data.get("rename") or {}
         kind = data.get("event", "")
-        maker = data.get("assigner") if kind in ("assigned", "unassigned") and data.get("assigner") else \
-            data.get("actor")
+        author = (data.get("assigner") if kind in ("assigned", "unassigned") else None) or data.get("actor")
         return Event(kind, data.get("created_at", ""),
-                     (rename.get("from", ""), rename.get("to", "")) if rename else (), login(maker))
+                     (rename.get("from", ""), rename.get("to", "")) if rename else (), login(author))
 
     def check_run(self, data):
         if data.get("status") != "completed":
@@ -1325,9 +1324,11 @@ class Session:
         """Reads the item's body right before the write, writes edit(body) where it differs beyond line
         endings and trailing whitespace, then checks the write against the edit history: a peer's body
         written between the read and the write takes edit and is written again, at most WRITES writes in
-        all, past which a warning names the item. With the agents' app, refuses a write of a body another
-        bot owns (tracking.owned_body), a peer's take written back; claim, the write of an Owner line,
-        passes it. Whether it wrote."""
+        all, past which a warning names the item; where edit refuses a peer's body, or its owner check
+        refuses or fails, the peer's body is written back (write_back) and the error raised. With the
+        agents' app, refuses a write of a body another bot owns (tracking.owned_body) with
+        tracking.Owned, a peer's take written back; claim, the write of an Owner line, passes it. Whether
+        it wrote."""
         from epicycle import tracking
         url = self.host.item_url(repo, number)
         item = self.host.details(repo, self.get(url)[0], None)
@@ -1337,7 +1338,7 @@ class Session:
             return False
         refusal = None if claim else tracking.owned_body(self, item)
         if refusal:
-            raise HostError(refusal)
+            raise tracking.Owned(refusal)
         for count in range(1, WRITES + 1):
             self.get(url, "PATCH", {"body": written})
             peer = self.peer_body(repo, number, before, written)
@@ -1347,14 +1348,26 @@ class Session:
                 print(f"epc: {item.reference}: a peer's last change stands overwritten after {WRITES} writes; "
                       f"check {item.reference}", flush=True)
                 break
-            refusal = None if claim else tracking.owned_body(self, replace(item, body=peer))
-            repaired = peer if refusal else edit(peer)
+            try:
+                refusal = None if claim else tracking.owned_body(self, replace(item, body=peer))
+                if refusal:
+                    raise tracking.Owned(refusal)
+                repaired = edit(peer)
+            except Exception:
+                self.write_back(url, item.reference, peer)
+                raise
             if normalised(repaired) == normalised(written):
                 break
             before, written = written, repaired
-        if refusal:
-            raise HostError(refusal)
         return True
+
+    def write_back(self, url, reference, peer):
+        """Writes peer, a peer's body, back over this run's write of the item at url; a failure warns."""
+        try:
+            self.get(url, "PATCH", {"body": peer})
+        except HostError as error:
+            print(f"epc: {reference}: a peer's change stands overwritten: its write-back failed: {error}; "
+                  f"check {reference}", flush=True)
 
     def peer_body(self, repo, number, before, written):
         """The body a peer wrote ahead of the write of written over before, the body read or the previous

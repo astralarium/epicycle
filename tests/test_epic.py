@@ -484,6 +484,16 @@ class EpicTest(unittest.TestCase):
                       "epc epic refresh owner/repo#33\n", run.stdout)
         self.assertEqual([path for path, _ in self.host.writes], [])
 
+    def test_epc_sync_reports_an_epic_current_whose_lists_differ_from_its_body_in_trailing_whitespace_alone(self):
+        self.epic(body=f"## Aim\n\nThe aim.\n\n{MARK}\n## Features\n\n1. #12  \n\n## Open items\n\nNothing open.\n"
+                       f"{MARK}\n",
+                  subs=[self.feature(12, "feat/a")])
+        self.primaries()
+        run = self.epc("sync")
+        self.assertNotIn("its lists differ", run.stdout)
+        self.assertIn("owner/repo#33 already current", self.refresh())
+        self.assertEqual([path for path, _ in self.host.writes], [])
+
     def test_epc_sync_names_the_fix_of_an_epic_an_author_outside_the_core_tier_opened_and_no_rerun(self):
         self.host.issue(REPO, 33, "bob", title="The epic", body="## Aim", milestone="01 Kit")
         self.host.sub_issues(REPO, 33)
