@@ -2,8 +2,10 @@
 
 Each take runs DRIVER, a process calling lock.take with EPICYCLE_CACHE in the test's folder; its
 command is PROBE, which logs its start and end, reports whether the lock is held, and waits for
-its release file. Waiters arrive paced: each starts once the one before has printed its waiting
-line and MARGIN has passed.
+its release file. Waiters arrive paced: each starts once every earlier one holds its place in the
+lock's queue. After a kill a test waits until the rest hold their places again before it frees
+the lock or kills another: Linux wakes every waiter behind a killed one, each re-queuing once it
+runs, so a lock freed or a second kill during that time serves them out of arrival order.
 """
 
 import errno
@@ -115,8 +117,13 @@ with open(sys.argv[1], "w") as f:
 time.sleep(600)
 """
 
-# Seconds a paced waiter waits after the one before printed its waiting line.
+# Seconds a test allows a process to act: on a signal, on its parent's death, or from its waiting
+# line to its lock call where /proc/locks is missing.
 MARGIN = 0.5
+# Linux's table of file locks: a held lock's line, then a line holding `->` for each waiter, in the
+# order the kernel serves them. A line ends in the pid, `<major>:<minor>:<inode>` and the range's
+# start and end.
+LOCKS = Path("/proc/locks")
 TIMEOUT = 20
 HOLDER_LINE = r"(?P<where>.+), since (?P<since>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d), pid (?P<pid>\d+)"
 CLEAN = {k: v for k, v in ENV.items() if k not in (lock.MARKER, "XDG_CACHE_HOME")}
@@ -242,15 +249,34 @@ class LockTest(unittest.TestCase):
         self.started(name)
         return take
 
-    def paced(self, *names, parents=()):
-        """Waiters for the test's held lock, paced; under a name in parents, the take runs as the
-        child of a PARENT process whose pid file is self.dir/parent-<name>."""
-        takes = {}
-        for name in names:
-            parent = self.dir / f"parent-{name}" if name in parents else None
-            takes[name] = self.start(self.probe(name, release=False, sleep=0.1), parent=parent)
-            self.waiting(takes[name])
+    def queue(self, pids):
+        """Those of pids waiting for a lock, in the order the kernel serves them; a test's waiters
+        wait for its lock alone."""
+        fields = (line.split() for line in LOCKS.read_text().splitlines())
+        return [int(f[-4]) for f in fields if "->" in f and f[-4].isdigit() and int(f[-4]) in pids]
+
+    def queued(self, *pids, gone=()):
+        """Waits until the waiters of pids, each past its waiting line, hold their places in the
+        test's lock's queue in that order, and the waiters of gone have left it: as /proc/locks lists
+        them, else once MARGIN has passed."""
+        if LOCKS.exists():
+            read = set(pids) | set(gone)
+            try:
+                self.until(lambda: self.queue(read) == list(pids), f"the queue {list(pids)}")
+            except AssertionError as error:
+                raise AssertionError(f"{error}; it holds {self.queue(read)}") from None
+        else:
             time.sleep(MARGIN)
+
+    def paced(self, *names, ahead=()):
+        """Waiters for the test's held lock, each started once every earlier one holds its place;
+        ahead: the pids queued before them."""
+        takes, pids = {}, list(ahead)
+        for name in names:
+            takes[name] = self.start(self.probe(name, release=False, sleep=0.1))
+            self.waiting(takes[name])
+            pids.append(takes[name].pid)
+            self.queued(*pids)
         return takes
 
     def environment(self, name):
@@ -588,6 +614,7 @@ class OrderTest(LockTest):
         takes = self.paced("a", "b", "c", "d")
         takes["b"].process.kill()
         self.assertEqual(self.finish(takes["b"]), -signal.SIGKILL)
+        self.queued(*(takes[name].pid for name in "acd"))
         held.close()
         for name in "acd":
             self.assertEqual(self.finish(takes[name]), 0)
@@ -597,9 +624,11 @@ class OrderTest(LockTest):
         held = self.hold()
         takes = self.paced("a", "b", "c", "d")
         takes["a"].process.send_signal(signal.SIGTERM)
-        takes["c"].process.send_signal(signal.SIGHUP)
         self.assertEqual(self.finish(takes["a"]), -signal.SIGTERM)
+        self.queued(*(takes[name].pid for name in "bcd"))
+        takes["c"].process.send_signal(signal.SIGHUP)
         self.assertEqual(self.finish(takes["c"]), -signal.SIGHUP)
+        self.queued(takes["b"].pid, takes["d"].pid)
         held.close()
         for name in "bd":
             self.assertEqual(self.finish(takes[name]), 0)
@@ -610,6 +639,7 @@ class OrderTest(LockTest):
         takes = self.paced("a", "b")
         takes["a"].process.send_signal(signal.SIGINT)
         self.assertEqual(self.finish(takes["a"]), -signal.SIGINT)
+        self.queued(takes["b"].pid)
         held.close()
         self.assertEqual(self.finish(takes["b"]), 0)
         self.assertEqual(self.starts(), ["b"])
@@ -626,14 +656,15 @@ class OrderTest(LockTest):
                             parent=self.dir / "parent-watching")
         # The take under PARENT writes its waiting line to the parent's stderr.
         self.waiting(parent)
-        time.sleep(MARGIN)
-        after = self.paced("after")["after"]
-        self.child_pid("watching")
+        watching = self.child_pid("watching")
+        self.queued(watching)
+        after = self.paced("after", ahead=(watching,))["after"]
         parent.process.kill()
         parent.process.wait()
         self.until(lambda: status.exists() and status.read_text(), "the watching take's exit")
         self.assertEqual(status.read_text(), str(lock.REFUSED))
         self.assertIn(lock.PARENT_GONE, parent.stderr())
+        self.queued(after.pid, gone=(watching,))
         held.close()
         self.assertEqual(self.finish(after), 0)
         self.assertEqual(self.starts(), ["after"])
@@ -644,12 +675,13 @@ class OrderTest(LockTest):
         parent = self.start(self.probe("orphan", release=False, sleep=0.1), flags=(f"--status={status}",),
                             parent=self.dir / "parent-orphan")
         self.waiting(parent)
-        time.sleep(MARGIN)
-        after = self.paced("after")["after"]
-        self.child_pid("orphan")
+        orphan = self.child_pid("orphan")
+        self.queued(orphan)
+        after = self.paced("after", ahead=(orphan,))["after"]
         parent.process.kill()
         parent.process.wait()
         time.sleep(MARGIN)
+        self.queued(orphan, after.pid)
         held.close()
         self.assertEqual(self.finish(after), 0)
         self.until(lambda: status.exists() and status.read_text(), "the orphan's exit")
