@@ -72,6 +72,41 @@ Each block names the project sections that follow it. `epc update`, in one chang
 moves the pin and prints the release notes since it, the `BREAKING CHANGE:` footers naming the
 edits each consumer makes.
 
+The installed `epc`, the launcher, owns the machine's check turn for every kit a workspace pins.
+Its interface holds for every v0.2.x kit and every later launcher:
+
+- `epc lock -- <command> [<arguments>]` runs the command, an argument list with no shell, from
+  the current directory with the caller's environment and streams, in the machine's check turn.
+- Its exit status is the command's, 128 + n for a command ended by signal n. A refusal by the
+  launcher is one line on stderr and exit status 75, the command unrun.
+- Options stand before `--`; v0.2.0's one option is `-h`. An unknown option refuses in one line
+  naming `pipx upgrade epicycle`.
+- A waiting take says so on stderr and waits without limit.
+- A command run in a turn hands the turn to what it starts: a kit passes its environment to every
+  check it runs and reads no variable of the launcher's.
+- The launcher is `epc` on `PATH`, as the hook shims find it.
+- `epc hook pre-commit` holds the turn for the hook's length; a kit's hook takes none itself.
+- The lock's files live in `lock/` of the cache folder: `EPICYCLE_CACHE`, else
+  `$XDG_CACHE_HOME/epicycle`, else `~/.cache/epicycle`, read as an absolute real path. The
+  launcher alone writes there, and no launcher removes or replaces a file of it.
+- A turn holds a whole-file `flock` on `lock/check`, exclusive in v0.2.0's launcher and shared at
+  the least in a later one, taken before any lock of its own. `lock/holder` holds a line per turn
+  held, `<branch> in <workspace>, since <YYYY-MM-DD HH:MM:SS>, pid <pid>`, each launcher writing
+  and removing its own line while it holds `lock/check`; a waiter opens both files without
+  truncating them.
+- The command's environment holds the marker `EPICYCLE_TURN`, its value
+  `<pid>:<the absolute real path of lock/check>`. A take finding the lock held runs its command at
+  once, inside that turn, where a line of `lock/holder` holds the pid of a marker naming that lock
+  or of an ancestor of the take; every other take waits. A turn any launcher holds is one every
+  launcher waits for and nests in.
+
+The launcher's own, free to change with it: the files a later launcher adds to `lock/`, the locks
+it takes after `lock/check`, the order it serves, its lines' wording, and which checkouts the
+hook's turn covers: v0.2.0's launcher holds it where the checkout's `epicycle.json` holds a
+`check.commit`. v0.2.0's launcher runs one check at a time per user and machine. A launcher older
+than the lock passes `epc lock` to the pinned kit's `bin/epc`, which refuses with exit status 75,
+naming `pipx upgrade epicycle`.
+
 ## Git hooks and agent guard
 
 | Hook | Refuses |
