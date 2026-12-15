@@ -36,10 +36,24 @@ question goes back to the planner, as the plan skill's Sizing says.
 
 ## Stacking
 
-A feature waiting on review or merge blocks nothing: the next feature stacks on its branch
-(`epc worktree add <n>`, its Base line naming the parent). It takes the parent's new landings
-through `epc worktree merge <branch>`; a moved `main` reaches it through its parent:
-`epc worktree merge <parent>` first. Wait only when all planned work is the user's.
+A feature is based on its repo's base branch unless it builds on an unmerged feature's work: then
+it stacks on that feature's branch (`epc worktree add <n>`, its Base line naming the parent). It
+takes the parent's new landings through `epc worktree merge <branch>`; a moved `main` reaches it
+through its parent: `epc worktree merge <parent>` first.
+
+Features run at once, in one workspace or several, as far as their records allow. A feature
+issue's Decision `Depends on` holds the planner's judgement: each open feature that bears on it,
+what in that feature, and the point its tasks and its feature review wait for there: nothing,
+named tasks landed, the PR ready or the merge. Start a feature review once its points are met,
+read from the host: a task line checked, a PR ready, a PR merged; `epc task start` holds each
+task to its Waits for and its `Blocked by`, a task's PR point: once that PR meets the point,
+`epc task unblock <task>`. File lists and review stages decide nothing. Wait only when the work
+the records leave is the user's.
+
+Before a feature's next task or its feature review starts, a senior-tier `planner` re-judges its
+`Depends on` (the plan skill's Open features) where its issue holds none, where a feature it names
+holds a task past the entry's `Judged through`, where a feature planned since bears on it, or
+where you re-planned a task or changed a Decision of a feature it names. Tasks in flight run on.
 
 ## Task loop
 
@@ -49,10 +63,12 @@ designs; else the design skill proposes it and its acceptance goes to the user a
 warns at each checkout it adds where a repo holds no `check.commit`; on it, raise the `epc pr needs`
 item `check` per repo once the first landing opens the draft PR, proposing a `check.commit`: the
 verify skill's check, where it gives one. Where neither gives a check, skip the base check; each
-task's check and `check.merge` are the tasks' tests. Independent tasks with disjoint files run at
-once; the rest in plan order. Worktrees: a feature's `epc worktree add <n>`, a patch's
-`epc worktree add <branch>`; a task's `epc task start <repo>#<n>.<k>`, a patch's
-`epc task start <repo>#0.1 <branch>`; a fix task takes its line from `epc task add` first.
+task's check and `check.merge` are the tasks' tests. Run as much at once as the plan allows: a
+task starts once the tasks its Waits for names have landed, which `epc task start` holds it to;
+the planner judged what bears on what, and file lists and review stages decide nothing.
+Worktrees: a feature's `epc worktree add <n>`, a patch's `epc worktree add <branch>`; a task's
+`epc task start <repo>#<n>.<k>`, a patch's `epc task start <repo>#0.1 <branch>`; a fix task takes
+its line from `epc task add` first.
 
 1. **Implement.** A worker-tier `implementer` commits each step on the task branch; where the
    pre-commit hook runs `check.commit`, each commit, the landing's included, runs the check.

@@ -77,10 +77,16 @@ class ConventionsTest(unittest.TestCase):
         self.assertIn("`epc sync`, `epc doctor` and `epc pr ready` verify the marked blocks against the kit's;",
                       git_section())
 
-    def test_the_conventions_block_has_a_commit_whose_wait_can_outlast_the_commands_timeout_run_in_the_background_and_waited_on_through_the_completion_notice(self):
-        self.assertIn("A commit whose checkout names a check takes the machine's check turn, printing a waiting "
-                      "line while another check holds it; run one whose wait can outlast the command's timeout "
-                      "in the background, waited on through its completion notice.", git_section())
+    def test_the_conventions_block_has_a_commit_a_landing_epc_worktree_check_and_epc_check_wait_their_turn_and_one_whose_wait_can_outlast_the_commands_timeout_run_in_the_background(self):
+        self.assertIn("A commit, a landing, `epc worktree check` and `epc check` take the machine's check turn where "
+                      "their checkout names a check, printing a waiting line while another check holds it;",
+                      git_section())
+        self.assertIn("and one whose wait can outlast the command's timeout in the background, waited on through its "
+                      "completion notice.", git_section())
+
+    def test_the_conventions_block_runs_check_commit_or_check_merge_alone_through_epc_check(self):
+        self.assertIn("run `check.commit` or `check.merge` alone through `epc check` or `epc check --merge`,",
+                      git_section())
 
     def test_the_conventions_block_has_agents_stage_by_path_commit_with_a_plain_git_commit_and_run_nothing_in_that_worktree_until_the_commit_returns(self):
         self.assertIn("Stage by path, commit with a plain `git commit`, and run nothing in that worktree until the "

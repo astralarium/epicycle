@@ -39,13 +39,13 @@ Run from the checkout root; `epicycle.json` names them.
 - `./check`, check.commit, which pre-commit runs on every commit in the machine's check turn:
   the verification of the marked blocks in `AGENTS.md` and this skill against `blocks/`, the
   script tests (`tests/test_*.py`, as parallel jobs through `tests/run-tests`) and, beside them,
-  the distribution into fixture consumers (`tests/test-distribution`); 81 s on a 12-core Mac at
-  a one-minute load average of 9.
+  the distribution into fixture consumers (`tests/test-distribution`). Run it alone through
+  `epc check`; 295 s on a 12-core Mac.
 - `./check --full`, check.merge: `./check` with the package tests in `tests/test_bootstrap.py`,
   which build the PyPI package offline and install it into fresh virtual environments. They
   need `build`, `setuptools>=77` and `setuptools-scm>=8` in `python3`, and fail without them:
-  run `PATH="<build venv>/bin:$PATH" ./check --full` (the build venv: `DEVELOPMENT.md`, Tests);
-  88 s on the same Mac at a load average of 64.
+  run it alone through `PATH="<build venv>/bin:$PATH" epc check --merge` (the build venv:
+  `DEVELOPMENT.md`, Tests); about 320 s on the same Mac.
 - `tests/run-tests [module | module.Class]...` runs the named script tests alone;
   `KIT_TEST_JOBS` sets the jobs at a time, the usable cores by default. The usable cores are the
   CPU affinity, which ignores a cgroup CPU quota: in a container with a quota, set
