@@ -9,6 +9,7 @@ detached and locked. Outside it, plain/ on main, and the workspace bare/ of the 
 agents have no app, with its primary checkout main/site/. `epc` on PATH runs bin/epc.
 """
 
+import atexit
 import contextlib
 import io
 import json
@@ -33,11 +34,14 @@ GITCONFIG = FIXTURES / "gitconfig"
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import guard, harness  # noqa: E402
 
+# The cache folder ENV names, empty at first: git and epc take their turns there.
+CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
+atexit.register(shutil.rmtree, CACHE, True)
 ENV = {k: v for k, v in os.environ.items()
        if not k.startswith(("GIT_", "EPICYCLE_", "KIT_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
 ENV.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", XDG_CONFIG_HOME=os.devnull,
            GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.invalid",
-           GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid")
+           GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid", XDG_CACHE_HOME=CACHE)
 
 
 # The guard command the workspace's agent settings call.

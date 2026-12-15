@@ -7,6 +7,7 @@ test runs sits in its version folder. The check logs its checkout too. A stub gi
 logs its calls.
 """
 
+import atexit
 import json
 import os
 import shutil
@@ -23,11 +24,14 @@ BOOTSTRAP = ROOT / "packaging" / "epicycle_bootstrap.py"
 KIT_PATHS = ("bin", "hooks", "lib", "blocks")
 NAMES = ("pre-commit", "commit-msg", "pre-push", "post-checkout", "post-commit", "post-merge")
 
+# The cache folder ENV names, empty at first: git and epc take their turns there.
+CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
+atexit.register(shutil.rmtree, CACHE, True)
 ENV = {k: v for k, v in os.environ.items()
        if not k.startswith(("GIT_", "EPICYCLE_", "KIT_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
 ENV.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", XDG_CONFIG_HOME=os.devnull,
            GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.invalid",
-           GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid")
+           GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid", XDG_CACHE_HOME=CACHE)
 
 CHECK = 'echo "check $(pwd -P)" >>"$KIT_TEST_LOG"'
 # A version folder's hook: logs its version, then runs the kit's hook beside it.

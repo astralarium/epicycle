@@ -134,6 +134,15 @@ marker pairs stay empty; `tests/fixtures/epicycle.json` keeps `epc doctor` on th
 them. The check per change kind and reading failures: the `verify` skill
 (`docs/skills/verify/SKILL.md`).
 
+`tests/run-tests` gives each job a cache folder of its own under its temporary root as
+`XDG_CACHE_HOME` and drops `EPICYCLE_CACHE` and the marker `EPICYCLE_TURN`. The environments
+`tests/test_environments.py` reads resolve the check lock in a temporary folder: a module-level
+`ENV` names one of its own, an environment built on the host stub (`tests/hoststub.py`) takes the
+stub's. `isolated_env` of `tests/test_epicycle.py` and the `epc` calls of `tests/test_tracking.py`,
+`tests/test_items.py`, `tests/test_plan_add.py`, `tests/test_epic.py` and `tests/test_watch.py`
+hold `tests/bin` first on `PATH`: its `epc` runs the working tree's `bin/epc` for a fixture's
+hooks.
+
 The package tests in `tests/test_bootstrap.py` need `build`, `setuptools>=77` and
 `setuptools-scm>=8` in the Python running `./check --full`, which fails without them. Run it
 from a build venv, once set up anywhere outside the checkout:

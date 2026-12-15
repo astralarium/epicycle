@@ -1,6 +1,7 @@
 """bin/check-commit-message, and the commit-msg hook running it, in a checkout whose epicycle.json
 lists no scopes: any well-formed scope passes."""
 
+import atexit
 import json
 import os
 import re
@@ -15,9 +16,12 @@ GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 CHECKER = ROOT / "bin" / "check-commit-message"
 HOOK = ROOT / "hooks" / "commit-msg"
 
+# The cache folder ENV names, empty at first: git and epc take their turns there.
+CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
+atexit.register(shutil.rmtree, CACHE, True)
 ENV = {k: v for k, v in os.environ.items()
        if not k.startswith(("GIT_", "EPICYCLE_", "KIT_")) and k != "CLAUDE_PROJECT_DIR"}
-ENV.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1")
+ENV.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", XDG_CACHE_HOME=CACHE)
 
 CONFIG = {"version": "", "commit": "", "check": "true"}
 
