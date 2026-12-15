@@ -120,16 +120,18 @@ epc task view <task> [<branch>]
 
 epc worktree list
   Print each feature folder's branch, last landed task, commits ahead of its base and open PR by a
-  trusted author; then the checkouts in trouble.
+  core author; then the checkouts in trouble.
 
 epc watch [--pr <item>...] [-R <owner>/<repo>] [--since <time>]
   Wait for the user's or CI's changes to the workspace's PRs and issues, or to the --pr PRs. Prints
-  a line per change, runs epc sync after a merge, then `since <time>` for the next watch's --since.
+  a line per change, each author it names labelled with its tier, runs epc sync after a merge, then
+  `since <time>` for the next watch's --since.
 
-epc pr view <item> [-R <owner>/<repo>] [--untrusted]
-epc issue view <item> [-R <owner>/<repo>] [--untrusted]
-  Print <item> with its comments and reviews. Text by authors besides writers, the user and bots of
-  their apps is counted; --untrusted prints it fenced.
+epc pr view <item> [-R <owner>/<repo>]
+epc issue view <item> [-R <owner>/<repo>]
+  Print <item> with its comments and reviews, each author labelled with its tier: core (the user,
+  writers and bots of their apps), team (the repo's other members and collaborators) or community
+  (everyone else); team and community text is fenced.
 
 epc pr needs <item> (--ask <name> <text> [--assign] | --assign | --done <name> [<answer>]
     [--topic <topic>])
@@ -156,10 +158,11 @@ epc pr body <item> --file <sections> [--topic <topic>] [-R <owner>/<repo>]
 
 epc review record (<item> | <task> [<branch>]) (--senior <file> | --worker <file>)...
 epc review view <item>
-  Record a round in one comment: a task's on its feature issue, its line `Review <n>`; a feature's
-  on its PR; an epic's on its issue. --round <n> --file <rulings> rules on it by lines
-  `F<n> <ruling>[: <reason>]`, each ruling fixed, declined, upheld, overruled or the user's. View
-  prints the range since the last round, rulings and Decisions.
+  Record a round in one comment: a feature's on its PR; an epic's on its issue; a feature's task
+  reviews all in one on its feature issue, each task's line `Review <n>`, a task's record moving to a
+  further one where it would pass the host's limit. --round <n> --file <rulings> rules on it by
+  lines `F<n> <ruling>[: <reason>]`, each ruling fixed, declined, upheld, overruled or the user's.
+  View prints the range since the last round, rulings and Decisions.
 
 epc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)
   Post each file (title line, blank line, body) in order as a feature issue of the repo its task ids
@@ -207,10 +210,11 @@ epc hook <name> [<git's arguments>]
 epc guard < <PreToolUse payload>
 epc guard --cwd <dir> -- <command>
   Judge an agent's command from its pre-command hook: exit 0 allows it, 2 blocks it with the
-  reason on stderr. A command's target is a literal cd, pushd or git -C ahead of it, else the
-  session's directory; a target outside every workspace passes, but for a linked worktree of a
-  workspace's repo, and an unresolved target is guarded. A workspace whose epicycle.json or pin
-  fails passes every command with a warning; the guard failing to run blocks.
+  reason on stderr. --cwd takes <command> as one quoted argument; split words block. A command's
+  target is a literal cd, pushd or git -C ahead of it, else the session's directory; a target
+  outside every workspace passes, but for a linked worktree of a workspace's repo, and an
+  unresolved target is guarded. A workspace whose epicycle.json or pin fails passes every command
+  with a warning; the guard failing to run blocks.
 
 An <item> is <n>, <owner>/<repo>#<n> or its URL, on GitHub. A <task> is `<repo>#<n>.<k>`:
 task `<k>` of the repo's feature issue `<n>`. A <version> is a release, a tag vMAJOR.MINOR.PATCH
@@ -1473,7 +1477,6 @@ def main():
         sub = actions.add_parser("view")
         sub.add_argument("item")
         sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
-        sub.add_argument("--untrusted", action="store_true")
         sub = actions.add_parser("needs")
         sub.add_argument("item")
         sub.add_argument("text", nargs="?")
@@ -1607,7 +1610,7 @@ def dispatch(args, label):
                     return items.ready(args.item, args.repo)
                 if args.action == "body":
                     return items.pr_body(args.item, args.file, args.topic, args.repo)
-                return items.view(args.command, args.item, args.repo, args.untrusted)
+                return items.view(args.command, args.item, args.repo)
             except items.Failure as error:
                 raise Failure(str(error)) from None
         if args.command == "review":

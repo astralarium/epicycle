@@ -6,12 +6,16 @@ host.writes each PATCH's, POST's, PUT's and DELETE's (path, data), a GraphQL que
 host.comment(repo, number, author, body, time) adds a comment, which a PATCH rewrites;
 host.down() answers every request 503 until host.down(False); host.cut() closes each answered GET's body
 halfway until host.cut(False); host.refuse(path, status) answers
-each PATCH, POST, PUT and DELETE of path status until host.refuse(path, None); host.deny(path, status, message)
-answers each GET of path status and message until host.deny(path, None). host.now, an ISO 8601 UTC time,
+each PATCH, POST, PUT and DELETE of path status until host.refuse(path, None); host.deny(path, status, message,
+headers=headers) answers each GET of path status and message until host.deny(path, None). host.now, an ISO 8601 UTC time,
 is the host's clock: each answer's Date and each write's stamp; None follows the real clock.
 host.dateless leaves the Date header out of each answer. host.between(path, action) runs action
 before the next PATCH of path applies, as a peer's write between epc's read and its write.
+host.meet(path, count, timeout) holds each of the next count GETs of path until all have come, or for
+timeout seconds, and serves each request in a thread of its own from then on.
 host.pull(repo, number, author) adds a PR, whose review requests a POST adds to, refusing its author;
+host.association(repo, login, value) gives the items, comments and reviews login adds to repo afterwards
+that author_association (default NONE);
 host.reviewers(repo, number) lists them. host.issue_types(repo, *names) offers those issue types,
 which a POST of an issue may name; host.issue_types(repo, *names, enabled=False) lists them disabled.
 host.sub_issues(repo, number, *refs) sets an issue's sub-issues, which a POST adds to, a PATCH of their
@@ -50,6 +54,7 @@ import json
 import os
 import re
 import shutil
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -129,6 +134,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         path, _, query = self.path.partition("?")
         params = {key: values[0] for key, values in urllib.parse.parse_qs(query).items()}
+        meeting = self.server.meetings.get(path)
+        if meeting:
+            meeting[1] -= 1
+            if not meeting[1]:
+                del self.server.meetings[path]
+            try:
+                meeting[0].wait()
+            except threading.BrokenBarrierError:
+                pass
         if self.server.unserved.get(path):
             self.server.unserved[path] -= 1
             self.answer(404, {"message": "Not Found"})
@@ -137,7 +151,7 @@ class Handler(BaseHTTPRequestHandler):
         if denied and denied[2]:
             denied[2] -= 1
         elif denied:
-            self.answer(*denied[:2])
+            self.answer(*denied[:2], headers=denied[3])
             return
         if path not in self.server.answers:
             self.send_response(404)
@@ -230,11 +244,13 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.answer(*answered)
 
-    def answer(self, status, data):
+    def answer(self, status, data, headers=None):
         body = json.dumps(data).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
+        for keyword, value in (headers or {}).items():
+            self.send_header(keyword, value)
         self.end_headers()
         self.send_body(body)
 
@@ -250,9 +266,18 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-class Server(HTTPServer):
+class Server(socketserver.ThreadingMixIn, HTTPServer):
     # A backlog for every concurrent request of epc's lookup threads; the default 5 resets the rest.
     request_queue_size = 64
+    daemon_threads = True
+    # Whether each request runs in a thread of its own; else they run one at a time.
+    threaded = False
+
+    def process_request(self, request, client_address):
+        if self.threaded:
+            super().process_request(request, client_address)
+        else:
+            HTTPServer.process_request(self, request, client_address)
 
 
 class HostStub:
@@ -264,7 +289,8 @@ class HostStub:
         self.server.down, self.server.posts, self.server.refused, self.server.deletes = False, {}, {}, {}
         self.server.cut = False
         self.server.denied, self.server.puts, self.server.patches = {}, {}, {}
-        self.server.status_refused, self.server.between, self.server.unserved = set(), {}, {}
+        self.server.status_refused, self.server.between = set(), {}
+        self.server.unserved, self.server.meetings = {}, {}
         self.server.patch, self.server.stub = self.patch, self
         self.answers, self.requests, self.writes = self.server.answers, self.server.requests, self.server.writes
         self.milestones, self.issues, self.pulls = {}, {}, {}
@@ -275,8 +301,8 @@ class HostStub:
         # (repo, number) -> the body edits, newest first, as GitHub's GraphQL userContentEdits,
         # edits_page to a page; rate_limited answers the next GraphQL queries RATE_LIMITED.
         self.edits, self.edits_page, self.rate_limited, self.graphql_queries = {}, 100, 0, 0
-        # The id of the last comment made.
-        self.comment_ids = 0
+        # The id of the last comment made; (repo, login) -> the author_association of login's text in repo.
+        self.comment_ids, self.associations = 0, {}
         self.server.posts["/graphql"] = self.graphql
         self.server.posts["/stub/gh"] = lambda data: (200, self.gh(data))
         # Repos refusing a draft PR, as GitHub does a private repo on a free plan.
@@ -332,12 +358,13 @@ class HostStub:
         else:
             self.server.refused[path] = status
 
-    def deny(self, path, status=403, message="denied", after=0):
-        """Answers each GET of path, past the first after, status and message; None answers them again."""
+    def deny(self, path, status=403, message="denied", after=0, headers=None):
+        """Answers each GET of path, past the first after, status and message, with headers; None answers them
+        again."""
         if status is None:
             self.server.denied.pop(path, None)
         else:
-            self.server.denied[path] = [status, {"message": message}, after]
+            self.server.denied[path] = [status, {"message": message}, after, headers or {}]
 
     def patch(self, path, data):
         """Updates the entry at path with data, a milestone number taking that milestone, a PR's
@@ -580,7 +607,8 @@ sys.exit(answer["status"])
             "assignees": [user(login) for login in assignees], "labels": [], "comments": 0,
             "milestone": {"title": milestone, "number": number_of} if milestone else None,
             "created_at": created, "updated_at": created, "repository_url": f"{self.url}/repos/{repo}",
-            "id": self.ids.setdefault((repo, number), 1000 + len(self.ids))}
+            "id": self.ids.setdefault((repo, number), 1000 + len(self.ids)),
+            "author_association": self.associated(repo, author)}
         self.issues.setdefault(repo, {})[number] = entry
         comments = f"/repos/{repo}/issues/{number}/comments"
         self.answers.setdefault(comments, [])
@@ -689,12 +717,18 @@ sys.exit(answer["status"])
             if entry is not None and entry.get("updated_at", "") < time:
                 entry["updated_at"] = time
 
-    def event(self, repo, number, kind, time=None, actor=None, **fields):
+    def event(self, repo, number, kind, time=None, actor=None, assigner=None, assignee=None, **fields):
         """An event of the item by actor (default: the login the current write acts as), stamping it:
-        closed, reopened, merged, assigned, renamed, …"""
+        closed, reopened, merged, assigned, renamed, …. An assignment by assigner (default: actor)
+        of the login assignee (default: the assigner) answers as GitHub does: its actor the assignee."""
         time = time or self.now
+        doer = user(assigner or actor or self.actor())
+        if kind in ("assigned", "unassigned"):
+            assignee = user(assignee) if assignee else doer
+            fields.update(assigner=doer, assignee=assignee)
+            doer = assignee
         self.answers[f"/repos/{repo}/issues/{number}/events"].append(
-            {"event": kind, "created_at": time, "actor": user(actor or self.actor()), **fields})
+            {"event": kind, "created_at": time, "actor": doer, **fields})
         self.stamp(repo, number, time)
 
     def pull(self, repo, number, author, base="main", head="feature", head_repo=None, draft=False, merged=False,
@@ -715,7 +749,7 @@ sys.exit(answer["status"])
             "number": number, "node_id": node, "draft": draft, "base": {"ref": base, "repo": {"full_name": repo}},
             "head": {"ref": head, "sha": sha, "repo": {"full_name": head_repo or repo}}, "merged_at": merged_at,
             **{name: entry[name] for name in ("state", "title", "body", "user", "assignees", "milestone",
-                                              "created_at", "updated_at")}}
+                                              "created_at", "updated_at", "author_association")}}
         self.answers.setdefault(f"/repos/{repo}/pulls/{number}/reviews", [])
         self.answers.setdefault(f"/repos/{repo}/pulls/{number}/comments", [])
         requested = f"/repos/{repo}/pulls/{number}/requested_reviewers"
@@ -1044,6 +1078,12 @@ sys.exit(answer["status"])
         """Runs action once before the next PATCH of path applies."""
         self.server.between.setdefault(path, []).append(action)
 
+    def meet(self, path, count=2, timeout=5):
+        """Holds each of the next count GETs of path until all have come, or for timeout seconds;
+        serves each request in a thread of its own from then on."""
+        self.server.threaded = True
+        self.server.meetings[path] = [threading.Barrier(count, timeout=timeout), count]
+
     def after_read(self, path, action):
         """Runs action once after the next GET of path."""
         self.server.after.setdefault(path, []).append(action)
@@ -1051,7 +1091,8 @@ sys.exit(answer["status"])
     def comment(self, repo, number, author, body, time):
         """A comment, stamping the item; a PATCH of /repos/<repo>/issues/comments/<id> rewrites it."""
         self.comment_ids += 1
-        entry = {"id": self.comment_ids, "user": user(author), "body": body, "created_at": time}
+        entry = {"id": self.comment_ids, "user": user(author), "body": body, "created_at": time,
+                 "author_association": self.associated(repo, author)}
         self.answers[f"/repos/{repo}/issues/{number}/comments"].append(entry)
         self.answers[f"/repos/{repo}/issues/comments/{self.comment_ids}"] = entry
         self.stamp(repo, number, time)
@@ -1059,14 +1100,23 @@ sys.exit(answer["status"])
     def review(self, repo, number, author, body, time, state="COMMENTED"):
         """A review, stamping the PR."""
         self.answers[f"/repos/{repo}/pulls/{number}/reviews"].append(
-            {"user": user(author), "body": body, "submitted_at": time, "state": state})
+            {"user": user(author), "body": body, "submitted_at": time, "state": state,
+             "author_association": self.associated(repo, author)})
         self.stamp(repo, number, time)
 
     def review_comment(self, repo, number, author, body, time, path="file.py", line=1):
         """An inline review comment, stamping the PR."""
         self.answers[f"/repos/{repo}/pulls/{number}/comments"].append(
-            {"user": user(author), "body": body, "created_at": time, "path": path, "line": line})
+            {"user": user(author), "body": body, "created_at": time, "path": path, "line": line,
+             "author_association": self.associated(repo, author)})
         self.stamp(repo, number, time)
+
+    def association(self, repo, login, value):
+        """value: OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE, …"""
+        self.associations[(repo, login)] = value
+
+    def associated(self, repo, login):
+        return self.associations.get((repo, login), "NONE")
 
     def permission(self, repo, login, role):
         """role: admin, maintain, write, triage, read or none."""

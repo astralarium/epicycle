@@ -13,10 +13,11 @@ spans and fenced blocks; a later file's Base line naming its branch in the same 
 An open issue holding a file's title and body, in the epic's milestone or, in the backlog, in none,
 is that file posted before: a rerun completes it. A post into an epic ends with epc epic refresh.
 
---pr <pr> posts one feature for a patch's open PR of a branch of its repo, opened by an author with
-write access: titled "`<branch>`: <summary>", the summary the PR title without its type; its Base the
+--pr <pr> posts one feature for a patch's open PR of a branch of its repo, opened by a core
+author: titled "`<branch>`: <summary>", the summary the PR title without its type; its Base the
 PR's base; `## Tasks` holding `- [x] <repo>#<n>.1 <summary>: <commit>`, the commit landing the
-patch's task <repo>#0.1; then the PR body's Decisions. The PR gains `- Closes #<n>`, its Epic line
+patch's task <repo>#0.1; then the PR body's Decisions. With the agents' app, where the workspace holds
+the branch, its Owner line names the agents' bot. The PR gains `- Closes #<n>`, its Epic line
 names the issue's epic, none in the backlog, and it drops its Decisions. A rerun where the branch's
 open feature issue holds that checked line, in the place given, finishes the move: each PR Decision
 whose name the issue lacks joins the issue first; a name both hold with other text, and an unnamed
@@ -29,9 +30,9 @@ becomes the default branch outside its own epic (its Epic line's, else its miles
 an order ahead of its Base is refused. It writes the body, then the sub-issue, milestone and status,
 then the lists of each epic it leaves or joins; a rerun finishes.
 cancel makes the backlog's edits, comments the reason, removes the feature's local worktrees and
-branch with their work, then closes the issue as not planned. Both refuse a branch with a writer's
-open PR and a feature another open feature's Base line names; move refuses a local worktree, cancel
-a feature whose PR merged.
+branch with their work, then closes the issue as not planned. Both refuse a branch with a core
+author's open PR and a feature another open feature's Base line names; move refuses a local
+worktree, cancel a feature whose PR merged.
 
 Usage: epc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)
        epc plan move <item> (--epic <epic> [--before <item>] | --backlog)
@@ -344,7 +345,7 @@ def post(session, place, plans, before, repos, rerun, out=sys.stdout, made=None)
     """Posts plans, each in its repo, as the epic place's sub-issues, ahead of before's (a reference)
     where given, then refreshes the epic; for place None, in the backlog. Completes a plan's issue
     posted before, made included. A failed step stops the post, naming each step left undone and
-    rerun, the command completing it. Returns the issues posted."""
+    rerun, the command completing it; tracking.Owned stops it as it is. Returns the issues posted."""
     found = checked(session, place, plans, before, made)
     epic_name = place and named(place)
     where = f"its place among {epic_name}'s sub-issues"
@@ -379,6 +380,8 @@ def post(session, place, plans, before, repos, rerun, out=sys.stdout, made=None)
             todo[epic_name] = ["its lists: epc epic refresh " + epic_name]
             failing = f"{epic_name}: {todo[epic_name][0]}"
             epic.refresh(session, *place, repos, out)
+    except tracking.Owned:
+        raise
     except (provider.HostError, items.Failure) as error:
         parts = [f"{reference} lacks {', '.join(steps)}" for reference, steps in todo.items() if steps]
         left = [plan.path for plan in plans[len(posted):]]
@@ -399,6 +402,7 @@ class Patch:
     commit: str  # the commit landing the patch's task, twelve hex digits
     made: object  # the branch's open feature issue a run made from the PR; None before
     decisions: tuple  # the PR's Decisions, as body.held_decisions reads them
+    owner: Optional[str] = None  # the login of the Owner line of the issue it opens (patch_owner); None
 
 
 def landed(ws, name, pull):
@@ -427,16 +431,16 @@ def made_from(issue, name, commit):
 
 
 def patch_of(session, ws, names, ref):
-    """The Patch of the PR ref, an (owner/repo, number). Refuses an issue, an untrusted author's PR, a
-    fork's, a closed one, a branch outside <type>/<slug>, a repo the workspace lacks, an open task
-    folder of the patch's task, a branch with another feature issue, a PR naming another feature
-    issue and a patch whose task never landed."""
+    """The Patch of the PR ref, an (owner/repo, number). Refuses an issue, a PR by an author
+    outside the core tier, a fork's, a closed one, a branch outside <type>/<slug>, a repo the
+    workspace lacks, an open task folder of the patch's task, a branch with another feature issue, a
+    PR naming another feature issue and a patch whose task never landed."""
     pull = session.details(*ref)
     if pull.kind != "pr":
         raise items.Failure(f"{pull.reference} is an issue; --pr takes a patch's open PR")
     if not session.trusted(pull.repo, pull.author):
         raise items.Failure(f"{pull.reference} {'pr (fork)' if pull.fork else 'pr'} {pull.state} {pull.author}: "
-                            "opened by an author without write access; epc takes no branch from it")
+                            "opened by an author outside the core tier; epc takes no branch from it")
     if pull.fork:
         raise items.Failure(f"{pull.reference} is a fork's PR; --pr takes a PR of a branch of {pull.repo}")
     if pull.state not in ("open", "draft"):
@@ -468,6 +472,21 @@ def patch_of(session, ws, names, ref):
     return Patch(pull, name, commit, made, decisions)
 
 
+def patch_owner(session, ws, patch, out):
+    """The agents' bot, the Owner of the feature issue patch's PR opens, with the agents' app where the
+    workspace holds the PR's branch; None. An unread bot warns."""
+    pull = patch.pull
+    if not session.app() or not has_ref(layout.path(ws, patch.name), f"refs/heads/{pull.head}"):
+        return None
+    try:
+        return session.tokens.bot()
+    except provider.HostError as error:
+        add = ["epc", "worktree", "add", pull.head, *(["--repo", patch.name] if len(ws.repos) > 1 else [])]
+        print(f"{pull.reference}: the agents' bot went unread: {error}; its feature issue opens without an Owner "
+              f"line; write it: {shlex.join(add)}", file=out, flush=True)
+        return None
+
+
 def without_decisions(text):
     """text without its Decisions section."""
     lines, newline = body.lines_of(text)
@@ -490,6 +509,8 @@ def patch_plan(patch):
     text = "\n".join([f"- Base: `{pull.base}`", "", f"## {tracking.TASKS}", "",
                       f"- [x] {patch.name}#N.1 {summary}: {patch.commit}",
                       *(["", f"## {body.DECISIONS}", "", *held] if held else []), ""])
+    if patch.owner is not None:
+        text = tracking.with_owner(text, patch.owner)
     return Plan(pull.reference, f"`{pull.head}`: {summary}", text, pull.head, patch.name, pull.repo, body.DECISIONS)
 
 
@@ -637,11 +658,14 @@ def main(text, before, files, backlog=False, pull=None, cwd=".", out=sys.stdout)
         if root is None:
             raise items.Failure("--pr takes a PR of a workspace's repo; run it inside the workspace")
         session = provider.session_of(host)
-        patch = patch_of(session, config.load_workspace(root), names, (pull_repo, pull_number))
+        ws = config.load_workspace(root)
+        patch = patch_of(session, ws, names, (pull_repo, pull_number))
         pull_fix = fix_ref(names, (pull_repo, pull_number))
         rerun = [*head, "--pr", pull_fix]
         if patch.made is not None:
             made_place(session, patch, place, names, pull_fix, rerun)
+        else:
+            patch.owner = patch_owner(session, ws, patch, out)
         issue = post(session, place, [patch_plan(patch)], before, epic.served_repos(names), rerun, out,
                      patch.made)[0]
         moved(session, patch, issue, place, rerun, fix_ref(names, (issue.repo, issue.number)), out)
@@ -664,12 +688,12 @@ class Moving:
 
 
 def feature_of(session, ref, names):
-    """(the Details, the branch its title names) of ref's issue, a writer's feature issue; refuses a
+    """(the Details, the branch its title names) of ref's issue, a core author's feature issue; refuses a
     PR and a title naming no branch."""
     issue = session.details(*ref)
     if not session.trusted(issue.repo, issue.author):
-        raise items.Failure(f"{issue.reference} {issue.kind} {issue.state} {issue.author}: opened by an author without "
-                            "write access; name a feature issue a writer opened")
+        raise items.Failure(f"{issue.reference} {issue.kind} {issue.state} {issue.author}: opened by an author outside "
+                            "the core tier; name a feature issue you or a writer opened")
     if issue.kind != "issue":
         held = membership.feature_named(issue)
         raise items.Failure(f"{issue.reference} is a PR; name its feature issue"
@@ -694,7 +718,7 @@ def base_key(session, issue):
 
 
 def check_feature(session, issue, branch, names):
-    """Refuses a feature whose branch has a writer's open PR, and one another open feature's Base line
+    """Refuses a feature whose branch has a core author's open PR, and one another open feature's Base line
     names, by its issue or its branch."""
     pull = next((pull for pull in session.head_pulls(issue.repo, branch, "open") if session.trusted_open(pull)), None)
     if pull is not None:
@@ -724,9 +748,9 @@ def epics_held(session, issue):
 
 def moving(session, issue, place, before):
     """The Moving of issue to place, an epic's (owner/repo, number), or None for the backlog, ahead of
-    the sub-issue before where given. Refuses a PR or an untrusted author's issue as the epic, a repo without the
-    epic's milestone, a --before naming the feature or no sub-issue of the epic, and within its own
-    epic an order placing the feature ahead of its Base's."""
+    the sub-issue before where given. Refuses a PR or an issue by an author outside the core tier as the epic, a
+    repo without the epic's milestone, a --before naming the feature or no sub-issue of the epic, and
+    within its own epic an order placing the feature ahead of its Base's."""
     held = epics_held(session, issue)
     within = place is not None and bool(held) and key(held[0]) == key(place)
     left = [ref for ref in held if place is None or key(ref) != key(place)]
@@ -783,7 +807,8 @@ def moved_body(text, epic_ref, base):
 def write_move(session, issue, place, found, names, rerun, out):
     """Writes the move found of issue to place, an epic or None for the backlog: the body's Epic and
     Base lines, then the sub-issue, milestone and status, then the lists of each epic it leaves or
-    joins. A failure names its step, rerun and each epic left to refresh."""
+    joins. A failure names its step, rerun and each epic left to refresh; tracking.Owned stops it as
+    it is."""
     refreshed, step = [], "its Epic and Base lines"
     try:
         session.edit_body(issue.repo, issue.number,
@@ -805,6 +830,8 @@ def write_move(session, issue, place, found, names, rerun, out):
             step = f"the lists of {named(ref)}"
             epic.refresh(session, *ref, epic.served_repos(names), out)
             refreshed.append(ref)
+    except tracking.Owned:
+        raise
     except (provider.HostError, items.Failure) as error:
         later = [f", then epc epic refresh {fix_ref(names, ref)}" for ref in found.left if ref not in refreshed]
         raise items.Failure(f"{issue.reference}: {step} failed: {error}; rerun {shlex.join(rerun)}{''.join(later)}") \

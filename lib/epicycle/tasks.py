@@ -26,7 +26,7 @@ View prints a task's context in one read: its line, feature issue, open or close
 worktree, task branch and review range since its last recorded round, its section, its task review's
 rounds and the Decisions of its feature and epic; a checked task's commit in place of its worktree. A
 patch's task prints its worktree, branch and range, its PR and the Decisions of the epic the PR
-names. Text of authors without write access is left out.
+names. Text of authors outside the core tier is left out.
 
 Usage: epc task add (<item> | <branch>) [--after <task>] --title <title> [--file <section>]
        epc task edit <task> [--title <title>] [--file <section>]
@@ -383,14 +383,17 @@ def start_issue(ws, repo, task, branch):
     return session, issue, titled
 
 
-def check_owner(session, issue, task, branch):
+def check_owner(session, issue, branch, going=None, rerun=None):
     """Refuses, with the agents' app, a feature whose issue's Owner line names another bot; the agents'
-    bot unread warns."""
+    bot unread warns with going, the caller's step going on, else refuses naming rerun: after an error
+    naming its fix; else once the host answers."""
     try:
         held = tracking.other_owner(session, issue.body)
     except provider.HostError as error:
-        print(f"epc: the agents' bot went unread: {error}; {task} goes on {branch}, its Owner line unchecked",
-              flush=True)
+        if going is None:
+            then = f"then rerun {rerun}" if error.status in (200, 401) else f"rerun {rerun} once the host answers"
+            raise Failure(f"the agents' bot went unread: {error}; {then}") from None
+        print(f"epc: the agents' bot went unread: {error}; {going}, its Owner line unchecked", flush=True)
         return
     if held is not None:
         raise Failure(tracking.owned_elsewhere(held, branch))
@@ -426,7 +429,7 @@ def start(task, branch=None, cwd=None, take=False):
         except ValueError as error:
             raise Failure(str(error)) from None
         blocked(task, status)
-        check_owner(session, issue, task, branch)
+        check_owner(session, issue, branch, f"{task} goes on {branch}")
         if not take and session.app():
             check_elsewhere(ws, repo, task, branch, rank, status)
     else:
@@ -434,7 +437,11 @@ def start(task, branch=None, cwd=None, take=False):
     worktree.check_feature_folder(repo, branch, layout.path(ws, repo, branch), f"epc worktree add {fix}")
     failed = worktree.add_task(ws, repo, branch, task)
     if found is not None and (layout.path(ws, repo, branch, task) / ".git").exists():
-        tracking.start(session, issue, branch, task)
+        try:
+            tracking.start(session, issue, branch, task)
+        except tracking.Owned:
+            tracking.owned_after(failed)
+            raise
     if failed:
         raise Failure("; ".join(failed))
     return 0
@@ -583,8 +590,9 @@ def struck(text, reference, task, item, status):
 def cancel(task, reason, branch=None, cwd=None, out=sys.stdout):
     """Removes the task worktree and branch of task, their work dropped and the branch's head
     printed, then strikes its line with reason, its section kept; a struck line stays, its task's
-    worktree and branch removed alike. A patch's task cancels as cancel_patch does. The exit
-    status."""
+    worktree and branch removed alike. With the agents' app, refuses before any removal a feature
+    another bot owns (check_owner), and one whose Owner line the agents' bot, unread, leaves unchecked.
+    A patch's task cancels as cancel_patch does. The exit status."""
     reason = items.one_line(reason, "--reason", "why the task ends")
     ws = worktree.load(cwd)
     repo = task_repo_named(ws, task)
@@ -600,6 +608,7 @@ def cancel(task, reason, branch=None, cwd=None, out=sys.stdout):
         struck(issue.body, issue.reference, task, item, status)
     except ValueError as error:
         raise Failure(str(error)) from None
+    check_owner(session, issue, titled, rerun=rerun)
     failed = worktree.discard(ws, repo, titled, worktree.discarding(ws, repo, titled, rerun, task), rerun)
     if failed:
         raise Failure("; ".join(failed))
@@ -745,8 +754,8 @@ def patch_view(ws, repo, task, branch):
 
 
 def checkout_lines(ws, repo, feature, task, reviewed, missing):
-    """The lines naming task's worktree on feature, its task branch and its range from reviewed, else
-    from where it forked, to its head; missing() gives the fix of a missing worktree."""
+    """The lines naming task's worktree on feature, its task branch and its range to its head, from reviewed where
+    the branch holds it, else from where it forked; missing() gives the fix of a missing worktree."""
     from . import review
     primary, named = layout.path(ws, repo), task_branch(feature, task)
     place = layout.path(ws, repo, feature, task)
@@ -754,5 +763,5 @@ def checkout_lines(ws, repo, feature, task, reviewed, missing):
     if not has_ref(primary, f"refs/heads/{named}"):
         return out
     head = git("rev-parse", f"refs/heads/{named}", cwd=primary)
-    since = reviewed or worktree.task_start(primary, feature, named)
+    since = review.reached(primary, reviewed, head) or worktree.task_start(primary, feature, named)
     return out + [f"branch: {named}", f"range: {review.short(since)}..{review.short(head)}"]

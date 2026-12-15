@@ -160,6 +160,17 @@ class DoctorTest(KitTest):
                       f"origin; make it origin: {at} --unset-all remote.github.gh-resolved && {at} --unset-all "
                       f"remote.fork.gh-resolved && {at} remote.origin.gh-resolved base\n", result.stderr)
 
+    def test_epc_doctor_reads_ghs_default_repo_from_a_remote_named_upstream_as_gh_does(self):
+        path = self.consumer()
+        git("remote", "add", "Upstream", "https://example.invalid/upstream.git", cwd=path)
+        git("config", "remote.Upstream.gh-resolved", "base", cwd=path)
+        git("config", "remote.origin.gh-resolved", "base", cwd=path)
+        result = self.epc(path.parent.parent, "doctor", ok=False)
+        at = f"git -C {path.resolve()} config"
+        self.assertIn("epc doctor: main/consumer: gh's default repo is the remote Upstream, and agents work in "
+                      f"origin; make it origin: {at} --unset-all remote.Upstream.gh-resolved && "
+                      f"{at} remote.origin.gh-resolved base\n", result.stderr)
+
     def test_epc_doctor_names_a_missing_shim_in_a_repo_holding_epicycle_json(self):
         path = self.consumer()
         (path / ".git" / "hooks" / "pre-commit").unlink()

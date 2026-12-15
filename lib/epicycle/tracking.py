@@ -1,7 +1,7 @@
 """The feature issue of a branch in a repo, its task lines, its base and its PR.
 
-A feature is one repo's branch, issue and PR. Its issue is that repo's open issue by an author with
-write access, titled "`<branch>`: summary"; two such issues refuse. The issue's `## Tasks` section
+A feature is one repo's branch, issue and PR. Its issue is that repo's open issue by a core author,
+titled "`<branch>`: summary"; two such issues refuse. The issue's `## Tasks` section
 holds a line per task, the status after the line's last `: `; a task <id> reads <repo>#<n>.<k>, <n>
 the issue's number:
 
@@ -220,7 +220,7 @@ class Issues:
         return self.listed[repo]
 
     def features(self):
-        """The open feature issues of the repos, each by a trusted author."""
+        """The open feature issues of the repos, each by a core author."""
         return [issue for repo in self.repos for issue in self.opened(repo)
                 if title_branch(issue.title) is not None and self.session.trusted(issue.repo, issue.author)]
 
@@ -244,18 +244,18 @@ class Unread(Failure):
 
 
 def issue_branch(ws, repo, number, bare=True):
-    """The branch named by the title of issue number of ws's repo, an open feature issue its
-    writer opened; refusals as feature_issue's for epc worktree add."""
+    """The branch named by the title of issue number of ws's repo, an open feature issue a
+    core author opened; refusals as feature_issue's for epc worktree add."""
     return feature_issue(ws, repo, number, bare)[2]
 
 
 def feature_issue(ws, repo, number, bare=True, command="worktree add", closed=False):
     """(the session, the Details, the branch its title names) of issue number of ws's repo, an open
-    feature issue its writer opened, or a closed one too where closed. Refuses an origin without a
-    provider, an issue the host lacks or leaves unread, an untrusted author's item, a PR, a closed
-    issue and a title naming no branch. bare: the item was a bare number, which a fix repeats; else a
-    fix names the repo. command: the epc command a fix names; None for a task's issue, which takes no
-    fix of another item."""
+    feature issue a core author opened, or a closed one too where closed. Refuses an origin without a
+    provider, an issue the host lacks or leaves unread, an item an author outside the core tier
+    opened, a PR, a closed issue and a title naming no branch. bare: the item was a bare number,
+    which a fix repeats; else a fix names the repo. command: the epc command a fix names; None for a
+    task's issue, which takes no fix of another item."""
     host, own = served(ws, repo)
     if host is None:
         reason = f"the origin of {repo} is on a host epc has no provider for"
@@ -276,8 +276,8 @@ def feature_issue(ws, repo, number, bare=True, command="worktree add", closed=Fa
                      str(error), host=True) from None
     if not trusted:
         shown = "pr (fork)" if found.fork else found.kind
-        raise Failure(f"{found.reference} {shown} {found.state} {found.author}: opened by an author without write "
-                      "access; epc takes no branch from it")
+        raise Failure(f"{found.reference} {shown} {found.state} {found.author}: opened by an author outside the core "
+                      "tier; epc takes no branch from it")
     if found.kind != "issue":
         named = membership.feature_named(found)
         if command is None:
@@ -434,7 +434,7 @@ def check_patch(ws, repo, branch, task):
 
 def start(session, issue, branch, task):
     """Moves the line of task on issue In progress on branch, and issue's status; a host failure
-    warns."""
+    warns, and Owned, another bot's feature, raises."""
     try:
         write(session, issue, [(task, STARTED, started(branch, task), None)])
     except provider.HostError as error:
@@ -459,7 +459,8 @@ def land(ws, repo, branch, task, commit, title, opening, rerun):
     head, a task without a line gaining one, title its title; then opens the feature's PR where none
     belongs to it (open_pull), refreshing the lists of the issue's epic. A patch's task opens the
     patch's PR alone, titled by title, its body and epic as opening gives them. A failure warns,
-    naming rerun, the epc task finish redoing it, or the epc epic refresh of the lists alone."""
+    naming rerun, the epc task finish redoing it, or the epc epic refresh of the lists alone; Owned,
+    another bot's feature, warns as it is."""
     host, own = served(ws, repo)
     if host is None:
         return
@@ -480,10 +481,15 @@ def land(ws, repo, branch, task, commit, title, opening, rerun):
             print(skipped(issue, task), flush=True)
     except provider.HostError as error:
         unwritten(issue, task, error, rerun)
+    except Owned as error:
+        print(f"epc: {error}", flush=True)
     try:
         pull = open_pull(issues, issue, ws, repo, branch, base_branch(issues, issue, ws, repo, branch),
                          head=commit, title=title, opening=opening)
         found = pull and (epic_of(session, issue) if issue is not None else opening and opening.epic)
+    except Owned as error:
+        print(f"epc: {error}", flush=True)
+        return
     except (provider.HostError, Failure) as error:
         print(f"epc: the PR of {branch} in {own} went unmade: {error}; rerun {rerun}", flush=True)
         return
@@ -500,7 +506,7 @@ def land(ws, repo, branch, task, commit, title, opening, rerun):
 def merged_base(issues, repo, primary, branch, issue, seen=frozenset()):
     """(the newest merged PR by which base branch of repo, primary its checkout or None, gives way,
     its feature issue: issue, or for None the feature issue of branch its Closes or Feature line
-    names); None while a trusted PR of branch is open or where no such PR merged. The PR: of the
+    names); None while a core author's PR of branch is open or where no such PR merged. The PR: of the
     repo's own branch, a writer's push; its line naming the issue, of repo, or, with no line, opened no
     earlier than the issue and merged into the default branch or a base of the issue's base_chain. A
     PR made before the kit wrote the line counts for an issue open or named by a Base line: a PR on a
@@ -531,7 +537,7 @@ def merged_base(issues, repo, primary, branch, issue, seen=frozenset()):
 
 
 def named_feature(session, named, branch):
-    """The trusted author's feature issue of branch named, an (owner/repo, number); None for any
+    """A core author's feature issue of branch named, an (owner/repo, number); None for any
     other or a gone item."""
     if named is None:
         return None
@@ -625,10 +631,21 @@ def owned_elsewhere(held, branch):
             f"user's word: epc worktree add {shlex.quote(branch)} --take")
 
 
+class Owned(items.Failure):
+    """The refusal of a write of a body another bot owns (owned_body), printed as it is."""
+
+
+def owned_after(failed):
+    """Prints each of failed, the failures gathered before Owned stops a command, as an epc: line, so
+    the refusal stands alone."""
+    for failure in failed:
+        print(f"epc: {failure}", flush=True)
+
+
 def owned_body(session, item):
     """The refusal of a write of item's body, Details, where with the agents' app another bot owns it:
     a feature issue whose Owner line names another bot, or a PR whose Closes or Feature line names one by
-    a trusted author; None."""
+    a core author; None."""
     if not session.app():
         return None
     if item.kind == "pr":
@@ -641,7 +658,7 @@ def owned_body(session, item):
 
 
 def pull_feature(session, pull):
-    """The feature issue, Details, the PR pull's Closes or Feature line names, by a trusted author; None for
+    """The feature issue, Details, the PR pull's Closes or Feature line names, by a core author; None for
     no line, a gone item and any other item."""
     named = membership.feature_named(pull)
     if named is None:
@@ -730,7 +747,7 @@ class Based:
     """The feature's base and owner of epc worktree add <branch>, with --take where take, from each
     repo's issue, read before the worktrees: bases, repo -> the base its issue's Base line gives; a
     base differing from it refused. With the agents' app, owners, repo -> (the login its issue's Owner
-    line names or None, the agents' bot). A host failure warns."""
+    line names or None, the agents' bot). A host failure warns; Owned, another bot's feature, raises."""
 
     def __init__(self, ws, repos, branch, base, take=False):
         self.ws, self.branch, self.take = ws, branch, take
@@ -779,7 +796,8 @@ class Based:
 
     def write(self, repo, base):
         """Writes the Base line naming base, a branch name, into repo's issue without one: base's
-        feature issue in repo, or the branch where there is none; with take into another bot's feature."""
+        feature issue in repo, or the branch where there is none; with take into another bot's feature.
+        A host failure warns; without take, another bot's feature raises Owned."""
         if repo not in self.found or self.found[repo][2]:
             return
         issues, issue, _ = self.found[repo]
@@ -800,7 +818,7 @@ class Based:
         """With the agents' app, writes the Owner line naming its bot into repo's issue: where the issue
         holds none, or with take in place of the line it holds, then reads the issue again. Returns the
         failures: with take, an Owner line naming another bot after the write, an issue unread or a
-        write failed; else a failed write, or another bot's line, warns."""
+        write failed; else a failed write warns, and another bot's line raises Owned."""
         take, rerun = self.take, self.rerun(repo)
         if take and repo in self.unread and agent.has_app(self.ws.root):
             return [f"the Owner line of {self.branch} in {repo} went unwritten: {self.unread[repo]}; rerun {rerun}"]
@@ -819,7 +837,7 @@ class Based:
                 print(f"{issue.reference} Owner: {bot}", flush=True)
             if not take:
                 if seen and seen[0] is not None and seen[0].lower() != bot.lower():
-                    print(f"epc: {owned_elsewhere(seen[0], self.branch)}", flush=True)
+                    raise Owned(owned_elsewhere(seen[0], self.branch))
                 return []
             held = owner_of(session.details(issue.repo, issue.number).body)
         except provider.HostError as error:
@@ -851,7 +869,7 @@ def epic_of(session, item):
 def open_pull(issues, issue, ws, repo, branch, base, head, title=None, opening=None):
     """The feature's draft PR of branch, head its head commit, into base in ws's repo, issue's repo,
     made where no PR of the repo belongs to issue; None for one that belongs, for the
-    patch's PR (membership.patch_pull) and for an untrusted author's open PR of branch into base,
+    patch's PR (membership.patch_pull) and for an open PR of branch into base by an author outside the core tier,
     which it names. An open patch's PR, epc's own included, gains issue's Closes line; it belongs.
     Prints the PR made, in the open milestone of its repo naming its epic. issue None: a patch's PR,
     titled by title, made where the branch has none; opening, an Opening, gives its epic and
@@ -871,7 +889,7 @@ def open_pull(issues, issue, ws, repo, branch, base, head, title=None, opening=N
         return None
     held = next((pull for pull in pulls if pull.state in ("open", "draft") and pull.base == base), None)
     if held is not None:
-        print(f"{held.reference} pr {held.state} {held.author}: opened by an author without write access; close it "
+        print(f"{held.reference} pr {held.state} {held.author}: opened by an author outside the core tier; close it "
               "to let epc open the feature's PR", flush=True)
         return None
     if issue is not None:
@@ -950,7 +968,7 @@ def settled_base(issues, repo, primary, branch, cache):
 def check_bases(issues, checkouts):
     """Names each open PR of issues' repos whose base gives way, with its settled base; checkouts:
     owner/repo, lowercase -> its primary, a repo without one read from the host alone. A PR of a fork
-    or an untrusted author goes by its number, kind, state and author alone. Returns the failures."""
+    or an author outside the core tier goes by its number, kind, state and author alone. Returns the failures."""
     session, failed, cache = issues.session, [], {}
     for repo in issues.repos:
         primary = checkouts.get(repo.lower())
@@ -1016,7 +1034,7 @@ def check_open(issues):
 
 
 def closed_pull(session, repo, branch, issue=None):
-    """The newest PR of branch in repo by a writer, one belonging to issue where given, where it closed
+    """The newest PR of branch in repo by a core author, one belonging to issue where given, where it closed
     unmerged and none is open; None for none."""
     pulls = [pull for pull in session.head_pulls(repo, branch) if session.trusted(pull.repo, pull.author)
              and (issue is None or membership.belongs(session, pull, issue))]
@@ -1187,8 +1205,8 @@ def check_pull(issues, issue, ws, repo, branch, base, unchecked=()):
 
 def missing_pull(issues, issue, ws, repo, branch, base):
     """(the failures, the last landed task of the branch origin holds in ws's repo past base, a ref,
-    without a PR of issue's feature, or of the patch for None, else None); names an untrusted
-    author's open PR of branch, which stops epc's, with its fix."""
+    without a PR of issue's feature, or of the patch for None, else None); names an open PR of
+    branch by an author outside the core tier, which stops epc's, with its fix."""
     session, primary, own = issues.session, layout.path(ws, repo), served(ws, repo)[1]
     ref = f"refs/remotes/origin/{branch}"
     if not has_ref(primary, ref):
@@ -1206,7 +1224,7 @@ def missing_pull(issues, issue, ws, repo, branch, base):
         return [f"the PRs of {branch} in {own} went unread: {error}; rerun epc sync"], None
     held = next((pull for pull in pulls if pull.state in ("open", "draft") and not session.trusted_open(pull)), None)
     if held is not None:
-        print(f"{held.reference} pr {held.state} {held.author}: opened by an author without write access; close it "
+        print(f"{held.reference} pr {held.state} {held.author}: opened by an author outside the core tier; close it "
               "to let epc open the feature's PR", flush=True)
         return [], None
     return [], tasks[-1] if tasks else None

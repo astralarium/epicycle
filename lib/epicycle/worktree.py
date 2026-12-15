@@ -377,7 +377,8 @@ def feature_plan(ws, repo, branch, base, based=None, take=False):
         found = default_base(primary, repo)
     if has_ref(primary, remote):
         if not take:
-            raise Failure(f"{branch} exists on origin; take it: {take_command(ws, repo, branch)}")
+            raise Failure(f"{branch} exists on origin; leave it, or take it over at the user's word: "
+                          f"{take_command(ws, repo, branch)}")
         run = subprocess.run(["git", "merge-base", remote, found[1]], cwd=primary, capture_output=True, text=True,
                              env=config.project_env())
         if run.returncode != 0:
@@ -544,7 +545,9 @@ def add(branch, repos=(), base=None, peers=None, cwd=None, take=False):
     feature folder's peers. take: takes over a feature origin holds (feature_plan, forward_of),
     refusing one no chosen repo's origin holds unless another bot owns it. With the agents' app, the
     feature issue's Owner line names its bot (tracking.Based.own); a plain add refuses a feature
-    another bot owns. Every refusal comes before any worktree is added; a failing setup keeps its
+    another bot owns. Every refusal comes before any worktree is added but one: another bot's take
+    between the Owner line's read and the Base or Owner line's write raises tracking.Owned after the
+    worktrees, each failure gathered printed first (tracking.owned_after). A failing setup keeps its
     worktree and exits 1."""
     cwd = Path(cwd or Path.cwd())
     ws = load(cwd)
@@ -593,12 +596,16 @@ def add(branch, repos=(), base=None, peers=None, cwd=None, take=False):
         if repo not in (found[0] for found in forwards):
             print(f"epc: {layout.path(ws, repo, branch)} is on {branch} already")
     failed = add_all(ws, plans + peer_plans)
-    for plan in plans:
-        if base is not None and (plan.target / ".git").exists():
-            based.write(plan.repo, plan.config[BASE_KEY])
-    for repo in chosen:
-        if (layout.path(ws, repo, branch) / ".git").exists():
-            failed += based.own(repo)
+    try:
+        for plan in plans:
+            if base is not None and (plan.target / ".git").exists():
+                based.write(plan.repo, plan.config[BASE_KEY])
+        for repo in chosen:
+            if (layout.path(ws, repo, branch) / ".git").exists():
+                failed += based.own(repo)
+    except tracking.Owned:
+        tracking.owned_after(failed)
+        raise
     if failed:
         raise Failure("; ".join(failed))
     return 0
@@ -898,7 +905,7 @@ def removal(ws, repo, feature, task, listed, fetch=True, remote_base=False, land
 
 
 def closed_pull(ws, repo, branch):
-    """The newest PR of branch in ws's repo by a writer where it closed unmerged and none is open; None
+    """The newest PR of branch in ws's repo by a core author where it closed unmerged and none is open; None
     for none, a host failure or an origin without a provider."""
     host, own = tracking.served(ws, repo)
     if host is None:
@@ -1174,7 +1181,7 @@ def remove(names, cwd=None):
 def replan(ws, repo, feature, task):
     """Sets the line of task, In progress on feature's issue in ws's repo, back to Planned, so a later
     start begins afresh; a Blocked line, and the line of a feature another bot owns, stay. A failure
-    warns."""
+    warns; tracking.Owned warns as it is."""
     if tracking.served(ws, repo)[0] is None:
         return
     reference, owner = f"{repo}#{layout.task_issue(task)}", []
@@ -1195,6 +1202,8 @@ def replan(ws, repo, feature, task):
             print(f"{reference} task {task}: Planned", flush=True)
         elif owner and owner[0]:
             print(f"epc: {reference}: task {task}'s line stays as it is: {owner[0]} owns {feature}", flush=True)
+    except tracking.Owned as error:
+        print(f"epc: {error}", flush=True)
     except (tracking.Unread, Failure, provider.HostError) as error:
         reason = error.reason if isinstance(error, tracking.Unread) else error
         print(f"epc: {reference}: task {task}'s line went unwritten: {reason}; its line stays as it is, so start "
@@ -1491,7 +1500,7 @@ class Writer:
         entries = [(f"url.{self.url}.insteadOf", self.url), (f"url.{self.url}.pushInsteadOf", self.url)]
         rule = pushed_to(cwd, self.url, config_env(entries, count))[1]
         if rule:
-            raise Failure(f"git's {rule} rewrites epc's push to {self.url}; remove that rule or narrow it off that URL")
+            raise Unpushed(f"git's {rule} rewrites epc's push to {self.url}; remove that rule or narrow it off that URL")
         url = urllib.parse.urlsplit(self.url)
         host = f"{url.scheme}://{url.netloc.rpartition('@')[2]}"
         entries += [(f"credential.{host}.helper", ""), (f"credential.{host}.helper", HELPER),
@@ -1499,8 +1508,12 @@ class Writer:
         try:
             token = self.token()
         except (config.ConfigError, layout.LayoutError) as error:
-            raise Failure(f"the app's token for the push went unread: {error}") from None
+            raise Unpushed(f"the app's token for the push went unread: {error}") from None
         return dict(config_env(entries, count), GIT_TERMINAL_PROMPT="0", **{PUSH_TOKEN: token})
+
+
+class Unpushed(Failure):
+    """A push stopped before origin saw it."""
 
 
 def config_env(entries, count):
@@ -1680,12 +1693,16 @@ def unmoved(primary, feature, landing_at, commit, error, rerun):
 
 def check_owner(ws, repo, feature, writer):
     """Refuses, with the agents' app, a feature whose issue's Owner line names another bot than
-    writer's; an issue unread, or its session's config, warns."""
+    writer's. An unread issue warns, landing as its owner; an unread session config warns, leaving
+    the outcome to the push."""
     if not writer.author:
         return
     try:
         held = tracking.owner(ws, repo, feature)
-    except (provider.HostError, Failure, config.ConfigError, layout.LayoutError) as error:
+    except (config.ConfigError, layout.LayoutError) as error:
+        print(f"epc: the Owner line of {feature} went unread: {error}", flush=True)
+        return
+    except (provider.HostError, Failure) as error:
         print(f"epc: the Owner line of {feature} went unread: {error}; landing as its owner", flush=True)
         return
     if held is not None and held.lower() != writer.author[0].lower():
@@ -1803,13 +1820,17 @@ def land_task(ws, task, message, feature, opening=None):
 def settle(ws, repo, feature, task, head, commit, remote, writer, rerun):
     """Moves feature of ws's repo from head to commit, task's landing built on it: where remote, first
     pushes commit to origin's feature (push_commit); then fast-forwards the feature worktree to it.
-    Raises Moved where feature, or origin's on a refused push, moved off head; a push otherwise refused
-    fails naming rerun, a fast-forward failing after the push the command finishing task (unmoved)."""
+    Raises Moved where feature, or origin's on a refused push, moved off head. A push refused, or stopped
+    before origin (Unpushed), fails naming rerun; a fast-forward failing after the push names the command
+    finishing task (unmoved)."""
     primary, landing_at = layout.path(ws, repo), layout.path(ws, repo, feature)
     if git("rev-parse", f"refs/heads/{feature}", cwd=primary) != head:
         raise Moved(feature)
     if remote:
         error = push_commit(ws, repo, feature, commit, writer)
+        if isinstance(error, Unpushed):
+            raise Failure(f"{one_line(error)}; {feature} and the task stay as they were: fix it, then land again: "
+                          f"{rerun}")
         if error and origin_moved(primary, feature, head):
             raise Moved(f"origin/{feature}", one_line(error))
         if error:
@@ -1872,7 +1893,7 @@ def after_landing(ws, repo, feature, task, commit, title, opening, pushing, buil
 
 
 def pull_base(ws, repo, feature):
-    """The branch the open PR of feature in ws's repo, by a trusted author, targets; None for none
+    """The branch the open PR of feature in ws's repo, by a core author, targets; None for none
     or a host failure, which warns."""
     host, own = tracking.served(ws, repo)
     if host is None:
@@ -2047,6 +2068,9 @@ def land_merge(ws, repo, feature, checked, writer):
     commit = authored(checkout, feature, branch, commit, writer)
     if remote:
         error = push_commit(ws, repo, feature, commit, writer)
+        if isinstance(error, Unpushed):
+            raise Failure(f"{one_line(error)}; {feature} and the merge in {checkout} stay as they were: fix it, then "
+                          f"land again: {continue_command(feature)}")
         if error and origin_moved(primary, feature, feature_head):
             follow_origin(repo, primary, feature, landing_at, continue_command(feature))
             raise Failure(f"origin/{feature} moved: {one_line(error)}; the merge stays in {checkout}: "

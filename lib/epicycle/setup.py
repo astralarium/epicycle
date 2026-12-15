@@ -393,19 +393,21 @@ def adopt_commands(adopt):
 
 class Host:
     """GitHub as setup reads it: gh on PATH past the shim's folder, a Session where the user's token is at
-    hand: the agents' app's, else, for a broken app, which the prerequisites name, the user's alone."""
+    hand: the agents' app's, else, for a broken app, which the prerequisites name, the user's alone; and
+    user_session, the user's Session, reading a repo's write access, which an installation token's answer
+    leaves false."""
 
     def __init__(self):
         self.gh = shutil.which("gh", path=provider.cli_env()["PATH"]) is not None
         self.github = provider.PROVIDERS[0]
         try:
             self.session = provider.session_of(self.github)
-            self.session.tokens.user_token()
+            self.user_session = provider.Session(self.github, self.session.tokens.user_token())
         except provider.HostError:
             try:
-                self.session = provider.user_session(self.github)
+                self.session = self.user_session = provider.user_session(self.github)
             except provider.HostError:
-                self.session = None
+                self.session = self.user_session = None
 
     def offer(self, url):
         """(the status of the repo at url that takes no adoption offer, why the host went unread), each
@@ -417,7 +419,7 @@ class Host:
         if host is None:
             return OFF_GITHUB, None
         try:
-            data = self.session.repo(name)
+            data = self.user_session.repo(name)
             if host.fork(data):
                 return FORK, None
             if not host.pushes(data):
@@ -433,7 +435,7 @@ class Host:
 
     def adoption(self, url):
         """(the open adoption issue in the GitHub repo at url, why its issues went unread, the refs of
-        its open adoption issues: each trusted author's issue titled for FEATURE); the issue is None where
+        its open adoption issues: each core author's issue titled for FEATURE); the issue is None where
         none or more than one is open. A repo GitHub does not find holds none."""
         host, name = provider.provider(url or "")
         if host is None:
