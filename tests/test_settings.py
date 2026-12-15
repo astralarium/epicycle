@@ -4,6 +4,7 @@ checkout of a one-repo workspace that passes epc doctor, its origin on GitHub.""
 
 import json
 import os
+import shutil
 import subprocess
 import unittest
 
@@ -433,6 +434,21 @@ class HostSetupTest(HostCase):
     def test_epc_host_setup_plans_no_change_to_a_repo_without_epicycle_json(self):
         self.differing()
         self.unmanaged()
+        self.assertEqual(self.setup("--dry-run").stdout.splitlines(), ["epc host setup: nothing to change"])
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_doctor_names_no_repository_setting_of_a_repo_whose_primary_checkout_holds_an_untracked_epicycle_json(self):
+        self.differing()
+        primary = self.ws / "main" / "consumer"
+        git("rm", "-q", "--cached", "epicycle.json", cwd=primary)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: leave epicycle", cwd=primary)
+        self.harness(primary)
+        self.assertTrue((primary / "epicycle.json").is_file())
+        self.assertEqual(self.doctor(), [])
+
+    def test_epc_host_setup_plans_no_change_to_a_repo_whose_primary_checkout_is_missing(self):
+        self.differing()
+        shutil.rmtree(self.ws / "main" / "consumer")
         self.assertEqual(self.setup("--dry-run").stdout.splitlines(), ["epc host setup: nothing to change"])
         self.assertEqual(self.host.writes, [])
 

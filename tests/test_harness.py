@@ -308,6 +308,15 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("\n@main/app/AGENTS.md\n@main/lib/AGENTS.md\n", agents)
         self.assertNotIn("@.notes/", agents)
 
+    def test_epc_install_adds_no_note_import_for_a_repo_holding_epicycle_json_whose_primary_checkout_is_missing(self):
+        ws = self.workspace()
+        self.epc("repo", "add", self.remote("lib"), cwd=ws)
+        shutil.rmtree(ws / "main" / "lib")
+        self.epc("install", cwd=ws)
+        agents = (ws / "AGENTS.md").read_text()
+        self.assertIn("\n@main/app/AGENTS.md\n@main/lib/AGENTS.md\n", agents)
+        self.assertNotIn("@.notes/", agents)
+
     def test_epc_sync_drops_the_note_import_once_the_repos_default_branch_holds_epicycle_json(self):
         ws = self.workspace()
         self.epc("repo", "add", self.remote("lib", files={"epicycle.json": None}), cwd=ws)

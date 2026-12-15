@@ -504,12 +504,12 @@ class Harness:
                 return True
         return False
 
-    def block_text(self, held, block):
+    def block_text(self, held, current):
         """The workspace block: the kit's text, then an import of the kit tree's conventions block
         where no repo's primary AGENTS.md holds it, then of each repo's primary AGENTS.md, present
-        or not, each unmanaged repo's followed by its conventions note, present or not, and a repo's
-        whose primary checkout is missing by the note import the block holds; the imports held,
-        those the user's text holds, left out. block: the lines the workspace block holds now."""
+        or not, each unmanaged repo's followed by its conventions note, present or not; a repo whose
+        primary checkout is missing keeps the note import the block holds; the imports held, those
+        the user's text holds, left out. current: the lines the workspace block holds now."""
         source = self.tree / "blocks" / f"{BLOCK}.md"
         text = (source if source.is_file() else KIT / "blocks" / f"{BLOCK}.md").read_text(encoding="utf-8")
         conventions = self.tree / "blocks" / f"{check.CONVENTIONS}.md"
@@ -518,7 +518,7 @@ class Harness:
             primary = layout.path(self.workspace, repo)
             imports.append(f"@{self.rel(primary / AGENTS_MD)}")
             note = f"@{self.rel(conventions_note(self.workspace, repo))}"
-            if unmanaged(primary) or not (primary / ".git").exists() and note in block:
+            if unmanaged(primary) or not (primary / ".git").exists() and note in current:
                 imports.append(note)
         imports = [line for line in imports if line not in held]
         return text.rstrip("\n") + "\n" + ("\n" + "\n".join(imports) + "\n" if imports else "")
