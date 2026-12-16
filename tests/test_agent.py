@@ -2,7 +2,9 @@
 throwaway RSA key."""
 
 import base64
+import contextlib
 import html.parser
+import io
 import json
 import os
 import re
@@ -80,11 +82,13 @@ class AgentCase(unittest.TestCase):
         self.user_config.mkdir(parents=True, exist_ok=True)
         (self.user_config / "agent.json").write_text(json.dumps({"app": app, "key": str(key or self.key)}))
 
-    def workspace(self, *names, agent=None):
-        """A workspace of the repos names, each on github.com/owner, with its agent field where given."""
+    def workspace(self, *names, agent=None, models=None):
+        """A workspace of the repos names, each on github.com/owner, with its agent and models fields where given."""
         data = {"repos": {name: {"remotes": {"origin": f"https://github.com/owner/{name}.git"}} for name in names}}
         if agent is not None:
             data["agent"] = agent
+        if models is not None:
+            data["models"] = models
         (self.scratch / "ws").mkdir()
         (self.scratch / "ws" / "epicycle.json").write_text(json.dumps(data))
         return self.scratch / "ws"
@@ -451,11 +455,98 @@ class AppTest(AgentCase):
 
 
 class EnvTest(AgentCase):
-    def agent_env(self, cwd):
-        run = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "epc"), "agent", "env"], cwd=cwd, env=self.env,
-                             capture_output=True, text=True, timeout=60)
+    CLAUDE = {"CLAUDECODE": "1"}
+    CODEX = {"CODEX_THREAD_ID": "t"}
+
+    def agent_run(self, cwd, session):
+        """The finished `epc agent env` in a session whose harness variables are session's."""
+        env = {k: v for k, v in self.env.items() if not k.startswith(("CLAUDE", "CODEX"))}
+        run = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "epc"), "agent", "env"], cwd=cwd,
+                             env=dict(env, **session), capture_output=True, text=True, timeout=60)
         self.assertEqual(run.returncode, 0, run.stderr)
-        return run.stdout.splitlines()
+        return run
+
+    def agent_env(self, cwd, session=None):
+        return self.agent_run(cwd, session or {}).stdout.splitlines()
+
+    def models_line(self, cwd, session):
+        return [line for line in self.agent_env(cwd, session) if "EPICYCLE_MODELS" in line]
+
+    def test_epc_agent_env_in_a_claude_code_session_of_a_workspace_with_no_models_field_prints_the_built_in_table(self):
+        ws = self.workspace("one")
+        self.assertEqual(self.models_line(ws, self.CLAUDE),
+                         ["export EPICYCLE_MODELS='sm=haiku md=sonnet lg=opus xl=fable'"])
+
+    def test_epc_agent_env_in_a_claude_code_session_applies_the_models_overrides_over_the_built_in_table(self):
+        ws = self.workspace("one", models={"claude": {"lg": "fable"}, "codex": {"md": "other"}})
+        self.assertEqual(self.models_line(ws, self.CLAUDE),
+                         ["export EPICYCLE_MODELS='sm=haiku md=sonnet lg=fable xl=fable'"])
+
+    def test_epc_agent_env_in_a_claude_code_session_outside_a_workspace_prints_the_built_in_table(self):
+        self.assertEqual(self.models_line(self.scratch, self.CLAUDE),
+                         ["export EPICYCLE_MODELS='sm=haiku md=sonnet lg=opus xl=fable'"])
+
+    def test_epc_agent_env_in_a_codex_session_of_a_workspace_with_no_models_field_prints_no_models_line(self):
+        ws = self.workspace("one")
+        self.assertEqual(self.models_line(ws, self.CODEX), [])
+        self.assertEqual(self.models_line(self.scratch, {"CODEX_SESSION_ID": "s"}), [])
+
+    def test_epc_agent_env_in_a_codex_session_prints_the_sizes_the_models_field_maps_alone(self):
+        ws = self.workspace("one", models={"codex": {"md": "gpt"}})
+        self.assertEqual(self.models_line(ws, self.CODEX), ["export EPICYCLE_MODELS=md=gpt"])
+
+    def test_epc_agent_env_in_a_session_of_no_known_harness_prints_no_models_line(self):
+        ws = self.workspace("one", models={"claude": {"lg": "fable"}})
+        folder = ws.resolve() / ".claude" / "shims"
+        self.assertEqual(self.agent_env(ws), ["export EPICYCLE_AGENT=1", f'export PATH={folder}:"$PATH"'])
+
+    def test_the_models_line_sourced_by_sh_sets_epicycle_models_to_its_pairs(self):
+        (self.scratch / "session.env").write_text("\n".join(self.agent_env(self.scratch, self.CLAUDE)) + "\n")
+        read = subprocess.run(["sh", "-c", '. ./session.env; printf "%s" "$EPICYCLE_MODELS"'], cwd=self.scratch,
+                              env=self.env, capture_output=True, text=True, check=True).stdout
+        self.assertEqual(read, "sm=haiku md=sonnet lg=opus xl=fable")
+
+    def test_the_models_line_quotes_a_model_name_holding_a_single_quote_for_sh(self):
+        ws = self.workspace("one", models={"claude": {"lg": "a'b"}})
+        (self.scratch / "session.env").write_text("\n".join(self.agent_env(ws, self.CLAUDE)) + "\n")
+        read = subprocess.run(["sh", "-c", '. ./session.env; printf "%s" "$EPICYCLE_MODELS"'], cwd=self.scratch,
+                              env=self.env, capture_output=True, text=True, check=True).stdout
+        self.assertEqual(read, "sm=haiku md=sonnet lg=a'b xl=fable")
+
+    def test_epc_agent_env_warns_fix_the_file_where_the_workspace_config_fails_to_read(self):
+        ws = self.workspace("one")
+        err, out = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, dict(self.CLAUDE)), \
+                mock.patch.object(config, "read_object", side_effect=config.ConfigError("unreadable")), \
+                contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+            self.assertEqual(agent.env(ws), 0)
+        self.assertIn("fix the file", err.getvalue())
+        self.assertNotIn("models field", err.getvalue())
+        self.assertIn("export EPICYCLE_MODELS='sm=haiku md=sonnet lg=opus xl=fable'", out.getvalue().splitlines())
+
+    def test_epc_agent_env_with_a_models_field_breaking_its_schema_prints_the_built_in_table_and_warns_on_stderr(self):
+        ws = self.workspace("one", models={"claude": {"xs": "haiku"}})
+        run = self.agent_run(ws, self.CLAUDE)
+        self.assertIn("export EPICYCLE_MODELS='sm=haiku md=sonnet lg=opus xl=fable'", run.stdout.splitlines())
+        self.assertIn("export EPICYCLE_AGENT=1", run.stdout.splitlines())
+        self.assertIn("models.claude.xs", run.stderr)
+        self.assertIn("fix the models field", run.stderr)
+        self.assertEqual(len(run.stderr.strip().splitlines()), 1)
+
+    def test_the_workspace_config_refuses_a_models_field_breaking_its_shape_naming_the_field(self):
+        for models, field in (([], "models must be an object"), ({"other": {}}, "models.other"),
+                              ({"claude": []}, "models.claude must be an object"),
+                              ({"claude": {"xs": "m"}}, "models.claude.xs"), ({"claude": {"lg": ""}}, "models.claude.lg"),
+                              ({"claude": {"lg": "a b"}}, "models.claude.lg"), ({"claude": {"lg": 3}}, "models.claude.lg")):
+            with self.subTest(models=models):
+                self.assertIn(field, "; ".join(config.models_problems(models)))
+                self.assertIn(field, "; ".join(config.workspace_problems({"repos": {}, "models": models})))
+        self.assertEqual(config.models_problems({"claude": {"lg": "opus"}}), [])
+        self.assertEqual(config.workspace_problems({"repos": {}, "models": {"claude": {"lg": "opus"}}}), [])
+
+    def test_the_workspace_config_names_models_among_the_fields_it_holds(self):
+        found = "; ".join(config.workspace_problems({"repos": {}, "other": 1}))
+        self.assertIn("repos, version, commit, agent, models", found)
 
     def test_epc_agent_env_prints_epicycle_agent_and_path_with_the_shims_folder_first_where_an_app_is_configured(self):
         self.configure()

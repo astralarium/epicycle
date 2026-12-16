@@ -214,7 +214,10 @@ epc agent token [-R <owner>/<repo>]
 epc agent env
   Print an agent session's exports, which the workspace's Claude settings load at its start:
   EPICYCLE_AGENT and, in a workspace, PATH led by the gh shim's folder. The shim runs gh with the
-  app's token for the command's repo.
+  app's token for the command's repo. A session of a known harness (Claude Code, Codex) with a model
+  table also gets EPICYCLE_MODELS='<size>=<model> …' in scale order: the harness's built-in table with
+  the workspace's models overrides. A models field breaking its schema warns on stderr and leaves the
+  built-in table.
 
 epc check [--merge]
   Run check.commit, with --merge check.merge, of the checkout holding the current directory, from its
@@ -266,6 +269,7 @@ The workspace's `epicycle.json`, in its folder:
     [checkout]       as a checkout's, for a repo without `epicycle.json`
   [version, commit]  the workspace's pin; version main runs the kit's primary checkout in place
   [agent]            {"app": <ID>, "key": <path>} over $XDG_CONFIG_HOME/epicycle/agent.json
+  [models]           harness -> size -> model name, over the kit's built-in model tables
 
 Environment: EPICYCLE_REMOTE (kit git URL), EPICYCLE_ARCHIVE (archive URL with {commit}),
 EPICYCLE_CACHE (the cache folder of kit releases, the check lock and the agents' tokens; default:
@@ -273,7 +277,8 @@ ${XDG_CACHE_HOME:-~/.cache}/epicycle), EPICYCLE_GITHUB_API (API base URL), EPICY
 (push base URL; default https://github.com), GH_TOKEN (the
 user's token; default, and in an agent session: `gh auth token`), EPICYCLE_USER (default: the
 agents' app's owner, else the token's login); setup's restart step reads CLAUDECODE,
-CLAUDE_CODE_ENTRYPOINT, CODEX_SESSION_ID and CODEX_THREAD_ID.
+CLAUDE_CODE_ENTRYPOINT, CODEX_SESSION_ID and CODEX_THREAD_ID, and epc agent env reads CLAUDECODE,
+CODEX_SESSION_ID and CODEX_THREAD_ID.
 """
 
 import os
