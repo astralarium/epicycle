@@ -19,8 +19,9 @@ check, the repo has none: run the tests the task adds, and report the missing ch
 - Write the acceptance tests with the code, each named by its sentence.
 - A spec gap or contradiction that decides an acceptance test: stop and report it.
 - Commit each step on the task branch with the brief's trailer, if it gives one, staging the
-  task's files by path. Commit to run the check where the pre-commit hook runs it; run any
-  other check before the commit. Leave the landing to the orchestrator.
+  task's files by path. Commit to run the check where the pre-commit hook runs it, leaving the whole check to the
+  commit: before it, run the tests the change touches and any other check. Leave the landing to
+  the orchestrator.
 - Return with each step committed and its check passed.
 - Answer each finding by its ID: `F<n>`, or `<item> R<n>F<n>` for a brief's findings from another
   review; a blocking one *fixed* (what changed) or *disputed* with spec text, a test or a

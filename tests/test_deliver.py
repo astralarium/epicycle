@@ -233,9 +233,26 @@ class DeliverTest(unittest.TestCase):
                       "it, the answer recorded as the Decision `<name>`;", items)
         self.assertIn("`epc issue decide <n> <name> --file <file>` records each one an item leaves out.", items)
 
-    def test_the_task_loop_runs_only_independent_tasks_with_disjoint_files_at_once_the_rest_in_plan_order(self):
-        self.assertIn("Independent tasks with disjoint files run at once; the rest in plan order.",
-                      section(self.raw, "Task loop"))
+    def test_the_task_loop_starts_every_task_disjoint_from_the_work_in_flight_and_a_sharing_one_once_that_work_lands(self):
+        loop = " ".join(section(self.raw, "Task loop").split())
+        self.assertIn("Start every task whose files are disjoint from the work in flight, across features too; a "
+                      "task sharing a file with work in flight, or waiting on another task, starts once that work "
+                      "lands.", loop)
+
+    def test_the_task_loop_puts_the_work_closest_to_a_merge_first(self):
+        self.assertIn("Work closest to a merge goes first: a PR's checks, reviews and fixes come before a new task.",
+                      " ".join(section(self.raw, "Task loop").split()))
+
+    def test_the_task_loop_has_agents_run_alone_only_the_tests_their_change_touches_where_each_commit_runs_the_check(self):
+        self.assertIn("runs the check. Where the hook runs `check.commit`, the commit runs that check in the machine's "
+                      "check turn, and agents run alone only the tests their change touches.",
+                      " ".join(section(self.raw, "Task loop").split()))
+
+    def test_the_deliver_skills_close_gives_the_user_the_merge_order_and_syncs_after_each_merge(self):
+        close = " ".join(section(self.raw, "Close").split())
+        self.assertIn("The user merges in base order;", close)
+        self.assertIn("With several PRs ready, give the user that order.", close)
+        self.assertIn("After each merge, run `epc sync` and the fixes it names.", close)
 
     def test_the_deliver_skills_resuming_runs_the_fix_each_mismatch_or_failure_line_of_epc_sync_names(self):
         self.assertTrue(section(self.raw, "Resuming").startswith(

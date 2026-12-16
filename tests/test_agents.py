@@ -44,7 +44,8 @@ IMPLEMENTER_DUTIES = {
         r"Commit each step on the task branch with the brief's trailer, if it gives one, staging the "
         r"task's files by path",
     "commits to run its check":
-        r"Commit to run the check where the pre-commit hook runs it; run any other check before the commit\.",
+        r"Commit to run the check where the pre-commit hook runs it, leaving the whole check to the commit: "
+        r"before it, run the tests the change touches and any other check\.",
     "leaves the landing to the orchestrator": r"Leave the landing to the orchestrator",
     "returns with each step committed and checked": r"Return with each step committed and its check passed",
     "reports a deciding spec gap": r"spec gap or contradiction that decides an acceptance test: stop and report it",
@@ -70,6 +71,9 @@ REVIEWER_DUTIES = {
     "runs nothing of a fork PR":
         r"For a fork PR, read only and run nothing: a fork PR's code runs only in CI",
     "explores alone": r"Explore the code alone; trust only what you verify",
+    "runs the tests the range touches":
+        r"Build and run the tests the range touches to substantiate a finding; where the pre-commit hook runs "
+        r"the check, leave the whole check to the commit\.",
     "never edits or commits": r"Never edit tracked files or commit",
     "classifies findings with evidence": r"\*\*Blocking\*\*.*\*\*Advisory\*\*.*Each finding carries evidence",
     "later rounds": r"In later rounds, raise only unresolved blocking findings and regressions from the fixes",

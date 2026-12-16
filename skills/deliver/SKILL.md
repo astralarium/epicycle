@@ -49,13 +49,18 @@ designs; else the design skill proposes it and its acceptance goes to the user a
 warns at each checkout it adds where a repo holds no `check.commit`; on it, raise the `epc pr needs`
 item `check` per repo once the first landing opens the draft PR, proposing a `check.commit`: the
 verify skill's check, where it gives one. Where neither gives a check, skip the base check; each
-task's check and `check.merge` are the tasks' tests. Independent tasks with disjoint files run at
-once; the rest in plan order. Worktrees: a feature's `epc worktree add <n>`, a patch's
+task's check and `check.merge` are the tasks' tests. Start every task whose files are disjoint from
+the work in flight, across features too; a task sharing a file with work in flight, or waiting on
+another task, starts once that work lands.
+Work closest to a merge goes first: a PR's checks, reviews and fixes come before a new task.
+Worktrees: a feature's `epc worktree add <n>`, a patch's
 `epc worktree add <branch>`; a task's `epc task start <repo>#<n>.<k>`, a patch's
 `epc task start <repo>#0.1 <branch>`; a fix task takes its line from `epc task add` first.
 
 1. **Implement.** A worker-tier `implementer` commits each step on the task branch; where the
    pre-commit hook runs `check.commit`, each commit, the landing's included, runs the check.
+   Where the hook runs `check.commit`, the commit runs that check in the machine's check turn, and
+   agents run alone only the tests their change touches.
 2. **Check.** Rerun any other check on the task's head; the implementer gets a failure verbatim.
 3. **Review.** A fresh worker-tier `reviewer` reviews the task branch's range against the current
    feature issue; a patch, against its brief. Rounds count from 1, findings from `F1`. Record each
@@ -143,6 +148,8 @@ Work on the repo's own branches. Leave the bookkeeping the conventions block lis
 4. `epc pr ready <n>`; where it refuses, run the fix each gate names; on a pending check,
    `epc watch --pr <n>`, then `epc pr ready <n>` again. Once ready, arm the command it prints last.
 5. The user merges in base order; the host then retargets a stacked PR to the default branch.
+   With several PRs ready, give the user that order. After each merge, run `epc sync` and the
+   fixes it names.
 6. **Epic review**, from `epc sync`'s first `<epic> closed: its features merged`, before the
    release, as the feature review: round 1 over the epic's merged range, later rounds over its
    merged fixes, each a patch or a feature, until a round without blocking findings, a fifth round
