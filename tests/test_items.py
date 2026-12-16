@@ -885,10 +885,10 @@ class ReadyTest(WriteCase):
         git("commit", "-q", "--allow-empty", "-m", "chore: start", cwd=self.primary)
         self.sha = git("rev-parse", "HEAD", cwd=self.primary)
 
-    def pull(self, number, head="feature", **fields):
-        """alice's PR number of head at self.sha, its head checked and its feature review's one
+    def pull(self, number, head="feature", author="alice", **fields):
+        """author's PR number of head at self.sha, its head checked and its feature review's one
         round recorded without findings."""
-        self.host.pull(REPO, number, "alice", head=head, sha=self.sha, **fields)
+        self.host.pull(REPO, number, author, head=head, sha=self.sha, **fields)
         git("config", f"branch.{head}.epc-checked", self.sha, cwd=self.primary)
         data = {"review": "feature", "rounds": [{"ranges": [{"repo": REPO, "from": self.sha, "to": self.sha}],
                                                  "findings": []}]}
@@ -1127,6 +1127,64 @@ class ReadyTest(WriteCase):
         self.pull(41, head="feat/b", draft=True, body=f"{NEEDS}Nothing: agents are working.\n")
         self.ready("41", "-R", REPO)
         self.assertEqual(self.body(f"/repos/{REPO}/issues/41"), f"{NEEDS}Nothing: ready to merge.{self.review()}\n")
+
+    def test_epc_pr_ready_writes_nothing_ready_to_approve_and_merge_on_a_pr_another_account_than_the_user_opened_and_prints_it_as_the_prs_needs_attention(
+            self):
+        self.pull(8, author="bob", draft=True, body=f"{NEEDS}Nothing: agents are working.\n")
+        run = self.ready(f"{REPO}#8")
+        self.assertEqual(self.body(), f"{NEEDS}Nothing: ready to approve and merge.{self.review()}\n")
+        self.assertIn("owner/repo#8 needs attention: Nothing: ready to approve and merge.\n", run.stdout)
+
+    def test_epc_pr_ready_writes_nothing_ready_to_approve_and_merge_after_40_on_a_pr_another_account_opened_into_a_branch_whose_pr_is_40(
+            self):
+        self.host.pull(REPO, 40, "alice", head="feat/a", draft=True)
+        self.pull(41, head="feat/b", base="feat/a", author="bob", draft=True, body=f"{NEEDS}Nothing: agents are working.\n")
+        run = self.ready("41", "-R", REPO)
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/41"),
+                         f"{NEEDS}Nothing: ready to approve and merge after #40.{self.review()}\n")
+        self.assertIn("owner/repo#41 needs attention: Nothing: ready to approve and merge after #40.\n", run.stdout)
+
+    def test_epc_pr_ready_writes_nothing_ready_to_merge_on_a_pr_the_user_opened(self):
+        self.pull(8, draft=True, body=f"{NEEDS}Nothing: agents are working.\n")
+        run = self.ready(f"{REPO}#8")
+        self.assertEqual(self.body(), f"{NEEDS}Nothing: ready to merge.{self.review()}\n")
+        self.assertIn("owner/repo#8 needs attention: Nothing: ready to merge.\n", run.stdout)
+
+    def test_epc_pr_ready_writes_nothing_ready_to_merge_after_40_on_a_pr_the_user_opened_into_a_branch_whose_pr_is_40(self):
+        self.host.pull(REPO, 40, "bob", head="feat/a", draft=True)
+        self.pull(41, head="feat/b", base="feat/a", draft=True, body=f"{NEEDS}Nothing: agents are working.\n")
+        self.ready("41", "-R", REPO)
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/41"), f"{NEEDS}Nothing: ready to merge after #40.{self.review()}\n")
+
+    def test_epc_pr_ready_compares_the_prs_author_with_the_user_without_case(self):
+        self.pull(8, draft=True, body=f"{NEEDS}Nothing: agents are working.\n")
+        self.ready(f"{REPO}#8", EPICYCLE_USER="ALICE")
+        self.assertEqual(self.body(), f"{NEEDS}Nothing: ready to merge.{self.review()}\n")
+
+    def test_epc_pr_ready_writes_nothing_ready_to_merge_where_the_user_goes_unread(self):
+        self.host.login = "ci[bot]"
+        self.pull(8, author="bob", draft=True, body=f"{NEEDS}Nothing: agents are working.\n")
+        self.ready(f"{REPO}#8")
+        self.assertEqual(self.body(), f"{NEEDS}Nothing: ready to merge.{self.review()}\n")
+
+    def test_epc_pr_ready_run_again_on_a_ready_pr_another_account_opened_leaves_one_approval_line(self):
+        self.pull(8, author="bob", draft=True, body=f"{NEEDS}Nothing: agents are working.\n")
+        self.ready(f"{REPO}#8")
+        run = self.ready(f"{REPO}#8")
+        self.assertEqual(self.body(), f"{NEEDS}Nothing: ready to approve and merge.{self.review()}\n")
+        self.assertNotIn("needs attention:", run.stdout)
+
+    def test_epc_pr_ready_writes_the_approval_line_below_a_checked_item(self):
+        self.pull(8, author="bob", draft=True, body=f"{NEEDS}- [x] **q.** Which?\n")
+        self.ready(f"{REPO}#8")
+        self.assertEqual(self.body(), f"{NEEDS}- [x] **q.** Which?\n\nNothing: ready to approve and merge.{self.review()}\n")
+
+    def test_epc_pr_needs_ask_on_a_ready_pr_drops_its_approval_line(self):
+        self.pull(8, author="bob", draft=True, body=f"{NEEDS}- [x] **q.** Which?\n")
+        self.ready(f"{REPO}#8")
+        run = self.epc("pr", "needs", f"{REPO}#8", "--ask", "r", "Another", env={"PATH": self.path})
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(self.body(), f"{NEEDS}- [x] **q.** Which?\n- [ ] **r.** Another{self.review()}\n")
 
     def test_epc_pr_ready_refuses_a_pr_into_feat_a_where_feat_a_has_no_open_pr_naming_feat_as_feature_issue(self):
         self.host.issue(REPO, 12, "alice", title="`feat/a`: a feature")
@@ -1917,7 +1975,8 @@ class NeedsBodyTest(unittest.TestCase):
 
     def test_a_list_drops_each_empty_sections_line_at_its_first_entry(self):
         for empty in ("Nothing: agents are working.", "Nothing yet.", "Nothing open.",
-                      "Nothing: ready to merge after #40."):
+                      "Nothing: ready to merge after #40.", "Nothing: ready to approve and merge.",
+                      "Nothing: ready to approve and merge after #40."):
             with self.subTest(empty=empty):
                 self.assertEqual(body.put_need(f"{NEEDS}{empty}\n\n## Next", "a", "A"),
                                  f"{NEEDS}- [ ] **a.** A\n\n## Next")
@@ -1930,6 +1989,18 @@ class NeedsBodyTest(unittest.TestCase):
         self.assertEqual(body.put_ready(after, body.ready_line()),
                          f"{NEEDS}- [x] **a.** A\n\nNothing: ready to merge.\n\n## Next")
         self.assertEqual(body.put_need(after, "b", "B"), f"{NEEDS}- [x] **a.** A\n- [ ] **b.** B\n\n## Next")
+
+    def test_body_put_ready_replaces_a_ready_line_with_an_approval_line_and_an_approval_line_with_a_ready_line(self):
+        for held, line in (("Nothing: ready to merge.", body.ready_line(approve=True)),
+                           ("Nothing: ready to approve and merge.", body.ready_line()),
+                           ("Nothing: ready to merge after #40.", body.ready_line(40, approve=True)),
+                           ("Nothing: ready to approve and merge after #40.", body.ready_line(40))):
+            with self.subTest(held=held):
+                self.assertEqual(body.put_ready(f"{NEEDS}{held}\n\n## Next", line), f"{NEEDS}{line}\n\n## Next")
+                self.assertEqual(body.put_ready(f"{NEEDS}- [x] **a.** A\n\n{held}\n\n## Next", line),
+                                 f"{NEEDS}- [x] **a.** A\n\n{line}\n\n## Next")
+        self.assertEqual((body.ready_line(approve=True), body.ready_line(40, approve=True)),
+                         ("Nothing: ready to approve and merge.", "Nothing: ready to approve and merge after #40."))
 
     def test_an_empty_section_line_inside_a_fenced_block_stays(self):
         fenced = "```\nNothing yet.\n```"

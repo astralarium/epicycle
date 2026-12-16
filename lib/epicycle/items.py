@@ -562,7 +562,8 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
         print(f"{details.reference} ready" + (f", its title without {provider.DRAFT_PREFIX.strip()}"
                                               if unprefixed else ""), file=out)
         try:
-            line = body.ready_line(base and base.number)
+            user = session.user
+            line = body.ready_line(base and base.number, approves(details, user))
             edit = Edit(details.reference, readied, line, review_lines(rounds))
             if session.edit_body(repo, number, edit):
                 needs, reviewed = edit.result
@@ -570,7 +571,6 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
                     print(f"{details.reference} needs attention: {line}", file=out)
                 if reviewed:
                     print(f"{details.reference} wrote: {review_words(rounds)}", file=out)
-            user = session.user
             if user is None:
                 print(f"{details.reference} left assignment alone: {NO_USER}", file=out)
             elif assigned(details, user):
@@ -591,6 +591,12 @@ def readied(text, attention, lines):
     marked = body.put_ready(text, attention)
     reviewed = body.with_section(marked, REVIEW, lines)
     return reviewed, marked != text, reviewed != marked
+
+
+def approves(pull, user):
+    """Whether user, the user's login or None where it goes unread, approves pull before its merge:
+    another login opened pull, compared without case."""
+    return user is not None and pull.author.lower() != user.lower()
 
 
 def in_review(session, pull):

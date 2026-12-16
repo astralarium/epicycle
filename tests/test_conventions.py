@@ -428,6 +428,36 @@ class ReviewNamesTest(unittest.TestCase):
                       senior)
 
 
+class ApprovalTest(unittest.TestCase):
+    def setUp(self):
+        self.guard, = [item for item in " ".join(section_text(CONVENTIONS, "## Git").split()).split(" - ")
+                       if item.startswith("The agent guard blocks, in every checkout:")]
+
+    def test_the_conventions_block_names_gh_pr_review_approve_and_a_gh_api_approval_or_merge_among_the_guards_blocks_the_approval_the_users(
+            self):
+        self.assertIn("`gh pr merge`, `gh pr ready`, `gh pr review --approve` and a `gh api` approval or merge of a "
+                      "pull request (the merge and its approval are the user's: `epc pr ready <n>`);", self.guard)
+
+    def test_the_conventions_blocks_line_opening_gh_pr_view_comments_and_its_other_sentences_stay_as_they_are_and_its_copy_in_agents_md_matches_it(
+            self):
+        self.assertIn("  `gh pr view --comments`, `gh issue view --comments` and a `--json` naming `comments`,",
+                      CONVENTIONS.splitlines())
+        self.assertTrue(self.guard.startswith(
+            "The agent guard blocks, in every checkout: skipping the hooks (`commit -n`, `commit --no-verify`, "
+            "`push --no-verify`); every `git stash` except `list` and `show` (every worktree shares the stash; in a "
+            "task worktree commit work in progress on its branch, in a feature worktree or a peer the uncommitted "
+            "work is the user's, elsewhere `epc task start <task>`); `gh pr merge`, `gh pr ready`, "
+            "`gh pr review --approve` and a `gh api` approval or merge of a pull request (the merge and its approval "
+            "are the user's: `epc pr ready <n>`); "
+            "`epc doctor --fix` (the repository settings are the user's: ask the user to run it in a terminal outside "
+            "the agent session); `gh pr create` without `--draft`; the host reads `epc` serves: "
+            "`gh pr view --comments`, `gh issue view --comments` and "
+            "a `--json` naming `comments`, `reviews` or `latestReviews` (`epc pr view`, `epc issue view`); "
+            "`gh pr checkout`"), self.guard)
+        self.assertTrue(self.guard.endswith("Each block names its fix."), self.guard)
+        self.assertEqual(block((ROOT / "AGENTS.md").read_text(), "conventions"), CONVENTIONS)
+
+
 class AgentIdentityTest(unittest.TestCase):
     def setUp(self):
         self.host = " ".join(section_text(CONVENTIONS, "### The host").split())
@@ -440,9 +470,12 @@ class AgentIdentityTest(unittest.TestCase):
         self.assertIn("An agent without the app stops at its first host write and asks the user to run "
                       "`epc agent setup`.", self.host)
 
-    def test_the_conventions_block_gives_the_users_commands_the_users_token(self):
-        self.assertIn("The user's own commands, `epc agent setup` and `epc host setup`, take the user's token.",
+    def test_the_conventions_block_gives_the_users_commands_epc_agent_setup_and_epc_doctor_fix_the_users_token(self):
+        self.assertIn("The user's own commands, `epc agent setup` and `epc doctor --fix`, take the user's token.",
                       self.host)
+
+    def test_the_conventions_block_names_no_epc_host_setup(self):
+        self.assertNotIn("host setup", CONVENTIONS)
 
     def test_the_conventions_blocks_guard_bullet_names_epc_agent_setup_and_a_gh_write_without_an_app(self):
         guard, = [item for item in " ".join(section_text(CONVENTIONS, "## Git").split()).split(" - ")

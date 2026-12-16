@@ -4,8 +4,9 @@ checkbox list of its Needs attention section and its Decisions.
 Usage: put_marked(body, marker, text) rewrites the marked part; marked(body, marker) reads it;
 section(lines, name) finds a section by its heading; with_section(body, name, lines) writes a PR
 body's section; pending(body), boxes(body), put_need(body, name, text), put_first(body, lines),
-ready_line(after), put_ready(body, line) and check_need(body, name) read and edit Needs attention;
-put_decision(body, name, text, topic) writes a Decision; held_decisions(body) reads them.
+ready_line(after, approve), put_ready(body, line) and check_need(body, name) read and edit
+Needs attention; put_decision(body, name, text, topic) writes a Decision; held_decisions(body)
+reads them.
 
 Environment: none.
 """
@@ -25,8 +26,12 @@ EMPTY_NEEDS = "Nothing: agents are working."
 EMPTY_READY = "Nothing: ready to merge."
 # Needs attention's ready line on a PR merging into another PR's branch, that PR's number in {}.
 AFTER = "Nothing: ready to merge after #{}."
-# AFTER of any number.
-EMPTY_AFTER = re.compile(r"\d+".join(map(re.escape, AFTER.split("{}"))))
+# EMPTY_READY of a PR the user approves before the merge.
+EMPTY_APPROVE = "Nothing: ready to approve and merge."
+# AFTER of a PR the user approves before the merge.
+APPROVE_AFTER = "Nothing: ready to approve and merge after #{}."
+# AFTER and APPROVE_AFTER of any number.
+EMPTY_AFTER = re.compile("|".join(r"\d+".join(map(re.escape, line.split("{}"))) for line in (AFTER, APPROVE_AFTER)))
 # The empty-section line of a list holding no entry yet.
 EMPTY_LIST = "Nothing yet."
 # The empty-section line of a list that empties again.
@@ -34,14 +39,16 @@ EMPTY_AGAIN = "Nothing open."
 # A PR body's sections, in order.
 PR_SECTIONS = (NEEDS_ATTENTION, "Delivers", "Verification", "Decisions", "Review")
 # Any empty-section line epc writes.
-EMPTY = re.compile("|".join([*map(re.escape, (EMPTY_NEEDS, EMPTY_READY, EMPTY_LIST, EMPTY_AGAIN)),
+EMPTY = re.compile("|".join([*map(re.escape, (EMPTY_NEEDS, EMPTY_READY, EMPTY_APPROVE, EMPTY_LIST, EMPTY_AGAIN)),
                               EMPTY_AFTER.pattern]))
 
 
-def ready_line(after=None):
+def ready_line(after=None, approve=False):
     """Needs attention's ready line; after: the number of the open PR whose branch the PR merges
-    into."""
-    return EMPTY_READY if after is None else AFTER.format(after)
+    into; approve: the user approves the PR before the merge."""
+    if after is None:
+        return EMPTY_APPROVE if approve else EMPTY_READY
+    return (APPROVE_AFTER if approve else AFTER).format(after)
 
 
 def lines_of(body):
