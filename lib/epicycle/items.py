@@ -1,5 +1,5 @@
 """epc pr view and epc issue view: a PR or issue of the code host as text, each author labelled with
-its tier, core, team or community, the text of the team and community tiers fenced. epc pr needs and
+its trust level, core, team or community, the text of the team and community levels fenced. epc pr needs and
 epc issue needs: an item for the user, a named box under Needs attention, the user's assignment once
 the user is needed, and the epc watch that waits on it; its answer a Decision. epc issue decide: a
 Decision of an issue. epc pr body: a PR's Delivers, Verification and Decisions from a file, its Review
@@ -93,9 +93,9 @@ def plural(count, noun):
     return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
-def labelled(author, tier):
-    """`<author> (<tier>)`."""
-    return f"{author} ({tier})"
+def labelled(author, trust):
+    """`<author> (<trust level>)`."""
+    return f"{author} ({trust})"
 
 
 def located(part):
@@ -103,20 +103,20 @@ def located(part):
     return part.kind == "review comment" and bool(part.note)
 
 
-def heading(part, tier, shown=False):
+def heading(part, trust, shown=False):
     """The line over a part; a review comment's file and line where shown."""
     note = f" {part.note}" if part.kind == "review" and part.note else ""
     where = f" on {part.note}" if shown and located(part) else ""
-    return f"{part.kind}{note} by {labelled(part.author, tier)} at {part.time}{where}"
+    return f"{part.kind}{note} by {labelled(part.author, trust)} at {part.time}{where}"
 
 
-def render(details, parts, tier):
-    """The lines of an item; tier(author, association) gives an author's tier. A core author's text is
+def render(details, parts, trust):
+    """The lines of an item; trust(author, association) gives an author's trust level. A core author's text is
     printed as it is, the others' fenced; a review comment's file and line, which the head branch's
     pushers chose, sit in the heading where the opener and the commenter are core and the head is the
     repo's own, else in the fence."""
     kind = "pr (fork)" if details.fork else details.kind
-    opener = tier(details.author, details.association)
+    opener = trust(details.author, details.association)
     lines = [f"{details.reference} {kind} {details.state}", f"author: {labelled(details.author, opener)}",
              f"assignees: {', '.join(details.assignees) or 'none'}", f"milestone: {details.milestone or 'none'}"]
     head = [f"head: {details.head}"] if details.kind == "pr" and not details.fork else []
@@ -129,7 +129,7 @@ def render(details, parts, tier):
         opening = [f"title: {details.title}", *head, "", details.body]
         lines += [*base, "", f"title and body by {labelled(details.author, opener)}:", *fence("\n".join(opening))]
     for part in parts:
-        held = tier(part.author, part.association)
+        held = trust(part.author, part.association)
         shown = held == opener == provider.CORE and not details.fork
         if held == provider.CORE:
             where = [f"{heading(part, held)}:", *fence(f"on {part.note}")] if located(part) and not shown \
@@ -245,7 +245,7 @@ def fix_item(details, cwd):
 def opened(session, kind, repo, number, command, cwd, on_pr=None, usage=None):
     """The Details of the PR or issue (kind) number for epc <kind> <command>; refuses another kind,
     a PR naming on_pr(details) where given, an issue naming usage, and one an author outside the core
-    tier opened."""
+    trust level opened."""
     details = session.details(repo, number)
     if details.kind != kind and command == "needs":
         raise Failure(f"{details.reference} is {'a PR' if details.kind == 'pr' else 'an issue'}; "
@@ -258,7 +258,7 @@ def opened(session, kind, repo, number, command, cwd, on_pr=None, usage=None):
     if not session.trusted(repo, details.author):
         shown = "pr (fork)" if details.fork else details.kind
         raise Failure(f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
-                      "outside the core tier; epc writes nothing there")
+                      "outside the core trust level; epc writes nothing there")
     return details
 
 
@@ -483,10 +483,11 @@ class Sections:
                 *(f"Decision {name}" for name in self.decisions)]
 
 
-def review_lines(rounds):
-    """The lines of a PR's Review: rounds, a feature review's, each ruling with its reason."""
+def review_lines(rounds, documented=()):
+    """The lines of a PR's Review: rounds, a feature review's, each ruling with its reason, then the
+    findings ruled documented, documented from review.documented."""
     from epicycle import review
-    return review.round_lines(rounds, item="- ")
+    return review.round_lines(rounds, item="- ") + list(documented)
 
 
 def review_words(rounds):
@@ -511,7 +512,8 @@ def pr_body(item, path, topic=None, repo_option=None, cwd=".", out=sys.stdout):
                           "<name> --file <file>")
         from epicycle import review
         rounds = review.feature_rounds(session, pull)
-        written = session.edit_body(repo, number, Edit(pull.reference, sections, review_lines(rounds), topic))
+        lines = review_lines(rounds, review.documented(session, pull, rounds, cwd))
+        written = session.edit_body(repo, number, Edit(pull.reference, sections, lines, topic))
     except provider.HostError as error:
         raise Failure(f"{error}; rerun once the host answers") from None
     parts = [*sections.names(), review_words(rounds)]
@@ -573,7 +575,7 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
         if not session.trusted(repo, details.author):
             shown = "pr (fork)" if details.fork else details.kind
             raise Failure(f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
-                          "outside the core tier; epc writes nothing there")
+                          "outside the core trust level; epc writes nothing there")
         from epicycle import review, tracking
         refusal = tracking.owned_body(session, details)
         if refusal:
@@ -607,7 +609,8 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
         try:
             user = session.user
             line = body.ready_line(base and base.number, approves(details, user))
-            edit = Edit(details.reference, readied, line, review_lines(rounds))
+            lines = review_lines(rounds, review.documented(session, details, rounds, cwd))
+            edit = Edit(details.reference, readied, line, lines)
             if session.edit_body(repo, number, edit):
                 needs, reviewed = edit.result
                 if needs:

@@ -289,9 +289,9 @@ class EssentialsTest(KitTest):
             with self.subTest(said=said):
                 self.assertIn(said, text)
 
-    def test_the_bin_epc_header_names_the_five_rulings(self):
+    def test_the_bin_epc_header_names_the_six_rulings(self):
         self.assertIn("--round <n> --file <rulings> rules on it by lines `F<n> <ruling>[: <reason>]`, each ruling fixed, "
-                      "declined, upheld, overruled or the user's.", " ".join(header().split()))
+                      "disputed, stands, refuted, documented or answered;", " ".join(header().split()))
 
     def test_the_bin_epc_header_states_that_a_features_task_reviews_sit_in_one_comment_on_its_feature_issue(self):
         self.assertIn("a feature's task reviews all in one on its feature issue, each task's line `Review <n>`, a "

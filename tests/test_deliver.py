@@ -382,7 +382,8 @@ class DeliverTest(unittest.TestCase):
     def test_the_pr_template_ends_with_its_review_section(self):
         pr = (TEMPLATES / "pr.md").read_text(encoding="utf-8")
         self.assertTrue(pr.endswith("\n## Review\n\n- <epc's: the feature review's rounds from its records, each finding "
-                                    "with its ruling and reason>\n"))
+                                    "with its ruling and reason, then each finding ruled documented in the feature's reviews, with its "
+                                    "reason>\n"))
         self.assertNotIn("squash", pr)
 
     def test_the_skill_writes_an_item_as_a_short_line_each_further_line_of_its_text_a_sub_bullet(self):
@@ -458,21 +459,21 @@ class DeliverTest(unittest.TestCase):
         self.assertNotIn("Rerun the task's check on its head", loop)
 
     def test_the_deliver_skill_records_each_task_and_feature_review_round_with_epc_review_record(self):
-        self.assertIn("Record each round: `epc review record <task> --worker|--senior <output>`, the reviewer's tier.",
+        self.assertIn("Record each round: `epc review record <task> --md|--lg <output>`, the reviewer's size.",
                       section(self.raw, "Task loop"))
-        self.assertIn("Record each round: `epc review record <n> --senior <output> --worker <output>`.",
+        self.assertIn("Record each round: `epc review record <n> --lg <output> --md <output>`, or where the reviewers are xl and lg size, `epc review record <n> --xl <output> --lg <output>`.",
                       section(self.raw, "Feature review"))
 
     def test_the_deliver_skill_records_each_ruling_with_epc_review_record_round(self):
-        self.assertIn("Record rulings, `epc review record <item> --round <n> --file <rulings>`: fixed or declined by "
-                      "the implementer, upheld or overruled by a dispute, the user's by an answered item.",
+        self.assertIn("Record rulings, `epc review record <item> --round <n> --file <rulings>`: fixed or disputed by "
+                      "the implementer, stands or refuted by a dispute, documented where the docs state it, answered by an answered item.",
                       section(self.raw, "Task loop"))
-        self.assertIn("record the ruling `the user's` on a finding it answers.", section(self.raw, "The user's items"))
+        self.assertIn("record the ruling `answered` on a finding it answers.", section(self.raw, "The user's items"))
 
     def test_the_deliver_skill_records_both_reviewers_outputs_as_one_round(self):
         review = section(self.raw, "Feature review")
         self.assertIn("Each round runs a senior-tier and a worker-tier `reviewer` in parallel at high effort. Record each "
-                      "round: `epc review record <n> --senior <output> --worker <output>`.", review)
+                      "round: `epc review record <n> --lg <output> --md <output>`, or where the reviewers are xl and lg size, `epc review record <n> --xl <output> --lg <output>`.", review)
 
 
 class OwnershipTest(unittest.TestCase):

@@ -104,11 +104,12 @@ its line from `epc task add` first.
 2. **Check.** Rerun any other check on the task's head; the implementer gets a failure verbatim.
 3. **Review.** A fresh worker-tier `reviewer` reviews the task branch's range against the current
    feature issue; a patch, against its brief. Rounds count from 1, findings from `F1`. Record each
-   round: `epc review record <task> --worker|--senior <output>`, the reviewer's tier.
+   round: `epc review record <task> --md|--lg <output>`, the reviewer's size.
 4. **Settle.** The implementer answers each blocking finding; the same reviewer confirms, up to
    three rounds. Advisory findings get one pass. A disputed finding closes only on spec text, a test
    or a measurement. Record rulings, `epc review record <item> --round <n> --file <rulings>`: fixed
-   or declined by the implementer, upheld or overruled by a dispute, the user's by an answered item.
+   or disputed by the implementer, stands or refuted by a dispute, documented where the docs state
+   it, answered by an answered item.
 5. **Land.** `epc task finish <task> -m <message>`; a patch's first landing adds its PR's goal and
    verification as `templates/pr.md` orders them, and its epic where it has one:
    `epc task finish <repo>#0.1 <branch> -m <message> --file <sections> --epic <epic>`. A failed
@@ -143,7 +144,8 @@ another issue or PR takes `epc task block <task> <item>`, `epc task unblock <tas
 
 At each feature's end, after `epc worktree check <branch>`, before the PR is marked ready. Each
 round runs a senior-tier and a worker-tier `reviewer` in parallel at high effort. Record each round:
-`epc review record <n> --senior <output> --worker <output>`. Merge their blocking findings by root
+`epc review record <n> --lg <output> --md <output>`, or where the reviewers are xl and lg size,
+`epc review record <n> --xl <output> --lg <output>`. Merge their blocking findings by root
 cause into fix tasks; a patch opens its issue with `epc plan add <epic> --pr <pr>` before its first
 fix task. Advisory findings get one pass, landed as fix tasks, each with its task review. Each fix
 task runs the task loop with a senior-tier `reviewer` given the finding and the feature's Decisions.
@@ -159,7 +161,7 @@ undoes an earlier one, or a fifth round ends with one, those left go to the user
   after its route on the feature issue. The item waits there unassigned; work depending on an item
   without a default waits. Once answered, `epc pr needs <n> --done <name> [<answer>]` or
   `epc issue needs` checks it, the answer recorded as the Decision `<name>`; record the ruling
-  `the user's` on a finding it answers.
+  `answered` on a finding it answers.
 - Once nothing else can move, assign the user to every PR and issue holding an open item you raised,
   at once, each with `epc pr needs <n> --assign` or `epc issue needs <n> --assign`: the feature's
   review passed and only the user's answers stand before `epc pr ready`, each remaining task waits on

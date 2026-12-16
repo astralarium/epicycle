@@ -19,4 +19,4 @@ Nothing: agents are working.
 
 ## Review
 
-- <epc's: the feature review's rounds from its records, each finding with its ruling and reason>
+- <epc's: the feature review's rounds from its records, each finding with its ruling and reason, then each finding ruled documented in the feature's reviews, with its reason>
