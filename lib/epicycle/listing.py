@@ -2,7 +2,7 @@
 
 Prints the primary checkouts, then each feature folder: its branch, and per repo the path, the
 last landed task (the newest `Task: <repo>#<n>.<k>` trailer of the first-parent commits ahead of
-the base), the commits ahead of its base and its open PR by a trusted author through the provider
+the base), the commits ahead of its base and its open PR by a core author through the provider
 seam; then its peers and its open task folders, under the branch taking the folder where the
 feature has no folder of its own; then, under "checkouts in trouble", each layout folder no one
 branch takes, with the reason and its task folders, and each task worktree holding a branch in

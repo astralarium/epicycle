@@ -8,22 +8,25 @@ repo, its working tree's blocks/. Each block that differs is a failure naming it
 Brings the disk to the workspace's config: first clones each listed repo whose primary checkout is
 missing, with its shims and setup, and reports a checkout the config omits. In each repo with its
 primary checkout: repairs the linked worktrees at the layout's places, as after a move of the
-workspace; fetches origin and fast-forwards the primary checkout to its upstream. Then rewrites the
-harness (lib/epicycle/harness.py) from the primaries as they now stand. Then removes each feature
-folder whose branches all merged into origin's default branch or their base as origin holds it (a
-repo without an origin: its local branches), with its peers and landed task folders, as
-`epc worktree remove` does; a folder holding a branch at its start commit, one without a start
-commit, or one tracking no upstream in a repo with an origin, stays. Moves each clean peer of a
-feature folder left to origin's default branch and deletes each version folder no pin names. On
-GitHub: refreshes the lists and status of each epic whose feature's folder it removed, the epic of
-that feature's merged PR (lib/epicycle/epic.py); writes nothing else, naming each mismatch with its
-fix: a task line, PR, base, missing or open feature issue (lib/epicycle/tracking.py), an assignment
-(lib/epicycle/items.py), another epic's lists. Its `epc:` lines report local work; the rest, each
-opening with its item or branch, are the mismatches. Then adds and fetches each listed remote a
-primary lacks, reporting a remote whose URL differs and one the config omits, changing neither;
-gives each feature and task folder made with the default peers the peers it lacks; and runs each
-repo's prune from its primary checkout. A failure is reported and the rest runs, the failures
-closing the run in one `epc sync:` line, exiting 1, with the fixes they name; a refused folder stays.
+workspace; in a repo listing upstream, fetches it and asks the host to sync the fork's default
+branch with upstream's, a refusal printing one note; fetches origin and fast-forwards the primary
+checkout to the branch it tracks. Then rewrites the harness (lib/epicycle/harness.py) from the
+primaries as they now stand. Then removes each feature folder whose branches all merged into
+origin's default branch or their base as origin holds it (a repo without an origin: its local
+branches), with its peers and landed task folders, as `epc worktree remove` does; a folder holding a
+branch at its start commit, one without a start commit, or one tracking no branch of origin in a
+repo with an origin, stays. Moves each clean peer of a feature folder left to origin's default branch and
+deletes each version folder no pin names. On GitHub: refreshes the lists and status of each epic
+whose feature's folder it removed, the epic of that feature's merged PR (lib/epicycle/epic.py);
+writes nothing else but the forks' syncs, naming each mismatch with its fix: a task line, PR, base,
+missing or open feature issue (lib/epicycle/tracking.py), an assignment (lib/epicycle/items.py),
+another epic's lists. Its `epc:` lines report local work; the rest, each opening with its item or
+branch, are the mismatches. Then adds and fetches each listed remote a primary lacks, reporting a
+remote whose URL differs and one the config omits, changing neither, and makes origin gh's default
+repo where a primary holds another remote and no remote is gh's default; gives each feature and task
+folder made with the default peers the peers it lacks; and runs each repo's prune from its primary
+checkout. A failure is reported and the rest runs, the failures closing the run in one `epc sync:`
+line, exiting 1, with the fixes they name; a refused folder stays.
 """
 
 import shutil
@@ -31,7 +34,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import config, epic, harness, hooks, items, launcher, layout, provider, tracking, workspace, worktree
+from . import agent, config, epic, harness, hooks, items, launcher, layout, provider, tracking, workspace, worktree
 from .workspace import Failure, git
 
 
@@ -65,8 +68,8 @@ def repair(primary, places):
 
 
 def update_primary(primary):
-    """Fetches origin and fast-forwards the primary checkout at primary to its upstream; returns the
-    failures."""
+    """Fetches origin and fast-forwards the primary checkout at primary to the branch it tracks;
+    returns the failures."""
     try:
         git("fetch", "-q", "--prune", "origin", cwd=primary)
     except Failure as error:
@@ -74,7 +77,7 @@ def update_primary(primary):
     upstream = subprocess.run(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
                               cwd=primary, capture_output=True, text=True, env=config.project_env())
     if upstream.returncode != 0:
-        return [f"the primary checkout {primary} tracks no upstream; set it: "
+        return [f"the primary checkout {primary} tracks no branch; set the branch it tracks: "
                 f"git -C {primary} branch --set-upstream-to origin/<default branch>"]
     try:
         before = git("rev-parse", "HEAD", cwd=primary)
@@ -87,9 +90,43 @@ def update_primary(primary):
     return []
 
 
+def sync_fork(ws, repo, primary, sessions):
+    """In a repo listing upstream: fetches upstream, then asks the host serving origin to sync the
+    fork's default branch with upstream's; a refused or failed sync prints one note. Returns the
+    failures. sessions: the Session of each host asked."""
+    entry = ws.repos[repo]
+    if config.upstream(entry) is None:
+        return []
+    failed = []
+    if config.UPSTREAM in git("remote", cwd=primary).splitlines():
+        try:
+            git("fetch", "-q", "--prune", config.UPSTREAM, cwd=primary)
+        except Failure as error:
+            failed.append(str(error))
+    host, fork = provider.provider(config.origin(entry))
+    if host is None:
+        return failed
+    branch, fix = None, f"sync it on the fork's page on {host.name}"
+    try:
+        if host.name not in sessions:
+            sessions[host.name] = provider.session_of(host)
+        branch = sessions[host.name].default_branch(fork)
+        if not branch:
+            print(f"epc: kept the fork {fork} unsynced with upstream: the host names no default branch of it; {fix}")
+            return failed
+        sessions[host.name].sync_fork(fork, branch)
+    except provider.HostError as error:
+        # The note names a refused write; epc's exit stays sync's own.
+        if str(error) in agent.REFUSED:
+            agent.REFUSED.remove(str(error))
+        print(f"epc: the host left {branch or 'the default branch'} of the fork {fork} unsynced with upstream: "
+              f"{agent.answer(error)}; {fix}")
+    return failed
+
+
 def unstarted(primary, repo, branch):
     """Why sync keeps repo's feature branch as fresh: its tip at its start commit, no start commit
-    held, or no upstream tracked in a repo with an origin; None for none."""
+    held, or no branch of origin tracked in a repo with an origin; None for none."""
     start = worktree.branch_config(primary, branch, worktree.START_KEY)
     if start is None:
         return f"{branch} of {repo} holds no start commit (branch.{branch}.{worktree.START_KEY})"
@@ -97,8 +134,8 @@ def unstarted(primary, repo, branch):
                                                                    cwd=primary) == start:
         return f"{branch} of {repo} sits at its start commit: a fresh feature stays"
     if worktree.has_origin(primary) and worktree.branch_config(primary, branch, "remote") is None:
-        return f"{branch} of {repo} tracks no upstream: a fresh feature stays; push it with -u, or remove it: " \
-               f"epc worktree remove {branch}"
+        return f"{branch} of {repo} tracks no branch of origin: a fresh feature stays; push it with -u origin, " \
+               f"or remove it: epc worktree remove {branch}"
     return None
 
 
@@ -358,7 +395,7 @@ def host_steps(ws, features, merged):
         failed += epic.sync_host(session, repos, touched, sys.stdout)
         failed += tracking.check_features(ws, session, repos, features)
         sys.stdout.flush()
-        failed += items.check_assignees(session, repos, len(ws.repos) == 1)
+        failed += items.check_assignees(session, repos)
     return failed
 
 
@@ -373,7 +410,9 @@ def sync(cwd=None):
     unlisted_checkouts(ws)
     for repo, primary in primaries.items():
         failed += repair(primary, layout.linked_places(ws, repo))
-    for primary in primaries.values():
+    sessions = {}
+    for repo, primary in primaries.items():
+        failed += sync_fork(ws, repo, primary, sessions)
         failed += update_primary(primary)
     failed += write_harness(ws)
     sys.stdout.flush()
@@ -419,6 +458,7 @@ def sync(cwd=None):
     for repo, primary in primaries.items():
         try:
             failed += match_remotes(ws, repo, primary)
+            workspace.set_gh_default(primary)
         except Failure as error:
             failed.append(str(error))
     failed += worktree.fill_peers(ws, list(primaries), left)

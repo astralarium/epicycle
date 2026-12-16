@@ -425,8 +425,8 @@ class TaskFinishTurnTest(TurnCase):
             f"git -C {checkout} switch -q --detach feat/x",
             f"git -C {checkout} merge -q --squash task/feat/x/app-1.1",
             f"git -C {checkout} commit -q -m '{MESSAGE}' -m 'Task: app#1.1'",
+            f"git -C {feature} push -q origin {commit}:refs/heads/feat/x",
             f"git -C {feature} merge -q --ff-only {commit}",
-            f"git -C {feature} push -q -u origin feat/x",
             f"git -C {primary} worktree remove {checkout}",
             f"git -C {primary} branch -q -D task/feat/x/app-1.1",
         ])

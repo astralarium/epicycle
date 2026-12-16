@@ -14,14 +14,14 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 
 SECTIONS = ["Install", "Usage", "Commands"]
-COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
+COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "worktree add",
             "worktree merge", "worktree check", "worktree remove", "worktree list", "task add", "task edit", "task block",
             "task unblock", "task start", "task finish", "task cancel", "task view", "watch", "pr view", "issue view",
             "pr needs", "issue needs", "issue decide", "pr ready", "pr body", "review record", "review view", "plan add",
             "plan move", "plan cancel", "epic refresh", "agent setup", "agent token", "agent env",
             "check", "lock", "hook", "guard")
 # The verbs a summary opens with, in the imperative.
-VERBS = {"Add", "Apply", "Block", "Cancel", "Check", "Clone", "Convert", "Edit", "Initialize", "Install", "Land", "List", "Mark", "Merge",
+VERBS = {"Add", "Block", "Cancel", "Check", "Clone", "Convert", "Edit", "Initialize", "Install", "Land", "List", "Mark", "Merge",
          "Move", "Post", "Print", "Raise", "Record", "Remove", "Run", "Set", "Start", "Sync", "Unblock", "Update", "View", "Wait", "Write"}
 # The options parsed outside the parser of bin/epc: the launcher's and the guard's.
 OUTSIDE_OPTIONS = ("--kit", "--cwd")
@@ -104,9 +104,15 @@ class EssentialsTest(KitTest):
     def test_the_header_names_each_config_field_of_a_checkout_and_of_the_workspace(self):
         checkout = {*config.PIN, *config.GROUPS, *(f"{group}.{key}" for group, keys in config.GROUPS.items()
                                                     for key in keys)}
-        workspace = {*config.WORKSPACE_FIELDS, *(f"repos.{field}" for field in config.REPO_FIELDS)}
+        workspace = {*config.WORKSPACE_FIELDS, *(f"repos.{field}" for field in config.REPO_FIELDS),
+                     f"repos.remotes.{config.UPSTREAM}"}
         self.assertEqual(field_table("A checkout's `epicycle.json`"), checkout)
         self.assertEqual(field_table("The workspace's `epicycle.json`"), workspace)
+
+    def test_the_bin_epc_header_names_remotes_upstream(self):
+        self.assertIn("repos.remotes.upstream", field_table("The workspace's `epicycle.json`"))
+        row, = [line.strip() for line in header().splitlines() if line.strip().startswith("[upstream]")]
+        self.assertIn("the repo origin forks", row)
 
     def test_the_header_names_each_environment_variable_epc_reads(self):
         sources = [EPC, *sorted((ROOT / "lib" / "epicycle").glob("*.py"))]
@@ -232,24 +238,65 @@ class EssentialsTest(KitTest):
                                 env=self.env, capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         text = " ".join(result.stdout.split())
-        self.assertIn("An existing branch, local or origin's, is taken as it is; a new one, named `<type>/<slug>` "
-                      "with a commit type, starts at --base (default: the feature issue's Base line, else origin's "
-                      "default branch).", text)
-        self.assertIn("checks its line, pushes the branch, opens the feature's draft PR", " ".join(header().split()))
+        self.assertIn("A local branch is taken as it is; a new one, named `<type>/<slug>` with a commit type, starts "
+                      "at --base (default: the feature issue's Base line, else origin's default branch).", text)
+        self.assertIn("then checks its line, opens the feature's draft PR", " ".join(header().split()))
+
+    def test_epc_worktree_add_h_names_take(self):
+        result = subprocess.run([sys.executable, "-B", str(EPC), "worktree", "add", "-h"], cwd=self.dir,
+                                env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = " ".join(result.stdout.split())
+        for said in ("[--take]", "--take takes over a branch origin holds and the workspace lacks",
+                     "--take rewrites it."):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+
+    def test_the_bin_epc_header_names_take_for_a_task(self):
+        text = " ".join(header().split())
+        for said in ("epc task start <task> [<feature branch>] [--take]",
+                     "refuses a task In progress whose task branch the workspace lacks; --take starts it from the "
+                     "branch's head, its line as it stands."):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+
+    def test_the_bin_epc_header_states_that_a_landing_pushes_before_the_local_branch_moves(self):
+        text = " ".join(header().split())
+        self.assertIn("Finish fast-forwards the branch to origin's and lands the task as one checked commit of "
+                      "<message> with `Task: <task>`: it pushes the commit to origin's branch before the local "
+                      "branch moves", text)
+        self.assertIn("It takes origin's branch, commits and pushes as finish does", text)
 
     def test_the_header_names_ask_done_name_answer_and_issue_decide(self):
         text = " ".join(header().split())
-        for said in ("epc pr needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])",
-                     "epc issue needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])",
+        for said in ("epc pr needs <item> (--ask <name> <text> [--assign] | --assign | --done <name> [<answer>] "
+                     "[--topic <topic>])",
+                     "epc issue needs <item> (--ask <name> <text> [--assign] | --assign | --done <name> [<answer>] "
+                     "[--topic <topic>])",
                      "epc issue decide <item> <name> --file <file> [--topic <topic>]",
                      "--ask lists `- [ ] **<name>.** <text>` under Needs attention",
                      "an <answer> first writes the Decision <name>, on a feature PR's issue"):
             with self.subTest(said=said):
                 self.assertIn(said, text)
 
+    def test_the_bin_epc_header_names_assign_and_states_that_ask_leaves_the_assignment_and_that_epc_pr_ready_requests_the_users_review(
+            self):
+        text = " ".join(header().split())
+        for said in ("--ask lists `- [ ] **<name>.** <text>` under Needs attention, each further line a sub-bullet, "
+                     "and leaves the assignment; a ready PR returns to draft, assigned to the user.",
+                     "--assign assigns the user where Needs attention holds an unchecked item.",
+                     "and request the user's review where another opened it"):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+
     def test_the_bin_epc_header_names_the_five_rulings(self):
         self.assertIn("--round <n> --file <rulings> rules on it by lines `F<n> <ruling>[: <reason>]`, each ruling fixed, "
                       "declined, upheld, overruled or the user's.", " ".join(header().split()))
+
+    def test_the_bin_epc_header_states_that_a_features_task_reviews_sit_in_one_comment_on_its_feature_issue(self):
+        self.assertIn("a feature's task reviews all in one on its feature issue, each task's line `Review <n>`, a "
+                      "task's record moving to a further one where it would pass the host's limit.",
+                      " ".join(header().split()))
 
     def test_the_header_adds_a_feature_worktree_by_its_issue_and_writes_an_item_as_a_bare_n(self):
         text = " ".join(header().split())
@@ -260,15 +307,40 @@ class EssentialsTest(KitTest):
                 self.assertIn(said, text)
         self.assertNotRegex(header(), r"(?<![\w/>])#<n>")
 
-    def test_epc_host_setup_h_states_dry_run_and_yes(self):
-        result = subprocess.run([sys.executable, "-B", str(EPC), "host", "setup", "-h"], cwd=self.dir, env=self.env,
+    def test_epc_doctor_h_states_fix_its_question_yes_and_the_refusal_in_an_agent_session(self):
+        result = subprocess.run([sys.executable, "-B", str(EPC), "doctor", "-h"], cwd=self.dir, env=self.env,
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         text = " ".join(result.stdout.split())
-        for said in ("epc host setup [--dry-run | --yes]", "--dry-run prints each change",
-                     "--yes makes them unasked"):
+        for said in ("epc doctor [--fix [--yes]]", "it writes nothing in the workspace or on the host.",
+                     "--fix prints each change bringing the host settings to the kit's and asks before applying them",
+                     "--yes applies them unasked", "The user runs --fix, which refuses in an agent session."):
             with self.subTest(said=said):
                 self.assertIn(said, text)
+
+    def test_the_bin_epc_header_names_no_host_setup_and_no_dry_run_of_it_and_has_fix_need_yes_without_a_terminal(self):
+        text = " ".join(header().split())
+        self.assertNotIn("host setup", text)
+        self.assertEqual([command(p) for p in header().split("\n\n") if "--dry-run" in p], ["convert"])
+        self.assertIn("without a terminal --fix needs --yes", text)
+
+    def test_bare_epc_and_the_readmes_commands_hold_no_host_setup_row_and_the_doctor_row_reads_check_the_setup_fix_applies_the_host_settings(
+            self):
+        row = ("epc doctor", "Check the setup; --fix applies the host settings")
+        for rows in (self.bare_epc(), readme_rows()):
+            with self.subTest(rows=rows[0]):
+                self.assertIn(row, rows)
+                self.assertEqual([commands for commands, _ in rows if "host" in commands], [])
+
+    def test_epc_host_setup_is_refused_as_an_unknown_command(self):
+        def refusal(word):
+            return subprocess.run([sys.executable, "-B", str(EPC), word, "setup"], cwd=self.dir, env=self.env,
+                                  capture_output=True, text=True, timeout=60)
+        host, bogus = refusal("host"), refusal("bogus")
+        self.assertEqual((host.returncode, host.stdout), (2, ""))
+        self.assertIn("invalid choice: 'host'", host.stderr)
+        self.assertEqual(len(host.stderr.splitlines()), 1, host.stderr)
+        self.assertEqual(host.stderr, bogus.stderr.replace("'bogus'", "'host'"))
 
     def agent_setup_help(self):
         result = subprocess.run([sys.executable, "-B", str(EPC), "agent", "setup", "-h"], cwd=self.dir, env=self.env,
@@ -355,6 +427,32 @@ class EssentialsTest(KitTest):
     def test_epc_agent_env_h_prints_its_summary_first(self):
         self.assertEqual(self.agent_env_help().split("\n\n")[0], "Print the agent session's environment")
 
+    def test_the_readmes_start_section_names_epc_repo_add_fork_and_epc_clone_fork(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        start = readme[readme.index("## Install"):readme.index("## Usage")]
+        for command in ("epc repo add --fork", "epc clone --fork"):
+            with self.subTest(command=command):
+                self.assertIn(command, start)
+
+    def test_the_readmes_commands_table_names_epc_repo_add_fork_and_epc_clone_fork(self):
+        rows = dict(readme_rows())
+        self.assertEqual(rows["epc clone [--fork] <url>…"], "Clone git repos into a new workspace")
+        self.assertEqual(rows["epc repo add [--fork] <url>…"], "Add repos to the workspace")
+        bare = dict(self.bare_epc())
+        self.assertIn("epc clone [--fork] <url>…", bare)
+        self.assertIn("epc repo add [--fork] <url>…", bare)
+
+    def test_epc_repo_add_h_and_epc_clone_h_print_their_summary_first(self):
+        for words, summary in ((("repo", "add"), "Add repos to the workspace"),
+                               (("clone",), "Clone git repos into a new workspace")):
+            with self.subTest(command=" ".join(words)):
+                result = subprocess.run([sys.executable, "-B", str(EPC), *words, "-h"], cwd=self.dir, env=self.env,
+                                        capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                paragraphs = result.stdout.split("\n\n")
+                self.assertEqual(paragraphs[0], summary)
+                self.assertIn("--fork", paragraphs[1])
+
     def test_the_readme_holds_install_usage_and_commands(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
         self.assertEqual(re.findall(r"(?m)^## (.+)$", readme), SECTIONS)
@@ -396,7 +494,7 @@ class EssentialsTest(KitTest):
                       "also `openssl`", development)
 
     def test_the_bin_epc_header_has_doctor_write_nothing_in_the_workspace_or_on_the_host(self):
-        paragraph, = [p for p in header().strip().split("\n\n") if p.startswith("epc doctor\n")]
+        paragraph, = [p for p in header().strip().split("\n\n") if p.startswith("epc doctor [--fix [--yes]]\n")]
         text = " ".join(paragraph.split())
         self.assertIn("a check lock that refuses; it writes nothing in the workspace or on the host.", text)
 
@@ -426,11 +524,6 @@ class UnmanagedTermTest(unittest.TestCase):
                  if word in str(path.relative_to(ROOT)).lower()
                  or word in path.read_text(encoding="utf-8", errors="replace").replace(self._testMethodName, "").lower()]
         self.assertEqual(named, [])
-
-    def test_development_md_states_an_unmanaged_repo_and_what_the_workspaces_entry_holds_for_it(self):
-        text = " ".join((ROOT / "DEVELOPMENT.md").read_text(encoding="utf-8").split())
-        self.assertIn("A repo holding no `epicycle.json` is unmanaged: the workspace's entry for it holds its check "
-                      "and checkout commands.", text)
 
 
 if __name__ == "__main__":

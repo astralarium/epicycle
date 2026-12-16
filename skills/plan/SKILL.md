@@ -94,8 +94,11 @@ feature's PR, else its feature issue while it has no PR.
 After an epic is planned, its rest re-planned or a feature added to it, and before its
 implementation, two senior-tier `reviewer`s review the posted feature issues in parallel at high
 effort in plan mode, each on a different model family where the harness offers two, else both on the
-senior model. A patch and a task added to an open feature take no plan review. Each brief
-names the epic, its feature issues and a checkout of each repo the epic changes, at its base branch.
+senior model. A changed Decision of an open feature takes plan review where another open feature
+relies on what it changed; one review covers the changes made together. A patch and a task added to
+an open feature take no plan review. Each brief names the epic, its feature issues, any changed
+Decisions and the open features relying on them, and a checkout of each repo the epic changes, at its
+base branch.
 
 One pass: merge the findings by root cause, write the fixes into the issues and record your
 rulings as Decisions. A finding that turns on the user's choice goes to the user as a decision.

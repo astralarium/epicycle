@@ -227,6 +227,8 @@ def agent_problems(entry, prefix="agent."):
 # A repos entry: remotes, remote name -> URL, origin required; check and checkout for a repo
 # without its own config.
 REPO_FIELDS = ("remotes", *GROUPS)
+# The remote naming the repo origin forks.
+UPSTREAM = "upstream"
 REPOS_SHAPE = "repos must be an object, repo name to its entry"
 REPO_NAME = re.compile(layout.REPO_PATTERN)
 REPO_NAME_RULE = "letters, digits, ., _ and -, opening with neither . nor -"
@@ -239,6 +241,11 @@ def names_repo_folder(name):
 def origin(entry):
     """The origin URL of a repos entry."""
     return entry["remotes"]["origin"]
+
+
+def upstream(entry):
+    """The URL of the repo a repos entry's origin forks; None for an entry listing no upstream."""
+    return entry["remotes"].get(UPSTREAM)
 
 
 def repo_problems(name, entry):

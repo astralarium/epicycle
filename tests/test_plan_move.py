@@ -312,6 +312,16 @@ class PlanMoveTest(PlanMoveCase):
                 self.refused("move", *args, said=said)
         self.assertEqual(self.epic_writes(), [])
 
+    def test_epc_plan_move_of_a_feature_another_bot_owns_prints_the_owner_refusal_alone(self):
+        owned = f"- Base: `feat/elsewhere`\n- Owner: `other[bot]`\n\n{TASKS.format(n=20)}"
+        self.host.edit(REPO, 20, body=owned)
+        self.host.app(installed=True)
+        run = self.epc("plan", "move", "20", "--epic", "33", ok=False, env=self.host.app_env())
+        self.assertEqual((run.returncode, run.stderr),
+                         (1, "epc plan move: feat/b is owned by other[bot], its feature issue's Owner line says; leave "
+                             "it, or take it over at the user's word: epc worktree add feat/b --take\n"))
+        self.assertEqual(self.entry(20)["body"], owned)
+
 
 class PlanCancelTest(PlanMoveCase):
     def setUp(self):
@@ -345,7 +355,7 @@ class PlanCancelTest(PlanMoveCase):
         self.assertEqual(run.stdout, f"{REPO}#13 is closed, already\n")
         self.assertEqual([comment["body"] for comment in self.host.answers[comments]], ["x"])
 
-    def test_epc_plan_cancel_comments_its_reason_where_only_an_author_without_write_access_wrote_it(self):
+    def test_epc_plan_cancel_comments_its_reason_where_only_an_author_outside_the_core_tier_wrote_it(self):
         self.host.permission(REPO, "mallory", "read")
         self.host.comment(REPO, 13, "mallory", "x", "2026-01-01T00:00:00Z")
         run = self.epc("plan", "cancel", "13", "--reason", "x")
