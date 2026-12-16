@@ -18,6 +18,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import HostStub  # noqa: E402
 from test_epicycle import git_reporting  # noqa: E402
+from test_tracking import ENV, epc_env  # noqa: E402
 from epicycle import agent, provider, watch  # noqa: E402
 
 REPO, LIB = "owner/repo", "owner/lib"
@@ -172,7 +173,7 @@ class WatchTest(unittest.TestCase):
 
     def git(self, *args, cwd=None):
         return subprocess.run(["git", *args], cwd=cwd or self.ws, check=True, capture_output=True, text=True,
-                              env={**os.environ, **GIT_ENV}).stdout.strip()
+                              env={**ENV, **GIT_ENV}).stdout.strip()
 
     def behind(self):
         """A primary checkout, main/repo, one commit behind origin's main, and PR 3 whose merge the
@@ -865,6 +866,18 @@ class WatchTest(unittest.TestCase):
             self.assertEqual(self.changes(comment), ["owner/repo#2 issue open: comment by peer[bot] (core)",
                                                      "owner/repo#4 pr draft: comment by peer[bot] (core)"])
 
+    def test_epc_watch_reads_the_open_feature_issue_a_base_line_names_from_its_list_of_open_issues(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body="- Base: #2\n" + owned(BOT),
+                        created=at(-60))
+        self.host.issue(REPO, 2, "alice", title="`feat/base`: the base", body=owned(PEER), created=at(-60))
+        self.host.issue(REPO, 5, "alice", title="`fix/y`: a feature", body="- Base: #2\n" + owned(PEER),
+                        created=at(-60))
+        with self.app():
+            self.assertEqual(self.changes(lambda: self.host.comment(REPO, 2, PEER, "Landed.", self.host.now)),
+                             ["owner/repo#2 issue open: comment by peer[bot] (core)"])
+        self.assertEqual(sum(path == f"/repos/{REPO}/issues/2" for path in self.host.requests), 0)
+
     def test_epc_watch_leaves_out_another_bots_change_on_a_feature_another_bot_owns(self):
         self.peer()
         self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(PEER), created=at(-60))
@@ -961,6 +974,53 @@ class WatchTest(unittest.TestCase):
             self.assertEqual(self.changes(lambda: self.host.comment(REPO, 1, "alice", "Go on.", self.host.now)),
                              ["owner/repo#1 issue open: comment by alice (core)"])
             self.assertEqual(self.changes(since=T0), ["owner/repo#1 issue open: comment by alice (core)"])
+
+    def test_epc_watch_of_a_feature_taken_from_another_bot_leaves_out_that_bots_comments_made_before_the_take(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(PEER), created=at(-60))
+        self.host.pull(REPO, 3, PEER, draft=True, body="- Closes #1\n", created=at(-60))
+        with self.app():
+            self.assertWaits(lambda: self.host.comment(REPO, 3, PEER, "Landed.", self.host.now),
+                             lambda: self.host.edit(REPO, 1, body=owned(BOT), editor=BOT),
+                             lambda: self.host.comment(REPO, 3, BOT, "Landed.", self.host.now))
+            self.assertWaits(since=T0)
+
+    def test_epc_watch_of_a_feature_taken_from_another_bot_leaves_out_that_bots_comments_on_its_base_made_before_the_take(
+            self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body="- Base: #2\n" + owned(PEER),
+                        created=at(-60))
+        self.host.issue(REPO, 2, "alice", title="`feat/base`: the base", body=owned(PEER), created=at(-60))
+        self.host.pull(REPO, 4, PEER, draft=True, body="- Closes #2\n", created=at(-60))
+        with self.app():
+            self.assertWaits(lambda: self.host.comment(REPO, 4, PEER, "Landed.", self.host.now),
+                             lambda: self.host.edit(REPO, 1, body="- Base: #2\n" + owned(BOT), editor=BOT),
+                             lambda: self.host.comment(REPO, 4, BOT, "Landed.", self.host.now))
+            self.assertWaits(since=T0)
+
+    def test_epc_watch_of_a_feature_taken_from_another_bot_leaves_out_that_bots_checks_finished_before_the_take(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(PEER), created=at(-60))
+        self.host.pull(REPO, 3, PEER, draft=True, body="- Closes #1\n", created=at(-60))
+        sha = "a" * 40
+
+        def finish_and_take():
+            self.host.check_run(REPO, sha, "build", time=at(1.25))
+            self.host.edit(REPO, 1, at(1.4), body=owned(BOT), editor=BOT)
+
+        with self.app():
+            self.assertWaits(lambda: self.peer_push(3, sha), finish_and_take)
+            self.assertWaits(since=T0)
+
+    def test_epc_watch_of_a_taken_feature_reports_a_peer_bots_comment_made_after_the_take(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(PEER), created=at(-60))
+        self.host.pull(REPO, 3, PEER, draft=True, body="- Closes #1\n", created=at(-60))
+        with self.app():
+            self.assertEqual(self.changes(lambda: self.host.edit(REPO, 1, body=owned(BOT), editor=BOT),
+                                          lambda: self.host.comment(REPO, 3, PEER, "Noted.", self.host.now)),
+                             ["owner/repo#3 pr draft: comment by peer[bot] (core)"])
+            self.assertEqual(self.changes(since=T0), ["owner/repo#3 pr draft: comment by peer[bot] (core)"])
 
     def test_epc_watch_without_an_app_reports_another_bots_change_on_any_item(self):
         self.peer()
@@ -1107,14 +1167,15 @@ class WatchTest(unittest.TestCase):
 
     def test_epc_watch_refuses_a_since_that_is_no_iso_8601_time(self):
         run = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "epc"), "watch", "--since", "noon"],
-                             cwd=self.ws, capture_output=True, text=True, timeout=30)
+                             cwd=self.ws, env=epc_env({**ENV, **self.host.env()}), capture_output=True, text=True,
+                             timeout=30)
         self.assertEqual(run.returncode, 2)
         self.assertIn("'noon' is no ISO 8601 time", run.stderr)
 
     def test_epc_watch_exits_1_without_a_token(self):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))}
-        env.update(EPICYCLE_GITHUB_API=self.host.url, GH_TOKEN="", PATH="/nonexistent")
-        run = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "epc"), "watch"], cwd=self.ws, env=env,
+        env.update(self.host.env(token=""), PATH="/nonexistent")
+        run = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "epc"), "watch"], cwd=self.ws, env=epc_env(env),
                              capture_output=True, text=True, timeout=30)
         self.assertEqual((run.returncode, run.stderr), (1, "epc watch: no GitHub token; set GH_TOKEN or run gh auth "
                                                            "login\n"))

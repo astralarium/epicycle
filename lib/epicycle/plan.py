@@ -25,14 +25,16 @@ Decision the issue lacks, are refused. The copied Decisions keep their task ids 
 
 move sets an open feature issue's place. Into an epic, its own included: the epic's last sub-issue or
 ahead of --before, its repo's milestone of the epic, the Epic line, status Todo, Backlog while the
-epic is in Backlog. To the backlog: no sub-issue, milestone or Epic line, status Backlog. Base
-becomes the default branch outside its own epic (its Epic line's, else its milestone's); within it,
-an order ahead of its Base is refused. It writes the body, then the sub-issue, milestone and status,
-then the lists of each epic it leaves or joins; a rerun finishes.
+epic is in Backlog; within its own epic a status of In progress or In review stays. To the backlog:
+no sub-issue, milestone or Epic line, status Backlog. Base becomes the default branch outside its own
+epic (its Epic line's, else its milestone's). It writes the body, then the sub-issue, milestone and
+status, then the lists of each epic it leaves or joins; a rerun finishes.
 cancel makes the backlog's edits, comments the reason, removes the feature's local worktrees and
-branch with their work, then closes the issue as not planned. Both refuse a branch with a core
-author's open PR and a feature another open feature's Base line names; move refuses a local
-worktree, cancel a feature whose PR merged.
+branch with their work, then closes the issue as not planned. A cancel, or a move to the backlog or
+another epic, refuses while a feature outside that epic has a Base line naming this one, naming that
+feature's move, its Base then the default branch. move keeps each feature after the one its Base line
+names among the epic's sub-issues, and refuses a local worktree or a core author's open PR where the
+Base or the epic changes; cancel refuses a core author's open PR and a feature whose PR merged.
 
 Usage: epc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)
        epc plan move <item> (--epic <epic> [--before <item>] | --backlog)
@@ -61,6 +63,8 @@ MOVE_USAGE = "epc plan move <item> (--epic <epic> [--before <item>] | --backlog)
 ISSUE_TYPE = "Feature"
 BACKLOG = "Backlog"
 TODO = "Todo"
+# The statuses a move within the feature's own epic keeps.
+KEPT = ("In progress", "In review")
 # A task id of a feature file, <repo>#N.<k>; its N takes the issue's number.
 TASK_ID = re.compile(r"(?<![\w.])N\.(?=[0-9])")
 # The <repo> of a task id <repo>#N.<k>.
@@ -717,13 +721,18 @@ def base_key(session, issue):
     return found and found.key
 
 
-def check_feature(session, issue, branch, names):
-    """Refuses a feature whose branch has a core author's open PR, and one another open feature's Base line
-    names, by its issue or its branch."""
+def check_open_pull(session, issue, branch):
+    """Refuses issue's feature while its branch has a core author's open PR, naming its close."""
     pull = next((pull for pull in session.head_pulls(issue.repo, branch, "open") if session.trusted_open(pull)), None)
     if pull is not None:
         raise items.Failure(f"{pull.reference}, the PR of {branch}, is open; close it first: "
                             f"gh pr close {pull.number} -R {pull.repo}")
+
+
+def dependents_of(session, issue, branch):
+    """The open features whose Base line names issue, by its issue or its branch, in the sub-issue
+    order of its own epic, the rest after."""
+    found = []
     for other in tracking.Issues(session, [issue.repo]).features():
         index = base_index(other.body)
         if other.key == issue.key or index is None:
@@ -731,9 +740,32 @@ def check_feature(session, issue, branch, names):
         text = BASE_LINE.fullmatch(body.lines_of(other.body)[0][index]).group(1)
         ref = membership.reference(text, other.repo)
         if (key(ref) == issue.key) if ref else text.strip("`") == branch:
-            fix = fix_ref(names, (other.repo, other.number))
-            raise items.Failure(f"the Base line of {other.reference} names {issue.reference}; move it off first: "
-                                f"epc plan move {fix} --backlog, or epc plan cancel {fix} --reason <text>")
+            found.append(other)
+    if found:
+        held = epics_held(session, issue)
+        order = [sub.key for sub in session.sub_issues(*held[0])] if held else []
+        found.sort(key=lambda other: order.index(other.key) if other.key in order else len(order))
+    return found
+
+
+def check_dependents(session, issue, dependents, names, place, cancelling=False):
+    """Refuses issue's move to place, an epic or None for the backlog, or on cancel its cancel, while
+    dependents' Base lines name it, naming each dependent's move to place first, which sets its Base to
+    the default branch, and on cancel each dependent's cancel."""
+    if not dependents:
+        return
+    one = len(dependents) == 1
+    where = f"--epic {fix_ref(names, place)}" if place else "--backlog"
+    fixes = ", then ".join(f"epc plan move {fix_ref(names, (other.repo, other.number))} {where}"
+                           for other in dependents)
+    if cancelling:
+        fixes += f", or cancel {'it' if one else 'each'}: " + ", then ".join(
+            f"epc plan cancel {fix_ref(names, (other.repo, other.number))} --reason <text>" for other in dependents)
+    default = session.default_branch(issue.repo)
+    stacked = ", ".join(other.reference for other in dependents)
+    raise items.Failure(f"the Base {'line' if one else 'lines'} of {stacked} {'names' if one else 'name'} "
+                        f"{issue.reference}; unstack {'it' if one else 'each'} first, "
+                        f"{'its Base' if one else 'their Bases'} becoming {default}: {fixes}")
 
 
 def epics_held(session, issue):
@@ -746,23 +778,30 @@ def epics_held(session, issue):
     return list(found.values())
 
 
-def moving(session, issue, place, before):
+def moving(session, issue, place, before, dependents=(), names=None):
     """The Moving of issue to place, an epic's (owner/repo, number), or None for the backlog, ahead of
-    the sub-issue before where given. Refuses a PR or an issue by an author outside the core tier as the epic, a
-    repo without the epic's milestone, a --before naming the feature or no sub-issue of the epic, and
-    within its own epic an order placing the feature ahead of its Base's."""
+    the sub-issue before where given; dependents the open features whose Base line names it. Refuses a
+    PR or an issue by an author outside the core tier as the epic, a repo without the epic's milestone,
+    a --before naming the feature or no sub-issue of the epic, on a move to the backlog or another epic
+    a dependent outside place's sub-issues, within its own epic an order placing the feature ahead of
+    its Base's, and an order placing it after a dependent, naming the dependent's move to last where it
+    sits ahead of the feature's Base."""
     held = epics_held(session, issue)
     within = place is not None and bool(held) and key(held[0]) == key(place)
     left = [ref for ref in held if place is None or key(ref) != key(place)]
     holders = [ref for ref in left if issue.key in {sub.key for sub in session.sub_issues(*ref)}]
     base = None if within else session.default_branch(issue.repo)
     if place is None:
+        check_dependents(session, issue, dependents, names, None)
         return Moving(left, holders, None, [], None, base, BACKLOG)
     if key(place) == issue.key:
         raise items.Failure(f"--epic {named(place)} names the feature it moves; name its epic")
     target = epic.epic_issue(session, *place)
     milestone = milestone_of(session, issue.repo, place, issue.reference, "")
     subs = session.sub_issues(*place)
+    if not within:
+        joined = {sub.key for sub in subs}
+        check_dependents(session, issue, [other for other in dependents if other.key not in joined], names, place)
     ahead = None
     if before is not None:
         ahead = next((sub for sub in subs if sub.key == key(before) != issue.key), None)
@@ -775,7 +814,24 @@ def moving(session, issue, place, before):
     if based in order and order.index(based) > order.index(issue.key):
         raise items.Failure(f"--before {named(before)} places {issue.reference} ahead of its Base {named(based)} among "
                             f"{named(place)}'s sub-issues; name a sub-issue after {named(based)}, or drop --before")
-    return Moving(left, holders, milestone, subs, ahead, base, BACKLOG if target.status == BACKLOG else TODO)
+    behind = sorted((other for other in dependents if other.key in order[:order.index(issue.key)]),
+                    key=lambda other: order.index(other.key))
+    if behind:
+        first = behind[0]
+        placing = f"--before {named(before)}" if before else "a move to last"
+        whose = "whose Base line names" if len(behind) == 1 else "whose Base lines name"
+        stacked = ", ".join(other.reference for other in behind)
+        said = f"{placing} places {issue.reference} after {stacked}, {whose} it, among {named(place)}'s sub-issues"
+        first_ref = fix_ref(names, (first.repo, first.number))
+        if based in order and order.index(first.key) < order.index(based):
+            raise items.Failure(f"{said}, {first.reference} ahead of {issue.reference}'s Base {named(based)}; move "
+                                f"{first.reference} to last: epc plan move {first_ref} --epic {fix_ref(names, place)}")
+        raise items.Failure(f"{said}; keep it ahead: epc plan move {fix_ref(names, (issue.repo, issue.number))} "
+                            f"--epic {fix_ref(names, place)} --before {first_ref}")
+    status = BACKLOG if target.status == BACKLOG else TODO
+    if within and not left and issue.status in KEPT:
+        status = issue.status
+    return Moving(left, holders, milestone, subs, ahead, base, status)
 
 
 def in_place(subs, issue, ahead):
@@ -892,11 +948,13 @@ def move(text, epic_text=None, before=None, backlog=False, cwd=".", out=sys.stdo
         if issue.state != "open":
             raise items.Failure(f"{issue.reference} is closed; a move takes an open feature issue: "
                                 f"gh issue reopen {issue.number} -R {issue.repo}")
-        check_feature(session, issue, branch, names)
-        name = held_repo(names, issue.repo)
-        if name:
-            check_local(config.load_workspace(root), name, branch)
-        write_move(session, issue, target, moving(session, issue, target, before), names, rerun, out)
+        found = moving(session, issue, target, before, dependents_of(session, issue, branch), names)
+        if found.base is not None or found.left:
+            check_open_pull(session, issue, branch)
+            name = held_repo(names, issue.repo)
+            if name:
+                check_local(config.load_workspace(root), name, branch)
+        write_move(session, issue, target, found, names, rerun, out)
     except provider.HostError as error:
         raise items.Failure(str(error)) from None
     print(f"{issue.reference} moved to {named(target) if target else 'the backlog'}", file=out)
@@ -916,7 +974,8 @@ def cancel(text, reason, cwd=".", out=sys.stdout):
         if issue.state != "open":
             print(f"{issue.reference} is closed, already", file=out)
             return 0
-        check_feature(session, issue, branch, names)
+        check_open_pull(session, issue, branch)
+        check_dependents(session, issue, dependents_of(session, issue, branch), names, None, cancelling=True)
         merged = next((pull for pull in session.head_pulls(issue.repo, branch, "closed")
                        if pull.state == "merged" and membership.belongs(session, pull, issue)), None)
         if merged is not None:

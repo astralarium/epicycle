@@ -14,6 +14,7 @@ ROOT = HERE.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 sys.path.insert(0, str(HERE))
 from hoststub import HostStub  # noqa: E402
+from test_tracking import ENV, epc_env  # noqa: E402
 
 REPO, LIB = "owner/repo", "owner/lib"
 MARK = "<!-- epc-lists -->"
@@ -21,8 +22,7 @@ EPIC = f"/repos/{REPO}/issues/33"
 
 
 def git(*args, cwd):
-    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True,
-                   env=dict(os.environ, GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1"))
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, env=ENV)
 
 
 class EpicTest(unittest.TestCase):
@@ -53,7 +53,7 @@ class EpicTest(unittest.TestCase):
             (stubs / "gh").chmod(0o755)
             env["PATH"] = f"{stubs}:{env['PATH']}"
         run = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "epc"), *args], cwd=cwd or self.scratch,
-                             env=env, capture_output=True, text=True, timeout=60)
+                             env=epc_env(env), capture_output=True, text=True, timeout=60)
         if ok:
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         return run

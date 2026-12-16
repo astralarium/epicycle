@@ -89,13 +89,18 @@ its feature as one squashed commit with a `Task: <repo>#<n>.<k>` trailer; task b
 local. A patch, a branch without a feature issue, has one task, `<repo>#0.1`. A base's new commits
 land on a feature through `epc worktree merge` as one merge commit. Commit each step whose check
 passes; where `pre-commit` runs `check.commit`, a commit runs the check and a failing check refuses
-it; run the check alone only to diagnose a failure. Undo with `git revert`.
+it; run the check alone only to diagnose a failure. A commit whose checkout names a check takes
+the machine's check turn, printing a waiting line while another check holds it; run one whose
+wait can outlast the command's timeout in the background, waited on through its completion
+notice. Stage by path, commit with a plain `git commit`, and run nothing in that worktree until
+the commit returns. Undo with `git revert`.
 Never merge to `main`, force-push, rewrite pushed history, or skip hooks.
 
 What holds these rules:
 
-- `pre-commit` verifies the marked blocks against the kit's, then runs `check.commit` of
-  `epicycle.json`; `commit-msg` checks the format above.
+- `pre-commit` runs `check.commit` of `epicycle.json` in the machine's check turn, one check at
+  a time per user and machine; `epc sync`, `epc doctor` and `epc pr ready` verify the marked
+  blocks against the kit's; `commit-msg` checks the format above.
 - `pre-push` refuses a remote ref deletion, a non-fast-forward update, every update of the
   remote's default branch and every push to a `task/` branch. `git push --no-verify` is the
   user's override.
