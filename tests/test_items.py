@@ -1825,7 +1825,7 @@ class ReadyTest(WriteCase):
         run = self.ready(f"{REPO}#8", ok=False)
         self.assertFalse(self.draft())
         self.assertEqual(self.host.status_name(REPO, 18), "In review")
-        self.assertIn("1. #18\n   - #8 ready\n", self.body(f"/repos/{REPO}/issues/33"))
+        self.assertIn("1. #18\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
         self.assertIn("owner/repo#33 refreshed", run.stdout)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertRegex(run.stderr, r"^epc pr ready: owner/repo#8 is ready; its review request of alice failed: .*; "

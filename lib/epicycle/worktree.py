@@ -4,7 +4,8 @@ its creation and its teardown before its removal; a task lands on its feature br
 a base's new commits as one merge commit.
 
 A feature worktree sits at <ws>/<branch folder>/<repo> on its branch, created from its base after
-a fetch; its base and peer choice go to the branch's config. A branch origin holds, taken with
+a fetch; in a repo listing upstream, a new branch based on origin's default branch starts at
+upstream's. Its base and peer choice go to the branch's config. A branch origin holds, taken with
 --take, starts at origin's, tracking it; a local one origin's holds ahead fast-forwards to it. The
 task <repo>#<n>.<k> has its worktree at <ws>/.tasks/<branch folder>/<repo>-<n>.<k>/<repo> on
 task/<feature branch>/<repo>-<n>.<k>, created from the feature branch's head. Every other repo of
@@ -199,7 +200,7 @@ class Plan:
     track    the new branch tracks its start, origin's branch of the same name
     config   branch config key -> value to write
     held     the target is a clean peer the worktree takes over
-    source   a peer's start, as printed
+    source   a peer's start, or a new branch's start off its base, as printed
     """
 
     def __init__(self, repo, primary, target, branch, name, start=None, config=None, source=None, track=False):
@@ -283,6 +284,26 @@ def task_peers(ws, feature, task, repos):
     return out
 
 
+def upstream_start(ws, repo):
+    """The ref of upstream's default branch in the primary checkout of repo, upstream fetched; refuses
+    a primary lacking the remote the workspace lists."""
+    primary = layout.path(ws, repo)
+    if config.UPSTREAM not in git("remote", cwd=primary).splitlines():
+        raise Failure(f"{primary} lacks the remote {config.UPSTREAM} the workspace's {layout.CONFIG} lists for "
+                      f"{repo}; add it: epc sync")
+    git("fetch", "-q", "--prune", config.UPSTREAM, cwd=primary)
+    found = hooks.default_branch(config.UPSTREAM, cwd=primary)
+    if not found:
+        raise Failure(f"cannot read the default branch of the upstream of {primary}; set it: "
+                      f"git -C {primary} remote set-head {config.UPSTREAM} --auto")
+    ref = f"refs/remotes/{config.UPSTREAM}/{found}"
+    if not has_ref(primary, ref):
+        raise Failure(f"the upstream of {repo} holds no branch {found}, the default branch its HEAD names; "
+                      f"read the current one: git -C {primary} remote set-head {config.UPSTREAM} --auto, or start "
+                      "from another base: --base <branch>")
+    return ref
+
+
 def check_folder(ws, branch):
     """Refuses a feature whose branch folder matches another folder of ws ignoring case, as a
     case-insensitive disk holds both in one."""
@@ -324,8 +345,9 @@ def feature_plan(ws, repo, branch, base, based=None, take=False):
     none, refusing a different held base. take takes over a branch origin alone holds: it starts at
     origin's, tracking it, its config taking the base a new branch would and the merge base with it as
     its start commit; refuses a branch sharing no commit with that base. A new branch, refused outside
-    `<type>/<slug>`, starts from base, else the issue's line's base, else origin's default branch; its
-    config takes that base and its start commit. Refuses a base differing from the issue's line.
+    `<type>/<slug>`, starts from base, else the issue's line's base, else origin's default branch; on
+    origin's default branch in a repo listing upstream, from upstream's default branch; its config
+    takes that base and its start commit. Refuses a base differing from the issue's line.
     based: the tracking.Based of the feature."""
     primary = layout.path(ws, repo)
     check_branch(branch, primary)
@@ -366,8 +388,14 @@ def feature_plan(ws, repo, branch, base, based=None, take=False):
         return Plan(repo, primary, target, branch, name, start=remote, track=True,
                     config={BASE_KEY: found[0], START_KEY: start})
     check_feature_name(branch)
-    start = git("rev-parse", found[1], cwd=primary)
-    return Plan(repo, primary, target, branch, name, start=start, config={BASE_KEY: found[0], START_KEY: start})
+    start_ref, source = found[1], None
+    if config.upstream(ws.repos[repo]) is not None and found[1] == f"refs/remotes/origin/{found[0]}" \
+            and found[0] == hooks.default_branch("origin", cwd=primary):
+        start_ref = upstream_start(ws, repo)
+        source = start_ref[len("refs/remotes/"):]
+    start = git("rev-parse", start_ref, cwd=primary)
+    return Plan(repo, primary, target, branch, name, start=start, config={BASE_KEY: found[0], START_KEY: start},
+                source=source)
 
 
 def take_command(ws, repo, branch, based=False):
@@ -493,7 +521,8 @@ def add_all(ws, plans, base=None):
             print(f"epc: added the peer {plan.target} at {plan.source}")
         else:
             how = (f"{plan.branch} from origin/{plan.branch}" if plan.track
-                   else f"the new branch {plan.branch} from {plan.config.get(BASE_KEY, base)}" if plan.start
+                   else f"the new branch {plan.branch} from {plan.source or plan.config.get(BASE_KEY, base)}"
+                   if plan.start
                    else plan.branch)
             print(f"epc: {'put the peer' if plan.held else 'added'} {plan.target} on {how}")
         sys.stdout.flush()

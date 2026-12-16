@@ -731,6 +731,29 @@ class GitHub:
         """Whether a repo answer is a fork."""
         return data.get("fork") is True
 
+    def parent(self, data):
+        """The owner/repo a repo answer forks; None for a repo forking none."""
+        parent = data.get("parent")
+        name = parent.get("full_name") if isinstance(parent, dict) else None
+        return name if isinstance(name, str) and name else None
+
+    def merge_upstream_url(self, repo):
+        """A POST syncs a branch of the fork repo with its upstream's."""
+        return f"{self.api(repo)}/merge-upstream"
+
+    def forks_url(self, repo):
+        """A POST makes the token's user a fork of repo."""
+        return f"{self.api(repo)}/forks"
+
+    def fork_url(self, url, repo):
+        """url, a GitHub URL, naming repo in its place."""
+        match = self.URL.match(url)
+        return url[:match.start(1)] + repo + url[match.end(1):]
+
+    def actions_page(self, repo):
+        """The page of repo's Actions, where a fork's workflows are turned on."""
+        return f"https://github.com/{repo}/actions"
+
     def push_refusal(self, detail):
         """Whether an error answer's detail refuses a token for its lack of push access."""
         return "must have push access" in detail.lower()
@@ -1662,6 +1685,67 @@ class Session:
     def default_branch(self, repo):
         """The default branch of repo."""
         return self.host.default_branch(self.repo(repo))
+
+    def parent(self, repo):
+        """The owner/repo repo forks; None for none."""
+        return self.host.parent(self.repo(repo))
+
+    def sync_fork(self, repo, branch):
+        """Syncs branch of the fork repo with its upstream's on the host."""
+        self.get(self.host.merge_upstream_url(repo), "POST", {"branch": branch})
+
+    def user_fork(self, upstream):
+        """The owner/repo of the token's user's fork of upstream under upstream's name; None for none."""
+        login = self.token_user.get("login")
+        if not login:
+            raise HostError(f"{self.host.user_url()}: the token names no user", 200)
+        name = f"{login}/{upstream.split('/', 1)[1]}"
+        try:
+            data = self.get(self.host.repo_url(name))[0]
+        except HostError as error:
+            if error.status == 404:
+                return None
+            raise
+        parent = self.host.parent(data) if isinstance(data, dict) else None
+        if not parent or parent.lower() != upstream.lower():
+            return None
+        self.repos[data["full_name"].lower()] = data
+        return data["full_name"]
+
+    def make_fork(self, upstream):
+        """(owner/repo, whether the host made it now) of the token's user's fork of upstream, which the
+        host answers where the user holds one; the host makes a new fork's content in time. An answer
+        naming the fork's parent is kept as the fork's answer."""
+        url = self.host.forks_url(upstream)
+        asked = self.now
+        data = self.get(url, "POST", {})[0]
+        if not isinstance(data, dict) or not isinstance(data.get("full_name"), str):
+            raise HostError(f"{url}: malformed answer", 200)
+        created = data.get("created_at")
+        made = not (asked and isinstance(created, str) and created < asked)
+        if self.host.parent(data):
+            self.repos[data["full_name"].lower()] = data
+        return data["full_name"], made
+
+    def serves(self, repo, branch):
+        """Whether the host serves branch of repo."""
+        try:
+            self.get(self.host.branch_url(repo, branch))
+        except HostError as error:
+            if error.status in (404, 409):
+                return False
+            raise
+        return True
+
+    def turn_on_issues(self, repo):
+        """Turns repo's issues on, FORK_SETTINGS' issues field, where they are off; whether it did."""
+        field, value = next((field, value) for field, value, name, _ in self.host.FORK_SETTINGS if name == "issues")
+        url = self.host.repo_url(repo)
+        data = self.get(url)[0]
+        if isinstance(data, dict) and data.get(field) == value:
+            return False
+        self.get(url, "PATCH", {field: value})
+        return True
 
     def repo(self, repo):
         """repo's answer, asked once."""

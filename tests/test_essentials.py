@@ -104,9 +104,15 @@ class EssentialsTest(KitTest):
     def test_the_header_names_each_config_field_of_a_checkout_and_of_the_workspace(self):
         checkout = {*config.PIN, *config.GROUPS, *(f"{group}.{key}" for group, keys in config.GROUPS.items()
                                                     for key in keys)}
-        workspace = {*config.WORKSPACE_FIELDS, *(f"repos.{field}" for field in config.REPO_FIELDS)}
+        workspace = {*config.WORKSPACE_FIELDS, *(f"repos.{field}" for field in config.REPO_FIELDS),
+                     f"repos.remotes.{config.UPSTREAM}"}
         self.assertEqual(field_table("A checkout's `epicycle.json`"), checkout)
         self.assertEqual(field_table("The workspace's `epicycle.json`"), workspace)
+
+    def test_the_bin_epc_header_names_remotes_upstream(self):
+        self.assertIn("repos.remotes.upstream", field_table("The workspace's `epicycle.json`"))
+        row, = [line.strip() for line in header().splitlines() if line.strip().startswith("[upstream]")]
+        self.assertIn("the repo origin forks", row)
 
     def test_the_header_names_each_environment_variable_epc_reads(self):
         sources = [EPC, *sorted((ROOT / "lib" / "epicycle").glob("*.py"))]
@@ -420,6 +426,32 @@ class EssentialsTest(KitTest):
 
     def test_epc_agent_env_h_prints_its_summary_first(self):
         self.assertEqual(self.agent_env_help().split("\n\n")[0], "Print the agent session's environment")
+
+    def test_the_readmes_start_section_names_epc_repo_add_fork_and_epc_clone_fork(self):
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        start = readme[readme.index("## Install"):readme.index("## Usage")]
+        for command in ("epc repo add --fork", "epc clone --fork"):
+            with self.subTest(command=command):
+                self.assertIn(command, start)
+
+    def test_the_readmes_commands_table_names_epc_repo_add_fork_and_epc_clone_fork(self):
+        rows = dict(readme_rows())
+        self.assertEqual(rows["epc clone [--fork] <url>…"], "Clone git repos into a new workspace")
+        self.assertEqual(rows["epc repo add [--fork] <url>…"], "Add repos to the workspace")
+        bare = dict(self.bare_epc())
+        self.assertIn("epc clone [--fork] <url>…", bare)
+        self.assertIn("epc repo add [--fork] <url>…", bare)
+
+    def test_epc_repo_add_h_and_epc_clone_h_print_their_summary_first(self):
+        for words, summary in ((("repo", "add"), "Add repos to the workspace"),
+                               (("clone",), "Clone git repos into a new workspace")):
+            with self.subTest(command=" ".join(words)):
+                result = subprocess.run([sys.executable, "-B", str(EPC), *words, "-h"], cwd=self.dir, env=self.env,
+                                        capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                paragraphs = result.stdout.split("\n\n")
+                self.assertEqual(paragraphs[0], summary)
+                self.assertIn("--fork", paragraphs[1])
 
     def test_the_readme_holds_install_usage_and_commands(self):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")

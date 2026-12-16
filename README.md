@@ -19,6 +19,11 @@ Use `epc setup` to set up this folder
 Setup makes that folder the workspace by default, adds the repos you name and adopts the
 epicycle workflow in those you pick.
 
+For a repo you contribute to through a fork, work in your fork: `epc clone --fork <url>` builds a
+workspace from your fork of the repo at `<url>`, and `epc repo add --fork <url>` adds it to a
+workspace. Each makes the fork where you hold none and lists `<url>` as its upstream. Run them
+yourself: they write to GitHub with your token, and the guard blocks agents.
+
 ## Usage
 
 Open sessions at the workspace folder and prompt the agent as normal. It uses the epicycle
@@ -79,9 +84,9 @@ PRs through the merge box's bypass or `gh pr merge --merge`.
 | --------------------------------- | ------------------------------------------------ |
 | `epc setup`                       | Set up a folder as an epicycle workspace         |
 | `epc init`                        | Initialize an empty workspace                    |
-| `epc clone <url>…`                | Clone git repos into a new workspace             |
+| `epc clone [--fork] <url>…`       | Clone git repos into a new workspace             |
 | `epc convert`                     | Convert a checkout, or several, into a workspace |
-| `epc repo add <url>…`             | Add repos to the workspace                       |
+| `epc repo add [--fork] <url>…`    | Add repos to the workspace                       |
 | `epc sync`                        | Sync the workspace                               |
 | `epc install`                     | Install the epicycle workflow                    |
 | `epc update`                      | Update the epicycle workflow                     |

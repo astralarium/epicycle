@@ -37,7 +37,11 @@ token with GH_TOKEN, else GITHUB_TOKEN, else host.stored, gh's stored login; Non
 host.git_remote(repo, path) serves the bare repo at path over git's smart HTTP at host.git_url/<repo>.git: a
 fetch as is, a push with a Basic password among host.minted alone; host.git_requests holds each request's
 (method, path with its query, Authorization header). As a proxy, host.url answers each CONNECT 403,
-host.connects holding its target.
+host.connects holding its target. host.repo(repo, parent=<owner/repo>) serves a fork of parent;
+host.fork_remotes(repo, fork, upstream) has its POST of merge-upstream fast-forward the bare repo fork's branch to
+upstream's. host.served(repo, unserved) serves repo's default branch, answering its first unserved GETs 404.
+host.forkable(upstream, fork, unserved) has a POST of upstream's forks make the fork repo, its issues off, served
+as host.served serves it; held=True answers the fork the stub serves, parentless=True leaves out its parent.
 
 Environment: none.
 """
@@ -104,7 +108,7 @@ class Handler(BaseHTTPRequestHandler):
     next PATCH of path; server.down answers 503; server.cut closes each answered GET's body halfway;
     server.refused[path] answers each write of path its status;
     server.status_refused, paths, a PATCH of its status 422; server.denied[path] each GET of path past
-    its first answered ones."""
+    its first answered ones; server.unserved[path] answers that many GETs of path 404 first."""
 
     def date_time_string(self, timestamp=None):
         now = self.server.stub.now
@@ -143,6 +147,10 @@ class Handler(BaseHTTPRequestHandler):
                 meeting[0].wait()
             except threading.BrokenBarrierError:
                 pass
+        if self.server.unserved.get(path):
+            self.server.unserved[path] -= 1
+            self.answer(404, {"message": "Not Found"})
+            return
         denied = self.server.denied.get(path)
         if denied and denied[2]:
             denied[2] -= 1
@@ -286,7 +294,8 @@ class HostStub:
         self.server.down, self.server.posts, self.server.refused, self.server.deletes = False, {}, {}, {}
         self.server.cut = False
         self.server.denied, self.server.puts, self.server.patches = {}, {}, {}
-        self.server.status_refused, self.server.between, self.server.meetings = set(), {}, {}
+        self.server.status_refused, self.server.between = set(), {}
+        self.server.unserved, self.server.meetings = {}, {}
         self.server.patch, self.server.stub = self.patch, self
         self.answers, self.requests, self.writes = self.server.answers, self.server.requests, self.server.writes
         self.milestones, self.issues, self.pulls = {}, {}, {}
@@ -324,6 +333,8 @@ class HostStub:
         self.xdg = Path(tempfile.mkdtemp(prefix="epicycle-xdg."))
         # owner/repo -> the bare repo git_remote serves; each git request's (method, path, Authorization).
         self.remotes, self.git_requests, self.connects = {}, [], []
+        # owner/repo of a fork -> (its bare repo, its upstream's), which merge-upstream fast-forwards.
+        self.forks = {}
         self.git_url = self.url + GIT.rstrip("/")
         self.thread = threading.Thread(target=self.server.serve_forever, args=(0.01,), daemon=True)
 
@@ -990,14 +1001,19 @@ sys.exit(answer["status"])
         self.comment(repo, number, self.actor(), data["body"], self.now or "2026-01-01T00:00:00Z")
         return 201, self.answers[f"/repos/{repo}/issues/{number}/comments"][-1]
 
-    def repo(self, repo, private=False, default="main", fork=False, push=True):
-        """A repo, its default branch default, a fork where fork, the token's user writing to it where
-        push, its lists of PRs, issues and milestones answered, empty at first, its Actions approving no
-        pull request."""
+    def repo(self, repo, private=False, default="main", fork=False, push=True, parent=None):
+        """A repo, its default branch default, a fork where fork, a fork of the repo parent where given,
+        the token's user writing to it where push, its lists of PRs, issues and milestones answered,
+        empty at first, its Actions approving no pull request. A fork answers a POST of merge-upstream
+        (merge_upstream)."""
         self.answers[f"/repos/{repo}"] = {"full_name": repo, "private": private, "default_branch": default,
-                                          "visibility": "private" if private else "public", "fork": fork,
+                                          "visibility": "private" if private else "public",
+                                          "fork": fork or parent is not None,
                                           "permissions": {"admin": False, "maintain": False, "push": push,
-                                                          "pull": True}}
+                                                          "pull": True},
+                                          **({"parent": {"full_name": parent}} if parent else {})}
+        if fork or parent is not None:
+            self.server.posts[f"/repos/{repo}/merge-upstream"] = lambda data: self.merge_upstream(repo, data)
         self.answers[f"/repos/{repo}/issues"] = lambda params: self.listed_issues(repo, params)
         self.answers[f"/repos/{repo}/pulls"] = lambda params: self.listed_pulls(repo, params)
         self.server.posts[f"/repos/{repo}/pulls"] = lambda data: self.create_pull(repo, data)
@@ -1010,6 +1026,49 @@ sys.exit(answer["status"])
             "default_workflow_permissions": "read", "can_approve_pull_request_reviews": False}
         if self.everywhere:
             self.install(repo)
+
+    def forkable(self, upstream, fork, unserved=0, held=False, parentless=False):
+        """A POST of /repos/<upstream>/forks makes fork, a fork of upstream with its issues off, created
+        now, answering 202 its repo answer; its default branch answers the first unserved GETs 404.
+        held: the POST answers fork, which the stub serves, as it stands; parentless: the POST's answer
+        leaves out the parent."""
+        def make(data):
+            if not held:
+                self.repo(fork, default=self.answers[f"/repos/{upstream}"]["default_branch"], parent=upstream)
+                self.answers[f"/repos/{fork}"].update(has_issues=False, created_at=self.now or datetime.datetime.now(
+                    datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+                self.served(fork, unserved)
+            answer = self.answers[f"/repos/{fork}"]
+            return 202, {k: v for k, v in answer.items() if k != "parent"} if parentless else answer
+        self.server.posts[f"/repos/{upstream}/forks"] = make
+
+    def served(self, repo, unserved=0):
+        """repo's default branch, answering the first unserved GETs 404."""
+        default = self.answers[f"/repos/{repo}"]["default_branch"]
+        branch = f"/repos/{repo}/branches/{default}"
+        self.answers[branch] = {"name": default, "commit": {"sha": "f" * 40}}
+        self.server.unserved[branch] = unserved
+
+    def fork_remotes(self, repo, fork, upstream):
+        """Has merge-upstream of the fork repo fast-forward a branch of the bare repo fork to the
+        bare repo upstream's."""
+        self.forks[repo] = Path(fork), Path(upstream)
+
+    def merge_upstream(self, repo, data):
+        """POST /repos/<repo>/merge-upstream: fast-forwards data's branch of the fork's bare repo to
+        upstream's, as fork_remotes names them; 409 where it cannot."""
+        branch = data.get("branch")
+        if repo not in self.forks:
+            return 200, {"message": "This branch is not behind the upstream", "merge_type": "none"}
+        fork, upstream = self.forks[repo]
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(GITCONFIG))
+        run = subprocess.run(["git", "push", "-q", str(fork), f"refs/heads/{branch}:refs/heads/{branch}"],
+                             cwd=upstream, env=env, capture_output=True, text=True)
+        if run.returncode != 0:
+            return 409, {"message": "There are merge conflicts"}
+        return 200, {"message": f"Successfully fetched and fast-forwarded from upstream {branch}",
+                     "merge_type": "fast-forward"}
 
     def secret(self, repo, name, environment=None):
         """An Actions secret of repo, or of its environment."""
