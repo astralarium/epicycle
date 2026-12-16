@@ -1146,8 +1146,6 @@ def fix_settings(yes):
             print(f"epc doctor: {line}")
         for change in found.changes:
             print(f"epc doctor: {change.line}")
-            if change.note:
-                print(f"epc doctor: {change.note}")
         if found.changes:
             planned.append((session, name, found.changes))
     if not planned:

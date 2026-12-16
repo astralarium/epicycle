@@ -50,10 +50,9 @@ Workspace folder structure:
   .notes/                                  local notes, untracked
 ```
 
-Under the repository settings `epc doctor --fix` applies, a ready PR your app opened takes your
-approval, then your merge. Approve a stacked PR once its base merged and the PR took the default
-branch. A push after your approval asks for it again. A PR you opened yourself merges through the
-merge box's bypass.
+Under the repository settings `epc doctor --fix` applies, approve and merge each PR your app
+opened. Approve a stacked PR once its base merged and the PR took the default branch. Merge your own
+PRs through the merge box's bypass or `gh pr merge --merge`.
 
 ## Commands
 

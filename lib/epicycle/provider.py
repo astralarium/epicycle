@@ -153,7 +153,6 @@ class Change:
     fields: dict  # the repo fields it sets by a PATCH of the repo; empty for the others
     ruleset: dict  # the ruleset it creates, or merges into the existing one; empty for the others
     existing: int = None  # the id of the repo's ruleset of the kit's name, which it updates
-    note: str = ""  # what the user does once it is made
     workflow: dict = None  # the Actions workflow permissions it PUTs; None for the others
 
 
@@ -383,15 +382,15 @@ class GitHub:
             fixes.append("add the default branch to it")
         return fixes
 
-    def ruleset_change(self, repo, branch, wanted, named, gives, note=""):
+    def ruleset_change(self, repo, branch, wanted, named, gives):
         """The Change creating the ruleset wanted, or updating the repo's ruleset of its name (named:
         name -> its ruleset answer) to it; gives words what it requires."""
         existing = named.get(wanted["name"])
         if existing is None:
-            return Change(f"{repo}'s {branch}: create a ruleset requiring {gives}", {}, wanted, note=note)
+            return Change(f"{repo}'s {branch}: create a ruleset requiring {gives}", {}, wanted)
         fixes = "".join(f"; {fix}" for fix in self.ruleset_fixes(existing))
         return Change(f"{repo}'s {branch}: update ruleset {existing['id']}, {wanted['name']}, to require {gives}"
-                      f"{fixes}", {}, wanted, existing["id"], note)
+                      f"{fixes}", {}, wanted, existing["id"])
 
     def approvals(self, parameters):
         """The approval count of the approval rule merged into pull_request parameters: theirs where higher."""
@@ -586,11 +585,7 @@ class GitHub:
             changes.append(self.ruleset_change(
                 repo, branch, self.ruleset(self.AGENT_RULESET, [
                     {"type": "pull_request", "parameters": dict(self.PULL_REQUEST, **self.APPROVAL)}],
-                    [self.ADMIN_ROLE]), named, self.approval_words(named.get(self.AGENT_RULESET)),
-                f"{repo}'s {branch} then takes a merge once its PR holds an approval: the user approves a PR the "
-                "agents' bot opened and merges it, and " + (
-                    "a PR the user opened needs another account's approval" if unbypassed else
-                    "merges a PR the user opened with the merge box's bypass or gh pr merge --merge --admin")))
+                    [self.ADMIN_ROLE]), named, self.approval_words(named.get(self.AGENT_RULESET))))
         return Settings(tuple(differs), tuple(unread), tuple(changes))
 
     def approval_words(self, existing):

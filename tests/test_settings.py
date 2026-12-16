@@ -507,9 +507,6 @@ class DoctorFixTest(HostCase):
     APPROVES = "one approval, of the last push too and dismissed by a new push"
     CREATE_LIMITS = (f"{REPO}'s main: create a ruleset requiring {APPROVES}, the repository admin role its one bypass "
                      "actor")
-    MERGES = (f"{REPO}'s main then takes a merge once its PR holds an approval: the user approves a PR the agents' "
-              "bot opened and merges it, and merges a PR the user opened with the merge box's bypass or gh pr merge "
-              "--merge --admin")
     UPDATE = f"{REPO}'s main: update ruleset 0, agent limits, to require"
 
     def ruleset_write(self, name):
@@ -537,7 +534,7 @@ class DoctorFixTest(HostCase):
     def test_epc_doctor_fix_creates_the_agent_limits_ruleset_requiring_one_approval_of_the_last_push_too_and_dismissed_by_a_push_the_repository_admin_role_its_one_bypass_actor_and_doctor_then_names_nothing(self):
         self.host.settings(REPO, reported=["test"], limits=None)
         run = self.fix("--yes")
-        self.assertEqual(run.stdout.splitlines(), [f"epc doctor: {self.CREATE_LIMITS}", f"epc doctor: {self.MERGES}",
+        self.assertEqual(run.stdout.splitlines(), [f"epc doctor: {self.CREATE_LIMITS}",
                                                    f"epc doctor: applied: {self.CREATE_LIMITS}: ruleset 2"])
         (path, data), = self.host.writes
         self.assertEqual(path, f"/repos/{REPO}/rulesets")
@@ -561,18 +558,20 @@ class DoctorFixTest(HostCase):
                                  if rule["type"] == "pull_request"]
                 self.assertIs(parameters["require_extra_approval_for_unattributed_changes"], False)
 
-    def test_epc_doctor_fix_names_the_users_approval_as_the_merge_of_a_pr_the_agents_bot_opened_and_the_merge_boxs_bypass_or_gh_pr_merge_merge_admin_as_the_merge_of_a_pr_the_user_opened(self):
-        self.host.settings(REPO, reported=["test"], limits=None)
-        run = self.fix(answer="n\n")
-        self.assertEqual(run.stdout.splitlines(), [f"epc doctor: {self.CREATE_LIMITS}", f"epc doctor: {self.MERGES}",
-                                                   f"{self.ASK}n", "epc doctor: none applied"])
+    def test_epc_doctor_fix_lists_the_agent_limits_ruleset_change_with_no_line_on_merging(self):
+        empty = f"{self.UPDATE} {self.APPROVES}, its bypass list empty"
+        for name, limits, change in (("none", None, self.CREATE_LIMITS), ("empty bypass list", [], empty)):
+            with self.subTest(limits=name):
+                self.host.settings(REPO, reported=["test"], limits=limits, approval=None, limit_rules=["update"])
+                run = self.fix(answer="n\n")
+                self.assertEqual(run.stdout.splitlines(), [f"epc doctor: {change}", f"{self.ASK}n",
+                                                           "epc doctor: none applied"])
 
     def test_epc_doctor_fix_gives_an_agent_limits_ruleset_holding_an_update_rule_alone_the_approval_rule_and_keeps_its_update_rule(self):
         self.host.settings(REPO, reported=["test"], approval=None, limit_rules=["update"])
         run = self.fix("--yes")
         change = f"{self.UPDATE} {self.APPROVES}, the repository admin role its one bypass actor"
-        self.assertEqual(run.stdout.splitlines(), [f"epc doctor: {change}", f"epc doctor: {self.MERGES}",
-                                                   f"epc doctor: applied: {change}: ruleset 0"])
+        self.assertEqual(run.stdout.splitlines(), [f"epc doctor: {change}", f"epc doctor: applied: {change}: ruleset 0"])
         (path, data), = self.host.writes
         self.assertEqual((path, data["bypass_actors"], data["rules"]), (
             f"/repos/{REPO}/rulesets/0", [hoststub.ADMIN_ROLE],
@@ -617,22 +616,12 @@ class DoctorFixTest(HostCase):
         del self.host.writes[:]
         self.assertEqual(self.doctor(), [])
 
-    def test_epc_doctor_fix_keeping_an_empty_agent_limits_bypass_list_notes_that_a_pr_the_user_opened_needs_another_accounts_approval(self):
-        self.host.settings(REPO, reported=["test"], limits=[], approval=None, limit_rules=["update"])
-        change = f"{self.UPDATE} {self.APPROVES}, its bypass list empty"
-        self.assertEqual(self.fix("--yes").stdout.splitlines(), [
-            f"epc doctor: {change}",
-            f"epc doctor: {REPO}'s main then takes a merge once its PR holds an approval: the user approves a PR the "
-            "agents' bot opened and merges it, and a PR the user opened needs another account's approval",
-            f"epc doctor: applied: {change}: ruleset 0"])
-
     def test_epc_doctor_fix_keeps_an_agent_limits_bypass_list_holding_the_repository_admin_role_alone_in_another_bypass_mode(self):
         admins = dict(hoststub.ADMIN_ROLE, bypass_mode="pull_request")
         self.host.settings(REPO, reported=["test"], limits=[admins], approval=None, limit_rules=["update"])
         run = self.fix("--yes")
         change = f"{self.UPDATE} {self.APPROVES}, the repository admin role its one bypass actor"
-        self.assertEqual(run.stdout.splitlines(), [f"epc doctor: {change}", f"epc doctor: {self.MERGES}",
-                                                   f"epc doctor: applied: {change}: ruleset 0"])
+        self.assertEqual(run.stdout.splitlines(), [f"epc doctor: {change}", f"epc doctor: applied: {change}: ruleset 0"])
         (path, data), = self.host.writes
         self.assertEqual((path, data["bypass_actors"]), (f"/repos/{REPO}/rulesets/0", [admins]))
         del self.host.writes[:]
@@ -676,14 +665,12 @@ class DoctorFixTest(HostCase):
         text = (test_epicycle.ROOT / "DEVELOPMENT.md").read_text()
         return " ".join(text.split("## Repository settings", 1)[1].split("\n## ", 1)[0].split())
 
-    def test_development_mds_repository_settings_name_the_agent_limits_rulesets_approval_rule_the_users_approval_of_a_pr_the_bot_opened_the_bypass_and_gh_pr_merge_merge_admin_for_a_pr_the_user_opened_or_last_pushed_to_and_the_actions_secrets(self):
+    def test_development_mds_repository_settings_name_the_agent_limits_rulesets_approval_rule_approving_and_merging_the_agents_prs_merging_your_own_prs_through_the_bypass_and_the_actions_secrets(self):
         section = self.development_settings()
         for said in ("One approval required by the ruleset `agent limits`, of the last push too and dismissed by a new "
                      "push, the repository admin role its one bypass actor",
-                     "the bot's PR merges once the user approved its last push",
-                     "the user approves a PR the bot opened and merges it",
-                     "a PR the user opened or last pushed to merges with the merge box's bypass or "
-                     "`gh pr merge --merge --admin`", "Actions secret"):
+                     "| approve and merge the agents' PRs; merge your own PRs through the bypass |",
+                     "Actions secret"):
             with self.subTest(said=said):
                 self.assertIn(said, section)
 

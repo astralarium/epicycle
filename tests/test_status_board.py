@@ -70,19 +70,17 @@ class StatusBoardTest(unittest.TestCase):
         for name in filter(None, tracked):
             self.assertNotIn("action-needed", (ROOT / name).read_text(encoding="utf-8", errors="replace"), name)
 
-    def test_the_readmes_usage_has_the_user_approve_a_ready_pr_the_app_opened_then_merge_it_and_merge_a_pr_of_their_own_through_the_merge_boxs_bypass(
+    def test_the_readmes_usage_has_the_user_approve_and_merge_each_pr_the_app_opened_and_merge_their_own_prs_through_the_merge_boxs_bypass_or_gh_pr_merge_merge(
             self):
         usage = section(flat(ROOT / "README.md"), "Usage")
-        for text in ("a ready PR your app opened takes your approval, then your merge.",
-                     "A PR you opened yourself merges through the merge box's bypass."):
+        for text in ("approve and merge each PR your app opened.",
+                     "Merge your own PRs through the merge box's bypass or `gh pr merge --merge`."):
             self.assertIn(text, usage)
 
-    def test_the_readmes_usage_has_the_user_approve_a_stacked_pr_once_its_base_merged_and_the_pr_took_the_default_branch_and_approve_again_after_a_push(
+    def test_the_readmes_usage_has_the_user_approve_a_stacked_pr_once_its_base_merged_and_the_pr_took_the_default_branch(
             self):
-        usage = section(flat(ROOT / "README.md"), "Usage")
-        for text in ("Approve a stacked PR once its base merged and the PR took the default branch.",
-                     "A push after your approval asks for it again."):
-            self.assertIn(text, usage)
+        self.assertIn("Approve a stacked PR once its base merged and the PR took the default branch.",
+                      section(flat(ROOT / "README.md"), "Usage"))
 
     def test_the_readmes_usage_ends_in_the_paragraph_opening_under_the_repository_settings_epc_doctor_fix_applies_after_the_folder_structure_block_and_keeps_its_three_board_lines(
             self):
@@ -91,7 +89,8 @@ class StatusBoardTest(unittest.TestCase):
         paragraphs = usage.strip().split("\n\n")
         last = " ".join(paragraphs[-1].split())
         self.assertTrue(last.startswith("Under the repository settings `epc doctor --fix` applies,"), last)
-        self.assertTrue(last.endswith("merges through the merge box's bypass."), last)
+        self.assertTrue(last.endswith("Merge your own PRs through the merge box's bypass or `gh pr merge --merge`."),
+                        last)
         self.assertTrue(paragraphs[-2].startswith("```\n<workspace>/") and paragraphs[-2].endswith("```"),
                         paragraphs[-2])
         self.assertEqual(paragraphs[-3], "Workspace folder structure:")
