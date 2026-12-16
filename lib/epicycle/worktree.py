@@ -83,14 +83,15 @@ TURN_REFUSED = 75
 # reached process known by its pid and its start time, so a pid reused by another process stays outside it; stops
 # each until a listing finds none new, so none forks past the signal; sends the signal to each it has not yet sent it
 # to, and resumes them. The listing reads PROC/<pid>/stat (state, parent, start time in clock ticks) where PROC
-# exists, else ps; a zombie stays outside it. The rounds repeat while one of them lives; a second termination or
-# hangup two clock seconds or more after the first, or GRACE seconds after it, kills each instead; one user action
-# reaches the process several ways within milliseconds, and those count as the first. A process it cannot signal stays outside the tree. An interrupt, which the
-# terminal sends the whole group, is ignored. A signal ignored at the start stays ignored and is passed to no one.
+# lists this process, else ps; a zombie stays outside it. The rounds repeat while one of them lives; a second
+# termination or hangup two clock seconds or more after the first, or GRACE seconds after it, kills each instead;
+# one user action reaches the process several ways within milliseconds, and those count as the first. A process it
+# cannot signal stays outside the tree. An interrupt, which the terminal sends the whole group, is ignored. A
+# signal ignored at the start stays ignored and is passed to no one.
 MAP = r"""
 import errno, os, signal, subprocess, sys, time
 GRACE, AGAIN, ROUND, PROC = 10, 2, 0.1, "/proc"
-child, pending, ending, killing, first = None, [], [], [], []
+child, pending, killing, first = None, [], [], []
 
 def table():
     # ({ppid: [pid]}, {pid: start key}) of the live processes, from PROC's stat files else ps.
@@ -107,7 +108,9 @@ def table():
             if name.isdigit() and state != "Z":
                 children.setdefault(ppid, []).append(int(name))
                 live[int(name)] = start
-        return children, live
+        if os.getpid() in live:
+            return children, live
+        children, live = {}, {}
     try:
         ps = subprocess.Popen(["ps", "-A", "-o", "pid=,ppid=,stat=,lstart="], stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, universal_newlines=True)
@@ -164,14 +167,14 @@ def end(signum):
         time.sleep(ROUND)
 
 def pass_on(signum, frame):
+    now = time.monotonic()
     if child is None:
         pending.append(signum)
-    elif ending:
-        if time.monotonic() - first[0] >= AGAIN:
+    elif first:
+        if now - first[0] >= AGAIN:
             killing.append(signum)
     else:
-        ending.append(signum)
-        first.append(time.monotonic())
+        first.append(now)
         end(signum)
         child.send_signal(signum)
 

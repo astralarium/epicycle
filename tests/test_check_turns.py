@@ -915,6 +915,7 @@ class ProcessTableTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.dir, True)
         self.proc = self.dir / "proc"
         self.proc.mkdir()
+        self.stat(os.getpid(), 1, start=1)
         self.namespace = {}
         exec(worktree.MAP.split("def send")[0], self.namespace)
 
@@ -946,7 +947,7 @@ class ProcessTableTest(unittest.TestCase):
         self.assertEqual(self.tree({5005: "8"}), {})
         self.assertEqual(self.tree({5005: "9"}), {5005: "9", 5006: "100"})
 
-    def test_a_tree_reads_ps_where_the_proc_folder_is_missing(self):
+    def fake_ps(self):
         bin_dir = self.dir / "bin"
         bin_dir.mkdir()
         ps = bin_dir / "ps"
@@ -956,7 +957,42 @@ class ProcessTableTest(unittest.TestCase):
         saved = os.environ["PATH"]
         self.addCleanup(os.environ.__setitem__, "PATH", saved)
         os.environ["PATH"] = f"{bin_dir}{os.pathsep}{saved}"
+
+    def test_a_tree_reads_ps_where_the_proc_folder_is_missing(self):
+        self.fake_ps()
         self.assertEqual(self.tree(proc=self.dir / "missing"), {5001: "Mon Jan 1 00:00:00 2024"})
+
+    def test_a_tree_reads_ps_where_the_proc_folder_holds_no_entry_for_its_own_process(self):
+        self.stat(5003, os.getpid())
+        (self.proc / str(os.getpid()) / "stat").unlink()
+        self.fake_ps()
+        self.assertEqual(self.tree(), {5001: "Mon Jan 1 00:00:00 2024"})
+
+
+class SignalPassingTest(unittest.TestCase):
+    """The wrapper's pass_on(): the first termination ends the tree, a later one kills it."""
+
+    def test_a_termination_arriving_while_the_first_is_handled_counts_as_the_first(self):
+        namespace = {}
+        exec(worktree.MAP.split("for signum, handler")[0], namespace)
+        ended, sent, nested = [], [], []
+
+        class Clock:
+            def monotonic(self):
+                if not nested:
+                    nested.append(True)
+                    namespace["pass_on"](signal.SIGTERM, None)
+                return 100.0
+
+        class Child:
+            def send_signal(self, signum):
+                sent.append(signum)
+
+        namespace.update(time=Clock(), child=Child(), end=ended.append)
+        namespace["pass_on"](signal.SIGTERM, None)
+        self.assertEqual(ended, [signal.SIGTERM])
+        self.assertEqual(sent, [signal.SIGTERM])
+        self.assertEqual(namespace["killing"], [])
 
 
 if __name__ == "__main__":
