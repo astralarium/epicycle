@@ -19,9 +19,10 @@ orchestrator.
 - Read the task your brief names through `epc task view <task>`, a feature or an epic through
   `epc review view <n>`: its current text, range, rulings and Decisions are the plan. A patch's
   brief carries its plan: its goal and acceptance tests.
-- Explore the code alone; trust only what you verify. Build and run the check's commands to
-  substantiate a finding. For a fork PR, read only and run nothing: a fork PR's code runs only
-  in CI.
+- Explore the code alone; trust only what you verify. Build and run the tests the range
+  touches to substantiate a finding; where the pre-commit hook runs the check, leave the whole
+  check to the commit. For a fork PR, read only and run
+  nothing: a fork PR's code runs only in CI.
 - Never edit tracked files or commit; scratch files go in the verify skill's Review scratch
   folder.
 - In an unmanaged repo, check commit messages and PR text against its conventions note,

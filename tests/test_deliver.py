@@ -270,6 +270,21 @@ class DeliverTest(unittest.TestCase):
         for rule in ("files allow", "disjoint", "plan order", "its Goal names"):
             self.assertNotIn(rule, loop)
 
+    def test_the_task_loop_puts_the_work_closest_to_a_merge_first(self):
+        self.assertIn("Work closest to a merge goes first: a PR's checks, reviews and fixes come before a new task.",
+                      " ".join(section(self.raw, "Task loop").split()))
+
+    def test_the_task_loop_has_agents_run_alone_only_the_tests_their_change_touches_where_each_commit_runs_the_check(self):
+        self.assertIn("runs the check. Where the hook runs `check.commit`, the commit runs that check in the machine's "
+                      "check turn, and agents run alone only the tests their change touches.",
+                      " ".join(section(self.raw, "Task loop").split()))
+
+    def test_the_deliver_skills_close_gives_the_user_the_merge_order_and_syncs_after_each_merge(self):
+        close = " ".join(section(self.raw, "Close").split())
+        self.assertIn("The user merges in base order;", close)
+        self.assertIn("With several PRs ready, give the user that order.", close)
+        self.assertIn("After each merge, run `epc sync` and the fixes it names.", close)
+
     def test_the_deliver_skills_resuming_runs_the_fix_each_mismatch_or_failure_line_of_epc_sync_names(self):
         self.assertTrue(section(self.raw, "Resuming").startswith(
             "Run `epc sync` first each session, then the fix each mismatch or failure names, a line opening with an "
