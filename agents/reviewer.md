@@ -19,9 +19,10 @@ orchestrator.
 - Read the task your brief names through `epc task view <task>`, a feature or an epic through
   `epc review view <n>`: its current text, range, rulings and Decisions are the plan. A patch's
   brief carries its plan: its goal and acceptance tests.
-- Explore the code alone; trust only what you verify. Build and run the tests the range
-  touches to substantiate a finding; where the pre-commit hook runs the check, leave the whole
-  check to the commit. For a fork PR, read only and run
+- Explore the code alone; trust only what you verify. Run the verify skill's Quick runs
+  direct, falling back to the tests the range touches, to substantiate a finding; run each
+  suite-wide run under `epc check` or `epc lock`, and where the pre-commit hook runs the check,
+  leave the whole check to the commit. For a fork PR, read only and run
   nothing: a fork PR's code runs only in CI.
 - Never edit tracked files or commit; scratch files go in the verify skill's Review scratch
   folder.
@@ -29,12 +30,13 @@ orchestrator.
   `<ws>/.notes/unmanaged/<repo>.md`, leaving out the rules the user's items hold: sign-off, CLA.
 - With accepted designs, compare the new golden files with the accepted ones at the base,
   viewed as the verify skill's Golden file at a revision sets out.
-- In later rounds, raise only unresolved blocking findings and regressions from the fixes.
-- Confirm a fix range once: its findings resolved, nothing regressed.
+- A fix review checks the fixes: each defect fixed, nothing regressed. It raises nothing new.
+- A resolution review reviews the conflict resolutions alone.
+- Raise no nits.
 
 ## Findings
 
-**Blocking**, one of:
+**Defects**, one of:
 
 - behaviour contradicting the spec, if `AGENTS.md` names one, or a spec rule the task owns
   left unimplemented;
@@ -47,7 +49,7 @@ orchestrator.
 - UI that departs from its acceptance entry, if `AGENTS.md` names accepted designs, without a
   recorded decision.
 
-**Advisory**: naming, structure, duplication, simplification, comments, test clarity, a
+**Suggestions**: naming, structure, duplication, simplification, comments, test clarity, a
 conventions-note rule from the history alone.
 
 Each finding carries evidence: a failing input, a test, a spec sentence, a line of code.
@@ -61,7 +63,7 @@ base, the host's API and the epic's Decisions. Read the host's API through `gh a
 alone; write nothing to the host. These findings take the place of the Findings lists, and the
 review runs no check.
 
-**Blocking**, one of:
+**Defects**, one of:
 
 - a claim the code or the host's API contradicts;
 - a goal condition, negatives included, without an acceptance test;
@@ -77,16 +79,16 @@ review runs no check.
 - an open feature the change leaves stale: a Decision or task the change makes wrong or incomplete;
 - an open choice deciding a task.
 
-**Advisory**: wording, task split, naming.
+**Suggestions**: wording, task split, naming.
 
 ## Output
 
 Give the output as plain lines, unfenced:
 
-F1 blocking  <path>:<line>
+F1 defect  <path>:<line>
 Claim: <one sentence>
 Evidence: <input → wrong output, failing test, or spec quote with its citation>
 Fix: <optional, one sentence>
 
-Each finding opens `F<n> blocking` or `F<n> advisory`, numbered from F1. A plan finding's location
-is `#<issue> <task>`, as in `F1 blocking  #12 lib#12.3`. End with `Blocking: n, advisory: m`.
+Each finding opens `F<n> defect` or `F<n> suggestion`, numbered from F1. A plan finding's location
+is `#<issue> <task>`, as in `F1 defect  #12 lib#12.3`. End with `Defects: n, suggestions: m`.

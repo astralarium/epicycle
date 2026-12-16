@@ -45,15 +45,16 @@ IMPLEMENTER_DUTIES = {
         r"task's files by path",
     "commits to run its check":
         r"Commit to run the check where the pre-commit hook runs it, leaving the whole check to the commit: "
-        r"before it, run the tests the change touches and any other check\.",
+        r"before it, run the verify skill's Quick runs direct, falling back to the tests the change touches, and any "
+        r"other check; run each suite-wide run under `epc check` or `epc lock`\.",
     "leaves the landing to the orchestrator": r"Leave the landing to the orchestrator",
     "returns with each step committed and checked": r"Return with each step committed and its check passed",
     "reports a deciding spec gap": r"spec gap or contradiction that decides an acceptance test: stop and report it",
     "answers each finding by F<n>":
         r"Answer each finding by its ID: `F<n>`, or `<item> R<n>F<n>` for a brief's findings from another review;",
-    "answers blocking findings":
-        r"blocking one \*fixed\* .* or \*disputed\* with spec text, a test or a measurement",
-    "answers advisory findings": r"advisory one \*fixed\* or \*declined\* with a reason",
+    "answers defects":
+        r"defect \*fixed\* .* or \*disputed\* with spec text, a test or a measurement",
+    "answers suggestions": r"suggestion \*fixed\* or \*disputed\* with a reason",
     "returns its report": r"Summary: .* Commits: .* Check: .* Findings: .* Open: ",
 }
 
@@ -72,12 +73,14 @@ REVIEWER_DUTIES = {
         r"For a fork PR, read only and run nothing: a fork PR's code runs only in CI",
     "explores alone": r"Explore the code alone; trust only what you verify",
     "runs the tests the range touches":
-        r"Build and run the tests the range touches to substantiate a finding; where the pre-commit hook runs "
+        r"Run the verify skill's Quick runs direct, falling back to the tests the range touches, to substantiate a "
+        r"finding; run each suite-wide run under `epc check` or `epc lock`, and where the pre-commit hook runs "
         r"the check, leave the whole check to the commit\.",
     "never edits or commits": r"Never edit tracked files or commit",
-    "classifies findings with evidence": r"\*\*Blocking\*\*.*\*\*Advisory\*\*.*Each finding carries evidence",
-    "later rounds": r"In later rounds, raise only unresolved blocking findings and regressions from the fixes",
-    "confirms a fix range once": r"Confirm a fix range once",
+    "classifies findings with evidence": r"\*\*Defects\*\*.*\*\*Suggestions\*\*.*Each finding carries evidence",
+    "fix review": r"A fix review checks the fixes: each defect fixed, nothing regressed\. It raises nothing new\.",
+    "resolution review": r"A resolution review reviews the conflict resolutions alone\.",
+    "raises no nits": r"Raise no nits\.",
     "reviews a plan's feature issues against the code at their base, the host's API and the epic's Decisions":
         r"Given an epic's feature issues in place of a commit range, review them against the code at their base, "
         r"the host's API and the epic's Decisions",
@@ -228,18 +231,42 @@ class AgentsTest(unittest.TestCase):
     def test_the_implementer_answers_each_finding_by_f_n(self):
         text = flat(body(IMPLEMENTER))
         self.assertRegex(text, IMPLEMENTER_DUTIES["answers each finding by F<n>"])
-        self.assertIn("Findings: <F1 fixed: … / F2 disputed: … / F3 declined: …>", text)
+        self.assertIn("Findings: <F1 fixed: … / F2 disputed: …>", text)
 
-    def test_the_reviewers_output_runs_unfenced_opens_each_finding_f_n_blocking_or_f_n_advisory_and_ends_with_its_counts(
+    def test_the_reviewers_output_runs_unfenced_opens_each_finding_f_n_defect_or_f_n_suggestion_and_ends_with_its_counts(
             self):
         text = body(REVIEWER)
         output = flat(text[text.index("\n## Output\n"):])
-        self.assertIn("Give the output as plain lines, unfenced: F1 blocking <path>:<line> Claim:", output)
+        self.assertIn("Give the output as plain lines, unfenced: F1 defect <path>:<line> Claim:", output)
         self.assertNotIn("```", output)
-        self.assertIn("Each finding opens `F<n> blocking` or `F<n> advisory`, numbered from F1.", output)
-        self.assertIn("as in `F1 blocking #12 lib#12.3`.", output)
-        self.assertTrue(output.endswith("End with `Blocking: n, advisory: m`."))
-        self.assertNotRegex(text, r"\bR\d+ (blocking|advisory)")
+        self.assertIn("Each finding opens `F<n> defect` or `F<n> suggestion`, numbered from F1.", output)
+        self.assertIn("as in `F1 defect #12 lib#12.3`.", output)
+        self.assertTrue(output.endswith("End with `Defects: n, suggestions: m`."))
+        self.assertNotRegex(text, r"\bR\d+ (defect|suggestion)")
+
+    def test_the_implementer_answers_each_finding_fixed_or_disputed(self):
+        text = flat(body(IMPLEMENTER))
+        self.assertRegex(text, IMPLEMENTER_DUTIES["answers defects"])
+        self.assertRegex(text, IMPLEMENTER_DUTIES["answers suggestions"])
+        self.assertNotRegex(text, r"declined|blocking|advisory")
+
+    def test_the_reviewers_fix_review_checks_the_fixes_and_raises_nothing_new(self):
+        self.assertRegex(flat(body(REVIEWER)), REVIEWER_DUTIES["fix review"])
+
+    def test_the_reviewers_resolution_review_reviews_the_conflict_resolutions_alone(self):
+        self.assertRegex(flat(body(REVIEWER)), REVIEWER_DUTIES["resolution review"])
+
+    def test_the_reviewer_raises_no_nits(self):
+        self.assertRegex(flat(body(REVIEWER)), REVIEWER_DUTIES["raises no nits"])
+
+    def test_the_implementer_and_the_reviewer_run_the_quick_runs_for_the_code_they_touch_direct_and_every_suite_wide_run_through_epc_check_or_epc_lock(self):
+        self.assertRegex(flat(body(IMPLEMENTER)), IMPLEMENTER_DUTIES["commits to run its check"])
+        self.assertRegex(flat(body(REVIEWER)), REVIEWER_DUTIES["runs the tests the range touches"])
+
+    def test_the_verify_block_names_quick_runs_among_a_projects_parts_falling_back_to_the_tests_a_change_touches(self):
+        text = flat(body(VERIFY))
+        self.assertIn("- **Quick runs**: the test runs scoped to the code a change touches;", text)
+        self.assertIn("quick runs are the tests a change touches,", text)
 
     def test_the_implementer_agent_commits_on_the_task_branch_and_leaves_the_landing_to_the_orchestrator(self):
         text = flat(body(IMPLEMENTER))
@@ -283,11 +310,11 @@ class AgentsTest(unittest.TestCase):
 
     def test_the_reviewer_agent_blocks_a_conventions_note_rule_the_host_enforces_or_its_guide_template_or_default_branchs_files_state_and_advises_on_one_from_the_history_alone(self):
         text = flat(body(REVIEWER))
-        blocking = text[text.index("**Blocking**, one of:"):text.index("**Advisory**")]
+        defects = text[text.index("**Defects**, one of:"):text.index("**Suggestions**")]
         self.assertIn("- a commit message or PR text breaking a rule of an unmanaged repo's conventions note that its "
-                      "host enforces or its guide, template or default branch's files state;", blocking)
-        advisory = text[text.index("**Advisory**"):text.index("Each finding carries evidence")]
-        self.assertIn("test clarity, a conventions-note rule from the history alone.", advisory)
+                      "host enforces or its guide, template or default branch's files state;", defects)
+        suggestions = text[text.index("**Suggestions**"):text.index("Each finding carries evidence")]
+        self.assertIn("test clarity, a conventions-note rule from the history alone.", suggestions)
 
     def test_no_agent_restates_a_rule_of_the_conventions_block(self):
         rules = runs(CONVENTIONS.read_text(encoding="utf-8"))
@@ -305,8 +332,8 @@ class AgentsTest(unittest.TestCase):
         return flat(rest[:rest.index("\n## ", 1)])
 
     def assertPlanBlocking(self, *names):
-        blocking = self.plan_mode().split("**Advisory**")[0]
-        self.assertIn("**Blocking**, one of:", blocking)
+        blocking = self.plan_mode().split("**Suggestions**")[0]
+        self.assertIn("**Defects**, one of:", blocking)
         for name in names:
             with self.subTest(finding=name):
                 self.assertIn("- " + PLAN_BLOCKING[name], blocking)
@@ -362,8 +389,8 @@ class AgentsTest(unittest.TestCase):
     def test_the_reviewers_plan_mode_blocks_on_an_open_feature_the_change_leaves_stale(self):
         self.assertPlanBlocking("a stale open feature")
 
-    def test_the_reviewer_agent_classifies_wording_task_split_and_naming_as_advisory(self):
-        self.assertIn("**Advisory**: wording, task split, naming.", self.plan_mode())
+    def test_the_reviewer_agent_classifies_wording_task_split_and_naming_as_suggestions(self):
+        self.assertIn("**Suggestions**: wording, task split, naming.", self.plan_mode())
 
     def test_the_reviewer_agent_locates_a_plan_finding_as_issue_and_task(self):
         self.assertIn("A plan finding's location is `#<issue> <task>`", flat(body(REVIEWER)))

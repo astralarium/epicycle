@@ -65,6 +65,10 @@ class ChecksAloneTest(unittest.TestCase):
         self.assertIn("Run it alone through `epc check`;", checks)
         self.assertIn("run it alone through `PATH=\"<build venv>/bin:$PATH\" epc check --merge`", checks)
 
+    def test_the_kits_verify_skill_names_one_or_two_test_modules_through_tests_run_tests_as_its_quick_runs(self):
+        quick = section(VERIFY.read_text(encoding="utf-8"), "Quick runs")
+        self.assertIn("One or two test modules through `tests/run-tests <module>`, at `KIT_TEST_JOBS=4`.", quick)
+
     def test_the_kits_agents_md_pre_authorizes_epc_check_and_epc_check_merge(self):
         text = flat(AGENTS.read_text(encoding="utf-8"))
         self.assertIn("Pre-authorized, no confirmation needed: running `./check`, `epc check`, `epc check --merge` "

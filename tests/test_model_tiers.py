@@ -1,4 +1,4 @@
-"""The kit's model tiers: its skills, agents, blocks and docs name tiers, never a model."""
+"""The kit's model sizes: its skills, agents, blocks and docs name sizes, never a model."""
 
 import re
 import unittest
@@ -7,6 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MODEL = re.compile(r"\b(opus|sonnet|haiku|fable|gemini|llama|mistral|codestral|deepseek|qwen)\b"
                    r"|\b(claude|gpt|o[134]|codex)-[\w.]", re.IGNORECASE)
+OLD_WORDS = re.compile(r"\b(worker|senior|blocking|advisory|declined|upheld|overruled)\b|`the user's`", re.IGNORECASE)
 FRONT_MATTER = re.compile(r"\A---\n(.*?)\n---\n", re.DOTALL)
 DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
 ROLES = ("Plan an epic", "Review a plan", "Implement a task", "Review a task", "Feature review",
@@ -44,6 +45,14 @@ class ModelTiersTest(unittest.TestCase):
         for path in files:
             with self.subTest(path=str(path.relative_to(ROOT))):
                 self.assertIsNone(MODEL.search(path.read_text(encoding="utf-8")))
+
+    def test_no_kit_block_agent_doc_or_skill_besides_deliver_names_a_worker_or_senior_model_a_blocking_or_advisory_finding_or_the_rulings_declined_upheld_overruled_or_the_users(self):
+        files = [path for path in kit_texts() if path != DELIVER]
+        self.assertIn(ROOT / "blocks" / "conventions.md", files)
+        self.assertIn(ROOT / "agents" / "reviewer.md", files)
+        for path in files:
+            with self.subTest(path=str(path.relative_to(ROOT))):
+                self.assertIsNone(OLD_WORDS.search(path.read_text(encoding="utf-8")))
 
     def test_no_kit_agent_names_a_model(self):
         agents = sorted((ROOT / "agents").glob("*.md"))

@@ -21,11 +21,12 @@ The project part below provides, under these names:
 
 - **Base check**: what passes on the base before work starts;
 - **Check per change kind**: the check each kind of change runs;
+- **Quick runs**: the test runs scoped to the code a change touches;
 - **User checks**: what only the user can verify, and what passes;
 - **Golden file at a revision**: how to view a golden file as of a commit;
 - **Review scratch folder**: where reviewers write scratch files.
 
-A part left out falls back: the check is `check.commit` of the repo's `epicycle.json`, or, in a
+A part left out falls back: quick runs are the tests a change touches, the check is `check.commit` of the repo's `epicycle.json`, or, in a
 repo without its own `epicycle.json`, of the workspace's entry for the repo, a golden file comes
 from `git show <revision>:<path>`, scratch files go in a `mktemp -d` folder. Where neither this
 skill's Check per change kind nor that `check.commit` gives a check, the repo has none, and the
@@ -59,6 +60,10 @@ on the code host. In the kit, each commit's `./check` verifies the marked blocks
 ## Base check
 
 `./check` passes on the base before work starts.
+
+## Quick runs
+
+One or two test modules through `tests/run-tests <module>`, at `KIT_TEST_JOBS=4`.
 
 ## Check per change kind
 

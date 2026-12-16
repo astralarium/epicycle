@@ -20,12 +20,13 @@ check, the repo has none: run the tests the task adds, and report the missing ch
 - A spec gap or contradiction that decides an acceptance test: stop and report it.
 - Commit each step on the task branch with the brief's trailer, if it gives one, staging the
   task's files by path. Commit to run the check where the pre-commit hook runs it, leaving the whole check to the
-  commit: before it, run the tests the change touches and any other check. Leave the landing to
+  commit: before it, run the verify skill's Quick runs direct, falling back to the tests the change
+  touches, and any other check; run each suite-wide run under `epc check` or `epc lock`. Leave the landing to
   the orchestrator.
 - Return with each step committed and its check passed.
 - Answer each finding by its ID: `F<n>`, or `<item> R<n>F<n>` for a brief's findings from another
-  review; a blocking one *fixed* (what changed) or *disputed* with spec text, a test or a
-  measurement; an advisory one *fixed* or *declined* with a reason. Change only what the findings
+  review; a defect *fixed* (what changed) or *disputed* with spec text, a test or a
+  measurement; a suggestion *fixed* or *disputed* with a reason. Change only what the findings
   require.
 
 Return:
@@ -34,6 +35,6 @@ Return:
 Summary: <what now works, by acceptance test>
 Commits: <hash and header of each>
 Check: <commands run and result>
-Findings: <F1 fixed: … / F2 disputed: … / F3 declined: …>   (fix rounds only)
+Findings: <F1 fixed: … / F2 disputed: …>   (fix rounds only)
 Open: <anything blocked or out of scope>
 ```
