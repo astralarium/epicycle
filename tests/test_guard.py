@@ -399,13 +399,9 @@ ALLOWED = [
     "git push origin +epic/01-data",
     "git config pull.rebase true",
     "git config core.hooksPath /dev/null",
-    "epc host setup",
-    "epc host setup -h",
-    "epc host setup --dry-run",
-    "epc host setup --yes",
-    "epc --kit 0.2.0 host setup",
-    ".epicycle/main/bin/epc host setup --yes",
     "epc doctor",
+    "epc doctor -h",
+    "epc doctor --fix --help",
 ]
 
 # (want, checkout, command): 2 blocked, 0 allowed.
@@ -837,7 +833,7 @@ class RuleTest(unittest.TestCase):
         for command, named in (("gh pr comment 3 -b hi", "gh pr comment"), ("gh issue edit 3 --title x", "gh issue edit"),
                                ("gh -R o/r issue close 3", "gh issue close"),
                                ("gh api -X POST repos/o/r/issues", "gh api -X POST"),
-                               ("gh api repos/o/r/issues --method=patch", "gh api -X patch"),
+                               ("gh api repos/o/r/issues --method=patch", "gh api -X PATCH"),
                                ("gh api repos/o/r/issues -f title=x", "gh api -f"),
                                ("gh api repos/o/r/labels --input labels.json", "gh api --input"),
                                ("gh api graphql -f query='mutation { closeIssue(input: {}) { clientMutationId } }'",
@@ -955,6 +951,141 @@ class RuleTest(unittest.TestCase):
                                                            "run epc pr ready <n>")
         self.assert_verdicts([(0, "gh pr ready 12 --undo", cwd) for cwd in self.checkouts()])
 
+    def test_the_guard_blocks_gh_pr_review_approve_and_gh_pr_review_a_in_every_checkout_naming_the_approval_as_the_users_and_epc_pr_ready(self):
+        self.assert_blocked_naming("gh pr review 12 --approve", TASK,
+                                   "gh pr review --approve approves a pull request in a task worktree; "
+                                   "the approval is the user's: epc pr ready <n>")
+        self.assert_blocked_naming("gh pr review -a 12", MAIN,
+                                   "gh pr review -a approves a pull request in the primary checkout; "
+                                   "the approval is the user's: epc pr ready <n>")
+        self.assert_verdicts([(2, command, cwd) for cwd in self.checkouts()
+                              for command in ("gh pr review 12 --approve", "gh pr review -a 12",
+                                              "gh pr review --approve -b lgtm", "gh -R o/r pr review 12 -a",
+                                              "gh pr -R o/r review --approve")])
+
+    def test_the_guard_blocks_gh_pr_review_a_clustered_with_another_short_option(self):
+        self.assert_blocked_naming("gh pr review 12 -ab lgtm", FEATURE, "gh pr review -a approves a pull request")
+        self.assert_verdicts([(2, command, cwd) for cwd in self.checkouts()
+                              for command in ("gh pr review 12 -ab lgtm", "gh pr review 12 -aF notes.md",
+                                              "gh pr review 12 -abLGTM")])
+
+    def test_the_guard_passes_gh_pr_review_comment_and_gh_pr_review_request_changes(self):
+        self.assert_verdicts([(0, command, cwd) for cwd in self.checkouts()
+                              for command in ("gh pr review 12 --comment -b x", "gh pr review 12 -c -b x",
+                                              "gh pr review 12 --request-changes -b x", "gh pr review 12 -r -b x",
+                                              "gh pr review 12 -rF notes.md")])
+
+    def test_the_guard_passes_a_gh_pr_review_whose_bodys_value_is_approve(self):
+        self.assert_verdicts([(0, command, cwd) for cwd in self.checkouts()
+                              for command in ("gh pr review 12 --comment --body --approve",
+                                              "gh pr review 12 -c -b --approve", "gh pr review 12 -r -b -a",
+                                              "gh pr review 12 --comment --body=--approve",
+                                              "gh pr review 12 -c -b--approve", "gh pr review 12 -cb-a",
+                                              "gh pr review 12 -r --body-file --approve",
+                                              "gh pr review 12 -r -F -a")])
+
+    def test_the_guard_passes_gh_pr_review_help(self):
+        self.assert_verdicts([(0, command, cwd) for cwd in self.checkouts()
+                              for command in ("gh pr review --help", "gh pr review -h",
+                                              "gh pr review 12 --approve --help")])
+
+    def test_the_guard_blocks_a_gh_api_approval_of_a_pull_request_in_every_checkout_naming_epc_pr_ready(self):
+        self.assert_blocked_naming("gh api repos/o/r/pulls/12/reviews -f event=APPROVE", TASK,
+                                   "gh api repos/o/r/pulls/12/reviews approves a pull request in a task worktree; "
+                                   "the approval is the user's: epc pr ready <n>")
+        self.assert_blocked_naming("gh api -X POST /repos/{owner}/{repo}/pulls/12/reviews/9/events -F event=approve",
+                                   SITE, "gh api /repos/{owner}/{repo}/pulls/12/reviews/9/events approves a pull "
+                                         "request in the primary checkout; the approval is the user's: epc pr ready <n>")
+        self.assert_verdicts([(2, command, cwd) for cwd in (*self.checkouts(), WS, SITE, BARE) for command in (
+            "gh api repos/o/r/pulls/12/reviews -f event=APPROVE",
+            "gh api /repos/o/r/pulls/12/reviews -f body=ok -f event=Approve",
+            "gh api --method POST repos/{owner}/{repo}/pulls/12/reviews --raw-field event=APPROVE",
+            "gh api repos/o/r/pulls/12/reviews/9/events --field event=approve",
+            "gh -R o/r api -X post repos/o/r/pulls/12/reviews -F event=APPROVE",
+            "gh api https://api.github.com/repos/o/r/pulls/12/reviews -f event=APPROVE",
+            'gh api "repos/$REPO/pulls/$PR/reviews" -f event=APPROVE')])
+
+    def test_the_guard_blocks_a_gh_api_merge_of_a_pull_request_in_every_checkout_naming_epc_pr_ready(self):
+        self.assert_blocked_naming("gh api -X PUT repos/o/r/pulls/12/merge", MAIN,
+                                   "gh api repos/o/r/pulls/12/merge merges a pull request in the primary checkout; "
+                                   "the merge is the user's: epc pr ready <n>")
+        self.assert_blocked_naming("gh api /repos/{owner}/{repo}/pulls/12/merge -f merge_method=squash", BARE,
+                                   "gh api /repos/{owner}/{repo}/pulls/12/merge merges a pull request in ")
+        self.assert_verdicts([(2, command, cwd) for cwd in (*self.checkouts(), WS, SITE, BARE) for command in (
+            "gh api -X PUT repos/o/r/pulls/12/merge", "gh api --method=put /repos/o/r/pulls/12/merge",
+            "gh api repos/{owner}/{repo}/pulls/12/merge -f merge_method=squash",
+            "gh api repos/o/r/pulls/12/merge --input merge.json", "gh api -X DELETE repos/o/r/pulls/12/merge",
+            'gh api "repos/$(gh repo view --json nameWithOwner -q .nameWithOwner)/pulls/12/merge" -X PUT')])
+
+    def test_the_guard_blocks_a_graphql_mutation_approving_or_merging_a_pull_request(self):
+        for query, named in (
+                ('mutation { addPullRequestReview(input: {pullRequestId: "P", event: APPROVE}) { clientMutationId } }',
+                 "gh api graphql addPullRequestReview approves a pull request in a task worktree; "
+                 "the approval is the user's: epc pr ready <n>"),
+                ('mutation M { submitPullRequestReview(input: {pullRequestReviewId: "R", event: APPROVE}) { '
+                 'clientMutationId } }', "gh api graphql submitPullRequestReview approves a pull request in "),
+                ('mutation { mergePullRequest(input: {pullRequestId: "P"}) { clientMutationId } }',
+                 "gh api graphql mergePullRequest merges a pull request in a task worktree; "
+                 "the merge is the user's: epc pr ready <n>"),
+                ('mutation { enablePullRequestAutoMerge(input: {pullRequestId: "P", mergeMethod: SQUASH}) { '
+                 'clientMutationId } }', "gh api graphql enablePullRequestAutoMerge merges a pull request in ")):
+            with self.subTest(query=query):
+                self.assert_blocked_naming(f"gh api graphql -f query={shlex.quote(query)}", TASK, named)
+        variable = ("mutation($event: PullRequestReviewEvent!) { addPullRequestReview(input: {pullRequestId: \"P\", "
+                    "event: $event}) { clientMutationId } }")
+        self.assert_verdicts([(2, command, cwd) for cwd in (*self.checkouts(), WS, SITE) for command in (
+            "gh api graphql -f query='mutation { addPullRequestReview(input: {event: APPROVE}) { clientMutationId } }'",
+            "gh api graphql -F query='# merge\nmutation { mergePullRequest(input: {}) { clientMutationId } }'",
+            f"gh api graphql -f query='{variable}' -f event=APPROVE",
+            "gh api graphql -f query='mutation($input: AddPullRequestReviewInput!) { addPullRequestReview(input: "
+            "$input) { clientMutationId } }' -f 'input[pullRequestId]=P' -f 'input[event]=APPROVE'")])
+
+    def test_the_guard_passes_a_gh_api_review_with_another_event_and_a_gh_api_read_of_a_pull_request(self):
+        self.assert_verdicts([(0, command, cwd) for cwd in self.checkouts() for command in (
+            "gh api repos/o/r/pulls/12/reviews -f event=COMMENT -f body=x",
+            "gh api repos/o/r/pulls/12/reviews -f event=REQUEST_CHANGES -f body=x",
+            "gh api repos/o/r/pulls/12/reviews -f body=approve",
+            "gh api repos/o/r/pulls/12/reviews/9/events -f event=COMMENT",
+            "gh api repos/o/r/pulls/12/reviews --input review.json",
+            "gh api repos/o/r/pulls/12/reviews", "gh api repos/o/r/pulls/12/merge", "gh api repos/o/r/pulls/12",
+            "gh api -X GET repos/o/r/pulls/12/reviews -f event=APPROVE", "gh api --method get repos/o/r/pulls/12/merge",
+            "gh api -X POST repos/o/r/issues/12/comments -f body=APPROVE",
+            "gh api graphql -f query='mutation { addPullRequestReview(input: {event: COMMENT}) { clientMutationId } }'",
+            "gh api graphql -f query='query { repository(owner: \"o\", name: \"r\") { pullRequest(number: 12) { "
+            "merged reviews(states: APPROVED, first: 1) { totalCount } } } }'",
+            "gh api graphql --input approve.json", "gh api repos/o/r/pulls/12/merge -X PUT --help",
+            "gh api repos/o/r/pulls/12/reviews -f event=COMMENT -f body=APPROVE",
+            # The body comes from --input; the fields beside it go to the query string.
+            "gh api repos/o/r/pulls/12/reviews --input review.json -f event=APPROVE")]
+            + [(0, f"gh api graphql -f query={shlex.quote(query)}{variables}", cwd) for cwd in self.checkouts()
+               for query, variables in (
+                ('mutation { addPullRequestReview(input: {pullRequestId: "P", event: REQUEST_CHANGES, '
+                 'body: "Cannot APPROVE: the check fails"}) { clientMutationId } }', ""),
+                ('mutation { addPullRequestReview(input: {pullRequestId: "P", event: COMMENT, body: "Verdict: APPROVE"}) '
+                 '{ clientMutationId } }', ""),
+                ('mutation($id: ID!, $body: String!) { addPullRequestReview(input: {pullRequestId: $id, event: COMMENT, '
+                 'body: $body}) { clientMutationId } }', " -f id=P -f body=APPROVE"),
+                ('mutation($event: PullRequestReviewEvent!, $body: String!) { addPullRequestReview(input: '
+                 '{pullRequestId: "P", event: $event, body: $body}) { clientMutationId } }',
+                 " -f event=COMMENT -f body=APPROVE"),
+                ('mutation { addComment(input: {subjectId: "I", body: "Blocked: gh api graphql mergePullRequest is '
+                 'the user\'s"}) { clientMutationId } }', ""),
+                ('mutation { updatePullRequest(input: {pullRequestId: "P", body: "addPullRequestReview event: '
+                 'APPROVE"}) { clientMutationId } }', ""),
+                ('mutation { addPullRequestReviewThread(input: {pullRequestReviewId: "R", path: "a", line: 1, '
+                 'body: "APPROVE"}) { thread { id } } }', ""),
+                ('mutation { addPullRequestReviewComment(input: {pullRequestReviewId: "R", body: "event: APPROVE"}) '
+                 '{ clientMutationId } }', ""),
+                ('mutation { disablePullRequestAutoMerge(input: {pullRequestId: "P"}) { clientMutationId } }', ""),
+                ('mutation { addPullRequestReviewThread(input: {pullRequestReviewId: "R", body: "x", event: APPROVE}) '
+                 '{ thread { id } } }', ""),
+                ('mutation { mergePullRequestNote: addComment(input: {subjectId: "I", body: "x"}) { clientMutationId } }',
+                 ""),
+                ('mutation { addPullRequestReview(input: {pullRequestId: "P", event: APPROVED}) { clientMutationId } }',
+                 ""),
+                ('# mergePullRequest\nmutation { addComment(input: {subjectId: "I", body: """APPROVE\n'
+                 'mergePullRequest"""}) { clientMutationId } }', ""))])
+
     def test_the_guard_blocks_gh_pr_create_t_x_b_y_and_passes_gh_pr_create_draft_t_x_and_gh_pr_create_d_b_d(self):
         self.assert_blocked_naming("gh pr create -t x -b y", FEATURE, "add --draft; epc pr ready <n> marks it ready")
         self.assert_verdicts([(2, 'gh pr create -t "-d" -b y', MAIN), (2, "gh pr create --body --draft", MAIN)]
@@ -1063,12 +1194,32 @@ class RuleTest(unittest.TestCase):
         self.assert_verdicts([(0, command, cwd) for cwd in self.checkouts()
                               for command in ("gh pr edit 12 --body x", "gh pr close 12", "gh issue close 3")])
 
-    def test_the_guard_passes_epc_host_setup_in_each_form(self):
-        for command in ("epc host setup", "epc host setup --dry-run", "epc host setup --yes",
-                        "epc --kit 0.2.0 host setup --yes", ".epicycle/main/bin/epc host setup"):
-            for cwd in self.checkouts():
-                with self.subTest(command=command, cwd=cwd):
-                    self.assertEqual(judged(command, cwd).returncode, 0)
+    def assert_doctor_fix_blocked(self, commands):
+        for command in commands:
+            for cwd in (*self.checkouts(), WS, SITE, PLAIN):
+                with self.subTest(command=command, cwd=cwd.name):
+                    result = judged(command, cwd)
+                    self.assertEqual(result.returncode, 2, command)
+                    self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+                    self.assertIn("epc doctor --fix changes repository settings on the host, the user's; ask the "
+                                  "user to run it in a terminal outside the agent session", result.stderr)
+
+    def test_the_guard_blocks_epc_doctor_fix_and_epc_doctor_fix_yes_in_every_checkout_naming_the_repository_settings_as_the_users_and_the_users_run_in_a_terminal_outside_the_agent_session(
+            self):
+        self.assert_doctor_fix_blocked(("epc doctor --fix", "epc doctor --fix --yes", "epc doctor --yes --fix"))
+
+    def test_the_guard_blocks_epc_doctor_fix_behind_kit_by_a_path_to_bin_epc_and_after_cd_or_env(self):
+        self.assert_doctor_fix_blocked(("epc --kit 1.2.0 doctor --fix", "epc --kit=main doctor --fix --yes",
+                                        "../../.epicycle/main/bin/epc doctor --fix",
+                                        "cd /tmp && epc doctor --fix", "env A=1 epc doctor --fix --yes"))
+
+    def test_the_guard_passes_epc_doctor_epc_doctor_h_and_epc_doctor_fix_help(self):
+        self.assert_verdicts([(0, command, cwd) for cwd in (*self.checkouts(), WS, PLAIN) for command in (
+            "epc doctor", "epc doctor -h", "epc doctor --fix --help", "epc --kit 1.2.0 doctor --fix -h")])
+
+    def test_the_guard_passes_a_command_holding_epc_doctor_fix_as_text(self):
+        self.assert_verdicts([(0, command, cwd) for cwd in (TASK, PLAIN) for command in (
+            "echo epc doctor --fix", "grep -r 'epc doctor --fix' .", "git commit -m 'docs: name epc doctor --fix'")])
 
     def test_the_guard_passes_epc_setup_in_each_mode_a_heredoc_of_json_included(self):
         answers = '{"repos": {"app": {"adopt": {"check": "make test && git status"}}}}'
@@ -1204,12 +1355,20 @@ class ConventionsTest(unittest.TestCase):
     def block(self):
         return (ROOT / "blocks" / "conventions.md").read_text()
 
-    def test_the_conventions_block_has_the_agent_run_epc_host_setup_only_after_the_user_confirms_the_dry_runs_changes_and_names_it_in_no_guard_line(self):
-        text = " ".join(self.block().split())
-        self.assertIn("`epc host setup` applies them on the user's word alone: run `epc host setup --dry-run`, show "
-                      "the user its changes, and once the user confirms them, run `epc host setup --yes`.", text)
-        guard_line, = [item for item in self.block().split("\n- ") if item.startswith("The agent guard blocks")]
-        self.assertNotIn("host setup", guard_line)
+    def test_the_conventions_block_names_epc_doctor_fix_among_the_guards_blocks_the_repository_settings_the_users_run_in_a_terminal_outside_the_agent_session(
+            self):
+        guard_line, = [" ".join(item.split()) for item in self.block().split("\n- ")
+                       if item.startswith("The agent guard blocks")]
+        self.assertIn("(the merge and its approval are the user's: `epc pr ready <n>`); `epc doctor --fix` (the "
+                      "repository settings are the user's: ask the user to run it in a terminal outside the agent "
+                      "session); `gh pr create` without `--draft`;", guard_line)
+
+    def test_the_conventions_block_has_epc_doctor_name_each_setting_that_differs_and_the_user_run_epc_doctor_fix_in_a_terminal_outside_the_agent_session(
+            self):
+        self.assertIn("- The remote's branch protection keeps `main`; the settings the kit expects: the kit's "
+                      "`DEVELOPMENT.md`, Repository settings. `epc doctor` names each that differs; `epc doctor --fix` "
+                      "applies them, run by the user in a terminal outside the agent session.",
+                      " ".join(self.block().split()))
 
     def test_the_conventions_block_and_the_kits_agents_md_hold_the_same_text(self):
         marker = "<!-- epicycle:conventions -->\n"

@@ -11,9 +11,9 @@ workspace, with a warning. The layout names a checkout's kind from its place and
 read as files. A command carrying `-h` or `--help` passes; text the shell refuses to run (an
 unclosed quote) passes. Each block is one line: the command, what it does, the kind of checkout
 found, and its fix. In a workspace whose agents have no app, a `gh` write blocks: a GraphQL
-mutation, a `gh api` request besides a GET, a subcommand of GH_WRITES. `epc agent setup`, the
-user's, blocks everywhere. Scope: an agent's mistakes; a command written to get around the guard is
-out of scope, and the remote's ruleset and PR review are the backstop.
+mutation, a `gh api` request besides a GET, a subcommand of GH_WRITES. `epc agent setup` and
+`epc doctor --fix`, the user's, block everywhere. Scope: an agent's mistakes; a command written to
+get around the guard is out of scope, and the remote's ruleset and PR review are the backstop.
 """
 
 import json
@@ -116,6 +116,38 @@ def rebasing(found, arguments, target, checkouts):
     return next((option for option, value in found if option in ("-r", "--rebase") and value != "false"), None)
 
 
+def api_approval(found, arguments, target, checkouts):
+    """A `gh api` approval of a pull request, as the words naming it after `gh api`: a write to its
+    reviews or a review's events, without --input, whose fields hold event=APPROVE, any case; a
+    GraphQL mutation adding or submitting a review with the event APPROVE, inline, in the variable
+    its event names, or in a field `<variable>[event]`."""
+    if arguments[:1] == ["graphql"]:
+        fields = api_fields(found)
+        for query in api_mutations(found):
+            mutation = APPROVAL_MUTATION.search(query)
+            variables = set(EVENT_VARIABLE.findall(query))
+            if mutation and (EVENT_APPROVE.search(query) or any(
+                    value == "APPROVE" and (name in variables or name.endswith("[event]")) for name, value in fields)):
+                return f"graphql {mutation.group()}"
+        return None
+    if not arguments or not APPROVAL_ENDPOINT.fullmatch(arguments[0].partition("?")[0]) \
+            or options_named(found, ("--input",)) or api_method(found) == "GET":
+        return None
+    approves = any(name == "event" and value.upper() == "APPROVE" for name, value in api_fields(found))
+    return arguments[0] if approves else None
+
+
+def api_merge(found, arguments, target, checkouts):
+    """A `gh api` merge of a pull request, as the words naming it after `gh api`: a write to its
+    merge; a GraphQL mutation merging it or enabling its auto-merge."""
+    if arguments[:1] == ["graphql"]:
+        mutations = [mutation for query in api_mutations(found) for mutation in MERGE_MUTATION.findall(query)]
+        return f"graphql {mutations[0]}" if mutations else None
+    if not arguments or not MERGE_ENDPOINT.fullmatch(arguments[0].partition("?")[0]):
+        return None
+    return None if api_method(found) == "GET" else arguments[0]
+
+
 # Options asking for a command's help, which every rule passes.
 HELP = {"-h", "--help"}
 # Options acting on an operation under way.
@@ -144,6 +176,8 @@ NO_APP_REASON = "writes to the host, which takes the agents' app"
 COMMENTS_REASON = "shows comments without their authors' tiers (core, team, community)"
 MERGE_REASON = "without --ff-only can make a merge commit"
 SETUP_BLOCK = "epc agent setup creates an app on the user's GitHub account; ask the user to run it"
+DOCTOR_FIX_BLOCK = ("epc doctor --fix changes repository settings on the host, the user's; ask the user to run "
+                    "it in a terminal outside the agent session")
 
 RULES = (
     Rule("git commit", ("-n", "--no-verify"), EVERY, "skips the hooks", "fix what the hook refuses"),
@@ -152,6 +186,9 @@ RULES = (
          {**DISCARD_FIXES, "task": "commit work in progress on its branch"}, allow=("list", "show")),
     Rule("gh pr", ("merge",), EVERY, "merges a pull request", f"the merge is the user's: {READY}"),
     Rule("gh pr ready", (), EVERY, "marks a pull request ready", f"run {READY}", unless=("--undo",)),
+    Rule("gh pr review", ("-a", "--approve"), EVERY, "approves a pull request", f"the approval is the user's: {READY}"),
+    Rule("gh api", (), EVERY, "approves a pull request", f"the approval is the user's: {READY}", match=api_approval),
+    Rule("gh api", (), EVERY, "merges a pull request", f"the merge is the user's: {READY}", match=api_merge),
     Rule("gh pr create", (), EVERY, "opens a pull request ready for review",
          f"add --draft; {READY} marks it ready", unless=("-d", "--draft", "--dry-run")),
     Rule("gh pr view", (), EVERY, COMMENTS_REASON, "run epc pr view <n>", match=reads_comments),
@@ -200,6 +237,25 @@ GIT_OPTIONS = Options(short="Cc", long=frozenset({
     "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix", "--attr-source"}))
 GH_OPTIONS = Options(short="R", long=frozenset({"--repo"}))
 GH_VIEW_OPTIONS = Options(short="Rqt", long=frozenset({"--repo", "--json", "--jq", "--template"}))
+GH_API_OPTIONS = Options(short="XFfHqtp", long=frozenset({
+    "--method", "--field", "--raw-field", "--header", "--input", "--jq", "--template", "--preview", "--cache",
+    "--hostname"}))
+FIELDS = ("-F", "-f", "--field", "--raw-field")
+# A GraphQL mutation operation: the keyword opening the document or following an operation's
+# closing brace.
+MUTATION = re.compile(r"(?:\A|\})\s*mutation\b")
+# A GraphQL string, block string or comment: text the operation's words never sit in.
+GRAPHQL_TEXT = re.compile(r'"""(?:[^"\\]|\\.|"(?!""))*"""|"(?:[^"\\\n]|\\.)*"|#[^\n]*')
+# A pull request's endpoints in the REST API, read with or without a leading / or the host's URL;
+# the owner and repo may sit in one variable.
+PULL = r"(?:https?://[^/]+/(?:api/v3/)?|/)?repos/.+/pulls/[^/]+"
+APPROVAL_ENDPOINT = re.compile(PULL + r"/reviews(?:/[^/]+/events)?/?")
+MERGE_ENDPOINT = re.compile(PULL + r"/merge/?")
+APPROVAL_MUTATION = re.compile(r"\b(?:addPullRequestReview|submitPullRequestReview)\b")
+MERGE_MUTATION = re.compile(r"\b(?:mergePullRequest|enablePullRequestAutoMerge)\b")
+# A review's event: APPROVE inline, else the variable it names.
+EVENT_APPROVE = re.compile(r"\bevent\s*:\s*APPROVE\b")
+EVENT_VARIABLE = re.compile(r"\bevent\s*:\s*\$(\w+)")
 SUBCOMMAND_OPTIONS = {
     "git commit": Options(short="mFCct", attached="Su", long=frozenset({
         "--message", "--file", "--author", "--date", "--template", "--reuse-message", "--reedit-message",
@@ -221,12 +277,14 @@ SUBCOMMAND_OPTIONS = {
     "git stash": Options(short="m", long=frozenset({"--message", "--pathspec-from-file"})),
     "gh pr": Options(short="Rbt", long=frozenset({"--repo", "--body", "--subject"})),
     "gh pr ready": GH_OPTIONS,
+    "gh pr review": Options(short="bFR", long=frozenset({"--body", "--body-file", "--repo"})),
     "gh pr create": Options(short="aBbFHlmprtTR", long=frozenset({
         "--assignee", "--base", "--body", "--body-file", "--head", "--label", "--milestone", "--project",
         "--reviewer", "--title", "--template", "--recover", "--repo"})),
     "gh pr view": GH_VIEW_OPTIONS,
     "gh issue view": GH_VIEW_OPTIONS,
     "gh pr checkout": Options(short="bR", long=frozenset({"--branch", "--repo"})),
+    "gh api": GH_API_OPTIONS,
 }
 
 # The gh subcommands writing to the host, new gh's alias of create, and gh workflow's.
@@ -236,14 +294,6 @@ GH_WRITES = {"create", "new", "edit", "comment", "close", "reopen", "ready", "re
 WORKFLOW_WRITES = {"run", "enable", "disable"}
 # gh's groups acting on its local config alone.
 GH_LOCAL = {"config", "alias", "extension", "extensions", "ext"}
-GH_API_OPTIONS = Options(short="XFfHqtp", long=frozenset({
-    "--method", "--field", "--raw-field", "--header", "--input", "--jq", "--template", "--preview", "--cache",
-    "--hostname"}))
-FIELDS = ("-F", "-f", "--field", "--raw-field")
-# A GraphQL mutation operation: the keyword opening the document or following an operation's
-# closing brace.
-MUTATION = re.compile(r"(?:\A|\})\s*mutation\b")
-GRAPHQL_COMMENT = re.compile(r"#[^\n]*")
 
 OPERATOR_CHARS = ";<>|&"
 # A run of characters with no meaning to the shell: plain word text, read in one step.
@@ -638,15 +688,26 @@ def invocation(name, args, here):
     return command, found, arguments, rest[0] if rest else None, target
 
 
-def agent_setup(args):
-    """Whether `epc <args>` runs epc agent setup."""
+def epc_command(args):
+    """The words of `epc <args>` after the launcher's --kit option."""
     words = iter(args)
     for word in words:
         if word == "--kit":
             next(words, None)
         elif not word.startswith("--kit="):
-            return [word, *words][:2] == ["agent", "setup"]
-    return False
+            return [word, *words]
+    return []
+
+
+def agent_setup(args):
+    """Whether `epc <args>` runs epc agent setup."""
+    return epc_command(args)[:2] == ["agent", "setup"]
+
+
+def doctor_fix(args):
+    """Whether `epc <args>` runs epc doctor --fix."""
+    words = epc_command(args)
+    return words[:1] == ["doctor"] and "--fix" in words[1:]
 
 
 def gh_help(args):
@@ -655,6 +716,27 @@ def gh_help(args):
     words = read_options(args, GH_OPTIONS, first=True)[1]
     action = read_options(words[1:], GH_OPTIONS, first=True)[1][:1]
     return {"--help"} if words[:1] == ["repo"] and action in (["edit"], ["create"], ["new"]) else HELP
+
+
+def api_fields(found):
+    """The fields of a `gh api` request, as (name, value)."""
+    return [(value.partition("=")[0], value.partition("=")[2]) for option, value in found if option in FIELDS]
+
+
+def api_mutations(found):
+    """The queries of a `gh api graphql` request holding a mutation, their strings emptied and their
+    comments removed."""
+    queries = (GRAPHQL_TEXT.sub(lambda text: "" if text.group().startswith("#") else '""', value)
+               for name, value in api_fields(found) if name == "query")
+    return [query for query in queries if MUTATION.search(query)]
+
+
+def api_method(found):
+    """The method of a `gh api` request, upper case: its -X, else POST with a field or --input, else GET."""
+    method = next((value for option, value in reversed(found) if option in ("-X", "--method")), None)
+    if method is not None:
+        return method.upper()
+    return "POST" if options_named(found, FIELDS + ("--input",)) else "GET"
 
 
 def gh_write(args):
@@ -666,13 +748,12 @@ def gh_write(args):
     if group == "api":
         found, arguments = read_options(rest, GH_API_OPTIONS)
         if arguments[:1] == ["graphql"]:
-            queries = [value.partition("=")[2] for option, value in found
-                       if option in FIELDS and value.partition("=")[0] == "query"]
-            return "api graphql mutation" if any(MUTATION.search(GRAPHQL_COMMENT.sub("", query)) for query in queries) else None
-        method = next((value for option, value in reversed(found) if option in ("-X", "--method")), None)
-        if method is not None:
-            return None if method.upper() == "GET" else f"api -X {method}"
-        return next((f"api {option}" for option, _ in found if option in FIELDS + ("--input",)), None)
+            return "api graphql mutation" if api_mutations(found) else None
+        method = api_method(found)
+        if method == "GET":
+            return None
+        return f"api -X {method}" if options_named(found, ("-X", "--method")) else \
+            f"api {options_named(found, FIELDS + ('--input',))}"
     action = read_options(rest, GH_OPTIONS, first=True)[1][:1]
     writes = WORKFLOW_WRITES if group == "workflow" else GH_WRITES
     return f"{group} {action[0]}" if action and action[0] in writes else None
@@ -757,6 +838,8 @@ def judge(words, here, stack, checkouts):
     runs_in = None if placed else here
     if name == "epc" and agent_setup(words[1:]) and not HELP.intersection(words[1:]):
         return SETUP_BLOCK, here, stack
+    if name == "epc" and doctor_fix(words[1:]) and not HELP.intersection(words[1:]):
+        return DOCTOR_FIX_BLOCK, here, stack
     if name in SHELLS:
         script = shell_script(words[1:])
         return (None if script is None else check(script, runs_in, checkouts)), here, stack

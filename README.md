@@ -67,6 +67,10 @@ Workspace folder structure:
   .notes/                                  local notes, untracked
 ```
 
+Under the repository settings `epc doctor --fix` applies, approve and merge each PR your app
+opened. Approve a stacked PR once its base merged and the PR took the default branch. Merge your own
+PRs through the merge box's bypass or `gh pr merge --merge`.
+
 ## Commands
 
 `epc <command> -h` prints a command's usage.
@@ -81,8 +85,7 @@ Workspace folder structure:
 | `epc sync`                        | Sync the workspace                               |
 | `epc install`                     | Install the epicycle workflow                    |
 | `epc update`                      | Update the epicycle workflow                     |
-| `epc doctor`                      | Check workflow setup                             |
-| `epc host setup`                  | Apply the repository settings on the git host    |
+| `epc doctor`                      | Check the setup; --fix applies the host settings |
 | `epc worktree add`                | Start a feature worktree                         |
 | `epc worktree merge`              | Merge the base into the worktree                 |
 | `epc worktree check`              | Run the merge check and record its head          |
