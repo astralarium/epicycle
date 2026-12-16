@@ -44,9 +44,10 @@ class DeliverTest(unittest.TestCase):
         self.raw = DELIVER.read_text(encoding="utf-8")
         self.text = flat(self.raw)
 
-    def test_the_skill_stacks_the_next_feature_on_one_waiting_for_its_merge(self):
-        self.assertIn("A feature waiting on review or merge blocks nothing: the next feature stacks on its branch "
-                      "(`epc worktree add <n>`, its Base line naming the parent).", section(self.raw, "Stacking"))
+    def test_the_deliver_skill_bases_a_feature_on_its_repos_base_branch_unless_it_builds_on_an_unmerged_features_work_and_stacks_it_on_that_features_branch_then(self):
+        self.assertIn("A feature is based on its repo's base branch unless it builds on an unmerged feature's work: "
+                      "then it stacks on that feature's branch (`epc worktree add <n>`, its Base line naming the "
+                      "parent).", section(self.raw, "Stacking"))
 
     def test_the_deliver_skills_stacking_and_task_loop_add_a_features_worktree_with_epc_worktree_add_n(self):
         self.assertIn("Worktrees: a feature's `epc worktree add <n>`, a patch's `epc worktree add <branch>`",
@@ -260,13 +261,13 @@ class DeliverTest(unittest.TestCase):
                       "it, the answer recorded as the Decision `<name>`;", items)
         self.assertIn("`epc issue decide <n> <name> --file <file>` records each one an item leaves out.", items)
 
-    def test_the_task_loop_starts_a_task_by_the_tasks_its_goal_names_and_its_features_waits(self):
+    def test_the_task_loop_starts_a_task_once_the_tasks_its_waits_for_names_have_landed(self):
         loop = section(self.raw, "Task loop")
-        self.assertIn("Run as much at once as the plan allows: a task starts once the tasks its Goal names have landed "
-                      "and the waits its feature's `Depends on` sets for it are met; the planner judged what bears on "
-                      "what, and file lists and review stages decide nothing.",
+        self.assertIn("Run as much at once as the plan allows: a task starts once the tasks its Waits for names have "
+                      "landed, which `epc task start` holds it to; the planner judged what bears on what, and file "
+                      "lists and review stages decide nothing.",
                       loop)
-        for rule in ("files allow", "disjoint", "plan order"):
+        for rule in ("files allow", "disjoint", "plan order", "its Goal names"):
             self.assertNotIn(rule, loop)
 
     def test_the_deliver_skills_resuming_runs_the_fix_each_mismatch_or_failure_line_of_epc_sync_names(self):

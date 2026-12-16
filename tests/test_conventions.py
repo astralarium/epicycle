@@ -21,7 +21,6 @@ from test_epicycle import EPC, FIXTURES, ROOT, block, commit, git, run, serve, s
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
 
-RETIRED = ("subagents", "prose", "comments", "reviews")
 PAIR = "<!-- epicycle:conventions -->\n<!-- epicycle:conventions -->\n"
 SHAPES = FIXTURES / "conventions"
 KIT_PATHS = ("bin", "lib", "hooks", "blocks", "agents", "skills")
@@ -145,19 +144,18 @@ class ConventionBlocksTest(unittest.TestCase):
         result = self.epc(path, "doctor", ok=False)
         self.assertIn("AGENTS.md is missing; epc install creates it holding the conventions block", result.stderr)
 
-    def test_epc_doctor_names_a_retired_block_marker_and_the_conventions_block_replacing_it(self):
+    def test_epc_doctor_and_epc_install_name_a_marker_of_a_retired_block_as_any_block_the_kit_lacks(self):
         path = self.installed()
         agents = (path / "AGENTS.md").read_text()
         line = len(agents.splitlines()) + 2
-        for name in RETIRED:
+        for name in ("prose", "unheard-of"):
             with self.subTest(block=name):
                 (path / "AGENTS.md").write_text(f"{agents}\n<!-- epicycle:{name} -->\n<!-- epicycle:{name} -->\n")
                 result = self.epc(path, "doctor", ok=False)
-                self.assertIn(f"AGENTS.md:{line}: block {name} is retired; the conventions block replaces it",
-                              result.stderr)
+                self.assertIn(f"AGENTS.md:{line}: block {name} is not in ", result.stderr)
+                self.assertNotIn("retired", result.stderr)
                 result = self.epc(path, "install", "v0.1.0", ok=False)
-                self.assertIn(f"AGENTS.md: kit v0.1.0 has no block {name} (retired; the conventions block replaces it)",
-                              result.stderr)
+                self.assertIn(f"epc install: AGENTS.md: kit v0.1.0 has no block {name}\n", result.stderr)
 
     def test_epc_doctor_fails_when_claude_md_exists_without_importing_agents_md(self):
         path = self.installed()
@@ -219,7 +217,7 @@ class ConventionBlocksTest(unittest.TestCase):
         self.assertEqual(block(after, "conventions"), CONVENTIONS)
         self.epc(path, "doctor")
 
-    def test_epc_update_refused_for_a_retired_block_prints_the_release_notes_since_the_pin(self):
+    def test_epc_update_refused_for_a_block_the_kit_lacks_prints_the_release_notes_since_the_pin(self):
         folder = Path(tempfile.mkdtemp(dir=TMP))
         kit = folder / "kit"
         run("git", "clone", "-q", KIT, kit, cwd=folder)
@@ -234,7 +232,7 @@ class ConventionBlocksTest(unittest.TestCase):
         commit(path, "chore: take epicycle")
 
         result = self.epc(path, "update", ok=False, env=env)
-        self.assertIn("AGENTS.md: kit v0.2.0 has no block prose (retired; the conventions block replaces it)", result.stderr)
+        self.assertIn("AGENTS.md: kit v0.2.0 has no block prose\n", result.stderr)
         self.assertEqual(result.stdout, "epc: release notes since v0.1.0; make the edits they name:\nv0.2.0:\n"
                                         "  BREAKING CHANGE:\n  replace the prose block's markers with the conventions block's\n")
         self.assertEqual(json.loads((path / "epicycle.json").read_text())["version"], "v0.1.0")

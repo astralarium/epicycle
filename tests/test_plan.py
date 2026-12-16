@@ -22,6 +22,35 @@ TEMPLATE_SECTIONS = {
     "feature.md": ["Needs attention", "Tasks", "Decisions", "<repo>#N.1 <title>"],
     "question.md": ["Options", "Decides"],
 }
+DEPENDS_ON = ("- **Depends on.** <`No open feature.`, else an entry for each open feature that bears on this one:>\n"
+              "  - <branch> (#<n>): <what of that feature this one builds on, or would redo if it changed>. Tasks wait "
+              "for <point>; the feature review waits for <point>. Judged through its task <k>.\n")
+WAITS_FOR = "- **Waits for**: <the tasks that land before it starts>\n"
+FEATURE_TEMPLATE = """- Epic: #<n>, or <owner>/<repo>#<n> for an epic in another repo
+- Base: #<n> or <branch>
+
+## Needs attention
+
+Nothing: agents are working.
+
+## Tasks
+
+- [ ] <repo>#N.1 <title>: Planned
+
+## Decisions
+
+- **<decision>.** <outcome>
+
+## <repo>#N.1 <title>
+
+- **Goal**: <what the task achieves>
+- **Interface**: <what consumers see change>; <a foundational change: before or after the next release>
+- **Files**: <paths>
+- **Spec**: <spec sections and acceptance entries>
+- **Acceptance tests**:
+  - <a sentence naming one behaviour>
+- **Check**: `<command>`. **Verified by**: <agent or user>.
+"""
 
 
 class PlanTest(unittest.TestCase):
@@ -137,10 +166,15 @@ class PlanTest(unittest.TestCase):
                       "rulings as Decisions.", review)
         self.assertIn("A finding that turns on the user's choice goes to the user as a decision.", review)
 
-    def test_the_plan_skill_numbers_a_features_tasks_by_its_issue_and_takes_merge_order_from_the_epics_sub_issues(self):
+    def test_the_plan_skill_numbers_a_features_tasks_by_its_issue(self):
+        self.assertIn("Issue `<n>` of `<repo>` holds tasks `<repo>#<n>.1`, `<repo>#<n>.2` and on;",
+                      section(self.raw, "Task ids"))
+
+    def test_the_plan_skill_has_a_line_of_features_merge_in_the_epics_sub_issue_order(self):
         ids = section(self.raw, "Task ids")
-        self.assertIn("Issue `<n>` of `<repo>` holds tasks `<repo>#<n>.1`, `<repo>#<n>.2` and on;", ids)
-        self.assertIn("Merge order is the epic's sub-issue order, so inserting a feature renumbers nothing.", ids)
+        self.assertIn("A line of features merges in the epic's sub-issue order, so inserting a feature renumbers "
+                      "nothing.", ids)
+        self.assertNotIn("Merge order is", ids)
 
     def test_the_plan_skill_adds_a_task_to_an_open_feature_as_a_numbered_task_section_and_a_planned_task_line(self):
         self.assertIn("A task added to an open feature is a new numbered task section and a Planned task line in its "
@@ -235,6 +269,50 @@ class PlanTest(unittest.TestCase):
         self.assertIn("\n## Tasks\n\n- [ ] <repo>#N.1 <title>: Planned\n", feature)
         self.assertIn("\n## Decisions\n\n- **<decision>.** <outcome>\n", feature)
         self.assertNotIn("Nothing yet.", feature)
+
+    def test_the_feature_templates_decisions_hold_a_depends_on_line_and_its_other_sections_stay_as_they_are(self):
+        feature = (TEMPLATES / "feature.md").read_text(encoding="utf-8")
+        self.assertIn("\n## Decisions\n\n- **<decision>.** <outcome>\n" + DEPENDS_ON + "\n## ", feature)
+        self.assertEqual(feature.replace(DEPENDS_ON, "", 1).replace(WAITS_FOR, "", 1), FEATURE_TEMPLATE)
+
+    def test_the_feature_templates_task_section_holds_a_waits_for_line_after_its_goal_and_its_other_sections_stay_as_they_are(self):
+        feature = (TEMPLATES / "feature.md").read_text(encoding="utf-8")
+        self.assertIn("\n- **Goal**: <what the task achieves>\n" + WAITS_FOR + "- **Interface**: ", feature)
+        self.assertEqual(feature.count(WAITS_FOR), 1)
+        self.assertEqual(feature.replace(WAITS_FOR, "", 1).replace(DEPENDS_ON, "", 1), FEATURE_TEMPLATE)
+
+    def test_the_plan_skill_gives_a_task_its_waits_for_where_it_waits(self):
+        self.assertIn("A task's fields hold its Waits for where it waits.", section(self.raw, "Issues"))
+
+    def test_the_plan_skill_writes_each_siblings_task_id_into_a_posted_waits_for_through_epc_task_edit(self):
+        self.assertIn("Once `epc plan add` posts the features, write each sibling's task id in place of "
+                      "`` `<branch>` task <k> `` with `epc task edit <task> --file <section>`.",
+                      section(self.raw, "Posting"))
+
+    def test_the_plan_skill_blocks_a_task_whose_point_is_a_pr_ready_or_a_merge_through_epc_task_block_on_that_pr(self):
+        self.assertIn("A task whose point in `Depends on` is a PR ready or a merge takes `epc task block <task> <n>`, "
+                      "`<n>` the named feature's PR, else its feature issue while it has no PR.",
+                      section(self.raw, "Posting"))
+
+    def test_the_plan_skills_brief_names_the_epics_open_features(self):
+        self.assertIn("- the epic's open features;", section(self.raw, "Brief"))
+
+    def test_the_plan_skill_gives_the_form_of_a_features_depends_on_and_its_four_points(self):
+        issues = section(self.raw, "Issues")
+        self.assertIn("A feature issue's Decision `Depends on` holds one entry for each open feature that bears on it: "
+                      "`<branch> (#<n>): <what of that feature this one builds on, or would redo if it changed>. "
+                      "Tasks wait for <point>; the feature review waits for <point>. Judged through its task <k>.`",
+                      issues)
+        self.assertIn("A point is one of: nothing; its tasks `<k>`, named, landed; its PR ready; its merge.", issues)
+        self.assertIn("A feature nothing bears on holds `No open feature.`", issues)
+        self.assertLess(issues.index("A feature issue, from"), issues.index("A feature issue's Decision `Depends on`"))
+
+    def test_the_plan_skill_briefs_a_senior_tier_planner_for_a_re_judgement_and_writes_its_answer_with_epc_issue_decide(self):
+        self.assertIn("A re-judgement, when the deliver skill's Stacking asks for one, is a senior-tier `planner` "
+                      "briefed with the feature, its record, the change and an answer file in the session scratchpad; "
+                      "`epc issue decide <n> \"Depends on\" --file <file>` writes the Decision's text from that file, "
+                      "and `epc task edit` re-plans each task its return names wrong.",
+                      section(self.raw, "Open features"))
 
     def test_the_epic_templates_features_read_nothing_yet_and_its_open_items_nothing_open(self):
         self.assertIn("## Features\n\nNothing yet.\n\n## Open items\n\nNothing open.\n",

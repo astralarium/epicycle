@@ -19,7 +19,7 @@ COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", 
             "task unblock", "task start", "task finish", "task cancel", "task view", "watch", "pr view", "issue view",
             "pr needs", "issue needs", "issue decide", "pr ready", "pr body", "review record", "review view", "plan add",
             "plan move", "plan cancel", "epic refresh", "agent setup", "agent token", "agent env",
-            "lock", "hook", "guard")
+            "check", "lock", "hook", "guard")
 # The verbs a summary opens with, in the imperative.
 VERBS = {"Add", "Block", "Cancel", "Check", "Clone", "Convert", "Edit", "Initialize", "Install", "Land", "List", "Mark", "Merge",
          "Move", "Post", "Print", "Raise", "Record", "Remove", "Run", "Set", "Start", "Sync", "Unblock", "Update", "View", "Wait", "Write"}
