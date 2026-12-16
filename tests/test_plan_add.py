@@ -313,11 +313,11 @@ class PlanAddTest(unittest.TestCase):
         self.assertEqual(self.entry(34)["body"].splitlines()[-1], "- [ ] 34.1 The first: Planned")
         self.assertEqual(len(self.issue_posts()), 1)
 
-    def test_epc_plan_add_refuses_posting_nothing_an_epic_opened_by_an_author_outside_the_core_tier_or_a_pr(self):
+    def test_epc_plan_add_refuses_posting_nothing_an_epic_opened_by_an_author_outside_the_core_trust_level_or_a_pr(self):
         self.host.issue(REPO, 33, "bob", title="The epic", milestone="01 Kit")
         self.host.permission(REPO, "bob", "read")
         run = self.post(self.file("a.md", "`feat/a`: one"), ok=False)
-        self.assert_refused(run, "outside the core tier")
+        self.assert_refused(run, "outside the core trust level")
         self.host.pull(REPO, 33, "alice", head="feat/epic", milestone="01 Kit")
         run = self.post(self.file("a.md", "`feat/a`: one"), ok=False)
         self.assert_refused(run, "is a PR")
@@ -611,12 +611,12 @@ class PlanAddPullTest(HostCase):
             "fix/y", cwd=self.ws / "main" / "repo")
         self.refused("a task folder holds repo#0.1 of fix/y; land it first: epc task finish repo#0.1 fix/y -m <message>")
 
-    def test_epc_plan_add_pr_refuses_a_pr_an_author_outside_the_core_tier_opened(self):
+    def test_epc_plan_add_pr_refuses_a_pr_an_author_outside_the_core_trust_level_opened(self):
         commit = self.landed_patch()
         self.host.permission(REPO, "bob", "read")
         self.pull(commit, author="bob")
         self.pulled = PULL_BODY
-        self.refused(f"{REPO}#40 pr draft bob: opened by an author outside the core tier; epc takes no branch from it")
+        self.refused(f"{REPO}#40 pr draft bob: opened by an author outside the core trust level; epc takes no branch from it")
 
     def test_epc_plan_add_pr_rerun_moves_a_decision_the_pr_gained_since_the_failed_run(self):
         self.landed_patch()

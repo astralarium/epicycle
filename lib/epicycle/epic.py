@@ -263,7 +263,7 @@ class Refresh:
                 elif found is not None and found.kind == "pr" and found.fork:
                     self.note(ref, "a fork's PR")
                 elif found is not None and found.kind == "pr" and not self.session.trusted(found.repo, found.author):
-                    self.note(ref, "a PR by an author outside the core tier")
+                    self.note(ref, "a PR by an author outside the core trust level")
                 elif found is not None and found.kind == "pr":
                     self.note(ref, "a PR naming no Epic line of it")
                 else:
@@ -318,18 +318,18 @@ def entries(text):
 
 class Misdirected(items.Failure):
     """A refusal of the item a milestone's Epic line names: a PR, or an issue an author outside the
-    core tier opened. The message ends in its one fix."""
+    core trust level opened. The message ends in its one fix."""
 
 
 def epic_issue(session, repo, number):
     """The Details of the epic repo#number; refuses a PR and an issue an author outside the core
-    tier opened."""
+    trust level opened."""
     epic = session.details(repo, number)
     if epic.kind != "issue":
         raise Misdirected(f"{epic.reference} is a PR; an epic is an issue; name an issue as the epic")
     if not session.trusted(repo, epic.author):
         raise Misdirected(f"{epic.reference} {epic.kind} {epic.state} {epic.author}: opened by an author "
-                          "outside the core tier; name an issue you or a writer opened as the epic")
+                          "outside the core trust level; name an issue you or a writer opened as the epic")
     return epic
 
 

@@ -151,7 +151,7 @@ def view(kind, text, repo_option=None, cwd=".", out=sys.stdout):
             raise Failure(f"{details.reference} is {'a PR' if details.kind == 'pr' else 'an issue'}; "
                           f"run epc {details.kind} view {details.reference}")
         parts = session.parts(details)
-        lines = render(details, parts, lambda author, association: session.tier(repo, author, association))
+        lines = render(details, parts, lambda author, association: session.trust_level(repo, author, association))
     except provider.HostError as error:
         raise Failure(str(error)) from None
     print("\n".join(lines), file=out)

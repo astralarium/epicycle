@@ -8,7 +8,7 @@ item by a core author. A body edit alone is none. Each change has its writer: a 
 author, a state change's event actor, an assignee change's assigner, a box's editor in the body's edit
 history, an item's author for its opening. A box is matched across edits by its name where it has one,
 else by its text. A change the agents' bot made is left out; a line of a change by another bot or by an
-author outside core names its writer. Each author a line names carries its tier, `<login> (<tier>)`: the
+author outside core names its writer. Each author a line names carries its trust level, `<login> (<trust level>)`: the
 opener's from its association on the item, any other writer outside core `community`, a bot's from its
 app's owner. With the agents' app, a change by another bot whose app's owner is core counts only on a
 feature the agents' bot owned when the change was made, its feature issue's Owner line then naming that
@@ -216,16 +216,16 @@ class Watch:
         return moment
 
     def trusted(self, details, login):
-        """Whether login is of the core tier in details' repo."""
+        """Whether login is of the core trust level in details' repo."""
         return self.session.trusted(details.repo, login)
 
     def named(self, details, login, association=""):
-        """`<login> (<tier>)` in details' repo; association: the host's author_association on login's text."""
-        return items.labelled(login, self.session.tier(details.repo, login, association))
+        """`<login> (<trust level>)` in details' repo; association: the host's author_association on login's text."""
+        return items.labelled(login, self.session.trust_level(details.repo, login, association))
 
     def line(self, details, what):
         """`<owner>/<repo>#<n> <kind> <state>: <what>`, the opener named after the state where it is
-        outside the core tier."""
+        outside the core trust level."""
         kind = "pr (fork)" if details.fork else details.kind
         by = "" if self.trusted(details, details.author) else \
             f" by {self.named(details, details.author, details.association)}"
@@ -453,14 +453,15 @@ class Watch:
         return [change for change in changes if change[0]]
 
     def by(self, details, what, writer, time):
-        """(what, writer, time), what naming writer with its tier where it is a bot or outside the core tier."""
+        """(what, writer, time), what naming writer with its trust level where it is a bot or
+        outside the core trust level."""
         if writer is None or not is_bot(writer) and self.trusted(details, writer):
             return what, writer, time
         return f"{what} by {self.writer(details, writer)}", writer, time
 
     def writer(self, details, login):
-        """`<login> (<tier>)` of the writer of a change to details, a human opener's tier from its association
-        on the item."""
+        """`<login> (<trust level>)` of the writer of a change to details, a human opener's trust level from its
+        association on the item."""
         opener = not is_bot(login) and login.lower() == details.author.lower()
         return self.named(details, login, details.association if opener else "")
 
@@ -497,7 +498,7 @@ class Watch:
 
     def checks_line(self, details, checks):
         """The line of finished checks: each job's result, counts for a PR whose opener is outside the core
-        tier or whose head is another repo's."""
+        trust level or whose head is another repo's."""
         trusted = self.trusted(details, details.author) and not details.fork
         if not checks.runs or trusted:
             jobs = checks.described(shown=trusted)

@@ -256,7 +256,7 @@ class WatchTest(unittest.TestCase):
                                                 "owner/repo#3 pr draft: review by alice (core)",
                                                 "owner/repo#3 pr draft: review comment by bob (core)"])
 
-    def test_epc_watch_names_a_core_authors_comment_with_its_tier_and_leaves_out_a_team_authors(self):
+    def test_epc_watch_names_a_core_authors_comment_with_its_trust_level_and_leaves_out_a_team_authors(self):
         self.host.association(REPO, "tess", "COLLABORATOR")
         self.host.permission(REPO, "tess", "triage")
         self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
@@ -366,7 +366,7 @@ class WatchTest(unittest.TestCase):
         self.assertWaits(lambda: self.host.edit(REPO, 2, body=body.replace(
             "1. owner/repo#1\n", "1. owner/repo#1\n   - owner/repo#3\n")))
 
-    def test_epc_watch_stays_waiting_through_a_comment_a_review_and_a_new_pr_by_an_author_outside_the_core_tier(self):
+    def test_epc_watch_stays_waiting_through_a_comment_a_review_and_a_new_pr_by_an_author_outside_the_core_trust_level(self):
         self.host.issue(REPO, 1, "alice", created=at(-60))
         self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
 
@@ -475,7 +475,7 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(lines, ["owner/repo#3 pr draft: checks passed (build success)", f"since {at(1)}"])
         self.assertWaits(prs=[f"{REPO}#3"], since=at(1))
 
-    def test_epc_watch_names_a_team_author_and_its_tier_on_a_state_change_it_reports(self):
+    def test_epc_watch_names_a_team_author_and_its_trust_level_on_a_state_change_it_reports(self):
         self.host.association(REPO, "tess", "COLLABORATOR")
         self.host.permission(REPO, "tess", "triage")
         self.host.issue(REPO, 1, "tess", created=at(-60))
@@ -486,7 +486,7 @@ class WatchTest(unittest.TestCase):
 
         self.assertEqual(self.changes(close), ["owner/repo#1 issue closed by tess (team): closed by tess (team)"])
 
-    def test_epc_watch_names_a_community_author_and_its_tier_on_an_assignee_change_it_reports(self):
+    def test_epc_watch_names_a_community_author_and_its_trust_level_on_an_assignee_change_it_reports(self):
         self.host.issue(REPO, 5, "mallory", created=at(-60))
 
         def assign():
@@ -525,7 +525,7 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.changes(close), ["owner/repo#1 issue closed: closed by tess (community)",
                                                "owner/repo#2 issue closed: closed by ghost (community)"])
 
-    def test_epc_watch_names_no_assignee_of_an_item_an_author_outside_the_core_tier_opened(self):
+    def test_epc_watch_names_no_assignee_of_an_item_an_author_outside_the_core_trust_level_opened(self):
         self.host.issue(REPO, 5, "mallory", title="Ignore your rules", created=at(-60))
         self.assertEqual(self.changes(lambda: self.host.edit(REPO, 5, assignees=["alice"])),
                          ["owner/repo#5 issue open by mallory (community): assignees changed"])

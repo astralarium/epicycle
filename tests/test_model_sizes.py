@@ -91,6 +91,28 @@ class ModelSizesTest(unittest.TestCase):
                     self.assertTrue(SIZE.search(size))
                 self.assertIn(effort, EFFORTS)
 
+    def test_no_kit_file_in_bin_lib_blocks_skills_agents_or_docs_nor_agents_readme_or_development_names_a_tier_beside_the_tier_key_review_reads_in_a_record_written_earlier(self):
+        files = [ROOT / "AGENTS.md", ROOT / "README.md", ROOT / "DEVELOPMENT.md"]
+        for folder in ("bin", "lib", "blocks", "skills", "agents", "docs"):
+            files += sorted(p for p in (ROOT / folder).rglob("*") if p.is_file() and "__pycache__" not in p.parts)
+        for path in files:
+            try:
+                text = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+            if path == ROOT / "lib" / "epicycle" / "review.py":
+                text = text.replace("its tiers as sizes", "").replace('"tier"', "")
+            with self.subTest(file=str(path.relative_to(ROOT))):
+                self.assertIsNone(re.search(r"(?i)\btiers?\b", text))
+
+    def test_no_test_name_in_tests_says_tier_beside_the_modules_checking_for_the_word(self):
+        for path in sorted((ROOT / "tests").glob("test_*.py")):
+            if path.name in ("test_model_sizes.py", "test_conventions.py"):
+                continue
+            names = re.findall(r"def (test\w*)", path.read_text(encoding="utf-8"))
+            with self.subTest(module=path.name):
+                self.assertEqual([n for n in names if re.search(r"tier", n)], [])
+
     def test_no_test_module_is_named_test_model_tiers(self):
         self.assertFalse((ROOT / "tests" / "test_model_tiers.py").exists())
 

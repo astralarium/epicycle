@@ -32,7 +32,7 @@ View prints a task's context in one read: its line, feature issue, open or close
 worktree, task branch and review range since its last recorded round, its section, its task review's
 rounds and the Decisions of its feature and epic; a checked task's commit in place of its worktree. A
 patch's task prints its worktree, branch and range, its PR and the Decisions of the epic the PR
-names. Text of authors outside the core tier is left out.
+names. Text of authors outside the core trust level is left out.
 
 Usage: epc task add (<item> | <branch>) [--after <task>] --title <title> [--file <section>]
        epc task edit <task> [--title <title>] [--file <section>]

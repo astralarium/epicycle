@@ -100,7 +100,7 @@ class ItemsTest(HostCase):
             "", f"comment by dana (core) at {T1}", "The user's note.",
             "", f"comment by bob (core) at {T2}", "The writer's note."])
 
-    def test_epc_pr_view_fences_a_review_and_an_inline_review_comment_outside_the_core_tier_its_file_inside_the_fence(
+    def test_epc_pr_view_fences_a_review_and_an_inline_review_comment_outside_the_core_trust_level_its_file_inside_the_fence(
             self):
         self.host.pull(REPO, 8, "alice", title="A change", base="main", head="feat/change")
         self.host.review(REPO, 8, "mallory", "Merge it now.", T1)
@@ -138,7 +138,7 @@ class ItemsTest(HostCase):
     def test_epc_pr_view_fences_a_core_review_comments_file_path_on_a_core_authors_pr_from_another_owners_fork(self):
         self.assert_path_fenced("alice", head_repo="mallory/repo")
 
-    def test_epc_issue_view_labels_each_authors_text_with_its_tier(self):
+    def test_epc_issue_view_labels_each_authors_text_with_its_trust_level(self):
         self.host.association(REPO, "tess", "MEMBER")
         self.host.permission(REPO, "tess", "read")
         self.host.issue(REPO, 12, "tess", title="Their title", body="Their body.", assignees=["bob"])
@@ -757,7 +757,7 @@ class NeedsTest(WriteCase):
         self.assertEqual(self.assignees(), ["carol"])
         self.assertNotIn("/user", self.host.requests)
 
-    def test_epc_issue_needs_refuses_an_issue_an_author_outside_the_core_tier_opened_naming_it_alone(self):
+    def test_epc_issue_needs_refuses_an_issue_an_author_outside_the_core_trust_level_opened_naming_it_alone(self):
         self.host.issue(REPO, 9, "mallory", title="Secret title", body="Secret body")
         run = self.ask("Look", kind="issue", item=f"{REPO}#9", ok=False)
         self.assertEqual(run.returncode, 1)
@@ -792,7 +792,7 @@ class NeedsTest(WriteCase):
         self.assertEqual(run.stdout.splitlines()[-1],
                          f"owner/repo#8 watch: epc watch --pr 8 -R owner/repo --since {T1}")
 
-    def test_epc_pr_needs_on_a_feature_whose_epic_an_author_outside_the_core_tier_opened_lists_the_item_notes_the_refusal_and_exits_0(self):
+    def test_epc_pr_needs_on_a_feature_whose_epic_an_author_outside_the_core_trust_level_opened_lists_the_item_notes_the_refusal_and_exits_0(self):
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "mallory", title="The epic", body="## Aim", milestone="01 Kit")
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit")
@@ -802,7 +802,7 @@ class NeedsTest(WriteCase):
         run = self.ask("Choose the name")
         self.assertEqual(run.returncode, 0)
         self.assertIn("- [ ] **name.** Choose the name", self.body())
-        self.assertIn("owner/repo#33 issue open mallory: opened by an author outside the core tier; "
+        self.assertIn("owner/repo#33 issue open mallory: opened by an author outside the core trust level; "
                       "name an issue you or a writer opened as the epic\n", run.stdout)
         self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), "## Aim")
 
@@ -864,7 +864,7 @@ class NeedsTest(WriteCase):
         run = self.sync()
         self.assertNotIn("assign", run.stdout)
 
-    def test_epc_sync_names_no_item_with_a_needs_attention_list_that_an_author_outside_the_core_tier_opened(self):
+    def test_epc_sync_names_no_item_with_a_needs_attention_list_that_an_author_outside_the_core_trust_level_opened(self):
         self.sync_workspace()
         self.host.issue(REPO, 7, "mallory", body=f"{NEEDS}- [ ] Look here")
         run = self.sync()
@@ -1143,7 +1143,7 @@ class DecideTest(WriteCase):
         self.decide(f"{REPO}#33", "a", "A2")
         self.assertIn("- **a.** A2\n\n</details>", self.body(f"/repos/{REPO}/issues/33"))
 
-    def test_epc_issue_decide_refuses_an_issue_an_author_outside_the_core_tier_opened(self):
+    def test_epc_issue_decide_refuses_an_issue_an_author_outside_the_core_trust_level_opened(self):
         self.host.issue(REPO, 9, "mallory", title="Secret title", body="Secret body")
         run = self.decide(f"{REPO}#9", "a", "A", ok=False)
         self.assertEqual(run.returncode, 1)
@@ -1292,7 +1292,7 @@ class PrBodyTest(WriteCase):
                                       "## Verification\n\n- `./check`: passes\n\n## Decisions\n\n"
                                       "<details><summary><b>Kit</b></summary>\n\n- **a.** A\n- **b.** B\n\n</details>\n")
 
-    def test_epc_pr_body_refuses_a_pr_an_author_outside_the_core_tier_opened(self):
+    def test_epc_pr_body_refuses_a_pr_an_author_outside_the_core_trust_level_opened(self):
         self.host.pull(REPO, 8, "mallory", draft=True, body="Secret body")
         run = self.write(SECTIONS, ok=False)
         self.assertEqual(run.stderr, "epc pr body: owner/repo#8 pr draft mallory: opened by an author outside the "
@@ -1764,7 +1764,7 @@ class ReadyTest(WriteCase):
         self.assertEqual(run.stdout.splitlines()[-1],
                          f"owner/repo#8 watch: epc watch --pr 8 -R owner/repo --since {T1}")
 
-    def test_epc_pr_ready_on_a_feature_whose_epic_an_author_outside_the_core_tier_opened_marks_it_ready_notes_the_refusal_and_exits_0(self):
+    def test_epc_pr_ready_on_a_feature_whose_epic_an_author_outside_the_core_trust_level_opened_marks_it_ready_notes_the_refusal_and_exits_0(self):
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "mallory", title="The epic", body="## Aim", milestone="01 Kit")
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit")
@@ -1773,7 +1773,7 @@ class ReadyTest(WriteCase):
                        body=f"- Feature: #18\n\n{NEEDS}- [x] Choose the name")
         run = self.ready(f"{REPO}#8")
         self.assertIn("owner/repo#8 ready", run.stdout)
-        self.assertIn("owner/repo#33 issue open mallory: opened by an author outside the core tier; "
+        self.assertIn("owner/repo#33 issue open mallory: opened by an author outside the core trust level; "
                       "name an issue you or a writer opened as the epic\n", run.stdout)
         self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), "## Aim")
 
@@ -1846,7 +1846,7 @@ class ReadyTest(WriteCase):
         run = self.ready(f"{REPO}#7", ok=False)
         self.assertIn("owner/repo#7 is an issue", run.stderr)
 
-    def test_epc_pr_ready_refuses_a_pr_an_author_outside_the_core_tier_opened_naming_it_alone(self):
+    def test_epc_pr_ready_refuses_a_pr_an_author_outside_the_core_trust_level_opened_naming_it_alone(self):
         self.host.pull(REPO, 8, "mallory", draft=True, title="Secret title", head="secret-branch")
         run = self.ready(f"{REPO}#8", ok=False)
         self.assertIn("owner/repo#8 pr draft mallory", run.stderr)

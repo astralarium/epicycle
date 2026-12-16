@@ -39,7 +39,7 @@ FAILED = ("failure", "cancelled", "timed_out", "startup_failure", "action_requir
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 # An issue's statuses, in the order its work moves through them.
 STATUSES = ("Backlog", "Todo", "In progress", "In review", "Done")
-# An author's tiers of trust: core directs work, team informs it, community offers input.
+# An author's trust level: core directs work, team informs it, community offers input.
 CORE, TEAM, COMMUNITY = "core", "team", "community"
 
 
@@ -198,7 +198,7 @@ class GitHub:
     ITEM_URL = re.compile(r"^https://github\.com/([^/]+/[^/]+)/(?:pull|issues)/([0-9]+)(?:[/?#].*)?$")
     # Permissions granting write access: role names, then the legacy permission field.
     WRITE_ROLES = ("admin", "maintain", "write")
-    # The author associations of the team tier: a relation to the repo, collaborators at any level.
+    # The author associations of the team trust level: a relation to the repo, collaborators at any level.
     TEAM = ("OWNER", "MEMBER", "COLLABORATOR")
     # A review's state -> its verdict.
     VERDICTS = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes requested", "COMMENTED": "comment",
@@ -1078,7 +1078,7 @@ def parse_name(text):
 
 class Session:
     """Calls of one host's API, each with token, else with the token tokens (an agent.Tokens) gives its
-    repo; each author's tier, each app's owner and each repo's answer is asked once. now is the host's
+    repo; each author's trust level, each app's owner and each repo's answer is asked once. now is the host's
     time at its last answer, started at its first; None for an answer without a Date."""
 
     def __init__(self, host, token=None, tokens=None):
@@ -1784,7 +1784,7 @@ class Session:
         return sorted((part for part in found if part is not None), key=lambda part: part.time)
 
     def trusted(self, repo, author):
-        """Whether author is of the core tier in repo: the host gives it write access or more, it is the
+        """Whether author is of the core trust level in repo: the host gives it write access or more, it is the
         user or, without the agents' app, the token's own login, a bot's included; or it is a bot whose
         app's owner is core, the host's own apps aside. Where the host refuses the permission read to a
         token without push access, or answers 404, the user and the token's own login alone."""
@@ -1793,8 +1793,8 @@ class Session:
             self.permissions[key] = self.judged(repo, author)
         return self.permissions[key]
 
-    def tier(self, repo, author, association=""):
-        """author's tier in repo: CORE as trusted says; else TEAM for an author whose association, the
+    def trust_level(self, repo, author, association=""):
+        """author's trust level in repo: CORE as trusted says; else TEAM for an author whose association, the
         host's author_association on the text, relates it to the repo; else COMMUNITY, a bot's
         included."""
         if self.trusted(repo, author):
@@ -1914,8 +1914,8 @@ def open_pulls(heads):
     """The Details of the open PR of each (checkout, branch, base) of heads on the code host of the
     checkout's origin, by a core author: the one into base, else the newest; None without one, a
     provider for its host, a token or an answer. One Session per host serves every lookup; threads
-    read the heads' open PRs, the calling thread their authors' tiers, asking once for an author and
-    repo whose tier read fails."""
+    read the heads' open PRs, the calling thread their authors' trust levels, asking once for an author and
+    repo whose trust level read fails."""
     from concurrent.futures import ThreadPoolExecutor
     found = [provider(origin_url(root)) for root, _, _ in heads]
     sessions = {}
@@ -1941,7 +1941,7 @@ def open_pulls(heads):
         except (HostError, KeyError, TypeError, AttributeError):
             return None
 
-    # (host, repo, author) of each tier read that failed.
+    # (host, repo, author) of each trust level read that failed.
     failed = set()
 
     def pick(head, origin, pulls):
