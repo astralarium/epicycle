@@ -37,7 +37,7 @@ class DeliverParallelTest(unittest.TestCase):
         self.assertIn("a task's PR point: once that PR meets the point, `epc task unblock <task>`.", self.stacking)
 
     def test_the_deliver_skill_has_file_lists_and_review_stages_decide_nothing(self):
-        self.assertIn("File lists and review stages decide nothing.", self.stacking)
+        self.assertIn("File lists and review stages decide nothing about what bears on what.", self.stacking)
 
     def test_the_deliver_skill_has_an_lg_size_planner_at_high_effort_re_judge_a_features_depends_on_before_its_next_task_or_feature_review_in_four_cases(self):
         self.assertIn("Before a feature's next task or its feature review starts, an lg-size `planner` at high effort re-judges "

@@ -120,7 +120,7 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("Briefs name the task, `<repo>#<n>.<k>`, or a patch's `<repo>#0.1 <branch>`", loop)
         self.assertIn("**Land.** `epc task finish <task> -m <message>`;", loop)
         self.assertIn("A failed landing leaves the feature branch unchanged", loop)
-        self.assertIn("a resolution review covers that merge, its defects taking fix tasks and a fix review as the feature review's do, and the landing reruns.", loop)
+        self.assertIn("a resolution review covers that merge, the implementer fixes its defects on the task branch, an lg-size fix review follows, and the landing reruns.", loop)
 
     def test_the_skill_runs_the_feature_reviews_round_1_by_an_lg_size_and_an_md_size_reviewer_at_high_effort_and_round_2_as_one_fix_review_by_the_strongest_reviewers_size_alone_at_medium_effort(self):
         review = section(self.raw, "Feature review")
@@ -170,7 +170,7 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("after two failed attempts. An lg-size `implementer` takes the task.", section(self.raw, "Stop rules"))
 
     def test_the_deliver_skills_failed_landing_takes_a_resolution_review_of_the_task_branchs_merge(self):
-        self.assertIn("a resolution review covers that merge, its defects taking fix tasks and a fix review as the feature review's do, and the landing reruns.", section(self.raw, "Task loop"))
+        self.assertIn("a resolution review covers that merge, the implementer fixes its defects on the task branch, an lg-size fix review follows, and the landing reruns.", section(self.raw, "Task loop"))
 
     def test_the_deliver_skills_resolution_review_defects_take_fix_tasks_and_a_fix_review_by_the_lg_size_reviewer_at_medium_effort(self):
         self.assertIn("A resolution review's defects take fix tasks too, then a fix review by an lg-size `reviewer` at "
@@ -214,7 +214,7 @@ class DeliverTest(unittest.TestCase):
         items = section(self.raw, "The user's items")
         self.assertIn("Watching: a background watch of the epic's open PRs, `epc watch --pr` of each, runs at all "
                       "times,", items)
-        self.assertIn("then re-arm from the watch's last line, `since <time>`.", items)
+        self.assertIn("then re-arm from the watch's last line, `since <time>`, over the epic's open PRs.", items)
     def test_the_deliver_skill_names_a_finding_outside_its_round_as_item_r_n_f_n(self):
         self.assertIn("A finding outside its round is `<item> R<n>F<n>`, `<item>` the task or the feature's or epic's "
                       "`#<n>`: `<repo>#12.3 R1F2` is task 12.3's round 1, finding 2.", section(self.raw, "Task loop"))
@@ -249,7 +249,7 @@ class DeliverTest(unittest.TestCase):
         items = section(self.raw, "The user's items")
         self.assertIn("`epc watch --pr` of each, runs at all times, whatever else runs: armed right after "
                       "`epc pr needs`, `epc issue needs` or `epc pr ready` with the command each prints last.", items)
-        self.assertIn("then re-arm from the watch's last line, `since <time>`.", items)
+        self.assertIn("then re-arm from the watch's last line, `since <time>`, over the epic's open PRs.", items)
         review = section(self.raw, "Feature review")
         self.assertIn("Each fix task runs the task loop with its own md-size task review given the finding and the "
                       "feature's Decisions.", review)
@@ -275,7 +275,7 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_deliver_skill_holds_no_rule_on_the_agents_own_writes_in_the_watch(self):
         items = section(self.raw, "The user's items")
-        self.assertIn("re-arm from the watch's last line, `since <time>`.", items)
+        self.assertIn("re-arm from the watch's last line, `since <time>`, over the epic's open PRs.", items)
         self.assertNotRegex(flat(self.text), r"(?i)\byour own writes\b|\bown writes it reports\b")
 
     def test_the_skill_keeps_the_reads_of_resuming_for_a_harness_without_a_working_watch(self):
@@ -309,7 +309,7 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("Once nothing else can move, assign the user to every PR and issue holding an open item you "
                       "raised, at once, each with `epc pr needs <n> --assign` or `epc issue needs <n> --assign`: the "
                       "feature's review passed and only the user's answers stand before `epc pr ready`, each "
-                      "remaining task waits on an answer, or a capped review's findings await the user's ruling.",
+                      "remaining task waits on an answer, or a fix review's defects left await the user's ruling.",
                       section(self.raw, "The user's items"))
 
     def test_the_deliver_skill_gives_ask_assign_to_an_item_raised_when_nothing_else_can_move(self):
@@ -334,9 +334,9 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_task_loop_starts_a_task_once_the_tasks_its_waits_for_names_have_landed(self):
         loop = section(self.raw, "Task loop")
-        self.assertIn("Run as much at once as the plan allows: a task starts once the tasks its Waits for names have "
-                      "landed, which `epc task start` holds it to; the planner judged what bears on what, and file "
-                      "lists and review stages decide nothing.",
+        self.assertIn("A task starts once the tasks its Waits for names have landed, which `epc task start` holds it to; "
+                      "the planner judged what bears on what, and Starting work adds its file clearance for later "
+                      "merges.",
                       loop)
         for rule in ("files allow", "disjoint", "plan order", "its Goal names"):
             self.assertNotIn(rule, loop)
@@ -660,6 +660,25 @@ class UnmanagedRepoTest(unittest.TestCase):
         for step in ("`repos.<repo>.remotes`", "remote set-url origin <fork>", "--fork"):
             self.assertEqual(self.host.count(step), 1, step)
             self.assertTrue(opens < self.host.index(step) < closes, step)
+
+
+class DeliverSkillStartingWorkTest(unittest.TestCase):
+    def setUp(self):
+        self.raw = DELIVER.read_text(encoding="utf-8")
+
+    def test_the_deliver_skill_holds_no_sentence_running_work_beyond_starting_work(self):
+        self.assertNotIn("Run as much at once as the plan allows", self.raw)
+        self.assertIn("File lists and review stages decide nothing about what bears on what.", self.raw)
+
+    def test_the_deliver_skill_names_no_capped_review(self):
+        self.assertNotIn("capped review", flat(self.raw))
+
+    def test_the_deliver_skills_watching_re_arms_the_watch_over_the_epics_open_prs_from_the_printed_since(self):
+        self.assertIn("`since <time>`, over the epic's open PRs.", flat(self.raw))
+
+    def test_the_deliver_skill_fixes_a_failed_landings_resolution_review_defects_on_the_task_branch(self):
+        self.assertIn("the implementer fixes its defects on the task branch, an lg-size fix review follows",
+                      flat(section(self.raw, "Task loop")))
 
 
 if __name__ == "__main__":

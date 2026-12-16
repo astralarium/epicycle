@@ -48,6 +48,13 @@ def header():
     return text[start + 3:text.index('"""', start + 3)]
 
 
+class ModelsHeaderTest(unittest.TestCase):
+    def test_the_bin_epc_header_says_a_models_entry_is_the_name_the_harness_takes_at_launch(self):
+        text = " ".join(header().split())
+        self.assertIn("an entry is a name the harness takes at launch, an alias for Claude Code", text)
+        self.assertIn("Codex loads the table once its harness runs `epc agent env`", text)
+
+
 def command(usage):
     """The command words of a usage line: `epc worktree add <branch>` -> `worktree add`."""
     words = []

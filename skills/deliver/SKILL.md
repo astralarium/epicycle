@@ -51,8 +51,8 @@ what in that feature, and the point its tasks and its feature review wait for th
 named tasks landed, the PR ready or the merge. Start a feature review once its points are met,
 read from the host: a task line checked, a PR ready, a PR merged; `epc task start` holds each
 task to its Waits for and its `Blocked by`, a task's PR point: once that PR meets the point,
-`epc task unblock <task>`. File lists and review stages decide nothing. Wait only when the work
-the records leave is the user's.
+`epc task unblock <task>`. File lists and review stages decide nothing about what bears on what.
+Wait only when the work the records leave is the user's.
 
 Before a feature's next task or its feature review starts, an lg-size `planner` at high effort re-judges its
 `Depends on` (the plan skill's Open features) where its issue holds none, where a feature it names
@@ -111,9 +111,9 @@ designs; else the design skill proposes it and its acceptance goes to the user a
 warns at each checkout it adds where a repo holds no `check.commit`; on it, raise the `epc pr needs`
 item `check` per repo once the first landing opens the draft PR, proposing a `check.commit`: the
 verify skill's check, where it gives one. Where neither gives a check, skip the base check; each
-task's check and `check.merge` are the tasks' tests. Run as much at once as the plan allows: a task
-starts once the tasks its Waits for names have landed, which `epc task start` holds it to; the
-planner judged what bears on what, and file lists and review stages decide nothing.
+task's check and `check.merge` are the tasks' tests. A task starts once the tasks its Waits
+for names have landed, which `epc task start` holds it to; the planner judged what bears on what,
+and Starting work adds its file clearance for later merges.
 Work closest to a merge goes first: a PR's checks, reviews and fixes come before a new task.
 Worktrees: a feature's `epc worktree add <n>`, a patch's `epc worktree add <branch>`; a task's
 `epc task start <repo>#<n>.<k>`, a patch's `epc task start <repo>#0.1 <branch>`; a fix task takes
@@ -140,8 +140,8 @@ its line from `epc task add` first.
    verification as `templates/pr.md` orders them, and its epic where it has one:
    `epc task finish <repo>#0.1 <branch> -m <message> --file <sections> --epic <epic>`. A failed
    landing leaves the feature branch unchanged: the implementer merges the feature branch into the
-   task branch and fixes it there, a resolution review covers that merge, its defects taking fix tasks
-   and a fix review as the feature review's do, and the landing reruns.
+   task branch and fixes it there, a resolution review covers that merge, the implementer fixes its
+   defects on the task branch, an lg-size fix review follows, and the landing reruns.
 
 Tests run as the conventions block's Test runs sets: `check.commit` and `check.merge` alone through
 `epc check` and `epc check --merge`, every other suite-wide run through `epc lock`, a run scoped to
@@ -198,7 +198,7 @@ else a PR item. A resolution review's defects take fix tasks too, then a fix rev
 - Once nothing else can move, assign the user to every PR and issue holding an open item you raised,
   at once, each with `epc pr needs <n> --assign` or `epc issue needs <n> --assign`: the feature's
   review passed and only the user's answers stand before `epc pr ready`, each remaining task waits on
-  an answer, or a capped review's findings await the user's ruling. An item raised then takes both
+  an answer, or a fix review's defects left await the user's ruling. An item raised then takes both
   options: `epc pr needs <n> --ask <name> <text> --assign`.
 - In chat, hold questions until nothing else can move, then ask them together.
 - An item is a short line, each further line of its text a sub-bullet. A user-verified task runs
@@ -207,7 +207,7 @@ else a PR item. A resolution review's defects take fix tasks too, then a fix rev
   whatever else runs: armed right after `epc pr needs`, `epc issue needs` or `epc pr ready` with the
   command each prints last. At each exit, act on the changes to the items you own: your features',
   and the epic's and question issues' where you lead; then re-arm from the watch's last line,
-  `since <time>`. A harness without a working watch keeps the reads of
+  `since <time>`, over the epic's open PRs. A harness without a working watch keeps the reads of
   Resuming and runs `epc sync` after a merge it reads.
 - A decision put to the user, in planning or on a design question mid-session, is a short table of
   options, the recommendation first, each unfamiliar term explained in one line inside its option.
