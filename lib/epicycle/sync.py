@@ -20,7 +20,8 @@ that feature's merged PR (lib/epicycle/epic.py); writes nothing else, naming eac
 fix: a task line, PR, base, missing or open feature issue (lib/epicycle/tracking.py), an assignment
 (lib/epicycle/items.py), another epic's lists. Its `epc:` lines report local work; the rest, each
 opening with its item or branch, are the mismatches. Then adds and fetches each listed remote a
-primary lacks, reporting a remote whose URL differs and one the config omits, changing neither;
+primary lacks, reporting a remote whose URL differs and one the config omits, changing neither, and
+makes origin gh's default repo where a primary holds another remote and no remote is gh's default;
 gives each feature and task folder made with the default peers the peers it lacks; and runs each
 repo's prune from its primary checkout. A failure is reported and the rest runs, the failures
 closing the run in one `epc sync:` line, exiting 1, with the fixes they name; a refused folder stays.
@@ -419,6 +420,7 @@ def sync(cwd=None):
     for repo, primary in primaries.items():
         try:
             failed += match_remotes(ws, repo, primary)
+            workspace.set_gh_default(primary)
         except Failure as error:
             failed.append(str(error))
     failed += worktree.fill_peers(ws, list(primaries), left)

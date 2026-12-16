@@ -192,6 +192,23 @@ class CloneTest(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in hooks_dir.iterdir()), ["pre-commit"])
         self.assertEqual((hooks_dir / "pre-commit").read_text(), own)
 
+    def gh_resolved(self, checkout):
+        return run("git", "config", "--get-regexp", r"^remote\..*\.gh-resolved$", cwd=checkout, env=self.env,
+                   check=False).stdout.splitlines()
+
+    def test_epc_clone_sets_remote_origin_gh_resolved_to_base_in_a_checkout_with_a_second_remote(self):
+        setup = f"{SETUP} && git remote add upstream https://example.invalid/upstream.git"
+        self.clone(self.remote({"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true",
+                                "checkout": {"setup": setup}}), "--dir", "ws")
+        main = self.outside / "ws" / "main" / "app"
+        self.assertEqual(self.gh_resolved(main), ["remote.origin.gh-resolved base"])
+
+    def test_epc_sets_no_gh_resolved_in_a_checkout_holding_origin_alone(self):
+        self.clone(self.pinned(), "--dir", "ws")
+        ws = self.outside / "ws"
+        run(sys.executable, "-B", EPC, "sync", cwd=ws, env=self.env)
+        self.assertEqual(self.gh_resolved(ws / "main" / "app"), [])
+
     def test_epc_clone_inside_a_workspace_refuses_naming_epc_repo_add(self):
         remote = self.pinned()
         self.clone(remote, "--dir", "ws")

@@ -525,5 +525,12 @@ class OwnershipTest(unittest.TestCase):
                       items)
 
 
+class UnmanagedRepoTest(unittest.TestCase):
+    def test_the_deliver_skill_has_an_unmanaged_repos_commits_and_pr_text_follow_its_conventions(self):
+        host = section(DELIVER.read_text(encoding="utf-8"), "The host")
+        self.assertIn("An unmanaged repo's commits follow its own conventions, and its PR template's content goes "
+                      "within Delivers and Verification.", host)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -912,6 +912,12 @@ class RuleTest(unittest.TestCase):
         for cwd in self.checkouts():
             self.assert_blocked_naming("gh issue view 7 -c", cwd, "run epc issue view <n>")
 
+    def test_the_guards_reasons_for_gh_pr_view_comments_and_gh_issue_view_comments_name_the_tiers(self):
+        for command in ("gh pr view 12 --comments", "gh issue view 7 --comments"):
+            with self.subTest(command=command):
+                self.assert_blocked_naming(command, MAIN, f"{command.replace(' 12', '').replace(' 7', '')} shows "
+                                                          "comments without their authors' tiers (core, team, community)")
+
     def test_the_guards_refusal_of_git_merge_and_git_pull_in_a_feature_worktree_names_epc_worktree_merge(self):
         for command in ("git merge main", "git pull origin main"):
             self.assert_blocked_naming(command, FEATURE, "epc worktree merge <feature> [<base>]")
@@ -1088,7 +1094,7 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_blocks_gh_pr_view_12_json_title_comments_and_gh_issue_view_3_json_latest_reviews_and_passes_gh_pr_view_12_json_title_body(self):
         self.assert_blocked_naming("gh pr view 12 --json title,comments", MAIN,
-                                   "gh pr view --json comments shows comments by authors without write access")
+                                   "gh pr view --json comments shows comments without their authors' tiers")
         self.assert_blocked_naming("gh issue view 3 --json latestReviews", TASK, "run epc issue view <n>")
         self.assert_verdicts([(0, "gh pr view 12 --json title,body", cwd) for cwd in self.checkouts()])
 

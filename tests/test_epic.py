@@ -296,7 +296,7 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(self.lists(), ["## Features", "", "1. #12", "", "## Open items", "", "Nothing open."])
         self.assertIn("owner/repo#40 left out of owner/repo#33: a PR naming no Epic line of it", out)
 
-    def test_a_listed_pr_of_a_fork_or_an_author_without_write_access_is_dropped_with_a_note_naming_why(self):
+    def test_a_listed_pr_of_a_fork_or_an_author_outside_the_core_tier_is_dropped_with_a_note_naming_why(self):
         listed = f"{MARK}\n## Features\n\n1. #12\n2. #40\n3. #41\n{MARK}"
         self.epic(body=listed, subs=[self.feature(12, "feat/a")])
         self.host.pull(REPO, 40, "alice", head="fix/b", head_repo="alice/repo", body="- Epic: #33")
@@ -304,7 +304,7 @@ class EpicTest(unittest.TestCase):
         out = self.refresh()
         self.assertEqual(self.lists(), ["## Features", "", "1. #12", "", "## Open items", "", "Nothing open."])
         self.assertIn("owner/repo#40 left out of owner/repo#33: a fork's PR", out)
-        self.assertIn("owner/repo#41 left out of owner/repo#33: a PR by an author without write access", out)
+        self.assertIn("owner/repo#41 left out of owner/repo#33: a PR by an author outside the core tier", out)
 
     def test_epc_epic_refresh_lists_each_features_issue_with_its_own_repos_pr(self):
         self.epic(subs=[self.feature(12, "feat/a"), self.feature(4, "feat/a", repo=LIB)])
@@ -399,20 +399,20 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(self.lists()[2:3], ["1. #12"])
         self.assertIn("owner/repo#11 left out of owner/repo#33: no longer a sub-issue", out)
 
-    def test_an_open_pr_of_a_features_branch_that_an_author_without_write_access_opened_is_left_unlisted(self):
+    def test_an_open_pr_of_a_features_branch_that_an_author_outside_the_core_tier_opened_is_left_unlisted(self):
         self.epic(subs=[self.feature(12, "feat/a")])
         self.host.pull(REPO, 7, "bob", head="feat/a")
         self.refresh()
         self.assertEqual(self.lists()[2:3], ["1. #12"])
         self.assertNotIn("#7", self.body())
 
-    def test_epc_epic_refresh_writes_nothing_into_an_epic_issue_an_author_without_write_access_opened(self):
+    def test_epc_epic_refresh_refuses_an_epic_an_author_outside_the_core_tier_opened_naming_an_issue_the_user_or_a_writer_opened(self):
         self.host.issue(REPO, 33, "bob", title="The epic", body="## Aim", milestone="01 Kit")
         self.host.sub_issues(REPO, 33)
         run = self.epc("epic", "refresh", f"{REPO}#33", ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertIn("owner/repo#33 issue open bob: opened by an author without write access; "
-                      "name an issue a writer opened as the epic", run.stderr)
+        self.assertIn("owner/repo#33 issue open bob: opened by an author outside the core tier; "
+                      "name an issue you or a writer opened as the epic", run.stderr)
         self.assertEqual(self.body(), "## Aim")
 
     def test_epc_epic_refresh_refuses_a_pr(self):
@@ -494,13 +494,13 @@ class EpicTest(unittest.TestCase):
         self.assertIn("owner/repo#33 already current", self.refresh())
         self.assertEqual([path for path, _ in self.host.writes], [])
 
-    def test_epc_sync_names_the_fix_of_an_epic_an_author_without_write_access_opened_and_no_rerun(self):
+    def test_epc_sync_names_the_fix_of_an_epic_an_author_outside_the_core_tier_opened_and_no_rerun(self):
         self.host.issue(REPO, 33, "bob", title="The epic", body="## Aim", milestone="01 Kit")
         self.host.sub_issues(REPO, 33)
         self.primaries()
         run = self.epc("sync", ok=False)
-        self.assertIn("owner/repo#33 issue open bob: opened by an author without write access; "
-                      "name an issue a writer opened as the epic\n", run.stderr)
+        self.assertIn("owner/repo#33 issue open bob: opened by an author outside the core tier; "
+                      "name an issue you or a writer opened as the epic\n", run.stderr)
         self.assertNotIn("rerun epc epic refresh", run.stderr)
         self.assertEqual(self.body(), "## Aim")
 

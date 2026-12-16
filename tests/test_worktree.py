@@ -721,7 +721,7 @@ class WorktreeAddItemTest(WorktreeTestCase):
                          '"`<type>/<slug>`: <summary>"\n')
         self.assertEqual(self.folders(ws), before)
 
-    def test_epc_worktree_add_12_refuses_a_closed_issue_a_pr_and_an_issue_an_author_without_write_access_opened(self):
+    def test_epc_worktree_add_12_refuses_a_closed_issue_a_pr_and_an_issue_an_author_outside_the_core_tier_opened(self):
         ws = self.hosted("app")
         self.host.issue("example/app", 11, "alice", title="`feat/x`: a feature")
         self.host.issue("example/app", 12, "alice", title="`feat/x`: a feature", state="closed")
@@ -733,7 +733,7 @@ class WorktreeAddItemTest(WorktreeTestCase):
                            ("13", "example/app#13 is a PR; name its feature issue: epc worktree add 11"),
                            ("14", "example/app#14 is a PR; name its feature issue, or its branch: "
                                   "epc worktree add feat/x"),
-                           ("15", "example/app#15 issue open mallory: opened by an author without write access; "
+                           ("15", "example/app#15 issue open mallory: opened by an author outside the core tier; "
                                   "epc takes no branch from it")):
             with self.subTest(item=item):
                 self.assertEqual(self.refused(item, cwd=ws), f"epc worktree add: {said}\n")
@@ -2399,7 +2399,7 @@ class WorktreeListTest(WorktreeTestCase):
         self.assertEqual(self.row(self.list(env=env), "feat-x/app"),
                          "no task landed, 0 ahead of main, PR #9 ready into feat/older")
 
-    def test_epc_worktree_list_leaves_out_an_open_pr_an_untrusted_author_opened(self):
+    def test_epc_worktree_list_leaves_out_an_open_pr_an_author_outside_the_core_tier_opened(self):
         host, env = self.hosted()
         host.pull("example/app", 9, "bob", head="feat/x", base="feat/secret-base")
         out = self.list(env=env)
@@ -2453,16 +2453,17 @@ class WorktreeListTest(WorktreeTestCase):
         host.pulls["example/app"][7]["user"]["login"] = 7
         self.assertEqual(self.row(self.list(env=env), "feat-x/app"), "no task landed, 0 ahead of main")
 
-    def test_epc_worktree_list_asks_the_host_once_for_an_authors_permission_across_features_when_the_host_refuses_it(self):
+    def test_epc_worktree_list_asks_the_host_once_for_an_authors_permission_across_features_and_leaves_out_the_prs_of_an_author_besides_the_user_whose_permission_read_the_host_refuses(
+            self):
         branches = ["feat/x", *(f"feat/{name}" for name in "abcdefg")]
         host, env = self.hosted(*branches[1:])
         for number, branch in enumerate(branches, 10):
-            host.pull("example/app", number, "alice", head=branch)
-        host.deny("/repos/example/app/collaborators/alice/permission")
+            host.pull("example/app", number, "bob", head=branch)
+        host.deny("/repos/example/app/collaborators/bob/permission")
         out = self.list(env=env)
         for branch in branches:
             self.assertEqual(self.row(out, branch.replace("/", "-") + "/app"), "no task landed, 0 ahead of main")
-        self.assertEqual(host.permission_requests("example/app", "alice"), 1)
+        self.assertEqual(host.permission_requests("example/app", "bob"), 1)
 
     def test_epc_worktree_list_shows_a_pr_titled_draft_as_draft(self):
         host, env = self.hosted()
@@ -2755,6 +2756,29 @@ class SyncTest(WorktreeTestCase):
         self.assertEqual(git("remote", "get-url", "mirror", cwd=primary), "https://example.invalid/mirror.git")
         self.assertIn(f"epc: the remote mirror of {primary} names https://example.invalid/mirror.git, and the "
                       "workspace's epicycle.json https://example.invalid/other.git; kept both", out)
+
+    def gh_resolved(self, primary):
+        return run("git", "config", "--get-regexp", r"^remote\..*\.gh-resolved$", cwd=primary, env=self.env,
+                   check=False).stdout.splitlines()
+
+    def test_epc_sync_sets_remote_origin_gh_resolved_where_a_checkout_gained_a_second_remote(self):
+        ws = self.workspace("app")
+        primary = ws / "main" / "app"
+        self.assertEqual(self.gh_resolved(primary), [])
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["repos"]["app"]["remotes"]["upstream"] = str(self.remote("upstream", own_config=False))
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        out = self.sync().stdout
+        self.assertEqual(self.gh_resolved(primary), ["remote.origin.gh-resolved base"])
+        self.assertIn(f"epc: made origin gh's default repo in {primary}", out)
+
+    def test_epc_sync_leaves_a_gh_resolved_another_remote_holds(self):
+        ws = self.workspace("app")
+        primary = ws / "main" / "app"
+        git("remote", "add", "upstream", str(self.remote("upstream", own_config=False)), cwd=primary)
+        git("config", "remote.upstream.gh-resolved", "base", cwd=primary)
+        self.sync()
+        self.assertEqual(self.gh_resolved(primary), ["remote.upstream.gh-resolved base"])
 
     def test_epc_sync_reports_a_checkout_the_config_omits_and_leaves_it_in_place(self):
         ws = self.workspace("app")

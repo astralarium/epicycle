@@ -131,11 +131,56 @@ def teardown(workspace, repo, root):
         run_checkout(workspace, repo, root, "teardown")
 
 
+# gh's default repo: the remote whose remote.<name>.gh-resolved is set; `gh repo set-default` writes base,
+# an owner/repo value names that repo.
+GH_RESOLVED = "gh-resolved"
+# The remotes gh reads first, in its order, matched case-blind; the rest follow in git's order.
+GH_RANK = ("upstream", "github", "origin")
+
+
+def gh_resolved(checkout):
+    """Remote name -> its gh-resolved value, of each remote of the checkout at checkout holding one,
+    in the order gh reads them."""
+    found = read_git("config", "--get-regexp", rf"^remote\..*\.{GH_RESOLVED}$", cwd=checkout) or ""
+    held = {}
+    for line in found.splitlines():
+        key, _, value = line.partition(" ")
+        held[key[len("remote."):-len(f".{GH_RESOLVED}")]] = value
+    rank = {name: index for index, name in enumerate(GH_RANK)}
+    return dict(sorted(held.items(), key=lambda item: rank.get(item[0].lower(), len(GH_RANK))))
+
+
+def set_gh_default(checkout):
+    """Makes origin gh's default repo in the checkout at checkout where it holds a remote beside
+    origin and no remote holds gh-resolved."""
+    remotes = git("remote", cwd=checkout).splitlines()
+    if "origin" not in remotes or len(remotes) < 2 or gh_resolved(checkout):
+        return
+    git("config", f"remote.origin.{GH_RESOLVED}", "base", cwd=checkout)
+    print(f"epc: made origin gh's default repo in {checkout}")
+
+
+def gh_default_problem(checkout):
+    """Names gh's default repo of the checkout at checkout where it is other than origin, with its
+    fix; None for origin or none."""
+    held = gh_resolved(checkout)
+    if not held:
+        return None
+    picked, value = next(iter(held.items()))
+    if picked == "origin" and value == "base":
+        return None
+    at = f"git -C {shlex.quote(str(checkout))} config"
+    fix = [f"{at} --unset-all {shlex.quote(f'remote.{name}.{GH_RESOLVED}')}" for name in held if name != "origin"]
+    fix.append(f"{at} remote.origin.{GH_RESOLVED} base")
+    named = f"the remote {picked}" if value == "base" else f"{value}, from remote.{picked}.{GH_RESOLVED}"
+    return f"gh's default repo is {named}, and agents work in origin; make it origin: " + " && ".join(fix)
+
+
 def lay_out(root, releases=None):
     """Completes the workspace at root around its primary checkouts: places the version folder
     its config pins, writes the shims of each present primary holding its own epicycle.json and
-    the harness, then runs each present primary's setup; a failing setup raises Failure once every
-    setup has run. Returns the workspace."""
+    the harness, then runs each present primary's setup and makes origin gh's default repo; a
+    failing setup raises Failure once every setup has run. Returns the workspace."""
     workspace = config.load_workspace(Path(root).resolve())
     if workspace.version and workspace.version != layout.MAIN:
         launcher.workspace_release(workspace, workspace.version, workspace.commit, releases)
@@ -149,6 +194,10 @@ def lay_out(root, releases=None):
     for repo, primary in primaries.items():
         try:
             setup(workspace, repo, primary)
+        except Failure as error:
+            failed.append(str(error))
+        try:
+            set_gh_default(primary)
         except Failure as error:
             failed.append(str(error))
     if failed:

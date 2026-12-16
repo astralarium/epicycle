@@ -39,6 +39,8 @@ FAILED = ("failure", "cancelled", "timed_out", "startup_failure", "action_requir
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 # An issue's statuses, in the order its work moves through them.
 STATUSES = ("Backlog", "Todo", "In progress", "In review", "Done")
+# An author's tiers of trust: core directs work, team informs it, community offers input.
+CORE, TEAM, COMMUNITY = "core", "team", "community"
 
 
 @dataclass(frozen=True)
@@ -62,6 +64,7 @@ class Details:
     id: int = 0  # an issue's id on the host, which its sub-issue calls take; 0 for a PR read from its pulls entry
     status: str = ""  # an issue's status, of STATUSES or past them; empty where the host gives none
     node: str = ""  # a PR's GraphQL node id; empty for an issue, or a PR read from the issues list
+    association: str = ""  # the author's relation to the repo, the host's author_association: OWNER, NONE, …
 
     @property
     def reference(self):
@@ -88,6 +91,7 @@ class Part:
     time: str  # ISO 8601 UTC
     body: str
     note: str  # a review's verdict, a review comment's file and line; else empty
+    association: str = ""  # the author's relation to the repo, as Details.association
 
 
 @dataclass(frozen=True)
@@ -97,7 +101,8 @@ class Event:
     kind: str  # the host's event name: closed, reopened, merged, assigned, renamed, …
     time: str  # ISO 8601 UTC
     rename: tuple = ()  # a renamed event's (old title, new title)
-    actor: str = ""  # the login that made it, a bot's ending in [bot]; ghost for a deleted account
+    # The login that made it, an assignment's assigner; a bot's ending in [bot]; ghost for a deleted account.
+    actor: str = ""
 
 
 @dataclass(frozen=True)
@@ -192,6 +197,8 @@ class GitHub:
     ITEM_URL = re.compile(r"^https://github\.com/([^/]+/[^/]+)/(?:pull|issues)/([0-9]+)(?:[/?#].*)?$")
     # Permissions granting write access: role names, then the legacy permission field.
     WRITE_ROLES = ("admin", "maintain", "write")
+    # The author associations of the team tier: a relation to the repo, collaborators at any level.
+    TEAM = ("OWNER", "MEMBER", "COLLABORATOR")
     # A review's state -> its verdict.
     VERDICTS = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes requested", "COMMENTED": "comment",
                 "DISMISSED": "dismissed"}
@@ -724,6 +731,19 @@ class GitHub:
         """Whether a repo answer is a fork."""
         return data.get("fork") is True
 
+    def push_refusal(self, detail):
+        """Whether an error answer's detail refuses a token for its lack of push access."""
+        return "must have push access" in detail.lower()
+
+    def rate_limit(self, detail):
+        """Whether an error answer's detail names a rate limit, a secondary one included."""
+        return "rate limit" in detail.lower()
+
+    def unpushable(self, data):
+        """Whether a repo answer states the token's permissions and grants it no write access; False for an
+        answer stating none."""
+        return isinstance(data.get("permissions"), dict) and not self.pushes(data)
+
     def pushes(self, data):
         """Whether a repo answer grants the token's user write access or more."""
         permissions = data.get("permissions") or {}
@@ -882,7 +902,7 @@ class GitHub:
                        base=((pull or {}).get("base") or {}).get("ref", ""), head=head.get("ref", ""), fork=fork,
                        sha=head.get("sha", ""), created=issue.get("created_at", ""), id=issue.get("id") or 0,
                        status=self.status_name(issue) if "pull_request" not in issue else "",
-                       node=(pull or {}).get("node_id") or "")
+                       node=(pull or {}).get("node_id") or "", association=association(issue))
 
     def status_name(self, issue):
         """The name of an issues entry's status; empty for none or one of another shape."""
@@ -901,7 +921,8 @@ class GitHub:
                        milestone=(pull.get("milestone") or {}).get("title") or "",
                        base=(pull.get("base") or {}).get("ref", ""), head=head.get("ref", ""),
                        fork=(head.get("repo") or {}).get("full_name", "").lower() != repo.lower(),
-                       sha=head.get("sha", ""), created=pull.get("created_at", ""), node=pull.get("node_id") or "")
+                       sha=head.get("sha", ""), created=pull.get("created_at", ""), node=pull.get("node_id") or "",
+                       association=association(pull))
 
     def entry_repo(self, data):
         """The owner/repo of an issues entry."""
@@ -924,19 +945,20 @@ class GitHub:
             if not data.get("submitted_at"):
                 return None
             return Part(kind, login(data.get("user")), data["submitted_at"], data.get("body") or "",
-                        self.VERDICTS.get(data.get("state"), (data.get("state") or "").lower()))
+                        self.VERDICTS.get(data.get("state"), (data.get("state") or "").lower()), association(data))
         note = ""
         if kind == "review comment":
             line = data.get("line") or data.get("original_line")
             note = f"{data.get('path', '')}:{line}" if line else data.get("path", "")
-        return Part(kind, login(data.get("user")), data.get("created_at", ""), data.get("body") or "", note)
+        return Part(kind, login(data.get("user")), data.get("created_at", ""), data.get("body") or "", note,
+                    association(data))
 
     def writes(self, data):
         """Whether a permission answer grants write access or more."""
         return data.get("role_name") in self.WRITE_ROLES or data.get("permission") in self.WRITE_ROLES
 
     def event(self, data):
-        """The Event of an events entry; an assignment's actor is its assignee, its author its assigner."""
+        """The Event of an issue event; an assignment's actor is its assignee, its author its assigner."""
         rename = data.get("rename") or {}
         kind = data.get("event", "")
         author = (data.get("assigner") if kind in ("assigned", "unassigned") else None) or data.get("actor")
@@ -999,6 +1021,12 @@ def login(user):
     return found if isinstance(found, str) and found else "ghost"
 
 
+def association(data):
+    """The author_association of an item, comment or review answer; empty where it holds none."""
+    found = data.get("author_association")
+    return found if isinstance(found, str) else ""
+
+
 # An item's name besides a URL: <n>, #<n> or <owner>/<repo>#<n>.
 NAME = re.compile(r"(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#|#)?([0-9]+)")
 
@@ -1018,7 +1046,7 @@ def parse_name(text):
 
 class Session:
     """Calls of one host's API, each with token, else with the token tokens (an agent.Tokens) gives its
-    repo; each author's trust, each app's owner and each repo's answer is asked once. now is the host's
+    repo; each author's tier, each app's owner and each repo's answer is asked once. now is the host's
     time at its last answer, started at its first; None for an answer without a Date."""
 
     def __init__(self, host, token=None, tokens=None):
@@ -1624,7 +1652,7 @@ class Session:
         return [self.host.pull_details(repo, data) for data in self.pages(self.host.open_pulls_url(repo))]
 
     def trusted_open(self, pull):
-        """Whether pull is open, a draft included, and opened by an author trusted in its repo."""
+        """Whether pull is open, a draft included, and opened by a core author of its repo."""
         return pull.state in ("open", "draft") and self.trusted(pull.repo, pull.author)
 
     def public(self, repo):
@@ -1663,13 +1691,22 @@ class Session:
         return sorted((part for part in found if part is not None), key=lambda part: part.time)
 
     def trusted(self, repo, author):
-        """Whether author is trusted in repo: the host gives it write access or more, it is the user or,
-        without the agents' app, the token's own login, a bot's included; or it is a bot whose app's
-        owner is trusted, the host's own apps aside."""
+        """Whether author is of the core tier in repo: the host gives it write access or more, it is the
+        user or, without the agents' app, the token's own login, a bot's included; or it is a bot whose
+        app's owner is core, the host's own apps aside. Where the host refuses the permission read to a
+        token without push access, or answers 404, the user and the token's own login alone."""
         key = (repo.lower(), author.lower())
         if key not in self.permissions:
             self.permissions[key] = self.judged(repo, author)
         return self.permissions[key]
+
+    def tier(self, repo, author, association=""):
+        """author's tier in repo: CORE as trusted says; else TEAM for an author whose association, the
+        host's author_association on the text, relates it to the repo; else COMMUNITY, a bot's
+        included."""
+        if self.trusted(repo, author):
+            return CORE
+        return TEAM if association in self.host.TEAM and not author.lower().endswith("[bot]") else COMMUNITY
 
     def judged(self, repo, author):
         name = author.lower()
@@ -1682,12 +1719,21 @@ class Session:
         try:
             data = self.get(url)[0]
         except HostError as error:
-            if error.status != 404:
+            if error.status != 404 and not self.unpushed(repo, error):
                 raise
             data = {}
         if not isinstance(data, dict):
             raise HostError(f"{url}: malformed answer", 200)
         return self.host.writes(data) or name == self.own_login() or name == (self.user or "").lower()
+
+    def unpushed(self, repo, error):
+        """Whether error, a permission read's, is the host's refusal of a token without push access to repo:
+        a final 403 naming it, or one where repo's answer states the token's permissions, push access
+        absent; a 403 naming a rate limit is none, with or without rate-limit headers."""
+        if error.status != 403 or not self.host.refused(error.status, error.headers) \
+                or self.host.rate_limit(error.detail):
+            return False
+        return self.host.push_refusal(error.detail) or self.host.unpushable(self.repo(repo))
 
     def app(self):
         """Whether the agents' app serves this Session's requests."""
@@ -1773,10 +1819,10 @@ def provider(url):
 
 def open_pulls(heads):
     """The Details of the open PR of each (checkout, branch, base) of heads on the code host of the
-    checkout's origin, by a trusted author: the one into base, else the newest; None without one, a
+    checkout's origin, by a core author: the one into base, else the newest; None without one, a
     provider for its host, a token or an answer. One Session per host serves every lookup; threads
-    read the heads' open PRs, the calling thread their authors' trust, asking once for an author and
-    repo whose trust read fails."""
+    read the heads' open PRs, the calling thread their authors' tiers, asking once for an author and
+    repo whose tier read fails."""
     from concurrent.futures import ThreadPoolExecutor
     found = [provider(origin_url(root)) for root, _, _ in heads]
     sessions = {}
@@ -1802,7 +1848,7 @@ def open_pulls(heads):
         except (HostError, KeyError, TypeError, AttributeError):
             return None
 
-    # (host, repo, author) of each trust read that failed.
+    # (host, repo, author) of each tier read that failed.
     failed = set()
 
     def pick(head, origin, pulls):

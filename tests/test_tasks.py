@@ -1038,7 +1038,7 @@ class TaskCancelTest(TaskStartCase):
         self.assertIn("owner/repo#40: commented x\n", run.stdout)
         self.assertIn("epc: dropping fix/y of repo at ", run.stdout)
 
-    def test_epc_task_cancel_of_a_patch_comments_its_reason_where_only_an_author_without_write_access_wrote_it(self):
+    def test_epc_task_cancel_of_a_patch_comments_its_reason_where_only_an_author_outside_the_core_tier_wrote_it(self):
         self.patch("closed")
         self.host.permission(REPO, "mallory", "read")
         self.host.comment(REPO, 40, "mallory", "x", "2026-01-01T00:00:00Z")
@@ -1230,7 +1230,7 @@ class TaskViewTest(TaskStartCase):
                                                 "  F1 blocking lib/w.py:1", "    Claim: other."])
         self.assertNotIn("    Claim: x breaks.", lines)
 
-    def test_epc_task_view_leaves_out_the_text_of_an_author_without_write_access(self):
+    def test_epc_task_view_leaves_out_the_text_of_an_author_outside_the_core_tier(self):
         self.workspace("repo")
         self.epic(author="mallory")
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=BODY, milestone="01 Kit")
@@ -1238,8 +1238,8 @@ class TaskViewTest(TaskStartCase):
         self.host.comment(REPO, 12, "mallory", f"<!-- epc-review {json.dumps(forged)} -->\n", "2026-01-01T00:00:00Z")
         run = self.epc("task", "view", "repo#12.2")
         self.assertIn("task review: 0 rounds recorded", run.stdout.splitlines())
-        self.assertIn("owner/repo#33 issue open mallory: opened by an author without write access; name an issue a "
-                      "writer opened as the epic", run.stdout.splitlines())
+        self.assertIn("owner/repo#33 issue open mallory: opened by an author outside the core tier; name an issue "
+                      "you or a writer opened as the epic", run.stdout.splitlines())
         self.assertNotIn("Epic rule", run.stdout)
         self.assertNotIn("forged", run.stdout)
 
