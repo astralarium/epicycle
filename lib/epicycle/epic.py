@@ -7,7 +7,7 @@ body holds the line `Epic: #<n>`, `Epic: <owner>/<repo>#<n>` in another repo, na
 that belongs to no sub-issue and holds no Closes or Feature line (membership.feature_named). A
 line naming a repo the host cannot find counts for none. An entry naming a branch in place of an
 issue, or a patch's PR, keeps its ordinal and its lines; a patch's PR belonging to a sub-issue is
-listed under it alone, its entry dropped with a note. A ready PR reads `<PR> ready`, and
+listed under it alone, its entry dropped with a note. A ready PR reads
 `<PR> ready after <base PR>` while the PR of the branch it merges into is open.
 Open items: the other open issues of the epic's milestones, those whose description holds the
 line `Epic: <owner>/<repo>#<n>`. A public epic lists no item of a private repo.
@@ -209,14 +209,14 @@ class Refresh:
         return name + rest
 
     def status(self, ref):
-        """The status a PR's line ends in: ` ready` for a ready PR, ` ready after <base PR>` while
-        the PR of the branch it merges into is open; empty for any other item."""
+        """The status a ready PR's line ends in: ` ready after <base PR>` while the PR of the branch
+        it merges into is open, else empty; the host shows each PR's draft or ready state."""
         item = self.item(ref)
         if item is None or item.kind != "pr" or item.state != "open":
             return ""
         base = items.base_pull(self.session, item)
         if base is None:
-            return " ready"
+            return ""
         self.remember([base])
         return f" ready after {self.line(base.key)}"
 
