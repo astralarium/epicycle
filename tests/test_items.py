@@ -1658,7 +1658,7 @@ class ReadyTest(WriteCase):
         self.pull(8, head="feat/x", draft=True, milestone="01 Kit", assignees=["alice"],
                        body=f"- Feature: #18\n\n{NEEDS}- [x] Choose the name")
         run = self.ready(f"{REPO}#8")
-        self.assertIn("1. #18\n   - #8 ready\n", self.body(f"/repos/{REPO}/issues/33"))
+        self.assertIn("1. #18\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
         self.assertIn("owner/repo#33 refreshed", run.stdout)
 
     def patch(self):
@@ -1675,7 +1675,7 @@ class ReadyTest(WriteCase):
     def test_epc_pr_ready_refreshes_the_epic_a_patchs_epic_line_names(self):
         self.patch()
         run = self.ready(f"{REPO}#8")
-        self.assertIn("1. #18\n2. #8 ready\n", self.body(f"/repos/{REPO}/issues/33"))
+        self.assertIn("1. #18\n2. #8\n", self.body(f"/repos/{REPO}/issues/33"))
         self.assertIn("owner/repo#33 refreshed", run.stdout)
 
     def test_epc_pr_needs_refreshes_the_epic_a_patchs_epic_line_names(self):
