@@ -49,6 +49,24 @@ class Two(unittest.TestCase):
         log()
 """
 
+# Passes when one of the process's descriptors is open on the file named by RUN_TESTS_TURN.
+TURN_SUITE = """import os
+import unittest
+
+
+class Turn(unittest.TestCase):
+    def test_holds_the_turn_descriptor(self):
+        target = os.stat(os.environ["RUN_TESTS_TURN"])
+        held = []
+        for name in os.listdir("/dev/fd" if os.path.isdir("/dev/fd") else "/proc/self/fd"):
+            try:
+                seen = os.fstat(int(name))
+            except OSError:
+                continue
+            held.append((seen.st_dev, seen.st_ino) == (target.st_dev, target.st_ino))
+        self.assertIn(True, held)
+"""
+
 
 class RunTestsTest(unittest.TestCase):
     def setUp(self):
@@ -181,6 +199,17 @@ class RunTestsTest(unittest.TestCase):
             root = cache.parent.parent
             self.assertEqual((root.parent, cache.parent.name), (self.tmp, "cache"))
             self.assertTrue(root.name.startswith("epc-tests."), cache)
+
+    def test_the_suites_jobs_hold_the_turns_descriptor_when_the_suite_runs_inside_a_take(self):
+        (self.suite / "test_turn.py").write_text(TURN_SUITE)
+        cache = self.dir / "cache"
+        command, env = self.command(None)
+        env.update(EPICYCLE_CACHE=str(cache), RUN_TESTS_TURN=str(cache / "lock" / "check"))
+        env.pop(lock.MARKER, None)
+        result = subprocess.run([str(ROOT / "tests" / "bin" / "epc"), "lock", "--", *command],
+                                cwd=self.dir, env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ran 1 tests", result.stdout)
 
     def test_run_tests_stops_every_job_on_a_hangup_where_its_own_caller_ignores_hangups(self):
         command, env = self.command("hangup")
