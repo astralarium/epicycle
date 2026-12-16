@@ -757,6 +757,30 @@ class OrderTest(LockTest):
         self.assertEqual(outer.stderr(), "")
         self.until(lambda: not self.held(), "the turn to free")
 
+    def test_a_take_that_finds_the_lock_freed_after_its_first_try_takes_the_turn_and_releases_it(self):
+        script = (
+            "import fcntl, os, sys\n"
+            "from epicycle import lock\n"
+            "folder, check, holder = lock.lock_paths()\n"
+            "folder.mkdir(parents=True, exist_ok=True)\n"
+            "os.dup2(os.open(check, os.O_RDWR | os.O_CREAT), 20)\n"
+            "real, tries = lock.try_lock, []\n"
+            "def first_held(fd, path):\n"
+            "    tries.append(1)\n"
+            "    return False if len(tries) == 1 else real(fd, path)\n"
+            "lock.try_lock = first_held\n"
+            "status = lock.take([sys.executable, '-c', 'print(1)'])\n"
+            "other = os.open(check, os.O_RDWR)\n"
+            "try:\n"
+            "    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+            "    free = True\n"
+            "except OSError:\n"
+            "    free = False\n"
+            "print(status, free, holder.read_text() == '')\n")
+        result = subprocess.run([sys.executable, "-B", "-c", script], env=self.env, capture_output=True, text=True,
+                                timeout=60)
+        self.assertEqual((result.stdout, result.stderr), ("1\n0 True True\n", ""))
+
     def test_a_command_that_redirects_descriptor_3_keeps_the_turn(self):
         redirect = " ".join(f"{fd}</dev/null" for fd in range(3, 10))
         take = self.start(["sh", "-c", f'exec {redirect}; exec "$@"', "sh", *self.probe("redirected")])

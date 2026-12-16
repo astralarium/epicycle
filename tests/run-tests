@@ -131,6 +131,7 @@ def start(job, env):
     job.started = time.monotonic()
     job.process = subprocess.Popen(job.command(), cwd=HERE, env=env, stdin=subprocess.DEVNULL,
                                    stdout=job.output, stderr=subprocess.STDOUT, start_new_session=True,
+                                   pass_fds=lock.turn_fds(),
                                    preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPS))
 
 

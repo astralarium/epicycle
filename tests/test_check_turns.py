@@ -75,7 +75,7 @@ while not os.path.exists(sys.argv[2]):
 """
 
 # `CLEANUP <started> <log> <seconds> <release>`: writes its pid to started and waits for release; at a termination
-# appends TERM to log, cleans up for seconds, appends exit and exits 1.
+# or a hangup appends TERM to log, cleans up for seconds, appends exit and exits 1.
 CLEANUP = r"""
 import os, signal, sys, time
 def clean(signum, frame):
@@ -86,6 +86,7 @@ def clean(signum, frame):
         f.write("exit\n")
     os._exit(1)
 signal.signal(signal.SIGTERM, clean)
+signal.signal(signal.SIGHUP, clean)
 with open(sys.argv[1] + ".part", "w") as f:
     f.write(str(os.getpid()))
 os.replace(sys.argv[1] + ".part", sys.argv[1])
@@ -143,6 +144,20 @@ if os.path.isdir("/proc/self"):
 else:
     listed = subprocess.run(["ps", "-A", "-o", "stat=,command="], capture_output=True, text=True).stdout.splitlines()
 print(sum(1 for line in listed if tag in line and not line.split()[0].startswith("Z")))
+"""
+
+# `JOB <lib> <started> <release>`: starts a job in a session of its own as the kit starts a suite job, its
+# process waiting for release and writing its pid to started; then waits to be killed.
+JOB = r"""
+import subprocess, sys, time
+sys.path.insert(0, sys.argv[1])
+from epicycle import lock
+wait = "import os, sys, time\nwhile not os.path.exists(sys.argv[2]):\n    time.sleep(0.02)"
+write = "import os, sys\nopen(sys.argv[1], 'w').write(str(os.getpid()))\n"
+subprocess.Popen([sys.executable, "-c", write + wait, sys.argv[2], sys.argv[3]], start_new_session=True,
+                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                 pass_fds=lock.turn_fds())
+time.sleep(60)
 """
 
 TIMEOUT = 60
@@ -695,6 +710,30 @@ class CheckTurnTest(TurnCase):
             self):
         self.killed_with_its_group(signal.SIGQUIT)
 
+    def test_a_group_kill_of_the_caller_leaves_no_job_of_a_checks_own_session_running_beside_the_next_turn(self):
+        started, release = self.dir / "job-started", self.dir / "job-release"
+        self.releases.append(release)
+        ws, feature = self.feature()
+        self.set_check(feature, shlex.join([sys.executable, "-B", "-c", JOB, str(ROOT / "lib"), str(started),
+                                            str(release)]))
+        run = "import sys; from epicycle import check; sys.exit(check.run())"
+        env = dict(self.env, PYTHONPATH=str(ROOT / "lib"))
+        process, out, err = self.start([KIT_BIN / "epc", "lock", "--", sys.executable, "-B", "-c", run], cwd=feature,
+                                       env=env, group=True)
+        self.until(started.exists, "the job")
+        self.addCleanup(self.end, int(started.read_text()))
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=TIMEOUT)
+        pid = int(started.read_text())
+        next_take, next_out, next_err = self.start([KIT_BIN / "epc", "lock", "--", sys.executable, "-B", "-c", ENDED,
+                                                    pid])
+        self.until(lambda: WAITING in next_err.read_text() or "waiting for another check" in next_err.read_text(),
+                   "the next take's waiting line")
+        self.assertIsNone(next_take.poll())
+        release.touch()
+        self.assertEqual(next_take.wait(timeout=TIMEOUT), 0, next_err.read_text())
+        self.assertEqual(next_out.read_text(), "ended\n")
+
     def test_the_check_runs_in_epcs_process_group(self):
         group = self.dir / "group"
         write = "import os, sys; open(sys.argv[1], 'w').write(str(os.getpgrp()))"
@@ -741,13 +780,32 @@ class CheckTurnTest(TurnCase):
         process, out, err = self.start(self.epc_argv("check"), cwd=checkout)
         self.until(started.exists, "the running check")
         process.terminate()
-        time.sleep(1)
+        time.sleep(2.2)
         self.assertIsNone(process.poll())
         begun = time.monotonic()
         process.terminate()
         self.assertEqual(process.wait(timeout=TIMEOUT), 128 + signal.SIGTERM, out.read_text() + err.read_text())
         self.assertLess(time.monotonic() - begun, 5)
         self.ended_before_the_next_take(int(started.read_text()))
+
+    def cleaned_up_when_its_group_is_signalled(self, signum):
+        """Starts epc check of a check that cleans up for a second as the leader of a process group, sends signum to
+        the group once the check runs, asserts the cleanup ran to its end."""
+        log = self.dir / "group-cleanup-log"
+        check, started = self.script("group-cleanup", CLEANUP, log, 1)
+        checkout = self.plain(check=check)[1]
+        process, out, err = self.start(self.epc_argv("check"), cwd=checkout, group=True)
+        self.until(started.exists, "the running check")
+        os.killpg(process.pid, signum)
+        self.assertEqual(process.wait(timeout=TIMEOUT), 128 + signum, out.read_text() + err.read_text())
+        self.ended_before_the_next_take(int(started.read_text()))
+        self.assertEqual(log.read_text().splitlines()[-1], "exit")
+
+    def test_a_termination_sent_to_epcs_process_group_lets_the_checks_cleanup_run_to_its_end(self):
+        self.cleaned_up_when_its_group_is_signalled(signal.SIGTERM)
+
+    def test_a_hangup_sent_to_epcs_process_group_lets_the_checks_cleanup_run_to_its_end(self):
+        self.cleaned_up_when_its_group_is_signalled(signal.SIGHUP)
 
     def test_epc_check_ended_while_its_check_cleans_up_on_termination_runs_the_cleanup_once(self):
         log = self.dir / "cleanup-log"

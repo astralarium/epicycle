@@ -90,10 +90,9 @@ warns at each checkout it adds where a repo holds no `check.commit`; on it, rais
 item `check` per repo once the first landing opens the draft PR, proposing a `check.commit`: the
 verify skill's check, where it gives one. Where neither gives a check, skip the base check; each
 task's check and `check.merge` are the tasks' tests. Run as much at once as the plan allows: a
-task starts once the tasks its Waits for names have landed, which `epc task start` holds it to,
-and the waits its feature's `Depends on` sets for it are met; the planner judged what bears on what,
-and file lists and review stages decide nothing. Worktrees: a feature's `epc worktree add <n>`, a
-patch's `epc worktree add <branch>`; a task's `epc task start <repo>#<n>.<k>`, a patch's
+task starts once the tasks its Waits for names have landed, which `epc task start` holds it to; the planner
+judged what bears on what, and file lists and review stages decide nothing. Worktrees: a feature's
+`epc worktree add <n>`, a patch's `epc worktree add <branch>`; a task's `epc task start <repo>#<n>.<k>`, a patch's
 `epc task start <repo>#0.1 <branch>`; a fix task takes its line from `epc task add` first.
 
 1. **Implement.** A worker-tier `implementer` commits each step on the task branch; where the

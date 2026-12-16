@@ -261,12 +261,11 @@ class DeliverTest(unittest.TestCase):
                       "it, the answer recorded as the Decision `<name>`;", items)
         self.assertIn("`epc issue decide <n> <name> --file <file>` records each one an item leaves out.", items)
 
-    def test_the_task_loop_starts_a_task_by_the_tasks_its_waits_for_names_and_its_features_waits(self):
+    def test_the_task_loop_starts_a_task_once_the_tasks_its_waits_for_names_have_landed(self):
         loop = section(self.raw, "Task loop")
         self.assertIn("Run as much at once as the plan allows: a task starts once the tasks its Waits for names have "
-                      "landed, which `epc task start` holds it to, and the waits its feature's `Depends on` sets for "
-                      "it are met; the planner judged what bears on what, and file lists and review stages decide "
-                      "nothing.",
+                      "landed, which `epc task start` holds it to; the planner judged what bears on what, and file "
+                      "lists and review stages decide nothing.",
                       loop)
         for rule in ("files allow", "disjoint", "plan order", "its Goal names"):
             self.assertNotIn(rule, loop)

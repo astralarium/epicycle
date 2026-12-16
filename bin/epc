@@ -100,7 +100,7 @@ epc task finish <task> [<branch>] [-m <message>] [--file <sections>] [--epic <it
 epc task cancel <task> [<branch>] --reason <text>
 epc task view <task> [<branch>]
   Add lists a Planned task after --after's, else the last, with --file's section; edit rewrites it.
-  Block sets its line `Blocked by <item>`; unblock clears it. View prints its line, section, base,
+  Block sets its line `Blocked by <item>`; unblock clears it. View prints its line, waits, section, base,
   worktree, branch, range since its last review round, rulings and Decisions of its feature and
   epic; a checked task's commit; a patch's PR and the Decisions of the epic the PR names. Start adds
   `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>` from the head of

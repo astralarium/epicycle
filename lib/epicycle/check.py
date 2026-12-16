@@ -16,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import config, launcher, layout
+from . import config, launcher, layout, lock
 
 # The kit holding this module: lib/epicycle/check.py.
 KIT = Path(__file__).resolve().parent.parent.parent
@@ -326,7 +326,8 @@ def run(hook="pre-commit"):
     if cfg.check_commit is None:
         config.warn_no_check(hook, root.name, root)
         return 0
-    status = subprocess.run(cfg.check_commit, shell=True, cwd=root, env=config.project_env()).returncode
+    status = subprocess.run(cfg.check_commit, shell=True, cwd=root, env=config.project_env(),
+                            pass_fds=lock.turn_fds()).returncode
     if status != 0:
         print(f"{hook}: the check `{cfg.check_commit}` failed (exit {status})", file=sys.stderr)
         return 1

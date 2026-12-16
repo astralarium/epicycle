@@ -635,9 +635,9 @@ def start(task, branch=None, cwd=None, take=False):
         except ValueError as error:
             raise Failure(str(error)) from None
         blocked(task, status)
+        check_owner(session, issue, branch, f"{task} goes on {branch}")
         if rank == tracking.PLANNED:
             hold_waits(ws, repo, task, found, rerun)
-        check_owner(session, issue, branch, f"{task} goes on {branch}")
         if not take and session.app():
             check_elsewhere(ws, repo, task, branch, rank, status)
     else:

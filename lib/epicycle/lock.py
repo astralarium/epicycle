@@ -126,25 +126,54 @@ def alive(pid):
     return True
 
 
-def holds_turn(fd):
-    """Whether this process holds the flock on fd's file through another, inherited descriptor: only
-    the description holding it takes it again without waiting. Where the lock frees between the
-    caller's try and this one, this process takes the turn through the description it holds."""
+def same_file_fds(fd):
+    """The descriptors of this process, fd's apart, open on fd's file."""
     target = os.fstat(fd)
     for folder in FD_FOLDERS:
         try:
             names = os.listdir(folder)
         except OSError:
             continue
+        found = []
         for other in sorted(int(name) for name in names if name.isdigit() and int(name) != fd):
             try:
-                found = os.fstat(other)
-                if (found.st_dev, found.st_ino) != (target.st_dev, target.st_ino):
-                    continue
-                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return True
+                seen = os.fstat(other)
             except OSError:
                 continue
+            if (seen.st_dev, seen.st_ino) == (target.st_dev, target.st_ino):
+                found.append(other)
+        return found
+    return []
+
+
+def turn_fds():
+    """The descriptors of this process open on lock/check, to pass on to a command started inside a turn."""
+    try:
+        fd = os.open(lock_paths()[1], os.O_RDONLY)
+    except OSError:
+        return ()
+    try:
+        return tuple(same_file_fds(fd))
+    finally:
+        os.close(fd)
+
+
+def holds_turn(fd, holder_fd):
+    """Whether this process holds the flock on fd's file through another, inherited descriptor: only
+    the description holding it takes it again without waiting. Where the lock frees between the
+    caller's try and this one, the probe takes the lock: with no holder line the lock was free, and
+    the probe is released."""
+    for other in same_file_fds(fd):
+        try:
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            continue
+        if read_holder(holder_fd):
+            return True
+        try:
+            fcntl.flock(other, fcntl.LOCK_UN)
+        except OSError:
+            pass
         return False
     return False
 
@@ -330,15 +359,16 @@ def take(command, watch=False):
             marker = read_marker(check)
             inside = (marker if marker in pids and alive(marker)
                       else next((pid for pid in ancestors() if pid in pids), None))
-            if inside is None and holds_turn(check_fd):
+            if inside is None and holds_turn(check_fd, holder_fd):
                 inside = os.getpid()
             if inside is not None:
                 return Turn(saved).run(command, dict(os.environ, **{MARKER: f"{inside}:{check}"}))
-            gone = pids and not any(map(alive, pids))
-            lister = "lsof" if shutil.which("lsof") else "fuser"
-            print(WAITING_GONE.format(holder=lines[0], lister=lister, path=check) if gone
-                  else WAITING.format(holder=lines[0]) if lines else WAITING_ANY, file=sys.stderr, flush=True)
-            wait(check_fd, check, Watch(parent) if watch else None, saved)
+            if not try_lock(check_fd, check):
+                gone = pids and not any(map(alive, pids))
+                lister = "lsof" if shutil.which("lsof") else "fuser"
+                print(WAITING_GONE.format(holder=lines[0], lister=lister, path=check) if gone
+                      else WAITING.format(holder=lines[0]) if lines else WAITING_ANY, file=sys.stderr, flush=True)
+                wait(check_fd, check, Watch(parent) if watch else None, saved)
         line = f"{place}, since {time.strftime('%Y-%m-%d %H:%M:%S')}, pid {os.getpid()}\n"
         turn = Turn(saved)
         try:

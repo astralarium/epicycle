@@ -117,9 +117,9 @@ Its interface holds for every v0.2.x kit and every later launcher:
   `lock/check`.
 - `epc` ends a check's or a landing commit's whole process tree at a termination or a hangup, as
   `/proc/<pid>/stat` lists it where `/proc` exists, else `ps -A -o pid=,ppid=,stat=,lstart=`,
-  killing what is left at a second signal or 10 s on; under a `ps` lacking those options and no
-  `/proc`, and for a process `epc` cannot signal, those processes run on
-  outside the turn.
+  killing what is left at a second signal two seconds or more after the first, or 10 s on; under
+  a `ps` lacking those options and no `/proc`, and for a process `epc` cannot signal, those
+  processes run on outside the turn.
 - The command's environment holds the marker `EPICYCLE_TURN`, its value
   `<pid>:<the absolute real path of lock/check>`. A take finding the lock held runs its command at
   once, inside that turn, where a line of `lock/holder` holds the pid of a marker naming that lock

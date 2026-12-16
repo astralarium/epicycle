@@ -84,12 +84,13 @@ TURN_REFUSED = 75
 # each until a listing finds none new, so none forks past the signal; sends the signal to each it has not yet sent it
 # to, and resumes them. The listing reads PROC/<pid>/stat (state, parent, start time in clock ticks) where PROC
 # exists, else ps; a zombie stays outside it. The rounds repeat while one of them lives; a second termination or
-# hangup, or GRACE seconds after the first, kills each instead. A process it cannot signal stays outside the tree. An interrupt, which the
+# hangup two clock seconds or more after the first, or GRACE seconds after it, kills each instead; one user action
+# reaches the process several ways within milliseconds, and those count as the first. A process it cannot signal stays outside the tree. An interrupt, which the
 # terminal sends the whole group, is ignored. A signal ignored at the start stays ignored and is passed to no one.
 MAP = r"""
 import errno, os, signal, subprocess, sys, time
-GRACE, ROUND, PROC = 10, 0.1, "/proc"
-child, pending, ending, killing = None, [], [], []
+GRACE, AGAIN, ROUND, PROC = 10, 2, 0.1, "/proc"
+child, pending, ending, killing, first = None, [], [], [], []
 
 def table():
     # ({ppid: [pid]}, {pid: start key}) of the live processes, from PROC's stat files else ps.
@@ -166,9 +167,11 @@ def pass_on(signum, frame):
     if child is None:
         pending.append(signum)
     elif ending:
-        killing.append(signum)
+        if time.monotonic() - first[0] >= AGAIN:
+            killing.append(signum)
     else:
         ending.append(signum)
+        first.append(time.monotonic())
         end(signum)
         child.send_signal(signum)
 
@@ -182,7 +185,6 @@ except OSError as error:
     print(f"{sys.argv[1]}: {error.strerror or error}", file=sys.stderr)
     sys.exit(127 if error.errno in (errno.ENOENT, errno.ENOTDIR) else 126)
 if pending:
-    killing.extend(pending[1:])
     pass_on(pending[0], None)
 status = child.wait()
 sys.exit(128 - status if status < 0 else 1 if status == 75 else status)
