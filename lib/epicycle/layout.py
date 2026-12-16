@@ -29,6 +29,13 @@ VERSIONS = ".epicycle"
 PEER_LOCK = "epicycle peer"
 
 
+def cache_folder():
+    """The kit's cache folder, an absolute real path: EPICYCLE_CACHE, else
+    $XDG_CACHE_HOME/epicycle, else ~/.cache/epicycle."""
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    return Path(os.path.realpath(os.environ.get("EPICYCLE_CACHE") or os.path.join(base, "epicycle")))
+
+
 class LayoutError(Exception):
     """A checkout the layout has no place for; the message says why."""
 

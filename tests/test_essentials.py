@@ -19,7 +19,7 @@ COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", 
             "task unblock", "task start", "task finish", "task cancel", "task view", "watch", "pr view", "issue view",
             "pr needs", "issue needs", "issue decide", "pr ready", "pr body", "review record", "review view", "plan add",
             "plan move", "plan cancel", "epic refresh", "agent setup", "agent token", "agent env",
-            "hook", "guard")
+            "lock", "hook", "guard")
 # The verbs a summary opens with, in the imperative.
 VERBS = {"Add", "Block", "Cancel", "Check", "Clone", "Convert", "Edit", "Initialize", "Install", "Land", "List", "Mark", "Merge",
          "Move", "Post", "Print", "Raise", "Record", "Remove", "Run", "Set", "Start", "Sync", "Unblock", "Update", "View", "Wait", "Write"}
@@ -265,7 +265,7 @@ class EssentialsTest(KitTest):
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         text = " ".join(result.stdout.split())
-        for said in ("epc doctor [--fix [--yes]]", "it writes nothing.",
+        for said in ("epc doctor [--fix [--yes]]", "it writes nothing in the workspace or on the host.",
                      "--fix prints each change bringing the host settings to the kit's and asks before applying them",
                      "--yes applies them unasked", "The user runs --fix, which refuses in an agent session."):
             with self.subTest(said=said):
@@ -363,6 +363,20 @@ class EssentialsTest(KitTest):
         self.assertIn(("epc agent env", summary), readme_rows())
         self.assertIn(("epc agent env", summary), self.bare_epc())
 
+    def test_bin_epc_lock_h_prints_its_summary_then_its_paragraph_of_the_header(self):
+        paragraph, = [p for p in header().strip().split("\n\n") if p.startswith("epc lock ")]
+        result = subprocess.run([sys.executable, "-B", str(EPC), "lock", "-h"], cwd=self.dir, env=self.env,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, f"Run a command in the machine's check turn\n\n{paragraph}\n")
+        self.assertIn("epc hook pre-commit holds a turn where the checkout's epicycle.json holds check.commit",
+                      " ".join(paragraph.split()))
+
+    def test_the_readmes_commands_table_holds_the_epc_lock_row_and_bare_epc_prints_its_summary(self):
+        summary = "Run a command in the machine's check turn"
+        self.assertIn(("epc lock", summary), readme_rows())
+        self.assertIn(("epc lock", summary), self.bare_epc())
+
     def test_epc_agent_env_h_prints_its_summary_first(self):
         self.assertEqual(self.agent_env_help().split("\n\n")[0], "Print the agent session's environment")
 
@@ -405,6 +419,23 @@ class EssentialsTest(KitTest):
                       "agents' app configured, also `openssl`.", agents)
         self.assertIn("The kit runs on git 2.39 or later and Python 3.9 or later; with the agents' app configured, "
                       "also `openssl`", development)
+
+    def test_the_bin_epc_header_has_doctor_write_nothing_in_the_workspace_or_on_the_host(self):
+        paragraph, = [p for p in header().strip().split("\n\n") if p.startswith("epc doctor [--fix [--yes]]\n")]
+        text = " ".join(paragraph.split())
+        self.assertIn("a check lock that refuses; it writes nothing in the workspace or on the host.", text)
+
+    def test_the_readme_states_the_lock_its_refusals_and_the_sandbox_entries(self):
+        readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
+        for said in ("Commits take the machine's check turn: a commit's check runs one at a time per user and machine",
+                     "A lock that cannot be taken refuses the commit in one line naming the fix: allow writes to the "
+                     "lock folder, or set `EPICYCLE_CACHE` to a local folder.",
+                     "The lock folder is `lock/` of `$EPICYCLE_CACHE`, else of `${XDG_CACHE_HOME:-~/.cache}/epicycle`.",
+                     "its `.claude/settings.json` holds the folder under `sandbox.filesystem.allowWrite`, and its "
+                     "`.codex/config.toml` under `sandbox_workspace_write.writable_roots`.",
+                     "`epc doctor` reports a missing entry and a lock that refuses."):
+            with self.subTest(said=said):
+                self.assertIn(said, readme)
 
 
 class UnmanagedTermTest(unittest.TestCase):

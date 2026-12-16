@@ -574,6 +574,9 @@ def command_words(words):
                     break
                 if option in TIMEOUT_VALUE_OPTIONS and words:
                     words = words[1:]
+        elif os.path.basename(word) == "epc" and words[1:2] == ["lock"] and "--" in words[2:]:
+            # epc lock [<options>] -- <command>: options stand before the first `--`.
+            words = words[words.index("--", 2):]
         elif word == "command":
             if words[1:2] and words[1] in ("-v", "-V"):
                 return [], placed

@@ -9,6 +9,7 @@ installed git-lfs and look for the object in the remote; where git-lfs is missin
 the stub, and the test of the other kind reports a skip.
 """
 
+import atexit
 import json
 import os
 import shutil
@@ -25,11 +26,14 @@ ROOT = Path(__file__).resolve().parent.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 KIT_PATHS = ("hooks", "bin", "lib", "blocks")
 
+# The cache folder ENV names, empty at first: git and epc take their turns there.
+CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
+atexit.register(shutil.rmtree, CACHE, True)
 ENV = {k: v for k, v in os.environ.items()
        if not k.startswith(("GIT_", "EPICYCLE_", "KIT_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
 ENV.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", XDG_CONFIG_HOME=os.devnull,
            GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.invalid",
-           GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid")
+           GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid", XDG_CACHE_HOME=CACHE)
 
 # Logs the checkout it runs in to the worktree's git dir; fails under KIT_TEST_CHECK_FAIL; waits
 # (up to 20 s) for the file KIT_TEST_CHECK_WAIT names, to hold a commit open.
@@ -406,27 +410,14 @@ class ConfigTest(unittest.TestCase):
         loaded = kit_config.Config(config(checkout={"setup": "a", "teardown": "b", "prune": "c"}))
         self.assertEqual(loaded.checkout, {"setup": "a", "teardown": "b", "prune": "c"})
 
-    def test_the_hooks_name_a_leftover_gate_field_and_check_commit_as_its_home(self):
-        self.assertIn("gate is removed; check.commit holds its command", self.refusal(gate={"command": "true"}))
+    def test_the_hooks_name_a_gate_field_as_an_unknown_field(self):
+        self.assertIn("unknown field 'gate'; epicycle.json holds version, commit, check, checkout",
+                      self.refusal(gate={"command": "true"}))
 
     def test_a_config_with_an_unknown_top_level_field_is_refused_naming_it(self):
         self.assertIn("unknown field 'gates'; epicycle.json holds version, commit, check, checkout",
                       self.refusal(gates="true"))
         kit_config.Config(config(checkout={"setup": "true"}))
-
-    def test_the_hooks_name_leftover_lfs_and_protected_fields_with_where_each_went(self):
-        refusal = self.refusal(lfs=True, protected=["main"])
-        for named in ("lfs is removed; Git LFS is on where a tracked .gitattributes sets filter=lfs",
-                      "protected is removed; pre-push refuses every update of the remote's default branch"):
-            self.assertIn(named, refusal)
-        self.assertNotIn("unknown field", refusal)
-
-    def test_the_hooks_name_leftover_skills_agents_and_scopes_fields_with_where_each_went(self):
-        refusal = self.refusal(skills=["deliver"], agents=["reviewer"], scopes={"list": ["app"]})
-        for named in ("skills is removed; install takes every skill of the kit",
-                      "agents is removed; install takes every agent of the kit",
-                      "scopes is removed; a commit scope is free-form; the project's AGENTS.md describes its scopes"):
-            self.assertIn(named, refusal)
 
 
 # --- pre-commit, pre-push and post-checkout -----------------------------------------------------
@@ -456,7 +447,7 @@ class HookTest(unittest.TestCase):
         path = Path(git("rev-parse", "--absolute-git-dir", cwd=work).stdout.strip()) / "check.log"
         return path.read_text().split() if path.exists() else []
 
-    def test_pre_commit_runs_check_commit_from_the_checkout_root_and_refuses_the_commit_when_it_fails(self):
+    def test_pre_commit_runs_check_commit_from_the_checkout_root_and_refuses_the_commit_while_it_fails(self):
         work = self.dir / "work"
         work.mkdir()
         consumer(work, config(), self.env)
@@ -472,7 +463,7 @@ class HookTest(unittest.TestCase):
         self.assertIn(f"pre-commit: the check `{CHECK}` failed (exit 1)", refused.stderr)
         self.assertEqual(git("rev-list", "--count", "HEAD", cwd=work).stdout.strip(), "2")
 
-    def test_the_pre_commit_hook_in_a_repo_without_check_commit_warns_and_passes(self):
+    def test_a_commit_in_a_repo_without_check_commit_passes_with_its_warning(self):
         work = self.dir / "work"
         work.mkdir()
         consumer(work, config(check=None), self.env)
@@ -507,8 +498,8 @@ class HookTest(unittest.TestCase):
         self.assertEqual(self.check_log(work), [str(work.resolve())] * 2)
 
     def marked_consumer(self, conventions):
-        """A consumer whose AGENTS.md holds `conventions` between conventions markers, and nothing
-        else of the kit's: no links, no agent settings."""
+        """A consumer whose AGENTS.md holds `conventions` between conventions markers, its change
+        staged."""
         work = self.dir / "work"
         work.mkdir()
         marker = "<!-- epicycle:conventions -->\n"
@@ -518,21 +509,14 @@ class HookTest(unittest.TestCase):
         git("add", "code.txt", cwd=work)
         return work
 
-    def test_pre_commit_refuses_a_commit_in_a_checkout_whose_marked_block_differs_from_the_kits_before_running_the_check(self):
+    def test_pre_commit_passes_a_commit_whose_marked_block_differs_from_the_kits(self):
         kit = (ROOT / "blocks" / "conventions.md").read_text()
         self.assertIn("fewest words", kit)
         work = self.marked_consumer(kit.replace("fewest words", "fewest possible words"))
-        refused = self.commit(work, "feat: add code", ok=False)
-        self.assertIn('pre-commit: AGENTS.md:3: block conventions differs from the kit\'s blocks/ at '
-                      f'{(work / ".epicycle").resolve()} at word', refused.stderr)
-        self.assertEqual(self.check_log(work), [])
-
-    def test_pre_commits_verification_passes_in_a_checkout_whose_links_and_agent_settings_are_missing(self):
-        work = self.marked_consumer((ROOT / "blocks" / "conventions.md").read_text())
-        for missing in (".claude", ".agents", ".codex"):
-            self.assertFalse((work / missing).exists())
-        self.commit(work, "feat: add code")
+        result = self.commit(work, "feat: add code")
+        self.assertEqual(result.stderr, "")
         self.assertEqual(self.check_log(work), [str(work.resolve())])
+        self.assertEqual(git("rev-list", "--count", "HEAD", cwd=work).stdout.strip(), "2")
 
     def lfs_consumer(self, lfs):
         """A consumer on a feature branch with a remote; lfs: a tracked .gitattributes sets filter=lfs."""
@@ -596,20 +580,20 @@ class HookTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("pre-push: git-lfs is missing", result.stderr)
 
-    def test_post_checkout_passes_git_lfs_through_in_a_checkout_whose_config_holds_a_removed_field(self):
+    def test_post_checkout_passes_git_lfs_through_in_a_checkout_whose_config_holds_an_unknown_field(self):
         work = self.dir / "work"
         work.mkdir()
         consumer(work, config(), self.env)
         (work / ".gitattributes").write_text(LFS_ATTRIBUTES)
         git("add", ".gitattributes", cwd=work)
         git("commit", "-q", "--no-verify", "-m", "chore: track data with Git LFS", cwd=work, env=self.env)
-        git("switch", "-q", "-c", "old", cwd=work, env=self.env)
-        (work / "epicycle.json").write_text(json.dumps(config(lfs=True), indent=2) + "\n")
-        git("commit", "-q", "--no-verify", "-am", "chore: keep an old config", cwd=work, env=self.env)
+        git("switch", "-q", "-c", "unknown", cwd=work, env=self.env)
+        (work / "epicycle.json").write_text(json.dumps(config(extra=True), indent=2) + "\n")
+        git("commit", "-q", "--no-verify", "-am", "chore: hold an unknown field", cwd=work, env=self.env)
         (self.dir / "lfs.log").unlink(missing_ok=True)
         result = git("switch", "-q", "main", cwd=work, env=self.env, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
-        result = git("switch", "-q", "old", cwd=work, env=self.env, check=False)
+        result = git("switch", "-q", "unknown", cwd=work, env=self.env, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("post-checkout", result.stderr)
         self.assertEqual(lfs_log(self.dir).count("git-lfs post-checkout"), 2)

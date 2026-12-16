@@ -137,25 +137,36 @@ class DoctorTest(KitTest):
         self.assertIn(f"epc doctor: main/consumer: the shim {(path / '.git' / 'hooks' / 'pre-commit').resolve()} is missing; "
                       "write the shims: epc install", result.stderr)
 
-    def test_epc_doctor_names_a_leftover_epicycle_folder_kit_link_guard_entry_and_core_hookspath_in_a_primary_checkout_each_with_its_new_home(self):
+    def test_epc_doctor_names_core_hooks_path_set_in_a_managed_primary_checkout_with_its_fix(self):
         path = self.consumer()
-        (path / ".epicycle" / "skills" / "skill-one").mkdir(parents=True)
-        (path / ".claude" / "skills").mkdir(parents=True)
-        os.symlink("../../.epicycle/skills/skill-one", path / ".claude" / "skills" / "skill-one")
-        hook = {"matcher": "Bash", "hooks": [{"type": "command", "command": harness.CHECKOUT_GUARDS[0]}]}
-        (path / harness.CLAUDE_SETTINGS).write_text(json.dumps({"hooks": {"PreToolUse": [hook]}}))
-        git("config", "core.hooksPath", ".epicycle/hooks", cwd=path)
+        git("config", "core.hooksPath", ".githooks", cwd=path)
         result = self.epc(path.parent.parent, "doctor", ok=False)
-        for named in (
-                "main/consumer/.epicycle is a leftover of the kit copy; the workspace's version folders, "
-                "<workspace>/.epicycle/<version>/, hold the kit now: delete it",
-                "main/consumer/.claude/skills/skill-one is a leftover of the kit copy; the workspace root's "
-                ".claude/skills holds the kit's now: delete it",
-                f"main/consumer/.claude/settings.json holds the guard entry `{harness.CHECKOUT_GUARDS[0]}`; the workspace "
-                "root's .claude/settings.json runs `epc guard` now: delete it",
-                "main/consumer: core.hooksPath is .epicycle/hooks, which turns the shims aside; write the shims: epc install"):
-            self.assertIn(f"epc doctor: {named}\n", result.stderr)
-        self.assertIn("epc doctor: 4 failed", result.stderr)
+        self.assertEqual(result.stderr, "epc doctor: main/consumer: core.hooksPath is .githooks, which turns the shims "
+                                        "aside; write the shims: epc install\nepc doctor: 1 failed\n")
+
+    def test_epc_doctor_passes_on_a_primary_checkout_holding_its_own_epicycle_folder_a_skill_link_into_it_and_a_hook_in_its_own_agent_settings(self):
+        path = self.consumer()
+        (path / ".epicycle" / "skills" / "own-skill").mkdir(parents=True)
+        (path / ".epicycle" / "skills" / "own-skill" / "SKILL.md").write_text("# Own skill\n")
+        (path / ".claude" / "skills").mkdir(parents=True)
+        os.symlink("../../.epicycle/skills/own-skill", path / ".claude" / "skills" / "own-skill")
+        hooks = [{"matcher": "Bash", "hooks": [{"type": "command", "command": command}]}
+                 for command in ("fmt", "epc guard")]
+        (path / harness.CLAUDE_SETTINGS).write_text(json.dumps({"hooks": {"PreToolUse": hooks}}))
+        test_epicycle.commit(path, "chore: own skill and settings")
+        self.harness(path)
+        result = self.epc(path.parent.parent, "doctor")
+        self.assertEqual(result.stderr, "")
+
+    def test_epc_doctor_names_nothing_for_workspace_agent_settings_holding_the_guard_hook_beside_a_hook_whose_command_is_epc_guard(self):
+        ws = self.consumer().parent.parent
+        settings = ws / harness.CLAUDE_SETTINGS
+        data = json.loads(settings.read_text())
+        data["hooks"]["PreToolUse"].append({"matcher": "Bash", "hooks": [{"type": "command", "command": "epc guard"}]})
+        settings.write_text(json.dumps(data, indent=2) + "\n")
+        result = self.epc(ws, "doctor")
+        self.assertEqual(result.stderr, "")
+        self.assertNotIn("settings.json", result.stdout)
 
     def test_epc_doctor_passes_in_a_several_repo_workspace_holding_a_repo_without_epicycle_json_whose_own_core_hookspath_is_set(self):
         ws = self.dir / "ws"
@@ -353,8 +364,12 @@ class AppTest(HostCase):
     def test_epc_doctor_names_openssl_missing_from_path_where_an_app_is_configured_and_leaves_it_unnamed_without_one(self):
         tools = self.dir / "tools"
         tools.mkdir()
-        for name, path in (("git", shutil.which("git")), ("python3", sys.executable)):
+        for name, path in (("git", shutil.which("git")), ("python3", sys.executable),
+                           ("dirname", shutil.which("dirname")), ("true", shutil.which("true"))):
             (tools / name).symlink_to(path)
+        # The tests' epc, which finds its lib through dirname, serves doctor's `epc lock -- true`.
+        (tools / "epc").write_text(f'#!/bin/sh\nexec "{test_epicycle.KIT_BIN / "epc"}" "$@"\n')
+        (tools / "epc").chmod(0o755)
         self.env = dict(self.env, PATH=str(tools))
         self.assertNotIn("openssl", self.epc(self.ws, "doctor").stdout)
         self.configure()

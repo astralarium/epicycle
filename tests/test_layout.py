@@ -6,6 +6,7 @@ Case workspaces, from tests/fixtures/workspace/epicycle.json: one repo, app; sev
 lib and docs, app holding its own epicycle.json.
 """
 
+import atexit
 import json
 import os
 import shutil
@@ -22,10 +23,13 @@ FIXTURE = json.loads((ROOT / "tests" / "fixtures" / "workspace" / "epicycle.json
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config, layout  # noqa: E402
 
+# The cache folder ENV names, empty at first: git and epc take their turns there.
+CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
+atexit.register(shutil.rmtree, CACHE, True)
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "KIT_"))}
 ENV.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", XDG_CONFIG_HOME=os.devnull,
            GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.invalid",
-           GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid")
+           GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid", XDG_CACHE_HOME=CACHE)
 
 
 def git(*args, cwd):

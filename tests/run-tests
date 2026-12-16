@@ -4,7 +4,9 @@
 class setup or teardown stays one job. Prints one line per module with its tests, skips and summed
 job seconds, a failing job's whole output and its rerun command, and a last line with tests, skips,
 seconds and the result. Fails when a job fails, no tests are discovered, or the tests run differ in
-number from the tests discovered. An interrupt, SIGTERM or SIGHUP stops every job.
+number from the tests discovered. An interrupt, SIGTERM or SIGHUP stops every job. Each job's
+environment holds a cache folder of its own under the temporary root as XDG_CACHE_HOME and drops
+EPICYCLE_CACHE and the launcher's marker, EPICYCLE_TURN: a job's turns stay in its own folder.
 
 Usage: tests/run-tests [module | module.Class]...   (no arguments: every test)
 
@@ -27,6 +29,10 @@ from collections import OrderedDict
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(HERE.parent / "lib"))
+from epicycle import lock  # noqa: E402
+
 JOB_SIZE = 8
 STOPS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
 RAN = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
@@ -91,7 +97,6 @@ def has_class_fixture(cls):
 
 def discover(selected):
     """Jobs by module, the modules largest first; a module that fails to import is one job by name."""
-    sys.dont_write_bytecode = True
     suite = unittest.defaultTestLoader.discover(str(HERE), pattern="test_*.py", top_level_dir=str(HERE))
     classes = OrderedDict()
     for test in tests_in(suite):
@@ -119,6 +124,9 @@ def discover(selected):
 
 
 def start(job, env):
+    """Starts the job in env, its cache folder a new one under env's."""
+    env = {k: v for k, v in env.items() if k not in ("EPICYCLE_CACHE", lock.MARKER)}
+    env["XDG_CACHE_HOME"] = tempfile.mkdtemp(prefix="job.", dir=env["XDG_CACHE_HOME"])
     job.output = tempfile.TemporaryFile()
     job.started = time.monotonic()
     job.process = subprocess.Popen(job.command(), cwd=HERE, env=env, stdin=subprocess.DEVNULL,
