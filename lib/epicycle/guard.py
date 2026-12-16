@@ -11,9 +11,10 @@ workspace, with a warning. The layout names a checkout's kind from its place and
 read as files. A command carrying `-h` or `--help` passes; text the shell refuses to run (an
 unclosed quote) passes. Each block is one line: the command, what it does, the kind of checkout
 found, and its fix. In a workspace whose agents have no app, a `gh` write blocks: a GraphQL
-mutation, a `gh api` request besides a GET, a subcommand of GH_WRITES. `epc agent setup` and
-`epc doctor --fix`, the user's, block everywhere. Scope: an agent's mistakes; a command written to
-get around the guard is out of scope, and the remote's ruleset and PR review are the backstop.
+mutation, a `gh api` request besides a GET, a subcommand of GH_WRITES. `epc agent setup`,
+`epc doctor --fix`, `epc repo add --fork` and `epc clone --fork`, the user's, block everywhere.
+Scope: an agent's mistakes; a command written to get around the guard is out of scope, and the
+remote's ruleset and PR review are the backstop.
 """
 
 import json
@@ -164,6 +165,8 @@ DISCARD_FIXES = {"feature": "its uncommitted work is the user's to move or disca
 USER_FILES = "the files are the user's to delete"
 CLEAN_FIXES = {"feature": USER_FILES, "peer": USER_FILES, OTHERWISE: "list the files with git clean -n"}
 WORKTREE_FIX = "run epc worktree add <branch>"
+CHECKOUT_FIX = ("read the pull request with epc pr view <n> or gh pr diff <n>; take its feature over with "
+                "epc worktree add <branch> --take only at the user's word")
 BASE_FIX = "run epc worktree merge <feature> [<base>]"
 PEER_FIX = "run epc worktree add <branch> --repo <repo>"
 BRANCH_FIXES = {"peer": PEER_FIX, OTHERWISE: WORKTREE_FIX}
@@ -171,9 +174,11 @@ PULL_FIX = {"primary": "run git pull --ff-only", "peer": PEER_FIX, OTHERWISE: BA
 READY = "epc pr ready <n>"
 CHECKOUT_REASON = "switches this checkout to a pull request's branch"
 NO_APP_REASON = "writes to the host, which takes the agents' app"
-COMMENTS_REASON = "shows comments by authors without write access"
+COMMENTS_REASON = "shows comments without their authors' tiers (core, team, community)"
 MERGE_REASON = "without --ff-only can make a merge commit"
 SETUP_BLOCK = "epc agent setup creates an app on the user's GitHub account; ask the user to run it"
+FORK_BLOCK = ("{} makes and sets up a fork on the user's GitHub account with the user's token; ask the user "
+              "to run it")
 DOCTOR_FIX_BLOCK = ("epc doctor --fix changes repository settings on the host, the user's; ask the user to run "
                     "it in a terminal outside the agent session")
 
@@ -191,8 +196,8 @@ RULES = (
          f"add --draft; {READY} marks it ready", unless=("-d", "--draft", "--dry-run")),
     Rule("gh pr view", (), EVERY, COMMENTS_REASON, "run epc pr view <n>", match=reads_comments),
     Rule("gh issue view", (), EVERY, COMMENTS_REASON, "run epc issue view <n>", match=reads_comments),
-    Rule("gh pr checkout", (), EVERY, CHECKOUT_REASON, WORKTREE_FIX),
-    Rule("gh co", (), EVERY, CHECKOUT_REASON, WORKTREE_FIX),
+    Rule("gh pr checkout", (), EVERY, CHECKOUT_REASON, CHECKOUT_FIX),
+    Rule("gh co", (), EVERY, CHECKOUT_REASON, CHECKOUT_FIX),
     Rule("git worktree remove", (), EVERY, "discards the removed checkout's uncommitted work",
          "run epc worktree remove <branch> or <task>",
          match=removes_checkout),
@@ -702,6 +707,17 @@ def agent_setup(args):
     return epc_command(args)[:2] == ["agent", "setup"]
 
 
+def user_fork(args):
+    """The command `epc <args>` runs where it takes the user's fork, `epc repo add --fork` or
+    `epc clone --fork`; None for another."""
+    words = epc_command(args)
+    options = words[:words.index("--")] if "--" in words else words
+    for command in (["repo", "add"], ["clone"]):
+        if words[:len(command)] == command and "--fork" in options:
+            return " ".join(["epc", *command, "--fork"])
+    return None
+
+
 def doctor_fix(args):
     """Whether `epc <args>` runs epc doctor --fix."""
     words = epc_command(args)
@@ -836,6 +852,8 @@ def judge(words, here, stack, checkouts):
     runs_in = None if placed else here
     if name == "epc" and agent_setup(words[1:]) and not HELP.intersection(words[1:]):
         return SETUP_BLOCK, here, stack
+    if name == "epc" and user_fork(words[1:]) and not HELP.intersection(words[1:]):
+        return FORK_BLOCK.format(user_fork(words[1:])), here, stack
     if name == "epc" and doctor_fix(words[1:]) and not HELP.intersection(words[1:]):
         return DOCTOR_FIX_BLOCK, here, stack
     if name in SHELLS:

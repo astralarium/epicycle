@@ -6,7 +6,7 @@ section(lines, name) finds a section by its heading; with_section(body, name, li
 body's section; pending(body), boxes(body), put_need(body, name, text), put_first(body, lines),
 ready_line(after, approve), put_ready(body, line) and check_need(body, name) read and edit
 Needs attention; put_decision(body, name, text, topic) writes a Decision; held_decisions(body)
-reads them.
+reads them; normalised(body) compares two bodies.
 
 Environment: none.
 """
@@ -55,6 +55,12 @@ def lines_of(body):
     """(the body's lines, its newline): \\r\\n where the body holds one."""
     newline = "\r\n" if "\r\n" in body else "\n"
     return body.replace("\r\n", "\n").split("\n"), newline
+
+
+def normalised(body):
+    """The body with \\n line endings and no trailing whitespace on a line or at its end, as two bodies
+    compare after the host's round trip."""
+    return "\n".join(line.rstrip() for line in body.replace("\r\n", "\n").replace("\r", "\n").split("\n")).rstrip()
 
 
 def unfenced(lines):

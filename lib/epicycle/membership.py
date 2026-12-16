@@ -1,9 +1,9 @@
 """Which PRs belong to a feature issue: a PR's `- Closes #<n>` line and the items names refer to.
 
-A feature is one repo: a PR of the branch's head in the issue's repo by a trusted author belongs to
+A feature is one repo: a PR of the branch's head in the issue's repo by a core author belongs to
 the open feature while it is open; a closed PR belongs where its Closes line, the body's opening line
 `- Closes #<n>`, or a `- Feature:` line of an older PR names the issue.
-A patch's PR, its branch's before the branch has an issue, is its open PR by a trusted author, or
+A patch's PR, its branch's before the branch has an issue, is its open PR by a core author, or
 a closed or merged one whose head is still the branch's head: a reused branch name gets a new PR.
 
 Usage: belongs(session, pull, issue); patch_pull(session, pulls, head); feature_named(pull);
@@ -50,7 +50,7 @@ def feature_named(pull):
 
 
 def belongs(session, pull, issue):
-    """Whether the PR of the head of issue's branch in issue's repo, by a trusted author, belongs to
+    """Whether the PR of the head of issue's branch in issue's repo, by a core author, belongs to
     issue: open while issue is, or its Closes or Feature line naming issue."""
     if pull.state in ("open", "draft"):
         return issue.state == "open" and session.trusted_open(pull)

@@ -17,9 +17,19 @@ recorded round.
 The comment opens with the record as JSON in an HTML comment: each round's ranges and findings by
 ID, kind, tier, location and ruling. Then it shows the rounds, earlier rounds' findings by ID,
 location and ruling and the last round's in full, each finding's text fenced, which epc reads back.
-A record counts where an author with write access wrote it. A task review sets the task's line
-`Review <n> (`<task branch>`)`; a patch's task review has no record: its feature review sits on its
-PR. epc pr ready reads the records and the head commit's marked blocks (ready_gates).
+A record counts where a core author wrote it.
+
+A feature's task reviews share one record comment on its feature issue: its JSON holds each task's
+record by task, `{"tasks": {"<task>": {"rounds": […]}}}`, then `### Task reviews` and a part
+`#### Task review of <task>` per task in task order, each shown as a review's comment shows it. A
+task's record that would pass the host's LIMIT there moves to a record comment newer than its own
+with room, else to a new one, written before the old copy goes; each write drops the task from every
+other record comment. A task's record is the newest a core author's comment holds, a task's own comment
+`{"review": "<task>", …}`, written before, included and left unedited. In a workspace, writes of a
+feature's record comments run one at a time under a lock in the git directory of its repo. A task
+review sets the task's line `Review <n> (`<task branch>`)`; a patch's task review has no record: its
+feature review sits on its PR. epc pr ready reads the records and the head commit's marked blocks
+(ready_gates).
 
 Usage: epc review record (<item> | <task> [<branch>]) (--senior <file> | --worker <file>)...
        epc review record (<item> | <task>) --round <n> --file <rulings>
@@ -28,6 +38,8 @@ Usage: epc review record (<item> | <task> [<branch>]) (--senior <file> | --worke
 Environment: those of epicycle.provider.
 """
 
+import contextlib
+import fcntl
 import json
 import re
 import shlex
@@ -61,6 +73,11 @@ OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 PASSING = ("overruled", "the user's")
 # The longest comment the host takes, in characters.
 LIMIT = 65536
+# The heading of a feature's record comment of task reviews, and the opening of each task's part.
+SHEET = "### Task reviews"
+PART = "#### Task review of "
+# The lock file, in the git directory of a feature's repo, held across writes of its record comments.
+LOCK = "epc-review-lock"
 
 
 @dataclass
@@ -87,6 +104,7 @@ class Review:
     branch: str = None  # the task's feature branch
     fix: str = None  # the feature issue as a fix names it
     sources: list = field(default_factory=list)  # the items whose Decisions the review reads
+    primary: Path = None  # a task review's primary checkout
 
     @property
     def label(self):
@@ -190,20 +208,76 @@ def valid(data):
         for held in rounds)
 
 
-def held_record(review):
-    """(the comment's id, the record, the comment's text) of review by a trusted author, the last
-    one; (None, None, None)."""
-    session, holder, found = review.session, review.holder, (None, None, None)
+@dataclass
+class Sheet:
+    """A feature's record comment of task reviews."""
+
+    id: int
+    at: int  # its place among the item's comments
+    records: dict  # task -> its record, {"rounds": […]}
+    parts: dict  # task -> its part of the comment's text, from its heading on
+
+
+def task_order(task):
+    match = TASK.fullmatch(task)
+    return match["repo"], tuple(map(int, match["number"].split(".")))
+
+
+def sheet_of(data, text):
+    """(records, parts) of a feature's record comment of task reviews holding data and text; None for
+    another comment."""
+    held = data.get("tasks") if isinstance(data, dict) else None
+    if not isinstance(held, dict) or not all(TASK.fullmatch(task) and valid(record) for task, record in held.items()):
+        return None
+    lines = body.lines_of(text)[0]
+    heads = [index for index in body.unfenced(lines) if lines[index].startswith(PART)]
+    parts = {}
+    for at, start in enumerate(heads):
+        stop = heads[at + 1] if at + 1 < len(heads) else len(lines)
+        parts[lines[start][len(PART):].strip()] = "\n".join(body.trimmed(lines[start:stop]))
+    return held, parts
+
+
+def comments(review):
+    """(comment, its record's JSON) of each record comment on review's item by a core author, in
+    order."""
+    session, holder = review.session, review.holder
     for comment in session.pages(session.host.comments_url(holder.repo, holder.number)):
-        text = comment.get("body") or ""
-        match = RECORD.match(text)
+        match = RECORD.match(comment.get("body") or "")
         try:
             data = json.loads(match.group(1)) if match else None
         except ValueError:
             continue
-        if valid(data) and data.get("review") == review.key \
-                and session.trusted(holder.repo, provider.login(comment.get("user"))):
-            found = comment.get("id"), data, text
+        if isinstance(data, dict) and session.trusted(holder.repo, provider.login(comment.get("user"))):
+            yield comment, data
+
+
+def task_records(review):
+    """(the Sheets on the feature issue of review, a task review, in order; the task's record in the
+    newest comment holding it: (its Sheet, None for a task's own comment; the comment's id; the
+    record; the text holding its rounds; the comment's place), each None for none)."""
+    sheets, found = [], (None, None, None, None, None)
+    for at, (comment, data) in enumerate(comments(review)):
+        text = comment.get("body") or ""
+        held = sheet_of(data, text)
+        if held:
+            sheets.append(Sheet(comment.get("id"), at, *held))
+            if review.key in held[0]:
+                found = sheets[-1], comment.get("id"), held[0][review.key], held[1].get(review.key, ""), at
+        elif valid(data) and data.get("review") == review.key:
+            found = None, comment.get("id"), data, text, at
+    return sheets, found
+
+
+def held_record(review):
+    """(the comment's id, the record, the text holding its rounds) of review by a core author, the
+    last one; (None, None, None)."""
+    if review.task:
+        return task_records(review)[1][1:4]
+    found = None, None, None
+    for comment, data in comments(review):
+        if valid(data) and data.get("review") == review.key:
+            found = comment.get("id"), data, comment.get("body") or ""
     return found
 
 
@@ -251,12 +325,23 @@ def ranges(held):
     return ", ".join(f"{span['repo']} `{short(span['from'])}..{short(span['to'])}`" for span in spans)
 
 
-def rendered(review, rounds, texts):
-    """The comment of review's record holding rounds, texts the last round's findings' texts."""
-    data = {"review": review.key, "rounds": rounds}
+def marked(data):
+    """The opening line of a record comment holding data."""
     encoded = json.dumps(data, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e")
-    title = f"Task review of {review.key}" if review.task else TITLES[review.key]
-    lines = [f"<!-- epc-review {encoded} -->", f"### {title}"]
+    return f"<!-- epc-review {encoded} -->"
+
+
+def rendered(review, rounds, texts):
+    """The comment of review's record, a feature's or an epic's, holding rounds, texts the last
+    round's findings' texts."""
+    return marked({"review": review.key, "rounds": rounds}) + "\n" + shown(f"### {TITLES[review.key]}", rounds, texts)
+
+
+def shown(title, rounds, texts):
+    """The text showing rounds under the line title, texts the last round's findings' texts, empty for
+    none."""
+    texts = texts or [""] * (len(rounds[-1]["findings"]) if rounds else 0)
+    lines = [title]
     for number, held in enumerate(rounds, 1):
         lines += ["", f"Round {number}, {ranges(held)}:", ""]
         if not held["findings"]:
@@ -273,13 +358,43 @@ def rendered(review, rounds, texts):
     return "\n".join(body.trimmed(lines)) + "\n"
 
 
-def comment_text(review, rounds, texts, paths):
-    """The record's comment; refuses one past the host's LIMIT, naming the files at paths."""
-    text = rendered(review, rounds, texts)
+def bounded(review, text, paths):
+    """text, a comment holding review's record alone; refuses one past the host's LIMIT, naming the
+    files at paths."""
     if len(text) > LIMIT:
         raise Failure(f"the record of the {review.label} would run to {len(text)} characters, past the host's {LIMIT}; "
                       f"shorten {', '.join(map(str, paths))} and rerun")
     return text
+
+
+def sheet_text(records, parts):
+    """A feature's record comment of task reviews holding records, each task's part from parts."""
+    order = sorted(records, key=task_order)
+    lines = [marked({"tasks": {task: records[task] for task in order}}), SHEET]
+    for task in order:
+        lines += ["", parts.get(task) or shown(f"{PART}{task}", records[task]["rounds"], []).rstrip("\n")]
+    return "\n".join(lines) + "\n"
+
+
+def placed(review, sheets, home, at, rounds, texts, paths):
+    """The writes, each (a comment's id, None for a new comment; its text), putting the record of
+    review, a task review, holding rounds into home, the Sheet holding it, else into the newest Sheet
+    of sheets past at, the place of the comment holding it, with room, else a new comment; then
+    dropping it from each other Sheet. Refuses a record past the host's LIMIT alone, naming the files
+    at paths."""
+    key, record = review.key, {"rounds": rounds}
+    part = shown(f"{PART}{key}", rounds, texts).rstrip("\n")
+    alone = bounded(review, sheet_text({key: record}, {key: part}), paths)
+
+    def joined(sheet):
+        return sheet_text({**sheet.records, key: record}, {**sheet.parts, key: part})
+
+    target = home if home and len(joined(home)) <= LIMIT else next(
+        (sheet for sheet in reversed(sheets) if (at is None or sheet.at > at) and len(joined(sheet)) <= LIMIT), None)
+    writes = [(target.id, joined(target)) if target else (None, alone)]
+    return writes + [(sheet.id, sheet_text({task: held for task, held in sheet.records.items() if task != key},
+                                           sheet.parts))
+                     for sheet in sheets if sheet is not target and key in sheet.records]
 
 
 def write(review, comment, text):
@@ -288,6 +403,19 @@ def write(review, comment, text):
         session.comment(holder.repo, holder.number, text)
     else:
         session.edit_comment(holder.repo, comment, text)
+
+
+@contextlib.contextmanager
+def locked(review):
+    """Holds the lock on the record comments of the feature of review, a task review; nothing for
+    another review."""
+    if not review.task:
+        yield
+        return
+    folder = review.primary / git("rev-parse", "--git-common-dir", cwd=review.primary)
+    with open(folder / LOCK, "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
 
 
 def repo_of(ws, own):
@@ -338,7 +466,8 @@ def task_review(ws, task, branch, ranged):
     session, issue, titled = tracking.feature_issue(ws, repo, layout.task_issue(task), command=None)
     tasks.titled_refusal(issue, task, titled, branch)
     fix = tracking.fix_item(ws, issue)
-    review = Review(session, issue, task, task, task=task, branch=titled, fix=fix, sources=[issue])
+    review = Review(session, issue, task, task, task=task, branch=titled, fix=fix, sources=[issue],
+                    primary=layout.path(ws, repo))
     if not ranged:
         return review
     if landed(review):
@@ -462,9 +591,9 @@ def item_review(ws, text, cwd, command, ranged=True):
     item = items.fix_item(held, cwd)
     if not session.trusted(own, held.author):
         shown = "pr (fork)" if held.fork else held.kind
-        raise Failure(f"{held.reference} {shown} {held.state} {held.author}: opened by an author without write "
-                      f"access; epc reads no review there: name a writer's feature issue, PR or epic: "
-                      f"epc review {command} <n>")
+        raise Failure(f"{held.reference} {shown} {held.state} {held.author}: opened by an author outside the "
+                      f"core tier; epc reads no review there: name a feature issue, PR or epic you or a writer "
+                      f"opened: epc review {command} <n>")
     rounds = command == "record" and ranged
     if held.kind == "pr":
         if rounds and held.state not in ("open", "draft", "merged"):
@@ -507,6 +636,18 @@ def last_heads(rounds):
     return {span["repo"].lower(): span["to"] for held in rounds for span in held["ranges"]}
 
 
+def reached(primary, reviewed, head):
+    """reviewed, the head a recorded range reached, where head holds it in the repo of primary; else None, as
+    for a task taken from another workspace."""
+    return reviewed if reviewed and worktree.is_ancestor(primary, reviewed, head) else None
+
+
+def since(span, heads):
+    """Where span's range starts: the head heads, of last_heads, recorded for its repo where span's head holds it;
+    else span's start."""
+    return reached(span.primary, heads.get(span.repo.lower()), span.head) or span.start
+
+
 def record(item, outputs=(), files=(), branch=None, round_number=None, cwd=None, out=sys.stdout):
     """Records a review round of item from the reviewer outputs, each (tier, path), or with
     round_number the rulings of files on that round. The exit status."""
@@ -522,38 +663,60 @@ def record(item, outputs=(), files=(), branch=None, round_number=None, cwd=None,
     found = None if ruled is not None else [finding for tier, path in outputs for finding in findings(tier, path)]
     try:
         review = located(ws, item, branch, cwd, ranged=ruled is None)
-        comment, data, text = held_record(review)
-        rounds = data["rounds"] if data else []
-        texts = last_texts(text, rounds) if rounds else []
-        where = review.holder.reference
-        if ruled is not None:
-            rule(ws, review, rounds, round_number, ruled)
-            write(review, comment, comment_text(review, rounds, texts, files))
-            listed = ", ".join(f"F{number} {ruling}" for number, (ruling, _) in sorted(ruled.items()))
-            print(f"{where} {review.label}, round {round_number}: {listed}", file=out)
-            return 0
-        heads = last_heads(rounds)
-        spans = [{"repo": span.repo, "from": heads.get(span.repo.lower(), span.start), "to": span.head}
-                 for span in review.spans]
-        moved = [span for span in spans if span["from"] != span["to"]]
-        if rounds and not moved:
-            return unchanged(review, rounds, texts, found, out)
-        held = {"ranges": moved or spans,
-                "findings": [{name: finding[name] for name in ("kind", "tier", "own", "at")} for finding in found]}
-        rounds = [{**past, "findings": [{name: finding[name] for name in ("kind", "at", "ruling", "reason")
-                                        if name in finding}
-                                        for finding in past["findings"]]} for past in rounds] + [held]
-        written = comment_text(review, rounds, [finding["text"] for finding in found], [path for _, path in outputs])
-        if review.task:
-            status = f"Review {len(rounds)} (`{task_branch(review.branch, review.task)}`)"
-            tasks.write(review.session, review.holder,
-                        items.Edit(None, tasks.with_status, where, review.task, review.fix, status, "review"))
-            print(f"{where} task {review.task}: {status}", file=out)
-        write(review, comment, written)
-        print(f"{where} {review.label}, round {len(rounds)} ({ranges(held).replace('`', '')}): {counts(found)}",
-              file=out)
+        with locked(review):
+            return recorded(ws, review, outputs, files, found, ruled, round_number, out)
     except provider.HostError as error:
         raise Failure(f"{error}; rerun once the host answers") from None
+
+
+def recorded(ws, review, outputs, files, found, ruled, round_number, out):
+    """Records the round of found, the findings of outputs, or the rulings ruled of files on round
+    round_number, in the record of review. The exit status."""
+    sheets, home, at, comment = [], None, None, None
+    if review.task:
+        sheets, (home, _, data, text, at) = task_records(review)
+    else:
+        comment, data, text = held_record(review)
+    rounds = data["rounds"] if data else []
+    texts = last_texts(text, rounds) if rounds else []
+    where = review.holder.reference
+
+    def writes(rounds, texts, paths):
+        if review.task:
+            return placed(review, sheets, home, at, rounds, texts, paths)
+        return [(comment, bounded(review, rendered(review, rounds, texts), paths))]
+
+    if ruled is not None:
+        rule(ws, review, rounds, round_number, ruled)
+        for target, written in writes(rounds, texts, files):
+            write(review, target, written)
+        listed = ", ".join(f"F{number} {ruling}" for number, (ruling, _) in sorted(ruled.items()))
+        print(f"{where} {review.label}, round {round_number}: {listed}", file=out)
+        return 0
+    heads = last_heads(rounds)
+    spans = [{"repo": span.repo, "from": since(span, heads), "to": span.head} for span in review.spans]
+    moved = [span for span in spans if span["from"] != span["to"]]
+    if rounds and not moved:
+        if any(heads.get(span.repo.lower()) != span.head for span in review.spans):
+            starts = ", ".join(short(span.head) for span in review.spans)
+            raise Failure(f"the {review.label} holds no commit past its start, {starts}, and round {len(rounds)} "
+                          "reviewed commits off its branch; commit the work first")
+        return unchanged(review, rounds, texts, found, out)
+    held = {"ranges": moved or spans,
+            "findings": [{name: finding[name] for name in ("kind", "tier", "own", "at")} for finding in found]}
+    rounds = [{**past, "findings": [{name: finding[name] for name in ("kind", "at", "ruling", "reason")
+                                    if name in finding}
+                                    for finding in past["findings"]]} for past in rounds] + [held]
+    planned = writes(rounds, [finding["text"] for finding in found], [path for _, path in outputs])
+    if review.task:
+        status = f"Review {len(rounds)} (`{task_branch(review.branch, review.task)}`)"
+        tasks.write(review.session, review.holder,
+                    items.Edit(None, tasks.with_status, where, review.task, review.fix, status, "review"))
+        print(f"{where} task {review.task}: {status}", file=out)
+    for target, written in planned:
+        write(review, target, written)
+    print(f"{where} {review.label}, round {len(rounds)} ({ranges(held).replace('`', '')}): {counts(found)}",
+          file=out)
     return 0
 
 
@@ -592,9 +755,9 @@ def rule(ws, review, rounds, number, ruled):
 
 
 def decisions(session, item):
-    """The lines naming the Decisions of item, a trusted author's."""
+    """The lines naming the Decisions of item, a core author's."""
     if not session.trusted(item.repo, item.author):
-        return ["", f"Decisions of {item.reference}: left out, by an author without write access"]
+        return ["", f"Decisions of {item.reference}: left out, by an author outside the core tier"]
     lines = body.lines_of(item.body)[0]
     span = body.section(lines, "Decisions")
     held = body.trimmed(lines[span[0] + 1:span[1]]) if span else []
@@ -645,7 +808,7 @@ def view(item, cwd=None, out=sys.stdout):
         lines = [f"{review.holder.reference} {review.label}: {items.plural(len(rounds), 'round')} recorded"]
         for span in review.spans:
             named = "" if len(review.spans) == 1 else f" of {span.repo}"
-            lines.append(f"range{named}: {short(heads.get(span.repo.lower(), span.start))}..{short(span.head)}")
+            lines.append(f"range{named}: {short(since(span, heads))}..{short(span.head)}")
         lines += round_lines(rounds, text)
         for source in review.sources:
             lines += decisions(review.session, source)

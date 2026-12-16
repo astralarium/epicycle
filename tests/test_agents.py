@@ -92,9 +92,17 @@ PLAN_BLOCKING = {
     "a missing or wrong !": "a missing or wrong `!`;",
     "an unmarked foundational change":
         "a foundational change unmarked before or after the next release in its task's Interface field;",
+    "a Depends on leaving out a bearing feature or setting an unsupported point":
+        "a `Depends on` that leaves out an open feature bearing on the feature, or sets a point its entry leaves "
+        "unsupported;",
+    "a task building on another's work without it in its Waits for, or a Waits for disagreeing with Depends on":
+        "a task building on another's work without it in its Waits for, or a Waits for disagreeing with its "
+        "feature's `Depends on`;",
     "a Base in another repo or without a dependency":
         "a Base naming a feature of another repo, or one the plan shows no dependency on;",
     "contradicting issues": "issues contradicting each other or a Decision;",
+    "a stale open feature":
+        "an open feature the change leaves stale: a Decision or task the change makes wrong or incomplete;",
     "an open choice": "an open choice deciding a task.",
 }
 
@@ -119,9 +127,33 @@ PLANNER_DUTIES = {
         r"interface, else \"after\"",
     "names each goal condition in the acceptance tests, negatives included":
         r"A task's acceptance tests name each condition its goal states, negatives included",
-    "bases a feature on a feature of its repo, else its repo's base branch":
-        r"A feature's Base names a feature of its repo it depends on, else its repo's base branch, so independent "
-        r"features run in parallel",
+    "bases a feature on a feature of its repo whose unmerged work it builds on, else its repo's base branch":
+        r"A feature's Base names a feature of its repo whose unmerged work it builds on, else its repo's base branch, "
+        r"so independent features run in parallel\.",
+    "stacks one line on the other where a feature builds on two unmerged lines":
+        r"Where a feature builds on two unmerged lines, stack one line on the other, so one branch holds both, and say "
+        r"so in the stacked line's `Depends on`\.",
+    "writes each feature's Depends on":
+        r"Each feature holds the Decision `Depends on`: one entry for each open feature that bears on it, in any repo "
+        r"of the epic, its Base or not,",
+    "judges dependence by what the work builds on and would redo":
+        r"Judge dependence by what the work builds on and what a change there would make it redo: a shared file alone "
+        r"is no dependence, and a change in a separate file can be one\.",
+    "lists in a task's Waits for each task whose work it builds on":
+        r"A task that builds on another's work, in its feature or another, lists that task in its Waits for;",
+    "writes into each task's Waits for the task points its feature's Depends on sets for it":
+        r"each task's Waits for holds the named tasks of each point its feature's `Depends on` sets for it\.",
+    "names a sibling feature's task by its branch and number":
+        r"A feature file names a task of a sibling feature planned in the same pass `` `<branch>` task <k> ``\.",
+    "re-judges a Depends on given a change":
+        r"## Re-judgement Given a feature, its `Depends on` and a change to a feature it names, write the Decision's "
+        r"text alone to the file the brief names, each entry confirmed or changed and judged through the named "
+        r"feature's last task\. Return each task of the feature the change makes wrong\.",
+    "weighs another orchestrator's re-plans when picking a point in its feature":
+        r"Another orchestrator's `epc task edit` shows in no state the host holds: weigh that when you pick a point in "
+        r"a feature another orchestrator owns\.",
+    "names a sibling feature in a Depends on by its branch":
+        r"A feature file holds its `Depends on`, an entry naming a sibling feature by its branch alone\.",
     "writes each issue file as a title line, a blank line and a standing-alone body":
         r"write one file per issue .*: the title line, a blank line, the body\. "
         r"- A body stands alone: it names no plan file or plan section\.",
@@ -241,6 +273,20 @@ class AgentsTest(unittest.TestCase):
             with self.subTest(duty=pattern):
                 self.assertNotRegex(text, pattern)
 
+    def test_the_reviewer_agent_checks_an_unmanaged_repos_commit_messages_and_pr_text_against_its_conventions_note(self):
+        text = flat(body(REVIEWER))
+        self.assertIn("- In an unmanaged repo, check commit messages and PR text against its conventions note, "
+                      "`<ws>/.notes/unmanaged/<repo>.md`, leaving out the rules the user's items hold: sign-off, CLA.",
+                      text)
+
+    def test_the_reviewer_agent_blocks_a_conventions_note_rule_the_host_enforces_or_its_guide_template_or_default_branchs_files_state_and_advises_on_one_from_the_history_alone(self):
+        text = flat(body(REVIEWER))
+        blocking = text[text.index("**Blocking**, one of:"):text.index("**Advisory**")]
+        self.assertIn("- a commit message or PR text breaking a rule of an unmanaged repo's conventions note that its "
+                      "host enforces or its guide, template or default branch's files state;", blocking)
+        advisory = text[text.index("**Advisory**"):text.index("Each finding carries evidence")]
+        self.assertIn("test clarity, a conventions-note rule from the history alone.", advisory)
+
     def test_no_agent_restates_a_rule_of_the_conventions_block(self):
         rules = runs(CONVENTIONS.read_text(encoding="utf-8"))
         self.assertTrue(rules)
@@ -287,9 +333,20 @@ class AgentsTest(unittest.TestCase):
     def test_the_reviewer_agent_blocks_a_foundational_change_unmarked_before_or_after_the_release(self):
         self.assertPlanBlocking("an unmarked foundational change")
 
+    def test_the_reviewers_plan_mode_blocks_a_depends_on_that_leaves_out_an_open_feature_bearing_on_the_feature_or_sets_a_point_its_entry_leaves_unsupported(self):
+        self.assertPlanBlocking("a Depends on leaving out a bearing feature or setting an unsupported point")
+
     def test_the_reviewers_plan_mode_reads_the_release_marks_from_the_feature_issues(self):
         self.assertPlanBlocking("an unmarked foundational change")
         self.assertPlannerDuty("writes a foundational change's release mark into its task's Interface field")
+
+    def test_the_reviewers_plan_mode_blocks_a_task_building_on_anothers_work_without_it_in_its_waits_for(self):
+        self.assertPlanBlocking(
+            "a task building on another's work without it in its Waits for, or a Waits for disagreeing with Depends on")
+
+    def test_the_reviewers_plan_mode_blocks_a_waits_for_disagreeing_with_its_features_depends_on(self):
+        self.assertPlanBlocking(
+            "a task building on another's work without it in its Waits for, or a Waits for disagreeing with Depends on")
 
     def test_the_reviewer_agent_blocks_a_base_naming_a_feature_the_plan_shows_no_dependency_on(self):
         self.assertPlanBlocking("a Base in another repo or without a dependency")
@@ -299,6 +356,9 @@ class AgentsTest(unittest.TestCase):
 
     def test_the_reviewer_agent_blocks_issues_contradicting_each_other_or_a_decision_and_an_open_choice_deciding_a_task(self):
         self.assertPlanBlocking("contradicting issues", "an open choice")
+
+    def test_the_reviewers_plan_mode_blocks_on_an_open_feature_the_change_leaves_stale(self):
+        self.assertPlanBlocking("a stale open feature")
 
     def test_the_reviewer_agent_classifies_wording_task_split_and_naming_as_advisory(self):
         self.assertIn("**Advisory**: wording, task split, naming.", self.plan_mode())
@@ -329,8 +389,56 @@ class AgentsTest(unittest.TestCase):
     def test_the_planner_agent_names_each_condition_of_a_tasks_goal_in_its_acceptance_tests_negatives_included(self):
         self.assertPlannerDuty("names each goal condition in the acceptance tests, negatives included")
 
-    def test_the_planner_agent_bases_a_feature_on_a_feature_of_its_repo_else_its_repos_base_branch(self):
-        self.assertPlannerDuty("bases a feature on a feature of its repo, else its repo's base branch")
+    def test_the_planner_agent_bases_a_feature_on_a_feature_of_its_repo_whose_unmerged_work_it_builds_on_else_on_its_repos_base_branch(self):
+        self.assertPlannerDuty(
+            "bases a feature on a feature of its repo whose unmerged work it builds on, else its repo's base branch")
+        self.assertNotIn("a feature of its repo it depends on", flat(body(PLANNER)))
+
+    def test_the_planner_agent_stacks_one_line_on_the_other_where_a_feature_builds_on_two_unmerged_lines_and_says_so_in_the_stacked_lines_depends_on(self):
+        self.assertPlannerDuty("stacks one line on the other where a feature builds on two unmerged lines")
+
+    def test_the_planner_agent_writes_each_features_depends_on_each_open_feature_that_bears_on_it_what_of_that_feature_the_point_its_tasks_and_its_feature_review_wait_for_and_the_task_it_was_judged_through(self):
+        self.assertPlannerDuty("writes each feature's Depends on")
+        text = flat(body(PLANNER))
+        self.assertIn("reading `<branch> (#<n>): <what of that feature this one builds on, or would redo if it "
+                      "changed>. Tasks wait for <point>; the feature review waits for <point>. Judged through its "
+                      "task <k>.`", text)
+        self.assertIn("An entry gives some tasks a point of their own where they differ: `<task> waits for <point>`.",
+                      text)
+        self.assertIn("`<k>` numbers the named feature's tasks; `Judged through` holds its last task.", text)
+
+    def test_the_planner_agent_takes_each_point_from_nothing_named_tasks_landed_the_pr_ready_and_the_merge(self):
+        self.assertIn("A point is one of: nothing; its tasks `<k>`, named, landed; its PR ready; its merge.",
+                      flat(body(PLANNER)))
+
+    def test_the_planner_agent_writes_no_open_feature_for_a_feature_nothing_bears_on(self):
+        self.assertIn("A feature nothing bears on holds `No open feature.`", flat(body(PLANNER)))
+
+    def test_the_planner_agent_judges_dependence_by_what_the_work_builds_on_and_would_redo_a_shared_file_alone_being_none(self):
+        self.assertPlannerDuty("judges dependence by what the work builds on and would redo")
+
+    def test_the_planner_agent_lists_in_a_tasks_waits_for_each_task_whose_work_it_builds_on_in_its_feature_or_another(self):
+        self.assertPlannerDuty("lists in a task's Waits for each task whose work it builds on")
+
+    def test_the_planner_agent_writes_into_each_tasks_waits_for_the_task_points_its_features_depends_on_sets_for_it(self):
+        self.assertPlannerDuty("writes into each task's Waits for the task points its feature's Depends on sets for it")
+
+    def test_the_planner_agent_names_a_sibling_features_task_in_a_feature_file_by_the_siblings_branch_and_the_tasks_number(self):
+        self.assertPlannerDuty("names a sibling feature's task by its branch and number")
+
+    def test_the_planner_agent_holds_no_rule_naming_a_tasks_waits_in_its_goal(self):
+        text = flat(body(PLANNER))
+        self.assertNotIn("in its Goal", text)
+        self.assertNotIn("starts once", text)
+
+    def test_the_planner_agent_re_judges_a_depends_on_given_a_change_returning_the_decisions_text_and_each_task_the_change_makes_wrong(self):
+        self.assertPlannerDuty("re-judges a Depends on given a change")
+
+    def test_the_planner_agent_weighs_another_orchestrators_re_plans_the_host_shows_nowhere_when_it_picks_a_point_in_that_orchestrators_feature(self):
+        self.assertPlannerDuty("weighs another orchestrator's re-plans when picking a point in its feature")
+
+    def test_the_planner_agent_names_a_sibling_feature_in_a_depends_on_by_its_branch(self):
+        self.assertPlannerDuty("names a sibling feature in a Depends on by its branch")
 
     def test_the_planner_agent_writes_each_issue_file_as_a_title_line_a_blank_line_and_a_body_standing_alone_its_tasks_numbered_n_1_and_on(self):
         for duty in ("writes each issue file as a title line, a blank line and a standing-alone body",

@@ -520,12 +520,6 @@ class EpicycleTest(KitTest):
             self.assertIn(named, result.stderr)
         self.assertIn("epc doctor: 2 failed", result.stderr)
 
-    def test_epc_check_exits_non_zero_naming_epc_doctor(self):
-        path = self.consumer()
-        result = self.epc(path, "check", ok=False)
-        self.assertEqual((result.returncode, result.stdout), (1, ""))
-        self.assertEqual(result.stderr, "epc check: renamed; run epc doctor\n")
-
     def test_doctor_names_each_invalid_config(self):
         path = self.consumer()
         cases = {

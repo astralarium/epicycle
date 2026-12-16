@@ -19,6 +19,11 @@ Use `epc setup` to set up this folder
 Setup makes that folder the workspace by default, adds the repos you name and adopts the
 epicycle workflow in those you pick.
 
+For a repo you contribute to through a fork, work in your fork: `epc clone --fork <url>` builds a
+workspace from your fork of the repo at `<url>`, and `epc repo add --fork <url>` adds it to a
+workspace. Each makes the fork where you hold none and lists `<url>` as its upstream. Run them
+yourself: they write to GitHub with your token, and the guard blocks agents.
+
 ## Usage
 
 Open sessions at the workspace folder and prompt the agent as normal. It uses the epicycle
@@ -36,9 +41,13 @@ missing entry and a lock that refuses.
 
 Pull requests show the state of work:
 
-- Draft PR, unassigned: agents are working;
-- Ready PR: ready to merge;
+- Draft PR, unassigned: agents are working; its Needs attention lists the questions they hold, each
+  with the default they work on;
+- Ready PR, your review requested: ready to merge;
 - PR or issue assigned to you: something needs attention.
+
+Watch each repo on Participating and @mentions: GitHub then notifies you of each assignment and
+review request.
 
 Agents act on GitHub as your app, which `epc agent setup` creates: its bot authors their commits,
 issues, PRs and comments, you the commits' committer. Each other place running agents takes its
@@ -47,6 +56,10 @@ own app:
 - a second workspace: run `epc agent setup <name>` and follow what it prints;
 - a cloud environment: run `epc agent setup <name>` on your machine and give the environment
   the secrets `EPICYCLE_APP`, the app's ID, and `EPICYCLE_APP_KEY`, its key's text.
+
+A feature belongs to the place whose agent starts it. Where several places share an epic, tell the
+agents at each place which one leads it: the lead plans it. To move a feature, ask the agent at the
+new place to take it over; the agent at the first place then stops.
 
 Workspace folder structure:
 
@@ -71,9 +84,9 @@ PRs through the merge box's bypass or `gh pr merge --merge`.
 | --------------------------------- | ------------------------------------------------ |
 | `epc setup`                       | Set up a folder as an epicycle workspace         |
 | `epc init`                        | Initialize an empty workspace                    |
-| `epc clone <url>…`                | Clone git repos into a new workspace             |
+| `epc clone [--fork] <url>…`       | Clone git repos into a new workspace             |
 | `epc convert`                     | Convert a checkout, or several, into a workspace |
-| `epc repo add <url>…`             | Add repos to the workspace                       |
+| `epc repo add [--fork] <url>…`    | Add repos to the workspace                       |
 | `epc sync`                        | Sync the workspace                               |
 | `epc install`                     | Install the epicycle workflow                    |
 | `epc update`                      | Update the epicycle workflow                     |
@@ -106,5 +119,6 @@ PRs through the merge box's bypass or `gh pr merge --merge`.
 | `epc agent setup`                 | Set up the agents' app on GitHub                 |
 | `epc agent token`                 | Print the token of the agents' app               |
 | `epc agent env`                   | Print the agent session's environment            |
+| `epc check`                       | Run the checkout's check in the check turn       |
 | `epc lock`                        | Run a command in the machine's check turn        |
 | `epc hook`, `epc guard`           | Run git hooks and agent guard                    |

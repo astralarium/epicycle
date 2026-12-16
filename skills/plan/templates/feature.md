@@ -12,10 +12,13 @@ Nothing: agents are working.
 ## Decisions
 
 - **<decision>.** <outcome>
+- **Depends on.** <`No open feature.`, else an entry for each open feature that bears on this one:>
+  - <branch> (#<n>): <what of that feature this one builds on, or would redo if it changed>. Tasks wait for <point>; the feature review waits for <point>. Judged through its task <k>.
 
 ## <repo>#N.1 <title>
 
 - **Goal**: <what the task achieves>
+- **Waits for**: <the tasks that land before it starts>
 - **Interface**: <what consumers see change>; <a foundational change: before or after the next release>
 - **Files**: <paths>
 - **Spec**: <spec sections and acceptance entries>

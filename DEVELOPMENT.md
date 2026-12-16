@@ -59,13 +59,14 @@ After editing a block in `blocks/`, copy its text between its markers in `AGENTS
 ## The consumer interface
 
 A workspace holds a project's repos and, in `.epicycle/<version>/`, each kit release they pin. A
-repo holding no `epicycle.json` is unmanaged: the workspace's entry for it holds its check and
-checkout commands. The workspace's `AGENTS.md`, which the harness writes, imports each repo's
-`AGENTS.md`, and the kit's `conventions` block where no repo's `AGENTS.md` holds it. `epc setup`
-makes the current folder the workspace by default and adopts the repos the user picks: per repo,
-it opens an adoption issue in the repo and commits an adoption task on the feature
-`chore/epicycle` holding `epc install`'s files and the repo's check; the deliver skill takes the
-feature from there.
+repo whose default branch holds no `epicycle.json` is unmanaged: it holds nothing for the kit, and
+the workspace's entry for it holds its check and checkout commands. The workspace's `AGENTS.md`,
+which the harness writes, imports the kit's `conventions` block where no repo's `AGENTS.md` holds
+it, then each repo's `AGENTS.md`, followed for an unmanaged repo by its conventions note,
+`<ws>/.notes/unmanaged/<repo>.md`, which the deliver skill writes. `epc setup` makes the current
+folder the workspace by default and adopts the repos the user picks: per repo, it opens an adoption
+issue in the repo and commits an adoption task on the feature `chore/epicycle` holding
+`epc install`'s files and the repo's check; the deliver skill takes the feature from there.
 
 Each user and machine holds one cache folder, `EPICYCLE_CACHE`, else `$XDG_CACHE_HOME/epicycle`,
 else `~/.cache/epicycle` (`cache_folder` in `lib/epicycle/layout.py`): the launcher's kit
@@ -108,12 +109,22 @@ Its interface holds for every v0.2.x kit and every later launcher:
 - A turn holds a whole-file `flock` on `lock/check`, exclusive in v0.2.0's launcher and shared at
   the least in a later one, taken before any lock of its own. `lock/holder` holds a line per turn
   held, `<branch> in <workspace>, since <YYYY-MM-DD HH:MM:SS>, pid <pid>`, each launcher writing
-  and removing its own line while it holds `lock/check`; a waiter opens both files without
-  truncating them.
+  its own line while it holds `lock/check`; a waiter opens both files without truncating them.
+- The command holds the turn through the descriptor of `lock/check` it inherits. Once the command
+  exits, the launcher removes its line and releases the turn, so a process the command leaves
+  running holds none. Where the launcher is killed, its line stays and the turn lasts until the
+  last process holding the descriptor exits; a waiting take then names `lsof`, else `fuser`, on
+  `lock/check`.
+- `epc` ends a check's or a landing commit's whole process tree at a termination or a hangup, as
+  `/proc/<pid>/stat` lists it where `/proc` exists, else `ps -A -o pid=,ppid=,stat=,lstart=`,
+  killing what is left at a second signal two seconds or more after the first, or 10 s on; under
+  a `ps` lacking those options and no `/proc`, and for a process `epc` cannot signal, those
+  processes run on outside the turn.
 - The command's environment holds the marker `EPICYCLE_TURN`, its value
   `<pid>:<the absolute real path of lock/check>`. A take finding the lock held runs its command at
   once, inside that turn, where a line of `lock/holder` holds the pid of a marker naming that lock
-  or of an ancestor of the take; every other take waits. A turn any launcher holds is one every
+  or of an ancestor of the take, or where the take holds the turn's descriptor; every other take
+  waits. A turn any launcher holds is one every
   launcher waits for and nests in.
 
 The launcher's own, free to change with it: the files a later launcher adds to `lock/`, the locks

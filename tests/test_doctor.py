@@ -130,6 +130,47 @@ class DoctorTest(KitTest):
                       result.stdout)
         self.assertNotIn(".epicycle/v0.9.0", result.stdout)
 
+    def test_epc_doctor_names_a_checkout_whose_gh_resolved_is_another_remote_s_with_its_fix(self):
+        path = self.consumer()
+        git("remote", "add", "upstream", "https://example.invalid/upstream.git", cwd=path)
+        git("config", "remote.upstream.gh-resolved", "base", cwd=path)
+        result = self.epc(path.parent.parent, "doctor", ok=False)
+        at = f"git -C {path.resolve()} config"
+        self.assertIn("epc doctor: main/consumer: gh's default repo is the remote upstream, and agents work in "
+                      f"origin; make it origin: {at} --unset-all remote.upstream.gh-resolved && "
+                      f"{at} remote.origin.gh-resolved base\n", result.stderr)
+
+    def test_epc_doctor_names_origin_s_gh_resolved_naming_another_repo_with_its_fix(self):
+        path = self.consumer()
+        git("config", "remote.origin.gh-resolved", "acme/proj", cwd=path)
+        result = self.epc(path.parent.parent, "doctor", ok=False)
+        self.assertIn("epc doctor: main/consumer: gh's default repo is acme/proj, from remote.origin.gh-resolved, "
+                      f"and agents work in origin; make it origin: git -C {path.resolve()} config "
+                      "remote.origin.gh-resolved base\n", result.stderr)
+
+    def test_epc_doctor_names_the_remote_gh_picks_among_several_holding_gh_resolved(self):
+        path = self.consumer()
+        for remote in ("fork", "github"):
+            git("remote", "add", remote, f"https://example.invalid/{remote}.git", cwd=path)
+            git("config", f"remote.{remote}.gh-resolved", "base", cwd=path)
+        git("config", "remote.origin.gh-resolved", "base", cwd=path)
+        result = self.epc(path.parent.parent, "doctor", ok=False)
+        at = f"git -C {path.resolve()} config"
+        self.assertIn("epc doctor: main/consumer: gh's default repo is the remote github, and agents work in "
+                      f"origin; make it origin: {at} --unset-all remote.github.gh-resolved && {at} --unset-all "
+                      f"remote.fork.gh-resolved && {at} remote.origin.gh-resolved base\n", result.stderr)
+
+    def test_epc_doctor_reads_ghs_default_repo_from_a_remote_named_upstream_as_gh_does(self):
+        path = self.consumer()
+        git("remote", "add", "Upstream", "https://example.invalid/upstream.git", cwd=path)
+        git("config", "remote.Upstream.gh-resolved", "base", cwd=path)
+        git("config", "remote.origin.gh-resolved", "base", cwd=path)
+        result = self.epc(path.parent.parent, "doctor", ok=False)
+        at = f"git -C {path.resolve()} config"
+        self.assertIn("epc doctor: main/consumer: gh's default repo is the remote Upstream, and agents work in "
+                      f"origin; make it origin: {at} --unset-all remote.Upstream.gh-resolved && "
+                      f"{at} remote.origin.gh-resolved base\n", result.stderr)
+
     def test_epc_doctor_names_a_missing_shim_in_a_repo_holding_epicycle_json(self):
         path = self.consumer()
         (path / ".git" / "hooks" / "pre-commit").unlink()
@@ -193,6 +234,34 @@ class DoctorTest(KitTest):
         (path / "CLAUDE.md").write_text("# Notes\n")
         result = self.epc(path.parent.parent, "doctor")
         self.assertNotIn("CLAUDE.md", result.stdout + result.stderr)
+
+    def test_epc_doctor_names_an_unmanaged_repo_without_its_conventions_note(self):
+        path = self.consumer()
+        ws = path.parent.parent
+        git("rm", "-q", "epicycle.json", cwd=path)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: leave epicycle", cwd=path)
+        named = ("epc doctor: main/consumer: the unmanaged repo consumer lacks its conventions note "
+                 ".notes/unmanaged/consumer.md; the deliver skill writes it before the repo's first feature\n")
+        self.assertIn(named, self.epc(ws, "doctor", ok=None).stdout)
+        (ws / ".notes" / "unmanaged").mkdir(parents=True)
+        (ws / ".notes" / "unmanaged" / "consumer.md").write_text("# consumer\n")
+        self.assertNotIn("conventions note", self.epc(ws, "doctor", ok=None).stdout)
+
+    def test_epc_doctor_of_an_unmanaged_repo_whose_primary_checkout_is_missing_names_the_missing_checkout_and_no_stale_harness(self):
+        path = self.consumer()
+        ws = path.parent.parent
+        git("rm", "-q", "epicycle.json", cwd=path)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: leave epicycle", cwd=path)
+        self.harness(path)
+        self.assertIn("\n@.notes/unmanaged/consumer.md\n", (ws / "AGENTS.md").read_text())
+        shutil.rmtree(path)
+        result = self.epc(ws, "doctor", ok=False)
+        self.assertIn("epc doctor: main/consumer: the primary checkout of the repo consumer is missing", result.stderr)
+        self.assertNotIn("the harness", result.stdout + result.stderr)
+
+    def test_epc_doctor_names_no_conventions_note_for_a_repo_holding_epicycle_json(self):
+        result = self.epc(self.consumer().parent.parent, "doctor")
+        self.assertNotIn("conventions note", result.stdout + result.stderr)
 
     def test_epc_doctor_names_a_claude_md_importing_no_agents_md_in_a_repo_holding_epicycle_json(self):
         path = self.consumer()
@@ -390,6 +459,28 @@ class AppTest(HostCase):
         run = self.epc(self.ws, "doctor")
         self.assertEqual(self.app_lines(run), [])
         self.assertIn(f"/repos/{REPO}/installation", self.host.requests)
+
+
+class ForkTest(HostCase):
+    """The workspace's repo listing upstream/consumer as its upstream."""
+
+    def setUp(self):
+        super().setUp()
+        config = json.loads((self.ws / "epicycle.json").read_text())
+        config["repos"]["consumer"]["remotes"]["upstream"] = "https://github.com/upstream/consumer.git"
+        (self.ws / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
+
+    def test_epc_doctor_names_a_repo_whose_origin_is_no_fork_of_its_upstream(self):
+        fix = "list the repo origin forks as remotes.upstream in the workspace's epicycle.json, or rename that remote"
+        for parent, held in (("other/consumer", "it forks other/consumer"), (None, "it forks none")):
+            with self.subTest(parent=parent):
+                self.host.repo(REPO, parent=parent)
+                run = self.epc(self.ws, "doctor", ok=False)
+                self.assertIn(f"epc doctor: main/consumer: origin {REPO} is no fork of upstream upstream/consumer, "
+                              f"{held}; {fix}\n", run.stderr)
+        self.host.repo(REPO, parent="upstream/consumer")
+        run = self.epc(self.ws, "doctor")
+        self.assertNotIn("no fork", run.stdout + run.stderr)
 
 
 if __name__ == "__main__":

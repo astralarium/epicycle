@@ -2,7 +2,9 @@
 
 The fixture kit is a git repository whose bin/epc is a stub (tests/fixtures/bootstrap/epc),
 tagged v0.9.0 and v0.10.0 and served by a local bare remote and by file:// archives. Each
-test clones a project from its own bare remote; the project's setup logs its directory.
+test clones a project from its own bare remote; the project's setup logs its directory. The --fork
+test serves GitHub's API from tests/hoststub.py and its repos from bare repos under a folder git's
+insteadOf puts in place of https://github.com/.
 """
 
 import json
@@ -14,6 +16,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from hoststub import HostStub
 from test_epicycle import ENV, EPC, FIXTURES, ROOT, git, git_reporting, run
 
 sys.path.insert(0, str(ROOT / "lib"))
@@ -192,6 +195,23 @@ class CloneTest(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in hooks_dir.iterdir()), ["pre-commit"])
         self.assertEqual((hooks_dir / "pre-commit").read_text(), own)
 
+    def gh_resolved(self, checkout):
+        return run("git", "config", "--get-regexp", r"^remote\..*\.gh-resolved$", cwd=checkout, env=self.env,
+                   check=False).stdout.splitlines()
+
+    def test_epc_clone_sets_remote_origin_gh_resolved_to_base_in_a_checkout_with_a_second_remote(self):
+        setup = f"{SETUP} && git remote add upstream https://example.invalid/upstream.git"
+        self.clone(self.remote({"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true",
+                                "checkout": {"setup": setup}}), "--dir", "ws")
+        main = self.outside / "ws" / "main" / "app"
+        self.assertEqual(self.gh_resolved(main), ["remote.origin.gh-resolved base"])
+
+    def test_epc_sets_no_gh_resolved_in_a_checkout_holding_origin_alone(self):
+        self.clone(self.pinned(), "--dir", "ws")
+        ws = self.outside / "ws"
+        run(sys.executable, "-B", EPC, "sync", cwd=ws, env=self.env)
+        self.assertEqual(self.gh_resolved(ws / "main" / "app"), [])
+
     def test_epc_clone_inside_a_workspace_refuses_naming_epc_repo_add(self):
         remote = self.pinned()
         self.clone(remote, "--dir", "ws")
@@ -292,6 +312,56 @@ class CloneTest(unittest.TestCase):
         self.assertFalse((ws / ".epicycle").exists())
         # The cache holds the harness's lock folder alone: no release fetched.
         self.assertEqual(sorted(entry.name for entry in (self.dir / "cache").iterdir()), ["lock"])
+
+
+class ForkCloneTest(unittest.TestCase):
+    """epc clone --fork of up/lib, whose fork alice/lib the user holds."""
+
+    setUp_plain = CloneTest.setUp
+    remote = CloneTest.remote
+    clone = CloneTest.clone
+    run_clone = CloneTest.run_clone
+    refused = CloneTest.refused
+    config = CloneTest.config
+
+    def setUp(self):
+        self.setUp_plain()
+        self.host = HostStub().__enter__()
+        self.addCleanup(self.host.__exit__)
+        self.github = self.dir / "github"
+        upstream = self.github / "up" / "lib.git"
+        run("git", "clone", "-q", "--bare", self.remote(name="lib"), upstream, cwd=self.dir)
+        run("git", "clone", "-q", "--bare", upstream, self.github / "alice" / "lib.git", cwd=self.dir)
+        self.env.update(self.host.env(), GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0=f"url.{self.github}/.insteadOf",
+                        GIT_CONFIG_VALUE_0="https://github.com/")
+        self.host.repo("up/lib")
+        self.host.repo("alice/lib", parent="up/lib")
+        self.host.answers["/repos/alice/lib"]["has_issues"] = True
+        self.host.served("alice/lib")
+
+    def test_epc_clone_fork_builds_a_workspace_holding_the_users_fork_as_origin_upstream_listed(self):
+        upstream, fork = "https://github.com/up/lib.git", "https://github.com/alice/lib.git"
+        self.clone("--fork", upstream, "--dir", "ws")
+        ws = self.outside / "ws"
+        lib = ws / "main" / "lib"
+        # The config holds each URL as git reads it, insteadOf applied.
+        self.assertEqual(self.config(ws)["repos"], {"lib": {"remotes": {
+            "origin": f"{self.github}/alice/lib.git", "upstream": f"{self.github}/up/lib.git"}}})
+        self.assertEqual(git("config", "remote.origin.url", cwd=lib), fork)
+        self.assertEqual(git("config", "remote.upstream.url", cwd=lib), upstream)
+        self.assertEqual(git("rev-parse", "refs/remotes/upstream/main", cwd=lib), git("rev-parse", "HEAD", cwd=lib))
+
+    def test_epc_clone_fork_into_a_workspace_listing_the_fork_with_no_upstream_names_setting_its_remotes_upstream(self):
+        upstream, fork = "https://github.com/up/lib.git", "https://github.com/alice/lib.git"
+        self.clone(fork, "--dir", "ws")
+        ws = (self.outside / "ws").resolve()
+        before = (ws / "epicycle.json").read_text()
+        self.assertEqual(self.refused("--fork", upstream, "--dir", "ws"),
+                         f"epc clone: {ws} holds lib from {self.github}/alice/lib.git listing no upstream; where it is "
+                         f"the fork of {upstream}, set repos.lib.remotes.upstream to {upstream} in "
+                         f"{ws / 'epicycle.json'}, then run epc sync; else name the new repo: "
+                         f"epc repo add --fork up-lib={upstream}\n")
+        self.assertEqual((ws / "epicycle.json").read_text(), before)
 
 
 if __name__ == "__main__":

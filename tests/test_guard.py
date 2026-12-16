@@ -260,6 +260,7 @@ ALLOWED = [
     "gh issue view 7",
     "gh issue view 7 --json body -q .body",
     "gh pr checkout --help",
+    "gh pr diff 12",
     "git fetch",
     "git fetch origin main:refs/remotes/origin/main",
     "git pull --ff-only origin main",
@@ -903,6 +904,24 @@ class RuleTest(unittest.TestCase):
             "epc agent setup -h", "epc agent token", "epc agent env", "epc setup", "epc --kit 1.2.0 agent token",
             "echo epc agent setup")])
 
+    def test_the_guard_blocks_an_agent_running_epc_repo_add_fork_and_epc_clone_fork(self):
+        url = "https://github.com/up/lib.git"
+        for command, run in ((f"epc repo add --fork {url}", "epc repo add --fork"),
+                             (f"epc repo add {url} --fork", "epc repo add --fork"),
+                             (f"epc --kit 1.2.0 repo add --fork lib={url}", "epc repo add --fork"),
+                             (f"epc clone --fork {url} --dir ws", "epc clone --fork"),
+                             (f"../../.epicycle/main/bin/epc clone --dir ws --fork {url}", "epc clone --fork")):
+            for cwd in (MAIN, TASK, WS, SITE, PLAIN):
+                with self.subTest(command=command, cwd=cwd.name):
+                    result = judged(command, cwd)
+                    self.assertEqual(result.returncode, 2, command)
+                    self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
+                    self.assertIn(f"{run} makes and sets up a fork on the user's GitHub account with the user's "
+                                  f"token; ask the user to run it", result.stderr)
+        self.assert_verdicts([(0, command, cwd) for cwd in (TASK, PLAIN) for command in (
+            f"epc repo add {url}", f"epc clone {url} --dir ws", "epc repo add --fork -h", "epc clone --fork --help",
+            f"echo epc repo add --fork {url}")])
+
     def test_the_guard_blocks_gh_pr_view_comments_and_names_epc_pr_view(self):
         for cwd in self.checkouts():
             self.assert_blocked_naming("gh pr view 12 --comments", cwd, "run epc pr view <n>")
@@ -910,6 +929,12 @@ class RuleTest(unittest.TestCase):
     def test_the_guard_blocks_gh_issue_view_c_and_names_epc_issue_view(self):
         for cwd in self.checkouts():
             self.assert_blocked_naming("gh issue view 7 -c", cwd, "run epc issue view <n>")
+
+    def test_the_guards_reasons_for_gh_pr_view_comments_and_gh_issue_view_comments_name_the_tiers(self):
+        for command in ("gh pr view 12 --comments", "gh issue view 7 --comments"):
+            with self.subTest(command=command):
+                self.assert_blocked_naming(command, MAIN, f"{command.replace(' 12', '').replace(' 7', '')} shows "
+                                                          "comments without their authors' tiers (core, team, community)")
 
     def test_the_guards_refusal_of_git_merge_and_git_pull_in_a_feature_worktree_names_epc_worktree_merge(self):
         for command in ("git merge main", "git pull origin main"):
@@ -1087,7 +1112,7 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_blocks_gh_pr_view_12_json_title_comments_and_gh_issue_view_3_json_latest_reviews_and_passes_gh_pr_view_12_json_title_body(self):
         self.assert_blocked_naming("gh pr view 12 --json title,comments", MAIN,
-                                   "gh pr view --json comments shows comments by authors without write access")
+                                   "gh pr view --json comments shows comments without their authors' tiers")
         self.assert_blocked_naming("gh issue view 3 --json latestReviews", TASK, "run epc issue view <n>")
         self.assert_verdicts([(0, "gh pr view 12 --json title,body", cwd) for cwd in self.checkouts()])
 
@@ -1227,10 +1252,12 @@ class RuleTest(unittest.TestCase):
                               for command in ("epc plan add 33 a.md b.md", "epc plan add owner/repo#33 --before 12 a.md",
                                               "epc plan add --backlog a.md", "epc plan add 33 --pr 40")])
 
-    def test_the_guard_blocks_gh_pr_checkout_and_gh_co(self):
+    def test_the_guards_reasons_for_gh_pr_checkout_and_gh_co_name_reading_the_pr_and_taking_the_feature_over_at_the_users_word_with_epc_worktree_add_branch_take(self):
         for command in ("gh pr checkout 12", "gh co 12"):
             for cwd in self.checkouts():
-                self.assert_blocked_naming(command, cwd, "run epc worktree add <branch>")
+                self.assert_blocked_naming(
+                    command, cwd, "read the pull request with epc pr view <n> or gh pr diff <n>; take its feature over "
+                                  "with epc worktree add <branch> --take only at the user's word")
 
     def test_the_conventions_block_lists_the_three_blocked_commands(self):
         block = (ROOT / "blocks" / "conventions.md").read_text()

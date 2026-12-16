@@ -1,23 +1,31 @@
 """The machine's check turn: one command at a time per user and machine, across every workspace.
 
-A turn is one whole-file exclusive flock on <cache>/lock/check, held by this process while its
-command runs as its child. <cache>/lock/holder holds the holder's line:
+A turn is one whole-file exclusive flock on <cache>/lock/check, taken by this process and held
+through its open file description, which its command inherits at descriptor 10 or above: the
+turn lasts while any process holds that description: the launcher, or a process of its command
+that keeps it open. <cache>/lock/holder holds the holder's line:
 `<branch> in <workspace>, since <YYYY-MM-DD HH:MM:SS>, pid <pid>`. The command's environment
 holds the marker EPICYCLE_TURN, `<pid>:<the absolute real path of lock/check>`.
 
+Once the command exits, the launcher empties holder and releases the lock, so a process the
+command leaves running holds no turn. Where the launcher is killed, the turn lasts until the last
+process holding the description exits, and the holder's line stays until the next holder writes
+its own, which it composes before taking the lock.
+
 A take that finds the lock held runs its command at once where a line of holder names the pid
-of a live marker naming this lock, or of an ancestor of the take; any other take prints one
-waiting line on stderr and waits its turn, the kernel serving waiters in arrival order. A killed
-holder's line stays until the next holder writes its own, which it composes before taking the
-lock. A waiting take runs no signal handler, so it keeps its place; a termination, a hangup or
+of a live marker naming this lock, or of an ancestor of the take, or where the take holds the
+turn's description itself; any other take prints one waiting line on stderr and waits its turn,
+the kernel serving waiters in arrival order. A waiting line whose holder's pid is dead names
+lsof on lock/check, else fuser where lsof is missing, which lists the processes holding the
+turn; a turn holds as long as they run. A waiting take runs no signal handler, so it keeps its place; a termination, a hangup or
 an interrupt ends it.
 Holding the lock it passes a termination and a hangup on to the command and ignores an
 interrupt, which the terminal sends the command's group. A signal ignored at the start stays
 ignored and is passed to no one.
 
 A refusal is one line on stderr and exit status 75, the command unrun. A command that fails to
-start exits 127 where it is missing, else 126. The command inherits the caller's descriptors; the
-lock's own stay closed to it.
+start exits 127 where it is missing, else 126. The command inherits the caller's descriptors and
+the turn's; holder's stays closed to it.
 
 Environment: EPICYCLE_CACHE (the cache folder: layout.cache_folder), EPICYCLE_TURN (the marker).
 """
@@ -26,6 +34,7 @@ import errno
 import fcntl
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -42,6 +51,8 @@ HOLDER = "holder"
 REFUSED = 75
 WAITING = "epc: waiting for the check of {holder}"
 WAITING_ANY = "epc: waiting for another check"
+WAITING_GONE = ("epc: waiting for the check of {holder}, its launcher gone; the processes holding the turn: "
+                "{lister} {path}")
 UNWRITABLE = "epc: cannot write {path}: {error}; allow writes to {folder}"
 UNLOCKABLE = "epc: cannot lock {path}: {error}; set EPICYCLE_CACHE to a local folder"
 PARENT_GONE = "epc: the caller exited while its command waited for the check turn; the command did not run"
@@ -52,6 +63,10 @@ ENDING = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 # Seconds between a waiting take's reads of its parent.
 WATCH_INTERVAL = 0.1
 HOLDER_PID = re.compile(r"\bpid ([0-9]+)$")
+# The lowest descriptor the command inherits the turn at, above the ones scripts redirect by number.
+INHERITED = 10
+# Folders listing this process's descriptors.
+FD_FOLDERS = ("/dev/fd", "/proc/self/fd")
 
 
 class Refusal(Exception):
@@ -109,6 +124,58 @@ def alive(pid):
     except OSError:
         return False
     return True
+
+
+def same_file_fds(fd):
+    """The descriptors of this process, fd's apart, open on fd's file."""
+    target = os.fstat(fd)
+    for folder in FD_FOLDERS:
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        found = []
+        for other in sorted(int(name) for name in names if name.isdigit() and int(name) != fd):
+            try:
+                seen = os.fstat(other)
+            except OSError:
+                continue
+            if (seen.st_dev, seen.st_ino) == (target.st_dev, target.st_ino):
+                found.append(other)
+        return found
+    return []
+
+
+def turn_fds():
+    """The descriptors of this process open on lock/check, to pass on to a command started inside a turn."""
+    try:
+        fd = os.open(lock_paths()[1], os.O_RDONLY)
+    except OSError:
+        return ()
+    try:
+        return tuple(same_file_fds(fd))
+    finally:
+        os.close(fd)
+
+
+def holds_turn(fd, holder_fd):
+    """Whether this process holds the flock on fd's file through another, inherited descriptor: only
+    the description holding it takes it again without waiting. Where the lock frees between the
+    caller's try and this one, the probe takes the lock: with no holder line the lock was free, and
+    the probe is released."""
+    for other in same_file_fds(fd):
+        try:
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            continue
+        if read_holder(holder_fd):
+            return True
+        try:
+            fcntl.flock(other, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        return False
+    return False
 
 
 def read_marker(check):
@@ -292,10 +359,16 @@ def take(command, watch=False):
             marker = read_marker(check)
             inside = (marker if marker in pids and alive(marker)
                       else next((pid for pid in ancestors() if pid in pids), None))
+            if inside is None and holds_turn(check_fd, holder_fd):
+                inside = os.getpid()
             if inside is not None:
                 return Turn(saved).run(command, dict(os.environ, **{MARKER: f"{inside}:{check}"}))
-            print(WAITING.format(holder=lines[0]) if lines else WAITING_ANY, file=sys.stderr, flush=True)
-            wait(check_fd, check, Watch(parent) if watch else None, saved)
+            if not try_lock(check_fd, check):
+                gone = pids and not any(map(alive, pids))
+                lister = "lsof" if shutil.which("lsof") else "fuser"
+                print(WAITING_GONE.format(holder=lines[0], lister=lister, path=check) if gone
+                      else WAITING.format(holder=lines[0]) if lines else WAITING_ANY, file=sys.stderr, flush=True)
+                wait(check_fd, check, Watch(parent) if watch else None, saved)
         line = f"{place}, since {time.strftime('%Y-%m-%d %H:%M:%S')}, pid {os.getpid()}\n"
         turn = Turn(saved)
         try:
@@ -303,13 +376,17 @@ def take(command, watch=False):
             os.pwrite(holder_fd, line.encode(), 0)
         except OSError as error:
             raise Refusal(UNWRITABLE.format(path=holder, error=error.strerror or error, folder=folder))
+        fds.append(fcntl.fcntl(check_fd, fcntl.F_DUPFD, INHERITED))
+        status = turn.run(command, dict(os.environ, **{MARKER: f"{os.getpid()}:{check}"}))
         try:
-            return turn.run(command, dict(os.environ, **{MARKER: f"{os.getpid()}:{check}"}))
-        finally:
-            try:
-                os.ftruncate(holder_fd, 0)
-            except OSError:
-                pass
+            os.ftruncate(holder_fd, 0)
+        except OSError:
+            pass
+        try:
+            fcntl.flock(check_fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        return status
     except Refusal as refusal:
         print(refusal, file=sys.stderr)
         return REFUSED

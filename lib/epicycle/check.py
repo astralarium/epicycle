@@ -16,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import config, launcher, layout
+from . import config, launcher, layout, lock
 
 # The kit holding this module: lib/epicycle/check.py.
 KIT = Path(__file__).resolve().parent.parent.parent
@@ -26,8 +26,6 @@ AGENTS_MD = "AGENTS.md"
 CLAUDE_MD = "CLAUDE.md"
 AGENTS_IMPORT = re.compile(r"(?:^|\s)@(?:\./)?AGENTS\.md(?=\s|$)")
 VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
-# Retired block -> the block holding its text.
-RETIRED = {"subagents": CONVENTIONS, "prose": CONVENTIONS, "comments": CONVENTIONS, "reviews": CONVENTIONS}
 
 MARKER = re.compile(r" {0,3}<!-- epicycle:([a-z0-9][a-z0-9-]*) -->[ \t]*")
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})")
@@ -163,20 +161,13 @@ def read_lines(root, rel, why=""):
         raise config.ConfigError(f"{rel}: {why}is not valid UTF-8 ({error.reason} at byte {error.start})")
 
 
-def retired_block(name, texts):
-    """For a retired block whose replacement the kit has: what replaces it; else None."""
-    if RETIRED.get(name) in texts:
-        return f"retired; the {RETIRED[name]} block replaces it"
-    return None
-
-
 def block_problems(rel, lines, found, texts, at):
     """Each block of a file's found blocks that differs from the kit's texts; at names the kit."""
     problems = []
     for block in found:
         where = f"{rel}:{block.start + 1}"
         if block.name not in texts:
-            problems.append(f"{where}: block {block.name} is {retired_block(block.name, texts) or f'not in {at}'}")
+            problems.append(f"{where}: block {block.name} is not in {at}")
             continue
         kit, here = words(texts[block.name]), words("".join(lines[block.start + 1:block.end]))
         if kit != here:
@@ -335,7 +326,8 @@ def run(hook="pre-commit"):
     if cfg.check_commit is None:
         config.warn_no_check(hook, root.name, root)
         return 0
-    status = subprocess.run(cfg.check_commit, shell=True, cwd=root, env=config.project_env()).returncode
+    status = subprocess.run(cfg.check_commit, shell=True, cwd=root, env=config.project_env(),
+                            pass_fds=lock.turn_fds()).returncode
     if status != 0:
         print(f"{hook}: the check `{cfg.check_commit}` failed (exit {status})", file=sys.stderr)
         return 1

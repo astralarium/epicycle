@@ -1688,6 +1688,15 @@ class WorkspaceSetupTest(WorkspaceTestCase):
         self.assertEqual(self.questions(out), [])
         self.assertEqual(out.splitlines()[-1], f"Next, {setup.DELIVER}")
 
+    def test_epc_setup_apply_in_a_workspace_holding_an_unmanaged_repo_without_its_conventions_note_prints_nothing_to_do(self):
+        self.unmanaged("lib")
+        self.assertFalse((self.ws / ".notes" / "unmanaged" / "lib.md").exists())
+        self.assertIn("lacks its conventions note", run(EPC, "doctor", cwd=self.ws, env=self.env, check=False).stdout)
+        out = self.setup("--apply", answers={"repos": {"lib": {"adopt": False}}})
+        self.assertIn(f"\n{READY}\n", out)
+        self.assertNotIn("conventions note", out)
+        self.assertNotIn("Next,", out)
+
     def test_epc_setup_apply_adopting_no_repo_in_a_workspace_with_nothing_left_prints_nothing_to_do_and_in_a_workspace_with_doctors_items_closes_with_the_next_steps_command(self):
         self.unmanaged("lib")
         answers = {"repos": {"lib": {"adopt": False}}}
@@ -1935,7 +1944,7 @@ class AdoptTest(AdoptTestCase):
                 self.assertEqual(issue["title"], "`chore/epicycle`: adopt the epicycle workflow")
                 self.assertEqual(self.created(f"alice/{name}"), f"{NEEDS}## Tasks\n\n"
                                                                f"- [ ] {name}#1.1 Adopt the epicycle workflow: Planned\n")
-                self.assertEqual(issue["body"], f"{NEEDS}## Tasks\n\n- [ ] "
+                self.assertEqual(issue["body"], f"- Owner: `agents[bot]`\n\n{NEEDS}## Tasks\n\n- [ ] "
                                                 f"{name}#1.1 Adopt the epicycle workflow: In progress "
                                                 f"(`task/chore/epicycle/{name}-1.1`)\n")
                 self.assertNotIn(other, issue["body"])
@@ -3141,6 +3150,7 @@ class DoctorLineTest(unittest.TestCase):
             "unread": settings[1:] + epc.settings_lines(ws, "app", "main/app", {github.name: "no token"}),
             "admin": settings[1:],
             "no check": [f"main/app: {config.no_check('app', Path('main/app'))}"],
+            "no note": [f"main/app: {epc.no_note(ws, 'app')}"],
             "not installed": [f"main/app: {agent.not_installed('agents', 'alice/app')}"],
             "secret": [f"main/app: {line}" for line in (github.secret_line("alice/app", "main", "TOKEN"),
                                                         github.secret_line("alice/app", "main", "TOKEN", "staging"))],
