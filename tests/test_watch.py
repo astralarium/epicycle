@@ -18,6 +18,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import HostStub  # noqa: E402
 from test_epicycle import git_reporting  # noqa: E402
+from test_tracking import ENV, epc_env  # noqa: E402
 from epicycle import agent, provider, watch  # noqa: E402
 
 REPO, LIB = "owner/repo", "owner/lib"
@@ -172,7 +173,7 @@ class WatchTest(unittest.TestCase):
 
     def git(self, *args, cwd=None):
         return subprocess.run(["git", *args], cwd=cwd or self.ws, check=True, capture_output=True, text=True,
-                              env={**os.environ, **GIT_ENV}).stdout.strip()
+                              env={**ENV, **GIT_ENV}).stdout.strip()
 
     def behind(self):
         """A primary checkout, main/repo, one commit behind origin's main, and PR 3 whose merge the
@@ -1087,14 +1088,15 @@ class WatchTest(unittest.TestCase):
 
     def test_epc_watch_refuses_a_since_that_is_no_iso_8601_time(self):
         run = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "epc"), "watch", "--since", "noon"],
-                             cwd=self.ws, capture_output=True, text=True, timeout=30)
+                             cwd=self.ws, env=epc_env({**ENV, **self.host.env()}), capture_output=True, text=True,
+                             timeout=30)
         self.assertEqual(run.returncode, 2)
         self.assertIn("'noon' is no ISO 8601 time", run.stderr)
 
     def test_epc_watch_exits_1_without_a_token(self):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))}
-        env.update(EPICYCLE_GITHUB_API=self.host.url, GH_TOKEN="", PATH="/nonexistent")
-        run = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "epc"), "watch"], cwd=self.ws, env=env,
+        env.update(self.host.env(token=""), PATH="/nonexistent")
+        run = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "epc"), "watch"], cwd=self.ws, env=epc_env(env),
                              capture_output=True, text=True, timeout=30)
         self.assertEqual((run.returncode, run.stderr), (1, "epc watch: no GitHub token; set GH_TOKEN or run gh auth "
                                                            "login\n"))

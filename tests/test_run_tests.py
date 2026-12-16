@@ -1,6 +1,7 @@
 """tests/run-tests on fixture suites from tests/fixtures/run-tests/, each copied beside a copy of the
 runner in a temporary directory and run by this test's interpreter."""
 
+import json
 import os
 import shlex
 import shutil
@@ -16,6 +17,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 RUNNER = ROOT / "tests" / "run-tests"
 FIXTURES = ROOT / "tests" / "fixtures" / "run-tests"
+sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import lock  # noqa: E402
 
 ENV = {k: v for k, v in os.environ.items()
        if not k.startswith("KIT_") and k not in ("FORCE_COLOR", "PYTHON_COLORS")}
@@ -23,6 +26,28 @@ ENV = {k: v for k, v in os.environ.items()
 PLAIN = [f"test_big.Plain.test_{n:02}" for n in range(10)]
 WITH_CLASS_SETUP = [f"test_big.WithClassSetup.test_{n:02}" for n in range(10)]
 SMALL = ["test_small.Small.test_leaves_a_file", "test_small.Small.test_logs"]
+
+# Two classes, two jobs: each logs its process id and its environment's cache variables.
+CACHE_SUITE = f"""import json
+import os
+import unittest
+
+
+def log():
+    with open(os.environ["RUN_TESTS_LOG"], "a") as out:
+        out.write(f"{{os.getpid()}} " + json.dumps({{name: os.environ.get(name) for name in
+                                                   ("XDG_CACHE_HOME", "EPICYCLE_CACHE", "{lock.MARKER}")}}) + "\\n")
+
+
+class One(unittest.TestCase):
+    def test_logs(self):
+        log()
+
+
+class Two(unittest.TestCase):
+    def test_logs(self):
+        log()
+"""
 
 
 class RunTestsTest(unittest.TestCase):
@@ -32,14 +57,15 @@ class RunTestsTest(unittest.TestCase):
         self.suite = self.dir / "suite"
         self.suite.mkdir()
         shutil.copy2(RUNNER, self.suite / "run-tests")
+        (self.dir / "lib").symlink_to(ROOT / "lib")
         self.tmp = self.dir / "tmp"
         self.tmp.mkdir()
         self.log = self.dir / "log"
         self.log.touch()
 
     def command(self, fixture, *args, jobs="4"):
-        """(the runner's command, its environment) for the fixture suite."""
-        for path in (FIXTURES / fixture).iterdir():
+        """(the runner's command, its environment) for the fixture suite, or for the suite as it is."""
+        for path in (FIXTURES / fixture).iterdir() if fixture else ():
             shutil.copy2(path, self.suite / path.name)
         env = dict(ENV, KIT_TEST_JOBS=jobs, TMPDIR=str(self.tmp), RUN_TESTS_LOG=str(self.log))
         return [sys.executable, str(self.suite / "run-tests"), *args], env
@@ -138,10 +164,31 @@ class RunTestsTest(unittest.TestCase):
                          [["ok", "test_one_skip", "2", "tests", "1"], ["ok", "test_two_skips", "3", "tests", "2"]])
         self.assertRegex(lines[-1], r"^ran 5 tests, 3 skipped, in .*: OK$")
 
-    def test_run_tests_stops_every_job_on_a_hangup_and_leaves_its_temporary_root_empty(self):
+    def test_run_tests_gives_each_job_a_cache_folder_of_its_own_under_its_temporary_root_and_neither_epicycle_cache_nor_the_launchers_marker(self):
+        (self.suite / "test_cache.py").write_text(CACHE_SUITE)
+        caller = self.dir / "caller"
+        command, env = self.command(None)
+        env.update(XDG_CACHE_HOME=str(caller / "xdg"), EPICYCLE_CACHE=str(caller / "epicycle"),
+                   **{lock.MARKER: f"1:{caller / 'epicycle' / 'lock' / 'check'}"})
+        result = subprocess.run(command, cwd=self.dir, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        logged = [json.loads(variables) for _, variables in self.logged()]
+        self.assertEqual(len(logged), 2)
+        self.assertEqual([(entry["EPICYCLE_CACHE"], entry[lock.MARKER]) for entry in logged], [(None, None)] * 2)
+        caches = [Path(entry["XDG_CACHE_HOME"]) for entry in logged]
+        self.assertNotEqual(caches[0], caches[1])
+        for cache in caches:
+            root = cache.parent.parent
+            self.assertEqual((root.parent, cache.parent.name), (self.tmp, "cache"))
+            self.assertTrue(root.name.startswith("epc-tests."), cache)
+
+    def test_run_tests_stops_every_job_on_a_hangup_where_its_own_caller_ignores_hangups(self):
         command, env = self.command("hangup")
+        ignored = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        self.addCleanup(signal.signal, signal.SIGHUP, ignored)
         runner = subprocess.Popen(command, cwd=self.dir, env=env, stdout=subprocess.PIPE,
-                                  stderr=subprocess.PIPE, text=True)
+                                  stderr=subprocess.PIPE, text=True,
+                                  preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_DFL))
         self.addCleanup(runner.kill)
         deadline = time.monotonic() + 30
         while not self.log.read_text() and time.monotonic() < deadline:

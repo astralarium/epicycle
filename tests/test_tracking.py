@@ -2,9 +2,11 @@
 epc task start and epc task finish keep them and epc sync reports them, against a stub GitHub API on
 127.0.0.1."""
 
+import atexit
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,6 +16,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
+BIN = ROOT / "tests" / "bin"
 sys.path.insert(0, str(HERE))
 from hoststub import HostStub  # noqa: E402
 
@@ -24,15 +27,25 @@ REPO, LIB = "owner/repo", "owner/lib"
 ISSUE = f"/repos/{REPO}/issues/18"
 CLOSE_18 = f"{REPO}#18 is open and its PR merged; close it: gh issue close 18 -R {REPO}\n"
 NO_ISSUE = 'feat/x has no feature issue in owner/repo; open one titled "`feat/x`: <summary>"'
+# The cache folder ENV names, empty at first: git and epc take their turns there.
+CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
+atexit.register(shutil.rmtree, CACHE, True)
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))}
 ENV.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t",
-           GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+           GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid",
+           XDG_CACHE_HOME=CACHE, PATH=os.pathsep.join((str(BIN), os.environ.get("PATH", os.defpath))))
 COMMIT = re.compile(r"[0-9a-f]{12}")
 
 
 def git(*args, cwd):
     return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True,
                           env=ENV).stdout.strip()
+
+
+def epc_env(env):
+    """env with tests/bin first on PATH, where a fixture's hooks find the tests' epc."""
+    path = env.get("PATH", os.defpath).split(os.pathsep)
+    return dict(env, PATH=os.pathsep.join([str(BIN), *(path[1:] if path[0] == str(BIN) else path)]))
 
 
 class TaskLineTest(unittest.TestCase):
@@ -120,7 +133,7 @@ class HostCase(unittest.TestCase):
 
     def epc(self, *args, ok=True, env=None):
         run = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "epc"), *args], cwd=self.ws,
-                             env={**ENV, **self.host.env(), **(env or {})}, capture_output=True, text=True,
+                             env=epc_env({**ENV, **self.host.env(), **(env or {})}), capture_output=True, text=True,
                              timeout=120)
         if ok:
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)

@@ -13,7 +13,7 @@ ROOT = HERE.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 sys.path.insert(0, str(HERE))
 from hoststub import HostStub  # noqa: E402
-from test_tracking import HostCase, git  # noqa: E402
+from test_tracking import HostCase, epc_env, git  # noqa: E402
 
 REPO = "owner/repo"
 OTHER = "owner/other"
@@ -44,7 +44,7 @@ class PlanAddTest(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))}
         env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", **self.host.env(), **given)
         run = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "epc"), *args], cwd=self.scratch,
-                             env=env, capture_output=True, text=True, timeout=60)
+                             env=epc_env(env), capture_output=True, text=True, timeout=60)
         if ok:
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         return run

@@ -14,19 +14,34 @@ it: the commands that change a workspace refuse a git below it, and `epc doctor`
 Once per machine, build the kit's workspace:
 
 ```sh
-pipx install epicycle
+pipx install epicycle                                   # or: uv tool install epicycle
 epc clone https://github.com/astralarium/epicycle.git   # or, in a clone: epc convert
+```
+
+Then, at the workspace's root, install the launcher editable from the primary checkout with the
+same tool, pipx:
+
+```sh
+pipx install --force --editable ./main/epicycle
+```
+
+or with uv:
+
+```sh
+uv tool install --force --editable ./main/epicycle
 ```
 
 A cloud environment's setup script:
 
 ```sh
-pipx install epicycle && epc convert .
+pipx install epicycle && epc convert . && pipx install --force --editable ./main/epicycle
 ```
 
 The workspace pins `main`: every command runs the working tree of the primary checkout,
 `main/epicycle`, and each checkout of the kit runs its own working tree's hooks
-(`lib/epicycle/launcher.py` header).
+(`lib/epicycle/launcher.py` header). The installed `epc` runs the primary checkout's
+`lib/epicycle/launcher.py` too, so a launcher change reaches the workspace as `main` moves, with
+no reinstall; a `pyproject.toml` change takes the editable install again.
 After editing a block in `blocks/`, copy its text between its markers in `AGENTS.md` or the
 `verify` skill.
 
@@ -52,6 +67,10 @@ it opens an adoption issue in the repo and commits an adoption task on the featu
 `chore/epicycle` holding `epc install`'s files and the repo's check; the deliver skill takes the
 feature from there.
 
+Each user and machine holds one cache folder, `EPICYCLE_CACHE`, else `$XDG_CACHE_HOME/epicycle`,
+else `~/.cache/epicycle` (`cache_folder` in `lib/epicycle/layout.py`): the launcher's kit
+releases, the check lock in `lock/` and the agents' tokens in `agent/`.
+
 An adopted repo holds for the kit what follows; `epc install` writes the conventions block and
 `CLAUDE.md` where they are missing, and, in a task worktree, a missing config:
 
@@ -68,13 +87,53 @@ Each block names the project sections that follow it. `epc update`, in one chang
 moves the pin and prints the release notes since it, the `BREAKING CHANGE:` footers naming the
 edits each consumer makes.
 
+The installed `epc`, the launcher, owns the machine's check turn for every kit a workspace pins.
+Its interface holds for every v0.2.x kit and every later launcher:
+
+- `epc lock -- <command> [<arguments>]` runs the command, an argument list with no shell, from
+  the current directory with the caller's environment and streams, in the machine's check turn.
+- Its exit status is the command's, 128 + n for a command ended by signal n; 127 for a command
+  it cannot find and 126 for one it cannot run. A refusal by the launcher is one line on stderr
+  and exit status 75, the command unrun.
+- Options stand before `--`; v0.2.0's one option is `-h`. An unknown option refuses in one line
+  naming `pipx upgrade epicycle`.
+- A waiting take says so on stderr and waits without limit.
+- A command run in a turn hands the turn to what it starts: a kit passes its environment to every
+  check it runs and reads no variable of the launcher's.
+- The launcher is `epc` on `PATH`, as the hook shims find it.
+- `epc hook pre-commit` holds the turn for the hook's length; a kit's hook takes none itself.
+- The lock's files live in `lock/` of the cache folder: `EPICYCLE_CACHE`, else
+  `$XDG_CACHE_HOME/epicycle`, else `~/.cache/epicycle`, read as an absolute real path. The
+  launcher alone writes there, and no launcher removes or replaces a file of it.
+- A turn holds a whole-file `flock` on `lock/check`, exclusive in v0.2.0's launcher and shared at
+  the least in a later one, taken before any lock of its own. `lock/holder` holds a line per turn
+  held, `<branch> in <workspace>, since <YYYY-MM-DD HH:MM:SS>, pid <pid>`, each launcher writing
+  and removing its own line while it holds `lock/check`; a waiter opens both files without
+  truncating them.
+- The command's environment holds the marker `EPICYCLE_TURN`, its value
+  `<pid>:<the absolute real path of lock/check>`. A take finding the lock held runs its command at
+  once, inside that turn, where a line of `lock/holder` holds the pid of a marker naming that lock
+  or of an ancestor of the take; every other take waits. A turn any launcher holds is one every
+  launcher waits for and nests in.
+
+The launcher's own, free to change with it: the files a later launcher adds to `lock/`, the locks
+it takes after `lock/check`, the order it serves, its lines' wording, and which checkouts the
+hook's turn covers: v0.2.0's launcher holds it where the checkout's `epicycle.json` holds a
+`check.commit`. v0.2.0's launcher runs one check at a time per user and machine. A launcher older
+than the lock passes `epc lock` to the pinned kit's `bin/epc`, which refuses with exit status 75,
+naming `pipx upgrade epicycle`.
+
 ## Git hooks and agent guard
 
 | Hook | Refuses |
 |---|---|
-| `pre-commit` | a commit whose marked blocks differ from `blocks/`, or while `./check` fails (`epicycle.json` check.commit); a repo without check.commit passes with a warning |
+| `pre-commit` | a commit while `./check` fails (`epicycle.json` check.commit), run in the machine's check turn; a repo without check.commit passes with a warning |
 | `commit-msg` | a message outside the Git section of `AGENTS.md`; any well-formed scope passes |
 | `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref |
+
+In the kit, each commit's `./check` verifies the marked blocks against `blocks/`. In a consumer,
+`epc sync` and `epc doctor` verify the primary checkouts' blocks against the kit's, and
+`epc pr ready` a PR head's.
 
 `git push --no-verify`, the user's own override, skips `pre-push` and its Git LFS upload. Git LFS
 is on where a tracked `.gitattributes` sets `filter=lfs` on a non-comment line.
@@ -129,6 +188,15 @@ package tests. CI runs `./check --full` on each pull request and each push to `m
 marker pairs stay empty; `tests/fixtures/epicycle.json` keeps `epc doctor` on the kit out of
 them. The check per change kind and reading failures: the `verify` skill
 (`docs/skills/verify/SKILL.md`).
+
+`tests/run-tests` gives each job a cache folder of its own under its temporary root as
+`XDG_CACHE_HOME` and drops `EPICYCLE_CACHE` and the marker `EPICYCLE_TURN`. The environments
+`tests/test_environments.py` reads resolve the check lock in a temporary folder: a module-level
+`ENV` names one of its own, an environment built on the host stub (`tests/hoststub.py`) takes the
+stub's. `isolated_env` of `tests/test_epicycle.py` and the `epc` calls of `tests/test_tracking.py`,
+`tests/test_items.py`, `tests/test_plan_add.py`, `tests/test_epic.py` and `tests/test_watch.py`
+hold `tests/bin` first on `PATH`: its `epc` runs the working tree's `bin/epc` for a fixture's
+hooks.
 
 The package tests in `tests/test_bootstrap.py` need `build`, `setuptools>=77` and
 `setuptools-scm>=8` in the Python running `./check --full`, which fails without them. Run it
