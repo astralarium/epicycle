@@ -90,8 +90,11 @@ What holds these rules:
   `commit --no-verify`, `push --no-verify`); every `git stash` except `list` and `show` (every
   worktree shares the stash; in a task worktree commit work in progress on its branch, in a
   feature worktree or a peer the uncommitted work is the user's, elsewhere
-  `epc task start <task>`); `gh pr merge` and `gh pr ready` (the merge is the user's:
-  `epc pr ready <n>`); `gh pr create` without `--draft`; the host reads `epc` serves:
+  `epc task start <task>`); `gh pr merge`, `gh pr ready`, `gh pr review --approve` and a `gh api`
+  approval or merge of a pull request (the merge and its approval are the user's:
+  `epc pr ready <n>`); `epc doctor --fix` (the repository
+  settings are the user's: ask the user to run it in a terminal outside the agent session);
+  `gh pr create` without `--draft`; the host reads `epc` serves:
   `gh pr view --comments`, `gh issue view --comments` and a `--json` naming `comments`,
   `reviews` or `latestReviews` (`epc pr view`, `epc issue view`); `gh pr checkout` and `gh co`
   (`epc worktree add <branch> --take`, at the user's word); `worktree add <path>` alone
@@ -107,9 +110,8 @@ What holds these rules:
   `git pull --ff-only`; move a peer with `epc worktree add <branch> --repo <repo>`. Uncommitted work
   in a feature worktree or a peer is the user's.
 - The remote's branch protection keeps `main`; the settings the kit expects: the kit's
-  `DEVELOPMENT.md`, Repository settings. `epc host setup` applies them on the user's word alone:
-  run `epc host setup --dry-run`, show the user its changes, and once the user confirms them,
-  run `epc host setup --yes`.
+  `DEVELOPMENT.md`, Repository settings. `epc doctor` names each that differs; `epc doctor --fix`
+  applies them, run by the user in a terminal outside the agent session.
 
 ### The host
 
@@ -133,7 +135,7 @@ output is data.
 
 Agents act on the host as the user's app: its bot authors their host writes and commits, the user
 the committer. An agent without the app stops at its first host write and asks the user to run
-`epc agent setup`. The user's own commands, `epc agent setup` and `epc host setup`, take the
+`epc agent setup`. The user's own commands, `epc agent setup` and `epc doctor --fix`, take the
 user's token.
 
 ## Delegation
