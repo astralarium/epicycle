@@ -85,17 +85,6 @@ GROUPS = {
     "check": {"commit": True, "merge": False},
     "checkout": {"setup": False, "teardown": False, "prune": False},
 }
-# Removed field -> where its value lives now.
-REMOVED = {
-    "gate": 'check.commit holds its command (`"check": "<command>"`); a gate.directory becomes '
-            '`cd <directory> && <command>`; gate.skip goes',
-    "skills": "install takes every skill of the kit; delete the field",
-    "agents": "install takes every agent of the kit; delete the field",
-    "scopes": "a commit scope is free-form; the project's AGENTS.md describes its scopes; delete the field "
-              "and any scopes command script",
-    "lfs": "Git LFS is on where a tracked .gitattributes sets filter=lfs; delete the field",
-    "protected": "pre-push refuses every update of the remote's default branch; delete the field",
-}
 
 
 def field_problems(label, value, required):
@@ -126,11 +115,9 @@ def group_problems(data, prefix=""):
 
 
 def problems(data):
-    """Each way the parsed config breaks the schema: unknown and removed fields, check and checkout."""
+    """Each way the parsed config breaks the schema: unknown fields, check and checkout."""
     known = (*PIN, *GROUPS)
-    out = [f"unknown field {key!r}; {CONFIG} holds {', '.join(known)}" for key in data
-           if key not in known and key not in REMOVED]
-    out += [f"{key} is removed; {home}" for key, home in REMOVED.items() if key in data]
+    out = [f"unknown field {key!r}; {CONFIG} holds {', '.join(known)}" for key in data if key not in known]
     return out + group_problems(data)
 
 

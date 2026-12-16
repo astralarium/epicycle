@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_bootstrap import BOOTSTRAP, checkout, workspace
+from test_bootstrap import BOOTSTRAP, STUB, checkout, workspace
 from test_epicycle import ENV, EPC, ROOT, git
 
 # Modules that reach the network.
@@ -22,6 +22,7 @@ NETWORK = ("urllib.request", "urllib.error", "http.client", "socket", "ssl")
 WORKSPACE_COMMANDS = tuple(f"epicycle.{name}" for name in (
     "workspace", "worktree", "sync", "listing", "harness", "check", "watch", "provider"))
 LAUNCHER = "epicycle.launcher"
+LOCK = "epicycle.lock"
 
 
 def import_report(args, cwd, stdin, env):
@@ -92,6 +93,30 @@ class StartupTest(unittest.TestCase):
             self.assertEqual((result.returncode, result.stdout), (0, "v0.9.0 doctor\n"), result.stderr)
             self.assertIn("tarfile", modules)
             self.assertNoneImported(modules, NETWORK)
+
+    def test_the_launcher_loads_the_lock_module_for_epc_lock_and_epc_hook_pre_commit_alone(self):
+        folder = self.ws / ".epicycle" / "v0.9.0"
+        (folder / "bin").mkdir(parents=True)
+        (folder / "lib").mkdir()
+        shutil.copy2(STUB, folder / "bin" / "epc")
+        (folder / "lib" / "release").write_text("v0.9.0\n")
+        (self.primary / "epicycle.json").write_text(json.dumps({"check": {"commit": "true"}}))
+        unchecked = self.ws / "feat-data" / "app"
+        env = dict(ENV, PYTHONPATH=str(ROOT / "lib"), EPICYCLE_CACHE=str(self.dir / "cache"))
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": str(self.primary)})
+        for label, cwd, args, stdin, loads in (
+                ("epc lock", self.dir, ("lock", "--", "true"), None, True),
+                ("epc lock -h", self.dir, ("lock", "-h"), None, True),
+                ("pre-commit in a checkout holding check.commit", self.primary, ("hook", "pre-commit"), None, True),
+                ("pre-commit in a checkout holding no check", unchecked, ("hook", "pre-commit"), None, False),
+                ("commit-msg", self.primary, ("hook", "commit-msg", "message"), None, False),
+                ("doctor", self.primary, ("doctor",), None, False),
+                ("guard", self.primary, ("guard",), payload, False)):
+            with self.subTest(label):
+                result, modules = imported(BOOTSTRAP, *args, cwd=cwd, stdin=stdin, env=env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(LAUNCHER, modules)
+                self.assertEqual(LOCK in modules, loads)
 
     def test_epc_worktree_list_imports_no_network_module(self):
         result, modules = imported(EPC, "worktree", "list", cwd=self.ws)

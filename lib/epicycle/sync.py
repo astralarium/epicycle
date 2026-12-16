@@ -1,6 +1,10 @@
 """`epc sync`: brings a workspace's checkouts up to date, clears what has landed and reports what
 differs on the code host.
 
+Once each primary checkout has moved, compares its marked blocks with the kit's
+(lib/epicycle/check.py): the kit its `epicycle.json` pins, else the workspace's; in the kit's own
+repo, its working tree's blocks/. Each block that differs is a failure naming its fix.
+
 Brings the disk to the workspace's config: first clones each listed repo whose primary checkout is
 missing, with its shims and setup, and reports a checkout the config omits. In each repo with its
 primary checkout: repairs the linked worktrees at the layout's places, as after a move of the
@@ -299,6 +303,25 @@ def write_harness(ws):
     return []
 
 
+def block_failures(ws, primaries):
+    """Each marked block of the primary checkouts, {repo: its primary}, that differs from the kit's,
+    as check.verification compares them, with its fix."""
+    from . import check
+    failed = []
+    for repo, primary in primaries.items():
+        own = launcher.is_own_kit(primary)
+        kit = primary if own else lambda: check.pinned_blocks(ws, launcher.read_pin(primary)[0])
+        fix = "copy the block's text from blocks/ between its markers" if own \
+            else f"epc install in a task worktree of {repo} fills it from the kit"
+        try:
+            problems = check.verification(primary, kit)
+        except config.ConfigError as error:
+            failed.append(f"the marked blocks of {primary} went unread: {error}")
+            continue
+        failed += [f"{primary}/{problem}: {fix}" for problem in problems]
+    return failed
+
+
 def match_remotes(ws, repo, primary):
     """Adds each remote ws lists for repo and its primary checkout lacks, fetching it; reports one
     whose URL differs and one the config omits, changing neither; returns the failures."""
@@ -393,6 +416,7 @@ def sync(cwd=None):
         failed += update_primary(primary)
     failed += write_harness(ws)
     sys.stdout.flush()
+    failed += block_failures(ws, primaries)
     listed = {repo: worktree.worktrees(primary) for repo, primary in primaries.items()}
     folders = feature_folders(ws, listed)
     features = {branch: task_names(ws, folder, branch, listed) for folder, (branch, _) in folders.items()

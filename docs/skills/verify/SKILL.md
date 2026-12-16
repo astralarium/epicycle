@@ -36,11 +36,11 @@ user gets an item proposing one.
 
 Run from the checkout root; `epicycle.json` names them.
 
-- `./check`, check.commit, which pre-commit runs on every commit: the verification of the
-  marked blocks in `AGENTS.md` and this skill against `blocks/`, the script tests
-  (`tests/test_*.py`, as parallel jobs through `tests/run-tests`) and, beside them, the
-  distribution into fixture consumers (`tests/test-distribution`); 81 s on a 12-core Mac at a
-  one-minute load average of 9.
+- `./check`, check.commit, which pre-commit runs on every commit in the machine's check turn:
+  the verification of the marked blocks in `AGENTS.md` and this skill against `blocks/`, the
+  script tests (`tests/test_*.py`, as parallel jobs through `tests/run-tests`) and, beside them,
+  the distribution into fixture consumers (`tests/test-distribution`); 81 s on a 12-core Mac at
+  a one-minute load average of 9.
 - `./check --full`, check.merge: `./check` with the package tests in `tests/test_bootstrap.py`,
   which build the PyPI package offline and install it into fresh virtual environments. They
   need `build`, `setuptools>=77` and `setuptools-scm>=8` in `python3`, and fail without them:
@@ -53,7 +53,8 @@ Run from the checkout root; `epicycle.json` names them.
 
 `epc doctor` checks the workspace and each repo's primary checkout: `epicycle.json`, the blocks,
 the verify skill, the `CLAUDE.md` import, the hook shims, the harness and the repo's settings
-on the code host; a branch's change is verified by its pre-commit.
+on the code host. In the kit, each commit's `./check` verifies the marked blocks. In a consumer,
+`epc sync` and `epc doctor` verify the primary checkouts' blocks, and `epc pr ready` a PR head's.
 
 ## Base check
 

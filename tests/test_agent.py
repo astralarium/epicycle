@@ -25,7 +25,7 @@ ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import Handler, HostStub  # noqa: E402
-from epicycle import agent, config, harness, provider  # noqa: E402
+from epicycle import agent, config, harness, layout, lock, provider  # noqa: E402
 from test_epicycle import isolated_env  # noqa: E402
 
 REPO = "owner/repo"
@@ -53,6 +53,12 @@ def decoded(part):
     return base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
 
 
+def agent_cache(env):
+    """The agents' cache of an epc run with env: agent.cache_folder under env alone."""
+    with mock.patch.dict(os.environ, env, clear=True):
+        return agent.cache_folder()
+
+
 class AgentCase(unittest.TestCase):
     """The stub host, a scratch folder holding a copy of the app's key, mode 600, and the user's
     config folder of the stub's environment."""
@@ -67,7 +73,7 @@ class AgentCase(unittest.TestCase):
         self.key.chmod(0o600)
         self.env = dict(isolated_env(os.environ), **self.host.env())
         self.user_config = Path(self.env["XDG_CONFIG_HOME"]) / "epicycle"
-        self.cache = Path(self.env["XDG_CACHE_HOME"]) / "epicycle" / "agent"
+        self.cache = agent_cache(self.env)
 
     def configure(self, app=1, key=None):
         """The user's config naming app and key (default: the copy of the app's key)."""
@@ -206,6 +212,56 @@ class TokenTest(AgentCase):
         ws = self.workspace("one", agent={"app": 2, "key": "missing.pem"})
         self.epc(cwd=ws, env={"EPICYCLE_APP": "3", "EPICYCLE_APP_KEY": self.key.read_text()})
         self.assertEqual({self.claims(token)["iss"] for token in self.jwts()}, {"3"})
+
+
+class CacheFolderTest(AgentCase):
+    """Settings of the cache variables under link, a symlink to target, a real path."""
+
+    def setUp(self):
+        super().setUp()
+        self.target = Path(os.path.realpath(self.scratch)) / "target"
+        self.target.mkdir()
+        self.link = self.scratch / "link"
+        self.link.symlink_to(self.target)
+
+    def test_the_agents_cache_is_the_agent_folder_of_epicycle_cache_else_of_xdg_cache_home_epicycle_else_of_home_cache_epicycle(
+            self):
+        home = {"HOME": str(self.link / "home")}
+        cases = (({"EPICYCLE_CACHE": str(self.link / "own"), "XDG_CACHE_HOME": str(self.link / "xdg"), **home},
+                  self.target / "own" / "agent"),
+                 ({"XDG_CACHE_HOME": str(self.link / "xdg"), **home}, self.target / "xdg" / "epicycle" / "agent"),
+                 (home, self.target / "home" / ".cache" / "epicycle" / "agent"))
+        for env, expected in cases:
+            with self.subTest(variables=sorted(env)):
+                self.assertEqual(agent_cache(env), expected)
+
+    def test_the_agents_cache_and_the_check_lock_resolve_one_cache_folder_under_every_setting_of_the_two_variables(
+            self):
+        for own in (None, self.link / "own"):
+            for xdg in (None, self.link / "xdg"):
+                env = {"HOME": str(self.link / "home"), **({"EPICYCLE_CACHE": str(own)} if own else {}),
+                       **({"XDG_CACHE_HOME": str(xdg)} if xdg else {})}
+                with self.subTest(variables=sorted(env)), mock.patch.dict(os.environ, env, clear=True):
+                    folder = layout.cache_folder()
+                    self.assertEqual(agent.cache_folder(), folder / "agent")
+                    self.assertEqual(lock.lock_paths()[0], folder / "lock")
+                    self.assertEqual(folder, Path(os.path.realpath(folder)))
+
+    def test_a_token_cached_under_one_setting_is_read_back_under_the_same_setting(self):
+        self.configure()
+        self.host.app(installed=[REPO])
+        base = {k: v for k, v in self.env.items() if k not in ("EPICYCLE_CACHE", "XDG_CACHE_HOME")}
+        settings = ({"EPICYCLE_CACHE": str(self.link / "own"), "XDG_CACHE_HOME": str(self.link / "xdg")},
+                    {"XDG_CACHE_HOME": str(self.link / "xdg")},
+                    {"HOME": str(self.link / "home")})
+        for number, setting in enumerate(settings, 1):
+            with self.subTest(variables=sorted(setting)):
+                self.env = dict(base, **setting)
+                minted = f"ghs_minted{number}\n"
+                self.assertEqual(self.epc("-R", REPO).stdout, minted)
+                self.assertTrue((agent_cache(self.env) / "1.owner.repo.json").is_file())
+                self.assertEqual(self.epc("-R", REPO).stdout, minted)
+        self.assertEqual(len(self.host.minted), len(settings))
 
 
 class RefusalTest(AgentCase):
@@ -378,17 +434,19 @@ class AppTest(AgentCase):
         self.assertEqual(config.workspace_problems({"repos": {}, "agent": {"app": 2, "key": "app.pem"}}), [])
 
     def test_the_tests_run_epc_with_no_app_of_the_developers_config_and_no_token_of_its_cache(self):
-        home = Path.home()
-        developer = {Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config"),
-                     Path(os.environ.get("XDG_CACHE_HOME") or home / ".cache")}
-        for label, env in (("isolated_env", isolated_env(os.environ)), ("HostStub.env", self.host.env())):
-            for variable in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
-                with self.subTest(env=label, variable=variable):
-                    folder = Path(env[variable])
-                    self.assertTrue(folder.is_dir())
-                    self.assertNotIn(folder, developer)
-                    self.assertFalse((folder / "epicycle" / "agent.json").exists())
-                    self.assertFalse((folder / "epicycle" / "agent").exists())
+        config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        cache = agent_cache(os.environ)
+        for label, env in (("isolated_env", isolated_env(os.environ)), ("HostStub.env", self.host.env()),
+                           ("AgentCase.env", self.env)):
+            with self.subTest(env=label):
+                folder = Path(env["XDG_CONFIG_HOME"])
+                self.assertTrue(folder.is_dir())
+                self.assertNotEqual(folder, config)
+                self.assertFalse((folder / "epicycle" / "agent.json").exists())
+                own = agent_cache(env)
+                self.assertFalse(own.exists())
+                self.assertNotEqual(own, cache)
+                self.assertNotIn(cache, own.parents)
         self.assertIn("epc agent setup", self.epc("-R", REPO, ok=False).stderr)
 
 
