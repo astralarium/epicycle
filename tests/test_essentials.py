@@ -232,24 +232,65 @@ class EssentialsTest(KitTest):
                                 env=self.env, capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         text = " ".join(result.stdout.split())
-        self.assertIn("An existing branch, local or origin's, is taken as it is; a new one, named `<type>/<slug>` "
-                      "with a commit type, starts at --base (default: the feature issue's Base line, else origin's "
-                      "default branch).", text)
-        self.assertIn("checks its line, pushes the branch, opens the feature's draft PR", " ".join(header().split()))
+        self.assertIn("A local branch is taken as it is; a new one, named `<type>/<slug>` with a commit type, starts "
+                      "at --base (default: the feature issue's Base line, else origin's default branch).", text)
+        self.assertIn("then checks its line, opens the feature's draft PR", " ".join(header().split()))
+
+    def test_epc_worktree_add_h_names_take(self):
+        result = subprocess.run([sys.executable, "-B", str(EPC), "worktree", "add", "-h"], cwd=self.dir,
+                                env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = " ".join(result.stdout.split())
+        for said in ("[--take]", "--take takes over a branch origin holds and the workspace lacks",
+                     "--take rewrites it."):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+
+    def test_the_bin_epc_header_names_take_for_a_task(self):
+        text = " ".join(header().split())
+        for said in ("epc task start <task> [<feature branch>] [--take]",
+                     "refuses a task In progress whose task branch the workspace lacks; --take starts it from the "
+                     "branch's head, its line as it stands."):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+
+    def test_the_bin_epc_header_states_that_a_landing_pushes_before_the_local_branch_moves(self):
+        text = " ".join(header().split())
+        self.assertIn("Finish fast-forwards the branch to origin's and lands the task as one checked commit of "
+                      "<message> with `Task: <task>`: it pushes the commit to origin's branch before the local "
+                      "branch moves", text)
+        self.assertIn("It takes origin's branch, commits and pushes as finish does", text)
 
     def test_the_header_names_ask_done_name_answer_and_issue_decide(self):
         text = " ".join(header().split())
-        for said in ("epc pr needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])",
-                     "epc issue needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])",
+        for said in ("epc pr needs <item> (--ask <name> <text> [--assign] | --assign | --done <name> [<answer>] "
+                     "[--topic <topic>])",
+                     "epc issue needs <item> (--ask <name> <text> [--assign] | --assign | --done <name> [<answer>] "
+                     "[--topic <topic>])",
                      "epc issue decide <item> <name> --file <file> [--topic <topic>]",
                      "--ask lists `- [ ] **<name>.** <text>` under Needs attention",
                      "an <answer> first writes the Decision <name>, on a feature PR's issue"):
             with self.subTest(said=said):
                 self.assertIn(said, text)
 
+    def test_the_bin_epc_header_names_assign_and_states_that_ask_leaves_the_assignment_and_that_epc_pr_ready_requests_the_users_review(
+            self):
+        text = " ".join(header().split())
+        for said in ("--ask lists `- [ ] **<name>.** <text>` under Needs attention, each further line a sub-bullet, "
+                     "and leaves the assignment; a ready PR returns to draft, assigned to the user.",
+                     "--assign assigns the user where Needs attention holds an unchecked item.",
+                     "and request the user's review where another opened it"):
+            with self.subTest(said=said):
+                self.assertIn(said, text)
+
     def test_the_bin_epc_header_names_the_five_rulings(self):
         self.assertIn("--round <n> --file <rulings> rules on it by lines `F<n> <ruling>[: <reason>]`, each ruling fixed, "
                       "declined, upheld, overruled or the user's.", " ".join(header().split()))
+
+    def test_the_bin_epc_header_states_that_a_features_task_reviews_sit_in_one_comment_on_its_feature_issue(self):
+        self.assertIn("a feature's task reviews all in one on its feature issue, each task's line `Review <n>`, a "
+                      "task's record moving to a further one where it would pass the host's limit.",
+                      " ".join(header().split()))
 
     def test_the_header_adds_a_feature_worktree_by_its_issue_and_writes_an_item_as_a_bare_n(self):
         text = " ".join(header().split())

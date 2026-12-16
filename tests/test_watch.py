@@ -24,6 +24,8 @@ from epicycle import agent, provider, watch  # noqa: E402
 REPO, LIB = "owner/repo", "owner/lib"
 # The agents' bot of the app WatchTest.app serves.
 BOT = "agents[bot]"
+# The bot of another orchestrator's app, alice's.
+PEER = "peer[bot]"
 # Git's settings for the repos a test builds, with the tests' identity.
 GIT_ENV = {"GIT_CONFIG_GLOBAL": str(ROOT / "tests" / "fixtures" / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.invalid",
@@ -41,6 +43,11 @@ def at(minutes, start=T0):
 def epoch(stamp):
     """The epoch seconds of a time in the host's format."""
     return datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp()
+
+
+def owned(login):
+    """A feature issue's body, its Owner line naming login."""
+    return f"- Owner: `{login}`\n\n## Tasks\n"
 
 
 class Quiet(Exception):
@@ -608,7 +615,8 @@ class WatchTest(unittest.TestCase):
 
     def test_epc_watch_reports_an_assignment_by_its_assigner(self):
         self.host.bot_app("helper", "alice", number=3)
-        self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(BOT), created=at(-60))
+        self.host.pull(REPO, 3, "alice", draft=True, body="- Closes #1\n", created=at(-60))
 
         def assign():
             self.host.edit(REPO, 3, assignees=["alice"])
@@ -730,7 +738,7 @@ class WatchTest(unittest.TestCase):
 
     def test_epc_watch_reports_a_change_by_a_bot_of_another_of_the_users_apps_naming_the_bot(self):
         self.host.bot_app("helper", "alice", number=3)
-        self.host.issue(REPO, 1, "alice", created=at(-60))
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(BOT), created=at(-60))
 
         def close():
             self.host.edit(REPO, 1, state="closed")
@@ -740,6 +748,212 @@ class WatchTest(unittest.TestCase):
         with self.app():
             self.assertEqual(self.changes(close), ["owner/repo#1 issue closed: closed by helper[bot]",
                                                    "owner/repo#1 issue closed: comment by helper[bot]"])
+
+    def peer(self):
+        """The bot PEER of another of alice's apps."""
+        self.host.bot_app("peer", "alice", number=3)
+
+    def test_epc_watch_reports_another_bots_comment_on_a_feature_issue_whose_owner_line_names_the_agents_bot(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(BOT), created=at(-60))
+        with self.app():
+            self.assertEqual(self.changes(lambda: self.host.comment(REPO, 1, PEER, "Noted.", self.host.now)),
+                             ["owner/repo#1 issue open: comment by peer[bot]"])
+
+    def test_epc_watch_reports_another_bots_change_on_an_owned_features_pr(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(BOT), created=at(-60))
+        self.host.pull(REPO, 3, BOT, draft=True, body="- Closes #1\n\n## Needs attention\n", created=at(-60))
+
+        def ready():
+            self.host.edit(REPO, 3, draft=False)
+            self.host.event(REPO, 3, "ready_for_review", actor=PEER)
+
+        with self.app():
+            self.assertEqual(self.changes(ready), ["owner/repo#3 pr open: ready by peer[bot]"])
+
+    def test_epc_watch_reports_another_bots_change_on_an_owned_features_base_feature_issue_and_its_pr(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body="- Base: #2\n" + owned(BOT),
+                        created=at(-60))
+        self.host.issue(REPO, 2, "alice", title="`feat/base`: the base", body=owned(PEER), created=at(-60))
+        self.host.pull(REPO, 4, PEER, draft=True, body="- Closes #2\n", created=at(-60))
+
+        def comment():
+            self.host.comment(REPO, 2, PEER, "Landed.", self.host.now)
+            self.host.comment(REPO, 4, PEER, "Landed.", self.host.now)
+
+        with self.app():
+            self.assertEqual(self.changes(comment), ["owner/repo#2 issue open: comment by peer[bot]",
+                                                     "owner/repo#4 pr draft: comment by peer[bot]"])
+
+    def test_epc_watch_reads_the_open_feature_issue_a_base_line_names_from_its_list_of_open_issues(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body="- Base: #2\n" + owned(BOT),
+                        created=at(-60))
+        self.host.issue(REPO, 2, "alice", title="`feat/base`: the base", body=owned(PEER), created=at(-60))
+        self.host.issue(REPO, 5, "alice", title="`fix/y`: a feature", body="- Base: #2\n" + owned(PEER),
+                        created=at(-60))
+        with self.app():
+            self.assertEqual(self.changes(lambda: self.host.comment(REPO, 2, PEER, "Landed.", self.host.now)),
+                             ["owner/repo#2 issue open: comment by peer[bot]"])
+        self.assertEqual(sum(path == f"/repos/{REPO}/issues/2" for path in self.host.requests), 0)
+
+    def test_epc_watch_leaves_out_another_bots_change_on_a_feature_another_bot_owns(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(PEER), created=at(-60))
+        self.host.pull(REPO, 3, PEER, draft=True, body="- Closes #1\n", created=at(-60))
+
+        def change():
+            self.host.comment(REPO, 1, PEER, "Noted.", self.host.now)
+            self.host.edit(REPO, 3, draft=False)
+            self.host.event(REPO, 3, "ready_for_review", actor=PEER)
+
+        with self.app():
+            self.assertWaits(change)
+
+    def test_epc_watch_leaves_out_another_bots_change_on_the_epic_issue(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(BOT), created=at(-60))
+        self.host.issue(REPO, 2, "alice", title="An epic", body="The epic.\n", created=at(-60))
+
+        def change():
+            self.host.comment(REPO, 2, PEER, "Planned.", self.host.now)
+            self.host.edit(REPO, 2, assignees=["alice"])
+            self.host.event(REPO, 2, "assigned", actor=PEER, assignee={"login": "alice"})
+
+        with self.app():
+            self.assertWaits(change)
+
+    def test_epc_watch_reports_the_users_change_on_a_feature_another_bot_owns(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(PEER), created=at(-60))
+        with self.app():
+            self.assertEqual(self.changes(lambda: self.host.comment(REPO, 1, "alice", "Go on.", self.host.now)),
+                             ["owner/repo#1 issue open: comment by alice"])
+
+    def test_epc_watch_reports_an_owned_feature_issues_owner_line_naming_another_bot_as_owner_login(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(BOT), created=at(-60))
+        with self.app():
+            self.assertEqual(self.changes(lambda: self.host.edit(REPO, 1, body=owned(PEER), editor=PEER)),
+                             ["owner/repo#1 issue open: owner peer[bot]"])
+            self.assertEqual(self.changes(since=T0), ["owner/repo#1 issue open: owner peer[bot]"])
+
+    def test_epc_watch_reports_owner_login_where_the_agents_bot_writes_an_owner_line_and_another_bot_takes_it(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body="## Tasks\n", created=at(-60))
+        with self.app():
+            self.assertEqual(self.changes(lambda: self.host.edit(REPO, 1, body=owned(BOT), editor=BOT),
+                                          lambda: self.host.edit(REPO, 1, body=owned(PEER), editor=PEER)),
+                             ["owner/repo#1 issue open: owner peer[bot]"])
+            self.assertEqual(self.changes(since=T0), ["owner/repo#1 issue open: owner peer[bot]"])
+
+    def test_epc_watch_reports_owner_login_of_a_feature_issue_the_agents_bot_opened_and_another_bot_took(self):
+        self.peer()
+
+        def open_feature():
+            self.host.issue(REPO, 1, BOT, title="`fix/x`: a feature", body=owned(BOT), created=self.host.now)
+
+        with self.app():
+            self.assertEqual(self.changes(open_feature, lambda: self.host.edit(REPO, 1, body=owned(PEER), editor=PEER)),
+                             ["owner/repo#1 issue open: owner peer[bot]"])
+
+    def test_epc_watch_reports_no_owner_change_of_an_owned_feature_issue_never_edited(self):
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(BOT), created=at(-60))
+        with self.app():
+            self.assertEqual(self.changes(lambda: self.host.comment(REPO, 1, "alice", "Go on.", self.host.now)),
+                             ["owner/repo#1 issue open: comment by alice"])
+            self.assertEqual(self.changes(since=T0), ["owner/repo#1 issue open: comment by alice"])
+
+    def test_epc_watch_reports_owner_login_where_the_agents_bot_takes_a_feature_and_its_owner_takes_it_back_polls_apart(
+            self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(PEER), created=at(-60))
+        with self.app():
+            self.assertEqual(self.changes(lambda: self.host.edit(REPO, 1, body=owned(BOT), editor=BOT),
+                                          lambda: None, lambda: None,
+                                          lambda: self.host.edit(REPO, 1, body=owned(PEER), editor=PEER)),
+                             ["owner/repo#1 issue open: owner peer[bot]"])
+
+    def test_epc_watch_reports_owner_login_where_the_agents_bot_takes_a_feature_and_its_owner_takes_it_back_in_one_poll(
+            self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(PEER), created=at(-60))
+
+        def take_and_take_back():
+            self.host.edit(REPO, 1, at(0.25), body=owned(BOT), editor=BOT)
+            self.host.edit(REPO, 1, at(0.5), body=owned(PEER), editor=PEER)
+
+        with self.app():
+            self.assertEqual(self.changes(take_and_take_back), ["owner/repo#1 issue open: owner peer[bot]"])
+
+    def test_epc_watch_reports_no_owner_change_of_a_never_edited_feature_issue_another_bot_owns(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(PEER), created=at(-60))
+        with self.app():
+            self.assertEqual(self.changes(lambda: self.host.comment(REPO, 1, "alice", "Go on.", self.host.now)),
+                             ["owner/repo#1 issue open: comment by alice"])
+            self.assertEqual(self.changes(since=T0), ["owner/repo#1 issue open: comment by alice"])
+
+    def test_epc_watch_of_a_feature_taken_from_another_bot_leaves_out_that_bots_comments_made_before_the_take(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(PEER), created=at(-60))
+        self.host.pull(REPO, 3, PEER, draft=True, body="- Closes #1\n", created=at(-60))
+        with self.app():
+            self.assertWaits(lambda: self.host.comment(REPO, 3, PEER, "Landed.", self.host.now),
+                             lambda: self.host.edit(REPO, 1, body=owned(BOT), editor=BOT),
+                             lambda: self.host.comment(REPO, 3, BOT, "Landed.", self.host.now))
+            self.assertWaits(since=T0)
+
+    def test_epc_watch_of_a_feature_taken_from_another_bot_leaves_out_that_bots_comments_on_its_base_made_before_the_take(
+            self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body="- Base: #2\n" + owned(PEER),
+                        created=at(-60))
+        self.host.issue(REPO, 2, "alice", title="`feat/base`: the base", body=owned(PEER), created=at(-60))
+        self.host.pull(REPO, 4, PEER, draft=True, body="- Closes #2\n", created=at(-60))
+        with self.app():
+            self.assertWaits(lambda: self.host.comment(REPO, 4, PEER, "Landed.", self.host.now),
+                             lambda: self.host.edit(REPO, 1, body="- Base: #2\n" + owned(BOT), editor=BOT),
+                             lambda: self.host.comment(REPO, 4, BOT, "Landed.", self.host.now))
+            self.assertWaits(since=T0)
+
+    def test_epc_watch_of_a_feature_taken_from_another_bot_leaves_out_that_bots_checks_finished_before_the_take(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(PEER), created=at(-60))
+        self.host.pull(REPO, 3, PEER, draft=True, body="- Closes #1\n", created=at(-60))
+        sha = "a" * 40
+
+        def finish_and_take():
+            self.host.check_run(REPO, sha, "build", time=at(1.25))
+            self.host.edit(REPO, 1, at(1.4), body=owned(BOT), editor=BOT)
+
+        with self.app():
+            self.assertWaits(lambda: self.peer_push(3, sha), finish_and_take)
+            self.assertWaits(since=T0)
+
+    def test_epc_watch_of_a_taken_feature_reports_a_peer_bots_comment_made_after_the_take(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(PEER), created=at(-60))
+        self.host.pull(REPO, 3, PEER, draft=True, body="- Closes #1\n", created=at(-60))
+        with self.app():
+            self.assertEqual(self.changes(lambda: self.host.edit(REPO, 1, body=owned(BOT), editor=BOT),
+                                          lambda: self.host.comment(REPO, 3, PEER, "Noted.", self.host.now)),
+                             ["owner/repo#3 pr draft: comment by peer[bot]"])
+            self.assertEqual(self.changes(since=T0), ["owner/repo#3 pr draft: comment by peer[bot]"])
+
+    def test_epc_watch_without_an_app_reports_another_bots_change_on_any_item(self):
+        self.peer()
+        self.host.issue(REPO, 2, "alice", title="An epic", body="The epic.\n", created=at(-60))
+
+        def close():
+            self.host.edit(REPO, 2, state="closed")
+            self.host.event(REPO, 2, "closed", actor=PEER)
+            self.host.comment(REPO, 2, PEER, "Closed as done.", self.host.now)
+
+        self.assertEqual(self.changes(close), ["owner/repo#2 issue closed: closed by peer[bot]",
+                                               "owner/repo#2 issue closed: comment by peer[bot]"])
 
     def test_epc_watch_reports_finished_checks_on_a_head_the_agents_bot_pushed(self):
         self.host.pull(REPO, 3, BOT, draft=True, created=at(-60))
@@ -752,6 +966,81 @@ class WatchTest(unittest.TestCase):
         with self.app():
             self.assertEqual(self.changes(push, lambda: self.host.check_run(REPO, sha, "build")),
                              ["owner/repo#3 pr draft: checks passed (build success)"])
+
+    def test_epc_watch_pr_reports_another_bots_owner_line_on_the_feature_issue_the_pr_closes(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(BOT), created=at(-60))
+        self.host.pull(REPO, 3, BOT, draft=True, body="- Closes #1\n\n## Needs attention\n", created=at(-60))
+        with self.app():
+            self.assertWaits(lambda: self.host.comment(REPO, 1, "alice", "Go on.", self.host.now), prs=("3",),
+                             repo=REPO)
+            self.assertEqual(self.changes(lambda: self.host.edit(REPO, 1, body=owned(PEER), editor=PEER),
+                                          prs=("3",), repo=REPO),
+                             ["owner/repo#1 issue open: owner peer[bot]"])
+            self.assertEqual(self.changes(prs=("3",), repo=REPO, since=at(1)),
+                             ["owner/repo#1 issue open: owner peer[bot]"])
+
+    def test_epc_watch_pr_reports_another_bots_owner_line_on_a_feature_issue_of_another_repo(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(BOT), created=at(-60))
+        self.host.pull(LIB, 3, BOT, draft=True, body="- Feature: owner/repo#1\n", created=at(-60))
+        with self.app():
+            self.assertEqual(self.changes(lambda: self.host.edit(REPO, 1, body=owned(PEER), editor=PEER),
+                                          prs=("owner/lib#3",)),
+                             ["owner/repo#1 issue open: owner peer[bot]"])
+
+    def test_epc_watch_pr_leaves_out_an_owner_line_the_agents_bot_wrote_on_the_feature_issue_the_pr_closes(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(BOT), created=at(-60))
+        self.host.pull(REPO, 3, BOT, draft=True, body="- Closes #1\n", created=at(-60))
+        with self.app():
+            self.assertWaits(lambda: self.host.edit(REPO, 1, body=owned(PEER), editor=BOT), prs=("3",), repo=REPO)
+
+    def peer_push(self, number, sha, author=PEER):
+        """PEER's push of sha as PR number's head, its commit by author, alice the committer, its build
+        check running."""
+        self.host.push(REPO, number, sha, PEER)
+        self.host.answers[f"/repos/{REPO}/commits/{sha}"].update(
+            author={"login": author} if author else None, committer={"login": "alice"})
+        self.host.check_run(REPO, sha, "build", status="in_progress")
+
+    def test_epc_watch_skips_the_finished_checks_of_a_pr_another_bot_owns_and_pushed(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(PEER), created=at(-60))
+        self.host.pull(REPO, 3, PEER, draft=True, body="- Closes #1\n", created=at(-60))
+        sha = "a" * 40
+
+        def rerun():
+            self.host.comment(REPO, 3, PEER, "Rerunning.", self.host.now)
+            self.host.check_run(REPO, sha, "build", status="in_progress")
+
+        with self.app():
+            self.assertWaits(lambda: self.peer_push(3, sha), lambda: self.host.check_run(REPO, sha, "build"), rerun,
+                             lambda: self.host.check_run(REPO, sha, "build"))
+        self.assertEqual(sum(path == f"/repos/{REPO}/commits/{sha}" for path in self.host.requests), 1)
+        self.host.edit(REPO, 1, body=owned(BOT))
+        with self.app():
+            self.assertEqual(self.changes(lambda: self.peer_push(3, "b" * 40),
+                                          lambda: self.host.check_run(REPO, "b" * 40, "build")),
+                             ["owner/repo#3 pr draft: checks passed (build success)"])
+
+    def test_epc_watch_reports_the_finished_checks_of_a_head_whose_commit_names_no_author(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(PEER), created=at(-60))
+        self.host.pull(REPO, 3, PEER, draft=True, body="- Closes #1\n", created=at(-60))
+        with self.app():
+            self.assertEqual(self.changes(lambda: self.peer_push(3, "a" * 40, author=None),
+                                          lambda: self.host.check_run(REPO, "a" * 40, "build")),
+                             ["owner/repo#3 pr draft: checks passed (build success)"])
+
+    def test_epc_watch_pr_reports_the_finished_checks_of_a_named_pr_another_bot_pushed(self):
+        self.peer()
+        self.host.pull(REPO, 3, BOT, draft=True, body="A patch.\n", created=at(-60))
+        with self.app():
+            self.assertEqual(self.changes(lambda: self.peer_push(3, "a" * 40),
+                                          lambda: self.host.check_run(REPO, "a" * 40, "build"), prs=("3",), repo=REPO),
+                             ["owner/repo#3 pr draft: checks passed (build success)"])
+            self.assertWaits(lambda: self.peer_push(3, "b" * 40), lambda: self.host.check_run(REPO, "b" * 40, "build"))
 
     def test_epc_watch_without_an_app_reports_a_change_the_tokens_user_made(self):
         self.host.issue(REPO, 1, "alice", created=at(-60))

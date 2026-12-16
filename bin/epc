@@ -58,29 +58,35 @@ epc doctor [--fix [--yes]]
   --yes. The user runs --fix, which refuses in an agent session.
 
 epc worktree add (<item> | <branch>) [--base <ref>] [--repo <name>[,…]]… [--peers <name>,…|none]
+    [--take]
   Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers (default: all;
   --peers names them). An <item>, an open feature issue, gives the branch its title names in its
-  repo. An existing branch, local or origin's, is taken as it is; a new one, named `<type>/<slug>`
-  with a commit type, starts at --base (default: the feature issue's Base line, else origin's
-  default branch).
+  repo. A local branch is taken as it is; a new one, named `<type>/<slug>` with a commit type,
+  starts at --base (default: the feature issue's Base line, else origin's default branch). --take
+  takes over a branch origin holds and the workspace lacks: it creates the branch from origin's,
+  fast-forwards a local one origin's is ahead of and refuses one diverged from it. With the agents'
+  app, the feature issue's Owner line names the bot owning the feature: add writes it where the
+  issue holds none and refuses another bot's feature; --take rewrites it.
 
 epc worktree merge [--continue | --abort] <feature branch> [<base>] [--repo <name>]
 epc worktree check <branch> [--repo <name>[,…]]…
   Land a checked merge of <base> (default: the PR's base, else the feature's) in a task folder; on a
-  conflict, commit the resolution and rerun with --continue, or drop it with --abort. It commits and
-  pushes as finish does, then removes the task folder; a failure keeps it. A rerun pushes a landed
-  merge origin lacks. Check runs check.merge in each feature worktree of <branch> (default: each
-  repo's), clean and on it, recording its head.
+  conflict, commit the resolution and rerun with --continue, or drop it with --abort. It takes
+  origin's branch, commits and pushes as finish does, then removes the task folder; a failure keeps
+  it, a move of origin's branch naming the redo. A rerun pushes a landed merge origin lacks. Check
+  runs check.merge in each feature worktree of <branch> (default: each repo's), clean and on it,
+  recording its head.
 
 epc worktree remove (<branch>... | <task> [<branch>])
   Remove each feature folder, or the task folder, with its peers and branch, a patch's `<repo>#0.1`
-  taking its <branch>. Refuses uncommitted work, and unmerged commits unless its PR closed unmerged.
+  taking its <branch>; a task yet to land has its line set back to Planned. Refuses uncommitted
+  work, and unmerged commits unless its PR closed unmerged.
 
 epc task add (<item> | <branch>) [--after <task>] --title <title> [--file <section>]
 epc task edit <task> [--title <title>] [--file <section>]
 epc task block <task> <item>
 epc task unblock <task>
-epc task start <task> [<feature branch>]
+epc task start <task> [<feature branch>] [--take]
 epc task finish <task> [<branch>] [-m <message>] [--file <sections>] [--epic <item>]
 epc task cancel <task> [<branch>] --reason <text>
 epc task view <task> [<branch>]
@@ -89,15 +95,21 @@ epc task view <task> [<branch>]
   worktree, branch, range since its last review round, rulings and Decisions of its feature and
   epic; a checked task's commit; a patch's PR and the Decisions of the epic the PR names. Start adds
   `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>` from the head of
-  the branch its issue's title names, its line In progress. Finish lands it as one checked commit of
-  <message> with `Task: <task>`, checks its line, pushes the branch, opens the feature's draft PR
-  and removes the task folder; for a landed task it lands nothing and redoes those steps left
-  undone. With the agents' app, the commit's author is its bot and a push to github.com carries its
-  token over HTTPS; in an agent session (EPICYCLE_AGENT) without it, push and host steps wait and
-  finish exits 1. Cancel drops the task folder and branch with their work and strikes its line,
-  `Cancelled: <reason>`. A patch's `<repo>#0.1` takes its <branch>. Its first finish opens its PR
-  with --file's sections, as pr body writes them, and --epic's Epic line; its cancel drops the
-  patch, commenting the reason on its PR closed unmerged.
+  the branch its issue's title names, its line In progress. With the agents' app, start refuses a
+  feature whose Owner line names another bot, and refuses a task In progress whose task branch the
+  workspace lacks; --take starts it from the branch's head, its line as it stands. Finish
+  fast-forwards the branch to origin's and lands the task as one checked commit of <message> with
+  `Task: <task>`: it pushes the commit to origin's branch before the local branch moves, then checks
+  its line, opens the feature's draft PR and removes the task folder; for a landed task it lands
+  nothing and redoes those steps left undone. Origin's branch moving during the build takes one
+  rebuild; a branch diverged from origin's, an issue's Owner line naming another bot or a refused
+  push keeps every branch and the task folder. With the agents' app, the commit's author is its bot
+  and a push to github.com carries its token over HTTPS; in an agent session (EPICYCLE_AGENT)
+  without it, finish lands locally, push and host steps wait, and it exits 1. Cancel drops the task
+  folder and branch with their work and strikes its line, `Cancelled: <reason>`. A patch's
+  `<repo>#0.1` takes its <branch>. Its first finish opens its PR with --file's sections, as pr body
+  writes them, and --epic's Epic line; its cancel drops the patch, commenting the reason on its PR
+  closed unmerged.
 
 epc worktree list
   Print each feature folder's branch, last landed task, commits ahead of its base and open PR by a
@@ -112,32 +124,37 @@ epc issue view <item> [-R <owner>/<repo>] [--untrusted]
   Print <item> with its comments and reviews. Text by authors besides writers, the user and bots of
   their apps is counted; --untrusted prints it fenced.
 
-epc pr needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])
-epc issue needs <item> (--ask <name> <text> | --done <name> [<answer>] [--topic <topic>])
+epc pr needs <item> (--ask <name> <text> [--assign] | --assign | --done <name> [<answer>]
+    [--topic <topic>])
+epc issue needs <item> (--ask <name> <text> [--assign] | --assign | --done <name> [<answer>]
+    [--topic <topic>])
 epc issue decide <item> <name> --file <file> [--topic <topic>]
   Each takes -R <owner>/<repo>. --ask lists `- [ ] **<name>.** <text>` under Needs attention, each
-  further line a sub-bullet, and assigns the user, a ready PR returning to draft; ends with its epc
-  watch. --done checks it, unassigning the user at the last; an <answer> first writes the Decision
-  <name>, on a feature PR's issue. Decide writes `- **<name>.** <file's text>` under Decisions in
-  place of <name>'s, else last, in the <details> group --topic names where the Decisions hold some.
+  further line a sub-bullet, and leaves the assignment; a ready PR returns to draft, assigned to the
+  user. --assign assigns the user where Needs attention holds an unchecked item. --ask and --assign
+  end with the item's epc watch. --done checks it, unassigning the user at the last; an <answer>
+  first writes the Decision <name>, on a feature PR's issue. Decide writes `- **<name>.** <file's
+  text>` under Decisions in place of <name>'s, else last, in the <details> group --topic names where
+  the Decisions hold some.
 
 epc pr ready <item> [-R <owner>/<repo>]
 epc pr body <item> --file <sections> [--topic <topic>] [-R <owner>/<repo>]
-  Mark the PR ready to merge, its issue In review, after #<base PR> where its base has an open PR;
-  ends with its epc watch. Refuses a base besides the default without an open PR, a failed check, a
-  pending one outside the base's required checks, an unchecked item, a head epc worktree check
-  passed on none, a head commit holding a marked block that differs from the kit it pins, fetched
-  where the workspace lacks it, no feature review or a last round holding a blocking finding not
-  overruled or the user's, or a later commit but a task its review clears or a clean base merge.
-  Both write Review from the records; body the file's sections, Decisions by name as decide does,
-  keeping the rest.
+  Mark the PR ready to merge, its issue In review, after #<base PR> where its base has an open PR,
+  and request the user's review where another opened it; ends with its epc watch. Refuses a base
+  besides the default without an open PR, a failed check, a pending one outside the base's required
+  checks, an unchecked item, a head epc worktree check passed on none, a head commit holding a
+  marked block that differs from the kit it pins, fetched where the workspace lacks it, no feature
+  review or a last round holding a blocking finding not overruled or the user's, or a later commit
+  but a task its review clears or a clean base merge. Both write Review from the records; body the
+  file's sections, Decisions by name as decide does, keeping the rest.
 
 epc review record (<item> | <task> [<branch>]) (--senior <file> | --worker <file>)...
 epc review view <item>
-  Record a round in one comment: a task's on its feature issue, its line `Review <n>`; a feature's
-  on its PR; an epic's on its issue. --round <n> --file <rulings> rules on it by lines
-  `F<n> <ruling>[: <reason>]`, each ruling fixed, declined, upheld, overruled or the user's. View
-  prints the range since the last round, rulings and Decisions.
+  Record a round in one comment: a feature's on its PR; an epic's on its issue; a feature's task
+  reviews all in one on its feature issue, each task's line `Review <n>`, a task's record moving to a
+  further one where it would pass the host's limit. --round <n> --file <rulings> rules on it by
+  lines `F<n> <ruling>[: <reason>]`, each ruling fixed, declined, upheld, overruled or the user's.
+  View prints the range since the last round, rulings and Decisions.
 
 epc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)
   Post each file (title line, blank line, body) in order as a feature issue of the repo its task ids
@@ -1312,6 +1329,7 @@ def main():
     sub.add_argument("--base")
     sub.add_argument("--repo", dest="repos", action="append", default=[], metavar="NAME")
     sub.add_argument("--peers", metavar="NAME,…|none")
+    sub.add_argument("--take", action="store_true")
     actions = commands.add_parser("task").add_subparsers(dest="action", required=True)
     sub = actions.add_parser("add")
     sub.add_argument("feature")
@@ -1329,6 +1347,7 @@ def main():
     sub = actions.add_parser("start")
     sub.add_argument("task")
     sub.add_argument("branch", nargs="?")
+    sub.add_argument("--take", action="store_true")
     sub = actions.add_parser("finish")
     sub.add_argument("task")
     sub.add_argument("branch", nargs="?")
@@ -1357,6 +1376,7 @@ def main():
         sub.add_argument("text", nargs="?")
         sub.add_argument("--ask", metavar="NAME")
         sub.add_argument("--done", metavar="NAME")
+        sub.add_argument("--assign", action="store_true")
         sub.add_argument("--topic")
         sub.add_argument("-R", "--repo", metavar="OWNER/REPO")
         if kind == "issue":
@@ -1453,7 +1473,7 @@ def dispatch(args, label):
         if args.command == "worktree" and args.action == "remove":
             return worktree.remove(args.names)
         if args.command == "worktree":
-            return worktree.add(args.branch, args.repos, args.base, args.peers)
+            return worktree.add(args.branch, args.repos, args.base, args.peers, take=args.take)
         if args.command == "task":
             from epicycle import tasks
             if args.action == "add":
@@ -1463,7 +1483,7 @@ def dispatch(args, label):
             if args.action == "block":
                 return tasks.block(args.task, args.item)
             if args.action == "start":
-                return tasks.start(args.task, args.branch)
+                return tasks.start(args.task, args.branch, take=args.take)
             if args.action == "finish":
                 return tasks.finish(args.task, args.message, args.branch, args.file, args.epic)
             if args.action == "cancel":
@@ -1478,7 +1498,8 @@ def dispatch(args, label):
             from epicycle import items
             try:
                 if args.action == "needs":
-                    return items.needs(args.command, args.item, args.ask, args.done, args.text, args.topic, args.repo)
+                    return items.needs(args.command, args.item, args.ask, args.done, args.text, args.topic, args.repo,
+                                       args.assign)
                 if args.action == "decide":
                     return items.decide(args.item, args.name, args.file, args.topic, args.repo)
                 if args.action == "ready":

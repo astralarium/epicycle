@@ -39,9 +39,10 @@ class PlanAddTest(unittest.TestCase):
         self.host.issue(REPO, 13, "alice", title="`feat/next`: a later feature", milestone="01 Kit")
         self.host.sub_issues(REPO, 33, (REPO, 12), (REPO, 13))
 
-    def epc(self, *args, ok=True):
+    def epc(self, *args, ok=True, env=None):
+        given = env or {}
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))}
-        env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", **self.host.env())
+        env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", **self.host.env(), **given)
         run = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "epc"), *args], cwd=self.scratch,
                              env=epc_env(env), capture_output=True, text=True, timeout=60)
         if ok:
@@ -268,6 +269,18 @@ class PlanAddTest(unittest.TestCase):
         self.assertTrue(self.entry(35)["body"].startswith("- Epic: #33\n- Base: #34\n"))
         self.assertTrue(self.entry(36)["body"].startswith("- Epic: #33\n- Base: #35\n"))
         self.assertEqual(self.subs(), [12, 13, 34, 35, 36])
+
+    def test_epc_plan_add_of_a_feature_a_peer_takes_between_its_post_and_its_task_ids_prints_the_owner_refusal_alone(
+            self):
+        self.host.app(installed=True)
+        taken = "- Owner: `other[bot]`\n\n## Tasks\n\n- [ ] N.1 The first: Planned\n"
+        self.host.between(f"/repos/{REPO}/issues/34",
+                          lambda: self.host.edit(REPO, 34, editor="other[bot]", body=taken))
+        run = self.epc("plan", "add", EPIC, self.file("a.md", "`feat/a`: one"), ok=False, env=self.host.app_env())
+        self.assertEqual((run.returncode, run.stderr),
+                         (1, "epc plan add: feat/a is owned by other[bot], its feature issue's Owner line says; leave "
+                             "it, or take it over at the user's word: epc worktree add feat/a --take\n"))
+        self.assertEqual(self.entry(34)["body"], taken)
 
     def test_a_rerun_after_a_failed_sub_issue_step_places_the_issue_posted_earlier(self):
         self.host.refuse(f"/repos/{REPO}/issues/33/sub_issues")
@@ -512,6 +525,39 @@ class PlanAddPullTest(HostCase):
         self.assertTrue(self.body(PULL).startswith("- Closes #41\n- Epic: #33\n"))
         self.assertIn(f"{REPO}#41 posted: `fix/y`: y\n", out)
         self.assertIn(f"{REPO}#40 Closes #41\n", out)
+
+    def test_epc_plan_add_pr_with_an_app_writes_the_owner_line_on_the_feature_issue_it_opens(self):
+        commit = self.landed_patch()
+        self.host.app(installed=True)
+        self.epc("plan", "add", "33", "--pr", "40", env=self.host.app_env())
+        self.assertEqual(self.host.issues[REPO][41]["body"],
+                         f"- Epic: #33\n- Base: `main`\n- Owner: `agents[bot]`\n\n## Tasks\n\n- [x] repo#41.1 y: "
+                         f"{commit}\n\n## Decisions\n\n- **one.** A Decision.\n  Its second line.\n")
+        self.assertTrue(self.body(PULL).startswith("- Closes #41\n- Epic: #33\n"))
+
+    def test_epc_plan_add_pr_with_an_app_writes_no_owner_line_where_the_workspace_lacks_the_prs_branch(self):
+        self.landed_patch()
+        primary = self.ws / "main" / "repo"
+        git("worktree", "remove", str(self.feature), cwd=primary)
+        git("branch", "-D", "fix/y", cwd=primary)
+        self.host.app(installed=True)
+        self.epc("plan", "add", "33", "--pr", "40", env=self.host.app_env())
+        self.assertTrue(self.host.issues[REPO][41]["body"].startswith("- Epic: #33\n- Base: `main`\n\n## Tasks\n"))
+
+    def test_epc_plan_add_pr_whose_agents_bot_goes_unread_warns_naming_epc_worktree_add_and_opens_the_issue(self):
+        self.landed_patch()
+        self.host.app(installed=True)
+        app = self.host.answers["/app"]
+
+        def malformed_once(params):
+            self.host.answers["/app"] = app
+            return {}
+
+        self.host.answers["/app"] = malformed_once
+        out = self.epc("plan", "add", "33", "--pr", "40", env=self.host.app_env()).stdout
+        self.assertIn(f"{REPO}#40: the agents' bot went unread: ", out)
+        self.assertIn("; its feature issue opens without an Owner line; write it: epc worktree add fix/y\n", out)
+        self.assertTrue(self.host.issues[REPO][41]["body"].startswith("- Epic: #33\n- Base: `main`\n\n## Tasks\n"))
 
     def test_epc_plan_add_pr_moves_the_prs_decisions_to_the_issue(self):
         self.landed_patch()

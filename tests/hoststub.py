@@ -2,15 +2,20 @@
 
 Usage: with HostStub() as host: host.issue("owner/repo", 7, "alice", ...); then run epc with
 host.env(), and with host.cli(folder) for a stub gh. host.requests holds each GET's path,
-host.writes each PATCH's, POST's, PUT's and DELETE's (path, data); host.comment(repo, number, author, body, time)
-adds a comment, which a PATCH rewrites;
+host.writes each PATCH's, POST's, PUT's and DELETE's (path, data), a GraphQL query's aside;
+host.comment(repo, number, author, body, time) adds a comment, which a PATCH rewrites;
 host.down() answers every request 503 until host.down(False); host.cut() closes each answered GET's body
 halfway until host.cut(False); host.refuse(path, status) answers
 each PATCH, POST, PUT and DELETE of path status until host.refuse(path, None); host.deny(path, status, message)
 answers each GET of path status and message until host.deny(path, None). host.now, an ISO 8601 UTC time,
 is the host's clock: each answer's Date and each write's stamp; None follows the real clock.
-host.dateless leaves the Date header out of each answer. host.issue_types(repo, *names) offers those issue
-types, which a POST of an issue may name; host.issue_types(repo, *names, enabled=False) lists them disabled.
+host.dateless leaves the Date header out of each answer. host.between(path, action) runs action
+before the next PATCH of path applies, as a peer's write between epc's read and its write.
+host.meet(path, count, timeout) holds each of the next count GETs of path until all have come, or for
+timeout seconds, and serves each request in a thread of its own from then on.
+host.pull(repo, number, author) adds a PR, whose review requests a POST adds to, refusing its author;
+host.reviewers(repo, number) lists them. host.issue_types(repo, *names) offers those issue types,
+which a POST of an issue may name; host.issue_types(repo, *names, enabled=False) lists them disabled.
 host.sub_issues(repo, number, *refs) sets an issue's sub-issues, which a POST adds to, a PATCH of their
 priority reorders and a DELETE removes from; host.subs[(repo, number)] holds them.
 host.set_status(repo, number, name) gives an issue a status, as GitHub's issue statuses do: a PATCH of
@@ -43,6 +48,7 @@ import json
 import os
 import re
 import shutil
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -92,8 +98,8 @@ class Handler(BaseHTTPRequestHandler):
     server.patch; a POST answers server.posts[path]
     called with its data, (status, answer); a PUT and a DELETE answer server.puts[path] and
     server.deletes[path] alike.
-    server.after[path] runs once after the next GET of
-    path; server.down answers 503; server.cut closes each answered GET's body halfway;
+    server.after[path] runs once after the next GET of path, server.between[path] once before the
+    next PATCH of path; server.down answers 503; server.cut closes each answered GET's body halfway;
     server.refused[path] answers each write of path its status;
     server.status_refused, paths, a PATCH of its status 422; server.denied[path] each GET of path past
     its first answered ones."""
@@ -126,6 +132,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         path, _, query = self.path.partition("?")
         params = {key: values[0] for key, values in urllib.parse.parse_qs(query).items()}
+        meeting = self.server.meetings.get(path)
+        if meeting:
+            meeting[1] -= 1
+            if not meeting[1]:
+                del self.server.meetings[path]
+            try:
+                meeting[0].wait()
+            except threading.BrokenBarrierError:
+                pass
         denied = self.server.denied.get(path)
         if denied and denied[2]:
             denied[2] -= 1
@@ -204,11 +219,15 @@ class Handler(BaseHTTPRequestHandler):
         data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
         if self.unavailable() or self.unauthorized():
             return
-        self.server.writes.append((path, data))
+        if not (path == "/graphql" and not str(data.get("query", "")).lstrip().startswith("mutation")):
+            self.server.writes.append((path, data))
         stub = self.server.stub
         token = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
         stub.acting = stub.bot if token in stub.minted and stub.bot else None
         try:
+            if self.command == "PATCH":
+                for action in self.server.between.pop(path, ()):
+                    action()
             answered = (self.server.refused[path], {"message": "refused"}) if path in self.server.refused \
                 else handler(path, data)
         finally:
@@ -240,9 +259,18 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-class Server(HTTPServer):
+class Server(socketserver.ThreadingMixIn, HTTPServer):
     # A backlog for every concurrent request of epc's lookup threads; the default 5 resets the rest.
     request_queue_size = 64
+    daemon_threads = True
+    # Whether each request runs in a thread of its own; else they run one at a time.
+    threaded = False
+
+    def process_request(self, request, client_address):
+        if self.threaded:
+            super().process_request(request, client_address)
+        else:
+            HTTPServer.process_request(self, request, client_address)
 
 
 class HostStub:
@@ -254,7 +282,7 @@ class HostStub:
         self.server.down, self.server.posts, self.server.refused, self.server.deletes = False, {}, {}, {}
         self.server.cut = False
         self.server.denied, self.server.puts, self.server.patches = {}, {}, {}
-        self.server.status_refused = set()
+        self.server.status_refused, self.server.between, self.server.meetings = set(), {}, {}
         self.server.patch, self.server.stub = self.patch, self
         self.answers, self.requests, self.writes = self.server.answers, self.server.requests, self.server.writes
         self.milestones, self.issues, self.pulls = {}, {}, {}
@@ -558,8 +586,9 @@ sys.exit(answer["status"])
 
     def issue(self, repo, number, author, title="", body="", assignees=(), milestone=None, state="open",
               created=None):
-        """An issue, created and stamped at created (default: now, else 2026-01-01); milestone
-        names the title of one of repo's milestones, or any title."""
+        """An issue, created and stamped at created (default: now, else 2026-01-01), its body unedited;
+        milestone names the title of one of repo's milestones, or any title."""
+        self.edits.pop((repo, number), None)
         number_of = next((m["number"] for m in self.milestones.get(repo, ()) if m["title"] == milestone), 0)
         created = created or self.now or "2026-01-01T00:00:00Z"
         entry = self.answers[f"/repos/{repo}/issues/{number}"] = {
@@ -711,7 +740,25 @@ sys.exit(answer["status"])
                                               "created_at", "updated_at")}}
         self.answers.setdefault(f"/repos/{repo}/pulls/{number}/reviews", [])
         self.answers.setdefault(f"/repos/{repo}/pulls/{number}/comments", [])
+        requested = f"/repos/{repo}/pulls/{number}/requested_reviewers"
+        self.answers[requested] = {"users": [], "teams": []}
+        self.server.posts[requested] = lambda data: self.request_review(repo, number, data)
         self.commit(repo, sha, entry["created_at"])
+
+    def request_review(self, repo, number, data):
+        """POST /repos/<repo>/pulls/<n>/requested_reviewers: adds data's logins, refusing the PR's
+        author 422 as GitHub does."""
+        pull = self.pulls[repo][number]
+        if pull["user"]["login"] in data.get("reviewers", ()):
+            return 422, {"message": "Review cannot be requested from pull request author."}
+        held = self.answers[f"/repos/{repo}/pulls/{number}/requested_reviewers"]["users"]
+        held += [user(login) for login in data.get("reviewers", ()) if user(login) not in held]
+        pull["requested_reviewers"] = held
+        return 201, pull
+
+    def reviewers(self, repo, number):
+        """The logins of the PR's pending review requests."""
+        return [held["login"] for held in self.answers[f"/repos/{repo}/pulls/{number}/requested_reviewers"]["users"]]
 
     def commit(self, repo, sha, time, workflows=None):
         """A commit at time with no checks; workflows, where given, are the files of
@@ -985,6 +1032,16 @@ sys.exit(answer["status"])
         self.answers[f"/repos/{repo}/contents/{path}"] = {
             "name": path.rpartition("/")[2], "path": path, "type": "file", "encoding": "base64",
             "content": base64.b64encode(text.encode()).decode()}
+
+    def between(self, path, action):
+        """Runs action once before the next PATCH of path applies."""
+        self.server.between.setdefault(path, []).append(action)
+
+    def meet(self, path, count=2, timeout=5):
+        """Holds each of the next count GETs of path until all have come, or for timeout seconds;
+        serves each request in a thread of its own from then on."""
+        self.server.threaded = True
+        self.server.meetings[path] = [threading.Barrier(count, timeout=timeout), count]
 
     def after_read(self, path, action):
         """Runs action once after the next GET of path."""

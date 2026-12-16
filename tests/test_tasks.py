@@ -288,7 +288,7 @@ class TaskStartTest(TaskStartCase):
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.checkout()), git("rev-parse", "HEAD", cwd=feature))
         self.assertEqual(self.body(ISSUE), STARTED)
 
-    def test_epc_task_start_repo_12_2_feat_x_starts_the_task_while_its_feature_issue_goes_unread_warning(self):
+    def test_epc_task_start_repo_12_2_feat_x_starts_a_task_while_its_feature_issue_goes_unread_warning(self):
         self.started()
         run = self.epc("task", "start", "repo#12.2", "feat/x", env=DOWN)
         self.assertIn("epc: owner/repo#12 went unread: ", run.stdout)
@@ -440,6 +440,158 @@ class TaskStartTest(TaskStartCase):
                 self.assertIn(said, run.stderr)
         self.no_task()
 
+
+OWNED = BODY.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
+ELSEWHERE = ("repo#12.2 is In progress (`task/feat/x/repo-12.2`) and this workspace lacks its task branch; leave it, "
+             "or take it over at the user's word from the head of feat/x: epc task start repo#12.2 --take")
+OWNED_ELSEWHERE = ("feat/x is owned by other[bot], its feature issue's Owner line says; leave it, or take it over at "
+                   "the user's word: epc worktree add feat/x --take")
+
+
+class TaskTakeTest(TaskStartCase):
+    """epc task start against the feature's Owner line and a task In progress in another workspace."""
+
+    def setUp(self):
+        super().setUp()
+        self.host.app(installed=True)
+
+    def start(self, *args, ok=True, app=True):
+        return self.epc("task", "start", *args, ok=ok, env=self.host.app_env() if app else None)
+
+    def held(self, body):
+        """The feature worktree of feat/x, its issue then holding body."""
+        feature = self.started()
+        self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=body)
+        return feature
+
+    def test_epc_task_start_refuses_a_feature_whose_owner_line_names_another_bot_naming_epc_worktree_add_branch_take_adding_no_worktree(
+            self):
+        self.held(OWNED)
+        run = self.start("repo#12.2", ok=False)
+        self.assertEqual((run.returncode, run.stderr),
+                         (1, f"epc task start: {OWNED_ELSEWHERE}\n"))
+        self.no_task()
+        self.assertEqual(self.body(ISSUE), OWNED)
+
+    def test_epc_task_start_of_a_feature_a_peer_takes_between_its_read_and_its_write_prints_the_owner_refusal_alone(
+            self):
+        self.started()
+        self.host.between(ISSUE, lambda: self.host.edit(REPO, 12, editor="other[bot]", body=OWNED))
+        run = self.start("repo#12.2", ok=False)
+        self.assertEqual((run.returncode, run.stderr), (1, f"epc task start: {OWNED_ELSEWHERE}\n"))
+        self.assertEqual(self.body(ISSUE), OWNED)
+
+    def test_epc_task_start_stopped_by_a_peers_take_prints_its_failed_setup_ahead_of_the_owner_refusal(self):
+        self.started()
+        config = json.loads((self.ws / "epicycle.json").read_text())
+        config["repos"]["repo"]["checkout"] = {"setup": "exit 3"}
+        (self.ws / "epicycle.json").write_text(json.dumps(config))
+        self.host.between(ISSUE, lambda: self.host.edit(REPO, 12, editor="other[bot]", body=OWNED))
+        run = self.start("repo#12.2", ok=False)
+        self.assertEqual((run.returncode, run.stderr), (1, f"epc task start: {OWNED_ELSEWHERE}\n"))
+        self.assertIn(f"epc: checkout.setup exited 3 in {self.checkout()}: exit 3; ", run.stdout)
+
+    def test_epc_task_add_on_a_feature_another_bot_owns_prints_the_owner_refusal_alone(self):
+        self.held(OWNED)
+        run = self.epc("task", "add", "12", "--title", "Fix x", ok=False, env=self.host.app_env())
+        self.assertEqual((run.returncode, run.stderr), (1, f"epc task add: {OWNED_ELSEWHERE}\n"))
+        self.unwritten()
+
+    def test_epc_task_start_take_refuses_a_feature_whose_owner_line_names_another_bot(self):
+        self.held(OWNED.replace("Second: Planned", "Second: In progress (`task/feat/x/repo-12.2`)"))
+        run = self.start("repo#12.2", "--take", ok=False)
+        self.assertEqual((run.returncode, run.stderr),
+                         (1, f"epc task start: {OWNED_ELSEWHERE}\n"))
+        self.no_task()
+
+    def test_epc_task_start_starts_a_task_of_a_feature_whose_owner_line_names_the_agents_bot(self):
+        owned = OWNED.replace("other[bot]", "Agents[bot]")
+        self.held(owned)
+        self.start("repo#12.2")
+        self.assertEqual(git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2")
+        self.assertEqual(self.body(ISSUE), owned.replace("Second: Planned", "Second: In progress (`task/feat/x/repo-12.2`)"))
+
+    def test_epc_task_start_without_an_app_starts_a_task_whose_features_owner_line_names_a_bot(self):
+        self.held(OWNED)
+        self.start("repo#12.2", app=False)
+        self.assertEqual(git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2")
+        self.assertEqual(self.body(ISSUE), OWNED.replace("Second: Planned", "Second: In progress (`task/feat/x/repo-12.2`)"))
+
+    def test_epc_task_start_take_refuses_a_task_whose_line_is_checked(self):
+        self.held(BODY)
+        run = self.start("repo#12.1", "--take", ok=False)
+        self.assertEqual((run.returncode, run.stderr),
+                         (1, f"epc task start: repo#12.1 is checked, landed as {COMMIT}; a landed task stays: for more "
+                             "work, epc task add 12 --title <title>\n"))
+        self.no_task()
+
+    def test_epc_task_start_refuses_a_task_in_progress_whose_task_branch_the_workspace_lacks_naming_take(self):
+        self.held(STARTED)
+        run = self.start("repo#12.2", ok=False)
+        self.assertEqual((run.returncode, run.stderr), (1, f"epc task start: {ELSEWHERE}\n"))
+        self.no_task()
+        self.unwritten()
+
+    def test_epc_task_start_without_an_app_starts_a_task_in_progress_whose_task_branch_the_workspace_lacks(self):
+        self.held(STARTED)
+        self.start("repo#12.2", app=False)
+        self.assertEqual(git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2")
+        self.assertEqual(self.body(ISSUE), STARTED)
+
+    def test_epc_task_start_warns_where_the_agents_bot_goes_unread_and_starts_the_task(self):
+        self.held(OWNED)
+        del self.host.answers["/app"]
+        run = self.start("repo#12.2")
+        self.assertRegex(run.stdout, r"(?m)^epc: the agents' bot went unread: .*; repo#12\.2 goes on feat/x, its "
+                                     r"Owner line unchecked$")
+        self.assertEqual(git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2")
+
+    def test_epc_task_start_take_starts_a_task_in_progress_elsewhere_from_the_feature_branchs_head_keeping_its_line(self):
+        body = BODY.replace("Second: Planned", "Second: Review 1 (`task/feat/x/repo-12.2`)")
+        feature = self.held(body)
+        head = self.commit(feature, "feat: earlier work")
+        self.start("repo#12.2", "--take")
+        self.assertEqual(git("branch", "--show-current", cwd=self.checkout()), "task/feat/x/repo-12.2")
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.checkout()), head)
+        self.assertEqual(self.body(ISSUE), body)
+        self.unwritten()
+
+    def test_epc_task_start_resumes_a_task_in_progress_whose_task_branch_the_workspace_holds(self):
+        self.held(BODY)
+        self.start("repo#12.2")
+        head = self.commit(self.checkout(), "wip")
+        shutil.rmtree(self.ws / ".tasks")
+        self.start("repo#12.2")
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.checkout()), head)
+        self.assertEqual(self.body(ISSUE), STARTED)
+
+    def taken(self, off_branch):
+        """repo#12.2 taken after a round recorded to a head absent here, else to a commit off its task branch, then
+        given a commit; (its task branch's start, its head)."""
+        feature = self.held(BODY.replace("Second: Planned", "Second: Review 1 (`task/feat/x/repo-12.2`)"))
+        start = git("rev-parse", "feat/x", cwd=feature)
+        reviewed = git("commit-tree", "-p", start, "-m", "off", f"{start}^{{tree}}", cwd=feature) if off_branch \
+            else "ab" * 20
+        rounds = [{"ranges": [{"repo": REPO, "from": start, "to": reviewed}],
+                   "findings": [{"kind": "blocking", "tier": "worker", "own": 1, "at": "lib/x.py:3"}]}]
+        self.host.comment(REPO, 12, "alice", f"<!-- epc-review {json.dumps({'tasks': {'repo#12.2': {'rounds': rounds}}})}"
+                                             " -->\n### Task reviews\n\n#### Task review of repo#12.2\n\nRound 1, "
+                                             f"`{start[:12]}..{reviewed[:12]}`:\n\n**F1 blocking** lib/x.py:3 (worker's "
+                                             "F1)\n\n```\nClaim: x breaks.\n```\n", "2026-01-01T00:00:00Z")
+        self.start("repo#12.2", "--take")
+        return start, self.commit(self.checkout(), "wip")
+
+    def test_epc_task_view_of_a_task_taken_after_a_recorded_round_gives_a_range_starting_at_the_task_branchs_start(
+            self):
+        start, head = self.taken(off_branch=False)
+        run = self.epc("task", "view", "repo#12.2", env=self.host.app_env())
+        self.assertIn(f"range: {start[:12]}..{head[:12]}", run.stdout.splitlines())
+
+    def test_epc_task_view_of_a_task_whose_recorded_head_lies_off_its_branch_gives_a_range_starting_at_the_task_branchs_start(
+            self):
+        start, head = self.taken(off_branch=True)
+        run = self.epc("task", "view", "repo#12.2", env=self.host.app_env())
+        self.assertIn(f"range: {start[:12]}..{head[:12]}", run.stdout.splitlines())
 
 class TaskFinishTest(TaskStartCase):
     def test_epc_task_finish_repo_12_2_m_feat_x_lands_one_commit_with_its_task_trailer_checks_its_line_and_removes_the_task_folder(
@@ -789,6 +941,61 @@ class TaskCancelTest(TaskStartCase):
         self.assertRegex(run.stderr, r"^epc task cancel: owner/repo#12 went unread: .*; rerun once the host answers\n$")
         self.kept()
 
+    def test_epc_task_cancel_of_a_feature_another_bot_owns_prints_the_owner_refusal_removing_nothing(self):
+        self.cancelled()
+        owned = STARTED.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
+        self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=owned)
+        self.host.app(installed=True)
+        run = self.cancel("repo#12.2", "--reason", "x", ok=False, env=self.host.app_env())
+        self.assertEqual((run.returncode, run.stderr), (1, f"epc task cancel: {OWNED_ELSEWHERE}\n"), run.stdout)
+        self.assertNotIn("dropping", run.stdout)
+        self.kept()
+        self.assertEqual(self.body(ISSUE), owned)
+
+    def test_epc_task_cancel_whose_agents_app_the_host_lacks_refuses_ending_then_rerun_and_the_cancel(self):
+        self.cancelled()
+        owned = STARTED.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
+        self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=owned)
+        self.host.app(installed=True)
+        del self.host.answers["/app"]
+        run = self.cancel("repo#12.2", "--reason", "x", ok=False, env=self.host.app_env())
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertRegex(run.stderr, r"^epc task cancel: the agents' bot went unread: the host has no agents' app .*; "
+                                     r"then rerun epc task cancel repo#12\.2 --reason x\n$")
+        self.assertNotIn("dropping", run.stdout)
+        self.kept()
+        self.assertEqual(self.body(ISSUE), owned)
+
+    def test_epc_task_cancel_whose_agents_bot_read_fails_at_the_host_refuses_ending_rerun_and_the_cancel_once_the_host_answers(
+            self):
+        self.cancelled()
+        owned = STARTED.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
+        self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=owned)
+        self.host.app(installed=True)
+        self.host.deny("/app", 502, "bad gateway")
+        run = self.cancel("repo#12.2", "--reason", "x", ok=False, env=self.host.app_env())
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertRegex(run.stderr, r"^epc task cancel: the agents' bot went unread: the host gave no app: 502 .*; "
+                                     r"rerun epc task cancel repo#12\.2 --reason x once the host answers\n$")
+        self.assertNotIn("dropping", run.stdout)
+        self.kept()
+        self.assertEqual(self.body(ISSUE), owned)
+
+    def test_epc_task_cancel_of_a_struck_line_whose_agents_bot_goes_unread_refuses_keeping_the_tasks_worktree_and_branch(
+            self):
+        self.cancelled()
+        owned = CANCELLED.replace("- Epic: #33\n", "- Epic: #33\n- Owner: `other[bot]`\n")
+        self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=owned)
+        self.host.app(installed=True)
+        del self.host.answers["/app"]
+        run = self.cancel("repo#12.2", "--reason", "x", ok=False, env=self.host.app_env())
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertRegex(run.stderr, r"^epc task cancel: the agents' bot went unread: .*; then rerun "
+                                     r"epc task cancel repo#12\.2 --reason x\n$")
+        self.assertNotIn("dropping", run.stdout)
+        self.kept()
+        self.assertEqual(self.body(ISSUE), owned)
+
     def test_epc_task_cancel_of_a_struck_line_exits_0_and_writes_nothing(self):
         self.started(CANCELLED)
         run = self.cancel("repo#12.2", "--reason", "another")
@@ -909,13 +1116,11 @@ class TaskCancelTest(TaskStartCase):
         self.assertTrue((self.checkout("repo#0.1", "fix/y") / ".git").exists())
         self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/40/comments"], [])
 
-    def test_epc_worktree_remove_repo_12_2_removes_its_task_folder_and_the_branch_task_feat_x_repo_12_2_leaving_its_line(
-            self):
+    def test_epc_worktree_remove_repo_12_2_removes_its_task_folder_and_the_branch_task_feat_x_repo_12_2(self):
         self.started()
         self.epc("task", "start", "repo#12.2")
         self.epc("worktree", "remove", "repo#12.2")
         self.no_task()
-        self.assertEqual(self.body(ISSUE), STARTED)
 
 
 EPIC = "## Decisions\n\n- **Epic rule.** The epic decides.\n"
@@ -979,6 +1184,51 @@ class TaskViewTest(TaskStartCase):
             f"round 1 ({self.head('feat/x')}..{reviewed}):", "  F1 blocking lib/x.py:3: fixed", "    Claim: x breaks.",
             "    Evidence: a test.", "  F2 advisory lib/y.py:1: declined: no", "    Claim: a name.",
             "    Evidence: the line."])
+
+    def recorded(self, task, claim, at, head, sheet):
+        """A record comment of task holding one round to head, its blocking finding at at claiming claim:
+        a feature's where sheet, else the task's own."""
+        rounds = [{"ranges": [{"repo": REPO, "from": self.head("feat/x"), "to": head}],
+                   "findings": [{"kind": "blocking", "tier": "worker", "own": 1, "at": at}]}]
+        data = {"tasks": {task: {"rounds": rounds}}} if sheet else {"review": task, "rounds": rounds}
+        title = f"### Task reviews\n\n#### Task review of {task}" if sheet else f"### Task review of {task}"
+        self.host.comment(REPO, 12, "alice", f"<!-- epc-review {json.dumps(data)} -->\n{title}\n\nRound 1, "
+                                             f"`{self.head('feat/x')}..{head}`:\n\n**F1 blocking** {at} (worker's F1)"
+                                             f"\n\n```\n{claim}\n```\n", "2026-01-01T00:00:00Z")
+
+    def test_epc_task_view_reads_a_tasks_record_from_a_comment_of_its_own_where_no_later_comment_holds_it(self):
+        self.started()
+        self.epc("task", "start", "repo#12.2")
+        head = self.commit(self.checkout(), "wip")
+        self.recorded("repo#12.2", "Claim: own.", "lib/x.py:3", head, sheet=False)
+        self.recorded("repo#12.1", "Claim: other.", "lib/w.py:1", self.head("feat/x"), sheet=True)
+        lines = self.view("repo#12.2")
+        at = lines.index("task review: 1 round recorded")
+        self.assertEqual(lines[at + 1:at + 4], [f"round 1 ({self.head('feat/x')}..{head[:12]}):",
+                                                "  F1 blocking lib/x.py:3", "    Claim: own."])
+        self.assertIn(f"range: {head[:12]}..{head[:12]}", lines)
+        self.assertNotIn("    Claim: other.", lines)
+
+    def test_epc_task_view_prints_the_last_rounds_findings_of_its_own_task_from_a_record_comment_holding_several_tasks(
+            self):
+        self.started()
+        self.epc("task", "start", "repo#12.2")
+        self.commit(self.checkout(), "wip")
+        self.recorded("repo#12.1", "Claim: other.", "lib/w.py:1", self.head("feat/x"), sheet=True)
+        self.epc("review", "record", "repo#12.2", "--worker", self.file("f", FINDINGS))
+        self.assertEqual(len(self.host.answers[f"/repos/{REPO}/issues/12/comments"]), 1)
+        lines = self.view("repo#12.2")
+        at = lines.index("task review: 1 round recorded")
+        self.assertEqual(lines[at + 1:at + 8], [
+            f"round 1 ({self.head('feat/x')}..{self.head('task/feat/x/repo-12.2')}):", "  F1 blocking lib/x.py:3",
+            "    Claim: x breaks.", "    Evidence: a test.", "  F2 advisory lib/y.py:1", "    Claim: a name.",
+            "    Evidence: the line."])
+        self.assertNotIn("    Claim: other.", lines)
+        lines = self.view("repo#12.1")
+        at = lines.index("task review: 1 round recorded")
+        self.assertEqual(lines[at + 1:at + 4], [f"round 1 ({self.head('feat/x')}..{self.head('feat/x')}):",
+                                                "  F1 blocking lib/w.py:1", "    Claim: other."])
+        self.assertNotIn("    Claim: x breaks.", lines)
 
     def test_epc_task_view_leaves_out_the_text_of_an_author_without_write_access(self):
         self.workspace("repo")

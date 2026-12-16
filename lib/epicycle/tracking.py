@@ -23,6 +23,10 @@ a public repo's PR names no private epic. The host closes the issue at the PR's 
 default branch; an older PR names its issue by `- Feature: #<n>`. A base gives way (merged_base)
 where its feature merged: a new PR and a feature's worktrees take that feature's base.
 
+With the agents' app, the issue's Owner line, ``- Owner: `<login>` ``, names the bot of the
+orchestrator owning the feature (owner): epc worktree add writes it where the issue holds none, and
+with --take in place of the line it holds (Based.own).
+
 A patch, a feature of one task, has no issue: its task is <repo>#0.1. Its landing opens its PR,
 where membership.patch_pull finds none, titled by the landed commit, and writes no task line;
 another task, or <repo>#0.1 again once it landed, needs the issue. Once the issue opens, the
@@ -40,10 +44,12 @@ Usage: issue_branch(ws, repo, number) for epc worktree add <n>; feature_issue(ws
        the task lines' reads and render for epc task; check_patch(ws, repo, branch, task) before
        epc task start makes a patch's worktree, start(session, issue, branch, task) after it;
        patch_fix(ws, repo, branch) and landed_patches(ws, repo) for a refusal of a patch's task;
-       Based(ws, repos, branch, base) before epc worktree add <branch> makes the worktrees, then
-       .write(repo, base) per repo; land(ws, repo, branch, task, commit, title, opening, rerun)
-       after epc task finish's push; check_features(ws, session, repos, features) in epc sync;
-       finish_command(task, branch) for each epc task finish a fix names.
+       Based(ws, repos, branch, base, take) before epc worktree add <branch> makes the worktrees,
+       then .write(repo, base) and .own(repo) per repo; owner(ws, repo, branch) before a landing's
+       push; owned_body(session, item) before each body edit (provider.Session.edit_body);
+       land(ws, repo, branch, task, commit, title, opening, rerun) after epc task finish's push;
+       check_features(ws, session, repos, features) in epc sync; finish_command(task, branch) for
+       each epc task finish a fix names.
 
 Environment: those of epicycle.provider.
 """
@@ -64,6 +70,7 @@ LINE = re.compile(r"- \[([ xX])\] ([^\s:]+)(.*)")
 # A cancelled task's line, struck through: its task's name, its title, its status.
 STRUCK = re.compile(r"- ~~([^\s:~]+)\s*(.*?)~~:\s*(.*)")
 BASE_LINE = re.compile(r"\s*-\s+Base:\s*(\S+).*")
+OWNER_LINE = re.compile(r"\s*-\s+Owner:\s*`([^`\s]+)`\s*")
 TOP_ITEM = re.compile(r"- \S")
 # A commit header's summary, after its conventional type and scope.
 SUMMARY = re.compile(r"[A-Za-z]+(?:\([^)]*\))?!?: (.+)")
@@ -427,7 +434,7 @@ def check_patch(ws, repo, branch, task):
 
 def start(session, issue, branch, task):
     """Moves the line of task on issue In progress on branch, and issue's status; a host failure
-    warns."""
+    warns, and Owned, another bot's feature, raises."""
     try:
         write(session, issue, [(task, STARTED, started(branch, task), None)])
     except provider.HostError as error:
@@ -452,7 +459,8 @@ def land(ws, repo, branch, task, commit, title, opening, rerun):
     head, a task without a line gaining one, title its title; then opens the feature's PR where none
     belongs to it (open_pull), refreshing the lists of the issue's epic. A patch's task opens the
     patch's PR alone, titled by title, its body and epic as opening gives them. A failure warns,
-    naming rerun, the epc task finish redoing it, or the epc epic refresh of the lists alone."""
+    naming rerun, the epc task finish redoing it, or the epc epic refresh of the lists alone; Owned,
+    another bot's feature, warns as it is."""
     host, own = served(ws, repo)
     if host is None:
         return
@@ -473,10 +481,15 @@ def land(ws, repo, branch, task, commit, title, opening, rerun):
             print(skipped(issue, task), flush=True)
     except provider.HostError as error:
         unwritten(issue, task, error, rerun)
+    except Owned as error:
+        print(f"epc: {error}", flush=True)
     try:
         pull = open_pull(issues, issue, ws, repo, branch, base_branch(issues, issue, ws, repo, branch),
                          head=commit, title=title, opening=opening)
         found = pull and (epic_of(session, issue) if issue is not None else opening and opening.epic)
+    except Owned as error:
+        print(f"epc: {error}", flush=True)
+        return
     except (provider.HostError, Failure) as error:
         print(f"epc: the PR of {branch} in {own} went unmade: {error}; rerun {rerun}", flush=True)
         return
@@ -561,6 +574,106 @@ def base_named(issues, issue):
     return None
 
 
+def owner(ws, repo, branch):
+    """The login the Owner line of branch's feature issue in ws's repo names; None for no issue, no line
+    or an origin without a provider. Raises provider.HostError for a host failure, Failure for two
+    issues."""
+    host, own = served(ws, repo)
+    if host is None:
+        return None
+    issue = Issues(provider.session_of(host), [own]).feature(branch, own)
+    return None if issue is None else owner_of(issue.body)
+
+
+def owner_of(text):
+    """The login the Owner line of the body text names; None without one."""
+    lines = body.lines_of(text)[0]
+    return next((match.group(1) for match in (OWNER_LINE.fullmatch(lines[index]) for index in body.unfenced(lines))
+                 if match), None)
+
+
+def other_owner(session, text):
+    """The login the Owner line of the body text names where, with the agents' app, it names another bot
+    than the agents'; None. Raises provider.HostError where the agents' bot goes unread."""
+    held = owner_of(text)
+    if held is None or not session.app():
+        return None
+    return held if held.lower() != session.tokens.bot().lower() else None
+
+
+def with_owner(text, login):
+    """text with its Owner line naming login: in place of the line it holds, else after the list opening
+    it, its Base line among them, as with_line puts it; a closing newline stays."""
+    lines, newline = body.lines_of(text)
+    line = f"- Owner: `{login}`"
+    held = next((index for index in body.unfenced(lines) if OWNER_LINE.fullmatch(lines[index])), None)
+    if held is not None:
+        lines[held] = line
+        return newline.join(lines)
+    out = with_line(text, OWNER_LINE, line)
+    return out + newline if text.endswith(newline) and not out.endswith(newline) else out
+
+
+def with_base(text, line):
+    """text with line, a Base line, as with_line puts it, ahead of an Owner line text holds."""
+    lines, newline = body.lines_of(text)
+    free = body.unfenced(lines)
+    held = next((index for index in free if OWNER_LINE.fullmatch(lines[index])), None)
+    if held is None or any(BASE_LINE.fullmatch(lines[index]) for index in free):
+        return with_line(text, BASE_LINE, line)
+    lines.insert(held, line)
+    return newline.join(lines)
+
+
+def owned_elsewhere(held, branch):
+    """The refusal of branch, whose feature issue's Owner line names held, another bot."""
+    return (f"{branch} is owned by {held}, its feature issue's Owner line says; leave it, or take it over at the "
+            f"user's word: epc worktree add {shlex.quote(branch)} --take")
+
+
+class Owned(items.Failure):
+    """The refusal of a write of a body another bot owns (owned_body), printed as it is."""
+
+
+def owned_after(failed):
+    """Prints each of failed, the failures gathered before Owned stops a command, as an epc: line, so
+    the refusal stands alone."""
+    for failure in failed:
+        print(f"epc: {failure}", flush=True)
+
+
+def owned_body(session, item):
+    """The refusal of a write of item's body, Details, where with the agents' app another bot owns it:
+    a feature issue whose Owner line names another bot, or a PR whose Closes or Feature line names one by
+    a trusted author; None."""
+    if not session.app():
+        return None
+    if item.kind == "pr":
+        item = pull_feature(session, item)
+        if item is None:
+            return None
+    branch = title_branch(item.title)
+    held = other_owner(session, item.body) if branch else None
+    return owned_elsewhere(held, branch) if held else None
+
+
+def pull_feature(session, pull):
+    """The feature issue, Details, the PR pull's Closes or Feature line names, by a trusted author; None for
+    no line, a gone item and any other item."""
+    named = membership.feature_named(pull)
+    if named is None:
+        return None
+    try:
+        found = session.details(*named)
+    except provider.HostError as error:
+        if error.status not in epic.GONE:
+            raise
+        return None
+    if found.kind != "issue" or title_branch(found.title) is None or not session.trusted(found.repo, found.author):
+        return None
+    return found
+
+
 def default_of(issues, repo, primary):
     """The default branch of repo: the host's, else origin's in its checkout primary."""
     return issues.session.default_branch(repo) or (default_base(primary, repo)[0] if primary else "")
@@ -631,12 +744,14 @@ def epic_line(session, repo, epic):
 
 
 class Based:
-    """The feature's base of epc worktree add <branch> from each repo's issue, read before the
-    worktrees: bases, repo -> the base its issue's Base line gives; a base differing from it refused.
-    A host failure warns."""
+    """The feature's base and owner of epc worktree add <branch>, with --take where take, from each
+    repo's issue, read before the worktrees: bases, repo -> the base its issue's Base line gives; a
+    base differing from it refused. With the agents' app, owners, repo -> (the login its issue's Owner
+    line names or None, the agents' bot). A host failure warns; Owned, another bot's feature, raises."""
 
-    def __init__(self, ws, repos, branch, base):
-        self.bases, self.found, sessions = {}, {}, {}
+    def __init__(self, ws, repos, branch, base, take=False):
+        self.ws, self.branch, self.take = ws, branch, take
+        self.bases, self.found, self.owners, self.unread, sessions = {}, {}, {}, {}, {}
         for repo in repos:
             host, own = served(ws, repo)
             if host is None:
@@ -651,11 +766,21 @@ class Based:
                 named = base_named(issues, issue) is not None
                 if named:
                     self.bases[repo] = base_branch(issues, issue, ws, repo)
+                if issues.session.app():
+                    self.owners[repo] = owner_of(issue.body), issues.session.tokens.bot()
             except provider.HostError as error:
-                print(unread(branch, error, "its base stays local"), flush=True)
+                owned = f"; its Owner line went unread and unwritten: rerun {self.rerun(repo)}" \
+                    if not take and agent.has_app(ws.root) else ""
+                print(unread(branch, error, f"its base stays local{owned}"), flush=True)
                 self.bases.pop(repo, None)
+                self.unread[repo] = error
                 continue
             self.found[repo] = issues, issue, named
+
+    def rerun(self, repo):
+        """The epc worktree add of repo again."""
+        named = ["--repo", repo] if len(self.ws.repos) > 1 else []
+        return shlex.join(["epc", "worktree", "add", self.branch, *named, *(["--take"] if self.take else [])])
 
     def refusal(self, repo, base):
         """The refusal of base, a branch name, for repo; None for the issue's base or none."""
@@ -664,9 +789,15 @@ class Based:
             return f"the base of {self.found[repo][1].reference} is {found}; pass --base {found}"
         return None
 
+    def other(self, repo):
+        """The login repo's Owner line names where it names another bot than the agents'; None."""
+        held, bot = self.owners.get(repo, (None, None))
+        return held if held is not None and held.lower() != bot.lower() else None
+
     def write(self, repo, base):
         """Writes the Base line naming base, a branch name, into repo's issue without one: base's
-        feature issue in repo, or the branch where there is none."""
+        feature issue in repo, or the branch where there is none; with take into another bot's feature.
+        A host failure warns; without take, another bot's feature raises Owned."""
         if repo not in self.found or self.found[repo][2]:
             return
         issues, issue, _ = self.found[repo]
@@ -677,10 +808,50 @@ class Based:
                 found = None
             text = f"#{found.number}" if found else f"`{base}`"
             line = f"- Base: {text}"
-            if issues.session.edit_body(issue.repo, issue.number, lambda held: with_line(held, BASE_LINE, line)):
+            if issues.session.edit_body(issue.repo, issue.number, lambda held: with_base(held, line),
+                                        claim=self.take):
                 print(f"{issue.reference} Base: {text}", flush=True)
         except provider.HostError as error:
             print(f"{issue.reference}: its Base line went unwritten: {error}; add - Base: `{base}`", flush=True)
+
+    def own(self, repo):
+        """With the agents' app, writes the Owner line naming its bot into repo's issue: where the issue
+        holds none, or with take in place of the line it holds, then reads the issue again. Returns the
+        failures: with take, an Owner line naming another bot after the write, an issue unread or a
+        write failed; else a failed write warns, and another bot's line raises Owned."""
+        take, rerun = self.take, self.rerun(repo)
+        if take and repo in self.unread and agent.has_app(self.ws.root):
+            return [f"the Owner line of {self.branch} in {repo} went unwritten: {self.unread[repo]}; rerun {rerun}"]
+        if repo not in self.owners:
+            return []
+        issues, issue, _ = self.found[repo]
+        session, bot = issues.session, self.owners[repo][1]
+        seen = []
+
+        def edit(held):
+            seen[:] = [owner_of(held)]
+            return with_owner(held, bot) if take or seen[0] is None else held
+
+        try:
+            if session.edit_body(issue.repo, issue.number, edit, claim=True) and (take or seen[0] is None):
+                print(f"{issue.reference} Owner: {bot}", flush=True)
+            if not take:
+                if seen and seen[0] is not None and seen[0].lower() != bot.lower():
+                    raise Owned(owned_elsewhere(seen[0], self.branch))
+                return []
+            held = owner_of(session.details(issue.repo, issue.number).body)
+        except provider.HostError as error:
+            failed = f"{issue.reference}: its Owner line went unwritten: {error}; rerun {rerun}"
+            if take:
+                return [failed]
+            print(failed, flush=True)
+            return []
+        if held is None:
+            return [f"{issue.reference} holds no Owner line after the take's write; rerun {rerun}"]
+        if held.lower() != bot.lower():
+            return [f"{held} took {self.branch} after this take's write, the Owner line of {issue.reference} says; "
+                    f"leave it, or take it over again at the user's word: {rerun}"]
+        return []
 
 
 def epic_of(session, item):

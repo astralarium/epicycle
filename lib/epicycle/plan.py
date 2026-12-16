@@ -16,7 +16,8 @@ is that file posted before: a rerun completes it. A post into an epic ends with 
 --pr <pr> posts one feature for a patch's open PR of a branch of its repo, opened by an author with
 write access: titled "`<branch>`: <summary>", the summary the PR title without its type; its Base the
 PR's base; `## Tasks` holding `- [x] <repo>#<n>.1 <summary>: <commit>`, the commit landing the
-patch's task <repo>#0.1; then the PR body's Decisions. The PR gains `- Closes #<n>`, its Epic line
+patch's task <repo>#0.1; then the PR body's Decisions. With the agents' app, where the workspace holds
+the branch, its Owner line names the agents' bot. The PR gains `- Closes #<n>`, its Epic line
 names the issue's epic, none in the backlog, and it drops its Decisions. A rerun where the branch's
 open feature issue holds that checked line, in the place given, finishes the move: each PR Decision
 whose name the issue lacks joins the issue first; a name both hold with other text, and an unnamed
@@ -348,7 +349,7 @@ def post(session, place, plans, before, repos, rerun, out=sys.stdout, made=None)
     """Posts plans, each in its repo, as the epic place's sub-issues, ahead of before's (a reference)
     where given, then refreshes the epic; for place None, in the backlog. Completes a plan's issue
     posted before, made included. A failed step stops the post, naming each step left undone and
-    rerun, the command completing it. Returns the issues posted."""
+    rerun, the command completing it; tracking.Owned stops it as it is. Returns the issues posted."""
     found = checked(session, place, plans, before, made)
     epic_name = place and named(place)
     where = f"its place among {epic_name}'s sub-issues"
@@ -383,6 +384,8 @@ def post(session, place, plans, before, repos, rerun, out=sys.stdout, made=None)
             todo[epic_name] = ["its lists: epc epic refresh " + epic_name]
             failing = f"{epic_name}: {todo[epic_name][0]}"
             epic.refresh(session, *place, repos, out)
+    except tracking.Owned:
+        raise
     except (provider.HostError, items.Failure) as error:
         parts = [f"{reference} lacks {', '.join(steps)}" for reference, steps in todo.items() if steps]
         left = [plan.path for plan in plans[len(posted):]]
@@ -403,6 +406,7 @@ class Patch:
     commit: str  # the commit landing the patch's task, twelve hex digits
     made: object  # the branch's open feature issue a run made from the PR; None before
     decisions: tuple  # the PR's Decisions, as body.held_decisions reads them
+    owner: Optional[str] = None  # the login of the Owner line of the issue it opens (patch_owner); None
 
 
 def landed(ws, name, pull):
@@ -472,6 +476,21 @@ def patch_of(session, ws, names, ref):
     return Patch(pull, name, commit, made, decisions)
 
 
+def patch_owner(session, ws, patch, out):
+    """The agents' bot, the Owner of the feature issue patch's PR opens, with the agents' app where the
+    workspace holds the PR's branch; None. An unread bot warns."""
+    pull = patch.pull
+    if not session.app() or not has_ref(layout.path(ws, patch.name), f"refs/heads/{pull.head}"):
+        return None
+    try:
+        return session.tokens.bot()
+    except provider.HostError as error:
+        add = ["epc", "worktree", "add", pull.head, *(["--repo", patch.name] if len(ws.repos) > 1 else [])]
+        print(f"{pull.reference}: the agents' bot went unread: {error}; its feature issue opens without an Owner "
+              f"line; write it: {shlex.join(add)}", file=out, flush=True)
+        return None
+
+
 def without_decisions(text):
     """text without its Decisions section."""
     lines, newline = body.lines_of(text)
@@ -494,6 +513,8 @@ def patch_plan(patch):
     text = "\n".join([f"- Base: `{pull.base}`", "", f"## {tracking.TASKS}", "",
                       f"- [x] {patch.name}#N.1 {summary}: {patch.commit}",
                       *(["", f"## {body.DECISIONS}", "", *held] if held else []), ""])
+    if patch.owner is not None:
+        text = tracking.with_owner(text, patch.owner)
     return Plan(pull.reference, f"`{pull.head}`: {summary}", text, pull.head, patch.name, pull.repo, body.DECISIONS)
 
 
@@ -641,11 +662,14 @@ def main(text, before, files, backlog=False, pull=None, cwd=".", out=sys.stdout)
         if root is None:
             raise items.Failure("--pr takes a PR of a workspace's repo; run it inside the workspace")
         session = provider.session_of(host)
-        patch = patch_of(session, config.load_workspace(root), names, (pull_repo, pull_number))
+        ws = config.load_workspace(root)
+        patch = patch_of(session, ws, names, (pull_repo, pull_number))
         pull_fix = fix_ref(names, (pull_repo, pull_number))
         rerun = [*head, "--pr", pull_fix]
         if patch.made is not None:
             made_place(session, patch, place, names, pull_fix, rerun)
+        else:
+            patch.owner = patch_owner(session, ws, patch, out)
         issue = post(session, place, [patch_plan(patch)], before, epic.served_repos(names), rerun, out,
                      patch.made)[0]
         moved(session, patch, issue, place, rerun, fix_ref(names, (issue.repo, issue.number)), out)
@@ -839,7 +863,8 @@ def moved_body(text, epic_ref, base):
 def write_move(session, issue, place, found, names, rerun, out):
     """Writes the move found of issue to place, an epic or None for the backlog: the body's Epic and
     Base lines, then the sub-issue, milestone and status, then the lists of each epic it leaves or
-    joins. A failure names its step, rerun and each epic left to refresh."""
+    joins. A failure names its step, rerun and each epic left to refresh; tracking.Owned stops it as
+    it is."""
     refreshed, step = [], "its Epic and Base lines"
     try:
         session.edit_body(issue.repo, issue.number,
@@ -861,6 +886,8 @@ def write_move(session, issue, place, found, names, rerun, out):
             step = f"the lists of {named(ref)}"
             epic.refresh(session, *ref, epic.served_repos(names), out)
             refreshed.append(ref)
+    except tracking.Owned:
+        raise
     except (provider.HostError, items.Failure) as error:
         later = [f", then epc epic refresh {fix_ref(names, ref)}" for ref in found.left if ref not in refreshed]
         raise items.Failure(f"{issue.reference}: {step} failed: {error}; rerun {shlex.join(rerun)}{''.join(later)}") \
