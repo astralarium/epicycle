@@ -19,9 +19,9 @@ class DeliverParallelTest(unittest.TestCase):
         self.assertNotIn("blocks nothing", self.stacking)
         self.assertNotIn("waiting on review or merge", self.stacking)
 
-    def test_the_deliver_skill_runs_features_at_once_in_one_workspace_or_several_as_far_as_their_records_allow(self):
-        self.assertIn("Features run at once, in one workspace or several, as far as their records allow.",
-                      self.stacking)
+    def test_the_deliver_skills_stacking_holds_no_rule_running_features_at_once_as_far_as_their_records_allow(self):
+        self.assertNotIn("Features run at once", self.stacking)
+        self.assertNotIn("as far as their records allow", self.stacking)
 
     def test_the_deliver_skill_starts_a_feature_review_once_the_points_its_features_depends_on_sets_are_met_read_from_the_host(self):
         self.assertIn("A feature issue's Decision `Depends on` holds the planner's judgement: each open feature that "
@@ -39,8 +39,8 @@ class DeliverParallelTest(unittest.TestCase):
     def test_the_deliver_skill_has_file_lists_and_review_stages_decide_nothing(self):
         self.assertIn("File lists and review stages decide nothing.", self.stacking)
 
-    def test_the_deliver_skill_has_a_senior_tier_planner_re_judge_a_features_depends_on_before_its_next_task_or_feature_review_in_four_cases(self):
-        self.assertIn("Before a feature's next task or its feature review starts, a senior-tier `planner` re-judges "
+    def test_the_deliver_skill_has_an_lg_size_planner_at_high_effort_re_judge_a_features_depends_on_before_its_next_task_or_feature_review_in_four_cases(self):
+        self.assertIn("Before a feature's next task or its feature review starts, an lg-size `planner` at high effort re-judges "
                       "its `Depends on` (the plan skill's Open features) where its issue holds none, where a feature "
                       "it names holds a task past the entry's `Judged through`, where a feature planned since bears "
                       "on it, or where you re-planned a task or changed a Decision of a feature it names.",

@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import body as issue_body  # noqa: E402
 from test_agents import PLANNER_DUTIES, REVIEWER_DUTIES  # noqa: E402
 from test_deliver import SPAN, epc_help, flat, section  # noqa: E402
-from test_model_tiers import MODEL  # noqa: E402
+from test_model_sizes import MODEL  # noqa: E402
 
 SECTIONS = ["Sizing", "Research", "Brief", "The user's decisions", "Issues", "Posting", "Plan review", "Task ids",
             "Open features"]
