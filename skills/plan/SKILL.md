@@ -37,6 +37,7 @@ what the user decides becomes a Decision.
 The planner's brief names:
 
 - the scope and the epic, its Decisions and each repo's base branch;
+- the epic's open features;
 - the spec sections, increments and accepted designs `AGENTS.md` names;
 - the research report, where one exists;
 - the plan file, in the session scratchpad.
@@ -57,7 +58,13 @@ a feature's fields.
 - A feature issue, from `templates/feature.md`, is its plan, written before work starts. It is
   titled "`<branch>`: summary" and gives its Base: a feature of its repo, else its repo's base
   branch; each task its goal, interface, files, acceptance tests named as sentences, check and
-  Verified by, and the spec sections and acceptance entries, where `AGENTS.md` names them.
+  Verified by, and the spec sections and acceptance entries, where `AGENTS.md` names them. A
+  task's fields hold its Waits for where it waits.
+- A feature issue's Decision `Depends on` holds one entry for each open feature that bears on
+  it: `<branch> (#<n>): <what of that feature this one builds on, or would redo if it changed>.
+  Tasks wait for <point>; the feature review waits for <point>. Judged through its task <k>.` A
+  point is one of: nothing; its tasks `<k>`, named, landed; its PR ready; its merge. A feature
+  nothing bears on holds `No open feature.`
 - A feature is one repo: one branch, one issue, one PR. Work across repos is an epic of
   single-repo features; a branch name may serve in several repos, each its own feature.
 - Issue types Epic and Feature where the host offers them; else the epic's title opens with
@@ -77,13 +84,21 @@ a feature's fields.
    `epc plan cancel <n> --reason <text>` ends one, closed as not planned. The epic's prose naming
    the feature stays yours to edit.
 
+Once `epc plan add` posts the features, write each sibling's task id in place of
+`` `<branch>` task <k> `` with `epc task edit <task> --file <section>`. A task whose point in
+`Depends on` is a PR ready or a merge takes `epc task block <task> <n>`, `<n>` the named
+feature's PR, else its feature issue while it has no PR.
+
 ## Plan review
 
 After an epic is planned, its rest re-planned or a feature added to it, and before its
 implementation, two senior-tier `reviewer`s review the posted feature issues in parallel at high
 effort in plan mode, each on a different model family where the harness offers two, else both on the
-senior model. A patch and a task added to an open feature take no plan review. Each brief
-names the epic, its feature issues and a checkout of each repo the epic changes, at its base branch.
+senior model. A changed Decision of an open feature takes plan review where another open feature
+relies on what it changed; one review covers the changes made together. A patch and a task added to
+an open feature take no plan review. Each brief names the epic, its feature issues, any changed
+Decisions and the open features relying on them, and a checkout of each repo the epic changes, at its
+base branch.
 
 One pass: merge the findings by root cause, write the fixes into the issues and record your
 rulings as Decisions. A finding that turns on the user's choice goes to the user as a decision.
@@ -91,8 +106,8 @@ rulings as Decisions. A finding that turns on the user's choice goes to the user
 ## Task ids
 
 Issue `<n>` of `<repo>` holds tasks `<repo>#<n>.1`, `<repo>#<n>.2` and on; a patch's task is
-`<repo>#0.1`, `<repo>#<n>.1` once its issue opens. Merge order is the epic's sub-issue
-order, so inserting a feature renumbers nothing.
+`<repo>#0.1`, `<repo>#<n>.1` once its issue opens. A line of features merges in the epic's
+sub-issue order, so inserting a feature renumbers nothing.
 
 ## Open features
 
@@ -101,3 +116,8 @@ issue: `epc task add <n> --title <title> --file <section>` writes both and print
 `epc task edit <task> [--title <title>] [--file <section>]` re-plans a task. Work folds into an
 open task where it fits; a Planned task a later one covers ends with
 `epc task cancel <task> --reason <text>`.
+
+A re-judgement, when the deliver skill's Stacking asks for one, is a senior-tier `planner` briefed
+with the feature, its record, the change and an answer file in the session scratchpad;
+`epc issue decide <n> "Depends on" --file <file>` writes the Decision's text from that file, and
+`epc task edit` re-plans each task its return names wrong.

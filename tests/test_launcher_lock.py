@@ -59,20 +59,20 @@ with open(sys.argv[1], "w") as f:
 time.sleep(600)
 """
 
-# `DESCRIPTORS <fd> <lock file>...`: writes to descriptor fd and prints the descriptors it holds open
-# on the lock files, as a JSON list.
+# `DESCRIPTORS <fd> <check> <holder>`: writes to descriptor fd and prints the descriptors it holds open on check
+# and on holder, as a JSON object of two lists.
 DESCRIPTORS = r"""
 import json, os, sys
 os.write(int(sys.argv[1]), b"through the caller's descriptor")
-files = {(found.st_dev, found.st_ino) for found in map(os.stat, sys.argv[2:])}
-held = []
+files = {(found.st_dev, found.st_ino): name for name, found in zip(("check", "holder"), map(os.stat, sys.argv[2:]))}
+held = {"check": [], "holder": []}
 for name in os.listdir("/dev/fd"):
     try:
         found = os.fstat(int(name))
     except (OSError, ValueError):
         continue
     if (found.st_dev, found.st_ino) in files:
-        held.append(int(name))
+        held[files[found.st_dev, found.st_ino]].append(int(name))
 print(json.dumps(held))
 """
 
@@ -267,7 +267,8 @@ class LauncherLockTest(unittest.TestCase):
                 self.assertIn("127 for a command it cannot find, 126 for one it cannot run", said)
                 self.assertFalse(made.exists())
 
-    def test_epc_lock_passes_the_callers_open_descriptors_to_its_command(self):
+    def test_epc_lock_passes_the_callers_open_descriptors_and_one_of_lock_check_at_10_or_above_to_its_command_and_none_of_holder(
+            self):
         written = self.dir / "written"
         with open(written, "wb") as caller:
             fd = caller.fileno()
@@ -277,7 +278,10 @@ class LauncherLockTest(unittest.TestCase):
                                     timeout=TIMEOUT)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(written.read_text(), "through the caller's descriptor")
-        self.assertEqual(json.loads(result.stdout), [])
+        held = json.loads(result.stdout)
+        self.assertEqual(len(held["check"]), 1, held)
+        self.assertGreaterEqual(held["check"][0], 10)
+        self.assertEqual(held["holder"], [])
 
     def test_epc_lock_exits_127_for_a_command_it_cannot_find_and_126_for_one_it_cannot_run(self):
         plain = self.dir / "plain.txt"
@@ -310,7 +314,7 @@ class LauncherLockTest(unittest.TestCase):
         time.sleep(0.3)
         release.touch()
         holder.wait(timeout=TIMEOUT)
-        self.until(record.exists, "the command of the orphaned take")
+        self.until(lambda: record.exists() and record.read_text().endswith("\n"), "the command of the orphaned take")
         self.assertEqual([found["held"] for found in self.records(record)], [True])
 
     def test_epc_hook_pre_commit_in_a_checkout_holding_a_check_commit_runs_the_kits_hook_inside_a_turn(self):
