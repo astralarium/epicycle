@@ -78,30 +78,49 @@ TURN_REFUSED = 75
 # Python run as `<python> -I -c MAP <command>...`: runs the command as its child, in its process group, with its
 # descriptors, the turn's among them, and default signal dispositions, SIGPIPE's and SIGXFSZ's included; exits with
 # the command's exit status, 75 made 1, 128 + n for a command ended by signal n. A termination or a hangup, held back
-# until the command starts, ends the command's whole tree. Each round lists through ps the descendants of this
+# until the command starts, ends the command's whole tree. Each round lists the descendants of this
 # process and of each process an earlier round reached, which keeps a process whose parent died in the tree, a
 # reached process known by its pid and its start time, so a pid reused by another process stays outside it; stops
 # each until a listing finds none new, so none forks past the signal; sends the signal to each it has not yet sent it
-# to, and resumes them. The rounds repeat while one of them lives; a second termination or hangup, or GRACE seconds
-# after the first, kills each instead. A process it cannot signal stays outside the tree. An interrupt, which the
+# to, and resumes them. The listing reads PROC/<pid>/stat (state, parent, start time in clock ticks) where PROC
+# exists, else ps; a zombie stays outside it. The rounds repeat while one of them lives; a second termination or
+# hangup, or GRACE seconds after the first, kills each instead. A process it cannot signal stays outside the tree. An interrupt, which the
 # terminal sends the whole group, is ignored. A signal ignored at the start stays ignored and is passed to no one.
 MAP = r"""
 import errno, os, signal, subprocess, sys, time
-GRACE, ROUND = 10, 0.1
+GRACE, ROUND, PROC = 10, 0.1, "/proc"
 child, pending, ending, killing = None, [], [], []
 
-def tree(roots):
+def table():
+    # ({ppid: [pid]}, {pid: start key}) of the live processes, from PROC's stat files else ps.
+    children, live = {}, {}
+    if os.path.isdir(PROC):
+        for name in os.listdir(PROC):
+            try:
+                with open(os.path.join(PROC, name, "stat")) as stat:
+                    data = stat.read()
+                rest = data[data.rindex(")") + 2:].split()
+                state, ppid, start = rest[0], int(rest[1]), rest[19]
+            except (OSError, ValueError, IndexError):
+                continue
+            if name.isdigit() and state != "Z":
+                children.setdefault(ppid, []).append(int(name))
+                live[int(name)] = start
+        return children, live
     try:
         ps = subprocess.Popen(["ps", "-A", "-o", "pid=,ppid=,stat=,lstart="], stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, universal_newlines=True)
     except OSError:
-        return {}
-    children, live = {}, {}
+        return children, live
     for fields in (line.split() for line in ps.communicate()[0].splitlines()):
         if (len(fields) >= 4 and fields[0].isdigit() and fields[1].isdigit() and not fields[2].startswith("Z")
                 and int(fields[0]) != ps.pid):
             children.setdefault(int(fields[1]), []).append(int(fields[0]))
             live[int(fields[0])] = " ".join(fields[3:])
+    return children, live
+
+def tree(roots):
+    children, live = table()
     found = {pid: start for pid, start in roots.items() if live.get(pid) == start}
     todo = [os.getpid(), *found]
     while todo:

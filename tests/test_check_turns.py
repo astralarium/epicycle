@@ -26,7 +26,7 @@ from test_tracking import REPO, HostCase
 from test_tracking import git as host_git
 
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import hooks  # noqa: E402
+from epicycle import hooks, worktree  # noqa: E402
 
 # `PROBE <record> <lock/check>`: appends a JSON line to record: whether lock/check is locked, the marker.
 PROBE = r"""
@@ -107,19 +107,41 @@ while not os.path.exists(sys.argv[3]):
     time.sleep(0.02)
 """
 
-# `ENDED <pid>`: prints whether the process pid has ended, a zombie counting as ended.
+# `ENDED <pid>`: prints whether the process pid has ended, a zombie counting as ended; reads /proc where it
+# exists, else ps.
 ENDED = r"""
-import subprocess, sys
-stat = subprocess.run(["ps", "-o", "stat=", "-p", sys.argv[1]], capture_output=True, text=True).stdout.strip()
-print("running" if stat and not stat.startswith("Z") else "ended")
+import os, subprocess, sys
+if os.path.isdir("/proc/self"):
+    try:
+        with open(f"/proc/{sys.argv[1]}/stat") as stat:
+            data = stat.read()
+        state = data[data.rindex(")") + 2:].split()[0]
+    except OSError:
+        state = ""
+else:
+    state = subprocess.run(["ps", "-o", "stat=", "-p", sys.argv[1]], capture_output=True, text=True).stdout.strip()
+print("running" if state and not state.startswith("Z") else "ended")
 """
 
 # `TAGGED <head> <tail>`: prints how many processes, zombies left out, hold the tag head + tail in their command
-# line, which its own arguments leave out.
+# line, which its own arguments leave out; reads /proc where it exists, else ps.
 TAGGED = r"""
-import subprocess, sys
+import os, subprocess, sys
 tag = sys.argv[1] + sys.argv[2]
-listed = subprocess.run(["ps", "-A", "-o", "stat=,command="], capture_output=True, text=True).stdout.splitlines()
+listed = []
+if os.path.isdir("/proc/self"):
+    for name in os.listdir("/proc"):
+        try:
+            with open(f"/proc/{name}/stat") as stat:
+                data = stat.read()
+            with open(f"/proc/{name}/cmdline") as cmdline:
+                command = cmdline.read().replace("\0", " ")
+        except OSError:
+            continue
+        if name.isdigit():
+            listed.append(data[data.rindex(")") + 2:].split()[0] + " " + command)
+else:
+    listed = subprocess.run(["ps", "-A", "-o", "stat=,command="], capture_output=True, text=True).stdout.splitlines()
 print(sum(1 for line in listed if tag in line and not line.split()[0].startswith("Z")))
 """
 
@@ -300,6 +322,16 @@ class TurnCase(test_worktree.WorktreeTestCase):
 
     @staticmethod
     def gone(pid):
+        """Whether the process pid has ended, a zombie counting as ended."""
+        try:
+            with open(f"/proc/{pid}/stat") as stat:
+                data = stat.read()
+            return data[data.rindex(")") + 2:].split()[0] == "Z"
+        except FileNotFoundError:
+            if os.path.isdir("/proc/self"):
+                return True
+        except OSError:
+            pass
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
@@ -815,6 +847,58 @@ class HostTurnTest(HostCase):
         self.assertEqual(host_git("log", "-1", "--format=%an <%ae>", "feat/x", cwd=primary), self.BOT)
         self.assertEqual(host_git("log", "-1", "--format=%cn <%ce>", "feat/x", cwd=primary),
                          f"{HOST_ENV['GIT_COMMITTER_NAME']} <{HOST_ENV['GIT_COMMITTER_EMAIL']}>")
+
+
+class ProcessTableTest(unittest.TestCase):
+    """The wrapper's tree(): the descendants of its process and of its remembered roots."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.proc = self.dir / "proc"
+        self.proc.mkdir()
+        self.namespace = {}
+        exec(worktree.MAP.split("def send")[0], self.namespace)
+
+    def stat(self, pid, ppid, state="S", start=100, name="(a b) c)"):
+        folder = self.proc / str(pid)
+        folder.mkdir()
+        fields = [state, str(ppid)] + ["0"] * 17 + [str(start)] + ["0"] * 10
+        (folder / "stat").write_text(f"{pid} {name} {' '.join(fields)}\n")
+
+    def tree(self, roots=None, proc=None):
+        self.namespace["PROC"] = str(proc or self.proc)
+        return self.namespace["tree"](roots or {})
+
+    def test_a_tree_from_a_proc_folder_holds_each_descendant_of_its_roots_and_no_zombie(self):
+        me = os.getpid()
+        self.stat(5001, me)
+        self.stat(5002, 5001, start=7)
+        self.stat(5003, me, state="Z")
+        self.stat(5004, 5003)
+        self.stat(5005, 4999, start=9)
+        (self.proc / "self").mkdir()
+        (self.proc / "5006").mkdir()
+        self.assertEqual(self.tree(), {5001: "100", 5002: "7"})
+        self.assertEqual(self.tree({5005: "9"}), {5001: "100", 5002: "7", 5005: "9"})
+
+    def test_a_tree_leaves_out_a_pid_whose_start_time_changed(self):
+        self.stat(5005, 4999, start=9)
+        self.stat(5006, 5005)
+        self.assertEqual(self.tree({5005: "8"}), {})
+        self.assertEqual(self.tree({5005: "9"}), {5005: "9", 5006: "100"})
+
+    def test_a_tree_reads_ps_where_the_proc_folder_is_missing(self):
+        bin_dir = self.dir / "bin"
+        bin_dir.mkdir()
+        ps = bin_dir / "ps"
+        ps.write_text(f"#!/bin/sh\necho '5001 {os.getpid()} S Mon Jan  1 00:00:00 2024'\n"
+                      "echo '5002 5001 Z Mon Jan  1 00:00:00 2024'\n")
+        ps.chmod(0o755)
+        saved = os.environ["PATH"]
+        self.addCleanup(os.environ.__setitem__, "PATH", saved)
+        os.environ["PATH"] = f"{bin_dir}{os.pathsep}{saved}"
+        self.assertEqual(self.tree(proc=self.dir / "missing"), {5001: "Mon Jan 1 00:00:00 2024"})
 
 
 if __name__ == "__main__":
