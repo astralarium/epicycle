@@ -68,62 +68,105 @@ HELPER = (f'!f() {{ if [ "$1" = get ]; then echo username=x-access-token; echo "
           "f")
 # epc lock's exit status of a refusal, the command unrun.
 TURN_REFUSED = 75
-# Python run as `<python> -I -c GROUP <command>...`: execs the command as the leader of a process group of its own,
-# with an interrupt and a quit at their defaults, and terminal reads and writes stopping no process of it, the
-# group outside the terminal's foreground.
-GROUP = ("import os, signal, sys\n"
-         "os.setpgid(0, 0)\n"
-         "for signum in (signal.SIGINT, signal.SIGQUIT):\n"
-         "    signal.signal(signum, signal.SIG_DFL)\n"
-         "for signum in (signal.SIGTTIN, signal.SIGTTOU):\n"
-         "    signal.signal(signum, signal.SIG_IGN)\n"
-         "try:\n"
-         "    os.execvp(sys.argv[1], sys.argv[1:])\n"
-         "except OSError as error:\n"
-         "    print(f\"{sys.argv[1]}: {error.strerror}\", file=sys.stderr)\n"
-         "    sys.exit(127 if isinstance(error, FileNotFoundError) else 126)\n")
-# A shell running @command@ in a process group of its own, ending once the command exits with its exit status, 75 made
-# 1. A termination or a hangup passes on to the group, an interrupt as a termination, and the shell then waits until
-# each process of the group has exited: an orphan keeps its group; a process starting a session or group of its own
-# escapes both. The first signal goes to the group again half a second later, reaching a process forked as it came; the
-# sender holds none of the shell's descriptors. A signal under two clock seconds after the first repeats it, as a hangup
-# or a kill of epc's group reaches the shell several ways; a later one kills the group. `wait` returns at a trapped
-# signal, so the shell waits again while the command stays; its stderr, a shell's notice of a child ended by a signal,
-# goes to /dev/null. The command keeps the shell's stdin through fd 3, which epc's launcher call leaves free; a closed
-# stdin reads as /dev/null.
-PASSING_SHELL = f"""pid= ending= first= again=
-if [ -e /dev/fd/0 ]; then exec 3<&0; else exec 3</dev/null; fi
-pass() {{
-  ending=$1 sent=$1
-  [ -n "$pid" ] || return 0
-  now=$(date +%s)
-  if [ -z "$first" ]; then
-    first=$now
-    {{ sleep 0.5; kill -"$sent" -"$pid"; }} </dev/null >/dev/null 2>&1 3<&- &
-    again=$!
-  elif [ $((now - first)) -ge 2 ]; then
-    sent=KILL
-  fi
-  kill -"$sent" -"$pid" 2>/dev/null || {{ kill -"$sent" "$pid" 2>/dev/null; kill -"$sent" -"$pid" 2>/dev/null; }}
-}}
-trap 'pass TERM' TERM INT
-trap 'pass HUP' HUP
-{shlex.quote(sys.executable or "python3")} -I -c {shlex.quote(GROUP)} @command@ <&3 3<&- &
-pid=$!
-[ -z "$ending" ] || pass "$ending"
-wait "$pid" 2>/dev/null; status=$?
-while kill -0 "$pid" 2>/dev/null; do wait "$pid" 2>/dev/null; status=$?; done
-if [ -n "$first" ]; then
-  while kill -0 -"$pid" 2>/dev/null; do sleep 0.05; done
-fi
-[ -z "$again" ] || kill "$again" 2>/dev/null
-[ "$status" -ne 75 ] || status=1
-exit "$status"
+# Python run as `<python> -I -c MAP <command>...`: runs the command as its child, in its process group, with its
+# descriptors, the turn's among them, and default signal dispositions, SIGPIPE's and SIGXFSZ's included; exits with
+# the command's exit status, 75 made 1, 128 + n for a command ended by signal n. A termination or a hangup, held back
+# until the command starts, ends the command's whole tree. Each round lists through ps the descendants of this
+# process and of each process an earlier round reached, which keeps a process whose parent died in the tree, a
+# reached process known by its pid and its start time, so a pid reused by another process stays outside it; stops
+# each until a listing finds none new, so none forks past the signal; sends the signal to each it has not yet sent it
+# to, and resumes them. The rounds repeat while one of them lives; a second termination or hangup, or GRACE seconds
+# after the first, kills each instead. A process it cannot signal stays outside the tree. An interrupt, which the
+# terminal sends the whole group, is ignored. A signal ignored at the start stays ignored and is passed to no one.
+MAP = r"""
+import errno, os, signal, subprocess, sys, time
+GRACE, ROUND = 10, 0.1
+child, pending, ending, killing = None, [], [], []
+
+def tree(roots):
+    try:
+        ps = subprocess.Popen(["ps", "-A", "-o", "pid=,ppid=,stat=,lstart="], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, universal_newlines=True)
+    except OSError:
+        return {}
+    children, live = {}, {}
+    for fields in (line.split() for line in ps.communicate()[0].splitlines()):
+        if (len(fields) >= 4 and fields[0].isdigit() and fields[1].isdigit() and not fields[2].startswith("Z")
+                and int(fields[0]) != ps.pid):
+            children.setdefault(int(fields[1]), []).append(int(fields[0]))
+            live[int(fields[0])] = " ".join(fields[3:])
+    found = {pid: start for pid, start in roots.items() if live.get(pid) == start}
+    todo = [os.getpid(), *found]
+    while todo:
+        for pid in children.get(todo.pop(), ()):
+            if pid not in found:
+                found[pid] = live[pid]
+                todo.append(pid)
+    return found
+
+def send(processes, signum):
+    reached = set()
+    for process in processes:
+        try:
+            os.kill(process[0], signum)
+            reached.add(process)
+        except OSError:
+            pass
+    return reached
+
+def end(signum):
+    reached, signalled = {}, set()
+    deadline = time.monotonic() + GRACE
+    while True:
+        if time.monotonic() >= deadline:
+            killing.append(signal.SIGKILL)
+        stopped, skipped = set(), set()
+        while True:
+            new = set(tree(reached).items()) - stopped - skipped
+            if not new:
+                break
+            stopped |= send(new, signal.SIGSTOP)
+            skipped |= new - stopped
+        if not stopped:
+            return
+        reached.update(stopped)
+        signalled |= send(stopped - signalled, signum)
+        if killing:
+            send(stopped, signal.SIGKILL)
+        send(stopped, signal.SIGCONT)
+        time.sleep(ROUND)
+
+def pass_on(signum, frame):
+    if child is None:
+        pending.append(signum)
+    elif ending:
+        killing.append(signum)
+    else:
+        ending.append(signum)
+        end(signum)
+        child.send_signal(signum)
+
+for signum, handler in ((signal.SIGTERM, pass_on), (signal.SIGHUP, pass_on),
+                        (signal.SIGINT, lambda signum, frame: None)):
+    if signal.getsignal(signum) is not signal.SIG_IGN:
+        signal.signal(signum, handler)
+try:
+    child = subprocess.Popen(sys.argv[1:], close_fds=False)
+except OSError as error:
+    print(f"{sys.argv[1]}: {error.strerror or error}", file=sys.stderr)
+    sys.exit(127 if error.errno in (errno.ENOENT, errno.ENOTDIR) else 126)
+if pending:
+    killing.extend(pending[1:])
+    pass_on(pending[0], None)
+status = child.wait()
+sys.exit(128 - status if status < 0 else 1 if status == 75 else status)
 """
+# Runs MAP in place of the shell epc lock starts: `$@` the command.
+MAPPING = f'exec {shlex.quote(sys.executable or "python3")} -I -c {shlex.quote(MAP)}'
 # The shell epc lock runs a check in, the check its one argument.
-CHECK_SHELL = PASSING_SHELL.replace("@command@", '/bin/sh -c "$1"')
+CHECK_SHELL = f'{MAPPING} /bin/sh -c "$1"'
 # The shell epc lock runs a commit in, git's arguments its own: git's stderr joins its stdout.
-COMMIT_SHELL = PASSING_SHELL.replace("@command@", '"$@" 2>&1')
+COMMIT_SHELL = f'{MAPPING} "$@" 2>&1'
 # Seconds the last complete line of epc lock's stderr waits before it shows: a refusal's line, the
 # launcher exiting at once, shows in its failure alone.
 HOLD = 0.2

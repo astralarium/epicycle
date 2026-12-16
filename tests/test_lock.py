@@ -63,7 +63,8 @@ sys.exit(status)
 # `end <name>` to log; check: the lock file it tries; env: a file it writes its cwd and
 # environment to; signals: a file it appends each termination, hangup and interrupt to, its
 # starting hangup disposition first; release: a file it waits for; kill: a signal it sends
-# itself; leave: a file it writes the pid of a process it leaves running to; exit: its status.
+# itself; leave: a file it writes the pid of a process it leaves running to, that process holding its
+# descriptors; exit: its status.
 PROBE = r"""
 import fcntl, json, os, signal, subprocess, sys, time
 spec = json.loads(sys.argv[1])
@@ -93,7 +94,7 @@ if spec.get("echo"):
     sys.stderr.write("err\n")
 if spec.get("leave"):
     left = subprocess.Popen(["sleep", "60"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
+                            stderr=subprocess.DEVNULL, close_fds=False)
     append(spec["leave"], str(left.pid))
 if spec.get("log"):
     append(spec["log"], f"start {spec['name']} {state}\n")
@@ -688,25 +689,84 @@ class OrderTest(LockTest):
         self.assertEqual(status.read_text(), "0")
         self.assertEqual(self.starts(), ["orphan", "after"])
 
-    def test_a_holder_killed_during_its_command_frees_the_lock_and_the_next_command_runs(self):
+    def test_a_commands_process_left_running_after_its_launcher_is_killed_holds_the_turn_until_it_exits(self):
         holder = self.holding()
         waiter = self.start(self.probe("next", release=False))
         self.waiting(waiter)
         holder.process.kill()
-        self.assertEqual(self.finish(waiter), 0)
-        self.assertEqual(self.starts(), ["holder", "next"])
-        self.assertNotIn("end holder", self.logged())
+        self.assertEqual(self.finish(holder), -signal.SIGKILL)
+        time.sleep(MARGIN)
+        self.assertTrue(self.held())
+        self.assertEqual(self.starts(), ["holder"])
         self.release("holder")
-        self.until(lambda: "end holder" in self.logged(), "the killed holder's command to end")
+        self.assertEqual(self.finish(waiter), 0)
+        self.assertEqual(self.logged(), ["start holder held", "end holder", "start next held", "end next"])
 
-    def test_a_process_a_command_leaves_running_keeps_no_later_take_waiting(self):
+    def test_a_take_waiting_on_a_turn_whose_launcher_is_gone_names_lsof_on_the_lock_file_else_fuser(self):
+        holder = self.holding()
+        line = self.holder.read_text().strip()
+        holder.process.kill()
+        self.finish(holder)
+        tools = self.dir / "tools"
+        tools.mkdir()
+        for path, lister in ((self.env["PATH"], "lsof" if shutil.which("lsof", path=self.env["PATH"]) else "fuser"),
+                             (str(tools), "fuser")):
+            with self.subTest(lister=lister, path=path):
+                waiter = self.start(self.probe(f"next-{lister}", release=False), env=dict(self.env, PATH=path))
+                self.waiting(waiter)
+                waiter.process.kill()
+                self.finish(waiter)
+                self.assertEqual(waiter.stderr(), f"epc: waiting for the check of {line}, its launcher gone; the "
+                                                  f"processes holding the turn: {lister} {self.check}\n")
+        self.release("holder")
+
+    def test_a_process_left_running_after_the_launcher_passes_on_a_termination_holds_no_turn(self):
+        left = self.dir / "left-passing"
+        take = self.start(self.probe("passing", leave=str(left)))
+        self.started("passing")
+        take.process.send_signal(signal.SIGTERM)
+        self.assertEqual(self.finish(take), 128 + signal.SIGTERM)
+        os.kill(int(left.read_text()), 0)
+        self.assertFalse(self.held())
+        later = self.start(self.probe("later", release=False))
+        self.assertEqual(self.finish(later), 0)
+        self.assertEqual(later.stderr(), "")
+
+    def test_a_process_that_a_command_leaves_running_after_the_command_exits_holds_no_turn(self):
         left = self.dir / "left-sleep"
         first = self.start(self.probe("leaving", release=False, leave=str(left)))
         self.assertEqual(self.finish(first), 0)
         os.kill(int(left.read_text()), 0)
+        self.assertFalse(self.held())
         later = self.start(self.probe("later", release=False))
         self.assertEqual(self.finish(later), 0)
         self.assertEqual(later.stderr(), "")
+
+    def test_a_take_started_by_a_process_holding_the_turns_descriptor_after_its_launcher_is_gone_runs_at_once(self):
+        ready, go = self.dir / "ready", self.dir / "go"
+        nested = self.driver(self.probe("nested", release=False))
+        outer = self.start(["sh", "-c", 'touch "$1"; while [ ! -e "$2" ]; do sleep 0.02; done; shift 2; exec "$@"',
+                            "sh", ready, go, *nested])
+        self.until(ready.exists, "the outer command")
+        outer.process.kill()
+        self.finish(outer)
+        self.assertTrue(self.held())
+        go.touch()
+        self.until(lambda: "end nested" in self.logged(), "the nested take")
+        self.assertEqual(self.logged(), ["start nested held", "end nested"])
+        self.assertEqual(outer.stderr(), "")
+        self.until(lambda: not self.held(), "the turn to free")
+
+    def test_a_command_that_redirects_descriptor_3_keeps_the_turn(self):
+        redirect = " ".join(f"{fd}</dev/null" for fd in range(3, 10))
+        take = self.start(["sh", "-c", f'exec {redirect}; exec "$@"', "sh", *self.probe("redirected")])
+        self.started("redirected")
+        take.process.kill()
+        self.finish(take)
+        self.assertTrue(self.held())
+        self.release("redirected")
+        self.until(lambda: "end redirected" in self.logged(), "the command's end")
+        self.until(lambda: not self.held(), "the turn to free")
 
 
 if __name__ == "__main__":

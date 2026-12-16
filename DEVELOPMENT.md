@@ -108,12 +108,21 @@ Its interface holds for every v0.2.x kit and every later launcher:
 - A turn holds a whole-file `flock` on `lock/check`, exclusive in v0.2.0's launcher and shared at
   the least in a later one, taken before any lock of its own. `lock/holder` holds a line per turn
   held, `<branch> in <workspace>, since <YYYY-MM-DD HH:MM:SS>, pid <pid>`, each launcher writing
-  and removing its own line while it holds `lock/check`; a waiter opens both files without
-  truncating them.
+  its own line while it holds `lock/check`; a waiter opens both files without truncating them.
+- The command holds the turn through the descriptor of `lock/check` it inherits. Once the command
+  exits, the launcher removes its line and releases the turn, so a process the command leaves
+  running holds none. Where the launcher is killed, its line stays and the turn lasts until the
+  last process holding the descriptor exits; a waiting take then names `lsof`, else `fuser`, on
+  `lock/check`.
+- `epc` ends a check's or a landing commit's whole process tree at a termination or a hangup, as
+  `ps -A -o pid=,ppid=,stat=` lists it, killing what is left at a second signal or 10 s on; under
+  a `ps` lacking those options, and for a process `epc` cannot signal, those processes run on
+  outside the turn.
 - The command's environment holds the marker `EPICYCLE_TURN`, its value
   `<pid>:<the absolute real path of lock/check>`. A take finding the lock held runs its command at
   once, inside that turn, where a line of `lock/holder` holds the pid of a marker naming that lock
-  or of an ancestor of the take; every other take waits. A turn any launcher holds is one every
+  or of an ancestor of the take, or where the take holds the turn's descriptor; every other take
+  waits. A turn any launcher holds is one every
   launcher waits for and nests in.
 
 The launcher's own, free to change with it: the files a later launcher adds to `lock/`, the locks

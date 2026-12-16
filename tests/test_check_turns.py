@@ -51,13 +51,59 @@ while not os.path.exists(sys.argv[2]):
     time.sleep(0.02)
 """
 
-# `RUNNING <started> <release>`: writes its pid to started, then waits for release.
+# `RUNNING <started> <release> [<late>]`: writes its pid to started, waits for release, then writes late.
 RUNNING = r"""
 import os, sys, time
 with open(sys.argv[1] + ".part", "w") as f:
     f.write(str(os.getpid()))
 os.replace(sys.argv[1] + ".part", sys.argv[1])
 while not os.path.exists(sys.argv[2]):
+    time.sleep(0.02)
+if len(sys.argv) > 3:
+    open(sys.argv[3], "w").close()
+"""
+
+# `IGNORING <started> <release>`: ignores a termination, writes its pid to started, then waits for release.
+IGNORING = r"""
+import os, signal, sys, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+with open(sys.argv[1] + ".part", "w") as f:
+    f.write(str(os.getpid()))
+os.replace(sys.argv[1] + ".part", sys.argv[1])
+while not os.path.exists(sys.argv[2]):
+    time.sleep(0.02)
+"""
+
+# `CLEANUP <started> <log> <seconds> <release>`: writes its pid to started and waits for release; at a termination
+# appends TERM to log, cleans up for seconds, appends exit and exits 1.
+CLEANUP = r"""
+import os, signal, sys, time
+def clean(signum, frame):
+    with open(sys.argv[2], "a") as f:
+        f.write("TERM\n")
+    time.sleep(float(sys.argv[3]))
+    with open(sys.argv[2], "a") as f:
+        f.write("exit\n")
+    os._exit(1)
+signal.signal(signal.SIGTERM, clean)
+with open(sys.argv[1] + ".part", "w") as f:
+    f.write(str(os.getpid()))
+os.replace(sys.argv[1] + ".part", sys.argv[1])
+while not os.path.exists(sys.argv[4]):
+    time.sleep(0.02)
+"""
+
+# `DAEMON <left> <started> <release>`: starts `sleep 60` in a session of its own through a child that exits, the
+# sleep holding this process's descriptors; writes the sleep's pid to left, marks started and waits for release.
+DAEMON = r"""
+import os, subprocess, sys, time
+start = ("import subprocess; print(subprocess.Popen(['sleep', '60'], start_new_session=True, close_fds=False, "
+         "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).pid)")
+left = subprocess.run([sys.executable, "-c", start], close_fds=False, stdout=subprocess.PIPE, text=True).stdout
+with open(sys.argv[1], "w") as f:
+    f.write(left.strip())
+open(sys.argv[2], "w").close()
+while not os.path.exists(sys.argv[3]):
     time.sleep(0.02)
 """
 
@@ -75,35 +121,6 @@ import subprocess, sys
 tag = sys.argv[1] + sys.argv[2]
 listed = subprocess.run(["ps", "-A", "-o", "stat=,command="], capture_output=True, text=True).stdout.splitlines()
 print(sum(1 for line in listed if tag in line and not line.split()[0].startswith("Z")))
-"""
-
-# `ENDURING <started> <got> <release>`: writes its pid to started, appends a line to got at each SIGTERM, which
-# it outlives, and waits for release.
-ENDURING = r"""
-import os, signal, sys, time
-signal.signal(signal.SIGTERM, lambda signum, frame: open(sys.argv[2], "a").write("TERM\n"))
-with open(sys.argv[1] + ".part", "w") as f:
-    f.write(str(os.getpid()))
-os.replace(sys.argv[1] + ".part", sys.argv[1])
-while not os.path.exists(sys.argv[3]):
-    time.sleep(0.02)
-"""
-
-# `SECOND <started> <release>`: writes its pid to started, outlives its first SIGTERM and exits at its second; waits
-# for release.
-SECOND = r"""
-import os, signal, sys, time
-taken = []
-def take(signum, frame):
-    taken.append(signum)
-    if len(taken) > 1:
-        sys.exit(0)
-signal.signal(signal.SIGTERM, take)
-with open(sys.argv[1] + ".part", "w") as f:
-    f.write(str(os.getpid()))
-os.replace(sys.argv[1] + ".part", sys.argv[1])
-while not os.path.exists(sys.argv[2]):
-    time.sleep(0.02)
 """
 
 TIMEOUT = 60
@@ -156,13 +173,15 @@ class TurnCase(test_worktree.WorktreeTestCase):
         """The check command running PROBE into self.record."""
         return shlex.join([sys.executable, "-B", str(self.probe_script), str(self.record), str(self.check)])
 
-    def start(self, argv, cwd=None, env=None):
-        """argv started with its stdout and stderr in files; (the process, the stdout file, the stderr file)."""
+    def start(self, argv, cwd=None, env=None, group=False):
+        """argv started with its stdout and stderr in files; group: as the leader of a process group of its own;
+        (the process, the stdout file, the stderr file)."""
         n = len(self.processes)
         out, err = self.dir / f"started-{n}.out", self.dir / f"started-{n}.err"
         with open(out, "w") as stdout, open(err, "w") as stderr:
             process = subprocess.Popen([str(a) for a in argv], cwd=cwd or self.dir, env=env or self.env,
-                                       stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr)
+                                       stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
+                                       start_new_session=group)
         self.processes.append(process)
         return process, out, err
 
@@ -247,11 +266,13 @@ class TurnCase(test_worktree.WorktreeTestCase):
                                         "<message>\n"), stderr)
         self.assertNotIn("fix it there", stderr)
 
-    def running(self):
-        """A check command running RUNNING until the test's cleanup; (the command, its started file)."""
+    def running(self, *late):
+        """A check command whose shell, staying on top, runs RUNNING until the test's cleanup, late its file
+        written after; (the command, its started file)."""
         started, release = self.dir / "running-started", self.dir / "running-release"
         self.releases.append(release)
-        return shlex.join([sys.executable, "-B", "-c", RUNNING, str(started), str(release)]), started
+        return shlex.join([sys.executable, "-B", "-c", RUNNING, str(started), str(release), *map(str, late)]) + \
+            "; true", started
 
     def ended_while_running(self, argv, cwd, started, signum=signal.SIGTERM):
         """Starts argv from cwd, ends it by signum once the check of started runs, asserts it exits
@@ -268,6 +289,22 @@ class TurnCase(test_worktree.WorktreeTestCase):
         result = subprocess.run([str(KIT_BIN / "epc"), "lock", "--", sys.executable, "-B", "-c", ENDED, str(pid)],
                                 cwd=self.dir, env=self.env, capture_output=True, text=True, timeout=TIMEOUT)
         self.assertEqual((result.returncode, result.stdout), (0, "ended\n"), result.stderr)
+
+    def end(self, pid):
+        """Terminates the process pid, which this process has not started, and waits until it is gone."""
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+        self.until(lambda: self.gone(pid), f"the process {pid} to end")
+
+    @staticmethod
+    def gone(pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        return False
 
     def free(self):
         """Asserts a turn taken now runs at once."""
@@ -479,6 +516,19 @@ class TaskFinishTurnTest(TurnCase):
         self.assertEqual(self.head("HEAD", checkout), start)
         self.assertEqual(git("log", "-g", "--format=%s", "HEAD", cwd=checkout).count(MESSAGE), 0)
 
+    def test_epc_task_finish_ended_while_its_checks_shell_runs_a_child_ends_the_child_and_leaves_the_task_worktree_clean(
+            self):
+        late = "late.txt"
+        check, started = self.running(late)
+        feature, checkout = self.plain(check=check)
+        head = self.head("HEAD", feature)
+        pid = self.ended_while_running(self.epc_argv("task", "finish", "plain#1.1", "feat/x", "-m", MESSAGE), self.ws,
+                                       started)
+        self.ended_before_the_next_take(pid)
+        self.releases[-1].touch()
+        self.kept(feature, checkout, "plain#1.1", head)
+        self.assertFalse((checkout / late).exists())
+
     def test_under_an_epc_holding_no_lock_a_landing_refuses_naming_pipx_upgrade_epicycle(self):
         feature, checkout = self.hooked(self.probe())
         head = self.head("HEAD", feature)
@@ -506,14 +556,14 @@ class TaskFinishTurnTest(TurnCase):
 
     def test_a_process_a_check_leaves_running_holds_no_landing(self):
         started, release = self.dir / "left-started", self.dir / "left-release"
-        self.releases.append(release)
-        left = shlex.join([sys.executable, "-B", "-c", HOLD, str(started), str(release)])
+        left = shlex.join([sys.executable, "-B", "-c", RUNNING, str(started), str(release)])
         feature, checkout = self.plain(check=f"{left} >/dev/null & echo started")
         head = self.head("HEAD", feature)
         begun = time.monotonic()
         self.finish("plain#1.1")
         self.assertLess(time.monotonic() - begun, TIMEOUT / 2)
-        self.assertTrue(started.exists())
+        self.until(started.exists, "the process the check left running")
+        self.addCleanup(self.end, int(started.read_text()))
         self.assertFalse(release.exists())
         self.assertEqual(self.head("HEAD~", feature), head)
 
@@ -568,7 +618,7 @@ class CheckTurnTest(TurnCase):
             self):
         started, head = self.dir / "stream-started", str(self.dir / "stre")
         check = (f"touch {shlex.quote(str(started))}; tag={shlex.quote(head)}am; "
-                 "while :; do sh -c 'sleep 3; :' \"$tag\" & sleep 0.01; done")
+                 "while :; do sh -c 'sleep 30; :' \"$tag\" & sleep 0.01; done")
         checkout = self.plain(check=check)[1]
         process, out, err = self.start(self.epc_argv("check"), cwd=checkout)
         self.until(started.exists, "the running check")
@@ -577,35 +627,112 @@ class CheckTurnTest(TurnCase):
         self.assertEqual(process.wait(timeout=TIMEOUT), 128 + signal.SIGTERM, out.read_text() + err.read_text())
         result = subprocess.run([str(KIT_BIN / "epc"), "lock", "--", sys.executable, "-B", "-c", TAGGED, head, "am"],
                                 cwd=self.dir, env=self.env, capture_output=True, text=True, timeout=TIMEOUT)
-        self.assertEqual((result.returncode, result.stdout), (0, "0\n"), result.stderr)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "0\n", ""))
 
-    def test_epc_check_ended_twice_ends_a_check_that_outlives_a_termination_before_another_take_gets_the_turn(self):
-        started, got, release = self.dir / "enduring-started", self.dir / "enduring-got", self.dir / "enduring-release"
+    def test_a_process_a_check_leaves_in_a_session_of_its_own_holding_the_turns_descriptor_holds_no_turn_once_epc_check_is_ended(
+            self):
+        left, started, release = self.dir / "daemon-left", self.dir / "daemon-started", self.dir / "daemon-release"
         self.releases.append(release)
-        check = shlex.join([sys.executable, "-B", "-c", ENDURING, str(started), str(got), str(release)])
+        checkout = self.plain(check=shlex.join([sys.executable, "-B", "-c", DAEMON, str(left), str(started),
+                                                str(release)]))[1]
+        process, out, err = self.start(self.epc_argv("check"), cwd=checkout)
+        self.until(started.exists, "the running check")
+        daemon = int(left.read_text())
+        self.addCleanup(self.end, daemon)
+        process.terminate()
+        self.assertEqual(process.wait(timeout=TIMEOUT), 128 + signal.SIGTERM, out.read_text() + err.read_text())
+        self.assertFalse(self.gone(daemon))
+        self.free()
+
+    def killed_with_its_group(self, signum):
+        """Starts epc check of a running check as a group's leader, sends signum to the group once the check
+        runs, asserts the next take gets the turn and finds the check ended."""
+        check, started = self.running()
         checkout = self.plain(check=check)[1]
+        process, out, err = self.start(self.epc_argv("check"), cwd=checkout, group=True)
+        self.until(started.exists, "the running check")
+        os.killpg(process.pid, signum)
+        self.assertEqual(process.wait(timeout=TIMEOUT), -signum, out.read_text() + err.read_text())
+        self.ended_before_the_next_take(int(started.read_text()))
+
+    def test_epc_check_killed_with_its_process_group_by_sigkill_leaves_no_check_running_when_the_next_take_gets_the_turn(
+            self):
+        self.killed_with_its_group(signal.SIGKILL)
+
+    def test_epc_check_sent_sigquit_with_its_process_group_leaves_no_check_running_when_the_next_take_gets_the_turn(
+            self):
+        self.killed_with_its_group(signal.SIGQUIT)
+
+    def test_the_check_runs_in_epcs_process_group(self):
+        group = self.dir / "group"
+        write = "import os, sys; open(sys.argv[1], 'w').write(str(os.getpgrp()))"
+        check = shlex.join([sys.executable, "-B", "-c", write, str(group)])
+        checkout = self.plain(check=check)[1]
+        process, out, err = self.start(self.epc_argv("check"), cwd=checkout, group=True)
+        self.assertEqual(process.wait(timeout=TIMEOUT), 0, out.read_text() + err.read_text())
+        self.assertEqual(group.read_text(), str(process.pid))
+
+    def test_a_check_that_pipes_an_endless_writer_into_head_n_1_finishes_in_the_turn(self):
+        checkout = self.plain(check=f"while :; do echo y; done | head -n 1 >/dev/null; {self.probe()}")[1]
+        result = subprocess.run([str(a) for a in self.epc_argv("check")], cwd=checkout, env=self.env,
+                                capture_output=True, text=True, timeout=TIMEOUT)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.in_turn()
+
+    def test_a_checks_own_exit_status_75_makes_epc_check_exit_1(self):
+        checkout = self.plain(check="exit 75")[1]
+        result = subprocess.run([str(a) for a in self.epc_argv("check")], cwd=checkout, env=self.env,
+                                capture_output=True, text=True, timeout=TIMEOUT)
+        self.assertEqual((result.returncode, result.stderr), (1, "epc check: the check `exit 75` failed (exit 1)\n"))
+
+    def script(self, name, script, *args):
+        """A check command running script with args, then its release file, until the test's cleanup; (the command,
+        its started file)."""
+        started, release = self.dir / f"{name}-started", self.dir / f"{name}-release"
+        self.releases.append(release)
+        return shlex.join([sys.executable, "-B", "-c", script, str(started), *map(str, args), str(release)]), started
+
+    def test_epc_check_ended_while_its_check_ignores_termination_kills_the_check_within_the_grace_period(self):
+        check, started = self.script("ignoring", IGNORING)
+        checkout = self.plain(check=check + "; true")[1]
+        process, out, err = self.start(self.epc_argv("check"), cwd=checkout)
+        self.until(started.exists, "the running check")
+        begun = time.monotonic()
+        process.terminate()
+        self.assertEqual(process.wait(timeout=TIMEOUT), 128 + signal.SIGTERM, out.read_text() + err.read_text())
+        self.assertLess(time.monotonic() - begun, 20)
+        self.ended_before_the_next_take(int(started.read_text()))
+
+    def test_a_second_termination_of_epc_check_kills_its_check_at_once(self):
+        check, started = self.script("ignoring", IGNORING)
+        checkout = self.plain(check=check + "; true")[1]
         process, out, err = self.start(self.epc_argv("check"), cwd=checkout)
         self.until(started.exists, "the running check")
         process.terminate()
-        self.until(got.exists, "the check's termination")
+        time.sleep(1)
         self.assertIsNone(process.poll())
-        deadline = time.monotonic() + TIMEOUT
-        while process.poll() is None and time.monotonic() < deadline:
-            process.terminate()
-            time.sleep(0.1)
+        begun = time.monotonic()
+        process.terminate()
         self.assertEqual(process.wait(timeout=TIMEOUT), 128 + signal.SIGTERM, out.read_text() + err.read_text())
-        self.assertNotIn("Traceback", err.read_text())
-        self.assertFalse(release.exists())
+        self.assertLess(time.monotonic() - begun, 5)
         self.ended_before_the_next_take(int(started.read_text()))
 
-    def test_epc_check_ended_once_ends_a_check_that_outlives_its_first_termination_before_another_take_gets_the_turn(
-            self):
-        started, release = self.dir / "second-started", self.dir / "second-release"
-        self.releases.append(release)
-        checkout = self.plain(check=shlex.join([sys.executable, "-B", "-c", SECOND, str(started), str(release)]))[1]
+    def test_epc_check_ended_while_its_check_cleans_up_on_termination_runs_the_cleanup_once(self):
+        log = self.dir / "cleanup-log"
+        check, started = self.script("cleanup", CLEANUP, log, 1)
+        checkout = self.plain(check=check)[1]
         pid = self.ended_while_running(self.epc_argv("check"), checkout, started)
-        self.assertFalse(release.exists())
         self.ended_before_the_next_take(pid)
+        self.assertEqual(log.read_text(), "TERM\nexit\n")
+
+    def test_epc_check_ended_while_its_checks_child_outlives_its_parent_ends_the_child_before_another_take_gets_the_turn(
+            self):
+        log = self.dir / "outliving-log"
+        check, started = self.script("outliving", CLEANUP, log, 2)
+        checkout = self.plain(check=check + "; true")[1]
+        pid = self.ended_while_running(self.epc_argv("check"), checkout, started)
+        self.ended_before_the_next_take(pid)
+        self.assertEqual(log.read_text(), "TERM\nexit\n")
 
     def tagged(self, head):
         """How many processes, zombies left out, hold head + am in their command line."""
