@@ -51,6 +51,61 @@ while not os.path.exists(sys.argv[2]):
     time.sleep(0.02)
 """
 
+# `RUNNING <started> <release>`: writes its pid to started, then waits for release.
+RUNNING = r"""
+import os, sys, time
+with open(sys.argv[1] + ".part", "w") as f:
+    f.write(str(os.getpid()))
+os.replace(sys.argv[1] + ".part", sys.argv[1])
+while not os.path.exists(sys.argv[2]):
+    time.sleep(0.02)
+"""
+
+# `ENDED <pid>`: prints whether the process pid has ended, a zombie counting as ended.
+ENDED = r"""
+import subprocess, sys
+stat = subprocess.run(["ps", "-o", "stat=", "-p", sys.argv[1]], capture_output=True, text=True).stdout.strip()
+print("running" if stat and not stat.startswith("Z") else "ended")
+"""
+
+# `TAGGED <head> <tail>`: prints how many processes, zombies left out, hold the tag head + tail in their command
+# line, which its own arguments leave out.
+TAGGED = r"""
+import subprocess, sys
+tag = sys.argv[1] + sys.argv[2]
+listed = subprocess.run(["ps", "-A", "-o", "stat=,command="], capture_output=True, text=True).stdout.splitlines()
+print(sum(1 for line in listed if tag in line and not line.split()[0].startswith("Z")))
+"""
+
+# `ENDURING <started> <got> <release>`: writes its pid to started, appends a line to got at each SIGTERM, which
+# it outlives, and waits for release.
+ENDURING = r"""
+import os, signal, sys, time
+signal.signal(signal.SIGTERM, lambda signum, frame: open(sys.argv[2], "a").write("TERM\n"))
+with open(sys.argv[1] + ".part", "w") as f:
+    f.write(str(os.getpid()))
+os.replace(sys.argv[1] + ".part", sys.argv[1])
+while not os.path.exists(sys.argv[3]):
+    time.sleep(0.02)
+"""
+
+# `SECOND <started> <release>`: writes its pid to started, outlives its first SIGTERM and exits at its second; waits
+# for release.
+SECOND = r"""
+import os, signal, sys, time
+taken = []
+def take(signum, frame):
+    taken.append(signum)
+    if len(taken) > 1:
+        sys.exit(0)
+signal.signal(signal.SIGTERM, take)
+with open(sys.argv[1] + ".part", "w") as f:
+    f.write(str(os.getpid()))
+os.replace(sys.argv[1] + ".part", sys.argv[1])
+while not os.path.exists(sys.argv[2]):
+    time.sleep(0.02)
+"""
+
 TIMEOUT = 60
 WAITING = "epc: waiting for the check of "
 MESSAGE = "feat: land the work"
@@ -191,6 +246,28 @@ class TurnCase(test_worktree.WorktreeTestCase):
         self.assertTrue(stderr.endswith(f"; feat/x stays at {head[:12]}; rerun epc task finish {task} feat/x -m "
                                         "<message>\n"), stderr)
         self.assertNotIn("fix it there", stderr)
+
+    def running(self):
+        """A check command running RUNNING until the test's cleanup; (the command, its started file)."""
+        started, release = self.dir / "running-started", self.dir / "running-release"
+        self.releases.append(release)
+        return shlex.join([sys.executable, "-B", "-c", RUNNING, str(started), str(release)]), started
+
+    def ended_while_running(self, argv, cwd, started, signum=signal.SIGTERM):
+        """Starts argv from cwd, ends it by signum once the check of started runs, asserts it exits
+        128 + signum; the check's pid."""
+        process, out, err = self.start(argv, cwd=cwd)
+        self.until(started.exists, "the running check")
+        process.send_signal(signum)
+        self.assertEqual(process.wait(timeout=TIMEOUT), 128 + signum, out.read_text() + err.read_text())
+        self.assertNotIn("Traceback", err.read_text())
+        return int(started.read_text())
+
+    def ended_before_the_next_take(self, pid):
+        """Asserts the next take gets the turn and finds the process pid ended."""
+        result = subprocess.run([str(KIT_BIN / "epc"), "lock", "--", sys.executable, "-B", "-c", ENDED, str(pid)],
+                                cwd=self.dir, env=self.env, capture_output=True, text=True, timeout=TIMEOUT)
+        self.assertEqual((result.returncode, result.stdout), (0, "ended\n"), result.stderr)
 
     def free(self):
         """Asserts a turn taken now runs at once."""
@@ -390,6 +467,18 @@ class TaskFinishTurnTest(TurnCase):
         self.assertEqual(self.head("HEAD", checkout), start)
         self.assertEqual(git("log", "-g", "--format=%s", "HEAD", cwd=checkout).count(MESSAGE), 0)
 
+    def test_epc_task_finish_ended_while_its_hooked_commits_check_holds_the_turn_ends_the_commit_before_another_take_gets_the_turn_and_lands_nothing(
+            self):
+        check, started = self.running()
+        feature, checkout = self.hooked(check)
+        head, start = self.head("HEAD", feature), self.head("HEAD", checkout)
+        pid = self.ended_while_running(self.epc_argv("task", "finish", "app#1.1", "feat/x", "-m", MESSAGE), self.ws,
+                                       started)
+        self.ended_before_the_next_take(pid)
+        self.kept(feature, checkout, "app#1.1", head)
+        self.assertEqual(self.head("HEAD", checkout), start)
+        self.assertEqual(git("log", "-g", "--format=%s", "HEAD", cwd=checkout).count(MESSAGE), 0)
+
     def test_under_an_epc_holding_no_lock_a_landing_refuses_naming_pipx_upgrade_epicycle(self):
         feature, checkout = self.hooked(self.probe())
         head = self.head("HEAD", feature)
@@ -459,6 +548,69 @@ class TaskFinishTurnTest(TurnCase):
         found, = records(self.record)
         self.assertTrue(found["held"])
         self.assertEqual(found["marker"], marker.read_text())
+
+
+class CheckTurnTest(TurnCase):
+    def test_epc_check_ended_while_its_check_holds_the_turn_ends_the_check_before_another_take_gets_the_turn(self):
+        check, started = self.running()
+        checkout = self.plain(check=check)[1]
+        pid = self.ended_while_running(self.epc_argv("check"), checkout, started)
+        self.ended_before_the_next_take(pid)
+
+    def test_epc_check_interrupted_while_its_check_holds_the_turn_ends_the_check_before_another_take_gets_the_turn(
+            self):
+        check, started = self.running()
+        checkout = self.plain(check=check)[1]
+        pid = self.ended_while_running(self.epc_argv("check"), checkout, started, signal.SIGINT)
+        self.ended_before_the_next_take(pid)
+
+    def test_epc_check_ended_while_its_check_forks_a_stream_of_processes_ends_each_before_another_take_gets_the_turn(
+            self):
+        started, head = self.dir / "stream-started", str(self.dir / "stre")
+        check = (f"touch {shlex.quote(str(started))}; tag={shlex.quote(head)}am; "
+                 "while :; do sh -c 'sleep 3; :' \"$tag\" & sleep 0.01; done")
+        checkout = self.plain(check=check)[1]
+        process, out, err = self.start(self.epc_argv("check"), cwd=checkout)
+        self.until(started.exists, "the running check")
+        self.until(lambda: self.tagged(head) > 1, "the check's processes")
+        process.terminate()
+        self.assertEqual(process.wait(timeout=TIMEOUT), 128 + signal.SIGTERM, out.read_text() + err.read_text())
+        result = subprocess.run([str(KIT_BIN / "epc"), "lock", "--", sys.executable, "-B", "-c", TAGGED, head, "am"],
+                                cwd=self.dir, env=self.env, capture_output=True, text=True, timeout=TIMEOUT)
+        self.assertEqual((result.returncode, result.stdout), (0, "0\n"), result.stderr)
+
+    def test_epc_check_ended_twice_ends_a_check_that_outlives_a_termination_before_another_take_gets_the_turn(self):
+        started, got, release = self.dir / "enduring-started", self.dir / "enduring-got", self.dir / "enduring-release"
+        self.releases.append(release)
+        check = shlex.join([sys.executable, "-B", "-c", ENDURING, str(started), str(got), str(release)])
+        checkout = self.plain(check=check)[1]
+        process, out, err = self.start(self.epc_argv("check"), cwd=checkout)
+        self.until(started.exists, "the running check")
+        process.terminate()
+        self.until(got.exists, "the check's termination")
+        self.assertIsNone(process.poll())
+        deadline = time.monotonic() + TIMEOUT
+        while process.poll() is None and time.monotonic() < deadline:
+            process.terminate()
+            time.sleep(0.1)
+        self.assertEqual(process.wait(timeout=TIMEOUT), 128 + signal.SIGTERM, out.read_text() + err.read_text())
+        self.assertNotIn("Traceback", err.read_text())
+        self.assertFalse(release.exists())
+        self.ended_before_the_next_take(int(started.read_text()))
+
+    def test_epc_check_ended_once_ends_a_check_that_outlives_its_first_termination_before_another_take_gets_the_turn(
+            self):
+        started, release = self.dir / "second-started", self.dir / "second-release"
+        self.releases.append(release)
+        checkout = self.plain(check=shlex.join([sys.executable, "-B", "-c", SECOND, str(started), str(release)]))[1]
+        pid = self.ended_while_running(self.epc_argv("check"), checkout, started)
+        self.assertFalse(release.exists())
+        self.ended_before_the_next_take(pid)
+
+    def tagged(self, head):
+        """How many processes, zombies left out, hold head + am in their command line."""
+        return int(subprocess.run([sys.executable, "-B", "-c", TAGGED, head, "am"], capture_output=True, text=True,
+                                  timeout=TIMEOUT).stdout)
 
 
 class HostTurnTest(HostCase):

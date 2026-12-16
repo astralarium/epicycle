@@ -68,17 +68,70 @@ HELPER = (f'!f() {{ if [ "$1" = get ]; then echo username=x-access-token; echo "
           "f")
 # epc lock's exit status of a refusal, the command unrun.
 TURN_REFUSED = 75
-# The shell epc lock runs a check in, the check its one argument: the check's own exit status 75 becomes 1.
-CHECK_SHELL = '/bin/sh -c "$1"; status=$?; [ "$status" -ne 75 ] || status=1; exit "$status"'
+# Python run as `<python> -I -c GROUP <command>...`: execs the command as the leader of a process group of its own,
+# with an interrupt and a quit at their defaults, and terminal reads and writes stopping no process of it, the
+# group outside the terminal's foreground.
+GROUP = ("import os, signal, sys\n"
+         "os.setpgid(0, 0)\n"
+         "for signum in (signal.SIGINT, signal.SIGQUIT):\n"
+         "    signal.signal(signum, signal.SIG_DFL)\n"
+         "for signum in (signal.SIGTTIN, signal.SIGTTOU):\n"
+         "    signal.signal(signum, signal.SIG_IGN)\n"
+         "try:\n"
+         "    os.execvp(sys.argv[1], sys.argv[1:])\n"
+         "except OSError as error:\n"
+         "    print(f\"{sys.argv[1]}: {error.strerror}\", file=sys.stderr)\n"
+         "    sys.exit(127 if isinstance(error, FileNotFoundError) else 126)\n")
+# A shell running @command@ in a process group of its own, ending once the command exits with its exit status, 75 made
+# 1. A termination or a hangup passes on to the group, an interrupt as a termination, and the shell then waits until
+# each process of the group has exited: an orphan keeps its group; a process starting a session or group of its own
+# escapes both. The first signal goes to the group again half a second later, reaching a process forked as it came; the
+# sender holds none of the shell's descriptors. A signal under two clock seconds after the first repeats it, as a hangup
+# or a kill of epc's group reaches the shell several ways; a later one kills the group. `wait` returns at a trapped
+# signal, so the shell waits again while the command stays; its stderr, a shell's notice of a child ended by a signal,
+# goes to /dev/null. The command keeps the shell's stdin through fd 3, which epc's launcher call leaves free; a closed
+# stdin reads as /dev/null.
+PASSING_SHELL = f"""pid= ending= first= again=
+if [ -e /dev/fd/0 ]; then exec 3<&0; else exec 3</dev/null; fi
+pass() {{
+  ending=$1 sent=$1
+  [ -n "$pid" ] || return 0
+  now=$(date +%s)
+  if [ -z "$first" ]; then
+    first=$now
+    {{ sleep 0.5; kill -"$sent" -"$pid"; }} </dev/null >/dev/null 2>&1 3<&- &
+    again=$!
+  elif [ $((now - first)) -ge 2 ]; then
+    sent=KILL
+  fi
+  kill -"$sent" -"$pid" 2>/dev/null || {{ kill -"$sent" "$pid" 2>/dev/null; kill -"$sent" -"$pid" 2>/dev/null; }}
+}}
+trap 'pass TERM' TERM INT
+trap 'pass HUP' HUP
+{shlex.quote(sys.executable or "python3")} -I -c {shlex.quote(GROUP)} @command@ <&3 3<&- &
+pid=$!
+[ -z "$ending" ] || pass "$ending"
+wait "$pid" 2>/dev/null; status=$?
+while kill -0 "$pid" 2>/dev/null; do wait "$pid" 2>/dev/null; status=$?; done
+if [ -n "$first" ]; then
+  while kill -0 -"$pid" 2>/dev/null; do sleep 0.05; done
+fi
+[ -z "$again" ] || kill "$again" 2>/dev/null
+[ "$status" -ne 75 ] || status=1
+exit "$status"
+"""
+# The shell epc lock runs a check in, the check its one argument.
+CHECK_SHELL = PASSING_SHELL.replace("@command@", '/bin/sh -c "$1"')
 # The shell epc lock runs a commit in, git's arguments its own: git's stderr joins its stdout.
-COMMIT_SHELL = '"$@" 2>&1; status=$?; [ "$status" -ne 75 ] || status=1; exit "$status"'
+COMMIT_SHELL = PASSING_SHELL.replace("@command@", '"$@" 2>&1')
 # Seconds the last complete line of epc lock's stderr waits before it shows: a refusal's line, the
 # launcher exiting at once, shows in its failure alone.
 HOLD = 0.2
 # Seconds epc reads epc lock's pipes once the launcher exits.
 DRAIN = 1.0
-# The signals that end epc while it runs epc lock, passed on to the launcher first.
-ENDING = (signal.SIGTERM, signal.SIGHUP)
+# {signal that ends epc while it runs epc lock: the signal passed on to the launcher first}; a launcher holding
+# the turn ignores an interrupt.
+ENDING = {signal.SIGTERM: signal.SIGTERM, signal.SIGHUP: signal.SIGHUP, signal.SIGINT: signal.SIGTERM}
 
 
 def worktree_name(branch, task=None):
@@ -1336,7 +1389,8 @@ def reading(pipe, target, *args):
 
 
 class Passing:
-    """Handlers of ENDING, unignored, that pass each signal on to the process once it starts.
+    """Handlers of ENDING, unignored, that pass each signal on, as ENDING maps it, to the process once it
+    starts.
 
     process  the launcher, None until it starts
     taken    the signals taken, in order
@@ -1353,12 +1407,12 @@ class Passing:
     def pass_on(self, signum, frame):
         self.taken.append(signum)
         if self.process is not None:
-            self.process.send_signal(signum)
+            self.process.send_signal(ENDING[signum])
 
     def started(self, process):
         self.process = process
         for signum in self.taken:
-            process.send_signal(signum)
+            process.send_signal(ENDING[signum])
 
     def restore(self):
         for signum, previous in self.saved.items():
@@ -1369,8 +1423,8 @@ def in_turn(shell, args, checkout, env, capture=False):
     """Runs `epc lock -- sh -c <shell> sh <args>` from checkout with env, the launcher found as epc on env's
     PATH, its stderr shown as it comes, a refusal's line held back for its failure; once the launcher exits,
     its pipes are read DRAIN seconds more at most, so a process the command leaves running holds nothing.
-    A signal of ENDING passes on to the launcher, a waiting take leaving the queue, a holding one passing it
-    to its command; once the launcher exits, epc exits 128 + its number.
+    A signal of ENDING passes on to the launcher as ENDING maps it, a waiting take leaving the queue, a holding
+    one passing it to its command; once the launcher exits, epc exits 128 + its number.
     (its exit status, its stdout where capture, else None, the last line of its stderr, whether that line
     showed). Refuses where PATH holds no epc."""
     epc = shutil.which("epc", path=env.get("PATH", os.defpath))
