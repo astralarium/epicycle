@@ -1018,6 +1018,13 @@ def entry_doubles(workspace, repo, primary):
             "the entry" for group in kit_config.GROUPS if group in workspace.repos[repo] and group in own]
 
 
+def no_note(workspace, repo):
+    """The notice naming the unmanaged repo repo's missing conventions note."""
+    note = Path(os.path.relpath(harness.conventions_note(workspace, repo), workspace.root)).as_posix()
+    return f"the unmanaged repo {repo} lacks its conventions note {note}; the deliver skill writes it before the " \
+           "repo's first feature"
+
+
 def user_session(host, sessions):
     """The Session of host with the user's token, opened once: sessions holds a Session, or the error
     opening it, per host. Raises provider.HostError where it fails to open."""
@@ -1035,7 +1042,7 @@ def user_session(host, sessions):
 def repo_settings(workspace, repo, sessions):
     """(the Session of the code host serving repo's origin, the repo's name there, its Settings), or
     None for an origin no host serves; sessions holds a Session, or the error opening it, per host.
-    An unmanaged repo, one whose primary checkout holds no epicycle.json, takes a fork's settings alone.
+    An unmanaged repo, and one whose primary checkout is missing, takes a fork's settings alone.
     Raises provider.HostError, naming the repo, where its settings fail to read."""
     from epicycle import provider
     entry = workspace.repos[repo]
@@ -1045,7 +1052,8 @@ def repo_settings(workspace, repo, sessions):
         return None
     try:
         session = user_session(host, sessions)
-        unmanaged = not (layout.path(workspace, repo) / CONFIG).is_file()
+        primary = layout.path(workspace, repo)
+        unmanaged = harness.unmanaged(primary) or not (primary / ".git").exists()
         return session, name, session.settings(name, unmanaged)
     except provider.HostError as error:
         raise provider.HostError(f"{name}'s settings are unread: {error}") from None
@@ -1153,9 +1161,9 @@ def fix_settings(yes):
 
 def workspace_doctor(workspace):
     """(problems, notices) of the workspace: its config, pin, version folder and harness; each repo's
-    primary checkout, its shims, gh's default repo, its settings on the code host and its origin's
-    fork of its upstream; the agents' app; repos pinned at another version than the workspace; unused
-    version folders."""
+    primary checkout, its shims, gh's default repo, its settings on the code host, its origin's fork
+    of its upstream and an unmanaged repo's missing conventions note; the agents' app; repos pinned
+    at another version than the workspace; unused version folders."""
     workspace = layout.Workspace(Path(workspace.root).resolve(), workspace.repos, workspace.version,
                                  workspace.commit)
     problems, tree = workspace_pin_problems(workspace)
@@ -1185,6 +1193,8 @@ def workspace_doctor(workspace):
             if kit_config.checkout_commands(workspace, repo, primary).check_commit is None:
                 notices.append(f"{rel}: {kit_config.no_check(repo, primary)}")
         notices += [f"{rel}: {notice}" for notice in entry_doubles(workspace, repo, primary)]
+        if harness.unmanaged(primary) and not harness.conventions_note(workspace, repo).is_file():
+            notices.append(f"{rel}: {no_note(workspace, repo)}")
         if (primary / CONFIG).is_file():
             try:
                 problems += [f"{rel}: {p}" for p in repo_checkout_problems(workspace, primary)]

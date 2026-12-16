@@ -239,6 +239,20 @@ class AgentsTest(unittest.TestCase):
             with self.subTest(duty=pattern):
                 self.assertNotRegex(text, pattern)
 
+    def test_the_reviewer_agent_checks_an_unmanaged_repos_commit_messages_and_pr_text_against_its_conventions_note(self):
+        text = flat(body(REVIEWER))
+        self.assertIn("- In an unmanaged repo, check commit messages and PR text against its conventions note, "
+                      "`<ws>/.notes/unmanaged/<repo>.md`, leaving out the rules the user's items hold: sign-off, CLA.",
+                      text)
+
+    def test_the_reviewer_agent_blocks_a_conventions_note_rule_the_host_enforces_or_its_guide_template_or_default_branchs_files_state_and_advises_on_one_from_the_history_alone(self):
+        text = flat(body(REVIEWER))
+        blocking = text[text.index("**Blocking**, one of:"):text.index("**Advisory**")]
+        self.assertIn("- a commit message or PR text breaking a rule of an unmanaged repo's conventions note that its "
+                      "host enforces or its guide, template or default branch's files state;", blocking)
+        advisory = text[text.index("**Advisory**"):text.index("Each finding carries evidence")]
+        self.assertIn("test clarity, a conventions-note rule from the history alone.", advisory)
+
     def test_no_agent_restates_a_rule_of_the_conventions_block(self):
         rules = runs(CONVENTIONS.read_text(encoding="utf-8"))
         self.assertTrue(rules)

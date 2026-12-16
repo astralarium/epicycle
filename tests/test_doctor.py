@@ -235,6 +235,34 @@ class DoctorTest(KitTest):
         result = self.epc(path.parent.parent, "doctor")
         self.assertNotIn("CLAUDE.md", result.stdout + result.stderr)
 
+    def test_epc_doctor_names_an_unmanaged_repo_without_its_conventions_note(self):
+        path = self.consumer()
+        ws = path.parent.parent
+        git("rm", "-q", "epicycle.json", cwd=path)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: leave epicycle", cwd=path)
+        named = ("epc doctor: main/consumer: the unmanaged repo consumer lacks its conventions note "
+                 ".notes/unmanaged/consumer.md; the deliver skill writes it before the repo's first feature\n")
+        self.assertIn(named, self.epc(ws, "doctor", ok=None).stdout)
+        (ws / ".notes" / "unmanaged").mkdir(parents=True)
+        (ws / ".notes" / "unmanaged" / "consumer.md").write_text("# consumer\n")
+        self.assertNotIn("conventions note", self.epc(ws, "doctor", ok=None).stdout)
+
+    def test_epc_doctor_of_an_unmanaged_repo_whose_primary_checkout_is_missing_names_the_missing_checkout_and_no_stale_harness(self):
+        path = self.consumer()
+        ws = path.parent.parent
+        git("rm", "-q", "epicycle.json", cwd=path)
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: leave epicycle", cwd=path)
+        self.harness(path)
+        self.assertIn("\n@.notes/unmanaged/consumer.md\n", (ws / "AGENTS.md").read_text())
+        shutil.rmtree(path)
+        result = self.epc(ws, "doctor", ok=False)
+        self.assertIn("epc doctor: main/consumer: the primary checkout of the repo consumer is missing", result.stderr)
+        self.assertNotIn("the harness", result.stdout + result.stderr)
+
+    def test_epc_doctor_names_no_conventions_note_for_a_repo_holding_epicycle_json(self):
+        result = self.epc(self.consumer().parent.parent, "doctor")
+        self.assertNotIn("conventions note", result.stdout + result.stderr)
+
     def test_epc_doctor_names_a_claude_md_importing_no_agents_md_in_a_repo_holding_epicycle_json(self):
         path = self.consumer()
         (path / "CLAUDE.md").write_text("# Notes\n")

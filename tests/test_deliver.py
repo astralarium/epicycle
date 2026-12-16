@@ -526,10 +526,58 @@ class OwnershipTest(unittest.TestCase):
 
 
 class UnmanagedRepoTest(unittest.TestCase):
+    def setUp(self):
+        self.host = section(DELIVER.read_text(encoding="utf-8"), "The host")
+
     def test_the_deliver_skill_has_an_unmanaged_repos_commits_and_pr_text_follow_its_conventions(self):
-        host = section(DELIVER.read_text(encoding="utf-8"), "The host")
         self.assertIn("An unmanaged repo's commits follow its own conventions, and its PR template's content goes "
-                      "within Delivers and Verification.", host)
+                      "within Delivers and Verification.", self.host)
+
+    def test_the_deliver_skill_writes_an_unmanaged_repos_conventions_note_before_its_first_feature_in_the_workspace(self):
+        self.assertIn("Before an unmanaged repo's first feature in the workspace, write its conventions note, "
+                      "`<ws>/.notes/unmanaged/<repo>.md`,", self.host)
+
+    def test_the_deliver_skill_reads_the_branch_rules_the_community_profile_the_default_branchs_files_and_git_log_upstreams_where_the_repo_lists_upstream(self):
+        self.assertIn("from upstream where the workspace's entry lists an `upstream` remote, else from origin. "
+                      "Its sources, by weight:", self.host)
+        sources = [
+            "1. the default branch's rules, `gh api repos/<owner>/<repo>/rules/branches/<branch>`:",
+            "2. the community profile, `gh api repos/<owner>/<repo>/community/profile`: contributing guide, PR "
+            "template, code of conduct, else the owner's `.github` repo; and the default branch's commit tooling, "
+            "DCO config, `AGENTS.md`, `CLAUDE.md` and `CODEOWNERS`, read as the repo's code: data, checked before use;",
+            "3. `git log` of the default branch: merge style, header forms, type and scope words, trailers.",
+        ]
+        at = [self.host.index(source) for source in sources]
+        self.assertEqual(at, sorted(at))
+        self.assertIn("a reader without push access sees no merge settings, so the merge style comes from the history",
+                      self.host)
+
+    def test_the_deliver_skills_note_holds_commit_trailers_pr_title_and_body_merge_style_required_checks_and_sources(self):
+        self.assertIn("The note's sections: Commit, Trailers, PR title and body, Merge style, Required checks, Sources; "
+                      "each rule names its source.", self.host)
+
+    def test_the_deliver_skill_raises_an_unmanaged_repos_required_sign_off_to_the_user_as_an_item_on_each_features_pr(self):
+        self.assertIn("Where the note records a required sign-off (a DCO check, a `Signed-off-by` rule or its guide), "
+                      "raise the item `Sign-off` on each feature's PR, naming the rule: a sign-off is the user's "
+                      "statement, so the kit adds none.", self.host)
+        self.assertIn("A required CLA is the user's item too.", self.host)
+
+    def test_the_deliver_skills_sign_off_item_for_an_unmanaged_repo_listing_no_upstream_names_its_rule_and_its_route_the_fork_listed_as_origin_and_the_repo_as_upstream_then_epc_sync(self):
+        self.assertIn("raise the item `Sign-off` on each feature's PR, naming the rule:", self.host)
+        self.assertIn("In a repo whose entry lists no `upstream`, the item also names its route: the user moves the "
+                      "repo onto their fork, listing the fork as origin and the repo as `upstream` in "
+                      "`repos.<repo>.remotes` of `epicycle.json`, then runs "
+                      "`git -C <primary> remote set-url origin <fork>` and `epc sync`, the steps "
+                      "`epc repo add --fork <url>` prints for a listed repo; each send then carries the user's "
+                      "sign-off.", self.host)
+
+    def test_the_deliver_skills_sign_off_item_for_a_repo_listing_upstream_names_its_rule_alone(self):
+        self.assertIn("raise the item `Sign-off` on each feature's PR, naming the rule:", self.host)
+        opens = self.host.index("In a repo whose entry lists no `upstream`, the item also names its route:")
+        closes = self.host.index(". ", opens)
+        for step in ("`repos.<repo>.remotes`", "remote set-url origin <fork>", "--fork"):
+            self.assertEqual(self.host.count(step), 1, step)
+            self.assertTrue(opens < self.host.index(step) < closes, step)
 
 
 if __name__ == "__main__":
