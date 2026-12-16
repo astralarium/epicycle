@@ -30,6 +30,7 @@ from test_epicycle import ENV, EPC, ROOT, git, git_reporting, run
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks, worktree  # noqa: E402
 from hoststub import HostStub  # noqa: E402
+from test_agent import agent_cache  # noqa: E402
 from test_tracking import ENV as HOST_ENV  # noqa: E402
 from test_tracking import LIB, REPO, HostCase  # noqa: E402
 from test_tracking import git as host_git  # noqa: E402
@@ -3409,7 +3410,7 @@ class AgentLandingTest(HostCase):
     def checked(self, step):
         """The workspace entry's check of repo running step, a shell line given cache, the app's cached token
         of owner/repo, and held, a scratch file; held."""
-        cache = Path(self.host.env()["XDG_CACHE_HOME"]) / "epicycle" / "agent" / "1.owner.repo.json"
+        cache = agent_cache({**HOST_ENV, **self.host.env()}) / "1.owner.repo.json"
         held = self.ws / ".scratch" / "held.json"
         check = self.script("check", step.format(cache=shlex.quote(str(cache)), held=shlex.quote(str(held))))
         data = json.loads((self.ws / "epicycle.json").read_text())

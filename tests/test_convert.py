@@ -1167,7 +1167,8 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual({k: v for k, v in self.config(kit).items() if k != "repos"}, {"version": "main"})
         self.assertTrue((kit / "main" / "kit" / "bin" / "epc").is_file())
         self.assertFalse((kit / ".epicycle").exists())
-        self.assertFalse((self.dir / "cache").exists())
+        # The cache holds the harness's lock folder alone: no release fetched.
+        self.assertEqual(sorted(entry.name for entry in (self.dir / "cache").iterdir()), ["lock"])
 
     def test_epc_convert_of_a_repo_holding_epicycle_json_writes_the_shims_and_unsets_its_core_hookspath(self):
         app = self.checkout(self.pinned(), self.outside / "app")

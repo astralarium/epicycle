@@ -18,9 +18,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
 
 LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle.launcher import main; sys.exit(main())"
-# Link folders of an agent harness, and the kit folders a link to a kit skill or agent targets.
-HARNESS_FOLDERS = (".claude/skills", ".agents/skills", ".claude/agents", ".codex/agents")
-KIT_FOLDERS = ("skills", "agents")
+VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
 
 
 def kit_files():
@@ -45,6 +43,12 @@ def copy_kit(target):
     commit(target, "feat: kit")
 
 
+def line_of(path, block):
+    """The line number, as text, of the opening marker of block in path."""
+    lines = path.read_text().splitlines()
+    return str(lines.index(f"<!-- epicycle:{block} -->") + 1)
+
+
 def setUpModule():
     global TMP, BIN
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-self.")).resolve()
@@ -59,21 +63,9 @@ def tearDownModule():
 
 
 class KitCheckoutTest(unittest.TestCase):
-    def test_the_kits_own_checkout_holds_no_epicycle_link_and_no_link_to_a_kit_skill_or_agent(self):
-        self.assertFalse(os.path.lexists(ROOT / ".epicycle"))
-        for folder in HARNESS_FOLDERS:
-            for entry in sorted((ROOT / folder).iterdir()) if (ROOT / folder).is_dir() else []:
-                with self.subTest(link=entry.relative_to(ROOT)):
-                    target = Path(os.path.relpath(os.path.realpath(entry), ROOT)).parts
-                    self.assertNotIn(target[0], KIT_FOLDERS)
+    def test_the_kits_checkout_links_its_verify_skill_for_claude_and_for_codex(self):
         self.assertEqual(os.readlink(ROOT / ".claude/skills/verify"), "../../docs/skills/verify")
         self.assertEqual(os.readlink(ROOT / ".agents/skills/verify"), "../../docs/skills/verify")
-
-    def test_the_kits_agent_settings_hold_no_guard_entry(self):
-        self.assertFalse(os.path.lexists(ROOT / ".codex/hooks.json"))
-        settings = json.loads((ROOT / ".claude/settings.json").read_text())
-        self.assertNotIn("hooks", settings)
-        self.assertEqual(set(settings.get("permissions", {})), {"allow"})
 
 
 class SelfConsumptionTest(unittest.TestCase):
@@ -116,20 +108,29 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertIn("AGENTS.md", result.stderr)
         self.assertIn("block conventions differs from the kit's working tree", result.stderr)
 
-    def test_the_kits_check_verifies_the_kits_working_tree_as_pre_commit_does(self):
-        conventions = self.kit / "blocks" / "conventions.md"
-        conventions.write_text(conventions.read_text().replace("fewest words", "fewest possible words"))
+    def test_the_kits_check_names_each_marked_block_that_differs_from_its_working_trees_blocks_and_a_commit_in_the_kits_checkout_runs_check_commit_alone(self):
+        for name, old, new in (("conventions", "fewest words", "fewest possible words"),
+                               ("verify", "golden file", "golden output file")):
+            block = self.kit / "blocks" / f"{name}.md"
+            self.assertIn(old, block.read_text())
+            block.write_text(block.read_text().replace(old, new))
+        config = json.loads((self.kit / "epicycle.json").read_text())
+        config["check"] = 'pwd -P >"$(git rev-parse --absolute-git-dir)/check.log"'
+        (self.kit / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         run("git", "switch", "-q", "-c", "feat/change", cwd=self.kit, env=self.env)
         check = run(self.kit / "check", cwd=self.kit, check=False)
         self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
         self.assertNotIn("tests/test_*.py", check.stdout)
+        problems = [line for line in check.stderr.splitlines() if line.startswith("verification: ")]
+        named = [f"verification: {rel}:{line_of(self.kit / rel, name)}: block {name} differs from the kit's "
+                 "blocks/ at word " for rel, name in (("AGENTS.md", "conventions"), (VERIFY_SKILL, "verify"))]
+        self.assertEqual(len(problems), len(named), check.stderr)
+        for problem, start in zip(problems, named):
+            self.assertTrue(problem.startswith(start), problem)
         commit = self.commit("feat(blocks): reword the conventions")
-        self.assertEqual(commit.returncode, 1, commit.stderr)
-        problems = [line.split(": ", 1)[1] for line in check.stderr.splitlines() if line.startswith("verification: ")]
-        self.assertTrue(problems and all("block conventions differs from the kit's blocks/ at word" in p
-                                         for p in problems), check.stderr)
-        self.assertEqual(problems, [line.split(": ", 1)[1] for line in commit.stderr.splitlines()
-                                    if line.startswith("pre-commit: ")])
+        self.assertEqual(commit.returncode, 0, commit.stderr)
+        self.assertNotIn("pre-commit:", commit.stderr)
+        self.assertEqual((self.kit / ".git" / "check.log").read_text(), f"{self.kit.resolve()}\n")
 
     def test_the_kits_check_with_full_runs_the_package_tests_and_fails_naming_the_build_tools_in_a_python_without_them(self):
         bare = self.dir / "bare-python"
@@ -319,7 +320,6 @@ class SelfConsumptionTest(unittest.TestCase):
     def test_a_consumer_installs_the_kits_release_and_passes_doctor(self):
         consumer = self.consumer()
         self.assert_ok(self.epc("doctor", cwd=consumer))
-        self.assertFalse(os.path.lexists(consumer / ".epicycle"))
         self.assertEqual(sorted(p.name for p in (consumer / ".claude" / "skills").iterdir()), ["verify"])
         self.assertIn("## Contract", (consumer / "docs" / "skills" / "verify" / "SKILL.md").read_text())
 

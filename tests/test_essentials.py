@@ -14,14 +14,14 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
 
 SECTIONS = ["Install", "Usage", "Commands"]
-COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "host setup", "worktree add",
+COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "worktree add",
             "worktree merge", "worktree check", "worktree remove", "worktree list", "task add", "task edit", "task block",
             "task unblock", "task start", "task finish", "task cancel", "task view", "watch", "pr view", "issue view",
             "pr needs", "issue needs", "issue decide", "pr ready", "pr body", "review record", "review view", "plan add",
             "plan move", "plan cancel", "epic refresh", "agent setup", "agent token", "agent env",
-            "hook", "guard")
+            "lock", "hook", "guard")
 # The verbs a summary opens with, in the imperative.
-VERBS = {"Add", "Apply", "Block", "Cancel", "Check", "Clone", "Convert", "Edit", "Initialize", "Install", "Land", "List", "Mark", "Merge",
+VERBS = {"Add", "Block", "Cancel", "Check", "Clone", "Convert", "Edit", "Initialize", "Install", "Land", "List", "Mark", "Merge",
          "Move", "Post", "Print", "Raise", "Record", "Remove", "Run", "Set", "Start", "Sync", "Unblock", "Update", "View", "Wait", "Write"}
 # The options parsed outside the parser of bin/epc: the launcher's and the guard's.
 OUTSIDE_OPTIONS = ("--kit", "--cwd")
@@ -307,15 +307,40 @@ class EssentialsTest(KitTest):
                 self.assertIn(said, text)
         self.assertNotRegex(header(), r"(?<![\w/>])#<n>")
 
-    def test_epc_host_setup_h_states_dry_run_and_yes(self):
-        result = subprocess.run([sys.executable, "-B", str(EPC), "host", "setup", "-h"], cwd=self.dir, env=self.env,
+    def test_epc_doctor_h_states_fix_its_question_yes_and_the_refusal_in_an_agent_session(self):
+        result = subprocess.run([sys.executable, "-B", str(EPC), "doctor", "-h"], cwd=self.dir, env=self.env,
                                 capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
         text = " ".join(result.stdout.split())
-        for said in ("epc host setup [--dry-run | --yes]", "--dry-run prints each change",
-                     "--yes makes them unasked"):
+        for said in ("epc doctor [--fix [--yes]]", "it writes nothing in the workspace or on the host.",
+                     "--fix prints each change bringing the host settings to the kit's and asks before applying them",
+                     "--yes applies them unasked", "The user runs --fix, which refuses in an agent session."):
             with self.subTest(said=said):
                 self.assertIn(said, text)
+
+    def test_the_bin_epc_header_names_no_host_setup_and_no_dry_run_of_it_and_has_fix_need_yes_without_a_terminal(self):
+        text = " ".join(header().split())
+        self.assertNotIn("host setup", text)
+        self.assertEqual([command(p) for p in header().split("\n\n") if "--dry-run" in p], ["convert"])
+        self.assertIn("without a terminal --fix needs --yes", text)
+
+    def test_bare_epc_and_the_readmes_commands_hold_no_host_setup_row_and_the_doctor_row_reads_check_the_setup_fix_applies_the_host_settings(
+            self):
+        row = ("epc doctor", "Check the setup; --fix applies the host settings")
+        for rows in (self.bare_epc(), readme_rows()):
+            with self.subTest(rows=rows[0]):
+                self.assertIn(row, rows)
+                self.assertEqual([commands for commands, _ in rows if "host" in commands], [])
+
+    def test_epc_host_setup_is_refused_as_an_unknown_command(self):
+        def refusal(word):
+            return subprocess.run([sys.executable, "-B", str(EPC), word, "setup"], cwd=self.dir, env=self.env,
+                                  capture_output=True, text=True, timeout=60)
+        host, bogus = refusal("host"), refusal("bogus")
+        self.assertEqual((host.returncode, host.stdout), (2, ""))
+        self.assertIn("invalid choice: 'host'", host.stderr)
+        self.assertEqual(len(host.stderr.splitlines()), 1, host.stderr)
+        self.assertEqual(host.stderr, bogus.stderr.replace("'bogus'", "'host'"))
 
     def agent_setup_help(self):
         result = subprocess.run([sys.executable, "-B", str(EPC), "agent", "setup", "-h"], cwd=self.dir, env=self.env,
@@ -385,6 +410,20 @@ class EssentialsTest(KitTest):
         self.assertIn(("epc agent env", summary), readme_rows())
         self.assertIn(("epc agent env", summary), self.bare_epc())
 
+    def test_bin_epc_lock_h_prints_its_summary_then_its_paragraph_of_the_header(self):
+        paragraph, = [p for p in header().strip().split("\n\n") if p.startswith("epc lock ")]
+        result = subprocess.run([sys.executable, "-B", str(EPC), "lock", "-h"], cwd=self.dir, env=self.env,
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, f"Run a command in the machine's check turn\n\n{paragraph}\n")
+        self.assertIn("epc hook pre-commit holds a turn where the checkout's epicycle.json holds check.commit",
+                      " ".join(paragraph.split()))
+
+    def test_the_readmes_commands_table_holds_the_epc_lock_row_and_bare_epc_prints_its_summary(self):
+        summary = "Run a command in the machine's check turn"
+        self.assertIn(("epc lock", summary), readme_rows())
+        self.assertIn(("epc lock", summary), self.bare_epc())
+
     def test_epc_agent_env_h_prints_its_summary_first(self):
         self.assertEqual(self.agent_env_help().split("\n\n")[0], "Print the agent session's environment")
 
@@ -453,6 +492,23 @@ class EssentialsTest(KitTest):
                       "agents' app configured, also `openssl`.", agents)
         self.assertIn("The kit runs on git 2.39 or later and Python 3.9 or later; with the agents' app configured, "
                       "also `openssl`", development)
+
+    def test_the_bin_epc_header_has_doctor_write_nothing_in_the_workspace_or_on_the_host(self):
+        paragraph, = [p for p in header().strip().split("\n\n") if p.startswith("epc doctor [--fix [--yes]]\n")]
+        text = " ".join(paragraph.split())
+        self.assertIn("a check lock that refuses; it writes nothing in the workspace or on the host.", text)
+
+    def test_the_readme_states_the_lock_its_refusals_and_the_sandbox_entries(self):
+        readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
+        for said in ("Commits take the machine's check turn: a commit's check runs one at a time per user and machine",
+                     "A lock that cannot be taken refuses the commit in one line naming the fix: allow writes to the "
+                     "lock folder, or set `EPICYCLE_CACHE` to a local folder.",
+                     "The lock folder is `lock/` of `$EPICYCLE_CACHE`, else of `${XDG_CACHE_HOME:-~/.cache}/epicycle`.",
+                     "its `.claude/settings.json` holds the folder under `sandbox.filesystem.allowWrite`, and its "
+                     "`.codex/config.toml` under `sandbox_workspace_write.writable_roots`.",
+                     "`epc doctor` reports a missing entry and a lock that refuses."):
+            with self.subTest(said=said):
+                self.assertIn(said, readme)
 
 
 class UnmanagedTermTest(unittest.TestCase):
