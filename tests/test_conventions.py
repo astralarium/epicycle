@@ -437,9 +437,6 @@ class DeliveryModelTest(unittest.TestCase):
     def test_the_conventions_block_states_that_front_matter_keeps_each_field_on_one_line(self):
         self.assertIn("Front matter, between its opening `---` lines, keeps each field on one line:", self.block)
 
-    def test_the_conventions_block_places_how_a_mechanism_works_in_its_code_and_doc_comments(self):
-        self.assertIn("how a mechanism works lives in its code and doc comments.", self.block)
-
     def test_the_kits_agents_md_states_that_each_import_statement_imports_one_name(self):
         agents = " ".join((ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
         self.assertIn("Each import statement imports one name.", agents)

@@ -82,6 +82,66 @@ class SourceFormTest(unittest.TestCase):
     def test_source_form_reads_nothing_under_tests_fixtures(self):
         self.passes(self.write("tests/fixtures/a.md", f"{LONG}\n"))
 
+    def git_repo(self, rel, text):
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.write(rel, text)
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(git + ["commit", "-qm", "base"], cwd=self.root, check=True)
+
+    def same_code(self, *paths, cwd=None):
+        return subprocess.run([sys.executable, "-I", str(SCRIPT), "--same-code", "HEAD", *paths],
+                              cwd=cwd or self.root, capture_output=True, text=True)
+
+    def test_source_form_same_code_passes_a_file_whose_docstrings_and_comments_alone_changed_since_the_revision(self):
+        self.git_repo("a.py", '"""Top."""\n\n\ndef f(x):\n    """Does f."""\n    # note\n    return x + 1\n')
+        self.write("a.py", '"""Other."""\n\n\ndef f(x):\n    return x + 1  # sum\n')
+        result = self.same_code("a.py")
+        self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+
+    def test_source_form_same_code_passes_an_import_statement_split_into_one_statement_per_name(self):
+        self.git_repo("a.py", "import os, sys\nfrom re import match, sub\n")
+        self.write("a.py", "import os\nimport sys\nfrom re import match\nfrom re import sub\n")
+        result = self.same_code("a.py")
+        self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+
+    def test_source_form_same_code_passes_a_body_holding_pass_in_place_of_its_one_docstring(self):
+        self.git_repo("a.py", 'class A:\n    """Only a doc."""\n\n\ndef f():\n    """Doc."""\n')
+        self.write("a.py", "class A:\n    pass\n\n\ndef f():\n    pass\n")
+        result = self.same_code("a.py")
+        self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+
+    def test_source_form_same_code_names_a_file_whose_code_changed_since_the_revision_with_its_path_and_line(self):
+        self.git_repo("a.py", "x = 1\n\n\ndef f():\n    return 1\n")
+        self.write("a.py", "x = 1\n\n\ndef f():\n    return 2\n")
+        result = self.same_code("a.py")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "a.py:5: code differs from HEAD\n")
+
+    def test_source_form_same_code_names_a_path_the_revision_lacks(self):
+        self.git_repo("a.py", "x = 1\n")
+        self.write("b.py", "y = 2\n")
+        result = self.same_code("b.py")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "b.py:1: missing at HEAD\n")
+
+    def test_source_form_same_code_exits_0_where_every_path_passes_and_1_where_one_fails(self):
+        self.git_repo("a.py", "x = 1\n")
+        self.write("b.py", "y = 2\n")
+        self.assertEqual(self.same_code("a.py").returncode, 0)
+        self.assertEqual(self.same_code("a.py", "b.py").returncode, 1)
+
+    def test_source_form_same_code_reads_a_path_relative_to_the_working_folder(self):
+        self.git_repo("sub/a.py", "x = 1\n")
+        result = self.same_code("a.py", cwd=self.root / "sub")
+        self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr)
+
+    def test_source_form_same_code_names_a_path_holding_no_python_at_the_revision(self):
+        self.git_repo("hook", "#!/bin/sh\nexit 0\n")
+        result = self.same_code("hook")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "hook:1: not Python at HEAD\n")
+
 
 if __name__ == "__main__":
     unittest.main()

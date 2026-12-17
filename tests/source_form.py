@@ -11,11 +11,17 @@ module's (`check.py`, `release.py`, `launcher.py`) then its Usage and Environmen
 Paths under `tests/fixtures/` are data and pass unread.
 
 Usage: tests/source_form.py <path>...   (exit 0 when every path passes, 1 when any fails)
+       tests/source_form.py --same-code <rev> <path>...
+
+--same-code compares each path's Python syntax tree at <rev> with the working tree, docstrings
+removed (a body left empty holds `pass`) and each import statement split into one per name;
+it prints `<path>:<line>: code differs from <rev>` or `<path>:1: missing at <rev>`.
 
 Environment: python3's standard library alone, Python 3.9 and later.
 """
 
 import ast
+import subprocess
 import sys
 from pathlib import Path
 
@@ -134,7 +140,94 @@ def check(path):
     return []
 
 
+class Normalise(ast.NodeTransformer):
+    def visit_body(self, node):
+        self.generic_visit(node)
+        if docstring_of(node) is not None:
+            del node.body[0]
+        if not node.body:
+            node.body.append(ast.copy_location(ast.Pass(), node))
+        return node
+
+    visit_Module = visit_ClassDef = visit_FunctionDef = visit_AsyncFunctionDef = visit_body
+
+    def generic_visit(self, node):
+        super().generic_visit(node)
+        for field in ("body", "orelse", "finalbody"):
+            stmts = getattr(node, field, None)
+            if not isinstance(stmts, list):
+                continue
+            out = []
+            for stmt in stmts:
+                if isinstance(stmt, (ast.Import, ast.ImportFrom)) and len(stmt.names) > 1:
+                    for name in stmt.names:
+                        out.append(ast.copy_location(
+                            type(stmt)(**{**{k: getattr(stmt, k) for k in stmt._fields}, "names": [name]}),
+                            stmt))
+                else:
+                    out.append(stmt)
+            stmts[:] = out
+        return node
+
+
+def normalised(text, name):
+    return Normalise().visit(ast.parse(text, name))
+
+
+def first_difference(a, b):
+    """The line of the first node where tree b departs from tree a, else None."""
+    if type(a) is not type(b):
+        return getattr(b, "lineno", None) or 0
+    for field in a._fields:
+        x, y = getattr(a, field, None), getattr(b, field, None)
+        if isinstance(x, list) and isinstance(y, list):
+            for p, q in zip(x, y):
+                if isinstance(p, ast.AST) and isinstance(q, ast.AST):
+                    found = first_difference(p, q)
+                    if found is not None:
+                        return found or getattr(b, "lineno", 0)
+                elif p != q:
+                    return getattr(b, "lineno", 0)
+            if len(x) != len(y):
+                longer = y if len(y) > len(x) else x
+                return getattr(longer[min(len(x), len(y))], "lineno", 0) or getattr(b, "lineno", 0)
+        elif isinstance(x, ast.AST) and isinstance(y, ast.AST):
+            found = first_difference(x, y)
+            if found is not None:
+                return found or getattr(b, "lineno", 0)
+        elif x != y:
+            return getattr(b, "lineno", 0)
+    return None
+
+
+def same_code(rev, name):
+    """The failure line for one path, else None."""
+    shown = subprocess.run(["git", "show", f"{rev}:./{name}"], capture_output=True, text=True)
+    if shown.returncode != 0:
+        return f"{name}:1: missing at {rev}"
+    try:
+        old = normalised(shown.stdout, name)
+    except SyntaxError:
+        return f"{name}:1: not Python at {rev}"
+    try:
+        new = normalised(Path(name).read_text(encoding="utf-8"), name)
+    except (OSError, UnicodeDecodeError, SyntaxError) as error:
+        return f"{name}:{getattr(error, 'lineno', None) or 1}: code differs from {rev}"
+    line = first_difference(old, new)
+    if line is None:
+        return None
+    return f"{name}:{line or 1}: code differs from {rev}"
+
+
 def main(argv):
+    if argv[:1] == ["--same-code"]:
+        if len(argv) < 3:
+            print("usage: tests/source_form.py --same-code <rev> <path>...", file=sys.stderr)
+            return 2
+        lines = [line for line in (same_code(argv[1], name) for name in argv[2:]) if line]
+        for line in lines:
+            print(line)
+        return 1 if lines else 0
     if not argv:
         print("usage: tests/source_form.py <path>...", file=sys.stderr)
         return 2

@@ -29,7 +29,7 @@ Deliverables describe the current state; history lives in git.
 That covers names, comments and output labels too: name things for what they are now,
 with no draft numbers, review rounds or "old"/"candidate" variants.
 Guides and skills say what to do and where to look;
-how a mechanism works lives in its code and doc comments.
+how a mechanism works lives in its code.
 Help, usage text, messages, docs and plans give the essentials for use.
 An error message is one line: what failed and the fix.
 
@@ -42,14 +42,16 @@ The rule covers Markdown outside fenced blocks and tables, and doc comments.
 
 ### Comments
 
-Only comment what code/types can't state.
-The best documentation is clear implementation.
+Most functions take no doc comment: the name, the signature and the body say what one does.
+A doc comment states what a caller reads in none of them:
+a return or argument shape the code leaves implicit, a side effect, a refusal, a reason.
+A fact the code states is dropped, never moved to another comment.
+A file's top doc is its one-line essence;
+a script run as a command adds its usage and environment.
 
 Use telegraphic style.
 Be concrete, not aphoristic.
 Comment the code it's attached to, not consumers elsewhere.
-
-Top-level doc = one-line essence; per-field detail on the fields.
 
 Never address the reviewer: no edit justifications, no debugging history.
 
@@ -218,7 +220,8 @@ Fixtures and examples use generic names.
 
 ## Code and tests
 
-Each script opens with a header: what it does, its usage, its environment.
+Each script run as a command opens with a header (what it does, its usage, its environment);
+a library module opens with one line.
 A message whose fix is a command reads: run `<command>`,
 with the context the command alone loses (a place, a condition,
 an actor, a later step) beside the command; several commands read:
