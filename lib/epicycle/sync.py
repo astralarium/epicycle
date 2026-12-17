@@ -1,33 +1,4 @@
-"""`epc sync`: brings a workspace's checkouts up to date, clears what has landed and reports what
-differs on the code host.
-
-Once each primary checkout has moved, compares its marked blocks with the kit's
-(lib/epicycle/check.py): the kit its `epicycle.json` pins, else the workspace's; in the kit's own
-repo, its working tree's blocks/. Each block that differs is a failure naming its fix.
-
-Brings the disk to the workspace's config: first clones each listed repo whose primary checkout is
-missing, with its shims and setup, and reports a checkout the config omits. In each repo with its
-primary checkout: repairs the linked worktrees at the layout's places, as after a move of the
-workspace; in a repo listing upstream, fetches it and asks the host to sync the fork's default
-branch with upstream's, a refusal printing one note; fetches origin and fast-forwards the primary
-checkout to the branch it tracks. Then rewrites the harness (lib/epicycle/harness.py) from the
-primaries as they now stand. Then removes each feature folder whose branches all merged into
-origin's default branch or their base as origin holds it (a repo without an origin: its local
-branches), with its peers and landed task folders, as `epc worktree remove` does; a folder holding a
-branch at its start commit, one without a start commit, or one tracking no branch of origin in a
-repo with an origin, stays. Moves each clean peer of a feature folder left to origin's default branch and
-deletes each version folder no pin names. On GitHub: refreshes the lists and status of each epic
-whose feature's folder it removed, the epic of that feature's merged PR (lib/epicycle/epic.py);
-writes nothing else but the forks' syncs, naming each mismatch with its fix: a task line, PR, base,
-missing or open feature issue (lib/epicycle/tracking.py), an assignment (lib/epicycle/items.py),
-another epic's lists. Its `epc:` lines report local work; the rest, each opening with its item or
-branch, are the mismatches. Then adds and fetches each listed remote a primary lacks, reporting a
-remote whose URL differs and one the config omits, changing neither, and makes origin gh's default
-repo where a primary holds another remote and no remote is gh's default; gives each feature and task
-folder made with the default peers the peers it lacks; and runs each repo's prune from its primary
-checkout. A failure is reported and the rest runs, the failures closing the run in one `epc sync:`
-line, exiting 1, with the fixes they name; a refused folder stays.
-"""
+"""`epc sync`: brings a workspace's checkouts up to date and reports what differs on the host."""
 
 import shlex
 import shutil
@@ -35,14 +6,26 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import agent, config, epic, harness, hooks, items, launcher, layout, provider, tracking, workspace, worktree
-from .workspace import Failure, git
+from . import agent
+from . import config
+from . import epic
+from . import harness
+from . import hooks
+from . import items
+from . import launcher
+from . import layout
+from . import provider
+from . import tracking
+from . import workspace
+from . import worktree
+from .workspace import Failure
+from .workspace import git
 
 
 def unused_versions(ws):
-    """(each version folder of ws no pin names, the config of each checkout failing to read): a pin
-    of ws, of a checkout at a place of the layout, of a linked worktree of a repo's primary checkout
-    wherever it sits."""
+    """Returns (the version folders no pin names, the config of each checkout failing to read).
+    A pin: one of ws, of a checkout at a place of the layout,
+    or of a linked worktree of a primary checkout wherever it sits."""
     folder = Path(ws.root) / layout.VERSIONS
     if not folder.is_dir() or folder.is_symlink():
         return [], []
@@ -60,7 +43,6 @@ def unused_versions(ws):
 
 
 def repair(primary, places):
-    """Runs git worktree repair in primary, naming each linked worktree at places; returns the failures."""
     run = subprocess.run(["git", "worktree", "repair", *map(str, places)], cwd=primary, capture_output=True,
                          text=True, env=config.project_env())
     for line in (run.stdout + run.stderr).strip().splitlines():
@@ -69,8 +51,6 @@ def repair(primary, places):
 
 
 def update_primary(primary):
-    """Fetches origin and fast-forwards the primary checkout at primary to the branch it tracks;
-    returns the failures."""
     try:
         git("fetch", "-q", "--prune", "origin", cwd=primary)
     except Failure as error:
@@ -92,9 +72,9 @@ def update_primary(primary):
 
 
 def sync_fork(ws, repo, primary, sessions):
-    """In a repo listing upstream: fetches upstream, then asks the host serving origin to sync the
-    fork's default branch with upstream's; a refused or failed sync prints one note. Returns the
-    failures. sessions: the Session of each host asked."""
+    """Fetches upstream, then asks the host serving origin to sync the fork's default branch;
+    a refused or failed sync prints one note.
+    sessions: host name -> its Session, filled as hosts are asked."""
     entry = ws.repos[repo]
     if config.upstream(entry) is None:
         return []
@@ -126,8 +106,6 @@ def sync_fork(ws, repo, primary, sessions):
 
 
 def unstarted(primary, repo, branch):
-    """Why sync keeps repo's feature branch as fresh: its tip at its start commit, no start commit
-    held, or no branch of origin tracked in a repo with an origin; None for none."""
     start = worktree.branch_config(primary, branch, worktree.START_KEY)
     if start is None:
         return f"{branch} of {repo} holds no start commit (branch.{branch}.{worktree.START_KEY})"
@@ -141,14 +119,12 @@ def unstarted(primary, repo, branch):
 
 
 def no_one_branch(folder):
-    """Why the branch folder folder resolves to no feature branch."""
     return f"no one branch of its worktrees takes the folder {folder}"
 
 
 def feature_folders(ws, listed):
-    """{branch folder: (its feature branch, None) or (None, why it stays)} of each branch folder
-    holding a feature worktree; a worktree at no branch folder, under another repo's name, stays
-    out. listed: repo -> the Listed of each of its worktrees."""
+    """Returns {branch folder: (its feature branch, None) or (None, why it stays)}.
+    listed: repo -> the Listed of each of its worktrees."""
     branches, others = {}, {}
     for place in layout.checkouts(ws):
         if place.kind != "feature" or place.folder is None or place.task is not None or place.repo not in listed:
@@ -179,17 +155,14 @@ def feature_folders(ws, listed):
 
 
 def task_names(ws, folder, branch, listed):
-    """The task of each task folder of the feature branch, on disk or listed by git: its task id, or
-    for a folder outside the form its name."""
     names = {task.name for task in layout.subfolders(ws.root / layout.TASKS / folder)}
     names |= {path.parent.name for path in worktree.open_tasks(ws, branch, listed)}
     return sorted(worktree.folder_task(name) or name for name in names)
 
 
 def folder_removals(ws, branch, listed):
-    """(the Removal of each task folder's worktrees, of the feature folder's) of the merged feature
-    branch; refuses with every reason a worktree stays, a branch at its start commit or without one
-    among them."""
+    """Returns (the Removals of the task folders' worktrees, of the feature folder's).
+    Raises Failure with every reason a worktree stays."""
     refusals, tasks, features = [], [], []
     for task in task_names(ws, layout.branch_folder(branch), branch, listed):
         for repo in listed:
@@ -219,8 +192,8 @@ def folder_removals(ws, branch, listed):
 
 
 def remove_folder(ws, branch, listed):
-    """Removes the merged feature folder of branch, its task folders first; returns the failures. A
-    refused folder stays, reported."""
+    """Returns (the failures, whether the folder went).
+    A refused folder stays, reported."""
     folder = ws.root / layout.branch_folder(branch)
     try:
         tasks, features = folder_removals(ws, branch, listed)
@@ -238,8 +211,6 @@ def remove_folder(ws, branch, listed):
 
 
 def move_peers(ws, folder):
-    """Moves each clean peer of the feature folder folder to origin's default branch; returns the
-    failures. A peer holding changes stays, reported."""
     failed = []
     for place in layout.checkouts(ws):
         if place.kind != "peer" or place.task is not None or place.folder != folder:
@@ -263,8 +234,6 @@ def move_peers(ws, folder):
 
 
 def clone_missing(ws):
-    """Clones each repo ws lists whose primary checkout is missing, with its shims and setup;
-    returns the failures."""
     failed = []
     for repo, entry in ws.repos.items():
         primary = layout.path(ws, repo)
@@ -290,8 +259,6 @@ def clone_missing(ws):
 
 
 def write_harness(ws):
-    """Rewrites the harness of ws; returns the failures. A workspace without its pinned kit tree
-    keeps its harness, reported."""
     try:
         harness.kit_tree(ws)
     except harness.Failure as error:
@@ -305,8 +272,6 @@ def write_harness(ws):
 
 
 def block_failures(ws, primaries):
-    """Each marked block of the primary checkouts, {repo: its primary}, that differs from the kit's,
-    as check.verification compares them, with its fix."""
     from . import check
     failed = []
     for repo, primary in primaries.items():
@@ -324,8 +289,6 @@ def block_failures(ws, primaries):
 
 
 def match_remotes(ws, repo, primary):
-    """Adds each remote ws lists for repo and its primary checkout lacks, fetching it; reports one
-    whose URL differs and one the config omits, changing neither; returns the failures."""
     listed, failed = ws.repos[repo]["remotes"], []
     held = {name: git("remote", "get-url", name, cwd=primary)
             for name in git("remote", cwd=primary).splitlines()}
@@ -347,7 +310,6 @@ def match_remotes(ws, repo, primary):
 
 
 def unlisted_checkouts(ws):
-    """Reports each checkout in the primary folder the workspace's config omits, keeping it."""
     for folder in layout.subfolders(ws.root / layout.PRIMARY):
         if folder.name not in ws.repos and (folder / ".git").exists():
             print(f"epc: {folder} is a checkout the workspace's {layout.CONFIG} omits; kept the checkout: list it under "
@@ -355,8 +317,6 @@ def unlisted_checkouts(ws):
 
 
 def merged_epics(session, ws, branches):
-    """(the epic, (owner/repo, number), of the newest merged PR by a writer of each of branches in
-    each of ws's repos session serves (tracking.epic_of); the failures, each naming the refresh)."""
     found, failed = [], []
     for repo in ws.repos:
         host, own = tracking.served(ws, repo)
@@ -377,10 +337,8 @@ def merged_epics(session, ws, branches):
 
 
 def host_steps(ws, features, merged):
-    """For each provider serving a repo of ws: refreshes the epics of the merged feature branches
-    merged; names each mismatch of the features, {branch: its task folders}, the PRs, the issues,
-    the assignments and the other epics' lists; warns once for a provider without a token. Returns
-    the failures."""
+    """Prints each mismatch of the features, each opening with its item or branch;
+    its `epc:` lines report local work."""
     failed = []
     for host in provider.PROVIDERS:
         repos = epic.workspace_repos(ws.root, host)
@@ -401,7 +359,7 @@ def host_steps(ws, features, merged):
 
 
 def sync(cwd=None):
-    """Syncs the workspace holding cwd; a failure exits 1 once the rest has run."""
+    """Syncs the workspace holding cwd; raises Failure with every failure once the rest has run."""
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:
         raise Failure(launcher.CONVERT)
@@ -422,7 +380,7 @@ def sync(cwd=None):
     folders = feature_folders(ws, listed)
     features = {branch: task_names(ws, folder, branch, listed) for folder, (branch, _) in folders.items()
                 if branch is not None}
-    # Folders fill_peers leaves: those kept as they are, and those whose removal ran, a failed one included.
+    # Folders fill_peers skips: those kept as they are, and those whose removal ran, failed included.
     left, merged = set(), []
     for folder, (branch, why) in folders.items():
         removed = False
