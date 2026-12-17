@@ -8,6 +8,9 @@ import sys
 
 from test_tracking import ENV, LIB, REPO, ROOT, HostCase, git
 
+sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import review  # noqa: E402
+
 TASKS = "## Tasks\n\n- [ ] repo#12.2 Second: Planned"
 FEATURE = f"{TASKS}\n\n## Decisions\n\n- **Feature rule.** The feature decides.\n"
 EPIC = "## Aim\n\nAn aim.\n\n## Decisions\n\n- **Epic rule.** The epic decides.\n"
@@ -175,7 +178,7 @@ class ReviewRecordTest(ReviewCase):
         _, data = self.record(13, "feature")
         self.assertEqual([found["size"] for found in data["rounds"][0]["findings"]], ["md", "lg", "lg"])
         self.refused("record", "12", "--file", self.file("a", FINDINGS),
-                     said="a round takes each reviewer's output: epc review record 12 --lg <file> --md <file>; "
+                     said="a round takes each reviewer's output: epc review record 12 --lg <file>; "
                           "--file takes rulings with --round <n>")
         self.refused("record", "12", "--round", "1", "--md", self.file("a", FINDINGS),
                      said="--round takes the rulings alone: epc review record 12 --round 1 --file <rulings>")
@@ -430,11 +433,18 @@ class ReviewRecordTest(ReviewCase):
     def test_epc_review_record_of_a_merged_pr_names_the_epic_review(self):
         self.epic()
         said = ("owner/repo#13 is merged, its feature review closed; review it in the epic review: "
-                "epc review record 33 --lg <file> --md <file>")
+                "epc review record 33 --xl <file> --lg <file>")
         for number in ("13", "12"):
             with self.subTest(number=number):
                 self.refused("record", number, "--md", self.file("f", FINDINGS), said=said)
         self.assertEqual(self.host.writes, [])
+
+    def test_epc_review_record_of_a_merged_pr_names_the_epic_reviews_strongest_size_once_it_holds_a_round(self):
+        self.epic()
+        self.epc("review", "record", "33", "--xl", self.file("f", FINDINGS))
+        said = ("owner/repo#13 is merged, its feature review closed; review it in the epic review: "
+                "epc review record 33 --xl <file>")
+        self.refused("record", "13", "--md", self.file("g", FINDINGS), said=said)
 
     def test_epc_review_record_of_a_landed_task_names_round_n_file_rulings(self):
         self.task_review()
@@ -1030,12 +1040,22 @@ class SizesKindsAndRulingsTest(ReviewCase):
 
 
 class DocumentedReviewTest(ReviewCase):
+    def test_a_community_comment_holding_a_record_whose_finding_kind_is_a_list_leaves_the_review_commands_working(self):
+        self.feature_pull()
+        for kind in ([], {}):
+            data = {"review": "feature", "rounds": [{"ranges": [], "findings": [{"kind": kind}]}]}
+            self.host.comment(REPO, 13, "mallory", f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n",
+                              "2026-01-02T00:00:00Z")
+        self.epc("review", "view", "12")
+        self.epc("review", "record", "12", "--lg", self.file("f", FINDINGS))
+        self.epc("pr", "body", "13", "--file", self.file("s", "## Delivers\n\n- x\n"))
+
     def test_the_pr_bodys_review_lists_a_documented_finding_of_the_feature_review_with_its_reason(self):
         self.feature_pull()
         self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
         self.epc("review", "record", "12", "--round", "1", "--file", self.file("r", "F1 documented: README says so\n"))
         lines = self.documented(13)
-        self.assertEqual(lines, ["- 13 R1F1: README says so"])
+        self.assertEqual(lines, ["- #13 R1F1: README says so"])
 
     def documented(self, number):
         """The documented findings epc pr body writes under Review of PR number."""
@@ -1065,4 +1085,41 @@ class DocumentedReviewTest(ReviewCase):
             {"kind": "defect", "size": "lg", "own": 2, "at": "", "ruling": "documented", "reason": "stated in #14"}]}]}
         self.host.comment(REPO, 33, "alice", f"<!-- epc-review {json.dumps(data)} -->\n### Epic review\n",
                           "2026-01-02T00:00:00Z")
-        self.assertEqual(self.documented(13), ["- 33 R1F1: stated in owner/repo#13"])
+        self.assertEqual(self.documented(13), ["- #33 R1F1: stated in owner/repo#13"])
+
+    def epic_review_comment(self, repo, reasons):
+        """Epic 33 of repo with a documented epic-review finding per reason."""
+        start = self.head("main")
+        found = [{"kind": "defect", "size": "lg", "own": at, "at": "", "ruling": "documented", "reason": reason}
+                 for at, reason in enumerate(reasons, 1)]
+        data = {"review": "epic", "rounds": [{"ranges": [{"repo": REPO, "from": start, "to": start}],
+                                              "findings": found}]}
+        self.host.comment(repo, 33, "alice", f"<!-- epc-review {json.dumps(data)} -->\n### Epic review\n",
+                          "2026-01-02T00:00:00Z")
+
+    def test_the_pr_bodys_review_lists_an_epic_reviews_finding_naming_a_bare_pr_number_on_the_epics_repo_alone(self):
+        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {LIB}#33")
+        self.host.issue(LIB, 33, "alice", title="An epic", body=EPIC)
+        self.feature_pull(milestone="01 Kit")
+        self.host.sub_issues(LIB, 33, (REPO, 12))
+        self.epic_review_comment(LIB, ["stated in #13", "stated in owner/repo#13"])
+        self.assertEqual(self.documented(13), ["- owner/lib#33 R1F2: stated in owner/repo#13"])
+
+    def test_the_pr_bodys_review_lists_an_epic_reviews_finding_naming_a_task_id_or_a_repo_prefixed_number_on_no_pr(self):
+        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
+        self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
+        self.feature_pull(milestone="01 Kit")
+        self.host.sub_issues(REPO, 33, (REPO, 12))
+        self.epic_review_comment(REPO, ["stated in lib#13", "stated in repo#13.2", "stated in #13.2", "see DEVELOPMENT.md#13"])
+        self.assertEqual(self.documented(13), [])
+        self.refused("record", "33", "--round", "1", "--file", self.file("r", "F1 documented: stated in lib#13\n"),
+                     said="--file: F1 documented names no PR in its reason; an epic review's documented ruling names "
+                          "the PR that states it: F<n> documented: <reason naming #<n>>")
+
+    def test_a_documented_reason_names_a_pr_by_a_number_standing_alone(self):
+        for reason, named in (("stated in #13", [(None, 13)]), ("stated in #13.", [(None, 13)]),
+                              ("in owner/repo#13", [("owner/repo", 13)]), ("in lib#13", []), ("in repo#12.2", []),
+                              ("in #12.2", []), ("in DEVELOPMENT.md#12", []),
+                              ("https://github.com/owner/repo/pull/13", [("owner/repo", 13)])):
+            with self.subTest(reason=reason):
+                self.assertEqual(review.names_pulls(reason), named)

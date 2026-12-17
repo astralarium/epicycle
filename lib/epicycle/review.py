@@ -84,7 +84,9 @@ OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # The rulings that leave a defect passing epc pr ready.
 PASSING = ("refuted", "documented", "answered")
 # A PR a ruling's reason names: <owner>/<repo>#<n>, #<n> or a pull URL.
-PULL_NAME = re.compile(r"(?:([\w.-]+/[\w.-]+))?#([0-9]+)|https?://[^\s/]+/([\w.-]+/[\w.-]+)/pull/([0-9]+)")
+# A bare #<n> has no word right before it and no task id's `.<k>` after it.
+PULL_NAME = re.compile(r"(?:([\w.-]+/[\w.-]+)#|(?<![\w.-])#)([0-9]+)(?![0-9]|\.[0-9])"
+                       r"|https?://[^\s/]+/([\w.-]+/[\w.-]+)/pull/([0-9]+)")
 # The longest comment the host takes, in characters.
 LIMIT = 65536
 # The heading of a feature's record comment of task reviews, and the opening of each task's part.
@@ -123,6 +125,13 @@ class Review:
     @property
     def label(self):
         return f"task review of {self.key}" if self.task else TITLES[self.key].lower()
+
+
+def flags(kind, rounds=0):
+    """The reviewer-output flags of a round of a review of kind task, feature or epic: its sizes, the
+    strongest alone once the review holds a round, the fix review's."""
+    sizes = {"task": ("md",), "feature": ("lg", "md"), "epic": ("xl", "lg")}[kind]
+    return " ".join(f"--{size} <file>" for size in (sizes[:1] if rounds else sizes))
 
 
 def short(commit):
@@ -233,7 +242,8 @@ def valid(data):
         isinstance(held, dict) and isinstance(held.get("ranges"), list) and isinstance(held.get("findings"), list)
         and all(isinstance(span, dict) and all(isinstance(span.get(name), str) for name in ("repo", "from", "to"))
                 for span in held["ranges"])
-        and all(isinstance(found, dict) and (found.get("kind") in KINDS or EARLIER.get(found.get("kind")) in KINDS)
+        and all(isinstance(found, dict) and isinstance(found.get("kind"), str)
+        and (found["kind"] in KINDS or EARLIER.get(found["kind"]) in KINDS)
                 for found in held["findings"])
         for held in rounds)
 
@@ -298,11 +308,13 @@ def comments(review):
     session, holder = review.session, review.holder
     for comment in session.pages(session.host.comments_url(holder.repo, holder.number)):
         match = RECORD.match(comment.get("body") or "")
+        if not match or not session.trusted(holder.repo, provider.login(comment.get("user"))):
+            continue
         try:
-            data = modern(json.loads(match.group(1))) if match else None
+            data = modern(json.loads(match.group(1)))
         except ValueError:
             continue
-        if isinstance(data, dict) and session.trusted(holder.repo, provider.login(comment.get("user"))):
+        if isinstance(data, dict):
             yield comment, data
 
 
@@ -501,7 +513,7 @@ def landed_refusal(ws, review):
         return merged_refusal(ws, review.session, merged[-1], review.holder, ws.root)
     named = tracking.fix_item(ws, held[0]) if held else "<n>"
     return (f"{review.task} landed without a task review round; its feature review covers it: "
-            f"epc review record {named} --lg <file> --md <file>")
+            f"epc review record {named} {flags('feature')}")
 
 
 def landed(review):
@@ -626,8 +638,10 @@ def merged_refusal(ws, session, pull, holder, cwd):
     closed = f"{pull.reference} is merged, its feature review closed"
     found = tracking.epic_of(session, holder)
     if found:
-        return (f"{closed}; review it in the epic review: "
-                f"epc review record {items.fix_item(session.details(*found), cwd)} --lg <file> --md <file>")
+        epic_issue = session.details(*found)
+        data = held_record(Review(session, epic_issue, "epic", ""))[1]
+        return (f"{closed}; review it in the epic review: epc review record "
+                f"{items.fix_item(epic_issue, cwd)} {flags('epic', len(data['rounds']) if data else 0)}")
     try:
         repo = repo_of(ws, pull.repo)
     except Failure:
@@ -674,11 +688,25 @@ def item_review(ws, text, cwd, command, ranged=True):
                   f"open milestone's Epic line names; name a feature issue, its PR or an epic: epc review {command} <n>")
 
 
+def item_flags(ws, item, cwd):
+    """The flags of a round of the review item names, the feature review's where the host or the item
+    leaves its kind unread."""
+    if TASK.fullmatch(item):
+        return flags("task")
+    try:
+        review = item_review(ws, item, cwd, "record", False)
+        data = held_record(review)[1]
+    except (Failure, provider.HostError):
+        return flags("feature")
+    return flags(review.key, len(data["rounds"]) if data else 0)
+
+
 def located(ws, item, branch, cwd, ranged):
     if TASK.fullmatch(item):
         return task_review(ws, item, branch, ranged)
     if branch is not None:
-        raise Failure(f"<branch> names a patch's task alone; drop {branch}: epc review record {item} --lg <file> --md <file>")
+        raise Failure(f"<branch> names a patch's task alone; drop {branch}: epc review record {item} "
+                      f"{item_flags(ws, item, cwd)}")
     return item_review(ws, item, cwd, "record", ranged)
 
 
@@ -712,8 +740,8 @@ def record(item, outputs=(), files=(), branch=None, round_number=None, cwd=None,
         raise Failure(f"--round takes the rulings alone: epc review record {item} --round {round_number} "
                       "--file <rulings>")
     if round_number is None and (files or not outputs):
-        raise Failure(f"a round takes each reviewer's output: epc review record {item} --lg <file> "
-                      "--md <file>" + ("; --file takes rulings with --round <n>" if files else ""))
+        raise Failure(f"a round takes each reviewer's output: epc review record {item} "
+                      + item_flags(ws, item, cwd) + ("; --file takes rulings with --round <n>" if files else ""))
     ruled = rulings(files) if round_number is not None else None
     found = None if ruled is not None else [finding for size, path in outputs for finding in findings(size, path)]
     try:
@@ -788,7 +816,7 @@ def unchanged(review, rounds, texts, found, out):
 
 
 def names_pulls(reason):
-    """The PRs reason names, each (owner/repo lowered or None, number)."""
+    """The PRs reason names, each (owner/repo lowered, None for a bare #<n>; number)."""
     return [((own or other or "").lower() or None, int(number or other_number))
             for own, number, other, other_number in PULL_NAME.findall(reason)]
 
@@ -800,7 +828,7 @@ def rule(ws, review, rounds, number, ruled):
             raise Failure(landed_refusal(ws, review))
         if not rounds:
             raise Failure(f"--round {number} names no round of the {review.label}, which records none; record round 1: "
-                          f"epc review record {review.item} --lg <file> --md <file>")
+                          f"epc review record {review.item} {flags('task' if review.task else review.key)}")
         held = f"rounds 1 to {len(rounds)}" if len(rounds) > 1 else "round 1"
         raise Failure(f"--round {number} names no round of the {review.label}, which records {held}; rule on one: "
                       f"epc review record {review.item} --round {len(rounds)} --file <rulings>")
@@ -965,10 +993,13 @@ def unreviewed(ws, pull, primary, start):
 
 
 def documented(session, pull, rounds, cwd):
-    """The lines of a PR's Review naming each finding ruled documented, `<item> R<n>F<n>: <reason>`: its
-    feature review's, those of its feature's task reviews and the epic review's whose reason names the
+    """The lines of a PR's Review naming each finding ruled documented, `<item> R<n>F<n>: <reason>`, the item `#<n>`
+    or `<owner>/<repo>#<n>` in another repo: its feature review's, those of its feature's task reviews and the epic review's whose reason names the
     PR; rounds are the feature review's."""
     out = []
+
+    def named(held):
+        return f"#{held.number}" if held.repo.lower() == pull.repo.lower() else held.reference
 
     def listed(item, rounds, names=None):
         for number, held in enumerate(rounds, 1):
@@ -977,7 +1008,7 @@ def documented(session, pull, rounds, cwd):
                 if finding.get("ruling") == "documented" and (names is None or names(reason)):
                     out.append(f"- {item} R{number}F{at}: {reason}")
 
-    listed(items.fix_item(pull, cwd), rounds)
+    listed(named(pull), rounds)
     holder = items.decision_holder(session, pull)
     if holder is not pull:
         records = {}
@@ -998,10 +1029,10 @@ def documented(session, pull, rounds, cwd):
         _, data, _ = held_record(Review(session, issue, "epic", ""))
 
         def names(reason):
-            return any(number == pull.number and (own is None or own == pull.repo.lower())
+            return any(number == pull.number and (own or issue.repo.lower()) == pull.repo.lower()
                        for own, number in names_pulls(reason))
 
-        listed(items.fix_item(issue, cwd), data["rounds"] if data else [], names)
+        listed(named(issue), data["rounds"] if data else [], names)
     return out
 
 
@@ -1072,10 +1103,10 @@ def ready_gates(session, pull, cwd):
         passed = f"on {short(checked)}, not the head {short(pull.sha or '')}" if checked \
             else f"on no head of {pull.head}"
         held.append(f"check.merge passed {passed}: run epc worktree check {shlex.quote(pull.head)}")
-    record = f"epc review record {item} --lg <file> --md <file>"
     rounds = feature_rounds(session, pull)
     if not rounds:
-        return held + [f"no feature review round: record one: {record}"], rounds
+        return held + [f"no feature review round: record one: epc review record {item} {flags('feature')}"], rounds
+    record = f"epc review record {item} {flags('feature', len(rounds))}"
     last = f"round {len(rounds)} of the feature review"
     left = defects_left(rounds)
     if left:
