@@ -1,8 +1,9 @@
 """epc doctor (bin/epc): one scope, the workspace, from anywhere in it.
 
-Runs against test_epicycle's fixture kit, tagged v0.9.0 and v0.10.0; each consumer is the
-primary checkout of a one-repo workspace pinning v0.9.0, installed and its harness written. The
-agents' app's checks run against the GitHub stub, the consumer's origin on GitHub.
+Runs against test_epicycle's fixture kit, tagged v0.9.0 and v0.10.0;
+each consumer is the primary checkout of a one-repo workspace pinning v0.9.0,
+installed and its harness written.
+The agents' app's checks run against the GitHub stub, the consumer's origin on GitHub.
 """
 
 import json
@@ -15,8 +16,15 @@ from pathlib import Path
 import hoststub
 import test_epicycle
 from test_clone import snapshot
-from test_settings import REPO, HostCase
-from test_epicycle import ROOT, KitTest, block, git, git_reporting, run, with_block
+from test_settings import REPO
+from test_settings import HostCase
+from test_epicycle import ROOT
+from test_epicycle import KitTest
+from test_epicycle import block
+from test_epicycle import git
+from test_epicycle import git_reporting
+from test_epicycle import run
+from test_epicycle import with_block
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import harness  # noqa: E402
@@ -32,7 +40,6 @@ def tearDownModule():
 
 class DoctorTest(KitTest):
     def task(self, path, branch="feat/x", task="1.1"):
-        """A task worktree of the primary checkout path, on a new branch."""
         folder = path.parent.parent / ".tasks" / branch.replace("/", "-") / task / path.name
         git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", f"task/{branch}/{task}", folder,
             cwd=path)
@@ -379,13 +386,12 @@ class DoctorTest(KitTest):
 
 
 class AppTest(HostCase):
-    """The workspace's agents' app, the user's config naming it and its key."""
 
     NO_APP = ("epc doctor: no agents' app; run `epc agent setup`, or in a cloud environment set the secrets EPICYCLE_APP "
               "and EPICYCLE_APP_KEY\n")
 
     def configure(self):
-        """The user's config folder, mode 700, holding agent.json and the app's key, mode 600; the key's path."""
+        """The key's path."""
         folder = Path(self.env["XDG_CONFIG_HOME"]) / "epicycle"
         folder.mkdir(mode=0o700)
         key = folder / "agents.pem"
@@ -395,7 +401,6 @@ class AppTest(HostCase):
         return key
 
     def app_lines(self, run):
-        """The lines of the run naming the agents' app, its key, its config folder or openssl."""
         return [line for line in (run.stdout + run.stderr).splitlines()
                 if any(word in line for word in ("agents'", "app's key", "openssl"))]
 
@@ -462,7 +467,6 @@ class AppTest(HostCase):
 
 
 class ForkTest(HostCase):
-    """The workspace's repo listing upstream/consumer as its upstream."""
 
     def setUp(self):
         super().setUp()

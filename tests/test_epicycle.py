@@ -1,11 +1,13 @@
-"""bin/epc install, update and doctor in the checkouts of a workspace, against the fixture kit and
-fixture consumers.
+"""bin/epc install, update and doctor in the checkouts of a workspace,
+against the fixture kit and fixture consumers.
 
-The fixture kit is a git repository tagged v0.9.0 and v0.10.0 (tests/fixtures/kit with this
-kit's bin/epc, lib/epicycle and workspace block, so each release's installer is the one under
-test, then the kit-update overlay; as strings, v0.10.0 sorts first), served by a local bare
-remote holding the tags and by file:// archives. The tags are annotated with release notes as
-the release workflow writes them. Each consumer is the primary checkout of a one-repo workspace.
+The fixture kit is a git repository tagged v0.9.0 and v0.10.0
+(tests/fixtures/kit with this kit's bin/epc, lib/epicycle and workspace block,
+so each release's installer is the one under test,
+then the kit-update overlay; as strings, v0.10.0 sorts first),
+served by a local bare remote holding the tags and by file:// archives.
+The tags are annotated with release notes as the release workflow writes them.
+Each consumer is the primary checkout of a one-repo workspace.
 """
 
 import atexit
@@ -43,8 +45,6 @@ for folder in ("config", "cache"):
 
 
 def isolated_env(environ):
-    """environ for the tests: git's and epc's variables replaced, the XDG config and cache folders
-    XDG's, KIT_BIN first on PATH."""
     env = {k: v for k, v in environ.items()
            if not k.startswith(("GIT_", "EPICYCLE_")) and k not in ("PYTHONDONTWRITEBYTECODE", "CLAUDE_PROJECT_DIR")}
     env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1",
@@ -90,7 +90,8 @@ def git(*args, cwd):
 
 def git_reporting(folder, env, version="2.38.1"):
     """env with a git first on PATH, in folder, that reports version and hands every other
-    command to the git env finds."""
+    command to the git env finds.
+    """
     real = shutil.which("git", path=env["PATH"])
     folder.mkdir(parents=True, exist_ok=True)
     fake = folder / "git"
@@ -121,7 +122,8 @@ def commit(path, message):
 
 
 def serve(kit, folder):
-    """(bare remote, archives folder) serving the release tags of the kit checkout kit, in folder."""
+    """(bare remote, archives folder) serving the release tags of the kit checkout kit, in folder.
+    """
     remote = folder / f"{kit.name}.git"
     run("git", "clone", "-q", "--bare", kit, remote, cwd=folder)
     archives = folder / f"{kit.name}-archives"
@@ -133,14 +135,12 @@ def serve(kit, folder):
 
 
 def served(remote, archives, cache):
-    """The environment running epc against the releases of remote and archives."""
     return dict(ENV, EPICYCLE_CACHE=str(cache), EPICYCLE_REMOTE=str(remote),
                 EPICYCLE_ARCHIVE=f"file://{archives}/{{commit}}.tar.gz")
 
 
 def workspace(folder, name, pin=None):
-    """The primary checkout, a fresh repo, of a one-repo workspace of name at folder; pin, the
-    workspace's (version, commit)."""
+    """pin is the workspace's (version, commit)."""
     config = {"repos": {name: {"remotes": {"origin": f"https://example.invalid/{name}.git"}}}}
     config.update(zip(("version", "commit"), filter(None, pin or ())))
     folder.mkdir(parents=True)
@@ -151,7 +151,6 @@ def workspace(folder, name, pin=None):
 
 
 def block(text, name):
-    """The text between a block's markers."""
     marker = f"<!-- epicycle:{name} -->\n"
     start = text.index(marker) + len(marker)
     return text[start:text.index(marker, start)]
@@ -199,7 +198,6 @@ def tearDownModule():
 
 
 class KitTest(unittest.TestCase):
-    """A temporary directory per test, served the fixture kit's releases."""
 
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
@@ -212,9 +210,9 @@ class KitTest(unittest.TestCase):
         return result
 
     def consumer(self, name="consumer", pin=None, install=True, ws="ws", workspace_pin=("v0.9.0", None)):
-        """A committed fixture consumer, the primary checkout of the workspace ws pinning
-        workspace_pin (a commit of None: the version's); install takes v0.9.0 and writes the
-        harness of a pinned workspace."""
+        """A commit of None in workspace_pin takes the version's;
+        install takes v0.9.0 and writes the harness of a pinned workspace.
+        """
         if workspace_pin and workspace_pin[0] and not workspace_pin[1]:
             workspace_pin = (workspace_pin[0], {"v0.9.0": KIT_FIRST, "v0.10.0": KIT_SECOND}[workspace_pin[0]])
         path = workspace(self.dir / ws, name, workspace_pin)
@@ -230,7 +228,6 @@ class KitTest(unittest.TestCase):
         return path
 
     def harness(self, path):
-        """Writes the harness of the one-repo workspace holding the primary checkout path."""
         self.epc(path.parent.parent, "install")
 
     def edit_config(self, path, **fields):
@@ -243,7 +240,6 @@ class KitTest(unittest.TestCase):
         return config["version"], config["commit"]
 
     def versions(self, path):
-        """The version folders of the workspace holding the checkout path."""
         folder = path.parent.parent / ".epicycle"
         return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
 
@@ -722,7 +718,6 @@ class EpicycleTest(KitTest):
 
 
 class DefaultVersionTest(KitTest):
-    """install and update without a version, from the release remote."""
 
     def test_update_without_a_version_on_the_newest_release_says_so_and_leaves_the_checkout_unchanged(self):
         path = self.consumer()
@@ -804,7 +799,6 @@ class DefaultVersionTest(KitTest):
 
 
 class HostTest(KitTest):
-    """What epc install asks of the code host, against a stub gh on PATH."""
 
     def setUp(self):
         super().setUp()

@@ -1,5 +1,6 @@
-"""epc agent token and the agents' app against a stub GitHub API on 127.0.0.1, signing with a
-throwaway RSA key."""
+"""epc agent token and the agents' app against a stub GitHub API on 127.0.0.1,
+signing with a throwaway RSA key.
+"""
 
 import base64
 import contextlib
@@ -26,8 +27,14 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
-from hoststub import Handler, HostStub  # noqa: E402
-from epicycle import agent, config, harness, layout, lock, provider  # noqa: E402
+from hoststub import Handler  # noqa: E402
+from hoststub import HostStub  # noqa: E402
+from epicycle import agent  # noqa: E402
+from epicycle import config  # noqa: E402
+from epicycle import harness  # noqa: E402
+from epicycle import layout  # noqa: E402
+from epicycle import lock  # noqa: E402
+from epicycle import provider  # noqa: E402
 from test_epicycle import isolated_env  # noqa: E402
 
 REPO = "owner/repo"
@@ -56,14 +63,11 @@ def decoded(part):
 
 
 def agent_cache(env):
-    """The agents' cache of an epc run with env: agent.cache_folder under env alone."""
     with mock.patch.dict(os.environ, env, clear=True):
         return agent.cache_folder()
 
 
 class AgentCase(unittest.TestCase):
-    """The stub host, a scratch folder holding a copy of the app's key, mode 600, and the user's
-    config folder of the stub's environment."""
 
     def setUp(self):
         self.host = HostStub().__enter__()
@@ -78,12 +82,10 @@ class AgentCase(unittest.TestCase):
         self.cache = agent_cache(self.env)
 
     def configure(self, app=1, key=None):
-        """The user's config naming app and key (default: the copy of the app's key)."""
         self.user_config.mkdir(parents=True, exist_ok=True)
         (self.user_config / "agent.json").write_text(json.dumps({"app": app, "key": str(key or self.key)}))
 
     def workspace(self, *names, agent=None, models=None):
-        """A workspace of the repos names, each on github.com/owner, with its agent and models fields where given."""
         data = {"repos": {name: {"remotes": {"origin": f"https://github.com/owner/{name}.git"}} for name in names}}
         if agent is not None:
             data["agent"] = agent
@@ -104,7 +106,6 @@ class AgentCase(unittest.TestCase):
         return run
 
     def jwts(self):
-        """The bearer token of each request to the stub."""
         return [header.split(" ", 1)[1] for _, _, header in self.host.authorizations if header]
 
     def claims(self, token):
@@ -219,7 +220,6 @@ class TokenTest(AgentCase):
 
 
 class CacheFolderTest(AgentCase):
-    """Settings of the cache variables under link, a symlink to target, a real path."""
 
     def setUp(self):
         super().setUp()
@@ -364,7 +364,6 @@ class RefusalTest(AgentCase):
 
 
 class MissingAppTest(AgentCase):
-    """A configured app the host lacks: GET /app and its installation's read answer 404."""
 
     def setUp(self):
         super().setUp()
@@ -459,7 +458,6 @@ class EnvTest(AgentCase):
     CODEX = {"CODEX_THREAD_ID": "t"}
 
     def agent_run(self, cwd, session):
-        """The finished `epc agent env` in a session whose harness variables are session's."""
         env = {k: v for k, v in self.env.items() if not k.startswith(("CLAUDE", "CODEX"))}
         run = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "epc"), "agent", "env"], cwd=cwd,
                              env=dict(env, **session), capture_output=True, text=True, timeout=60)
@@ -566,8 +564,6 @@ class EnvTest(AgentCase):
 
 
 class ShimTest(AgentCase):
-    """The gh shim of a workspace of the repo one, loading this kit's lib, ahead of a gh printing its
-    GH_TOKEN and arguments."""
 
     def setUp(self):
         super().setUp()
@@ -584,7 +580,6 @@ class ShimTest(AgentCase):
         self.env["PATH"] = os.pathsep.join((str(shim.parent), str(tools), self.env["PATH"]))
 
     def checkout(self, repo):
-        """A checkout in the workspace whose origin is github.com/<repo>."""
         folder = self.ws / "main" / repo.split("/")[1]
         subprocess.run(["git", "init", "-q", str(folder)], check=True, env=self.env)
         subprocess.run(["git", "remote", "add", "origin", f"https://github.com/{repo}.git"], cwd=folder, check=True,
@@ -592,8 +587,9 @@ class ShimTest(AgentCase):
         return folder
 
     def gh(self, *args, cwd=None):
-        """(the token gh ran with, the account it was minted for); asserts gh got args and the shim printed
-        nothing."""
+        """(the token gh ran with, the account it was minted for);
+        asserts gh got args and the shim printed nothing.
+        """
         run = subprocess.run(["gh", *args], cwd=cwd or self.ws, env=self.env, capture_output=True, text=True,
                              timeout=60)
         self.assertEqual(run.returncode, 0, run.stderr)
@@ -730,7 +726,6 @@ class ShimTest(AgentCase):
 
 
 class Form(html.parser.HTMLParser):
-    """The action and fields of a page's form."""
 
     def __init__(self, page):
         super().__init__()
@@ -746,8 +741,6 @@ class Form(html.parser.HTMLParser):
 
 
 class SetupTest(AgentCase):
-    """epc agent setup with the token of the user carol, a stub browser recording each URL it opens, and
-    the test reading the local page and following GitHub's redirect."""
 
     def setUp(self):
         super().setUp()
@@ -760,8 +753,9 @@ class SetupTest(AgentCase):
         self.pem = self.user_config / "carol-epicycle.pem"
 
     def setup(self, *args, state=None, code="code1", ok=True):
-        """(the run's output, its errors, the manifest its page posts, the form's action): follows the
-        redirect with code, None for none, and the page's state, else state."""
+        """(the run's output, its errors, the manifest its page posts, the form's action):
+        follows the redirect with code, None for none, and the page's state, else state.
+        """
         process = subprocess.Popen([sys.executable, "-B", str(ROOT / "bin" / "epc"), "agent", "setup", *args],
                                    cwd=self.scratch, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    text=True)

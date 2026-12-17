@@ -1,6 +1,8 @@
-"""Marked blocks where they change or merge: epc sync on the primary checkouts, epc pr ready on a
-PR's head commit, epc doctor beside them; on fixture consumers of the fixture kit's releases, and
-epc pr ready against a stub GitHub API on 127.0.0.1."""
+"""Marked blocks where they change or merge: epc sync on the primary checkouts,
+epc pr ready on a PR's head commit, epc doctor beside them;
+on fixture consumers of the fixture kit's releases,
+and epc pr ready against a stub GitHub API on 127.0.0.1.
+"""
 
 import json
 import shutil
@@ -12,7 +14,12 @@ from pathlib import Path
 
 import test_epicycle
 from hoststub import HostStub
-from test_epicycle import EPC, ENV, KitTest, commit, git, run
+from test_epicycle import EPC
+from test_epicycle import ENV
+from test_epicycle import KitTest
+from test_epicycle import commit
+from test_epicycle import git
+from test_epicycle import run
 
 REPO = "owner/consumer"
 T1 = "2026-01-01T00:00:00Z"
@@ -27,7 +34,6 @@ def tearDownModule():
 
 
 def line_of(path, name):
-    """The line number of the opening marker of block name in path."""
     lines = Path(path).read_text(encoding="utf-8").splitlines()
     return lines.index(f"<!-- epicycle:{name} -->") + 1
 
@@ -39,8 +45,6 @@ def edited(path, old, new):
 
 
 class HostedCase(unittest.TestCase):
-    """The stub host and a stub gh; epc pr ready on PR 8 of a repo whose head check.merge passed on
-    and whose feature review's one round, without findings, covers it."""
 
     def host_setUp(self, scratch, repo):
         self.host = HostStub().__enter__()
@@ -66,8 +70,6 @@ class HostedCase(unittest.TestCase):
 
 
 class BlockCase(KitTest, HostedCase):
-    """The fixture consumer at v0.9.0, the primary checkout of a workspace pinning v0.9.0, its
-    origin a local bare remote; the workspace's config names origin, by default, on GitHub."""
 
     hosted = True
 
@@ -98,7 +100,6 @@ class BlockCase(KitTest, HostedCase):
         return f"the kit's blocks/ at {self.ws / '.epicycle' / version}"
 
     def feature(self):
-        """The feature worktree of feat/x."""
         path = self.ws / "feat-x" / "consumer"
         git("-c", "core.hooksPath=/dev/null", "worktree", "add", "-q", "-b", "feat/x", path, cwd=self.main)
         return path
@@ -236,7 +237,6 @@ class ReadyTest(BlockCase):
 
 
 class PlainRepoTest(HostedCase):
-    """A workspace pinning no kit, its repo kit-like or plain, the primary checkout a fresh repo."""
 
     def setUp(self):
         self.ws = Path(tempfile.mkdtemp(prefix="epicycle-")).resolve()
@@ -244,7 +244,6 @@ class PlainRepoTest(HostedCase):
         self.host_setUp(self.ws, "owner/kit")
 
     def checkout(self, files):
-        """The primary checkout main/kit of the workspace, one commit holding files, {rel: text}."""
         (self.ws / "epicycle.json").write_text(json.dumps({"repos": {
             "kit": {"remotes": {"origin": "https://github.com/owner/kit.git"}}}}))
         main = self.ws / "main" / "kit"

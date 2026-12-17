@@ -1,12 +1,16 @@
-"""`epc guard`: its verdicts on agent commands against the checkout each targets, the three ways
-an agent hook calls it, and its failures, which block. The rules run in this process through
-guard.main; a sample of verdicts, and the hook's own failures, run through the hook command.
+"""`epc guard`: its verdicts on agent commands against the checkout each targets,
+the three ways an agent hook calls it, and its failures, which block.
+The rules run in this process through guard.main; a sample of verdicts, and the hook's own failures,
+run through the hook command.
 
-Case checkouts: a workspace ws/ of the repos app and lib, its agents' app named in its epicycle.json.
-app's primary checkout main/app/ is on main, its feature worktree epic-01-data/app/ on epic/01-data
-and its task worktree .tasks/epic-01-data/1/app/ on task/epic/01-data/1; lib's peers sit beside both,
-detached and locked. Outside it, plain/ on main, and the workspace bare/ of the repo site, whose
-agents have no app, with its primary checkout main/site/. `epc` on PATH runs bin/epc.
+Case checkouts: a workspace ws/ of the repos app and lib,
+its agents' app named in its epicycle.json. app's primary checkout main/app/ is on main,
+its feature worktree epic-01-data/app/ on epic/01-data
+and its task worktree .tasks/epic-01-data/1/app/ on task/epic/01-data/1;
+lib's peers sit beside both, detached and locked.
+Outside it, plain/ on main, and the workspace bare/ of the repo site, whose agents have no app,
+with its primary checkout main/site/.
+`epc` on PATH runs bin/epc.
 """
 
 import atexit
@@ -32,7 +36,8 @@ ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures"
 GITCONFIG = FIXTURES / "gitconfig"
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import guard, harness  # noqa: E402
+from epicycle import guard  # noqa: E402
+from epicycle import harness  # noqa: E402
 
 # The cache folder ENV names, empty at first: git and epc take their turns there.
 CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
@@ -468,7 +473,6 @@ def cwd_args(command, cwd):
 
 
 def in_process(form):
-    """A verdict from guard.main in this process, on the arguments and stdin bytes `form` builds."""
     def verdict(command, cwd):
         args, stdin = form(command, cwd)
         stderr = io.StringIO()
@@ -483,25 +487,21 @@ cwd_judged = in_process(cwd_args)
 
 
 def claude(session, command, cwd, env=None):
-    """The settings' hook command, run as Claude Code runs it: in the session checkout, with
-    CLAUDE_PROJECT_DIR at it, on a payload whose cwd is where the agent works."""
     return run("sh", "-c", HOOK, cwd=session, input=claude_form(command, cwd)[1],
                env=dict(env or ENV, CLAUDE_PROJECT_DIR=str(session)), check=False)
 
 
 def codex(command, cwd, env=None):
-    """The Codex hook command, run as Codex runs it: in the session's cwd."""
     return run("sh", "-c", HOOK, cwd=cwd, input=codex_form(command, cwd)[1], env=env, check=False)
 
 
 def cwd_form(command, cwd, env=None):
-    """The form for another agent's pre-command hook."""
     return run("epc", "guard", *cwd_args(command, cwd)[0], cwd=ROOT, env=env, check=False)
 
 
 def wrong_verdicts(cases, verdict, processes=False):
-    """A line per case whose exit differs from the expected 2 (blocked) or 0 (allowed); `processes`
-    runs the verdicts as parallel processes."""
+    """A line per case whose exit differs from the expected 2 (blocked) or 0 (allowed);
+    processes runs the verdicts as parallel processes."""
     def judge(case):
         return verdict(case[2], PLACES[case[1]])
     if processes:
@@ -518,7 +518,6 @@ def wrong_verdicts(cases, verdict, processes=False):
 
 
 def peer(primary, folder, rev="HEAD"):
-    """A peer of the repo at primary in folder: detached and locked with the peer's reason."""
     git("worktree", "add", "-q", "--detach", "--lock", "--reason", "epicycle peer", folder, rev, cwd=primary)
     return folder
 
@@ -1368,7 +1367,6 @@ class RuleTest(unittest.TestCase):
 
 
 class ConventionsTest(unittest.TestCase):
-    """The conventions block's rules on the guard and the repository settings."""
 
     def block(self):
         return (ROOT / "blocks" / "conventions.md").read_text()

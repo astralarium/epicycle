@@ -1,10 +1,12 @@
 """The kit's conventions block installed into fixture consumers shaped like the projects taking it,
 and epc doctor's demands on AGENTS.md and CLAUDE.md.
 
-Each directory under tests/fixtures/conventions holds a consumer's Markdown files with an empty
-conventions marker pair; each consumer is the primary checkout of a one-repo workspace. The kit is
-the working tree's bin/, lib/, hooks/, blocks/, agents/ and skills/ committed to a throwaway
-repository, tagged v0.1.0 and served by a local bare remote and file:// archives.
+Each directory under tests/fixtures/conventions holds a consumer's Markdown files
+with an empty conventions marker pair;
+each consumer is the primary checkout of a one-repo workspace.
+The kit is the working tree's bin/, lib/, hooks/, blocks/,
+agents/ and skills/ committed to a throwaway repository,
+tagged v0.1.0 and served by a local bare remote and file:// archives.
 """
 
 import json
@@ -16,7 +18,17 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_epicycle import EPC, FIXTURES, ROOT, block, commit, git, run, serve, served, without_blocks, workspace
+from test_epicycle import EPC
+from test_epicycle import FIXTURES
+from test_epicycle import ROOT
+from test_epicycle import block
+from test_epicycle import commit
+from test_epicycle import git
+from test_epicycle import run
+from test_epicycle import serve
+from test_epicycle import served
+from test_epicycle import without_blocks
+from test_epicycle import workspace
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
@@ -48,8 +60,6 @@ def tearDownModule():
 
 class ConventionBlocksTest(unittest.TestCase):
     def consumer(self, shape):
-        """A committed consumer of the shape's Markdown files, an unpinned config and a verify skill
-        with an empty verify block, in a workspace pinning the kit's release, its harness written."""
         path = workspace(Path(tempfile.mkdtemp(dir=TMP)) / "ws", shape.name)
         shutil.copytree(shape, path, dirs_exist_ok=True)
         verify = path / ".claude" / "skills" / "verify" / "SKILL.md"
@@ -66,7 +76,6 @@ class ConventionBlocksTest(unittest.TestCase):
         return result
 
     def installed(self, shape="titled"):
-        """A consumer of the shape with the kit installed."""
         path = self.consumer(SHAPES / shape)
         self.epc(path, "install", "v0.1.0")
         return path
@@ -274,7 +283,6 @@ class LocalNotesTest(unittest.TestCase):
 
 
 def kit_milestone_texts():
-    """Each skill, agent, block and doc of the kit, its root Markdown files and bin/epc."""
     files = sorted(ROOT.glob("*.md")) + [ROOT / "bin" / "epc"]
     for folder in ("skills", "agents", "blocks", "docs"):
         files += sorted(p for p in (ROOT / folder).rglob("*") if p.is_file())
@@ -467,7 +475,6 @@ class DeliveryModelTest(unittest.TestCase):
 
 
 def kit_review_texts():
-    """Each file of the kit's skills, agents, blocks, bin and lib."""
     return [path for folder in ("skills", "agents", "blocks", "bin", "lib") for path in sorted((ROOT / folder).rglob("*"))
             if path.is_file() and "__pycache__" not in path.parts]
 

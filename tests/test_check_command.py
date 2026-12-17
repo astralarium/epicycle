@@ -1,8 +1,8 @@
-"""epc check (bin/epc): the checkout's check.commit, or with --merge its check.merge, run from its root in
-the machine's check turn.
+"""epc check (bin/epc): the checkout's check.commit, or with --merge its check.merge,
+run from its root in the machine's check turn.
 
-The fixture workspaces and turns are test_check_turns.py's: tests/bin/epc first on PATH, the test's cache
-folder the lock's; PROBE records whether the lock is held and the turn's marker.
+The fixture workspaces and turns are test_check_turns.py's: tests/bin/epc first on PATH,
+the test's cache folder the lock's; PROBE records whether the lock is held and the turn's marker.
 """
 
 import json
@@ -13,9 +13,16 @@ import sys
 import unittest
 
 import test_check_turns
-from test_check_turns import TIMEOUT, WAITING, TurnCase, records
-from test_epicycle import EPC, KIT_BIN, git, run
-from test_essentials import header, readme_rows
+from test_check_turns import TIMEOUT
+from test_check_turns import WAITING
+from test_check_turns import TurnCase
+from test_check_turns import records
+from test_epicycle import EPC
+from test_epicycle import KIT_BIN
+from test_epicycle import git
+from test_epicycle import run
+from test_essentials import header
+from test_essentials import readme_rows
 
 SUMMARY = "Run the checkout's check in the check turn"
 
@@ -30,7 +37,7 @@ def tearDownModule():
 
 class CheckCommandTest(TurnCase):
     def epc_check(self, *args, cwd, ok=True, env=None):
-        """epc check with args, run from cwd; the result, its exit status 0 where ok, else 1."""
+        """The result of epc check with args, its exit status 0 where ok, else 1."""
         result = subprocess.run([str(a) for a in self.epc_argv("check", *args)], cwd=cwd, env=env or self.env,
                                 capture_output=True, text=True, timeout=TIMEOUT)
         self.assertNotIn("Traceback", result.stderr)
@@ -38,20 +45,17 @@ class CheckCommandTest(TurnCase):
         return result
 
     def logged(self, name):
-        """A check command logging name and its directory to self.log, then running PROBE."""
         return f"echo {name} \"$(pwd -P)\" >>{shlex.quote(str(self.log))} && {self.probe()}"
 
     def lines(self):
         return self.log.read_text().splitlines()
 
     def task_checkout(self, **entry):
-        """The task worktree of plain, a repo whose workspace entry holds entry; the setup log emptied."""
         checkout = self.plain_task(**entry)[2]
         self.log.unlink(missing_ok=True)
         return checkout
 
     def standalone(self, config=None):
-        """A git checkout outside every workspace, holding config as its epicycle.json where given."""
         path = self.dir / "alone"
         run("git", "init", "-q", "-b", "main", path, cwd=self.dir)
         if config is not None:

@@ -1,12 +1,13 @@
-"""The kit's git hooks in consumer checkouts: `.epicycle/` holding the kit's hooks/, bin/ and
-lib/, `epicycle.json` at the root and core.hooksPath at `.epicycle/hooks`.
+"""The kit's git hooks in consumer checkouts: `.epicycle/` holding the kit's hooks/, bin/ and lib/,
+`epicycle.json` at the root and core.hooksPath at `.epicycle/hooks`.
 
-Each hook case runs in its own repository with a local bare remote, once in the main checkout
-and once in a linked worktree, starting on main, while a second linked worktree of the same
-repository commits through the hooks. A stub git-lfs on PATH logs its calls. Git LFS is on where a
-tracked .gitattributes sets filter=lfs on a non-comment line. The Git LFS upload cases run the
-installed git-lfs and look for the object in the remote; where git-lfs is missing they run against
-the stub, and the test of the other kind reports a skip.
+Each hook case runs in its own repository with a local bare remote,
+once in the main checkout and once in a linked worktree, starting on main,
+while a second linked worktree of the same repository commits through the hooks.
+A stub git-lfs on PATH logs its calls.
+Git LFS is on where a tracked .gitattributes sets filter=lfs on a non-comment line.
+The Git LFS upload cases run the installed git-lfs and look for the object in the remote;
+where git-lfs is missing they run against the stub, and the test of the other kind reports a skip.
 """
 
 import atexit
@@ -20,7 +21,9 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Callable, NamedTuple, Optional
+from typing import Callable
+from typing import NamedTuple
+from typing import Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
@@ -49,7 +52,7 @@ if [ "$1" = pre-push ]; then cat >>"$log"; fi
 
 
 def config(**changes):
-    """The test config; a change to None leaves its field out."""
+    """A change to None leaves its field out."""
     data = {"version": "", "commit": "", "check": CHECK}
     for key, value in changes.items():
         data[key] = value
@@ -69,7 +72,6 @@ def git(*args, cwd, env=None, check=True):
 
 
 def take_kit(checkout, data):
-    """The kit's working-tree hooks, bin, lib and blocks in .epicycle/, the config and core.hooksPath."""
     for path in KIT_PATHS:
         shutil.copytree(ROOT / path, checkout / ".epicycle" / path, ignore=shutil.ignore_patterns("__pycache__"))
     (checkout / "epicycle.json").write_text(json.dumps(data, indent=2) + "\n")
@@ -77,7 +79,7 @@ def take_kit(checkout, data):
 
 
 def consumer(checkout, data, env, branch="main"):
-    """A repository whose first commit, on branch, takes the kit; the commit skips the hooks."""
+    """The commit skips the hooks."""
     git("init", "-q", "-b", branch, checkout, cwd=checkout.parent)
     take_kit(checkout, data)
     git("add", "-A", cwd=checkout)
@@ -110,18 +112,16 @@ def lfs_log(base):
     return path.read_text() if path.exists() else ""
 
 
-# --- hook cases ------------------------------------------------------------------------------
 
 
 class Write(NamedTuple):
-    """A state step: writes `text` at `path` in the checkout."""
 
     path: str
     text: str
 
 
 class HookCase(NamedTuple):
-    """One hook outcome; the sentence's first word names the hook it exercises."""
+    """The sentence's first word names the hook it exercises."""
 
     sentence: str
     # Steps from a checkout on main holding the kit commit: git arguments or a Write.
@@ -363,7 +363,6 @@ class HookCaseTest(unittest.TestCase):
         self.outcomes(STUB_LFS_UPLOAD_CASES, linked=True)
 
 
-# --- the config ------------------------------------------------------------------------------
 
 
 sys.path.insert(0, str(ROOT / "lib"))
@@ -420,11 +419,9 @@ class ConfigTest(unittest.TestCase):
         kit_config.Config(config(checkout={"setup": "true"}))
 
 
-# --- pre-commit, pre-push and post-checkout -----------------------------------------------------
 
 
 def restricted_path(directory):
-    """A PATH directory of the tools the hooks and git need, git-lfs left out."""
     directory.mkdir()
     for tool in ("git", "python3", "bash", "sh", "cat", "tr", "dirname", "sleep"):
         found = sys.executable if tool == "python3" else shutil.which(tool, path=ENV.get("PATH"))
@@ -498,8 +495,6 @@ class HookTest(unittest.TestCase):
         self.assertEqual(self.check_log(work), [str(work.resolve())] * 2)
 
     def marked_consumer(self, conventions):
-        """A consumer whose AGENTS.md holds `conventions` between conventions markers, its change
-        staged."""
         work = self.dir / "work"
         work.mkdir()
         marker = "<!-- epicycle:conventions -->\n"
@@ -519,7 +514,6 @@ class HookTest(unittest.TestCase):
         self.assertEqual(git("rev-list", "--count", "HEAD", cwd=work).stdout.strip(), "2")
 
     def lfs_consumer(self, lfs):
-        """A consumer on a feature branch with a remote; lfs: a tracked .gitattributes sets filter=lfs."""
         work = self.dir / "work"
         work.mkdir()
         git("init", "-q", "--bare", "-b", "main", "remote.git", cwd=self.dir)

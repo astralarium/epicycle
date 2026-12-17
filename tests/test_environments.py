@@ -1,8 +1,10 @@
-"""The environments the tests pass to git and epc: each resolves the lock's folder under a temporary
-folder, whatever cache folder its caller holds, and each built on the host stub runs the tests' epc.
+"""The environments the tests pass to git and epc:
+each resolves the lock's folder under a temporary folder, whatever cache folder its caller holds,
+and each built on the host stub runs the tests' epc.
 Each module is imported afresh under a caller holding a cache folder and a turn's marker of its own;
-each epc helper's environment is read as the helper passes it to subprocess.run. DEVELOPMENT.md's Tests
-section states them."""
+each epc helper's environment is read as the helper passes it to subprocess.run.
+DEVELOPMENT.md's Tests section states them.
+"""
 
 import importlib.util
 import os
@@ -20,7 +22,8 @@ BIN = str(ROOT / "tests" / "bin")
 EPC = str(ROOT / "bin" / "epc")
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import layout, lock  # noqa: E402
+from epicycle import layout  # noqa: E402
+from epicycle import lock  # noqa: E402
 
 MODULE_LEVEL = ("test_epicycle", "test_hooks", "test_layout", "test_guard", "test_shims", "test_commit_message",
                 "test_tracking")
@@ -46,7 +49,6 @@ HELPER_CALLS = (
 
 
 def load(name):
-    """The test module name, imported afresh under the environment of the moment."""
     spec = importlib.util.spec_from_file_location(f"fresh_{name}", HERE / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -54,13 +56,11 @@ def load(name):
 
 
 def lock_folder(env):
-    """The lock's folder the launcher resolves in env."""
     with mock.patch.dict(os.environ, env, clear=True):
         return Path(layout.cache_folder()) / lock.FOLDER
 
 
 def epc_envs(call, case):
-    """The environment of each epc call call(case) makes, as it passes it to subprocess.run."""
     envs, run = [], subprocess.run
 
     def record(command, *args, **kwargs):

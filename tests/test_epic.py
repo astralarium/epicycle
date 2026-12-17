@@ -1,5 +1,7 @@
-"""epc epic refresh, and epc sync's refresh of a merged feature's epic and its check of the others' lists,
-against a stub GitHub API on 127.0.0.1."""
+"""epc epic refresh,
+and epc sync's refresh of a merged feature's epic and its check of the others' lists,
+against a stub GitHub API on 127.0.0.1.
+"""
 
 import json
 import os
@@ -14,7 +16,8 @@ ROOT = HERE.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 sys.path.insert(0, str(HERE))
 from hoststub import HostStub  # noqa: E402
-from test_tracking import ENV, epc_env  # noqa: E402
+from test_tracking import ENV  # noqa: E402
+from test_tracking import epc_env  # noqa: E402
 
 REPO, LIB = "owner/repo", "owner/lib"
 MARK = "<!-- epc-lists -->"
@@ -39,7 +42,7 @@ class EpicTest(unittest.TestCase):
         self.host.milestone(REPO, 1, "01 Kit", f"The kit.\r\nEpic: {REPO}#33")
 
     def epc(self, *args, cwd=None, ok=True, token=True, gh=False):
-        """bin/epc against the stub host; gh: the stub's gh first on PATH."""
+        """gh: the stub's gh first on PATH."""
         env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "EPICYCLE_", "GH_"))}
         env.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", **self.host.env())
         if gh:
@@ -62,8 +65,6 @@ class EpicTest(unittest.TestCase):
         return self.epc("epic", "refresh", f"{REPO}#33").stdout
 
     def recorded(self, number):
-        """Moves lib's PR number to the commit of lib's primary checkout, its head checked and its
-        feature review's one round recorded without findings."""
         primary = self.scratch / "main" / "lib"
         if not primary.exists():
             git("init", "-q", "-b", "main", str(primary), cwd=self.scratch)
@@ -107,7 +108,6 @@ class EpicTest(unittest.TestCase):
                                         "## Open items", "", "Nothing open."])
 
     def stacked(self):
-        """Features #12 of feat/a, its draft PR #40, and #13 of feat/b, its ready PR #41 into feat/a."""
         self.epic(subs=[self.feature(12, "feat/a"), self.feature(13, "feat/b")])
         self.host.pull(REPO, 40, "alice", head="feat/a", draft=True, body="- Closes #12")
         self.host.pull(REPO, 41, "alice", head="feat/b", base="feat/a",
@@ -255,7 +255,6 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(self.lists(), ["## Features", "", "1. #12", "2. owner/lib#42", "", "## Open items", "", "Nothing open."])
 
     def missing_repo_patch(self):
-        """owner/lib's writer's draft PR #40 whose Epic line names a missing repo."""
         self.host.pull(LIB, 40, "alice", head="fix/b", draft=True,
                        body="- Epic: owner/gone#5\n\n## Needs attention\n\nNothing.")
         self.recorded(40)
@@ -430,7 +429,6 @@ class EpicTest(unittest.TestCase):
         self.assertIn("owner/repo#40 is a PR; an epic is an issue", run.stderr)
 
     def primaries(self):
-        """A primary checkout of each repo, cloned from a local bare remote."""
         for name in ("repo", "lib"):
             remote = self.scratch / f"{name}.git"
             git("init", "-q", "--bare", "-b", "main", str(remote), cwd=self.scratch)
@@ -442,8 +440,6 @@ class EpicTest(unittest.TestCase):
             git("clone", "-q", str(remote), str(self.scratch / "main" / name), cwd=self.scratch)
 
     def merged_folder(self, branch):
-        """The feature folder of branch in repo, its commit pushed to origin's branch and merged into
-        origin's main."""
         self.epc("worktree", "add", branch, "--repo", "repo")
         checkout = self.scratch / branch.replace("/", "-") / "repo"
         (checkout / "work.txt").write_text("work\n")
@@ -522,7 +518,6 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(self.host.requests, [])
 
     def statused(self, *numbers_statuses):
-        """The epic in Backlog with a sub-issue per (number, status), closed where Done."""
         subs = [self.feature(number, f"feat/{number}", state="closed" if held == "Done" else "open")
                 for number, held in numbers_statuses]
         self.epic(subs=subs)
@@ -575,7 +570,6 @@ class EpicTest(unittest.TestCase):
         self.assertNotIn(EPIC, [path for path, data in self.host.writes if "state" in data])
 
     def closed_then_added(self, *numbers_statuses):
-        """The epic closed with #12 merged, then a sub-issue added per (number, status)."""
         self.statused((12, "Done"))
         self.refresh()
         added = [self.feature(number, f"feat/{number}") for number, _ in numbers_statuses]
