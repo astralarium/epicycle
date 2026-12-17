@@ -1,15 +1,4 @@
-"""A PR's or issue's Markdown body: its sections, the part between two marker lines, the
-checkbox list of its Needs attention section and its Decisions.
-
-Usage: put_marked(body, marker, text) rewrites the marked part; marked(body, marker) reads it;
-section(lines, name) finds a section by its heading; with_section(body, name, lines) writes a PR
-body's section; pending(body), boxes(body), put_need(body, name, text), put_first(body, lines),
-ready_line(after, approve), put_ready(body, line) and check_need(body, name) read and edit
-Needs attention; put_decision(body, name, text, topic) writes a Decision; held_decisions(body)
-reads them; normalised(body) compares two bodies.
-
-Environment: none.
-"""
+"""A PR's or issue's Markdown body: sections, marked parts, Needs attention boxes, Decisions."""
 
 import re
 import textwrap
@@ -58,8 +47,8 @@ def lines_of(body):
 
 
 def normalised(body):
-    """The body with \\n line endings and no trailing whitespace on a line or at its end, as two bodies
-    compare after the host's round trip."""
+    """The body with \\n line endings and no trailing whitespace on a line or at its end,
+    as two bodies compare after the host's round trip."""
     return "\n".join(line.rstrip() for line in body.replace("\r\n", "\n").replace("\r", "\n").split("\n")).rstrip()
 
 
@@ -191,7 +180,8 @@ BOLD = re.compile(r"\*\*(.+?)\*\*\s*")
 
 
 def name_of(text):
-    """The name text opens with: its leading bold span, a trailing . or : dropped; None without one."""
+    """The name text opens with: its leading bold span, a trailing . or : dropped;
+    None without one."""
     match = BOLD.match(text)
     if not match:
         return None
@@ -206,12 +196,13 @@ def unmarked(line):
 
 
 def put_need(text, name, item):
-    """text with item unchecked under Needs attention, its first line following `**<name>.** ` and
-    each further line an indented sub-bullet: after the last item's sub-bullets, in place of an
-    empty-section line; a body without the section gains it ahead of its first ## heading, at its
-    end without one. Unchanged where an unchecked item of name holds item; raises ValueError, naming
-    the items' names, where an item of name holds another text or is checked. An empty-section line
-    under a list gives way to item."""
+    """text with item unchecked under Needs attention,
+    its first line following `**<name>.** ` and each further line an indented sub-bullet:
+    after the last item's sub-bullets, in place of an empty-section line;
+    a body without the section gains it ahead of its first ## heading, at its end without one.
+    Unchanged where an unchecked item of name holds item; raises ValueError,
+    naming the items' names, where an item of name holds another text or is checked.
+    An empty-section line under a list gives way to item."""
     first, *details = item.split("\n")
     details = [unmarked(detail) for detail in details]
     block = [f"- [ ] **{name}.** {first}", *(f"  - {detail}" for detail in details)]
@@ -277,14 +268,15 @@ def blocks(*held):
 
 
 def put_ready(text, line):
-    """text with line, a ready line, under Needs attention: below its list, else as its empty-section
-    line."""
+    """text with line, a ready line, under Needs attention:
+    below its list, else as its empty-section line."""
     return put_first(text, [], [line]) if needs(lines_of(text)[0]) else put_first(text, [line])
 
 
 def check_need(text, name):
-    """(text with the item of name checked, whether it was checked before, the count left
-    unchecked). Raises ValueError, naming the unchecked names, where no item holds name."""
+    """(text with the item of name checked, whether it was checked before,
+    the count left unchecked).
+    Raises ValueError, naming the unchecked names, where no item holds name."""
     lines, newline = lines_of(text)
     found = needs(lines) or []
     unchecked = [held.rstrip() for _, checked, held in found if not checked]
@@ -318,8 +310,9 @@ AFTER_DECISIONS = re.compile(r"##\s+(\S+#\d+\.\d+\s.*|Review)\s*")
 
 
 def decision_lines(name, text):
-    """The lines of the Decision name holding text: its first line after `- **<name>.** `, later lines
-    indented two spaces, a table after a blank line."""
+    """The lines of the Decision name holding text:
+    its first line after `- **<name>.** `, later lines indented two spaces,
+    a table after a blank line."""
     held = trimmed(text.replace("\r\n", "\n").split("\n"))
     if not held:
         raise ValueError("the Decision's text is empty; pass its text")
@@ -335,10 +328,11 @@ def decision_lines(name, text):
 
 
 def decisions(lines, span):
-    """(the groups, the Decisions) of the Decisions section at span: each group [topic, the index of
-    its opening line, the index of its </details> line]; each Decision (name or None, the index of
-    its bullet, the index past its last nonblank line). Raises ValueError, naming the line, for an
-    ordered list's entry and for unindented text right after a Decision."""
+    """(the groups, the Decisions) of the Decisions section at span: each group [topic,
+    the index of its opening line, the index of its </details> line];
+    each Decision (name or None, the index of its bullet, the index past its last nonblank line).
+    Raises ValueError, naming the line, for an ordered list's entry and for unindented text right
+    after a Decision."""
     free = set(unfenced(lines))
 
     def bound(index):
@@ -378,10 +372,12 @@ def decisions(lines, span):
 
 
 def put_decision(text, name, held, topic=None):
-    """text with the Decision name holding held, as decision_lines gives: in place of the Decision of
-    name, else last, or last in the topic group topic names where the Decisions hold groups; a body
-    without the Decisions section gains it ahead of its first task section or Review, at its end
-    without one. Raises ValueError, naming the groups, for a new name without a group topic names."""
+    """text with the Decision name holding held, as decision_lines gives:
+    in place of the Decision of name, else last, or last in the topic group topic names
+    where the Decisions hold groups;
+    a body without the Decisions section gains it ahead of its first task section or Review,
+    at its end without one.
+    Raises ValueError, naming the groups, for a new name without a group topic names."""
     lines, newline = lines_of(text)
     ending = newline if len(lines) > 1 and lines[-1] == "" else ""
     if ending:
@@ -437,9 +433,10 @@ def parted(line):
 
 
 def held_decisions(text):
-    """(name -> the text of each named Decision under text's Decisions, as put_decision takes it: its
-    bullet past the bold name, then its later lines; the lines of each Decision without a name, and
-    each other line of text, stripped). Raises ValueError as decisions does."""
+    """(name -> the text of each named Decision under text's Decisions, as put_decision takes it:
+    its bullet past the bold name, then its later lines;
+    the lines of each Decision without a name, and each other line of text, stripped).
+    Raises ValueError as decisions does."""
     lines = lines_of(text)[0]
     span = section(lines, DECISIONS)
     if span is None:
