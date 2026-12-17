@@ -229,8 +229,8 @@ def rulings(paths):
                 raise Failure(f"--file {path}: F{number} reads {ruling!r}; a ruling is fixed, disputed, stands, "
                               "refuted, documented or answered")
             if ruling == "documented" and not (match.group(3) or "").strip():
-                raise Failure(f"--file {path}: F{number} documented takes a reason naming where the docs state it; "
-                              "write F<n> documented: <reason>")
+                raise Failure(f"--file {path}: F{number} documented takes a reason naming where the docs "
+                              "state the ruling; write F<n> documented: <reason>")
             if number in out:
                 raise Failure(f"--file {path}: F{number} is ruled twice; give it one line")
             out[number] = ruling, (match.group(3) or "").strip()
@@ -427,12 +427,12 @@ def shown(title, rounds, texts):
     return "\n".join(body.trimmed(lines)) + "\n"
 
 
-def bounded(review, text, paths):
+def bounded(review, text, paths, rerun):
     """text, a comment holding review's record alone; refuses one past the host's LIMIT, naming the
-    files at paths."""
+    files at paths and the rerun command."""
     if len(text) > LIMIT:
         raise Failure(f"the record of the {review.label} would run to {len(text)} characters, past the host's {LIMIT}; "
-                      f"shorten {', '.join(map(str, paths))} and rerun")
+                      f"shorten {', '.join(map(str, paths))}, then run `{rerun}` again")
     return text
 
 
@@ -445,7 +445,7 @@ def sheet_text(records, parts):
     return "\n".join(lines) + "\n"
 
 
-def placed(review, sheets, home, at, rounds, texts, paths):
+def placed(review, sheets, home, at, rounds, texts, paths, rerun):
     """The writes, each (a comment's id, None for a new comment; its text), putting the record of
     review, a task review, holding rounds into home, the Sheet holding it, else into the newest Sheet
     of sheets past at, the place of the comment holding it, with room, else a new comment; then
@@ -453,7 +453,7 @@ def placed(review, sheets, home, at, rounds, texts, paths):
     at paths."""
     key, record = review.key, {"rounds": rounds}
     part = shown(f"{PART}{key}", rounds, texts).rstrip("\n")
-    alone = bounded(review, sheet_text({key: record}, {key: part}), paths)
+    alone = bounded(review, sheet_text({key: record}, {key: part}), paths, rerun)
 
     def joined(sheet):
         return sheet_text({**sheet.records, key: record}, {**sheet.parts, key: part})
@@ -533,7 +533,8 @@ def task_review(ws, task, branch, ranged):
     repo = worktree.task_repo_named(ws, task)
     if layout.task_issue(task) == 0:
         raise Failure(patch_refusal(task, branch))
-    session, issue, titled = tracking.feature_issue(ws, repo, layout.task_issue(task), command=None)
+    session, issue, titled = tracking.feature_issue(ws, repo, layout.task_issue(task), command=None,
+                                                    rerun=f"epc review record {task}")
     tasks.titled_refusal(issue, task, titled, branch)
     fix = tracking.fix_item(ws, issue)
     review = Review(session, issue, task, task, task=task, branch=titled, fix=fix, sources=[issue],
@@ -566,7 +567,7 @@ def feature_review(ws, session, pull, issue, item, command, ranged):
     head = next((ref for ref in (f"refs/heads/{pull.head}", f"refs/remotes/origin/{pull.head}", pull.sha)
                  if ref and has_ref(primary, ref)), None)
     if head is None:
-        raise Failure(f"{primary} holds no branch {pull.head}; run `git -C {primary} fetch origin`")
+        raise Failure(f"{primary} holds no branch {pull.head}; run `git -C {shlex.quote(str(primary))} fetch origin`")
     start = git("merge-base", head, worktree.base_of(primary, pull.repo, pull.base)[1], cwd=primary)
     review.spans = [Span(pull.repo, primary, start, rev(primary, head))]
     return review
@@ -747,17 +748,21 @@ def record(item, outputs=(), files=(), branch=None, round_number=None, cwd=None,
     if round_number is None and (files or not outputs):
         raise Failure(f"a round takes each reviewer's output: run `epc review record {item} "
                       + item_flags(ws, item, cwd) + "`" + ("; --file takes rulings with --round <n>" if files else ""))
+    again = shlex.join(["epc", "review", "record", item, *([branch] if branch else []),
+                        *(["--round", str(round_number)] if round_number is not None else []),
+                        *[arg for size, path in outputs for arg in (f"--{size}", str(path))],
+                        *[arg for path in files for arg in ("--file", str(path))]])
     ruled = rulings(files) if round_number is not None else None
     found = None if ruled is not None else [finding for size, path in outputs for finding in findings(size, path)]
     try:
         review = located(ws, item, branch, cwd, ranged=ruled is None)
         with locked(review):
-            return recorded(ws, review, outputs, files, found, ruled, round_number, out)
+            return recorded(ws, review, outputs, files, found, ruled, round_number, out, again)
     except provider.HostError as error:
-        raise Failure(f"{error}; rerun once the host answers") from None
+        raise Failure(f"{error}; run `{again}` again once the host answers") from None
 
 
-def recorded(ws, review, outputs, files, found, ruled, round_number, out):
+def recorded(ws, review, outputs, files, found, ruled, round_number, out, again):
     """Records the round of found, the findings of outputs, or the rulings ruled of files on round
     round_number, in the record of review. The exit status."""
     sheets, home, at, comment = [], None, None, None
@@ -771,8 +776,8 @@ def recorded(ws, review, outputs, files, found, ruled, round_number, out):
 
     def writes(rounds, texts, paths):
         if review.task:
-            return placed(review, sheets, home, at, rounds, texts, paths)
-        return [(comment, bounded(review, rendered(review, rounds, texts), paths))]
+            return placed(review, sheets, home, at, rounds, texts, paths, again)
+        return [(comment, bounded(review, rendered(review, rounds, texts), paths, again))]
 
     if ruled is not None:
         rule(ws, review, rounds, round_number, ruled)
@@ -800,7 +805,8 @@ def recorded(ws, review, outputs, files, found, ruled, round_number, out):
     if review.task:
         status = f"Review {len(rounds)} (`{task_branch(review.branch, review.task)}`)"
         tasks.write(review.session, review.holder,
-                    items.Edit(None, tasks.with_status, where, review.task, review.fix, status, "review"))
+                    items.Edit(None, tasks.with_status, where, review.task, review.fix, status, "review"),
+                    again)
         print(f"{where} task {review.task}: {status}", file=out)
     for target, written in planned:
         write(review, target, written)
@@ -913,7 +919,7 @@ def view(item, cwd=None, out=sys.stdout):
         if review.key == "feature":
             lines += epic_decisions(review.session, review.sources[0])
     except provider.HostError as error:
-        raise Failure(f"{error}; rerun once the host answers") from None
+        raise Failure(f"{error}; run `epc review view {item}` again once the host answers") from None
     print("\n".join(lines), file=out)
     return 0
 
@@ -1096,13 +1102,13 @@ def ready_gates(session, pull, cwd):
     named = shlex.quote(pull.head)
     if pushable:
         held.append(f"check.merge passed on {short(checked)}, the head of {pull.head} here, not the PR's "
-                    f"{short(pull.sha or '')}: run `git -C {at or primary} push origin {named}`")
+                    f"{short(pull.sha or '')}: run `git -C {shlex.quote(str(at or primary))} push origin {named}`")
     elif behind:
         tracked = f"origin/{pull.head}"
         source = tracked if has_ref(primary, f"refs/remotes/{tracked}") \
             and rev(primary, f"refs/remotes/{tracked}") == pull.sha else pull.sha
-        forward = [f"git -C {at} merge --ff-only {shlex.quote(source)}"] if at \
-            else [f"git -C {primary} fetch origin {named}:{named}", f"epc worktree add {named} --repo {repo}"]
+        forward = [f"git -C {shlex.quote(str(at))} merge --ff-only {shlex.quote(source)}"] if at \
+            else [f"git -C {shlex.quote(str(primary))} fetch origin {named}:{named}", f"epc worktree add {named} --repo {repo}"]
         held.append(f"the PR's head {short(pull.sha)} is ahead of {short(local)}, the head of {pull.head} here: "
                     "run " + ", then ".join(f"`{command}`" for command in [*forward, f"epc worktree check {named}"]))
     elif checked != pull.sha:
@@ -1121,7 +1127,7 @@ def ready_gates(session, pull, cwd):
     reviewed = last_heads(rounds).get(pull.repo.lower())
     if not pull.sha or not has_ref(primary, f"{pull.sha}^{{commit}}"):
         held.append(f"{primary} holds no head of {pull.head}, {short(pull.sha or '')}: run "
-                    f"`git -C {primary} fetch origin`")
+                    f"`git -C {shlex.quote(str(primary))} fetch origin`")
     elif reviewed is None or not worktree.is_ancestor(primary, reviewed, pull.sha):
         held.append(f"the head {short(pull.sha)} holds none of {last}'s range: run `{record}`")
     else:

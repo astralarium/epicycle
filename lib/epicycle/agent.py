@@ -231,7 +231,7 @@ def key_problem(app):
     try:
         mode = stat.S_IMODE(path.stat().st_mode)
         if mode & 0o177:
-            return f"the app's key {path} has mode {mode:o}, wider than 600; run `chmod 600 {path}`"
+            return f"the app's key {path} has mode {mode:o}, wider than 600; run `chmod 600 {shlex.quote(str(path))}`"
         with open(path, "rb"):
             pass
     except FileNotFoundError:
@@ -625,7 +625,7 @@ def doctor(cwd, repos):
         mode = stat.S_IMODE(folder.stat().st_mode)
         if mode & 0o077:
             problems.append(f"the agents' config folder {folder} has mode {mode:o}, wider than 700; run "
-                            f"`chmod 700 {folder}`")
+                            f"`chmod 700 {shlex.quote(str(folder))}`")
     if shutil.which("openssl") is None:
         problems.append(OPENSSL)
     if problems:

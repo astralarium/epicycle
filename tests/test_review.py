@@ -358,7 +358,7 @@ class ReviewRecordTest(ReviewCase):
         run = self.epc("review", "record", "12", "--md", path, ok=False)
         self.assertEqual(run.returncode, 1)
         self.assertRegex(run.stderr, r"^epc review record: the record of the feature review would run to [0-9]+ "
-                                     r"characters, past the host's 65536; shorten %s and rerun\n$" % path)
+                                     r"characters, past the host's 65536; shorten %s, then run `epc review record 12 --md %s` again\n$" % (path, path))
         self.assertEqual(self.host.writes, [])
 
     def test_a_rerun_of_a_recorded_round_prints_it_as_recorded_and_other_findings_on_its_head_refuse(self):
@@ -721,8 +721,8 @@ class TaskRecordTest(ReviewCase):
         run = self.epc("review", "record", "repo#12.2", "--md", path, "--lg", other, ok=False)
         self.assertEqual(run.returncode, 1)
         self.assertRegex(run.stderr, r"^epc review record: the record of the task review of repo#12.2 would run to "
-                                     r"[0-9]+ characters, past the host's 65536; shorten %s, %s and rerun\n$"
-                                     % (path, other))
+                                     r"[0-9]+ characters, past the host's 65536; shorten %s, %s, then run `epc review record 'repo#12\.2' --md %s --lg %s` again\n$"
+                                     % (path, other, path, other))
         self.assertEqual(len(self.host.writes), writes)
 
     def test_a_record_comment_by_an_author_outside_the_core_trust_level_counts_for_no_task(self):
@@ -1001,7 +1001,7 @@ class SizesKindsAndRulingsTest(ReviewCase):
         before = self.comments(13)[0]["body"]
         path = self.file("r", "F1 documented\n")
         self.refused("record", "12", "--round", "1", "--file", path,
-                     said=f"--file {path}: F1 documented takes a reason naming where the docs state it; write "
+                     said=f"--file {path}: F1 documented takes a reason naming where the docs state the ruling; write "
                           "F<n> documented: <reason>")
         self.assertEqual(self.comments(13)[0]["body"], before)
 

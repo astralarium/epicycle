@@ -493,6 +493,20 @@ class HarnessTest(unittest.TestCase):
         self.assertIn(bare, data["hooks"]["PreToolUse"])
         self.assertTrue(harness.has_hook(data, harness.GUARD))
 
+    def test_epc_install_over_settings_holding_the_guard_hook_leaves_one_guard_hook_of_the_bash_matcher(self):
+        ws = self.workspace()
+        self.epc("install", cwd=ws)
+        for rel in (harness.CLAUDE_SETTINGS, harness.CODEX_HOOKS):
+            with self.subTest(rel):
+                data = json.loads((ws / rel).read_text())
+                self.assertEqual([h["command"] for e in data["hooks"]["PreToolUse"] if e["matcher"] == "Bash"
+                                  for h in e["hooks"]], [harness.GUARD])
+
+    def test_the_guard_hook_holds_the_frozen_text_every_kit_version_writes(self):
+        self.assertEqual(harness.GUARD,
+                         'command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing from PATH; install it: '
+                         'pipx install epicycle" >&2; exit 2; }; exec epc guard')
+
     def test_the_harness_links_a_primarys_own_skill_whose_link_opens_dot_dot_slash_dot_dot_slash_epicycle_as_it_links_any_entry(self):
         ws = self.workspace(files={".epicycle/skills/own-skill/SKILL.md": "# Own skill\n",
                                    ".claude/skills/own-skill": "->../../.epicycle/skills/own-skill"})

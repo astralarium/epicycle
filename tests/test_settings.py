@@ -123,14 +123,14 @@ class SettingsTest(HostCase):
         self.assertEqual(self.doctor(), [
             f"epc doctor: main/consumer: {REPO}'s settings unread: merge commits, squash merging, rebase merging, "
             "auto-merge, head branch deletion, pull request required, force pushes blocked, deletion restricted, "
-            "admins included: a token with admin access reads the setting; required checks: 403 Forbidden from "
+            "admins included: a token with admin access reads these settings; required checks: 403 Forbidden from "
             f"{self.host.url}/repos/{REPO}/commits/{SHA}/check-runs?per_page=100"])
         self.host.deny(f"/repos/{REPO}/commits/{SHA}/check-runs", None)
         self.host.settings(REPO, reported=["test"], rules=["pull_request", "non_fast_forward", "deletion"],
                            bypass=None, protection=False)
         self.assertEqual(self.doctor(), [
             f"epc doctor: main/consumer: {REPO}'s settings unread: admins included: a token with admin access reads "
-            "the setting"])
+            "these settings"])
         self.host.down()
         self.assertEqual(self.doctor(), [
             f"epc doctor: main/consumer: {REPO}'s settings are unread: 503 Service Unavailable from {self.host.url}"
@@ -182,12 +182,12 @@ class SettingsTest(HostCase):
                 self.host.deny(path, 403, "Resource not accessible by integration")
                 self.assertEqual(self.doctor(), [
                     f"epc doctor: main/consumer: {REPO}'s settings unread: Actions secrets: a token with admin access "
-                    "reads the setting"])
+                    "reads these settings"])
                 self.host.deny(path, None)
 
     LIMITS = (f"epc doctor: main/consumer: {REPO}'s main holds no rule requiring an approval of a PR's last push "
-              "that the repository admin role alone bypasses; require one approval, of the last push too and dismissed "
-              f"by a new push, by a ruleset the repository admin role alone bypasses in {RULESETS}")
+              "that the repository admin role alone bypasses; require one approval, of the last push too, dismissed "
+              f"by a new push and with the extra approval for unattributed changes off, by a ruleset the repository admin role alone bypasses in {RULESETS}")
     NO_PULL_REQUEST = (f"epc doctor: main/consumer: {REPO}'s main takes changes without a pull request; require one in "
                        f"{RULESETS}")
 
@@ -232,6 +232,7 @@ class SettingsTest(HostCase):
             with self.subTest(rule=name):
                 self.host.settings(REPO, reported=["test"], approval=dict(hoststub.APPROVAL, **parameters))
                 self.assertEqual(self.doctor(), [self.LIMITS])
+                self.assertIn("with the extra approval for unattributed changes off", self.doctor()[0])
 
     def test_epc_doctor_names_a_default_branch_holding_an_update_rule_and_no_approval_rule_as_without_an_approval_rule(self):
         self.host.settings(REPO, reported=["test"], approval=None, limit_rules=["update"])
@@ -254,7 +255,7 @@ class SettingsTest(HostCase):
         self.host.settings(REPO, reported=["test"])
         self.host.deny(f"/repos/{REPO}/rulesets/0", 403, "Must have admin rights to Repository.")
         self.assertEqual(self.doctor(), [
-            f"epc doctor: main/consumer: {REPO}'s settings unread: agent limits: a token with admin access reads the setting"])
+            f"epc doctor: main/consumer: {REPO}'s settings unread: agent limits: a token with admin access reads these settings"])
 
     def test_epc_doctor_counts_the_pull_request_rule_of_an_approval_ruleset_holding_an_empty_bypass_list_among_the_default_branch_rules(self):
         self.host.settings(REPO, reported=["test"], rules=["non_fast_forward", "deletion"], limits=[], protection=False)
@@ -320,7 +321,7 @@ class SettingsTest(HostCase):
         self.host.deny(WORKFLOW, 403, "Resource not accessible by integration")
         self.assertEqual(self.doctor(), [
             f"epc doctor: main/consumer: {REPO}'s settings unread: Actions approvals: a token with admin access reads "
-            "the setting"])
+            "these settings"])
 
 
 def on_terminal(command, cwd, env, answer=None):
@@ -489,7 +490,7 @@ class DoctorFixTest(HostCase):
                            bypass=None, protection=False)
         run = self.fix()
         self.assertEqual(run.stdout.splitlines(), [
-            f"epc doctor: {REPO}'s settings unread: admins included: a token with admin access reads the setting",
+            f"epc doctor: {REPO}'s settings unread: admins included: a token with admin access reads these settings",
             "epc doctor: nothing to fix among the settings read"])
         self.assertEqual(self.host.writes, [])
 
@@ -695,8 +696,9 @@ class DoctorFixTest(HostCase):
 
     def test_development_mds_repository_settings_name_the_agent_limits_rulesets_approval_rule_approving_and_merging_the_agents_prs_merging_your_own_prs_through_the_bypass_and_the_actions_secrets(self):
         section = self.development_settings()
-        for said in ("One approval required by the ruleset `agent limits`, of the last push too and dismissed by a new "
-                     "push, the repository admin role its one bypass actor",
+        for said in ("One approval required by the ruleset `agent limits`, of the last push too, dismissed by a new "
+                     "push and with the extra approval for unattributed changes off, the repository admin role its one "
+                     "bypass actor",
                      "| approve and merge the agents' PRs; merge your own PRs through the bypass |",
                      "Actions secret"):
             with self.subTest(said=said):

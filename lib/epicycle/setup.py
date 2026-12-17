@@ -198,7 +198,7 @@ DOCTOR = {
     "install": re.compile(r"epc install` at the workspace root"),  # workspace_pin_problems, the stale harness
     "differs": re.compile(r"Settings >"),  # settings_lines: a setting differing from the kit's, its place
     "unread": re.compile(r"settings (are )?unread"),  # repo_settings, unread_lines: settings left unread
-    "admin": re.compile(r"admin access reads the setting"),  # unread_lines: settings unread for want of admin access
+    "admin": re.compile(r"admin access reads these settings"),  # unread_lines: settings unread for want of admin access
     "no check": re.compile(r"holds no check"),  # config.no_check: a repo without check.commit
     # workspace_doctor: an unmanaged repo's missing conventions note, the deliver skill's to write
     "no note": re.compile(r"lacks its conventions note "),

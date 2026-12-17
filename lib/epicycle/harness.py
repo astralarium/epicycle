@@ -50,8 +50,8 @@ AGENTS_MD = check.AGENTS_MD
 CLAUDE_MD = check.CLAUDE_MD
 # The guard hook: `epc guard`, blocking (exit 2) where epc is missing from PATH, as an agent takes
 # any other failing exit for a pass.
-GUARD = ('command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing from PATH; run \\`'
-         f'{hooks.INSTALL}\\`" >&2; exit 2; }}; exec epc guard')
+GUARD = ('command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing from PATH; install it: '
+         f'{hooks.INSTALL}" >&2; exit 2; }}; exec epc guard')
 
 
 def session_harness(env):

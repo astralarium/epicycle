@@ -349,7 +349,7 @@ class GitHub:
                          "in Settings > Branches, or give the rules by a ruleset")
     RULESET_BYPASS = f"lets its ruleset's bypass list skip the rules; empty the bypass list in {RULESETS}"
     # Why a setting the token cannot read is unread.
-    ADMIN_READ = "a token with admin access reads the setting"
+    ADMIN_READ = "a token with admin access reads these settings"
     # Why a setting is unread where the host answers 403 "Upgrade to ..." for an API the repo's plan lacks.
     PLAN_LACKS = "the repository's plan lacks the API; upgrade the plan or make the repository public"
     @staticmethod
@@ -378,7 +378,8 @@ class GitHub:
     ADMIN_ROLE = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
     # The line of a default branch without an approval rule; {bypass} words the bypass list it asks for.
     AGENT_LIMITS = ("holds no rule requiring an approval of a PR's last push that the repository admin role alone "
-                    "bypasses; require one approval, of the last push too and dismissed by a new push, by a ruleset "
+                    "bypasses; require one approval, of the last push too, dismissed by a new push and with the extra approval for "
+                    "unattributed changes off, by a ruleset "
                     "{bypass} in " + RULESETS)
     # The fields of a ruleset a PUT replaces.
     RULESET_FIELDS = ("name", "target", "enforcement", "bypass_actors", "conditions", "rules")

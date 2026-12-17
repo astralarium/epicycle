@@ -431,6 +431,11 @@ class ConvertTest(unittest.TestCase):
         self.bare_project(proj, worktree_config=True)
         self.assert_folds_a_bare_project(proj, dropped_reflog=False)
 
+    def test_epc_convert_worktrees_folds_a_bare_repo_whose_path_holds_a_space(self):
+        proj = self.outside / "my proj"
+        self.bare_project(proj, worktree_config=True, git_dir=".git")
+        self.assert_folds_a_bare_project(proj, dropped_reflog=False)
+
     def test_epc_convert_worktrees_folds_a_bare_repo_at_proj_git_that_keeps_core_bare_in_its_worktree_config(self):
         """Git before 2.48 lists such a repo's own entry as proj, without "bare"."""
         proj = self.outside / "proj"

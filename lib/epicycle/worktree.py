@@ -303,7 +303,7 @@ def check_name(primary, name, branch=None):
         raise Failure(f"git's worktree name {name} is taken in {primary} by {held}, the worktree of {other}; "
                       f"{other} and {branch} both take the name: remove that worktree, or name one of them another branch")
     raise Failure(f"git's worktree name {name} is taken in {primary} by {held}; remove that worktree, or "
-                  f"run `git -C {primary} worktree prune`")
+                  f"run `git -C {shlex.quote(str(primary))} worktree prune`")
 
 
 def registered(admin):
@@ -436,11 +436,11 @@ def upstream_start(ws, repo):
     found = hooks.default_branch(config.UPSTREAM, cwd=primary)
     if not found:
         raise Failure(f"cannot read the default branch of the upstream of {primary}; run "
-                      f"`git -C {primary} remote set-head {config.UPSTREAM} --auto`")
+                      f"`git -C {shlex.quote(str(primary))} remote set-head {config.UPSTREAM} --auto`")
     ref = f"refs/remotes/{config.UPSTREAM}/{found}"
     if not has_ref(primary, ref):
         raise Failure(f"the upstream of {repo} holds no branch {found}, the default branch its HEAD names; "
-                      f"run `git -C {primary} remote set-head {config.UPSTREAM} --auto`, or start "
+                      f"run `git -C {shlex.quote(str(primary))} remote set-head {config.UPSTREAM} --auto`, or start "
                       "from another base with --base <branch>")
     return ref
 
@@ -623,7 +623,7 @@ def check_peer(target):
         raise Failure(uncommitted(target, "peer"))
     if git("rev-list", "-1", "HEAD", "--not", "--branches", "--remotes", cwd=target):
         raise Failure(f"the peer {target} holds commits no branch holds; run "
-                      f"`git -C {target} branch <name>`")
+                      f"`git -C {shlex.quote(str(target))} branch <name>`")
 
 
 def take_peer(plan):
@@ -1012,13 +1012,13 @@ def removal(ws, repo, feature, task, listed, fetch=True, remote_base=False, land
         raise Failure(f"{target} has {found.branch} checked out in place of {branch}")
     present = target.is_dir()
     if found.locked and not found.peer:
-        raise Failure(f"git holds {target} locked; run `git -C {primary} worktree unlock {target}`")
+        raise Failure(f"git holds {target} locked; run `git -C {shlex.quote(str(primary))} worktree unlock {shlex.quote(str(target))}`")
     if present and git("status", "--porcelain", cwd=target):
         raise Failure(uncommitted(target, "peer" if found.peer else "feature" if task is None else "task"))
     held = checked_out_submodules(target) if present else []
     if held:
         raise Failure(f"{target} holds the checked-out submodules {', '.join(held)}; run "
-                      f"`git -C {target} submodule deinit --all`")
+                      f"`git -C {shlex.quote(str(target))} submodule deinit --all`")
     if found.peer:
         if present:
             check_peer(target)
@@ -1080,11 +1080,11 @@ def check_squashed(primary, repo, feature, task, branch):
                          cwd=primary, capture_output=True, text=True, env=config.project_env())
     if run.returncode == 1:
         raise Failure(f"the changes of task {task} conflict with {feature}; once {feature} holds the changes, run "
-                      f"`git -C {primary} branch -D {branch}`")
+                      f"`git -C {shlex.quote(str(primary))} branch -D {branch}`")
     if run.returncode != 0:
         raise Failure(f"git merge-tree --write-tree {feature} {branch} exited {run.returncode} in {primary}; once "
                       f"{feature} holds the changes of task {task}, run "
-                      f"`git -C {primary} branch -D {branch}`")
+                      f"`git -C {shlex.quote(str(primary))} branch -D {branch}`")
     if run.stdout.split("\n", 1)[0].strip() != git("rev-parse", f"refs/heads/{feature}^{{tree}}", cwd=primary):
         raise Failure(f"task {task} of {repo} has yet to land: {branch} holds changes outside {feature}; "
                       f"{task_fixes(task, feature)}")
@@ -1187,7 +1187,7 @@ def ending(ws, repo, feature, rerun, task=None):
             return Removal(name, primaries[name], target, None, peer=True, force=True)
         branch = feature if task is None else task_branch(feature, task)
         if found.branch not in (None, branch) and (name == repo or task is not None):
-            switch = f"`git -C {target} switch {branch}`"
+            switch = f"`git -C {shlex.quote(str(target))} switch {branch}`"
             who = f"run {switch}, then" if task is not None else f"the user runs {switch}; then run"
             refusals.append(f"{target} has {found.branch} checked out in place of {branch}; {who} `{rerun}`")
         return Removal(name, primaries[name], target, found.branch, force=True)
@@ -1935,7 +1935,7 @@ def diverged(primary, feature, at):
     reset = shlex.join(["git", "-C", str(at), "reset", "--keep", f"origin/{feature}"] if at is not None else
                        ["git", "-C", str(primary), "branch", "-f", feature, f"origin/{feature}"])
     return (f"{feature} and origin/{feature} diverged: {feature} holds {', '.join(c[:12] for c in lacked)}, which "
-            f"origin's lacks; the user keeps them on a branch and moves {feature} back: {keep}, then {reset}; their "
+            f"origin's lacks; the user runs `{keep}` to keep them, then `{reset}` to move {feature} back; their "
             "change lands again through a task")
 
 
@@ -2339,7 +2339,7 @@ def land_merge(ws, repo, feature, checked, writer):
     branch = task_branch(feature, MERGE_TASK)
     if in_progress(checkout, "MERGE_HEAD"):
         raise Failure(f"{checkout} holds a merge under way; resolve the merge, then run "
-                      f"`git -C {checkout} commit --no-edit`")
+                      f"`git -C {shlex.quote(str(checkout))} commit --no-edit`")
     check_landing(repo, feature, checkout, landing_at)
     base = branch_config(primary, branch, BASE_KEY)
     if base is None:
@@ -2363,15 +2363,15 @@ def land_merge(ws, repo, feature, checked, writer):
                       + merge_redo(checkout, base, feature, ref))
     if len(commits) > 1:
         raise Failure(f"{branch} holds {len(commits)} commits on {feature}, which takes the merge commit alone; run "
-                      f"`git -C {checkout} reset --soft {merged[:12]} && "
-                      f"git -C {checkout} commit --amend --no-edit`")
+                      f"`git -C {shlex.quote(str(checkout))} reset --soft {merged[:12]} && "
+                      f"git -C {shlex.quote(str(checkout))} commit --amend --no-edit`")
     commit = commits[0]
     if not checked:
         try:
             run_check(ws, repo, checkout, always=True)
         except Failure as error:
             raise Failure(f"{error}; {feature} stays as it is: fix it in {checkout}, then run "
-                          f"`git -C {checkout} add -A && git -C {checkout} commit --amend --no-edit`, then "
+                          f"`git -C {shlex.quote(str(checkout))} add -A && git -C {shlex.quote(str(checkout))} commit --amend --no-edit`, then "
                           f"`epc worktree merge --continue {shlex.quote(feature)}`") from None
     commit = authored(checkout, feature, branch, commit, writer)
     if remote:
@@ -2425,7 +2425,7 @@ def authored(checkout, feature, branch, commit, writer):
     parents = git("rev-list", "--parents", "-n", "1", commit, cwd=checkout).split()[1:]
     if b"mergetag" in fields:
         raise Failure(f"{branch} merges a signed tag, whose mergetag header the bot's copy drops; run "
-                      f"`git -C {checkout} reset -q --hard {parents[0][:12]} && git -C {checkout} merge --no-ff "
+                      f"`git -C {shlex.quote(str(checkout))} reset -q --hard {parents[0][:12]} && git -C {shlex.quote(str(checkout))} merge --no-ff "
                       f"{parents[1][:12]}`, then `epc worktree merge --continue {shlex.quote(feature)}`")
     env = dict(config.project_env(), **writer.author_env())
     signing = subprocess.run(["git", "config", "--type=bool", "commit.gpgSign"], cwd=checkout, capture_output=True,

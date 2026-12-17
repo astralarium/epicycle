@@ -301,7 +301,7 @@ class TaskStartTest(TaskStartCase):
         self.started()
         run = self.epc("task", "start", "repo#12.2", ok=False, env=DOWN)
         self.assertEqual(run.returncode, 1)
-        self.assertRegex(run.stderr, r"^epc task start: owner/repo#12 went unread: .*; rerun once the host answers, "
+        self.assertRegex(run.stderr, r"^epc task start: owner/repo#12 went unread: .*; run `epc task start repo#12\.2` again once the host answers, "
                                      r"or run `epc task start repo#12\.2 <feature branch>`\n$")
         self.no_task()
 
@@ -938,7 +938,7 @@ class TaskCancelTest(TaskStartCase):
         self.cancelled()
         run = self.cancel("repo#12.2", "--reason", "x", ok=False, env=DOWN)
         self.assertEqual(run.returncode, 1)
-        self.assertRegex(run.stderr, r"^epc task cancel: owner/repo#12 went unread: .*; rerun once the host answers\n$")
+        self.assertRegex(run.stderr, r"^epc task cancel: owner/repo#12 went unread: .*; run `epc task cancel repo#12\.2 --reason x` again once the host answers\n$")
         self.kept()
 
     def test_epc_task_cancel_of_a_feature_another_bot_owns_prints_the_owner_refusal_removing_nothing(self):

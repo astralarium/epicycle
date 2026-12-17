@@ -249,13 +249,14 @@ def issue_branch(ws, repo, number, bare=True):
     return feature_issue(ws, repo, number, bare)[2]
 
 
-def feature_issue(ws, repo, number, bare=True, command="worktree add", closed=False):
+def feature_issue(ws, repo, number, bare=True, command="worktree add", closed=False, rerun=None):
     """(the session, the Details, the branch its title names) of issue number of ws's repo, an open
     feature issue a core author opened, or a closed one too where closed. Refuses an origin without a
     provider, an issue the host lacks or leaves unread, an item an author outside the core trust level
     opened, a PR, a closed issue and a title naming no branch. bare: the item was a bare number,
     which a fix repeats; else a fix names the repo. command: the epc command a fix names; None for a
-    task's issue, which takes no fix of another item."""
+    task's issue, which takes no fix of another item. rerun: the command a read that fails names to
+    run again; else command's, else the command alone."""
     host, own = served(ws, repo)
     if host is None:
         reason = f"the origin of {repo} is on a host epc has no provider for"
@@ -272,8 +273,9 @@ def feature_issue(ws, repo, number, bare=True, command="worktree add", closed=Fa
                               "`epc task add <n> --title <title>`") from None
             raise Failure(f"{own} holds no issue {number}: name the feature issue, or run "
                           f"`epc {command} <owner>/<repo>#{number}`") from None
-        raise Unread(f"{own}#{number} went unread: {error}; rerun once the host answers", f"{own}#{number}",
-                     str(error), host=True) from None
+        again = rerun or (f"epc {command} <owner>/<repo>#{number}" if command else None)
+        raise Unread(f"{own}#{number} went unread: {error}; run " + (f"`{again}`" if again else "the command")
+                     + " again once the host answers", f"{own}#{number}", str(error), host=True) from None
     if not trusted:
         shown = "pr (fork)" if found.fork else found.kind
         raise Failure(f"{found.reference} {shown} {found.state} {found.author}: opened by an author outside the core "

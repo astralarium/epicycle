@@ -972,10 +972,10 @@ class RuleTest(unittest.TestCase):
     def test_the_guard_blocks_gh_pr_review_approve_and_gh_pr_review_a_in_every_checkout_naming_the_approval_as_the_users_and_epc_pr_ready(self):
         self.assert_blocked_naming("gh pr review 12 --approve", TASK,
                                    "gh pr review --approve approves a pull request in a task worktree; "
-                                   "the approval is the user's: `epc pr ready <n>`")
+                                   "the approval is the user's; run `epc pr ready <n>`")
         self.assert_blocked_naming("gh pr review -a 12", MAIN,
                                    "gh pr review -a approves a pull request in the primary checkout; "
-                                   "the approval is the user's: `epc pr ready <n>`")
+                                   "the approval is the user's; run `epc pr ready <n>`")
         self.assert_verdicts([(2, command, cwd) for cwd in self.checkouts()
                               for command in ("gh pr review 12 --approve", "gh pr review -a 12",
                                               "gh pr review --approve -b lgtm", "gh -R o/r pr review 12 -a",
@@ -1010,10 +1010,10 @@ class RuleTest(unittest.TestCase):
     def test_the_guard_blocks_a_gh_api_approval_of_a_pull_request_in_every_checkout_naming_epc_pr_ready(self):
         self.assert_blocked_naming("gh api repos/o/r/pulls/12/reviews -f event=APPROVE", TASK,
                                    "gh api repos/o/r/pulls/12/reviews approves a pull request in a task worktree; "
-                                   "the approval is the user's: `epc pr ready <n>`")
+                                   "the approval is the user's; run `epc pr ready <n>`")
         self.assert_blocked_naming("gh api -X POST /repos/{owner}/{repo}/pulls/12/reviews/9/events -F event=approve",
                                    SITE, "gh api /repos/{owner}/{repo}/pulls/12/reviews/9/events approves a pull "
-                                         "request in the primary checkout; the approval is the user's: `epc pr ready <n>`")
+                                         "request in the primary checkout; the approval is the user's; run `epc pr ready <n>`")
         self.assert_verdicts([(2, command, cwd) for cwd in (*self.checkouts(), WS, SITE, BARE) for command in (
             "gh api repos/o/r/pulls/12/reviews -f event=APPROVE",
             "gh api /repos/o/r/pulls/12/reviews -f body=ok -f event=Approve",
@@ -1026,7 +1026,7 @@ class RuleTest(unittest.TestCase):
     def test_the_guard_blocks_a_gh_api_merge_of_a_pull_request_in_every_checkout_naming_epc_pr_ready(self):
         self.assert_blocked_naming("gh api -X PUT repos/o/r/pulls/12/merge", MAIN,
                                    "gh api repos/o/r/pulls/12/merge merges a pull request in the primary checkout; "
-                                   "the merge is the user's: `epc pr ready <n>`")
+                                   "the merge is the user's; run `epc pr ready <n>`")
         self.assert_blocked_naming("gh api /repos/{owner}/{repo}/pulls/12/merge -f merge_method=squash", BARE,
                                    "gh api /repos/{owner}/{repo}/pulls/12/merge merges a pull request in ")
         self.assert_verdicts([(2, command, cwd) for cwd in (*self.checkouts(), WS, SITE, BARE) for command in (
@@ -1039,12 +1039,12 @@ class RuleTest(unittest.TestCase):
         for query, named in (
                 ('mutation { addPullRequestReview(input: {pullRequestId: "P", event: APPROVE}) { clientMutationId } }',
                  "gh api graphql addPullRequestReview approves a pull request in a task worktree; "
-                 "the approval is the user's: `epc pr ready <n>`"),
+                 "the approval is the user's; run `epc pr ready <n>`"),
                 ('mutation M { submitPullRequestReview(input: {pullRequestReviewId: "R", event: APPROVE}) { '
                  'clientMutationId } }', "gh api graphql submitPullRequestReview approves a pull request in "),
                 ('mutation { mergePullRequest(input: {pullRequestId: "P"}) { clientMutationId } }',
                  "gh api graphql mergePullRequest merges a pull request in a task worktree; "
-                 "the merge is the user's: `epc pr ready <n>`"),
+                 "the merge is the user's; run `epc pr ready <n>`"),
                 ('mutation { enablePullRequestAutoMerge(input: {pullRequestId: "P", mergeMethod: SQUASH}) { '
                  'clientMutationId } }', "gh api graphql enablePullRequestAutoMerge merges a pull request in ")):
             with self.subTest(query=query):
@@ -1359,7 +1359,7 @@ class RuleTest(unittest.TestCase):
         for result in (claude(MAIN, "git status", MAIN, env=dict(ENV, PATH=str(empty))),
                        codex("git status", MAIN, env=dict(ENV, PATH=str(empty)))):
             self.assertEqual(result.returncode, 2, result.stderr)
-            self.assertIn("epc guard: epc is missing from PATH; run `pipx install epicycle`", result.stderr)
+            self.assertIn("epc guard: epc is missing from PATH; install it: pipx install epicycle", result.stderr)
 
     def test_a_cwd_in_a_workspace_that_does_not_exist_takes_the_rules_of_every_checkout(self):
         missing = WS / "missing"

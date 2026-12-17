@@ -1640,7 +1640,7 @@ class ReadyTest(WriteCase):
         self.pull(41, head="feat/b", base="feat/a", draft=True)
         run = self.ready("41", "-R", REPO, ok=False)
         self.assertEqual(run.stderr, "epc pr ready: owner/repo#41 stays as it is: its base feat/a has no open PR: land "
-                                     "a task of owner/repo#12 to open the PR of feat/a; rerun once these clear\n")
+                                     "a task of owner/repo#12 to open the PR of feat/a; run `epc pr ready 41 -R owner/repo` again once these clear\n")
         self.assertTrue(self.host.pulls[REPO][41]["draft"])
         self.assertEqual(self.host.writes, [])
 
@@ -1948,7 +1948,7 @@ class ReadyRecordsTest(ReviewCase):
         git("config", "branch.feat/x.epc-checked", self.start, cwd=self.primary)
         self.assertEqual(self.refused(), f"epc pr ready: owner/repo#13 stays as it is: check.merge passed on "
                                          f"{self.start[:12]}, not the head {head[:12]}: run `epc worktree check feat/x`; "
-                                         "rerun once these clear\n")
+                                         "run `epc pr ready 13` again once these clear\n")
 
     def test_epc_pr_ready_names_the_push_where_the_record_holds_the_local_head_and_the_pr_an_older_one(self):
         self.round()
@@ -2255,8 +2255,8 @@ class ReadyRecordsTest(ReviewCase):
         self.host.edit(REPO, 13, body=f"- Closes #12\n\n{NEEDS}- [ ] **name.** Choose the name\n")
         self.host.check_run(REPO, head, "lint", conclusion="failure", time=T1)
         self.assertEqual(self.refused(), "epc pr ready: owner/repo#13 stays as it is: unchecked under Needs attention: "
-                                         "**name.** Choose the name; checks failed: lint failure; rerun once these "
-                                         "clear\n")
+                                         "**name.** Choose the name; checks failed: lint failure; run `epc pr ready 13` "
+                                         "again once these clear\n")
 
     def pr_body(self):
         """Runs epc pr body 13 with Delivers alone; the PR's body."""

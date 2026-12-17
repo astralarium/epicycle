@@ -382,7 +382,7 @@ def post(session, place, plans, before, repos, rerun, out=sys.stdout, made=None)
             print(f"{issue.reference} posted: {plan.title}", file=out)
         if place is not None:
             todo[epic_name] = ["its lists: run `epc epic refresh " + epic_name + "`"]
-            failing = f"{epic_name}: {todo[epic_name][0]}"
+            failing = f"{epic_name}: its lists"
             epic.refresh(session, *place, repos, out)
     except tracking.Owned:
         raise
@@ -409,16 +409,16 @@ class Patch:
     owner: Optional[str] = None  # the login of the Owner line of the issue it opens (patch_owner); None
 
 
-def landed(ws, name, pull):
+def landed(ws, name, pull, rerun):
     """The newest commit, twelve hex digits, landing the patch's task of the repo name on pull's head
     past its base; origin fetched where the checkout lacks the head. Refuses a patch whose task never
-    landed."""
+    landed. rerun: the command running again once origin holds the head."""
     primary, task = layout.path(ws, name), tracking.patch_task(name)
     if not has_ref(primary, f"{pull.sha}^{{commit}}"):
         git("fetch", "-q", "origin", cwd=primary)
     if not has_ref(primary, f"{pull.sha}^{{commit}}"):
         raise items.Failure(f"{pull.reference}: its head {pull.sha[:12]} is missing from origin of {name}; "
-                            "rerun once origin holds that commit")
+                            f"run `{shlex.join(rerun)}` again once origin holds that commit")
     base = tracking.base_ref(primary, name, pull.base)
     found = [commit for held, commit, _ in tracking.landings(primary, base, pull.head, pull.sha) if held == task]
     if not found:
@@ -434,11 +434,12 @@ def made_from(issue, name, commit):
                for task in (f"{name}#{issue.number}.1", f"{name}#N.1") if task in entries)
 
 
-def patch_of(session, ws, names, ref):
+def patch_of(session, ws, names, ref, rerun):
     """The Patch of the PR ref, an (owner/repo, number). Refuses an issue, a PR by an author
     outside the core trust level, a fork's, a closed one, a branch outside <type>/<slug>, a repo the
     workspace lacks, an open task folder of the patch's task, a branch with another feature issue, a
-    PR naming another feature issue and a patch whose task never landed."""
+    PR naming another feature issue and a patch whose task never landed. rerun: the command
+    running --pr again."""
     pull = session.details(*ref)
     if pull.kind != "pr":
         raise items.Failure(f"{pull.reference} is an issue; --pr takes a patch's open PR")
@@ -462,7 +463,7 @@ def patch_of(session, ws, names, ref):
         decisions = body.held_decisions(pull.body)
     except ValueError as error:
         raise items.Failure(f"{pull.reference}: {error}") from None
-    commit = landed(ws, name, pull)
+    commit = landed(ws, name, pull, rerun)
     issue = tracking.Issues(session, [pull.repo]).feature(pull.head, pull.repo)
     made = issue if issue is not None and made_from(issue, name, commit) else None
     if issue is not None and made is None:
@@ -663,9 +664,9 @@ def main(text, before, files, backlog=False, pull=None, cwd=".", out=sys.stdout)
             raise items.Failure("--pr takes a PR of a workspace's repo; run `epc plan add` inside the workspace")
         session = provider.session_of(host)
         ws = config.load_workspace(root)
-        patch = patch_of(session, ws, names, (pull_repo, pull_number))
         pull_fix = fix_ref(names, (pull_repo, pull_number))
         rerun = [*head, "--pr", pull_fix]
+        patch = patch_of(session, ws, names, (pull_repo, pull_number), rerun)
         if patch.made is not None:
             made_place(session, patch, place, names, pull_fix, rerun)
         else:

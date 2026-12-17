@@ -219,12 +219,13 @@ def with_status(text, reference, task, item, status, verb):
     return held.text()
 
 
-def write(session, issue, edit):
-    """Writes edit into issue's body; whether it wrote."""
+def write(session, issue, edit, rerun):
+    """Writes edit into issue's body; whether it wrote. rerun: the command running again once the host
+    answers."""
     try:
         return session.edit_body(issue.repo, issue.number, edit)
     except provider.HostError as error:
-        raise Failure(f"{issue.reference}: its task lines went unwritten: {error}; rerun") from None
+        raise Failure(f"{issue.reference}: its task lines went unwritten: {error}; run `{rerun}` again") from None
 
 
 def patch_refusal(ws, repo, task):
@@ -252,14 +253,14 @@ def patch_refusal(ws, repo, task):
     return f"{task} is a patch's task, which has no line; {fix}"
 
 
-def task_issue(ws, task):
+def task_issue(ws, task, rerun):
     """(repo, issue number, session, the feature issue, its branch) of the task id task; refuses a
-    patch's task."""
+    patch's task. rerun: the command a read that fails names to run again."""
     repo = task_repo_named(ws, task)
     number = layout.task_issue(task)
     if number == 0:
         raise Failure(patch_refusal(ws, repo, task))
-    return (repo, number, *tracking.feature_issue(ws, repo, number, command=None))
+    return (repo, number, *tracking.feature_issue(ws, repo, number, command=None, rerun=rerun))
 
 
 def feature_repo(ws, text, named, cwd):
@@ -274,6 +275,13 @@ def feature_repo(ws, text, named, cwd):
     return chosen_repos(ws, [here or next(iter(ws.repos))], cwd)[0]
 
 
+def add_command(feature, title, path, after):
+    """The epc task add of feature with the given title, section file path and after, as a fix names it."""
+    flags = [*(["--title", title] if title else []), *(["--file", str(path)] if path else []),
+             *(["--after", str(after)] if after else [])]
+    return "epc task add " + shlex.join([feature, *flags])
+
+
 def add(feature, title, path=None, after=None, cwd=None, out=sys.stdout):
     """Lists a new Planned task on the feature issue feature names, an item or its branch, with
     its section of the file at path; prints the task. The exit status."""
@@ -284,7 +292,8 @@ def add(feature, title, path=None, after=None, cwd=None, out=sys.stdout):
     named = item_of(feature)
     repo = feature_repo(ws, feature, named, cwd)
     if named is not None:
-        session, issue, _ = tracking.feature_issue(ws, repo, named[2], named[1] is None, "task add")
+        session, issue, _ = tracking.feature_issue(ws, repo, named[2], named[1] is None, "task add",
+                                                         rerun=add_command(feature, title, path, after))
     else:
         host, own = tracking.served(ws, repo)
         if host is None:
@@ -293,12 +302,13 @@ def add(feature, title, path=None, after=None, cwd=None, out=sys.stdout):
             session = provider.session_of(host)
             issue = tracking.Issues(session, [own]).feature(feature, own)
         except provider.HostError as error:
-            raise Failure(f"the feature issue of {feature} went unread: {error}; rerun once the host answers") from None
+            raise Failure(f"the feature issue of {feature} went unread: {error}; run `{add_command(feature, title, path, after)}` "
+                          "again once the host answers") from None
         if issue is None:
             raise Failure(f"{feature} has no feature issue in {own}: a patch's one task is "
                           f"{tracking.patch_task(repo)}; {tracking.patch_fix(ws, repo, feature)}")
     edit = Edit(None, added, issue.reference, repo, issue.number, title, section, after)
-    write(session, issue, edit)
+    write(session, issue, edit, add_command(feature, title, path, after))
     print(edit.result[0], file=out)
     return 0
 
@@ -310,9 +320,11 @@ def edit(task, title=None, path=None, cwd=None, out=sys.stdout):
     title = title_of(title) if title is not None else None
     section = section_text(path) if path is not None else None
     ws = worktree.load(cwd)
-    _, _, session, issue, _ = task_issue(ws, task)
+    again = "epc task edit " + shlex.join([task, *(["--title", title] if title is not None else []),
+                                           *(["--file", str(path)] if path is not None else [])])
+    _, _, session, issue, _ = task_issue(ws, task, again)
     item = tracking.fix_item(ws, issue)
-    wrote = write(session, issue, Edit(None, edited, issue.reference, task, item, title, section))
+    wrote = write(session, issue, Edit(None, edited, issue.reference, task, item, title, section), again)
     print(f"{issue.reference} task {task}: {'edited' if wrote else 'already as given'}", file=out)
     return 0
 
@@ -334,10 +346,12 @@ def blocker(item, task, issue):
 def block(task, item, cwd=None, out=sys.stdout):
     """Sets the status of task's line `Blocked by <item>`. The exit status."""
     ws = worktree.load(cwd)
-    _, _, session, issue, _ = task_issue(ws, task)
+    again = shlex.join(["epc", "task", "block", task, item])
+    _, _, session, issue, _ = task_issue(ws, task, again)
     status = BLOCKED + blocker(item, task, issue)
     item = tracking.fix_item(ws, issue)
-    wrote = write(session, issue, Edit(None, with_status, issue.reference, task, item, status, "block"))
+    wrote = write(session, issue, Edit(None, with_status, issue.reference, task, item, status, "block"),
+                  again)
     print(f"{issue.reference} task {task}: {status}" + ("" if wrote else ", already"), file=out)
     return 0
 
@@ -346,7 +360,7 @@ def unblock(task, cwd=None, out=sys.stdout):
     """Sets the status of task's blocked line In progress where the workspace holds its task
     branch, else Planned. The exit status."""
     ws = worktree.load(cwd)
-    repo, _, session, issue, branch = task_issue(ws, task)
+    repo, _, session, issue, branch = task_issue(ws, task, f"epc task unblock {task}")
     item = tracking.fix_item(ws, issue)
     held = has_ref(layout.path(ws, repo), f"refs/heads/{task_branch(branch, task)}")
     status = tracking.started(branch, task) if held else "Planned"
@@ -357,7 +371,7 @@ def unblock(task, cwd=None, out=sys.stdout):
             raise ValueError(f"{task} reads {found[3]}, no Blocked by; nothing to unblock")
         return with_status(text, issue.reference, task, item, status, "unblock")
 
-    write(session, issue, Edit(None, unblocked))
+    write(session, issue, Edit(None, unblocked), f"epc task unblock {task}")
     print(f"{issue.reference} task {task}: {status}", file=out)
     return 0
 
@@ -388,7 +402,7 @@ def start_issue(ws, repo, task, branch):
         session, issue, titled = tracking.feature_issue(ws, repo, layout.task_issue(task), command=None)
     except tracking.Unread as error:
         if branch is None:
-            rerun = "rerun once the host answers, or " if error.host else ""
+            rerun = f"run `epc task start {task}` again once the host answers, or " if error.host else ""
             raise Failure(f"{error.reference} went unread: {error.reason}; {rerun}run "
                           f"`epc task start {task} <feature branch>`") from None
         print(unread_note(error, task, f"{task} goes on {branch}", f"epc task start {task} {shlex.quote(branch)}",
@@ -420,7 +434,7 @@ def waits_for(lines, task):
                 text.append(lines[below].strip())
                 below += 1
             return [part.strip() for part in " ".join(text).split(",")
-                    if part.strip() and part.strip().lower() not in NO_WAITS]
+                    if part.strip() and part.strip().rstrip(".").lower() not in NO_WAITS]
     return []
 
 
@@ -812,7 +826,7 @@ def cancel(task, reason, branch=None, cwd=None, out=sys.stdout):
     if layout.task_issue(task) == 0:
         return cancel_patch(ws, repo, task, reason, branch, out)
     rerun = cancel_command(task, branch, reason)
-    session, issue, titled = tracking.feature_issue(ws, repo, layout.task_issue(task), command=None)
+    session, issue, titled = tracking.feature_issue(ws, repo, layout.task_issue(task), command=None, rerun=rerun)
     titled_refusal(issue, task, titled, branch)
     item = tracking.fix_item(ws, issue)
     status = CANCELLED + reason
@@ -828,7 +842,7 @@ def cancel(task, reason, branch=None, cwd=None, out=sys.stdout):
     if rank == tracking.CANCELLED:
         print(f"{issue.reference} task {task}: {held}, already", file=out)
         return 0
-    wrote = write(session, issue, Edit(None, struck, issue.reference, task, item, status))
+    wrote = write(session, issue, Edit(None, struck, issue.reference, task, item, status), rerun)
     print(f"{issue.reference} task {task}: {status}" + ("" if wrote else ", already"), file=out)
     return 0
 
@@ -838,10 +852,11 @@ def cancel_command(task, branch, reason):
     return f"epc task cancel {task} " + shlex.join([*([branch] if branch else []), "--reason", reason])
 
 
-def patch_pull(ws, repo, branch):
+def patch_pull(ws, repo, branch, rerun):
     """(the session, the patch's PR of branch closed unmerged) in ws's repo; (None, None) where its
     origin has no provider, (session, None) where it has no PR. Refuses PRs gone unread, a branch
-    with a feature issue and an open or merged PR."""
+    with a feature issue and an open or merged PR. rerun: the command running again once the host
+    answers."""
     host, own = tracking.served(ws, repo)
     if host is None:
         return None, None
@@ -853,7 +868,8 @@ def patch_pull(ws, repo, branch):
         pulls = [pull for pull in session.head_pulls(own, branch) if membership.feature_named(pull) is None]
         pull = membership.patch_pull(session, pulls, head)
     except provider.HostError as error:
-        raise Failure(f"the PRs of {branch} went unread: {error}; rerun once the host answers") from None
+        raise Failure(f"the PRs of {branch} went unread: {error}; run `{rerun}` again once the host "
+                      "answers") from None
     if issue is not None:
         raise Failure(f"{branch} has the feature issue {issue.reference}, which holds its tasks; run "
                       "`epc task cancel <task> --reason <text>`")
@@ -873,7 +889,7 @@ def cancel_patch(ws, repo, task, reason, branch, out):
     alone. The exit status."""
     branch = branch or worktree.task_feature(ws, repo, task, f"epc task cancel {task} <branch> --reason <text>")
     rerun = cancel_command(task, branch, reason)
-    session, pull = patch_pull(ws, repo, branch)
+    session, pull = patch_pull(ws, repo, branch, rerun)
     dropping = worktree.discarding(ws, repo, branch, rerun, None if pull else task)
     if pull is not None:
         items.comment_reason(session, pull, reason, rerun, out)
@@ -895,7 +911,8 @@ def view(task, branch=None, cwd=None, out=sys.stdout):
         else:
             lines = feature_view(ws, repo, task, branch)
     except provider.HostError as error:
-        raise Failure(f"{error}; rerun once the host answers") from None
+        raise Failure(f"{error}; run `{shlex.join(['epc', 'task', 'view', task, *([branch] if branch else [])])}` "
+                      "again once the host answers") from None
     print("\n".join(lines), file=out)
     return 0
 
@@ -904,7 +921,9 @@ def feature_view(ws, repo, task, branch):
     """The lines of task's context: its line, feature, base, waits, worktree, branch and range, section,
     task review rounds, and the feature's and the epic's Decisions."""
     from . import review
-    session, issue, titled = tracking.feature_issue(ws, repo, layout.task_issue(task), command=None, closed=True)
+    session, issue, titled = tracking.feature_issue(ws, repo, layout.task_issue(task), command=None, closed=True,
+                                                    rerun=shlex.join(["epc", "task", "view", task,
+                                                                      *([branch] if branch else [])]))
     titled_refusal(issue, task, titled, branch)
     fix = tracking.fix_item(ws, issue)
     try:

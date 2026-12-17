@@ -98,7 +98,7 @@ class TaskStartWaitsTest(TaskWaitsCase):
         self.starts()
 
     def test_waits_for_reads_a_value_of_none_or_nothing_in_any_case_as_no_waits_and_keeps_a_named_task(self):
-        for value in ("none", "None", "NOTHING", "nothing"):
+        for value in ("none", "None", "NOTHING", "nothing", "None.", "nothing."):
             with self.subTest(value=value):
                 lines = ["## repo#12.3 Third", "", f"- **Waits for**: {value}"]
                 self.assertEqual(tasks.waits_for(lines, "repo#12.3"), [])

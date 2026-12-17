@@ -221,7 +221,7 @@ class CloneTest(unittest.TestCase):
             with self.subTest(cwd=str(cwd.relative_to(self.outside)), args=args[1:]):
                 before = snapshot(ws)
                 self.assertRegex(self.refused(*args, cwd=cwd),
-                                 rf"^epc clone: .*; run `epc repo add {re.escape(str(other))}`( there| in that workspace)?\n$")
+                                 rf"^epc clone: .*; run `epc repo add {re.escape(str(other))}`( there| in this workspace)?\n$")
                 self.assertEqual(snapshot(ws), before)
 
     def test_epc_init_builds_an_empty_workspace_with_its_pin_and_harness(self):

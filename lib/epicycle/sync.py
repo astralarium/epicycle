@@ -29,6 +29,7 @@ checkout. A failure is reported and the rest runs, the failures closing the run 
 line, exiting 1, with the fixes they name; a refused folder stays.
 """
 
+import shlex
 import shutil
 import subprocess
 import sys
@@ -78,7 +79,7 @@ def update_primary(primary):
                               cwd=primary, capture_output=True, text=True, env=config.project_env())
     if upstream.returncode != 0:
         return [f"the primary checkout {primary} tracks no branch; run "
-                f"`git -C {primary} branch --set-upstream-to origin/<default branch>`"]
+                f"`git -C {shlex.quote(str(primary))} branch --set-upstream-to origin/<default branch>`"]
     try:
         before = git("rev-parse", "HEAD", cwd=primary)
         git("merge", "-q", "--ff-only", "@{upstream}", cwd=primary)

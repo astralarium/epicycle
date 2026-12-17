@@ -638,8 +638,9 @@ class WorktreeTakeTest(WorktreeTestCase):
         primary = ws / "main" / "app"
         self.assertEqual(self.refused("feat/x", "--take", cwd=ws),
                          f"epc worktree add: feat/x and origin/feat/x diverged: feat/x holds {head[:12]}, which "
-                         f"origin's lacks; the user keeps them on a branch and moves feat/x back: git -C {primary} "
-                         f"branch feat/x-local feat/x, then git -C {feature} reset --keep origin/feat/x; their change "
+                         f"origin's lacks; the user runs `git -C {primary} "
+                         f"branch feat/x-local feat/x` to keep them, then `git -C {feature} reset --keep origin/feat/x` "
+                         "to move feat/x back; their change "
                          "lands again through a task\n")
         self.assertEqual(self.head("HEAD", feature), head)
 
@@ -652,9 +653,9 @@ class WorktreeTakeTest(WorktreeTestCase):
         self.push_commit("app", "feat/x")
         self.assertEqual(self.refused("feat/x", "--take", cwd=ws),
                          f"epc worktree add: feat/x and origin/feat/x diverged: feat/x holds {local[:12]}, which "
-                         f"origin's lacks; the user keeps them on a branch and moves feat/x back: git -C {primary} "
-                         f"branch feat/x-local feat/x, then git -C {primary} branch -f feat/x origin/feat/x; their "
-                         "change lands again through a task\n")
+                         f"origin's lacks; the user runs `git -C {primary} "
+                         f"branch feat/x-local feat/x` to keep them, then `git -C {primary} branch -f feat/x "
+                         "origin/feat/x` to move feat/x back; their change lands again through a task\n")
         self.assertFalse((ws / "feat-x").exists())
 
     def test_epc_worktree_add_take_refuses_to_fast_forward_a_feature_worktree_holding_uncommitted_changes(self):
@@ -1775,8 +1776,9 @@ class TaskLandingTest(WorktreeTestCase):
         stderr = self.finish("app#1.1", "feat/x", "-m", "feat: land the work", ok=False).stderr
         self.assertEqual(len(stderr.splitlines()), 1, stderr)
         self.assertIn(f"feat/x and origin/feat/x diverged: feat/x holds {local[:12]}, which origin's lacks; the user "
-                      f"keeps them on a branch and moves feat/x back: git -C {ws / 'main' / 'app'} branch feat/x-local "
-                      f"feat/x, then git -C {feature} reset --keep origin/feat/x; their change lands again through a task",
+                      f"runs `git -C {ws / 'main' / 'app'} branch feat/x-local feat/x` to keep them, then "
+                      f"`git -C {feature} reset --keep origin/feat/x` to move feat/x back; their change lands again "
+                      "through a task",
                       stderr)
         self.kept(ws, feature, checkout, local)
 
@@ -2242,9 +2244,9 @@ class MergeTest(WorktreeTestCase):
         self.push_commit("app")
         stderr = self.merge("feat/x", ok=False).stderr
         self.assertEqual(len(stderr.splitlines()), 1, stderr)
-        self.assertIn(f"feat/x holds {local[:12]}, which origin's lacks; the user keeps them on a branch and moves "
-                      f"feat/x back: git -C {ws / 'main' / 'app'} branch feat/x-local feat/x, then git -C {feature} "
-                      "reset --keep origin/feat/x", stderr)
+        self.assertIn(f"feat/x holds {local[:12]}, which origin's lacks; the user runs "
+                      f"`git -C {ws / 'main' / 'app'} branch feat/x-local feat/x` to keep them, then `git -C {feature} "
+                      "reset --keep origin/feat/x` to move feat/x back", stderr)
         self.assertEqual(self.head("HEAD", feature), local)
         self.assertFalse((ws / ".tasks").exists())
 
