@@ -29,9 +29,16 @@ Deliverables describe the current state; history lives in git.
 That covers names, comments and output labels too: name things for what they are now,
 with no draft numbers, review rounds or "old"/"candidate" variants.
 Guides and skills say what to do and where to look;
-how a mechanism works lives in its code and header comment.
+how a mechanism works lives in its code and doc comments.
 Help, usage text, messages, docs and plans give the essentials for use.
 An error message is one line: what failed and the fix.
+
+Write committed prose in semantic lines: each sentence starts a line.
+A sentence past 100 columns, its indentation included, breaks after a clause.
+An edit rebreaks its own sentence alone.
+Front matter, between its opening `---` lines, keeps each field on one line:
+the harness reads a field from its one line.
+The rule covers Markdown outside fenced blocks and tables, and doc comments.
 
 ### Comments
 
@@ -201,7 +208,9 @@ The guard catches an agent's plausible mistakes; a false positive costs more tha
 deliberate evasion is out of scope.
 Rules every agent needs go in the `conventions` block, which every agent and subagent loads;
 role rules go in the agent files.
+Each import statement imports one name.
 Test names state the behaviour as a sentence.
+A test of prose pins the fewest words stating its fact, its whitespace normalised.
 Tests build throwaway repositories from `tests/fixtures/` in a temporary directory.
 
 ## Commits

@@ -425,6 +425,29 @@ class DeliveryModelTest(unittest.TestCase):
         self.assertIn("Check too the conventions block's rules working around a habit of current models: "
                       "- Waiting on background work", releases)
 
+    def test_the_conventions_block_states_that_each_sentence_of_committed_prose_starts_a_line(self):
+        self.assertIn("Write committed prose in semantic lines: each sentence starts a line.", self.block)
+
+    def test_the_conventions_block_states_that_a_sentence_past_100_columns_breaks_after_a_clause(self):
+        self.assertIn("A sentence past 100 columns, its indentation included, breaks after a clause.", self.block)
+
+    def test_the_conventions_block_states_that_an_edit_rebreaks_its_own_sentence_alone(self):
+        self.assertIn("An edit rebreaks its own sentence alone.", self.block)
+
+    def test_the_conventions_block_states_that_front_matter_keeps_each_field_on_one_line(self):
+        self.assertIn("Front matter, between its opening `---` lines, keeps each field on one line:", self.block)
+
+    def test_the_conventions_block_places_how_a_mechanism_works_in_its_code_and_doc_comments(self):
+        self.assertIn("how a mechanism works lives in its code and doc comments.", self.block)
+
+    def test_the_kits_agents_md_states_that_each_import_statement_imports_one_name(self):
+        agents = " ".join((ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
+        self.assertIn("Each import statement imports one name.", agents)
+
+    def test_the_kits_agents_md_states_that_a_test_of_prose_pins_the_fewest_words_stating_its_fact(self):
+        agents = " ".join((ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
+        self.assertIn("A test of prose pins the fewest words stating its fact, its whitespace normalised.", agents)
+
     def test_the_conventions_block_says_plain_gh_pr_view_and_gh_issue_view_print_every_authors_text_unlabelled(self):
         host = " ".join(section_text(CONVENTIONS, "### The host").split())
         self.assertIn("Plain `gh pr view` and `gh issue view` print every author's text unlabelled.", host)
