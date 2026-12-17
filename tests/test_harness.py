@@ -167,7 +167,7 @@ class HarnessTest(unittest.TestCase):
     def assert_warned_once(self, result, error):
         self.assertEqual(result.returncode, 0, result.stderr)
         line, = result.stderr.splitlines()
-        self.assertRegex(line, rf"^epc guard: .*{error}.*; the guard passes until it is fixed$")
+        self.assertRegex(line, rf"^epc guard: .*{error}.*; the guard passes until the error is fixed$")
 
     def test_epc_guard_passes_git_stash_with_one_warning_line_where_the_workspace_pins_a_version_whose_folder_is_missing(self):
         ws = self.workspace()
@@ -493,6 +493,20 @@ class HarnessTest(unittest.TestCase):
         self.assertIn(bare, data["hooks"]["PreToolUse"])
         self.assertTrue(harness.has_hook(data, harness.GUARD))
 
+    def test_epc_install_over_settings_holding_the_guard_hook_leaves_one_guard_hook_of_the_bash_matcher(self):
+        ws = self.workspace()
+        self.epc("install", cwd=ws)
+        for rel in (harness.CLAUDE_SETTINGS, harness.CODEX_HOOKS):
+            with self.subTest(rel):
+                data = json.loads((ws / rel).read_text())
+                self.assertEqual([h["command"] for e in data["hooks"]["PreToolUse"] if e["matcher"] == "Bash"
+                                  for h in e["hooks"]], [harness.GUARD])
+
+    def test_the_guard_hook_holds_the_frozen_text_every_kit_version_writes(self):
+        self.assertEqual(harness.GUARD,
+                         'command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing from PATH; install it: '
+                         'pipx install epicycle" >&2; exit 2; }; exec epc guard')
+
     def test_the_harness_links_a_primarys_own_skill_whose_link_opens_dot_dot_slash_dot_dot_slash_epicycle_as_it_links_any_entry(self):
         ws = self.workspace(files={".epicycle/skills/own-skill/SKILL.md": "# Own skill\n",
                                    ".claude/skills/own-skill": "->../../.epicycle/skills/own-skill"})
@@ -516,7 +530,7 @@ class HarnessTest(unittest.TestCase):
         (ws / ".claude/skills").symlink_to("../.epicycle/skills")
         out = self.epc("install", cwd=ws).stdout
         self.assertEqual(os.readlink(ws / ".claude/skills"), "../.epicycle/skills")
-        self.assertIn("epc: .claude/skills is a link; the harness leaves it as it is and writes nothing under it\n", out)
+        self.assertIn("epc: .claude/skills is a link; the harness writes nothing under .claude/skills\n", out)
         self.assertEqual(list((ws / ".epicycle/skills").iterdir()), [])
 
     def test_the_workspace_block_leaves_out_an_import_the_users_text_holds(self):

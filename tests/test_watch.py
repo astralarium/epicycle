@@ -1177,8 +1177,8 @@ class WatchTest(unittest.TestCase):
         env.update(self.host.env(token=""), PATH="/nonexistent")
         run = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "epc"), "watch"], cwd=self.ws, env=epc_env(env),
                              capture_output=True, text=True, timeout=30)
-        self.assertEqual((run.returncode, run.stderr), (1, "epc watch: no GitHub token; set GH_TOKEN or run gh auth "
-                                                           "login\n"))
+        self.assertEqual((run.returncode, run.stderr), (1, "epc watch: no GitHub token; set GH_TOKEN or run `gh auth "
+                                                           "login`\n"))
 
 
 if __name__ == "__main__":

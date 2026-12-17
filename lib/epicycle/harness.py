@@ -38,6 +38,7 @@ entry among them.
 import json
 import os
 import re
+import shlex
 from pathlib import Path
 
 from . import check, config, hooks, launcher, layout, lock
@@ -112,7 +113,7 @@ WORKSPACE_ASK = ASK + tuple(f"{tool}(/**/epicycle.json)" for tool in ("Edit", "W
 LINKS = {".claude/skills": ("skills", ""), ".agents/skills": ("skills", ""), ".claude/agents": ("agents", ".md")}
 CODEX_AGENTS = ".codex/agents"
 # First line of each Codex agent epc writes; a file opening otherwise is the project's own.
-CODEX_HEADER = "# Written by epc from {source}; epc install and update rewrite it.\n"
+CODEX_HEADER = "# Written by epc from {source}; `epc install` and `epc update` rewrite the file.\n"
 CODEX_MARK = CODEX_HEADER.split("{")[0]
 IGNORES = (".ignore", ".gitignore")
 IGNORED = ".tasks/"
@@ -410,7 +411,7 @@ class Harness:
         """Unlinks path, a link or a Codex agent the harness wrote."""
         rel = self.rel(path)
         if self.dry:
-            self.stale.append(f"{rel} is stale; the harness removes it")
+            self.stale.append(f"{rel} is stale")
         else:
             path.unlink()
         self.changed.append(rel)
@@ -503,8 +504,8 @@ class Harness:
             if at == self.root:
                 continue
             if at.is_symlink() or (at.exists() and not at.is_dir()):
-                self.note(f"{self.rel(at)} is a {'link' if at.is_symlink() else 'file'}; the harness leaves it "
-                          "as it is and writes nothing under it")
+                self.note(f"{self.rel(at)} is a {'link' if at.is_symlink() else 'file'}; the harness writes nothing "
+                          f"under {self.rel(at)}")
                 return None
         return folder
 
@@ -686,7 +687,7 @@ class Harness:
             try:
                 folder.mkdir(parents=True, exist_ok=True)
             except OSError as error:
-                self.note(f"cannot create the lock folder {folder}: {error.strerror or error}; create it")
+                self.note(f"cannot create the lock folder {folder}: {error.strerror or error}; run `mkdir -p {shlex.quote(str(folder))}`")
         path = self.root / CLAUDE_SETTINGS
         if self.folder(str(Path(CLAUDE_SETTINGS).parent)) is not None and self.writable(path):
             text, data = read_json(path, CLAUDE_SETTINGS)

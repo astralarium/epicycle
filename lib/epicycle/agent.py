@@ -51,10 +51,10 @@ RENEW = 300
 USER_CONFIG = "agent.json"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 # The fix where the agents have no app.
-SETUP = "run epc agent setup, or in a cloud environment set the secrets EPICYCLE_APP and EPICYCLE_APP_KEY"
+SETUP = "run `epc agent setup`, or in a cloud environment set the secrets EPICYCLE_APP and EPICYCLE_APP_KEY"
 NO_APP = f"no agents' app; {SETUP}"
 # The fix, after the app's, of an agent session without the user's token.
-READS = "or run gh auth login for host reads"
+READS = "or run `gh auth login` for host reads"
 # The gh commands running locally alone, beside guard.GH_LOCAL's groups.
 GH_LOCAL = {"version", "help", "completion"}
 # The refusal of each host write a Tokens refused in this process, in order.
@@ -75,10 +75,10 @@ NEW_APP = "https://github.com/settings/apps/new"
 # The local page's path GitHub redirects to with the code.
 CALLBACK = "/callback"
 SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
-AGAIN = "run epc agent setup again"
+AGAIN = "run `epc agent setup` again"
 # The user's apps on GitHub.
 APPS = "https://github.com/settings/apps"
-OPENSSL = "signing the app's token needs openssl; install it on PATH"
+OPENSSL = "signing the app's token needs openssl; install openssl on PATH"
 
 
 class Failure(config.ConfigError):
@@ -176,28 +176,28 @@ def find_app(root, data):
         if not app.isdigit() or not text.strip():
             raise Failure("EPICYCLE_APP takes the app's ID and EPICYCLE_APP_KEY its private key's text; set both")
         return App(int(app), key_text=text, place=(
-            "EPICYCLE_APP", "set EPICYCLE_APP and EPICYCLE_APP_KEY to an existing app's, or run epc agent setup "
-                            "and set them to the new app's"))
+            "EPICYCLE_APP", "set EPICYCLE_APP and EPICYCLE_APP_KEY to an existing app's, or run `epc agent setup` "
+                            "and set both to the new app's"))
     entry = data.get("agent")
     if entry is not None:
         return App(entry["app"], key_path(entry["key"], root), place=(
             f"the agent field of {Path(root) / config.CONFIG}",
-            "correct that field, or run epc agent setup and set the field to the new app"))
+            "correct that field, or run `epc agent setup` and set the field to the new app"))
     path = user_config()
     if not path.is_file():
         raise NoApp(NO_APP)
-    fix = "fix it, or delete it and run epc agent setup"
+    fix = "fix the file, or delete the file and run `epc agent setup`"
     try:
         entry = json.loads(path.read_text(encoding="utf-8"))
     except ValueError as error:
-        raise Failure(f"{path} is no valid JSON: {error}; fix its JSON, or delete it and run epc agent setup")
+        raise Failure(f"{path} is no valid JSON: {error}; fix its JSON, or delete the file and run `epc agent setup`")
     except OSError as error:
         raise Failure(f"cannot read {path}: {error.strerror}; {fix}")
     problems = config.agent_problems(entry, "")
     if problems:
         raise Failure(f"{path}: {'; '.join(problems)}; {fix}")
     return App(entry["app"], key_path(entry["key"], path.parent),
-               place=(path, "correct its app and key, or delete it and run epc agent setup"))
+               place=(path, "correct its app and key, or delete the file and run `epc agent setup`"))
 
 
 def default_repo(cwd, data):
@@ -231,13 +231,13 @@ def key_problem(app):
     try:
         mode = stat.S_IMODE(path.stat().st_mode)
         if mode & 0o177:
-            return f"the app's key {path} has mode {mode:o}, wider than 600; run chmod 600 {path}"
+            return f"the app's key {path} has mode {mode:o}, wider than 600; run `chmod 600 {shlex.quote(str(path))}`"
         with open(path, "rb"):
             pass
     except FileNotFoundError:
-        return f"the app's key {path} is missing; restore it, or run epc agent setup for a new app"
+        return f"the app's key {path} is missing; restore the key, or run `epc agent setup` for a new app"
     except OSError as error:
-        return f"cannot read the app's key {path}: {error.strerror or error}; make it readable at mode 600"
+        return f"cannot read the app's key {path}: {error.strerror or error}; make the key readable at mode 600"
     return None
 
 
@@ -277,7 +277,7 @@ def jwt(app):
     if run.returncode != 0:
         last = (run.stderr.decode(errors="replace").strip().splitlines() or [f"exited {run.returncode}"])[0]
         raise Failure(f"openssl cannot sign with the app's key {source}: {last}; give the app's private key, or run "
-                      "epc agent setup for a new app")
+                      "`epc agent setup` for a new app")
     return f"{signed}.{encoded(run.stdout)}"
 
 
@@ -387,7 +387,7 @@ def mint(app, repo):
         if error.status != 404:
             raise failed(error, f"installation for {repo}") from None
         slug = app_entry(app, session)["slug"]
-        raise NotInstalled(f"the agents' app {slug} is not installed on {repo}; install it at "
+        raise NotInstalled(f"the agents' app {slug} is not installed on {repo}; install the app at "
                            f"{install_page(slug)}") from None
     try:
         data = session.get(f"{base}/app/installations/{installation['id']}/access_tokens", method="POST")[0]
@@ -624,8 +624,8 @@ def doctor(cwd, repos):
     with contextlib.suppress(OSError):
         mode = stat.S_IMODE(folder.stat().st_mode)
         if mode & 0o077:
-            problems.append(f"the agents' config folder {folder} has mode {mode:o}, wider than 700; run chmod 700 "
-                            f"{folder}")
+            problems.append(f"the agents' config folder {folder} has mode {mode:o}, wider than 700; run "
+                            f"`chmod 700 {shlex.quote(str(folder))}`")
     if shutil.which("openssl") is None:
         problems.append(OPENSSL)
     if problems:
@@ -664,7 +664,7 @@ def installed(session, repo):
 
 def not_installed(slug, repos):
     """The line naming repos, the installation of the app slug leaves out, and the install page."""
-    return f"the agents' app {slug} is not installed on {repos}; install it at {install_page(slug)}"
+    return f"the agents' app {slug} is not installed on {repos}; install the app at {install_page(slug)}"
 
 
 def uninstalled(cwd, repos):
@@ -846,12 +846,12 @@ def setup(name):
         entry = json.dumps({"app": number, "key": str(key)})
         print(f"Your default app stays the one in {path}.")
         print(f"To use this app in a workspace, add \"agent\": {entry} to its epicycle.json.")
-        print(f"To use it in a cloud environment, set the secrets EPICYCLE_APP={number} and EPICYCLE_APP_KEY "
+        print(f"To use this app in a cloud environment, set the secrets EPICYCLE_APP={number} and EPICYCLE_APP_KEY "
               "to the key's text.")
     else:
         print(f"Set as your default app in {path}.")
     import webbrowser
-    print(f"Install it on the workspace's repos: {install_page(slug)}")
+    print(f"Install the app on the workspace's repos: {install_page(slug)}")
     webbrowser.open(install_page(slug))
     return 0
 

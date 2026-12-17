@@ -169,7 +169,7 @@ with its fix, and one naming those its token cannot read; these lines leave its 
 | Automatically delete head branches on | `epc sync` removes merged features; GitHub retargets a stacked PR to its merged base's base |
 | The default branch protected: a pull request before merging, force pushes and deletion blocked, admins included | every change reaches it through a PR the user merges |
 | Its CI checks required, by a ruleset or the branch protection | each check a PR gets, read from the head of the PR last merged into the default branch, passes before a merge |
-| One approval required by the ruleset `agent limits`, of the last push too and dismissed by a new push, the repository admin role its one bypass actor | approve and merge the agents' PRs; merge your own PRs through the bypass |
+| One approval required by the ruleset `agent limits`, of the last push too, dismissed by a new push and with the extra approval for unattributed changes off, the repository admin role its one bypass actor | approve and merge the agents' PRs; merge your own PRs through the bypass |
 | No Actions secret a workflow on another branch reads | the agents' bot pushes branches, whose workflows run |
 | Actions approving no pull request: Allow GitHub Actions to create and approve pull requests off | a workflow on a branch the bot pushed approves as another account |
 

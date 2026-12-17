@@ -45,7 +45,7 @@ A plan holds, in order:
      a shared file alone is no dependence, and a change in a separate file can be one.
    - A task that builds on another's work, in its feature or another, lists that task in its Waits
      for; each task's Waits for holds the named tasks of each point its feature's `Depends on`
-     sets for it.
+     sets for it. A task waiting for nothing omits its Waits for line.
    - Another orchestrator's `epc task edit` shows in no state the host holds: weigh that when you
      pick a point in a feature another orchestrator owns.
 4. Open questions: the user's decisions alone, each with a recommendation.

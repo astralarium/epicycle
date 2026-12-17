@@ -349,7 +349,14 @@ class GitHub:
                          "in Settings > Branches, or give the rules by a ruleset")
     RULESET_BYPASS = f"lets its ruleset's bypass list skip the rules; empty the bypass list in {RULESETS}"
     # Why a setting the token cannot read is unread.
-    ADMIN_READ = "a token with admin access reads them"
+    ADMIN_READ = "a token with admin access reads these settings"
+    # Why a setting is unread where the host answers 403 "Upgrade to ..." for an API the repo's plan lacks.
+    PLAN_LACKS = "the repository's plan lacks the API; upgrade the plan or make the repository public"
+    @staticmethod
+    def plan_lacks(error):
+        """Whether a HostError is the host's 403 for an API the repo's plan lacks."""
+        return error.status == 403 and "upgrade to" in error.detail.lower()
+
     # The parameters of the ruleset rule pull_request the kit creates: a PR, no review required.
     PULL_REQUEST = {"required_approving_review_count": 0, "dismiss_stale_reviews_on_push": False,
                     "require_code_owner_review": False, "require_last_push_approval": False,
@@ -371,7 +378,8 @@ class GitHub:
     ADMIN_ROLE = {"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}
     # The line of a default branch without an approval rule; {bypass} words the bypass list it asks for.
     AGENT_LIMITS = ("holds no rule requiring an approval of a PR's last push that the repository admin role alone "
-                    "bypasses; require one approval, of the last push too and dismissed by a new push, by a ruleset "
+                    "bypasses; require one approval, of the last push too, dismissed by a new push and with the extra approval for "
+                    "unattributed changes off, by a ruleset "
                     "{bypass} in " + RULESETS)
     # The fields of a ruleset a PUT replaces.
     RULESET_FIELDS = ("name", "target", "enforcement", "bypass_actors", "conditions", "rules")
@@ -397,10 +405,10 @@ class GitHub:
 
     def ruleset_fixes(self, ruleset):
         """What making a ruleset answer apply to the default branch changes, as words."""
-        fixes = [] if ruleset.get("enforcement") == "active" else ["enable it"]
+        fixes = [] if ruleset.get("enforcement") == "active" else ["enable the ruleset"]
         if ruleset.get("target", "branch") != "branch" \
                 or "conditions" in ruleset and not self.includes_default(ruleset):
-            fixes.append("add the default branch to it")
+            fixes.append("add the default branch to the ruleset's targets")
         return fixes
 
     def ruleset_change(self, repo, branch, wanted, named, gives):
@@ -424,14 +432,16 @@ class GitHub:
 
     def approves(self, rule):
         """Whether a rule of a rules answer is an approval rule: a pull_request rule requiring one approval
-        or more, of the last push too, dismissed by a new push."""
+        or more, of the last push too, dismissed by a new push, with the extra approval for unattributed
+        changes off."""
         parameters = rule.get("parameters") if rule.get("type") == "pull_request" else None
         if not isinstance(parameters, dict):
             return False
         count = parameters.get("required_approving_review_count")
         return isinstance(count, int) and not isinstance(count, bool) and count >= 1 \
             and parameters.get("require_last_push_approval") is True \
-            and parameters.get("dismiss_stale_reviews_on_push") is True
+            and parameters.get("dismiss_stale_reviews_on_push") is True \
+            and parameters.get("require_extra_approval_for_unattributed_changes") is not True
 
     def merged_ruleset(self, existing, wanted):
         """The ruleset answer existing with wanted's rules: a rule type it lacks added, required check
@@ -675,7 +685,7 @@ class GitHub:
         besides branch reads, with its fix."""
         where = f" of the environment {environment}" if environment else ""
         reach = "a branch or tag besides " + branch if environment else "any branch"
-        return (f"{repo}'s Actions secret {name}{where} is readable by a workflow on {reach}; move it to an "
+        return (f"{repo}'s Actions secret {name}{where} is readable by a workflow on {reach}; move the secret to an "
                 f"environment deploying from {branch} alone")
 
     def secret_names(self, secrets):
@@ -869,8 +879,8 @@ class GitHub:
     def no_token(self):
         """The refusal without the user's token, naming its fix: in an agent session gh's login."""
         if os.environ.get("EPICYCLE_AGENT", "").strip():
-            return f"no {self.name} token; run gh auth login"
-        return f"no {self.name} token; set GH_TOKEN or run gh auth login"
+            return f"no {self.name} token; run `gh auth login`"
+        return f"no {self.name} token; set GH_TOKEN or run `gh auth login`"
 
     def token(self):
         """The user's token, or None: GH_TOKEN outside an agent session, else `gh auth token`, in an
@@ -1226,7 +1236,7 @@ class Session:
                     raise HostError(f"{url}: malformed answer", 200)
                 required |= found
             except HostError as error:
-                failed = failed or str(error)
+                failed = failed or (self.host.PLAN_LACKS if self.host.plan_lacks(error) else str(error))
         return frozenset(required - {""}), failed
 
     def settings(self, repo, unmanaged=False):
@@ -1369,6 +1379,9 @@ class Session:
         except HostError as error:
             if unprotected and error.status == 404 and "not protected" in error.detail.lower():
                 return {}, None
+            if self.host.plan_lacks(error):
+                unread = Unread(self.host.PLAN_LACKS)
+                return unread, unread
             unread = Unread(self.host.ADMIN_READ if admin and error.status in (403, 404) else str(error))
             return unread, unread
         except (KeyError, TypeError, AttributeError):
@@ -1498,7 +1511,7 @@ class Session:
             return None
         held = [normalised(edit.body) == normalised(written) for edit in edits]
         if True not in held:
-            print(f"epc: {reference}: its body's write stands unchecked: the edit history's first page lacks it",
+            print(f"epc: {reference}: its body's write stands unchecked: the edit history's first page lacks the write",
                   flush=True)
             return None
         newest = held.index(True)

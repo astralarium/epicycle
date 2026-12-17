@@ -451,7 +451,7 @@ class LauncherLockTest(unittest.TestCase):
                                 env=self.env, capture_output=True, text=True, timeout=TIMEOUT)
         self.assertEqual(result.returncode, 75)
         self.assertEqual(result.stderr,
-                         "epc lock: the installed epc holds no check lock; upgrade it: pipx upgrade epicycle\n")
+                         "epc lock: the installed epc holds no check lock; run `pipx upgrade epicycle`\n")
         self.assertFalse(made.exists())
 
     def test_tests_bin_epc_lock_runs_its_command_in_a_turn_of_the_working_trees_launcher(self):

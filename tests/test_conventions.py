@@ -137,12 +137,12 @@ class ConventionBlocksTest(unittest.TestCase):
         agents = (path / "AGENTS.md").read_text()
         (path / "AGENTS.md").write_text(without_blocks(agents).replace(PAIR, ""))
         result = self.epc(path, "doctor", ok=False)
-        self.assertIn(f"epc doctor: main/{path.name}: AGENTS.md holds no conventions block; epc install adds it", result.stderr)
+        self.assertIn(f"epc doctor: main/{path.name}: AGENTS.md holds no conventions block; run `epc install`", result.stderr)
         self.assertIn("epc doctor: the harness's AGENTS.md differs from what the harness writes", result.stderr)
         self.assertIn("epc doctor: 2 failed", result.stderr)
         (path / "AGENTS.md").unlink()
         result = self.epc(path, "doctor", ok=False)
-        self.assertIn("AGENTS.md is missing; epc install creates it holding the conventions block", result.stderr)
+        self.assertIn("AGENTS.md is missing; run `epc install`", result.stderr)
 
     def test_epc_doctor_and_epc_install_name_a_marker_of_a_retired_block_as_any_block_the_kit_lacks(self):
         path = self.installed()

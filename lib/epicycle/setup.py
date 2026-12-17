@@ -90,9 +90,9 @@ REPO_KEYS = ("url", "adopt", "skip_setup")
 # The opening of a plan's closing confirmation.
 CONFIRM = "Show the user this plan; once"
 # The command rerunning --apply, in a line naming no JSON.
-AGAIN = "epc setup --apply with the same JSON on stdin"
+AGAIN = "`epc setup --apply` with the same JSON on stdin"
 # The command a plan's closing names, printed below it.
-PLAN_COMMAND = "the epc setup --apply command below"
+PLAN_COMMAND = "the `epc setup --apply` command below"
 
 # A repo's adoption issue: its title, its adoption task's title and line.
 ISSUE_TITLE = f"`{FEATURE}`: adopt the epicycle workflow"
@@ -110,20 +110,20 @@ INSTALLED = "chore: adopt the epicycle workflow"
 CHECKED = "chore: set the repo's check"
 # The stops at a failing checkout setup and a failing check commit in a task worktree.
 SETUP_FAILED = '{name}\'s checkout setup failed: `{command}` exited {code}. Fix the error or continue with "skip_setup": true'
-HOOK_FAILED = ("{name}: the commit's hook failed (the check or a block); its output is above. Fix it in the task "
-               "worktree {path} and commit, then rerun {again}; or drop check from repos.{name}.adopt")
+HOOK_FAILED = ("{name}: the commit's hook failed (the check or a block); its output is above. Fix the failure in "
+               "the task worktree {path} and commit, then run {again}; or drop check from repos.{name}.adopt")
 # The stop of a repo whose origin holds the feature branch of an earlier adoption.
 STALE_BRANCH = f"{{name}}: origin holds {FEATURE} from an earlier adoption; stopped before {{before}}"
 # The status of a repo holding two or more open adoption issues.
 ISSUES = "open adoption issues {refs}"
 # The stop at repos holding two or more open adoption issues; {refs} names each.
-SEVERAL = (f"{{refs}} are each titled for {FEATURE}; ask the user which adoption stays, close the others, then rerun "
-           "epc setup")
+SEVERAL = (f"{{refs}} are each titled for {FEATURE}; ask the user which adoption stays, close the others, then run "
+           "`epc setup` again")
 # The stop at repos GitHub leaves unread; {reasons} names each and why.
-UNREAD = "{reasons}; rerun epc setup once GitHub answers"
+UNREAD = "{reasons}; run `epc setup` again once GitHub answers"
 # The stop at repos setup converts or adds holding an open adoption issue; {issues} names each.
-ELSEWHERE = ("{issues} {verb} open, begun in another workspace; continue {it} there, or on the user's word close "
-             "{issue}, then rerun epc setup")
+ELSEWHERE = ("{issues} {verb} open, begun in another workspace; continue {which} there, or on the user's word close "
+             "{issue}, then run `epc setup` again")
 # The item the agent raises on the draft PR of a repo whose task holds no check: its name and text.
 NO_CHECK_NAME = "check"
 NO_CHECK_ITEM = "Propose {name}'s check.commit, used to verify each commit"
@@ -157,7 +157,7 @@ NOTHING = "nothing to do"
 
 # A closed PR's text; the user's item reopening it.
 CLOSED_PR = "PR {url} closed unmerged"
-REOPEN_ITEM = "reopen {name}'s PR {url}: gh pr reopen {url}, or tell the agent to end {name}'s adoption"
+REOPEN_ITEM = "run `gh pr reopen {url}`, or tell the agent to end {name}'s adoption"
 
 # A repo's progress at each stage of the adoption, as plain setup names it, each text as Repo.filled takes it.
 PROGRESS = {
@@ -167,7 +167,7 @@ PROGRESS = {
     OPEN: "PR {url} open",
     CLOSED: CLOSED_PR,
     MERGED: "merged, waiting for epc sync",
-    ENDING: "ending; rerun {end}",
+    ENDING: "ending; run `{end}` again",
 }
 # Why a repo of each status takes no adoption, as a refusal names it.
 WHY = {FORK: "{name} is a fork", NO_WRITE: "the gh login holds no write access to {name}",
@@ -178,32 +178,32 @@ WHY = {FORK: "{name} is a fork", NO_WRITE: "the gh login holds no write access t
 SYNC_STEP = "merged; epc sync"
 
 # The closing's step once setup's part is done and each adoption task landed.
-DELIVER = f"run the deliver skill on {FEATURE}; after the merges, run epc setup"
+DELIVER = f"run the deliver skill on {FEATURE}; after the merges, run `epc setup`"
 # The closing's step once setup's part is done while an adoption task waits to land.
 REVIEW_DELIVER = (f"run the deliver skill on {FEATURE} from the review of each adoption task; after the merges, run "
-                  "epc setup")
+                  "`epc setup`")
 
 # setup's modes beside --end: plain, --plan, --apply.
 ASK, PLAN, APPLY = "ask", "plan", "apply"
 # Plain setup's closing: with questions; the command each of its other closings runs.
-ASK_LINE = "Ask the user all of them in one message, then run epc setup --plan with the answers as JSON on stdin."
-ASK_COMMAND = "epc setup --plan with the default answers as JSON on stdin"
+ASK_LINE = "Ask the user all of them in one message, then run `epc setup --plan` with the answers as JSON on stdin."
+ASK_COMMAND = "`epc setup --plan` with the default answers as JSON on stdin"
 
 # The text setup reads of the lines of bin/epc's doctor, each beside the line it stands for.
 DOCTOR = {
     "prefix": re.compile(r"epc doctor: "),  # report: each notice, problem and the result
     "failed": re.compile(r"[0-9]+ failed"),  # report: the count of problems
     "ok": re.compile(r" ok$"),  # report: the result where none failed
-    "sync": re.compile(r"epc sync"),  # unused_versions, moved_worktrees: epc sync deletes or repairs it
-    "install": re.compile(r"epc install at the workspace root"),  # workspace_pin_problems, the stale harness
+    "sync": re.compile(r"epc sync"),  # unused_versions, moved_worktrees: their fix, epc sync
+    "install": re.compile(r"epc install` at the workspace root"),  # workspace_pin_problems, the stale harness
     "differs": re.compile(r"Settings >"),  # settings_lines: a setting differing from the kit's, its place
     "unread": re.compile(r"settings (are )?unread"),  # repo_settings, unread_lines: settings left unread
-    "admin": re.compile(r"admin access reads them"),  # unread_lines: settings unread for want of admin access
+    "admin": re.compile(r"admin access reads these settings"),  # unread_lines: settings unread for want of admin access
     "no check": re.compile(r"holds no check"),  # config.no_check: a repo without check.commit
     # workspace_doctor: an unmanaged repo's missing conventions note, the deliver skill's to write
     "no note": re.compile(r"lacks its conventions note "),
     "not installed": re.compile(r"the agents' app \S+ is not installed on "),  # agent.not_installed
-    "secret": re.compile(r"'s Actions secret .*; move it to an environment"),  # provider's secret_line
+    "secret": re.compile(r"'s Actions secret .*; move the secret to an environment"),  # provider's secret_line
 }
 # (command, the doctor line it fixes): the fixes --apply runs at the root.
 FIXES = (("epc sync", DOCTOR["sync"]), ("epc install", DOCTOR["install"]))
@@ -309,7 +309,7 @@ class Answers:
 def adopt_problems(adopt):
     """Each way an adopt object breaks epicycle.json's schema, or holds the pin epc install writes."""
     found = config.problems(adopt)
-    return found + [f"{key} is the pin epc install writes; drop it" for key in config.PIN if key in adopt]
+    return found + [f"{key} is the pin `epc install` writes; drop {key}" for key in config.PIN if key in adopt]
 
 
 def answers_of(text):
@@ -317,15 +317,16 @@ def answers_of(text):
     try:
         data = json.loads(text)
     except ValueError as error:
-        raise Failure(f"the answers on stdin are no JSON: {error}; pass one object, as epc setup prints it") from None
+        raise Failure(f"the answers on stdin are no JSON: {error}; pass one object, as `epc setup` prints the "
+                      "answers") from None
     if not isinstance(data, dict):
-        raise Failure("the answers on stdin are no JSON object; pass one, as epc setup prints it")
+        raise Failure("the answers on stdin are no JSON object; pass one object, as `epc setup` prints the answers")
     for key in data:
         if key not in ANSWER_KEYS:
             raise Failure(f"unknown key {key}; the answers hold dir, move and repos")
     folder = data.get("dir")
     if folder is not None and not config.non_empty(folder):
-        raise Failure("dir is no path; set it to the workspace's folder")
+        raise Failure("dir is no path; set dir to the workspace's folder")
     moves = data.get("move", {})
     if not isinstance(moves, dict):
         raise Failure("move is no object; map each entry's name to its path in the workspace")
@@ -342,7 +343,7 @@ def answers_of(text):
         if not config.names_repo_folder(name):
             raise Failure(f"repos.{name} is no repo name; a name takes {config.REPO_NAME_RULE}")
         if not isinstance(entry, dict):
-            raise Failure(f"repos.{name} is no object; give it {keys}")
+            raise Failure(f"repos.{name} is no object; make repos.{name} an object of {keys}")
         for key in entry:
             if key not in REPO_KEYS:
                 raise Failure(f"unknown key repos.{name}.{key}; a repo's answers hold {keys}")
@@ -356,7 +357,8 @@ def answers_of(text):
         if found:
             raise Failure(f"repos.{name}.adopt: " + "; ".join(found))
         if entry.get("skip_setup", True) is not True:
-            raise Failure(f"repos.{name}.skip_setup is {json.dumps(entry['skip_setup'])}; set it true or drop it")
+            raise Failure(f"repos.{name}.skip_setup is {json.dumps(entry['skip_setup'])}; set skip_setup true or "
+                          "drop the key")
     return Answers(folder, {name: dict(entry) for name, entry in repos.items()}, dict(moves))
 
 
@@ -365,9 +367,9 @@ def read_answers(mode):
     stream = sys.stdin
     text = "" if stream is None or stream.closed or stream.isatty() else stream.read()
     if not text.strip():
-        source = "the JSON epc setup --plan prints" if mode == "apply" else "the JSON"
-        raise Failure(f"--{mode} reads the answers as JSON on stdin; pass {source} in a heredoc: epc setup --{mode} "
-                      "<<'EOF', the JSON, then EOF")
+        source = "the JSON `epc setup --plan` prints" if mode == "apply" else "the JSON"
+        raise Failure(f"--{mode} reads the answers as JSON on stdin; pass {source} in a heredoc: "
+                      f"`epc setup --{mode} <<'EOF'`, the JSON, then `EOF`")
     return answers_of(text)
 
 
@@ -478,14 +480,14 @@ def prerequisite_lines(host, cwd, python=tuple(sys.version_info[:2])):
 def gh_line(host):
     """The status line of gh missing, logged out or its login unread; None where it is logged in."""
     if not host.gh:
-        return f"gh: not found; install it from {GH_INSTALL}, then run gh auth login"
+        return f"gh: not found; install gh from {GH_INSTALL}, then run `gh auth login`"
     try:
         if host.session is not None and host.session.token_user is not None:
             return None
     except provider.HostError as error:
         if error.status != 401:
-            return f"gh: its login went unread: {error}; run epc setup once GitHub answers"
-    return "gh: logged out; run gh auth login"
+            return f"gh: its login went unread: {error}; run `epc setup` again once GitHub answers"
+    return "gh: logged out; run `gh auth login`"
 
 
 def web_url(details):
@@ -759,8 +761,8 @@ class Doctor:
     def user_items(self):
         """The user's items: epc doctor --fix for each repo whose settings differ, then for each one whose
         settings want admin access to read, then each secret to move."""
-        return [f"apply {name}'s repository settings: epc doctor --fix" for name in self.settings()] + [
-            f"{name}'s settings unread without admin access: an admin runs epc doctor --fix"
+        return [f"apply {name}'s repository settings: run `epc doctor --fix`" for name in self.settings()] + [
+            f"{name}'s settings unread without admin access: an admin runs `epc doctor --fix`"
             for name in self.unread()] + self.secrets()
 
     def shown(self):
@@ -862,7 +864,8 @@ def stop_at_issues(state, repos):
         one = len(elsewhere) == 1
         raise Failure(ELSEWHERE.format(
             issues=joined([f"{repo.name}'s adoption issue {repo.adoption.url}" for repo in elsewhere]),
-            verb="is" if one else "are", it="it" if one else "each", issue="the issue" if one else "its issue"))
+            verb="is" if one else "are", which="the adoption" if one else "each adoption",
+            issue="the issue" if one else "its issue"))
 
 
 def joined(refs):
@@ -1091,7 +1094,7 @@ def why_unoffered(repo):
 def misfit(what, fix, mode):
     """The refusal of an answer that fits no part of the state: its fix in --plan; in --apply, where
     the live state changed since the plan, --plan."""
-    return Failure(f"{what}; {fix if mode != APPLY else 'run epc setup --plan'}")
+    return Failure(f"{what}; {fix if mode != APPLY else 'run `epc setup --plan`'}")
 
 
 def check_answers(state, answers, repos, mode):
@@ -1099,13 +1102,13 @@ def check_answers(state, answers, repos, mode):
     folder, kind, takes = state.folder, state.kind, TAKES[state.kind]
     for key in ("dir", "move"):
         if getattr(answers, key) and key not in takes:
-            raise misfit(f"{key}: {folder} is {kind}, which takes no {key}", "drop it", mode)
+            raise misfit(f"{key}: {folder} is {kind}, which takes no {key}", f"drop {key}", mode)
     moves_of(state, answers, mode)
     named = {repo.name: repo for repo in repos}
     here = [name for name, repo in named.items() if not repo.added]
     for name, url in answers.urls.items():
         if "url" not in takes:
-            raise misfit(f"repos.{name}.url: {folder} is {kind}, which takes no url", "drop it", mode)
+            raise misfit(f"repos.{name}.url: {folder} is {kind}, which takes no url", "drop the url", mode)
         if name in here and not same_repo(url, named[name].url):
             held = f"'s origin here is {named[name].url}" if named[name].url else " here has no origin"
             raise misfit(f"repos.{name}.url: {name}{held}", "drop the url", mode)
@@ -1118,9 +1121,9 @@ def check_answers(state, answers, repos, mode):
         repo = named[name]
         if repo.stage == ENDING:
             raise misfit(f"repos.{name}.adopt: {name}'s adoption is ending", f"set it false, then run "
-                                                                             f"{end_command(name)}", mode)
+                                                                             f"`{end_command(name)}`", mode)
         if name not in offered and name not in progressed(repos):
-            raise misfit(f"repos.{name}.adopt: {why_unoffered(repo)}", "set it false", mode)
+            raise misfit(f"repos.{name}.adopt: {why_unoffered(repo)}", f"set repos.{name}.adopt false", mode)
         if answers.adopting(name) and not repo.local:
             raise misfit(f"repos.{name}.adopt: {name} is yet to clone and takes no keys now",
                          "adopt it with {}; the agent proposes its check on its PR", mode)
@@ -1128,7 +1131,7 @@ def check_answers(state, answers, repos, mode):
         if repo.offered and repo.adoption is not None and repo.stage != ENDING and (
                 answers.repos.get(repo.name, {}).get("adopt") is False):
             raise misfit(f"repos.{repo.name}.adopt is false, yet {repo.name}'s adoption is open: {repo.adoption.url}",
-                         f"adopt it, or on the user's word end its adoption: {end_command(repo.name)}", mode)
+                         f"adopt the repo, or on the user's word run `{end_command(repo.name)}`", mode)
     for name in answers.adopted if mode == PLAN else ():
         repo, adopt = named[name], answers.adopting(name)
         if adopt and repo.stage == TASK and checked(repo):
@@ -1163,7 +1166,8 @@ def moves_of(state, answers, mode):
         parts = Path(norm).parts
         source, place = folder / entry, root / norm
         if norm == "." or not parts:
-            raise misfit(f"move.{entry}: {target} names the workspace's folder", "name a path inside it", mode)
+            raise misfit(f"move.{entry}: {target} names the workspace's folder",
+                         "name a path inside the workspace's folder", mode)
         if place == source:
             continue
         if built and not (source.exists() or source.is_symlink()):
@@ -1325,7 +1329,7 @@ def add_steps(root, repos):
 def remaining(repo, answers):
     """The plan's line of the adoption steps repo has left."""
     if repo.stage == CLOSED:
-        return repo.filled(f"{CLOSED_PR}; the user reopens it (gh pr reopen {{url}}) or ends its adoption ({{end}})")
+        return repo.filled(f"{CLOSED_PR}; the user runs `gh pr reopen {{url}}`, or `{{end}}`")
     if repo.stage in (LANDED, OPEN):
         return repo.progress() + "; next: the deliver skill"
     steps = {None: ["task worktree", "epc install"], BRANCH: ["epc install"]}.get(repo.stage, [])
@@ -1355,7 +1359,7 @@ def workspace_plan_lines(state, answers, repos):
     adopting = working(repos, answers.adopted)
     held = blocked(state, adopting)
     install = install_steps(state, repos, answers)
-    steps = install + [f"first, the user {delete_item(repo, 'deletes')}" for repo in held]
+    steps = install + [f"first, the user {delete_item(repo, 'runs')}" for repo in held]
     if state.update:
         steps.append(f"epc update: pin {state.update}, from {state.workspace.version}")
     steps += add_steps(root, repos) + move_steps(state, answers)
@@ -1407,7 +1411,7 @@ def run_step(argv, cwd, rerun, shown=None, quiet=False, refuse=True):
     env = {**config.project_env(), config.IN_SETUP: "1"}
     ran = subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL)
     if ran.returncode != 0 and refuse:
-        raise Failure(f"{shown} exited {ran.returncode}; fix what it names, then run {rerun}")
+        raise Failure(f"`{shown}` exited {ran.returncode}; fix what it names, then run {rerun}")
     return ran.returncode
 
 
@@ -1699,10 +1703,9 @@ def blocked(state, repos):
     return [repo for repo in repos if repo.stage is None and remote_branch(repo)]
 
 
-def delete_item(repo, verb="delete"):
+def delete_item(repo, verb="run"):
     """The user's item deleting repo's remote feature branch, opening with verb."""
-    return (f"{verb} {repo.name}'s remote branch {FEATURE}: git -C {shlex.quote(str(repo.primary))} push "
-            f"--no-verify origin --delete {FEATURE}")
+    return (f"{verb} `git -C {shlex.quote(str(repo.primary))} push --no-verify origin --delete {FEATURE}`")
 
 
 def item_lines(state, repos):
@@ -1740,8 +1743,8 @@ def closing(state, repos, answers, mode, asked=(), held=()):
     command = {ASK: ASK_COMMAND, PLAN: PLAN_COMMAND}.get(mode, AGAIN)
     outside = state.kind != WORKSPACE
     if outside and refusals(state):
-        return {ASK: "Fix each refusal, then run epc setup again.",
-                PLAN: "Fix each refusal, then run epc setup --plan again.",
+        return {ASK: "Fix each refusal, then run `epc setup` again.",
+                PLAN: "Fix each refusal, then run `epc setup --plan` again.",
                 APPLY: f"Fix each refusal, then run {command}"}[mode]
     if asked:
         return ASK_LINE
@@ -1753,7 +1756,7 @@ def closing(state, repos, answers, mode, asked=(), held=()):
         return confirm_line(answers)
     ending = [repo.name for repo in repos if repo.stage == ENDING]
     if ending:
-        return f"Next, rerun {' and '.join(map(end_command, ending))}"
+        return f"Next, run {' and '.join(f'`{end_command(name)}`' for name in ending)} again"
     left = [repo for repo in repos if repo.adoption is not None and repo.stage not in (MERGED, ADOPTED)]
     if any(repo.stage in DELIVERS for repo in left) and not any(unbuilt(repo, answers) for repo in left) and not any(
             repo.stage == MERGED for repo in repos):
@@ -1849,14 +1852,14 @@ def end_adoption(state, repos, host, name):
     if failed:
         raise Failure("; ".join(failed))
     if repo.local and worktree.has_ref(repo.primary, f"refs/remotes/origin/{FEATURE}"):
-        run_step(["git", "branch", "-q", "-d", "-r", f"origin/{FEATURE}"], repo.primary, rerun, quiet=True)
+        run_step(["git", "branch", "-q", "-d", "-r", f"origin/{FEATURE}"], repo.primary, f"`{rerun}` again", quiet=True)
     with writing(f"the closing of {name}'s adoption issue {adoption.url} as {NOT_PLANNED}"):
         session.close_issue(issue.repo, issue.number, NOT_PLANNED.replace(" ", "_"))
     out = [f"ended {name}'s adoption; {name} stays unmanaged",
            f"closed {name}'s adoption issue {adoption.url} as {NOT_PLANNED}"]
     if remote_branch(repo):
         out += ["action items:", f"  the user: {delete_item(repo)}"]
-    return out + ["Next, run epc setup"]
+    return out + ["Next, run `epc setup`"]
 
 
 # --- the command --------------------------------------------------------------------------------
@@ -1871,7 +1874,7 @@ def main(args, cwd=None, env=None):
     if missing and (args.apply or args.end):
         raise Failure(missing[0])
     if missing:
-        rerun = "epc setup --plan with the same answers" if args.plan else "epc setup"
+        rerun = "`epc setup --plan` with the same answers" if args.plan else "`epc setup`"
         print("\n".join(missing + [f"Then run {rerun}."]))
         return 0
     answers = read_answers("plan" if args.plan else "apply") if args.plan or args.apply else None
@@ -1892,17 +1895,17 @@ def main(args, cwd=None, env=None):
         except (Refused, provider.HostError) as error:
             if not (args.end or args.apply):
                 raise
-            raise Failure(refused_line(error, end_command(args.end) if args.end else AGAIN)) from None
+            raise Failure(refused_line(error, f"`{end_command(args.end)}` again" if args.end else AGAIN)) from None
         except layout.LayoutError as error:
             raise Failure(str(error)) from None
         print("\n".join(lines))
         return 0
     if args.end:
-        raise Failure("--end goes with an adoption, in a workspace; run epc setup there")
+        raise Failure("--end goes with an adoption, in a workspace; run `epc setup` there")
     state = examine(cwd, answers or Answers())
     if state.kind == LINKED:
         print(f"found: {cwd}, {LINKED}")
-        print(f"Run setup in its primary checkout: cd {shlex.quote(str(state.primary))} && epc setup")
+        print(f"Run `cd {shlex.quote(str(state.primary))} && epc setup`")
         return 0
     repos = read_repos(state, answers or Answers(), host)
     stop_at_issues(state, repos)

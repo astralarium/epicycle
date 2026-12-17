@@ -235,7 +235,7 @@ class ShimTest(unittest.TestCase):
         ws = self.workspace(pin="v1.0.0")
         self.write_shims(ws / "main" / "app")
         beside = self.dir / "beside"
-        refusal = f"epc: runs inside a workspace; move this worktree into its workspace: epc convert --worktrees {ws}\n"
+        refusal = f"epc: runs inside a workspace; run `epc convert --worktrees {ws}`\n"
         added = self.git("worktree", "add", "-q", "-b", "fix/b", beside, cwd=ws / "main" / "app", check=False)
         self.assertEqual(added.stderr, refusal)
         self.assertEqual(self.commit(beside, ok=False).stderr, refusal)
@@ -251,7 +251,7 @@ class ShimTest(unittest.TestCase):
         result = run(sys.executable, "-B", ROOT / "bin" / "epc", "hook", "pre-commit", cwd=project, env=self.env,
                      check=False)
         self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stderr, "epc hook: runs inside a workspace; make one of this checkout: epc convert\n")
+        self.assertEqual(result.stderr, "epc hook: runs inside a workspace; run `epc convert`\n")
         self.assertEqual(self.logged(), [])
 
     def test_epc_hook_in_a_checkout_holding_no_epicycle_json_runs_the_git_lfs_pass_through_and_no_check(self):
@@ -307,7 +307,7 @@ class ShimTest(unittest.TestCase):
     def test_pre_commit_passes_a_commit_in_a_workspace_whose_hook_shim_is_missing_edited_or_turned_aside_by_core_hookspath_and_epc_doctor_names_each(self):
         main = self.workspace(pin="v1.0.0") / "main" / "app"
         hooks = self.hooks_dir(main)
-        fix = "write the shims: epc install"
+        fix = "run `epc install`"
         cases = (
             ("missing", lambda: (hooks / "post-merge").unlink(),
              f"epc doctor: main/app: the shim {hooks / 'post-merge'} is missing; {fix}"),

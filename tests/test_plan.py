@@ -25,7 +25,7 @@ TEMPLATE_SECTIONS = {
 DEPENDS_ON = ("- **Depends on.** <`No open feature.`, else an entry for each open feature that bears on this one:>\n"
               "  - <branch> (#<n>): <what of that feature this one builds on, or would redo if it changed>. Tasks wait "
               "for <point>; the feature review waits for <point>. Judged through its task <k>.\n")
-WAITS_FOR = "- **Waits for**: <the tasks that land before it starts>\n"
+WAITS_FOR = "- **Waits for**: <the tasks that land before it starts; omit the line where the task waits for nothing>\n"
 FEATURE_TEMPLATE = """- Epic: #<n>, or <owner>/<repo>#<n> for an epic in another repo
 - Base: #<n> or <branch>
 
@@ -288,7 +288,12 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(feature.replace(WAITS_FOR, "", 1).replace(DEPENDS_ON, "", 1), FEATURE_TEMPLATE)
 
     def test_the_plan_skill_gives_a_task_its_waits_for_where_it_waits(self):
-        self.assertIn("A task's fields hold its Waits for where it waits.", section(self.raw, "Issues"))
+        self.assertIn("A task's fields hold its Waits for where it waits; a task waiting for nothing omits the line.",
+                      section(self.raw, "Issues"))
+
+    def test_the_planner_omits_the_waits_for_line_of_a_task_waiting_for_nothing(self):
+        text = " ".join((ROOT / "agents" / "planner.md").read_text(encoding="utf-8").split())
+        self.assertIn("A task waiting for nothing omits its Waits for line.", text)
 
     def test_the_plan_skill_writes_each_siblings_task_id_into_a_posted_waits_for_through_epc_task_edit(self):
         self.assertIn("Once `epc plan add` posts the features, write each sibling's task id in place of "
