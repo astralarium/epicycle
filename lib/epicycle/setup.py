@@ -52,7 +52,7 @@ import sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import agent, body, config, launcher, layout, provider, tracking, workspace, worktree
+from . import agent, body, config, harness, launcher, layout, provider, tracking, workspace, worktree
 
 # The feature adopting the repos.
 FEATURE = "chore/epicycle"
@@ -256,12 +256,11 @@ def refused_line(error, rerun):
 def front_end(env):
     """(agent, front end) of the session running setup, read from its environment: ("claude", cli,
     vscode or desktop), ("codex", None), else (None, None)."""
-    if env.get("CLAUDECODE") == "1":
+    found = harness.session_harness(env)
+    if found == "claude":
         entry = env.get("CLAUDE_CODE_ENTRYPOINT", "")
         return "claude", {"claude-vscode": "vscode", "claude-desktop": "desktop"}.get(entry, "cli")
-    if env.get("CODEX_SESSION_ID") or env.get("CODEX_THREAD_ID"):
-        return "codex", None
-    return None, None
+    return (found, None) if found else (None, None)
 
 
 def resume_step(env, ws):

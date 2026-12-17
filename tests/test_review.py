@@ -8,11 +8,14 @@ import sys
 
 from test_tracking import ENV, LIB, REPO, ROOT, HostCase, git
 
+sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import review  # noqa: E402
+
 TASKS = "## Tasks\n\n- [ ] repo#12.2 Second: Planned"
 FEATURE = f"{TASKS}\n\n## Decisions\n\n- **Feature rule.** The feature decides.\n"
 EPIC = "## Aim\n\nAn aim.\n\n## Decisions\n\n- **Epic rule.** The epic decides.\n"
-FINDINGS = ("A preamble.\n\nF1 blocking  lib/x.py:3\nClaim: x breaks.\nEvidence: a test.\n\n"
-            "F2 advisory  lib/y.py:1\nClaim: a name.\nEvidence: the line.\n\nBlocking: 1, advisory: 1\n")
+FINDINGS = ("A preamble.\n\nF1 defect  lib/x.py:3\nClaim: x breaks.\nEvidence: a test.\n\n"
+            "F2 suggestion  lib/y.py:1\nClaim: a name.\nEvidence: the line.\n\nDefects: 1, suggestions: 1\n")
 RECORD = re.compile(r"<!-- epc-review (\{.*\}) -->")
 TWO = "## Tasks\n\n- [ ] repo#12.1 First: Planned\n- [ ] repo#12.2 Second: Planned\n"
 
@@ -99,30 +102,30 @@ class ReviewRecordTest(ReviewCase):
     def test_epc_review_record_repo_12_2_writes_round_1_in_one_marked_comment_on_the_feature_issue_and_sets_the_tasks_line_review_1(
             self):
         checkout = self.task_review()
-        run = self.epc("review", "record", "repo#12.2", "--worker", self.file("f", FINDINGS))
+        run = self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
         start, head = self.head("feat/x"), self.head("task/feat/x/repo-12.2")
         self.assertEqual(run.stdout, "owner/repo#12 task repo#12.2: Review 1 (`task/feat/x/repo-12.2`)\n"
                                      f"owner/repo#12 task review of repo#12.2, round 1 ({start[:12]}..{head[:12]}): "
-                                     "1 blocking, 1 advisory\n")
+                                     "1 defect, 1 suggestion\n")
         self.assertEqual(len(self.comments(12)), 1)
         comment, data = self.record(12, "repo#12.2")
         self.assertEqual(self.spans(data), [((start, head),)])
         self.assertEqual(data["rounds"][0]["findings"],
-                         [{"kind": "blocking", "tier": "worker", "own": 1, "at": "lib/x.py:3"},
-                          {"kind": "advisory", "tier": "worker", "own": 2, "at": "lib/y.py:1"}])
+                         [{"kind": "defect", "size": "md", "own": 1, "at": "lib/x.py:3"},
+                          {"kind": "suggestion", "size": "md", "own": 2, "at": "lib/y.py:1"}])
         self.assertIn("### Task review of repo#12.2", comment["body"])
-        self.assertIn("**F1 blocking** lib/x.py:3 (worker's F1)\n\n```\nClaim: x breaks.\nEvidence: a test.\n```",
+        self.assertIn("**F1 defect** lib/x.py:3 (md's F1)\n\n```\nClaim: x breaks.\nEvidence: a test.\n```",
                       comment["body"])
         self.assertIn("- [ ] repo#12.2 Second: Review 1 (`task/feat/x/repo-12.2`)", self.body(f"/repos/{REPO}/issues/12"))
         self.assertEqual(git("rev-parse", "HEAD", cwd=checkout), head)
 
     def test_a_second_record_rewrites_that_comment_with_round_2_its_range_opening_at_round_1s_head(self):
         checkout = self.task_review()
-        self.epc("review", "record", "repo#12.2", "--worker", self.file("f", FINDINGS))
+        self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
         first = self.head("task/feat/x/repo-12.2")
         self.commit(checkout, "fix: x", name="fix.txt")
-        run = self.epc("review", "record", "repo#12.2", "--worker", self.file("g", "Blocking: 0, advisory: 0\n"))
-        self.assertTrue(run.stdout.endswith("0 blocking, 0 advisory\n"), run.stdout)
+        run = self.epc("review", "record", "repo#12.2", "--md", self.file("g", "Defects: 0, suggestions: 0\n"))
+        self.assertTrue(run.stdout.endswith("0 defect, 0 suggestion\n"), run.stdout)
         self.assertEqual(len(self.comments(12)), 1)
         _, data = self.record(12, "repo#12.2")
         self.assertEqual(self.spans(data),
@@ -133,7 +136,7 @@ class ReviewRecordTest(ReviewCase):
 
     def test_epc_review_record_round_rules_on_a_task_review_after_epc_task_finish(self):
         self.task_review()
-        self.epc("review", "record", "repo#12.2", "--worker", self.file("f", FINDINGS))
+        self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
         self.epc("task", "finish", "repo#12.2", "-m", "feat: add the second")
         self.assertIn("- [x] repo#12.2 Second: ", self.body(f"/repos/{REPO}/issues/12"))
         run = self.epc("review", "record", "repo#12.2", "--round", "1", "--file", self.file("r", "F1 fixed\n"))
@@ -145,47 +148,47 @@ class ReviewRecordTest(ReviewCase):
     def test_epc_review_record_12_records_a_feature_review_round_in_one_marked_comment_on_the_pr_its_range_opening_at_the_merge_base_of_the_feature_and_its_base(
             self):
         start = self.feature_pull()
-        run = self.epc("review", "record", "12", "--senior", self.file("f", FINDINGS))
+        run = self.epc("review", "record", "12", "--lg", self.file("f", FINDINGS))
         head = self.head("feat/x")
         self.assertEqual(run.stdout, f"owner/repo#13 feature review, round 1 ({start[:12]}..{head[:12]}): "
-                                     "1 blocking, 1 advisory\n")
+                                     "1 defect, 1 suggestion\n")
         comment, data = self.record(13, "feature")
         self.assertEqual(self.spans(data), [((start, head),)])
         self.assertIn("### Feature review", comment["body"])
         self.assertEqual(self.comments(12), [])
-        self.epc("review", "record", "13", "--senior", self.file("f", FINDINGS))
+        self.epc("review", "record", "13", "--lg", self.file("f", FINDINGS))
         self.assertEqual(len(self.comments(13)), 1)
 
-    def test_epc_review_record_12_senior_a_worker_b_records_one_round_numbering_bs_findings_after_as_each_keeping_its_reviewers_tier(
+    def test_epc_review_record_12_lg_a_md_b_records_one_round_numbering_bs_findings_after_as_each_keeping_its_reviewers_size(
             self):
         self.feature_pull()
-        second = "F1 blocking  lib/z.py:9\nClaim: z breaks.\n\nBlocking: 1, advisory: 0\n"
-        self.epc("review", "record", "12", "--senior", self.file("a", FINDINGS), "--worker", self.file("b", second))
+        second = "F1 defect  lib/z.py:9\nClaim: z breaks.\n\nDefects: 1, suggestions: 0\n"
+        self.epc("review", "record", "12", "--lg", self.file("a", FINDINGS), "--md", self.file("b", second))
         comment, data = self.record(13, "feature")
         self.assertEqual(len(data["rounds"]), 1)
-        self.assertEqual([(found["kind"], found["tier"], found["own"]) for found in data["rounds"][0]["findings"]],
-                         [("blocking", "senior", 1), ("advisory", "senior", 2), ("blocking", "worker", 1)])
-        self.assertIn("**F2 advisory** lib/y.py:1 (senior's F2)", comment["body"])
-        self.assertIn("**F3 blocking** lib/z.py:9 (worker's F1)\n\n```\nClaim: z breaks.\n```", comment["body"])
+        self.assertEqual([(found["kind"], found["size"], found["own"]) for found in data["rounds"][0]["findings"]],
+                         [("defect", "lg", 1), ("suggestion", "lg", 2), ("defect", "md", 1)])
+        self.assertIn("**F2 suggestion** lib/y.py:1 (lg's F2)", comment["body"])
+        self.assertIn("**F3 defect** lib/z.py:9 (md's F1)\n\n```\nClaim: z breaks.\n```", comment["body"])
 
     def test_epc_review_record_takes_reviewer_outputs_in_argument_order_and_refuses_file_without_round(self):
         self.feature_pull()
-        second = "F1 blocking  lib/z.py:9\nClaim: z breaks.\n\nBlocking: 1, advisory: 0\n"
-        self.epc("review", "record", "12", "--worker", self.file("b", second), "--senior", self.file("a", FINDINGS))
+        second = "F1 defect  lib/z.py:9\nClaim: z breaks.\n\nDefects: 1, suggestions: 0\n"
+        self.epc("review", "record", "12", "--md", self.file("b", second), "--lg", self.file("a", FINDINGS))
         _, data = self.record(13, "feature")
-        self.assertEqual([found["tier"] for found in data["rounds"][0]["findings"]], ["worker", "senior", "senior"])
+        self.assertEqual([found["size"] for found in data["rounds"][0]["findings"]], ["md", "lg", "lg"])
         self.refused("record", "12", "--file", self.file("a", FINDINGS),
-                     said="a round takes each reviewer's output: epc review record 12 --senior <file> --worker <file>; "
+                     said="a round takes each reviewer's output: epc review record 12 --lg <file>; "
                           "--file takes rulings with --round <n>")
-        self.refused("record", "12", "--round", "1", "--worker", self.file("a", FINDINGS),
+        self.refused("record", "12", "--round", "1", "--md", self.file("a", FINDINGS),
                      said="--round takes the rulings alone: epc review record 12 --round 1 --file <rulings>")
 
     def test_epc_review_record_33_records_an_epic_review_round_on_the_epic_issue_its_range_opening_at_the_commit_before_the_epics_first_merge(
             self):
         before, head = self.epic()
-        run = self.epc("review", "record", "33", "--worker", self.file("f", FINDINGS))
+        run = self.epc("review", "record", "33", "--md", self.file("f", FINDINGS))
         self.assertEqual(run.stdout, f"owner/repo#33 epic review, round 1 ({before[:12]}..{head[:12]}): "
-                                     "1 blocking, 1 advisory\n")
+                                     "1 defect, 1 suggestion\n")
         comment, data = self.record(33, "epic")
         self.assertEqual(self.spans(data), [((before, head),)])
         self.assertIn("### Epic review", comment["body"])
@@ -211,13 +214,13 @@ class ReviewRecordTest(ReviewCase):
             self.host.pull(REPO, pull, "alice", head=branch, base=base, merged=True, body=f"- Closes #{number}",
                            sha=sha)
         self.host.sub_issues(REPO, 33, (REPO, 12), (REPO, 14))
-        self.epc("review", "record", "33", "--worker", self.file("f", FINDINGS))
+        self.epc("review", "record", "33", "--md", self.file("f", FINDINGS))
         _, data = self.record(33, "epic")
         self.assertEqual(self.spans(data), [((before, self.head("main")),)])
 
     def test_epc_review_record_33_records_on_a_closed_epic_issue(self):
         before, head = self.epic(state="closed")
-        self.epc("review", "record", "33", "--worker", self.file("f", FINDINGS))
+        self.epc("review", "record", "33", "--md", self.file("f", FINDINGS))
         _, data = self.record(33, "epic")
         self.assertEqual(self.spans(data), [((before, head),)])
 
@@ -225,7 +228,7 @@ class ReviewRecordTest(ReviewCase):
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
         self.host.sub_issues(REPO, 33)
-        self.refused("record", "33", "--worker", self.file("f", FINDINGS),
+        self.refused("record", "33", "--md", self.file("f", FINDINGS),
                      said="owner/repo#33 has no PR merged into a default branch the workspace holds; the epic review "
                           "runs once its features merge and the checkouts move: epc sync")
 
@@ -235,65 +238,65 @@ class ReviewRecordTest(ReviewCase):
         self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
         for number in ("20", "33"):
             with self.subTest(number=number):
-                self.refused("record", number, "--worker", self.file("f", FINDINGS),
+                self.refused("record", number, "--md", self.file("f", FINDINGS),
                              said=f"owner/repo#{number} is neither a feature issue, titled \"`<branch>`: <summary>\", "
                                   "nor an epic an open milestone's Epic line names; name a feature issue, its PR or an "
                                   "epic: epc review record <n>")
         self.assertEqual(self.host.writes, [])
 
-    def test_epc_review_record_refuses_a_pr_an_author_outside_the_core_tier_opened_and_a_forks_pr_naming_a_fix(self):
+    def test_epc_review_record_refuses_a_pr_an_author_outside_the_core_trust_level_opened_and_a_forks_pr_naming_a_fix(self):
         self.host.pull(REPO, 14, "mallory", head="feat/z", body="- Closes #12")
         self.host.pull(REPO, 15, "alice", head="feat/w", head_repo="other/repo")
-        self.refused("record", "14", "--worker", self.file("f", FINDINGS),
-                     said="owner/repo#14 pr open mallory: opened by an author outside the core tier; epc reads "
+        self.refused("record", "14", "--md", self.file("f", FINDINGS),
+                     said="owner/repo#14 pr open mallory: opened by an author outside the core trust level; epc reads "
                           "no review there: name a feature issue, PR or epic you or a writer opened: "
                           "epc review record <n>")
-        self.refused("record", "15", "--worker", self.file("f", FINDINGS),
+        self.refused("record", "15", "--md", self.file("f", FINDINGS),
                      said="owner/repo#15 is a fork's PR; a feature review sits on a PR of a branch of owner/repo: name "
                           "its feature issue: epc review record <n>")
         self.assertEqual(self.host.writes, [])
 
     def test_epc_review_record_round_1_with_lines_f_n_ruling_reason_rewrites_round_1s_findings_with_them(self):
         self.feature_pull()
-        self.epc("review", "record", "12", "--worker", self.file("f", FINDINGS))
+        self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
         run = self.epc("review", "record", "12", "--round", "1",
-                       "--file", self.file("r", "F1 the user's: the user decides\n\nF2 declined: out of scope\n"))
-        self.assertEqual(run.stdout, "owner/repo#13 feature review, round 1: F1 the user's, F2 declined\n")
+                       "--file", self.file("r", "F1 answered: the user decides\n\nF2 disputed: out of scope\n"))
+        self.assertEqual(run.stdout, "owner/repo#13 feature review, round 1: F1 answered, F2 disputed\n")
         comment, data = self.record(13, "feature")
         self.assertEqual([(found["ruling"], found["reason"]) for found in data["rounds"][0]["findings"]],
-                         [("the user's", "the user decides"), ("declined", "out of scope")])
-        self.assertIn("**F2 advisory** lib/y.py:1 (worker's F2): declined: out of scope\n\n```\nClaim: a name.\n"
+                         [("answered", "the user decides"), ("disputed", "out of scope")])
+        self.assertIn("**F2 suggestion** lib/y.py:1 (md's F2): disputed: out of scope\n\n```\nClaim: a name.\n"
                       "Evidence: the line.\n```", comment["body"])
         self.assertEqual(len(self.comments(13)), 1)
 
-    def test_epc_review_record_refuses_findings_skipping_or_repeating_a_number_or_of_a_kind_other_than_blocking_or_advisory_naming_the_finding(
+    def test_epc_review_record_refuses_findings_skipping_or_repeating_a_number_or_of_a_kind_other_than_defect_or_suggestion_naming_the_finding(
             self):
         self.feature_pull()
         for text, said in (
-                ("F1 blocking\nx\nF3 advisory\ny\nBlocking: 1, advisory: 1\n",
+                ("F1 defect\nx\nF3 suggestion\ny\nDefects: 1, suggestions: 1\n",
                  ": F3 skips F2; number its findings F1, F2, … in order"),
-                ("F1 blocking\nx\nF1 advisory\ny\nBlocking: 1, advisory: 1\n",
+                ("F1 defect\nx\nF1 suggestion\ny\nDefects: 1, suggestions: 1\n",
                  ": F1 repeats; number its findings F1, F2, … in order"),
-                ("F1 major\nx\nBlocking: 1, advisory: 0\n",
-                 " counts 1 blocking and 0 advisory, and holds 0 and 0; `F1 major` opens no finding; open each finding "
-                 "F<n> blocking or F<n> advisory")):
+                ("F1 major\nx\nDefects: 1, suggestions: 0\n",
+                 " counts 1 defect and 0 suggestion, and holds 0 and 0; `F1 major` opens no finding; open each finding "
+                 "F<n> defect or F<n> suggestion")):
             with self.subTest(said=said):
                 path = self.file("f", text)
-                self.refused("record", "12", "--worker", path, said=f"--worker {path}{said}")
-        path = self.file("f", "**F1 blocking**\nx\nBlocking: 1, advisory: 0\n")
-        self.refused("record", "12", "--senior", path,
-                     said=f"--senior {path} counts 1 blocking and 0 advisory, and holds 0 and 0; open each finding "
-                          "F<n> blocking or F<n> advisory")
-        path = self.file("f", "F1 blocking\nx\n")
-        self.refused("record", "12", "--worker", path,
-                     said=f"--worker {path} holds no closing line `Blocking: n, advisory: m`; pass the reviewer's "
+                self.refused("record", "12", "--md", path, said=f"--md {path}{said}")
+        path = self.file("f", "**F1 defect**\nx\nDefects: 1, suggestions: 0\n")
+        self.refused("record", "12", "--lg", path,
+                     said=f"--lg {path} counts 1 defect and 0 suggestion, and holds 0 and 0; open each finding "
+                          "F<n> defect or F<n> suggestion")
+        path = self.file("f", "F1 defect\nx\n")
+        self.refused("record", "12", "--md", path,
+                     said=f"--md {path} holds no closing line `Defects: n, suggestions: m`; pass the reviewer's "
                           "whole output")
         self.assertEqual(self.host.writes, [])
 
     def test_a_line_opening_f_n_with_another_word_is_part_of_a_findings_text(self):
         self.feature_pull()
-        text = "F1 blocking  lib/x.py:3\nClaim: x breaks.\nF1 recurs in lib/y.py.\n\nBlocking: 1, advisory: 0\n"
-        self.epc("review", "record", "12", "--worker", self.file("f", text))
+        text = "F1 defect  lib/x.py:3\nClaim: x breaks.\nF1 recurs in lib/y.py.\n\nDefects: 1, suggestions: 0\n"
+        self.epc("review", "record", "12", "--md", self.file("f", text))
         comment, data = self.record(13, "feature")
         self.assertEqual(len(data["rounds"][0]["findings"]), 1)
         self.assertIn("```\nClaim: x breaks.\nF1 recurs in lib/y.py.\n```", comment["body"])
@@ -301,33 +304,33 @@ class ReviewRecordTest(ReviewCase):
     def test_epc_review_record_refuses_a_line_in_a_findings_text_opening_the_next_finding_with_another_word_naming_the_line(
             self):
         self.feature_pull()
-        path = self.file("f", "F1 blocking\nx\nF2 major b\nBlocking: 1, advisory: 0\n")
-        self.refused("record", "12", "--worker", path,
-                     said=f"--worker {path}: `F2 major b` misspells F2's kind; open it F2 blocking or F2 advisory")
+        path = self.file("f", "F1 defect\nx\nF2 major b\nDefects: 1, suggestions: 0\n")
+        self.refused("record", "12", "--md", path,
+                     said=f"--md {path}: `F2 major b` misspells F2's kind; open it F2 defect or F2 suggestion")
         self.assertEqual(self.host.writes, [])
 
     def test_a_finding_whose_text_quotes_a_later_findings_opener_keeps_each_text_through_a_rerun_and_a_ruling(self):
         self.feature_pull()
-        quoted = FINDINGS.replace("Evidence: a test.\n", "Evidence: a test.\n**F2 advisory** lib/y.py:1\n", 1)
-        self.epc("review", "record", "12", "--worker", self.file("f", quoted))
-        run = self.epc("review", "record", "12", "--worker", self.file("f", quoted))
+        quoted = FINDINGS.replace("Evidence: a test.\n", "Evidence: a test.\n**F2 suggestion** lib/y.py:1\n", 1)
+        self.epc("review", "record", "12", "--md", self.file("f", quoted))
+        run = self.epc("review", "record", "12", "--md", self.file("f", quoted))
         self.assertEqual(run.stdout, "owner/repo#13 feature review, round 1: already recorded\n")
-        self.epc("review", "record", "12", "--round", "1", "--file", self.file("r", "F1 fixed\nF2 declined: no\n"))
+        self.epc("review", "record", "12", "--round", "1", "--file", self.file("r", "F1 fixed\nF2 disputed: no\n"))
         comment, _ = self.record(13, "feature")
-        self.assertIn("```\nClaim: x breaks.\nEvidence: a test.\n**F2 advisory** lib/y.py:1\n```", comment["body"])
+        self.assertIn("```\nClaim: x breaks.\nEvidence: a test.\n**F2 suggestion** lib/y.py:1\n```", comment["body"])
         self.assertIn("```\nClaim: a name.\nEvidence: the line.\n```", comment["body"])
 
     def test_epc_review_record_refuses_a_ruling_outside_its_words_and_round_naming_no_recorded_round(self):
         self.feature_pull()
         path = self.file("r", "F1 wontfix: later\n")
         self.refused("record", "12", "--round", "1", "--file", path,
-                     said=f"--file {path}: F1 reads 'wontfix'; a ruling is fixed, declined, upheld, overruled or the "
-                          "user's")
+                     said=f"--file {path}: F1 reads 'wontfix'; a ruling is fixed, disputed, stands, refuted, documented or "
+                          "answered")
         rulings = self.file("ok", "F1 fixed\n")
         self.refused("record", "12", "--round", "1", "--file", rulings,
                      said="--round 1 names no round of the feature review, which records none; record round 1: "
-                          "epc review record 13 --senior <file> --worker <file>")
-        self.epc("review", "record", "12", "--worker", self.file("f", FINDINGS))
+                          "epc review record 13 --lg <file> --md <file>")
+        self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
         self.refused("record", "12", "--round", "2", "--file", rulings,
                      said="--round 2 names no round of the feature review, which records round 1; rule on one: "
                           "epc review record 13 --round 1 --file <rulings>")
@@ -337,22 +340,22 @@ class ReviewRecordTest(ReviewCase):
 
     def test_epc_review_record_keeps_the_last_round_in_full_and_earlier_rounds_findings_by_id_and_ruling(self):
         self.feature_pull()
-        self.epc("review", "record", "12", "--worker", self.file("f", FINDINGS))
-        self.epc("review", "record", "12", "--round", "1", "--file", self.file("r", "F1 fixed\nF2 declined: no\n"))
+        self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
+        self.epc("review", "record", "12", "--round", "1", "--file", self.file("r", "F1 fixed\nF2 disputed: no\n"))
         self.commit(self.ws / "feat-x" / "repo", "fix: x", name="fix.txt")
-        self.epc("review", "record", "12", "--worker", self.file("g", FINDINGS))
+        self.epc("review", "record", "12", "--md", self.file("g", FINDINGS))
         comment, data = self.record(13, "feature")
         self.assertEqual(data["rounds"][0]["findings"],
-                         [{"kind": "blocking", "at": "lib/x.py:3", "ruling": "fixed", "reason": ""},
-                          {"kind": "advisory", "at": "lib/y.py:1", "ruling": "declined", "reason": "no"}])
-        self.assertIn("- F1 blocking lib/x.py:3: fixed\n- F2 advisory lib/y.py:1: declined: no\n", comment["body"])
+                         [{"kind": "defect", "at": "lib/x.py:3", "ruling": "fixed", "reason": ""},
+                          {"kind": "suggestion", "at": "lib/y.py:1", "ruling": "disputed", "reason": "no"}])
+        self.assertIn("- F1 defect lib/x.py:3: fixed\n- F2 suggestion lib/y.py:1: disputed: no\n", comment["body"])
         self.assertEqual(comment["body"].count("Claim: x breaks."), 1)
         self.assertNotIn("Claim", comment["body"].splitlines()[0])
 
     def test_epc_review_record_refuses_a_record_past_the_hosts_comment_limit_naming_the_file_and_writes_nothing(self):
         self.feature_pull()
-        path = self.file("f", "F1 blocking  lib/x.py:3\n" + "x\n" * 33000 + "\nBlocking: 1, advisory: 0\n")
-        run = self.epc("review", "record", "12", "--worker", path, ok=False)
+        path = self.file("f", "F1 defect  lib/x.py:3\n" + "x\n" * 33000 + "\nDefects: 1, suggestions: 0\n")
+        run = self.epc("review", "record", "12", "--md", path, ok=False)
         self.assertEqual(run.returncode, 1)
         self.assertRegex(run.stderr, r"^epc review record: the record of the feature review would run to [0-9]+ "
                                      r"characters, past the host's 65536; shorten %s and rerun\n$" % path)
@@ -360,15 +363,15 @@ class ReviewRecordTest(ReviewCase):
 
     def test_a_rerun_of_a_recorded_round_prints_it_as_recorded_and_other_findings_on_its_head_refuse(self):
         self.feature_pull()
-        self.epc("review", "record", "12", "--worker", self.file("f", FINDINGS))
-        run = self.epc("review", "record", "12", "--worker", self.file("f", FINDINGS))
+        self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
+        run = self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
         self.assertEqual(run.stdout, "owner/repo#13 feature review, round 1: already recorded\n")
-        self.refused("record", "12", "--worker", self.file("g", "Blocking: 0, advisory: 0\n"),
+        self.refused("record", "12", "--md", self.file("g", "Defects: 0, suggestions: 0\n"),
                      said=f"round 1 of the feature review already reviews {self.head('feat/x')[:12]}; commit the fixes "
                           "first, or rule on its findings: epc review record 13 --round 1 --file <rulings>")
 
     def test_epc_review_record_repo_0_1_fix_y_refuses_naming_the_feature_review_on_its_pr_after_epc_task_finish(self):
-        self.refused("record", "repo#0.1", "fix/y", "--worker", self.file("f", FINDINGS),
+        self.refused("record", "repo#0.1", "fix/y", "--md", self.file("f", FINDINGS),
                      said="repo#0.1 is a patch's task, whose review needs no record; once epc task finish repo#0.1 "
                           "fix/y -m <message> --file <sections> opens its PR, record its feature review there: "
                           "epc review record <n>")
@@ -376,37 +379,37 @@ class ReviewRecordTest(ReviewCase):
 
     def test_a_recorded_round_keeps_each_earlier_findings_location(self):
         self.feature_pull()
-        self.epc("review", "record", "12", "--worker", self.file("f", FINDINGS))
+        self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
         self.commit(self.ws / "feat-x" / "repo", "fix: x", name="fix.txt")
-        self.epc("review", "record", "12", "--worker", self.file("g", "Blocking: 0, advisory: 0\n"))
+        self.epc("review", "record", "12", "--md", self.file("g", "Defects: 0, suggestions: 0\n"))
         self.commit(self.ws / "feat-x" / "repo", "fix: y", name="fix2.txt")
-        self.epc("review", "record", "12", "--worker", self.file("h", "Blocking: 0, advisory: 0\n"))
+        self.epc("review", "record", "12", "--md", self.file("h", "Defects: 0, suggestions: 0\n"))
         comment, data = self.record(13, "feature")
         self.assertEqual([found["at"] for found in data["rounds"][0]["findings"]], ["lib/x.py:3", "lib/y.py:1"])
-        self.assertIn("- F1 blocking lib/x.py:3\n- F2 advisory lib/y.py:1\n", comment["body"])
-        self.assertIn("  F1 blocking lib/x.py:3\n  F2 advisory lib/y.py:1\n", self.epc("review", "view", "12").stdout)
+        self.assertIn("- F1 defect lib/x.py:3\n- F2 suggestion lib/y.py:1\n", comment["body"])
+        self.assertIn("  F1 defect lib/x.py:3\n  F2 suggestion lib/y.py:1\n", self.epc("review", "view", "12").stdout)
 
     def test_epc_review_record_refuses_a_reviewers_output_inside_a_fence_naming_the_fence(self):
         self.feature_pull()
         whole = self.file("f", "```\n" + FINDINGS + "```\n")
-        self.refused("record", "12", "--worker", whole,
-                     said=f"--worker {whole} holds `Blocking: 1, advisory: 1` inside the fence ``` on line 1; pass the "
+        self.refused("record", "12", "--md", whole,
+                     said=f"--md {whole} holds `Defects: 1, suggestions: 1` inside the fence ``` on line 1; pass the "
                           "reviewer's output unfenced")
-        found = self.file("g", "A preamble.\n\n~~~~\nF1 blocking  lib/x.py:3\nClaim: x breaks.\n~~~~\n\n"
-                               "Blocking: 1, advisory: 0\n")
-        self.refused("record", "12", "--senior", found,
-                     said=f"--senior {found} holds `F1 blocking  lib/x.py:3` inside the fence ~~~~ on line 3; pass the "
+        found = self.file("g", "A preamble.\n\n~~~~\nF1 defect  lib/x.py:3\nClaim: x breaks.\n~~~~\n\n"
+                               "Defects: 1, suggestions: 0\n")
+        self.refused("record", "12", "--lg", found,
+                     said=f"--lg {found} holds `F1 defect  lib/x.py:3` inside the fence ~~~~ on line 3; pass the "
                           "reviewer's output unfenced")
-        nested = self.file("h", "````\nF1 blocking  lib/x.py:3\n```\nquoted\n```\nF2 advisory  lib/y.py:1\n````\n\n"
-                                "Blocking: 1, advisory: 1\n")
-        self.refused("record", "12", "--worker", nested,
-                     said=f"--worker {nested} holds `F1 blocking  lib/x.py:3` inside the fence ```` on line 1; pass "
+        nested = self.file("h", "````\nF1 defect  lib/x.py:3\n```\nquoted\n```\nF2 suggestion  lib/y.py:1\n````\n\n"
+                                "Defects: 1, suggestions: 1\n")
+        self.refused("record", "12", "--md", nested,
+                     said=f"--md {nested} holds `F1 defect  lib/x.py:3` inside the fence ```` on line 1; pass "
                           "the reviewer's output unfenced")
-        miscount = self.file("k", "F1 blocking  lib/x.py:3\nClaim: x.\n```\nF2 advisory  lib/y.py:1\n```\n\n"
-                                  "Blocking: 2, advisory: 0\n")
-        self.refused("record", "12", "--worker", miscount,
-                     said=f"--worker {miscount} counts 2 blocking and 0 advisory, and holds 1 and 0; open each finding "
-                          "F<n> blocking or F<n> advisory")
+        miscount = self.file("k", "F1 defect  lib/x.py:3\nClaim: x.\n```\nF2 suggestion  lib/y.py:1\n```\n\n"
+                                  "Defects: 2, suggestions: 0\n")
+        self.refused("record", "12", "--md", miscount,
+                     said=f"--md {miscount} counts 2 defect and 0 suggestion, and holds 1 and 0; open each finding "
+                          "F<n> defect or F<n> suggestion")
         self.assertEqual(self.host.writes, [])
 
     def test_epc_review_record_of_a_feature_whose_primarys_base_lags_origins_opens_round_1_at_the_merge_base_with_origins_base(
@@ -423,24 +426,51 @@ class ReviewRecordTest(ReviewCase):
         start, head = self.head("origin/main"), self.head("feat/x")
         self.assertNotEqual(self.head("main"), start)
         self.assertEqual(self.epc("review", "view", "12").stdout.splitlines()[1], f"range: {start[:12]}..{head[:12]}")
-        self.epc("review", "record", "12", "--worker", self.file("f", FINDINGS))
+        self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
         _, data = self.record(13, "feature")
         self.assertEqual(self.spans(data), [((start, head),)])
 
     def test_epc_review_record_of_a_merged_pr_names_the_epic_review(self):
         self.epic()
         said = ("owner/repo#13 is merged, its feature review closed; review it in the epic review: "
-                "epc review record 33 --senior <file> --worker <file>")
+                "epc review record 33 --xl <file> --lg <file>")
         for number in ("13", "12"):
             with self.subTest(number=number):
-                self.refused("record", number, "--worker", self.file("f", FINDINGS), said=said)
+                self.refused("record", number, "--md", self.file("f", FINDINGS), said=said)
         self.assertEqual(self.host.writes, [])
+
+    def test_epc_review_record_of_a_merged_pr_names_the_epic_reviews_strongest_size_once_it_holds_a_round(self):
+        self.epic()
+        self.epc("review", "record", "33", "--xl", self.file("f", FINDINGS))
+        said = ("owner/repo#13 is merged, its feature review closed; review it in the epic review: "
+                "epc review record 33 --xl <file>")
+        self.refused("record", "13", "--md", self.file("g", FINDINGS), said=said)
+
+    def test_epc_review_record_of_a_task_with_no_output_names_epc_review_record_the_task_md_file(self):
+        self.task_review()
+        self.refused("record", "repo#12.2",
+                     said="a round takes each reviewer's output: epc review record repo#12.2 --md <file>")
+
+    def test_epc_review_record_round_of_a_task_holding_no_round_names_epc_review_record_the_task_md_file(self):
+        self.task_review()
+        self.refused("record", "repo#12.2", "--round", "1", "--file", self.file("r", "F1 fixed\n"),
+                     said="--round 1 names no round of the task review of repo#12.2, which records none; "
+                          "record round 1: epc review record repo#12.2 --md <file>")
+
+    def test_epc_review_record_of_a_landed_task_after_a_feature_round_of_xl_and_lg_names_the_strongest_size_alone(self):
+        self.task_review()
+        self.epc("task", "finish", "repo#12.2", "-m", "feat: add the second")
+        pull = next(number for number, held in self.host.pulls[REPO].items() if held["head"]["ref"] == "feat/x")
+        self.epc("review", "record", str(pull), "--xl", self.file("a", FINDINGS), "--lg", self.file("b", FINDINGS))
+        self.refused("record", "repo#12.2", "--md", self.file("f", FINDINGS),
+                     said="repo#12.2 landed without a task review round; its feature review covers it: "
+                          f"epc review record {pull} --xl <file>")
 
     def test_epc_review_record_of_a_landed_task_names_round_n_file_rulings(self):
         self.task_review()
-        self.epc("review", "record", "repo#12.2", "--worker", self.file("f", FINDINGS))
+        self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
         self.epc("task", "finish", "repo#12.2", "-m", "feat: add the second")
-        self.refused("record", "repo#12.2", "--worker", self.file("f", FINDINGS),
+        self.refused("record", "repo#12.2", "--md", self.file("f", FINDINGS),
                      said="repo#12.2 landed; its task review takes rulings alone: epc review record repo#12.2 "
                           "--round 1 --file <rulings>")
         run = self.epc("review", "record", "repo#12.2", "--round", "1", "--file", self.file("r", "F1 fixed\n"))
@@ -450,10 +480,10 @@ class ReviewRecordTest(ReviewCase):
         self.task_review()
         self.epc("task", "finish", "repo#12.2", "-m", "feat: add the second")
         pull = next(number for number, held in self.host.pulls[REPO].items() if held["head"]["ref"] == "feat/x")
-        self.refused("record", "repo#12.2", "--worker", self.file("f", FINDINGS),
+        self.refused("record", "repo#12.2", "--md", self.file("f", FINDINGS),
                      said="repo#12.2 landed without a task review round; its feature review covers it: "
-                          f"epc review record {pull} --senior <file> --worker <file>")
-        run = self.epc("review", "record", str(pull), "--worker", self.file("f", FINDINGS))
+                          f"epc review record {pull} --lg <file> --md <file>")
+        run = self.epc("review", "record", str(pull), "--md", self.file("f", FINDINGS))
         self.assertTrue(run.stdout.startswith(f"owner/repo#{pull} feature review, round 1 ("), run.stdout)
 
     def test_epc_review_record_round_of_a_landed_task_without_a_round_names_the_feature_review(self):
@@ -462,7 +492,7 @@ class ReviewRecordTest(ReviewCase):
         pull = next(number for number, held in self.host.pulls[REPO].items() if held["head"]["ref"] == "feat/x")
         self.refused("record", "repo#12.2", "--round", "1", "--file", self.file("r", "F1 fixed\n"),
                      said="repo#12.2 landed without a task review round; its feature review covers it: "
-                          f"epc review record {pull} --senior <file> --worker <file>")
+                          f"epc review record {pull} --lg <file> --md <file>")
 
     def test_epc_review_record_of_a_merged_feature_without_an_epic_names_a_patch(self):
         self.merged(REPO, 12, 13, "feat/x")
@@ -470,7 +500,7 @@ class ReviewRecordTest(ReviewCase):
                 "epc worktree add <type>/<slug>, then epc task start repo#0.1 <type>/<slug>")
         for number in ("13", "12"):
             with self.subTest(number=number):
-                self.refused("record", number, "--worker", self.file("f", FINDINGS), said=said)
+                self.refused("record", number, "--md", self.file("f", FINDINGS), said=said)
         self.assertEqual(self.host.writes, [])
 
     def test_epc_review_record_of_an_epic_names_the_route_of_a_merged_prs_base_into_the_default_branch(self):
@@ -491,7 +521,7 @@ class ReviewRecordTest(ReviewCase):
                 "into feat/y; bring feat/y into main through its PR, reopened where closed, or a new one: gh pr "
                 "create --draft -R owner/repo -B main -H feat/y -t <title> -b <body>; once feat/y is in origin/main, "
                 "move the checkouts: epc sync")
-        self.refused("record", "33", "--worker", self.file("f", FINDINGS), said=said)
+        self.refused("record", "33", "--md", self.file("f", FINDINGS), said=said)
         # The parent's PR merges; the child merges into the parent's kept branch after it.
         git("merge", "-q", "--no-ff", "-m", "Merge feat/y", "feat/y", cwd=self.primary)
         git("push", "-q", "origin", "main", cwd=self.primary)
@@ -499,7 +529,7 @@ class ReviewRecordTest(ReviewCase):
         git("merge", "-q", "--no-ff", "-m", "Merge feat/z", "feat/z", cwd=self.primary)
         git("checkout", "-q", "main", cwd=self.primary)
         self.host.pull(REPO, 15, "alice", head="feat/y", base="main", merged=True, body="- Closes #14", sha=parent)
-        self.refused("record", "33", "--worker", self.file("f", FINDINGS), said=said)
+        self.refused("record", "33", "--md", self.file("f", FINDINGS), said=said)
         self.assertEqual(self.host.writes, [])
 
     def test_epc_review_record_round_of_a_landed_task_of_a_merged_feature_names_the_merged_prs_refusal(self):
@@ -513,7 +543,7 @@ class ReviewRecordTest(ReviewCase):
 
     def test_epc_review_record_refuses_a_feature_issue_without_an_open_pr_naming_its_first_landing(self):
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=FEATURE)
-        self.refused("record", "12", "--worker", self.file("f", FINDINGS),
+        self.refused("record", "12", "--md", self.file("f", FINDINGS),
                      said="owner/repo#12 has no open PR, which holds its feature review; its draft PR opens at its "
                           "first landing: epc task finish <task> -m <message>")
 
@@ -522,7 +552,7 @@ class ReviewRecordTest(ReviewCase):
         self.host.app(installed=True)
         owned = "- Owner: `other[bot]`\n\n" + FEATURE.replace("Planned", "In progress (`task/feat/x/repo-12.2`)")
         self.feature_issue(body=owned, number=12)
-        run = self.epc("review", "record", "repo#12.2", "--worker", self.file("f", FINDINGS), ok=False,
+        run = self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS), ok=False,
                        env=self.host.app_env())
         self.assertEqual((run.returncode, run.stderr),
                          (1, "epc review record: feat/x is owned by other[bot], its feature issue's Owner line says; "
@@ -541,22 +571,22 @@ class TaskRecordTest(ReviewCase):
         self.checkouts = {k: self.task(k, number=12) for k in ("1", "2")}
 
     def round(self, k, output=FINDINGS, name=None):
-        return self.epc("review", "record", f"repo#12.{k}", "--worker", self.file(name or f"task-{k}", output))
+        return self.epc("review", "record", f"repo#12.{k}", "--md", self.file(name or f"task-{k}", output))
 
     def tasks(self, comment):
         """The tasks the record comment holds, in its order."""
         return list(json.loads(RECORD.match(comment["body"]).group(1))["tasks"])
 
     def own_comment(self, task, author="alice"):
-        """A comment of task's record alone, round 1 holding a blocking finding, from feat/x to its task
+        """A comment of task's record alone, round 1 holding a defect, from feat/x to its task
         branch's head."""
         start, head = self.head("feat/x"), self.head(f"task/feat/x/{task.replace('#', '-')}")
         data = {"review": task, "rounds": [{"ranges": [{"repo": REPO, "from": start, "to": head}],
-                                            "findings": [{"kind": "blocking", "tier": "worker", "own": 1,
+                                            "findings": [{"kind": "defect", "size": "md", "own": 1,
                                                           "at": "lib/x.py:3"}]}]}
         self.host.comment(REPO, 12, author, f"<!-- epc-review {json.dumps(data)} -->\n### Task review of {task}\n\n"
-                                            f"Round 1, `{start[:12]}..{head[:12]}`:\n\n**F1 blocking** lib/x.py:3 "
-                                            "(worker's F1)\n\n```\nClaim: own.\n```\n", "2026-01-01T00:00:00Z")
+                                            f"Round 1, `{start[:12]}..{head[:12]}`:\n\n**F1 defect** lib/x.py:3 "
+                                            "(md's F1)\n\n```\nClaim: own.\n```\n", "2026-01-01T00:00:00Z")
         return dict(self.comments(12)[-1])
 
     def comment_posts(self):
@@ -587,13 +617,13 @@ class TaskRecordTest(ReviewCase):
         self.commit(self.checkouts["2"], "fix: x", name="fix.txt")
         self.round("2", name="again")
         self.epc("review", "record", "repo#12.2", "--round", "2", "--file", self.file("r", "F1 fixed\n"))
-        self.epc("review", "record", "repo#12.1", "--round", "1", "--file", self.file("s", "F1 declined: moot\n"))
+        self.epc("review", "record", "repo#12.1", "--round", "1", "--file", self.file("s", "F1 disputed: moot\n"))
         self.assertEqual((len(self.comments(12)), len(self.comment_posts())), (1, 1))
         _, data = self.record(12, "repo#12.2")
         self.assertEqual(self.spans(data)[1], ((first, self.head("task/feat/x/repo-12.2")),))
         self.assertEqual(data["rounds"][1]["findings"][0]["ruling"], "fixed")
         comment, data = self.record(12, "repo#12.1")
-        self.assertEqual((len(data["rounds"]), data["rounds"][0]["findings"][0]["ruling"]), (1, "declined"))
+        self.assertEqual((len(data["rounds"]), data["rounds"][0]["findings"][0]["ruling"]), (1, "disputed"))
         first_part, second_part = comment["body"].split("#### Task review of repo#12.2")
         self.assertIn("```\nClaim: w breaks.\nEvidence: a test.\n```", first_part)
         self.assertNotIn("x breaks", first_part)
@@ -602,12 +632,12 @@ class TaskRecordTest(ReviewCase):
     def moved(self):
         """repo#12.2's round 2 moved out of the record comment it shared with repo#12.1, whose drop from
         that comment the host refused; the run's result."""
-        self.round("1", "F1 blocking  lib/x.py:3\n" + "x\n" * 20000 + "\nBlocking: 1, advisory: 0\n")
+        self.round("1", "F1 defect  lib/x.py:3\n" + "x\n" * 20000 + "\nDefects: 1, suggestions: 0\n")
         self.round("2")
         self.commit(self.checkouts["2"], "fix: x", name="fix.txt")
         self.host.refuse(f"/repos/{REPO}/issues/comments/{self.comments(12)[0]['id']}", 422)
-        path = self.file("again", "F1 blocking  lib/y.py:3\n" + "y\n" * 15000 + "\nBlocking: 1, advisory: 0\n")
-        return self.epc("review", "record", "repo#12.2", "--worker", path, ok=False)
+        path = self.file("again", "F1 defect  lib/y.py:3\n" + "y\n" * 15000 + "\nDefects: 1, suggestions: 0\n")
+        return self.epc("review", "record", "repo#12.2", "--md", path, ok=False)
 
     def test_a_move_whose_drop_from_the_comment_it_left_fails_leaves_the_newest_record_comment_holding_the_tasks_new_round(
             self):
@@ -617,7 +647,7 @@ class TaskRecordTest(ReviewCase):
         self.assertEqual((self.tasks(left), self.tasks(moved)), (["repo#12.1", "repo#12.2"], ["repo#12.2"]))
         view = self.epc("task", "view", "repo#12.2").stdout.splitlines()
         self.assertIn("task review: 2 rounds recorded", view)
-        self.assertIn("  F1 blocking lib/y.py:3", view)
+        self.assertIn("  F1 defect lib/y.py:3", view)
 
     def test_a_tasks_record_overflowing_its_comment_moves_to_a_new_comment_past_an_older_one_with_room_and_reads_newest_where_its_drop_fails(
             self):
@@ -625,24 +655,24 @@ class TaskRecordTest(ReviewCase):
         empty = dict(self.comments(12)[0])
         start = self.head("feat/x")
         rounds = {k: [{"ranges": [{"repo": REPO, "from": start, "to": self.head(f"task/feat/x/repo-12.{k}")}],
-                       "findings": [{"kind": "blocking", "tier": "worker", "own": 1, "at": f"lib/{k}.py:1"}]}]
+                       "findings": [{"kind": "defect", "size": "md", "own": 1, "at": f"lib/{k}.py:1"}]}]
                   for k in ("1", "2")}
         data = {"tasks": {f"repo#12.{k}": {"rounds": held} for k, held in rounds.items()}}
-        parts = [f"#### Task review of repo#12.{k}\n\nRound 1, `a..b`:\n\n**F1 blocking** lib/{k}.py:1 (worker's F1)\n\n"
+        parts = [f"#### Task review of repo#12.{k}\n\nRound 1, `a..b`:\n\n**F1 defect** lib/{k}.py:1 (md's F1)\n\n"
                  f"```\n{text}```" for k, text in (("1", "w\n" * 20000), ("2", "Claim: v.\n"))]
         self.host.comment(REPO, 12, "alice", f"<!-- epc-review {json.dumps(data)} -->\n### Task reviews\n\n"
                                              + "\n\n".join(parts) + "\n", "2026-01-01T00:00:00Z")
         shared = self.comments(12)[1]["id"]
         self.commit(self.checkouts["2"], "fix: x", name="fix.txt")
         self.host.refuse(f"/repos/{REPO}/issues/comments/{shared}", 422)
-        path = self.file("again", "F1 blocking  lib/y.py:3\n" + "y\n" * 15000 + "\nBlocking: 1, advisory: 0\n")
-        self.assertEqual(self.epc("review", "record", "repo#12.2", "--worker", path, ok=False).returncode, 1)
+        path = self.file("again", "F1 defect  lib/y.py:3\n" + "y\n" * 15000 + "\nDefects: 1, suggestions: 0\n")
+        self.assertEqual(self.epc("review", "record", "repo#12.2", "--md", path, ok=False).returncode, 1)
         older, left, moved = self.comments(12)
         self.assertEqual(older, empty)
         self.assertEqual((self.tasks(left), self.tasks(moved)), (["repo#12.1", "repo#12.2"], ["repo#12.2"]))
         view = self.epc("task", "view", "repo#12.2").stdout.splitlines()
         self.assertIn("task review: 2 rounds recorded", view)
-        self.assertIn("  F1 blocking lib/y.py:3", view)
+        self.assertIn("  F1 defect lib/y.py:3", view)
 
     def test_the_next_write_of_a_task_drops_its_stale_copy_from_another_record_comment(self):
         self.moved()
@@ -659,7 +689,7 @@ class TaskRecordTest(ReviewCase):
         own = self.own_comment("repo#12.2")
         first = self.head("task/feat/x/repo-12.2")
         self.commit(self.checkouts["2"], "fix: x", name="fix.txt")
-        self.round("2", "Blocking: 0, advisory: 0\n")
+        self.round("2", "Defects: 0, suggestions: 0\n")
         self.epc("review", "record", "repo#12.2", "--round", "1", "--file", self.file("r", "F1 fixed\n"))
         self.assertEqual(self.comments(12)[0], own)
         self.assertNotIn(f"/repos/{REPO}/issues/comments/{own['id']}", [path for path, _ in self.host.writes])
@@ -668,16 +698,16 @@ class TaskRecordTest(ReviewCase):
         data = json.loads(RECORD.match(comment["body"]).group(1))["tasks"]["repo#12.2"]
         self.assertEqual(self.spans(data), [((self.head("feat/x"), first),),
                                             ((first, self.head("task/feat/x/repo-12.2")),)])
-        self.assertEqual(data["rounds"][0]["findings"], [{"kind": "blocking", "at": "lib/x.py:3", "ruling": "fixed",
+        self.assertEqual(data["rounds"][0]["findings"], [{"kind": "defect", "at": "lib/x.py:3", "ruling": "fixed",
                                                           "reason": ""}])
 
     def test_epc_review_record_moves_a_tasks_record_that_would_pass_the_hosts_limit_to_a_new_comment_dropping_it_from_the_comment_it_left(
             self):
-        self.round("1", "F1 blocking  lib/x.py:3\n" + "x\n" * 20000 + "\nBlocking: 1, advisory: 0\n")
+        self.round("1", "F1 defect  lib/x.py:3\n" + "x\n" * 20000 + "\nDefects: 1, suggestions: 0\n")
         self.round("2")
         self.assertEqual(self.tasks(self.comments(12)[0]), ["repo#12.1", "repo#12.2"])
         self.commit(self.checkouts["2"], "fix: x", name="fix.txt")
-        self.round("2", "F1 blocking  lib/y.py:3\n" + "y\n" * 15000 + "\nBlocking: 1, advisory: 0\n", name="again")
+        self.round("2", "F1 defect  lib/y.py:3\n" + "y\n" * 15000 + "\nDefects: 1, suggestions: 0\n", name="again")
         left, moved = self.comments(12)
         self.assertEqual((self.tasks(left), self.tasks(moved)), (["repo#12.1"], ["repo#12.2"]))
         self.assertNotIn("#### Task review of repo#12.2", left["body"])
@@ -687,16 +717,16 @@ class TaskRecordTest(ReviewCase):
 
     def test_epc_review_record_refuses_a_tasks_record_past_the_hosts_limit_on_its_own_naming_the_reviewer_outputs(self):
         writes = len(self.host.writes)
-        path = self.file("f", "F1 blocking  lib/x.py:3\n" + "x\n" * 33000 + "\nBlocking: 1, advisory: 0\n")
-        other = self.file("g", "Blocking: 0, advisory: 0\n")
-        run = self.epc("review", "record", "repo#12.2", "--worker", path, "--senior", other, ok=False)
+        path = self.file("f", "F1 defect  lib/x.py:3\n" + "x\n" * 33000 + "\nDefects: 1, suggestions: 0\n")
+        other = self.file("g", "Defects: 0, suggestions: 0\n")
+        run = self.epc("review", "record", "repo#12.2", "--md", path, "--lg", other, ok=False)
         self.assertEqual(run.returncode, 1)
         self.assertRegex(run.stderr, r"^epc review record: the record of the task review of repo#12.2 would run to "
                                      r"[0-9]+ characters, past the host's 65536; shorten %s, %s and rerun\n$"
                                      % (path, other))
         self.assertEqual(len(self.host.writes), writes)
 
-    def test_a_record_comment_by_an_author_outside_the_core_tier_counts_for_no_task(self):
+    def test_a_record_comment_by_an_author_outside_the_core_trust_level_counts_for_no_task(self):
         start = self.head("feat/x")
         forged = {"tasks": {"repo#12.2": {"rounds": [{"ranges": [{"repo": REPO, "from": start, "to": start}],
                                                       "findings": []}]}}}
@@ -713,7 +743,7 @@ class TaskRecordTest(ReviewCase):
     def test_two_epc_review_record_runs_at_once_on_tasks_of_one_feature_keep_both_records(self):
         self.host.meet(f"/repos/{REPO}/issues/12/comments")
         runs = [subprocess.Popen([sys.executable, "-B", str(ROOT / "bin" / "epc"), "review", "record", f"repo#12.{k}",
-                                  "--worker", self.file(f"task-{k}", FINDINGS)], cwd=self.ws,
+                                  "--md", self.file(f"task-{k}", FINDINGS)], cwd=self.ws,
                                  env={**ENV, **self.host.env()}, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                  text=True) for k in ("1", "2")]
         for run in runs:
@@ -736,10 +766,10 @@ class TaskTakeRecordTest(ReviewCase):
         reviewed = git("commit-tree", "-p", start, "-m", "off", f"{start}^{{tree}}", cwd=self.primary) if off_branch \
             else "ab" * 20
         rounds = [{"ranges": [{"repo": REPO, "from": start, "to": reviewed}],
-                   "findings": [{"kind": "blocking", "tier": "worker", "own": 1, "at": "lib/x.py:3"}]}]
+                   "findings": [{"kind": "defect", "size": "md", "own": 1, "at": "lib/x.py:3"}]}]
         self.host.comment(REPO, 12, "alice", f"<!-- epc-review {json.dumps({'tasks': {'repo#12.2': {'rounds': rounds}}})}"
                                              " -->\n### Task reviews\n\n#### Task review of repo#12.2\n\nRound 1, "
-                                             f"`{start[:12]}..{reviewed[:12]}`:\n\n**F1 blocking** lib/x.py:3 (worker's "
+                                             f"`{start[:12]}..{reviewed[:12]}`:\n\n**F1 defect** lib/x.py:3 (md's "
                                              "F1)\n\n```\nClaim: x breaks.\n```\n", "2026-01-01T00:00:00Z")
         self.epc("task", "start", "repo#12.2", "--take", env=self.host.app_env())
         return start
@@ -748,7 +778,7 @@ class TaskTakeRecordTest(ReviewCase):
         """The range of round 2, recorded once the taken task holds a commit, and the one it should hold."""
         start = self.taken(off_branch)
         head = self.commit(self.ws / ".tasks" / "feat-x" / "repo-12.2" / "repo", "wip")
-        self.epc("review", "record", "repo#12.2", "--worker", self.file("f", FINDINGS), env=self.host.app_env())
+        self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS), env=self.host.app_env())
         _, data = self.record(12, "repo#12.2")
         return self.spans(data)[1], ((start, head),)
 
@@ -762,7 +792,7 @@ class TaskTakeRecordTest(ReviewCase):
 
     def test_epc_review_record_of_a_taken_task_holding_no_commit_past_its_start_refuses_naming_the_commit_to_make(self):
         start = self.taken(off_branch=False)
-        run = self.epc("review", "record", "repo#12.2", "--worker", self.file("f", FINDINGS), ok=False,
+        run = self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS), ok=False,
                        env=self.host.app_env())
         self.assertEqual((run.returncode, run.stderr),
                          (1, f"epc review record: the task review of repo#12.2 holds no commit past its start, "
@@ -778,9 +808,9 @@ class EpicReposTest(ReviewCase):
         self.host.sub_issues(REPO, 33, (REPO, 12), (LIB, 5))
         repo = self.merged(REPO, 12, 13, "feat/x")
         lib = self.merged(LIB, 5, 6, "feat/y", name="lib")
-        run = self.epc("review", "record", "owner/repo#33", "--worker", self.file("f", FINDINGS))
+        run = self.epc("review", "record", "owner/repo#33", "--md", self.file("f", FINDINGS))
         self.assertEqual(run.stdout, f"owner/repo#33 epic review, round 1 (owner/repo {repo[0][:12]}..{repo[1][:12]}, "
-                                     f"owner/lib {lib[0][:12]}..{lib[1][:12]}): 1 blocking, 1 advisory\n")
+                                     f"owner/lib {lib[0][:12]}..{lib[1][:12]}): 1 defect, 1 suggestion\n")
         comment, data = self.record(33, "epic")
         self.assertEqual(data["rounds"][0]["ranges"], [{"repo": REPO, "from": repo[0], "to": repo[1]},
                                                        {"repo": LIB, "from": lib[0], "to": lib[1]}])
@@ -796,9 +826,9 @@ class EpicReposTest(ReviewCase):
             self):
         before, head = self.epic()
         self.host.deny(f"/repos/{LIB}/milestones", 500)
-        run = self.epc("review", "record", "owner/repo#33", "--worker", self.file("f", FINDINGS))
+        run = self.epc("review", "record", "owner/repo#33", "--md", self.file("f", FINDINGS))
         self.assertEqual(run.stdout, f"owner/repo#33 epic review, round 1 ({before[:12]}..{head[:12]}): "
-                                     "1 blocking, 1 advisory\n")
+                                     "1 defect, 1 suggestion\n")
 
     def test_epc_review_record_of_an_epic_leaves_out_a_repo_where_no_pr_of_it_merged(self):
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
@@ -808,7 +838,7 @@ class EpicReposTest(ReviewCase):
         self.host.pull(LIB, 6, "alice", head="feat/y", base="main", draft=True, body="- Closes #5")
         self.host.sub_issues(REPO, 33, (REPO, 12), (LIB, 5))
         before, head = self.merged(REPO, 12, 13, "feat/x")
-        self.epc("review", "record", "owner/repo#33", "--worker", self.file("f", FINDINGS))
+        self.epc("review", "record", "owner/repo#33", "--md", self.file("f", FINDINGS))
         _, data = self.record(33, "epic")
         self.assertEqual(data["rounds"][0]["ranges"], [{"repo": REPO, "from": before, "to": head}])
 
@@ -819,7 +849,7 @@ class EpicReposTest(ReviewCase):
         self.host.issue(LIB, 5, "alice", title="`feat/y`: a feature", body=FEATURE, state="closed", milestone="01 Kit")
         self.host.pull(LIB, 6, "alice", head="feat/y", base="main", merged=True, body="- Closes #5", sha="ab" * 20)
         self.host.sub_issues(REPO, 33, (REPO, 12), (LIB, 5))
-        self.refused("record", "owner/repo#33", "--worker", self.file("f", FINDINGS),
+        self.refused("record", "owner/repo#33", "--md", self.file("f", FINDINGS),
                      said=f"{self.ws / 'main' / 'lib'} holds no merge of owner/lib#6, its head {'ab' * 6}, into "
                           "origin/main; move the checkouts: epc sync")
         self.assertEqual(self.host.writes, [])
@@ -840,7 +870,7 @@ class EpicReposTest(ReviewCase):
         self.host.issue(LIB, 5, "alice", title="`feat/y`: a feature", body=FEATURE, state="closed", milestone="01 Kit")
         self.host.pull(LIB, 6, "alice", head="feat/y", base="main", merged=True, body="- Closes #5", sha=sha)
         self.host.sub_issues(REPO, 33, (REPO, 12), (LIB, 5))
-        self.refused("record", "owner/repo#33", "--worker", self.file("f", FINDINGS),
+        self.refused("record", "owner/repo#33", "--md", self.file("f", FINDINGS),
                      said=f"{lib} holds no merge of owner/lib#6, its head {sha[:12]}, into origin/main; move the "
                           "checkouts: epc sync")
         self.assertEqual(self.host.writes, [])
@@ -851,8 +881,8 @@ class ReviewViewTest(ReviewCase):
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
         start = self.feature_pull(milestone="01 Kit")
-        self.epc("review", "record", "12", "--worker", self.file("f", FINDINGS))
-        self.epc("review", "record", "12", "--round", "1", "--file", self.file("r", "F1 fixed\nF2 declined: no\n"))
+        self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
+        self.epc("review", "record", "12", "--round", "1", "--file", self.file("r", "F1 fixed\nF2 disputed: no\n"))
         reviewed = self.head("feat/x")
         self.commit(self.ws / "feat-x" / "repo", "fix: x", name="fix.txt")
         run = self.epc("review", "view", "12")
@@ -860,20 +890,20 @@ class ReviewViewTest(ReviewCase):
             "owner/repo#13 feature review: 1 round recorded",
             f"range: {reviewed[:12]}..{self.head('feat/x')[:12]}",
             f"round 1 ({start[:12]}..{reviewed[:12]}):",
-            "  F1 blocking lib/x.py:3: fixed", "    Claim: x breaks.", "    Evidence: a test.",
-            "  F2 advisory lib/y.py:1: declined: no", "    Claim: a name.", "    Evidence: the line.",
+            "  F1 defect lib/x.py:3: fixed", "    Claim: x breaks.", "    Evidence: a test.",
+            "  F2 suggestion lib/y.py:1: disputed: no", "    Claim: a name.", "    Evidence: the line.",
             "", "Decisions of owner/repo#12:", "- **Feature rule.** The feature decides.",
             "", "Decisions of owner/repo#33:", "- **Epic rule.** The epic decides.", ""]))
 
     def test_epc_review_view_of_a_feature_issue_reads_its_merged_pr_after_the_merge(self):
         self.feature_pull()
-        self.epc("review", "record", "12", "--worker", self.file("f", FINDINGS))
+        self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
         self.host.edit(REPO, 13, merged=True)
         self.host.edit(REPO, 12, state="closed")
         self.assertEqual(self.epc("review", "view", "12").stdout.splitlines()[0],
                          "owner/repo#13 feature review: 1 round recorded")
 
-    def test_epc_review_view_counts_no_record_by_an_author_outside_the_core_tier(self):
+    def test_epc_review_view_counts_no_record_by_an_author_outside_the_core_trust_level(self):
         start = self.feature_pull()
         forged = {"review": "feature", "rounds": [{"ranges": [{"repo": REPO, "from": start, "to": self.head("feat/x")}],
                                                    "findings": []}]}
@@ -881,7 +911,7 @@ class ReviewViewTest(ReviewCase):
         run = self.epc("review", "view", "13")
         self.assertEqual(run.stdout.splitlines()[:2],
                          ["owner/repo#13 feature review: 0 rounds recorded", f"range: {start[:12]}..{self.head('feat/x')[:12]}"])
-        self.epc("review", "record", "13", "--worker", self.file("f", FINDINGS))
+        self.epc("review", "record", "13", "--md", self.file("f", FINDINGS))
         self.assertEqual([comment["user"]["login"] for comment in self.comments(13)], ["mallory", "alice"])
         self.assertIn("1 round recorded", self.epc("review", "view", "13").stdout)
 
@@ -890,3 +920,269 @@ class ReviewViewTest(ReviewCase):
                                                "epc task view repo#12.2")
         self.refused("view", "repo#0.1", said="repo#0.1 is a task; its review prints in its view: "
                                               "epc task view repo#0.1 <branch>")
+
+
+class SizesKindsAndRulingsTest(ReviewCase):
+    def earlier(self, start, head, rulings=("", "")):
+        """A feature review record of PR 13 written with the earlier words: a senior's blocking and a
+        worker's advisory finding, ruled as rulings."""
+        found = [{"kind": "blocking", "tier": "senior", "own": 1, "at": "lib/x.py:3"},
+                 {"kind": "advisory", "tier": "worker", "own": 1, "at": "lib/y.py:1"}]
+        for finding, ruling in zip(found, rulings):
+            if ruling:
+                finding.update(ruling=ruling, reason="why")
+        data = {"review": "feature", "rounds": [{"ranges": [{"repo": REPO, "from": start, "to": head}],
+                                                 "findings": found}]}
+        text = (f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n\nRound 1, `{start[:12]}..{head[:12]}`:\n\n"
+                "**F1 blocking** lib/x.py:3 (senior's F1)\n\n```\nClaim: x breaks.\n```\n\n"
+                "**F2 advisory** lib/y.py:1 (worker's F1)\n\n```\nClaim: a name.\n```\n")
+        self.host.comment(REPO, 13, "alice", text, "2026-01-01T00:00:00Z")
+
+    def test_epc_review_record_12_lg_a_md_b_records_one_round_whose_findings_carry_the_sizes_lg_and_md(self):
+        self.feature_pull()
+        self.epc("review", "record", "12", "--lg", self.file("a", FINDINGS), "--md", self.file("b", FINDINGS))
+        _, data = self.record(13, "feature")
+        self.assertEqual([found["size"] for found in data["rounds"][0]["findings"]], ["lg", "lg", "md", "md"])
+
+    def test_epc_review_record_12_xl_a_lg_b_records_one_round_whose_findings_carry_the_sizes_xl_and_lg(self):
+        self.feature_pull()
+        self.epc("review", "record", "12", "--xl", self.file("a", FINDINGS), "--lg", self.file("b", FINDINGS))
+        comment, data = self.record(13, "feature")
+        self.assertEqual([found["size"] for found in data["rounds"][0]["findings"]], ["xl", "xl", "lg", "lg"])
+        self.assertIn("**F3 defect** lib/x.py:3 (lg's F1)", comment["body"])
+
+    def test_epc_review_record_refuses_senior_and_worker_as_unknown_options_and_records_nothing(self):
+        self.feature_pull()
+        for option in ("--senior", "--worker"):
+            with self.subTest(option=option):
+                run = self.epc("review", "record", "12", option, self.file("f", FINDINGS), ok=False)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn("unrecognized arguments", run.stderr)
+        self.assertEqual(self.comments(13), [])
+
+    def test_epc_review_record_refuses_an_output_opening_f1_blocking_naming_f1_defect_and_f1_suggestion(self):
+        self.feature_pull()
+        path = self.file("f", "F1 blocking  lib/x.py:3\nx\n\nDefects: 1, suggestions: 0\n")
+        self.refused("record", "12", "--md", path,
+                     said=f"--md {path}: `F1 blocking  lib/x.py:3` opens a finding of no kind; open it F1 defect or "
+                          "F1 suggestion")
+        self.assertEqual(self.comments(13), [])
+
+    def test_epc_review_record_refuses_an_output_ending_blocking_1_advisory_0_naming_defects_n_suggestions_m(self):
+        self.feature_pull()
+        path = self.file("f", "F1 defect  lib/x.py:3\nx\n\nBlocking: 1, advisory: 0\n")
+        self.refused("record", "12", "--md", path,
+                     said=f"--md {path}: `Blocking: 1, advisory: 0` is no closing line; end the output "
+                          "`Defects: n, suggestions: m`")
+
+    def test_epc_review_record_round_1_file_rulings_records_each_of_the_six_rulings_with_its_reason(self):
+        self.feature_pull()
+        six = "F1 defect\nx\nF2 defect\nx\nF3 defect\nx\nF4 defect\nx\nF5 defect\nx\nF6 defect\nx\n"
+        self.epc("review", "record", "12", "--md", self.file("f", six + "\nDefects: 6, suggestions: 0\n"))
+        words = ("fixed", "disputed", "stands", "refuted", "documented", "answered")
+        self.epc("review", "record", "12", "--round", "1", "--file",
+                 self.file("r", "".join(f"F{at} {word}: {word} why\n" for at, word in enumerate(words, 1))))
+        _, data = self.record(13, "feature")
+        self.assertEqual([(found["ruling"], found["reason"]) for found in data["rounds"][0]["findings"]],
+                         [(word, f"{word} why") for word in words])
+
+    def test_epc_review_record_refuses_the_rulings_declined_upheld_overruled_and_the_users_naming_the_six_rulings(self):
+        self.feature_pull()
+        self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
+        for old in ("declined", "upheld", "overruled", "the user's"):
+            with self.subTest(old=old):
+                path = self.file("r", f"F1 {old}: why\n")
+                self.refused("record", "12", "--round", "1", "--file", path,
+                             said=f"--file {path}: F1 reads {old!r}; a ruling is fixed, disputed, stands, refuted, "
+                                  "documented or answered")
+
+    def test_epc_review_record_refuses_documented_without_a_reason_and_records_nothing(self):
+        self.feature_pull()
+        self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
+        before = self.comments(13)[0]["body"]
+        path = self.file("r", "F1 documented\n")
+        self.refused("record", "12", "--round", "1", "--file", path,
+                     said=f"--file {path}: F1 documented takes a reason naming where the docs state it; write "
+                          "F<n> documented: <reason>")
+        self.assertEqual(self.comments(13)[0]["body"], before)
+
+    def test_epc_review_record_refuses_an_epic_reviews_documented_ruling_whose_reason_names_no_pr_and_records_nothing(self):
+        self.epic()
+        self.epc("review", "record", "33", "--md", self.file("f", FINDINGS))
+        before = self.comments(33)[0]["body"]
+        path = self.file("r", "F1 documented: the readme says so\n")
+        run = self.epc("review", "record", "33", "--round", "1", "--file", path, ok=False)
+        self.assertEqual(run.stderr, "epc review record: --file: F1 documented names no PR in its reason; an epic "
+                                     "review's documented ruling names the PR that states it: "
+                                     "F<n> documented: <reason naming #<n>>\n")
+        self.assertEqual(self.comments(33)[0]["body"], before)
+        self.epc("review", "record", "33", "--round", "1", "--file", self.file("ok", "F1 documented: stated in #13\n"))
+
+    def test_a_ruling_on_a_record_written_with_senior_and_worker_blocking_and_advisory_findings_keeps_each_text_and_writes_the_new_words(
+            self):
+        start = self.feature_pull()
+        self.earlier(start, self.head("feat/x"))
+        self.epc("review", "record", "12", "--round", "1", "--file", self.file("r", "F1 fixed: done\nF2 disputed: no\n"))
+        comment, data = self.record(13, "feature")
+        self.assertEqual(data["rounds"][0]["findings"],
+                         [{"kind": "defect", "size": "lg", "own": 1, "at": "lib/x.py:3", "ruling": "fixed",
+                           "reason": "done"},
+                          {"kind": "suggestion", "size": "md", "own": 1, "at": "lib/y.py:1", "ruling": "disputed",
+                           "reason": "no"}])
+        self.assertIn("**F1 defect** lib/x.py:3 (lg's F1): fixed: done\n\n```\nClaim: x breaks.\n```", comment["body"])
+        self.assertIn("**F2 suggestion** lib/y.py:1 (md's F1): disputed: no\n\n```\nClaim: a name.\n```",
+                      comment["body"])
+
+    def test_epc_review_view_of_a_record_written_earlier_prints_each_findings_text_size_kind_and_ruling_as_the_new_words(
+            self):
+        start = self.feature_pull()
+        self.earlier(start, self.head("feat/x"), ("overruled", "declined"))
+        lines = self.epc("review", "view", "12").stdout.splitlines()
+        self.assertEqual(lines[2:7], [f"round 1 ({start[:12]}..{self.head('feat/x')[:12]}):",
+                                      "  F1 defect lib/x.py:3: refuted: why", "    Claim: x breaks.",
+                                      "  F2 suggestion lib/y.py:1: disputed: why", "    Claim: a name."])
+
+    def test_a_record_written_with_blocking_findings_ruled_overruled_reads_as_defects_ruled_refuted(self):
+        start = self.feature_pull()
+        self.earlier(start, self.head("feat/x"), ("overruled", "the user's"))
+        view = self.epc("review", "view", "12").stdout
+        self.assertIn("  F1 defect lib/x.py:3: refuted: why", view)
+        self.assertIn("  F2 suggestion lib/y.py:1: answered: why", view)
+
+    def test_the_review_record_shows_a_last_rounds_finding_as_its_size_and_number_and_an_earlier_records_senior_and_worker_findings_as_lg_and_md(
+            self):
+        start = self.feature_pull()
+        self.earlier(start, self.head("feat/x"))
+        self.epc("review", "record", "12", "--round", "1", "--file", self.file("r", "F1 fixed\n"))
+        body = self.comments(13)[0]["body"]
+        self.assertIn("(lg's F1)", body)
+        self.assertIn("(md's F1)", body)
+
+
+class DocumentedReviewTest(ReviewCase):
+    def test_a_core_comment_holding_a_record_whose_finding_kind_is_a_list_leaves_the_review_commands_working(self):
+        self.feature_pull()
+        for kind in ([], {}):
+            data = {"review": "feature", "rounds": [{"ranges": [], "findings": [{"kind": kind}]}]}
+            self.host.comment(REPO, 13, "alice", f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n",
+                              "2026-01-02T00:00:00Z")
+        self.epc("review", "view", "12")
+        self.epc("review", "record", "12", "--lg", self.file("f", FINDINGS))
+        self.epc("pr", "body", "13", "--file", self.file("s", "## Delivers\n\n- x\n"))
+
+    def test_an_untrusted_comment_holding_a_record_whose_finding_kind_is_a_list_leaves_the_review_commands_working(self):
+        self.feature_pull()
+        for kind in ([], {}):
+            data = {"review": "feature", "rounds": [{"ranges": [], "findings": [{"kind": kind}]}]}
+            self.host.comment(REPO, 13, "mallory", f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n",
+                              "2026-01-02T00:00:00Z")
+        self.epc("review", "view", "12")
+        self.epc("review", "record", "12", "--lg", self.file("f", FINDINGS))
+        self.epc("pr", "body", "13", "--file", self.file("s", "## Delivers\n\n- x\n"))
+
+    def fix_flags(self):
+        return self.epc("review", "record", "12", ok=False).stderr
+
+    def test_the_fix_review_names_round_1s_strongest_size_alone(self):
+        self.feature_pull()
+        self.epc("review", "record", "12", "--xl", self.file("a", FINDINGS), "--lg", self.file("b", FINDINGS))
+        self.assertIn("epc review record 12 --xl <file>", self.fix_flags())
+        self.assertNotIn("--lg", self.fix_flags())
+
+    def test_the_fix_review_names_round_1s_lg_size_where_the_lg_reviewer_found_nothing_and_the_md_reviewer_found_defects(
+            self):
+        self.feature_pull()
+        self.epc("review", "record", "12", "--lg", self.file("a", "Defects: 0, suggestions: 0\n"),
+                 "--md", self.file("b", FINDINGS))
+        self.assertIn("epc review record 12 --lg <file>", self.fix_flags())
+
+    def test_the_fix_review_of_a_round_3_after_a_one_size_round_2_names_round_1s_size(self):
+        self.feature_pull()
+        feature = self.ws / "feat-x" / "repo"
+        self.epc("review", "record", "12", "--lg", self.file("a", FINDINGS), "--md", self.file("b", FINDINGS))
+        self.commit(feature, "fix: one", name="one.txt")
+        self.epc("review", "record", "12", "--md", self.file("c", FINDINGS))
+        self.commit(feature, "fix: two", name="two.txt")
+        self.assertIn("epc review record 12 --lg <file>", self.fix_flags())
+
+    def test_the_fix_review_of_a_record_holding_no_size_names_the_kinds_first_size(self):
+        start = self.feature_pull()
+        data = {"review": "feature", "rounds": [{"ranges": [{"repo": REPO, "from": start, "to": self.head("feat/x")}],
+                                                 "findings": [{"kind": "defect", "size": "md", "own": 1, "at": "a"}]}]}
+        self.host.comment(REPO, 13, "alice", f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n",
+                          "2026-01-01T00:00:00Z")
+        self.assertIn("epc review record 12 --lg <file>", self.fix_flags())
+
+    def test_the_pr_bodys_review_lists_a_documented_finding_of_the_feature_review_with_its_reason(self):
+        self.feature_pull()
+        self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
+        self.epc("review", "record", "12", "--round", "1", "--file", self.file("r", "F1 documented: README says so\n"))
+        lines = self.documented(13)
+        self.assertEqual(lines, ["- #13 R1F1: README says so"])
+
+    def documented(self, number):
+        """The documented findings epc pr body writes under Review of PR number."""
+        sections = self.file("s", "## Delivers\n\n- x\n")
+        self.epc("pr", "body", str(number), "--file", sections)
+        body = self.host.pulls[REPO][number]["body"]
+        return [line for line in body.splitlines() if " R" in line and "F" in line and line.startswith("- ")
+                and "round" not in line]
+
+    def test_the_pr_bodys_review_lists_a_documented_finding_of_a_task_review_of_the_feature_with_its_reason(self):
+        self.feature_pull()
+        self.host.edit(REPO, 12, body=TWO.rstrip("\n") + "\n")
+        self.task("2", number=12)
+        self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
+        self.epc("review", "record", "repo#12.2", "--round", "1", "--file", self.file("r", "F2 documented: in the docs\n"))
+        self.assertEqual(self.documented(13), ["- repo#12.2 R1F2: in the docs"])
+
+    def test_the_pr_bodys_review_lists_an_epic_reviews_documented_finding_whose_reason_names_the_pr_and_leaves_out_one_naming_another_pr(
+            self):
+        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
+        self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
+        self.feature_pull(milestone="01 Kit")
+        self.host.sub_issues(REPO, 33, (REPO, 12))
+        start = self.head("main")
+        data = {"review": "epic", "rounds": [{"ranges": [{"repo": REPO, "from": start, "to": start}], "findings": [
+            {"kind": "defect", "size": "lg", "own": 1, "at": "", "ruling": "documented", "reason": f"stated in {REPO}#13"},
+            {"kind": "defect", "size": "lg", "own": 2, "at": "", "ruling": "documented", "reason": "stated in #14"}]}]}
+        self.host.comment(REPO, 33, "alice", f"<!-- epc-review {json.dumps(data)} -->\n### Epic review\n",
+                          "2026-01-02T00:00:00Z")
+        self.assertEqual(self.documented(13), ["- #33 R1F1: stated in owner/repo#13"])
+
+    def epic_review_comment(self, repo, reasons):
+        """Epic 33 of repo with a documented epic-review finding per reason."""
+        start = self.head("main")
+        found = [{"kind": "defect", "size": "lg", "own": at, "at": "", "ruling": "documented", "reason": reason}
+                 for at, reason in enumerate(reasons, 1)]
+        data = {"review": "epic", "rounds": [{"ranges": [{"repo": REPO, "from": start, "to": start}],
+                                              "findings": found}]}
+        self.host.comment(repo, 33, "alice", f"<!-- epc-review {json.dumps(data)} -->\n### Epic review\n",
+                          "2026-01-02T00:00:00Z")
+
+    def test_the_pr_bodys_review_lists_an_epic_reviews_finding_naming_a_bare_pr_number_on_the_epics_repo_alone(self):
+        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {LIB}#33")
+        self.host.issue(LIB, 33, "alice", title="An epic", body=EPIC)
+        self.feature_pull(milestone="01 Kit")
+        self.host.sub_issues(LIB, 33, (REPO, 12))
+        self.epic_review_comment(LIB, ["stated in #13", "stated in owner/repo#13"])
+        self.assertEqual(self.documented(13), ["- owner/lib#33 R1F2: stated in owner/repo#13"])
+
+    def test_the_pr_bodys_review_lists_an_epic_reviews_finding_naming_a_task_id_or_a_repo_prefixed_number_on_no_pr(self):
+        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
+        self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC)
+        self.feature_pull(milestone="01 Kit")
+        self.host.sub_issues(REPO, 33, (REPO, 12))
+        self.epic_review_comment(REPO, ["stated in lib#13", "stated in repo#13.2", "stated in #13.2", "see DEVELOPMENT.md#13"])
+        self.assertEqual(self.documented(13), [])
+        self.refused("record", "33", "--round", "1", "--file", self.file("r", "F1 documented: stated in lib#13\n"),
+                     said="--file: F1 documented names no PR in its reason; an epic review's documented ruling names "
+                          "the PR that states it: F<n> documented: <reason naming #<n>>")
+
+    def test_a_documented_reason_names_a_pr_by_a_number_standing_alone(self):
+        for reason, named in (("stated in #13", [(None, 13)]), ("stated in #13.", [(None, 13)]),
+                              ("in owner/repo#13", [("owner/repo", 13)]), ("in lib#13", []), ("in repo#12.2", []),
+                              ("in #12.2", []), ("in DEVELOPMENT.md#12", []),
+                              ("https://github.com/owner/repo/pull/13", [("owner/repo", 13)])):
+            with self.subTest(reason=reason):
+                self.assertEqual(review.names_pulls(reason), named)

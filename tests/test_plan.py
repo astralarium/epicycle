@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import body as issue_body  # noqa: E402
 from test_agents import PLANNER_DUTIES, REVIEWER_DUTIES  # noqa: E402
 from test_deliver import SPAN, epc_help, flat, section  # noqa: E402
-from test_model_tiers import MODEL  # noqa: E402
+from test_model_sizes import MODEL  # noqa: E402
 
 SECTIONS = ["Sizing", "Research", "Brief", "The user's decisions", "Issues", "Posting", "Plan review", "Task ids",
             "Open features"]
@@ -71,9 +71,14 @@ class PlanTest(unittest.TestCase):
         self.assertIn("A task introducing a rule with conditions goes to the planner, however small, as do a new "
                       "feature and an epic.", sizing)
 
-    def test_the_plan_skill_sends_a_task_whose_review_reaches_a_second_round_on_a_design_question_back_to_the_planner(self):
-        self.assertIn("A task whose review reaches a second round on a design question, a code slip aside, goes back "
+    def test_the_plan_skill_sends_a_task_whose_fix_review_leaves_a_defect_on_a_design_question_back_to_the_planner_and_holds_no_rule_keyed_on_a_second_round(self):
+        self.assertIn("A task whose fix review leaves a defect on a design question, a code slip aside, goes back "
                       "to the planner.", section(self.raw, "Sizing"))
+        self.assertNotIn("second round", self.text)
+
+    def test_the_plan_skill_plans_an_epic_with_an_xl_size_planner_at_high_effort_and_a_feature_or_a_change_with_an_lg_size_one_at_high_effort(self):
+        self.assertIn("a `planner` researches and writes the plan and its issue files: an xl-size one at high effort "
+                      "for an epic, an lg-size one at high effort for a feature or a change.", self.text)
 
     def test_the_plan_skill_runs_research_as_its_first_step_and_on_its_own(self):
         self.assertIn("Research is planning's first step, and it also runs on its own.", section(self.raw, "Research"))
@@ -140,18 +145,19 @@ class PlanTest(unittest.TestCase):
             with self.subTest(word=word):
                 self.assertNotIn(word, self.raw.lower())
 
-    def test_the_plan_skill_runs_two_senior_tier_reviewers_in_parallel_at_high_effort_after_an_epic_is_planned_its_rest_re_planned_or_a_feature_added_before_its_implementation(self):
-        self.assertIn("After an epic is planned, its rest re-planned or a feature added to it, and before its "
-                      "implementation, two senior-tier `reviewer`s review the posted feature issues in parallel at "
-                      "high effort in plan mode,", section(self.raw, "Plan review"))
+    def test_the_plan_skill_reviews_a_new_epics_plan_with_one_xl_size_and_one_lg_size_reviewer_at_high_effort_the_lg_size_one_on_another_model_family_where_the_harness_offers_one(self):
+        self.assertIn("a new epic's plan: one xl-size and one lg-size reviewer in parallel at high effort, the "
+                      "lg-size one on another model family where the harness offers one;",
+                      flat(section(self.raw, "Plan review")))
 
-    def test_the_plan_skill_runs_the_two_reviewers_on_different_model_families_where_the_harness_offers_two(self):
-        self.assertIn("each on a different model family where the harness offers two, else both on the senior model.",
-                      section(self.raw, "Plan review"))
+    def test_the_plan_skill_reviews_an_added_features_plan_with_one_lg_size_and_one_md_size_reviewer_at_high_effort_the_md_size_one_on_another_model_family_where_the_harness_offers_one(self):
+        self.assertIn("a feature added to an epic: one lg-size and one md-size reviewer in parallel at high effort, "
+                      "the md-size one on another model family where the harness offers one;",
+                      flat(section(self.raw, "Plan review")))
 
-    def test_the_plan_skill_runs_plan_review_after_a_changed_decision_that_another_open_feature_relies_on(self):
-        self.assertIn("A changed Decision of an open feature takes plan review where another open feature relies on "
-                      "what it changed;", section(self.raw, "Plan review"))
+    def test_the_plan_skill_reviews_a_re_planned_rest_or_a_changed_decision_with_one_lg_size_reviewer_at_medium_effort(self):
+        self.assertIn("an epic's rest re-planned, or a changed Decision of an open feature that another open feature "
+                      "relies on: one lg-size reviewer at medium effort;", flat(section(self.raw, "Plan review")))
 
     def test_the_plan_skill_runs_one_plan_review_for_the_changes_made_together(self):
         self.assertIn("one review covers the changes made together.", section(self.raw, "Plan review"))
@@ -307,9 +313,10 @@ class PlanTest(unittest.TestCase):
         self.assertIn("A feature nothing bears on holds `No open feature.`", issues)
         self.assertLess(issues.index("A feature issue, from"), issues.index("A feature issue's Decision `Depends on`"))
 
-    def test_the_plan_skill_briefs_a_senior_tier_planner_for_a_re_judgement_and_writes_its_answer_with_epc_issue_decide(self):
-        self.assertIn("A re-judgement, when the deliver skill's Stacking asks for one, is a senior-tier `planner` "
-                      "briefed with the feature, its record, the change and an answer file in the session scratchpad; "
+    def test_the_plan_skills_re_judgement_runs_an_lg_size_planner_at_high_effort_and_writes_its_answer_with_epc_issue_decide(self):
+        self.assertIn("A re-judgement, when the deliver skill's Stacking asks for one, is an lg-size `planner` at "
+                      "high effort, briefed with the feature, its record, the change and an answer file in the session "
+                      "scratchpad; "
                       "`epc issue decide <n> \"Depends on\" --file <file>` writes the Decision's text from that file, "
                       "and `epc task edit` re-plans each task its return names wrong.",
                       section(self.raw, "Open features"))

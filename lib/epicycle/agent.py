@@ -16,7 +16,8 @@ Usage: epc agent setup [<name>]
        epc agent env
 
 Environment: EPICYCLE_APP (the app's ID), EPICYCLE_APP_KEY (its private key's text),
-EPICYCLE_AGENT (set in an agent session), XDG_CONFIG_HOME, EPICYCLE_CACHE and XDG_CACHE_HOME (the
+EPICYCLE_AGENT (set in an agent session), CLAUDECODE, CODEX_SESSION_ID and CODEX_THREAD_ID (the session's
+harness, whose model table agent env prints), XDG_CONFIG_HOME, EPICYCLE_CACHE and XDG_CACHE_HOME (the
 cache folder: layout.cache_folder), BROWSER (the browser command of Python's webbrowser); those of
 epicycle.provider.
 """
@@ -39,7 +40,7 @@ import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from epicycle import config, guard, launcher, layout, provider
+from epicycle import config, guard, harness, launcher, layout, provider
 
 # Seconds the JWT's issue time sits back, for the host's clock running behind.
 ISSUED_BACK = 60
@@ -99,6 +100,10 @@ class NotInstalled(Failure):
 
 class Missing(Failure):
     """The host lacks the configured agents' app: deleted, or an ID it has no app for."""
+
+
+class ModelsProblem(config.ConfigError):
+    """The workspace's models field breaks its schema."""
 
 
 def in_session():
@@ -674,11 +679,28 @@ def uninstalled(cwd, repos):
 
 def env(cwd):
     """epc agent env: prints the exports of an agent session, PATH led by the gh shim's folder in a
-    workspace."""
+    workspace, then EPICYCLE_MODELS, the session's harness's model table with the workspace's overrides;
+    a workspace config breaking its schema leaves the built-in table and a warning on stderr."""
     print("export EPICYCLE_AGENT=1")
     root = layout.find_workspace(Path(cwd))
     if root is not None:
         print(f'export PATH={shlex.quote(str(Path(root) / provider.SHIMS))}:"$PATH"')
+    found = harness.session_harness(os.environ)
+    data = {}
+    if root is not None and found:
+        try:
+            data = config.read_object(root)
+            problems = config.models_problems(data["models"]) if "models" in data else []
+            if problems:
+                raise ModelsProblem("; ".join(problems))
+        except config.ConfigError as error:
+            fix = "fix the models field" if isinstance(error, ModelsProblem) else "fix the file"
+            print(f"epc agent env: warning: {Path(root) / config.CONFIG}: {error}; {fix}, the built-in model "
+                  "table applies", file=sys.stderr)
+            data = {}
+    table = config.resolved_models(found, data)
+    if table:
+        print("export EPICYCLE_MODELS=" + shlex.quote(" ".join(f"{size}={model}" for size, model in table.items())))
     return 0
 
 

@@ -51,6 +51,17 @@ CLAUDE_MD = check.CLAUDE_MD
 # any other failing exit for a pass.
 GUARD = ('command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing from PATH; install it: '
          f'{hooks.INSTALL}" >&2; exit 2; }}; exec epc guard')
+
+
+def session_harness(env):
+    """The harness of the session env describes: "claude", "codex", else None."""
+    if env.get("CLAUDECODE") == "1":
+        return "claude"
+    if env.get("CODEX_SESSION_ID") or env.get("CODEX_THREAD_ID"):
+        return "codex"
+    return None
+
+
 CLAUDE_SETTINGS = ".claude/settings.json"
 CODEX_HOOKS = ".codex/hooks.json"
 CODEX_CONFIG = ".codex/config.toml"

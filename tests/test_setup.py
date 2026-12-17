@@ -31,7 +31,7 @@ from test_epicycle import ENV, EPC, ROOT, KitTest, commit, git, git_reporting, r
 from epicycle import launcher  # noqa: E402  (test_epicycle puts lib on sys.path)
 
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import agent, config, layout, provider, setup, worktree  # noqa: E402
+from epicycle import agent, config, harness, layout, provider, setup, worktree  # noqa: E402
 
 GITHUB_URL = "https://github.com/alice/app.git"
 CLOSING = "Ask the user all of them in one message, then run epc setup --plan with the answers as JSON on stdin."
@@ -615,6 +615,13 @@ class SetupTest(FolderTest):
         cache = self.dir / "cache"
         self.assertEqual([f.name for f in cache.iterdir() if f.name != "agent"] if cache.exists() else [], [])
         self.assertEqual(changes(self.host), [])
+
+    def test_epc_setup_and_epc_agent_env_read_the_harness_through_one_function(self):
+        for env, name in (({"CLAUDECODE": "1"}, "claude"), ({"CODEX_SESSION_ID": "s"}, "codex"),
+                          ({"CODEX_THREAD_ID": "t"}, "codex"), ({"CLAUDECODE": "0"}, None), ({}, None)):
+            with self.subTest(env=env):
+                self.assertEqual(harness.session_harness(env), name)
+                self.assertEqual(setup.front_end(env)[0], name)
 
     def test_epc_setup_names_the_resume_step_of_the_agent_and_front_end_running_it(self):
         cases = {(("CLAUDECODE", "1"),): "exit and run `claude --continue` in /ws",

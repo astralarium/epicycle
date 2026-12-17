@@ -200,8 +200,8 @@ def loads(text):
     return Config(as_object(parse(text)))
 
 
-# The workspace config's fields: repos, name -> entry, the workspace's pin and agent, its agents' app.
-WORKSPACE_FIELDS = ("repos", *PIN, "agent")
+# The workspace config's fields: repos, name -> entry, the workspace's pin, agent (its agents' app) and models (its model overrides).
+WORKSPACE_FIELDS = ("repos", *PIN, "agent", "models")
 # An agents' app entry: app, its ID; key, its private key's path.
 AGENT_FIELDS = ("app", "key")
 AGENT_SHAPE = '{"app": <ID>, "key": <path>}'
@@ -282,6 +282,41 @@ def shared_problems(repos):
     return out
 
 
+# The model sizes from the fastest, lowest-cost model to the most capable.
+SIZES = ("sm", "md", "lg", "xl")
+# Each harness's built-in model table, size -> model; a size left out runs the harness's default model.
+BUILT_IN_MODELS = {"claude": {"sm": "haiku", "md": "sonnet", "lg": "opus", "xl": "fable"}, "codex": {}}
+MODELS_SHAPE = '{"claude": {"lg": "<model>"}}'
+
+
+def models_problems(entry, prefix="models"):
+    """Each way a models field breaks its schema: an object of the harnesses claude and codex, each an
+    object of sizes sm, md, lg and xl, each a model name with no whitespace."""
+    if not isinstance(entry, dict):
+        return [f"{prefix} must be an object of harness to size to model: {MODELS_SHAPE}"]
+    out = []
+    for harness, sizes in entry.items():
+        if harness not in BUILT_IN_MODELS:
+            out.append(f"unknown field '{prefix}.{harness}'; {prefix} holds {', '.join(BUILT_IN_MODELS)}")
+        elif not isinstance(sizes, dict):
+            out.append(f"{prefix}.{harness} must be an object of size to model: {MODELS_SHAPE}")
+        else:
+            for size, model in sizes.items():
+                label = f"{prefix}.{harness}.{size}"
+                if size not in SIZES:
+                    out.append(f"unknown field '{label}'; {prefix}.{harness} holds {', '.join(SIZES)}")
+                elif not isinstance(model, str) or not model or re.search(r"\s", model):
+                    out.append(f"{label} must be a model name, a non-empty string with no whitespace")
+    return out
+
+
+def resolved_models(harness, data):
+    """The model table of harness, size -> model in scale order: its built-in table, each override of the
+    workspace config data in place of its size's model."""
+    found = {**BUILT_IN_MODELS.get(harness, {}), **((data.get("models") or {}).get(harness) or {})}
+    return {size: found[size] for size in SIZES if size in found}
+
+
 def workspace_problems(data):
     """Each way the parsed workspace config breaks its schema."""
     out = [f"unknown field {key!r}; the workspace's {CONFIG} holds {', '.join(WORKSPACE_FIELDS)}"
@@ -295,6 +330,8 @@ def workspace_problems(data):
             out.append(f"version {layout.MAIN} runs the kit's primary checkout and takes no commit")
     if "agent" in data:
         out += agent_problems(data["agent"])
+    if "models" in data:
+        out += models_problems(data["models"])
     repos = data.get("repos")
     if not isinstance(repos, dict):
         return out + [REPOS_SHAPE]

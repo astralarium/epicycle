@@ -2,20 +2,24 @@
 findings, in one marked comment on the item holding what it reviews: a task review on its feature
 issue, a feature review on the feature's PR, an epic review on the epic issue.
 
-A round's findings come from reviewer outputs, one file per reviewer, each of the senior or the
-worker tier, unfenced: a finding opens with the line `F<n> blocking` or `F<n> advisory`, its location
-after, numbered from F1, and the output ends `Blocking: n, advisory: m`; epc numbers the round's
-findings F1… in argument order, each keeping its reviewer's tier and own number. A range runs in one
+A round's findings come from reviewer outputs, one file per reviewer, each of the xl, lg or md
+size, unfenced: a finding opens with the line `F<n> defect` or `F<n> suggestion`, its location
+after, numbered from F1, and the output ends `Defects: n, suggestions: m`; epc numbers the round's
+findings F1… in argument order, each keeping its reviewer's size and own number. A range runs in one
 repo. Round 1's runs from the review's start: the task's fork from its feature branch, the feature's
 merge-base with its PR's base as epc worktree merge takes it (worktree.base_of); an epic's, in each
 repo where a PR of its feature issues or of the patches its lists name merged, from the first parent
 of the oldest merge into origin's default branch bringing one. Round n's runs from the repo's last
 recorded head to its head: the task branch's, the feature branch's, origin's default branch's. A
-ruling, fixed, declined, upheld, overruled or the user's, with its reason, goes on a finding of a
-recorded round.
+ruling, fixed, disputed, stands, refuted, documented or answered, with its reason, goes on a finding
+of a recorded round; documented takes a reason, an epic review's naming the PR that states it.
+refuted, documented and answered pass a defect at epc pr ready and a landed task's gate. A record
+written earlier reads as the current words: its tiers as sizes (senior lg, worker md), blocking and
+advisory as defect and suggestion, declined, upheld, overruled and the user's as disputed, stands,
+refuted and answered; its next write holds them.
 
 The comment opens with the record as JSON in an HTML comment: each round's ranges and findings by
-ID, kind, tier, location and ruling. Then it shows the rounds, earlier rounds' findings by ID,
+ID, kind, size, location and ruling. Then it shows the rounds, earlier rounds' findings by ID,
 location and ruling and the last round's in full, each finding's text fenced, which epc reads back.
 A record counts where a core author wrote it.
 
@@ -31,7 +35,7 @@ review sets the task's line `Review <n> (`<task branch>`)`; a patch's task revie
 feature review sits on its PR. epc pr ready reads the records and the head commit's marked blocks
 (ready_gates).
 
-Usage: epc review record (<item> | <task> [<branch>]) (--senior <file> | --worker <file>)...
+Usage: epc review record (<item> | <task> [<branch>]) (--xl <file> | --lg <file> | --md <file>)...
        epc review record (<item> | <task>) --round <n> --file <rulings>
        epc review view <item>
 
@@ -57,20 +61,32 @@ from .workspace import git
 # The comment's opening line: the record's JSON.
 RECORD = re.compile(r"<!-- epc-review (\{.*\}) -->")
 # A reviewer output's line opening a finding: its number, its kind, its location.
-OPENER = re.compile(r"F([0-9]+)\s+(blocking|advisory)(?:\s+(.*))?")
+OPENER = re.compile(r"F([0-9]+)\s+(defect|suggestion)(?:\s+(.*))?")
+# A line opening a finding with a kind of a record written earlier.
+EARLIER_OPENER = re.compile(r"F([0-9]+)\s+(blocking|advisory)(?:\s+.*)?")
 # A line reading like an opener of another kind.
 PROSE = re.compile(r"F[0-9]+\s+\S.*")
 # A reviewer output's closing line: its counts.
-COUNTS = re.compile(r"Blocking:\s*([0-9]+),\s*advisory:\s*([0-9]+)\.?")
-KINDS = ("blocking", "advisory")
+COUNTS = re.compile(r"Defects:\s*([0-9]+),\s*suggestions:\s*([0-9]+)\.?")
+# A closing line of a reviewer output of the earlier words.
+EARLIER_COUNTS = re.compile(r"Blocking:\s*([0-9]+),\s*advisory:\s*([0-9]+)\.?")
+KINDS = ("defect", "suggestion")
+SIZES = ("xl", "lg", "md")
 # A rulings file's line: the finding's number, its ruling, its reason.
 RULING = re.compile(r"F([0-9]+)\s+([^:]*?)\s*(?::\s*(.*))?")
-RULINGS = ("fixed", "declined", "upheld", "overruled", "the user's")
+RULINGS = ("fixed", "disputed", "stands", "refuted", "documented", "answered")
+# What a record written earlier calls each size, kind and ruling.
+EARLIER = {"senior": "lg", "worker": "md", "blocking": "defect", "advisory": "suggestion", "declined": "disputed",
+           "upheld": "stands", "overruled": "refuted", "the user's": "answered"}
 TITLES = {"feature": "Feature review", "epic": "Epic review"}
 # An object name, SHA-1 or SHA-256.
 OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-# The rulings that leave a blocking finding passing epc pr ready.
-PASSING = ("overruled", "the user's")
+# The rulings that leave a defect passing epc pr ready.
+PASSING = ("refuted", "documented", "answered")
+# A PR a ruling's reason names: <owner>/<repo>#<n>, #<n> or a pull URL.
+# A bare #<n> has no word right before it and no task id's `.<k>` after it.
+PULL_NAME = re.compile(r"(?:([\w.-]+/[\w.-]+)#|(?<![\w.-])#)([0-9]+)(?![0-9]|\.[0-9])"
+                       r"|https?://[^\s/]+/([\w.-]+/[\w.-]+)/pull/([0-9]+)")
 # The longest comment the host takes, in characters.
 LIMIT = 65536
 # The heading of a feature's record comment of task reviews, and the opening of each task's part.
@@ -111,6 +127,15 @@ class Review:
         return f"task review of {self.key}" if self.task else TITLES[self.key].lower()
 
 
+def flags(kind, rounds=()):
+    """The reviewer-output flags of a round of a review of kind task, feature or epic: its sizes; once
+    it holds rounds, round 1's strongest reviewer size alone, the fix review's."""
+    sizes = {"task": ("md",), "feature": ("lg", "md"), "epic": ("xl", "lg")}[kind]
+    if rounds:
+        sizes = (rounds[0]["size"],) if rounds[0].get("size") in SIZES else sizes[:1]
+    return " ".join(f"--{size} <file>" for size in sizes)
+
+
 def short(commit):
     return commit[:12]
 
@@ -128,20 +153,31 @@ def fenced(flag, lines, index):
                    f"{opening + 1}; pass the reviewer's output unfenced")
 
 
-def findings(tier, path):
-    """The findings of the reviewer output at path, of tier, each a dict with its text; refuses a
+def findings(size, path):
+    """The findings of the reviewer output at path, of size, each a dict with its text; refuses a
     finding numbered out of order, a line opening the next finding with another kind, an output
     without its counts or holding others, and one inside a fence."""
-    flag = f"--{tier} {path}"
+    flag = f"--{size} {path}"
     lines = body.lines_of(file_text(path, "the reviewer's output"))[0]
     outside = body.unfenced(lines)
+    wrong = []
+    for index in outside:
+        text = lines[index].strip()
+        match = EARLIER_OPENER.fullmatch(text)
+        if match:
+            wrong.append(f"`{text}` opens a finding of no kind; open it F{match.group(1)} defect or "
+                         f"F{match.group(1)} suggestion")
+        elif EARLIER_COUNTS.fullmatch(text):
+            wrong.append(f"`{text}` is no closing line; end the output `Defects: n, suggestions: m`")
+    if wrong:
+        raise Failure(f"{flag}: {'; '.join(wrong)}")
     ends = [index for index in outside if COUNTS.fullmatch(lines[index].strip())]
     if not ends:
         inside = [index for index in range(len(lines)) if index not in set(outside)
                   and COUNTS.fullmatch(lines[index].strip())]
         if inside:
             raise fenced(flag, lines, inside[-1])
-        raise Failure(f"{flag} holds no closing line `Blocking: n, advisory: m`; pass the reviewer's whole output")
+        raise Failure(f"{flag} holds no closing line `Defects: n, suggestions: m`; pass the reviewer's whole output")
     end = ends[-1]
     openers = [(index, OPENER.fullmatch(lines[index].strip())) for index in outside if index < end]
     openers = [(index, match) for index, match in openers if match]
@@ -155,9 +191,9 @@ def findings(tier, path):
         misspelled = next((lines[index].strip() for index in outside if start < index < stop
                            and re.fullmatch(rf"F{number + 1}\s+\S.*", lines[index].strip())), None)
         if misspelled:
-            raise Failure(f"{flag}: `{misspelled}` misspells F{number + 1}'s kind; open it F{number + 1} blocking "
-                          f"or F{number + 1} advisory")
-        out.append({"kind": match.group(2), "tier": tier, "own": number, "at": (match.group(3) or "").strip(),
+            raise Failure(f"{flag}: `{misspelled}` misspells F{number + 1}'s kind; open it F{number + 1} defect "
+                          f"or F{number + 1} suggestion")
+        out.append({"kind": match.group(2), "size": size, "own": number, "at": (match.group(3) or "").strip(),
                     "text": "\n".join(body.trimmed(lines[start + 1:stop]))})
     counted = tuple(map(int, COUNTS.fullmatch(lines[end].strip()).groups()))
     held = tuple(sum(finding["kind"] == kind for finding in out) for kind in KINDS)
@@ -171,14 +207,15 @@ def findings(tier, path):
         stray = next((lines[index].strip() for index in outside
                       if index < end and index not in opened and PROSE.fullmatch(lines[index].strip())), None)
         named = f"; `{stray}` opens no finding" if stray else ""
-        raise Failure(f"{flag} counts {counted[0]} blocking and {counted[1]} advisory, and holds {held[0]} and "
-                      f"{held[1]}{named}; open each finding F<n> blocking or F<n> advisory")
+        raise Failure(f"{flag} counts {counted[0]} defect and {counted[1]} suggestion, and holds {held[0]} and "
+                      f"{held[1]}{named}; open each finding F<n> defect or F<n> suggestion")
     return out
 
 
 def rulings(paths):
     """F<n> -> (ruling, reason) of the files at paths; refuses a line other than
-    F<n> <ruling>[: <reason>], a ruling outside RULINGS and a finding ruled twice."""
+    F<n> <ruling>[: <reason>], a ruling outside RULINGS, documented without a reason and a finding
+    ruled twice."""
     out = {}
     for path in paths:
         for line in file_text(path, "lines F<n> <ruling>[: <reason>]").splitlines():
@@ -189,8 +226,11 @@ def rulings(paths):
                 raise Failure(f"--file {path}: {line.strip()!r} is no ruling; write F<n> <ruling>[: <reason>]")
             number, ruling = int(match.group(1)), match.group(2)
             if ruling not in RULINGS:
-                raise Failure(f"--file {path}: F{number} reads {ruling!r}; a ruling is fixed, declined, upheld, "
-                              "overruled or the user's")
+                raise Failure(f"--file {path}: F{number} reads {ruling!r}; a ruling is fixed, disputed, stands, "
+                              "refuted, documented or answered")
+            if ruling == "documented" and not (match.group(3) or "").strip():
+                raise Failure(f"--file {path}: F{number} documented takes a reason naming where the docs state it; "
+                              "write F<n> documented: <reason>")
             if number in out:
                 raise Failure(f"--file {path}: F{number} is ruled twice; give it one line")
             out[number] = ruling, (match.group(3) or "").strip()
@@ -198,14 +238,40 @@ def rulings(paths):
 
 
 def valid(data):
-    """Whether data is a record's shape."""
+    """Whether data is a record's shape, written in the current words or earlier ones."""
     rounds = data.get("rounds") if isinstance(data, dict) else None
     return isinstance(rounds, list) and all(
         isinstance(held, dict) and isinstance(held.get("ranges"), list) and isinstance(held.get("findings"), list)
         and all(isinstance(span, dict) and all(isinstance(span.get(name), str) for name in ("repo", "from", "to"))
                 for span in held["ranges"])
-        and all(isinstance(found, dict) and found.get("kind") in KINDS for found in held["findings"])
+        and all(isinstance(found, dict) and isinstance(found.get("kind"), str)
+        and (found["kind"] in KINDS or EARLIER.get(found["kind"]) in KINDS)
+                for found in held["findings"])
         for held in rounds)
+
+
+def modern(data):
+    """data, a record, with its sizes, kinds and rulings in the current words; its findings' other
+    fields stay."""
+    def word(value):
+        return EARLIER.get(value, value) if isinstance(value, str) else value
+
+    def current(record):
+        if isinstance(record, dict) and isinstance(record.get("rounds"), list) and valid(record):
+            for held in record["rounds"]:
+                for found in held["findings"]:
+                    found["kind"] = word(found["kind"])
+                    if "ruling" in found:
+                        found["ruling"] = word(found["ruling"])
+                    if "tier" in found:
+                        found["size"] = word(found.pop("tier"))
+
+    if isinstance(data, dict):
+        current(data)
+        if isinstance(data.get("tasks"), dict):
+            for record in data["tasks"].values():
+                current(record)
+    return data
 
 
 @dataclass
@@ -244,11 +310,13 @@ def comments(review):
     session, holder = review.session, review.holder
     for comment in session.pages(session.host.comments_url(holder.repo, holder.number)):
         match = RECORD.match(comment.get("body") or "")
+        if not match or not session.trusted(holder.repo, provider.login(comment.get("user"))):
+            continue
         try:
-            data = json.loads(match.group(1)) if match else None
+            data = modern(json.loads(match.group(1)))
         except ValueError:
             continue
-        if isinstance(data, dict) and session.trusted(holder.repo, provider.login(comment.get("user"))):
+        if isinstance(data, dict):
             yield comment, data
 
 
@@ -290,8 +358,9 @@ def last_texts(text, rounds):
     outside = body.unfenced(lines)
     out = []
     for number, finding in enumerate(rounds[-1]["findings"], 1):
-        opener = f"**F{number} {finding['kind']}**"
-        at = next((index for index in outside if index > at and lines[index].startswith(opener)), len(lines))
+        openers = tuple(f"**F{number} {word}**" for word in (finding["kind"], *(old for old, new in EARLIER.items()
+                                                                             if new == finding["kind"])))
+        at = next((index for index in outside if index > at and lines[index].startswith(openers)), len(lines))
         index = at + 1
         while index < len(lines) and not lines[index].strip():
             index += 1
@@ -352,7 +421,7 @@ def shown(title, rounds, texts):
                 lines.append(f"- {finding_line(at, finding)}")
                 continue
             where = f" {finding['at']}" if finding.get("at") else ""
-            source = f" ({finding['tier']}'s F{finding['own']})" if finding.get("tier") else ""
+            source = f" ({finding['size']}'s F{finding['own']})" if finding.get("size") else ""
             lines += [f"**F{at} {finding['kind']}**{where}{source}{ruling_text(finding)}", ""]
             lines += [*items.fence(texts[at - 1]), ""] if texts[at - 1] else []
     return "\n".join(body.trimmed(lines)) + "\n"
@@ -445,8 +514,9 @@ def landed_refusal(ws, review):
     if not held and merged:
         return merged_refusal(ws, review.session, merged[-1], review.holder, ws.root)
     named = tracking.fix_item(ws, held[0]) if held else "<n>"
+    rounds = feature_rounds(review.session, held[0]) if held else []
     return (f"{review.task} landed without a task review round; its feature review covers it: "
-            f"epc review record {named} --senior <file> --worker <file>")
+            f"epc review record {named} {flags('feature', rounds)}")
 
 
 def landed(review):
@@ -571,8 +641,10 @@ def merged_refusal(ws, session, pull, holder, cwd):
     closed = f"{pull.reference} is merged, its feature review closed"
     found = tracking.epic_of(session, holder)
     if found:
-        return (f"{closed}; review it in the epic review: "
-                f"epc review record {items.fix_item(session.details(*found), cwd)} --senior <file> --worker <file>")
+        epic_issue = session.details(*found)
+        data = held_record(Review(session, epic_issue, "epic", ""))[1]
+        return (f"{closed}; review it in the epic review: epc review record "
+                f"{items.fix_item(epic_issue, cwd)} {flags('epic', data['rounds'] if data else ())}")
     try:
         repo = repo_of(ws, pull.repo)
     except Failure:
@@ -592,7 +664,7 @@ def item_review(ws, text, cwd, command, ranged=True):
     if not session.trusted(own, held.author):
         shown = "pr (fork)" if held.fork else held.kind
         raise Failure(f"{held.reference} {shown} {held.state} {held.author}: opened by an author outside the "
-                      f"core tier; epc reads no review there: name a feature issue, PR or epic you or a writer "
+                      f"core trust level; epc reads no review there: name a feature issue, PR or epic you or a writer "
                       f"opened: epc review {command} <n>")
     rounds = command == "record" and ranged
     if held.kind == "pr":
@@ -614,16 +686,32 @@ def item_review(ws, text, cwd, command, ranged=True):
                           f"its first landing: {tracking.finish_command('<task>', message=tracking.MESSAGE)}")
         return feature_review(ws, session, pulls[0], held, items.fix_item(pulls[0], cwd), command, ranged)
     if is_epic(session, ws, held, host):
-        return Review(session, held, "epic", item, epic_spans(ws, session, held) if ranged else [], sources=[held])
-    raise Failure(f"{held.reference} is neither a feature issue, titled \"`<branch>`: <summary>\", nor an epic an "
-                  f"open milestone's Epic line names; name a feature issue, its PR or an epic: epc review {command} <n>")
+        spans = epic_spans(ws, session, held) if ranged else []
+        return Review(session, held, "epic", item, spans, sources=[held])
+    raise Failure(f"{held.reference} is neither a feature issue, titled \"`<branch>`: <summary>\", nor an epic "
+                  f"an open milestone's Epic line names; name a feature issue, its PR or an epic: "
+                  f"epc review {command} <n>")
+
+
+def item_flags(ws, item, cwd):
+    """The flags of a round of the review item names, the feature review's where the host or the item
+    leaves its kind unread."""
+    if TASK.fullmatch(item):
+        return flags("task")
+    try:
+        review = item_review(ws, item, cwd, "record", False)
+        data = held_record(review)[1]
+    except (Failure, provider.HostError):
+        return flags("feature")
+    return flags(review.key, data["rounds"] if data else ())
 
 
 def located(ws, item, branch, cwd, ranged):
     if TASK.fullmatch(item):
         return task_review(ws, item, branch, ranged)
     if branch is not None:
-        raise Failure(f"<branch> names a patch's task alone; drop {branch}: epc review record {item} --worker <file>")
+        raise Failure(f"<branch> names a patch's task alone; drop {branch}: epc review record {item} "
+                      f"{item_flags(ws, item, cwd)}")
     return item_review(ws, item, cwd, "record", ranged)
 
 
@@ -649,7 +737,7 @@ def since(span, heads):
 
 
 def record(item, outputs=(), files=(), branch=None, round_number=None, cwd=None, out=sys.stdout):
-    """Records a review round of item from the reviewer outputs, each (tier, path), or with
+    """Records a review round of item from the reviewer outputs, each (size, path), or with
     round_number the rulings of files on that round. The exit status."""
     cwd = Path(cwd or Path.cwd())
     ws = worktree.load(cwd)
@@ -657,10 +745,10 @@ def record(item, outputs=(), files=(), branch=None, round_number=None, cwd=None,
         raise Failure(f"--round takes the rulings alone: epc review record {item} --round {round_number} "
                       "--file <rulings>")
     if round_number is None and (files or not outputs):
-        raise Failure(f"a round takes each reviewer's output: epc review record {item} --senior <file> "
-                      "--worker <file>" + ("; --file takes rulings with --round <n>" if files else ""))
+        raise Failure(f"a round takes each reviewer's output: epc review record {item} "
+                      + item_flags(ws, item, cwd) + ("; --file takes rulings with --round <n>" if files else ""))
     ruled = rulings(files) if round_number is not None else None
-    found = None if ruled is not None else [finding for tier, path in outputs for finding in findings(tier, path)]
+    found = None if ruled is not None else [finding for size, path in outputs for finding in findings(size, path)]
     try:
         review = located(ws, item, branch, cwd, ranged=ruled is None)
         with locked(review):
@@ -703,7 +791,8 @@ def recorded(ws, review, outputs, files, found, ruled, round_number, out):
                           "reviewed commits off its branch; commit the work first")
         return unchanged(review, rounds, texts, found, out)
     held = {"ranges": moved or spans,
-            "findings": [{name: finding[name] for name in ("kind", "tier", "own", "at")} for finding in found]}
+            **({} if rounds else {"size": next(size for size in SIZES if size in {size for size, _ in outputs})}),
+            "findings": [{name: finding[name] for name in ("kind", "size", "own", "at")} for finding in found]}
     rounds = [{**past, "findings": [{name: finding[name] for name in ("kind", "at", "ruling", "reason")
                                     if name in finding}
                                     for finding in past["findings"]]} for past in rounds] + [held]
@@ -723,13 +812,19 @@ def recorded(ws, review, outputs, files, found, ruled, round_number, out):
 def unchanged(review, rounds, texts, found, out):
     """Prints a rerun of the last round as recorded; refuses other findings on its heads."""
     last = rounds[-1]["findings"]
-    if [(finding["kind"], finding["tier"], finding["at"], finding["text"]) for finding in found] == \
-            [(finding["kind"], finding.get("tier"), finding.get("at"), text) for finding, text in zip(last, texts)]:
+    if [(finding["kind"], finding["size"], finding["at"], finding["text"]) for finding in found] == \
+            [(finding["kind"], finding.get("size"), finding.get("at"), text) for finding, text in zip(last, texts)]:
         print(f"{review.holder.reference} {review.label}, round {len(rounds)}: already recorded", file=out)
         return 0
     heads = ", ".join(short(span.head) for span in review.spans)
     raise Failure(f"round {len(rounds)} of the {review.label} already reviews {heads}; commit the fixes first, or "
                   f"rule on its findings: epc review record {review.item} --round {len(rounds)} --file <rulings>")
+
+
+def names_pulls(reason):
+    """The PRs reason names, each (owner/repo lowered, None for a bare #<n>; number)."""
+    return [((own or other or "").lower() or None, int(number or other_number))
+            for own, number, other, other_number in PULL_NAME.findall(reason)]
 
 
 def rule(ws, review, rounds, number, ruled):
@@ -739,7 +834,7 @@ def rule(ws, review, rounds, number, ruled):
             raise Failure(landed_refusal(ws, review))
         if not rounds:
             raise Failure(f"--round {number} names no round of the {review.label}, which records none; record round 1: "
-                          f"epc review record {review.item} --senior <file> --worker <file>")
+                          f"epc review record {review.item} {flags('task' if review.task else review.key)}")
         held = f"rounds 1 to {len(rounds)}" if len(rounds) > 1 else "round 1"
         raise Failure(f"--round {number} names no round of the {review.label}, which records {held}; rule on one: "
                       f"epc review record {review.item} --round {len(rounds)} --file <rulings>")
@@ -751,13 +846,16 @@ def rule(ws, review, rounds, number, ruled):
             listed = ", ".join(f"F{at}" for at in range(1, len(held) + 1))
             raise Failure(f"round {number} of the {review.label} holds {listed}, no F{finding}; rule on those: "
                           f"epc review record {review.item} --round {number} --file <rulings>")
+        if ruling == "documented" and review.key == "epic" and not names_pulls(reason):
+            raise Failure(f"--file: F{finding} documented names no PR in its reason; an epic review's documented "
+                          "ruling names the PR that states it: F<n> documented: <reason naming #<n>>")
         held[finding - 1].update(ruling=ruling, reason=reason)
 
 
 def decisions(session, item):
     """The lines naming the Decisions of item, a core author's."""
     if not session.trusted(item.repo, item.author):
-        return ["", f"Decisions of {item.reference}: left out, by an author outside the core tier"]
+        return ["", f"Decisions of {item.reference}: left out, by an author outside the core trust level"]
     lines = body.lines_of(item.body)[0]
     span = body.section(lines, "Decisions")
     held = body.trimmed(lines[span[0] + 1:span[1]]) if span else []
@@ -820,11 +918,10 @@ def view(item, cwd=None, out=sys.stdout):
     return 0
 
 
-def blocking_left(rounds):
-    """(F<n>, its ruling or None) of each blocking finding of the last of rounds ruled outside
-    PASSING."""
+def defects_left(rounds):
+    """(F<n>, its ruling or None) of each defect of the last of rounds ruled outside PASSING."""
     return [(number, finding.get("ruling")) for number, finding in enumerate(rounds[-1]["findings"], 1)
-            if finding["kind"] == "blocking" and finding.get("ruling") not in PASSING]
+            if finding["kind"] == "defect" and finding.get("ruling") not in PASSING]
 
 
 def left_words(left):
@@ -832,9 +929,9 @@ def left_words(left):
 
 
 def ruling_fix(item, number):
-    """The fix that passes blocking findings of round number of item's review without a new round."""
-    return (f"record its ruling, a dispute's overruled or an answered item's the user's: epc review record {item} "
-            f"--round {number} --file <rulings>")
+    """The fix that passes defects of round number of item's review without a new round."""
+    return (f"record its ruling, a dispute's refuted, the docs' documented or an answered item's answered: "
+            f"epc review record {item} --round {number} --file <rulings>")
 
 
 def clean_merge(primary, commit, parents):
@@ -851,7 +948,7 @@ def clean_merge(primary, commit, parents):
 
 def landed_task(ws, pull, task):
     """Why the landed task of pull's feature fails the gate of epc pr ready: its task review
-    unrecorded or its last round holding a blocking finding ruled outside PASSING, with the ruling's
+    unrecorded or its last round holding a defect ruled outside PASSING, with the ruling's
     fix; None where it passes."""
     if layout.task_issue(task) == 0:
         return f"{task}, a patch's landing past the feature review"
@@ -865,11 +962,11 @@ def landed_task(ws, pull, task):
     rounds = data["rounds"] if data else []
     if not rounds:
         return f"{task}, its task review unrecorded"
-    left = blocking_left(rounds)
+    left = defects_left(rounds)
     if not left:
         return None
     fix = ruling_fix(task, len(rounds))
-    return f"{task}, its task review's round {len(rounds)} holding blocking {left_words(left)}, or {fix}"
+    return f"{task}, its task review's round {len(rounds)} holding defects {left_words(left)}, or {fix}"
 
 
 def unreviewed(ws, pull, primary, start):
@@ -898,6 +995,50 @@ def unreviewed(ws, pull, primary, start):
                 out.append(f"{short(commit)} ({why})")
         else:
             out.append(f"{short(commit)} (neither a landed task nor a merge of {pull.base})")
+    return out
+
+
+def documented(session, pull, rounds, cwd):
+    """The lines of a PR's Review naming each finding ruled documented, `<item> R<n>F<n>: <reason>`, the
+    item `#<n>` or `<owner>/<repo>#<n>` in another repo: its feature review's, those of its feature's
+    task reviews and the epic review's whose reason names the PR; rounds are the feature review's."""
+    out = []
+
+    def named(held):
+        return f"#{held.number}" if held.repo.lower() == pull.repo.lower() else held.reference
+
+    def listed(item, rounds, names=None):
+        for number, held in enumerate(rounds, 1):
+            for at, finding in enumerate(held["findings"], 1):
+                reason = finding.get("reason") or ""
+                if finding.get("ruling") == "documented" and (names is None or names(reason)):
+                    out.append(f"- {item} R{number}F{at}: {reason}")
+
+    listed(named(pull), rounds)
+    holder = items.decision_holder(session, pull)
+    if holder is not pull:
+        records = {}
+        for comment, data in comments(Review(session, holder, "feature", "")):
+            held = sheet_of(data, comment.get("body") or "")
+            if held:
+                records.update(held[0])
+            elif valid(data) and TASK.fullmatch(str(data.get("review"))):
+                records[data["review"]] = data
+        for task in sorted(records, key=task_order):
+            listed(task, records[task]["rounds"])
+    found = tracking.epic_of(session, holder)
+    if found:
+        try:
+            issue = epic.epic_issue(session, *found)
+        except epic.Misdirected:
+            return out
+        _, data, _ = held_record(Review(session, issue, "epic", ""))
+
+        def names(reason):
+            return any(number == pull.number and (own or issue.repo.lower()) == pull.repo.lower()
+                       for own, number in names_pulls(reason))
+
+        listed(named(issue), data["rounds"] if data else [], names)
     return out
 
 
@@ -934,7 +1075,7 @@ def ready_gates(session, pull, cwd):
     """(the unmet gates of epc pr ready on pull, each naming its fix, the rounds of its feature
     review they read), read from epc's records and pull's head commit: its marked blocks as the kit
     holds them (block_gate); check.merge passed on its head; its feature review's last round holding
-    no blocking finding ruled outside PASSING; each first-parent commit past that round passing
+    no defect ruled outside PASSING; each first-parent commit past that round passing
     unreviewed."""
     root = layout.find_workspace(Path(cwd))
     if root is None:
@@ -968,14 +1109,14 @@ def ready_gates(session, pull, cwd):
         passed = f"on {short(checked)}, not the head {short(pull.sha or '')}" if checked \
             else f"on no head of {pull.head}"
         held.append(f"check.merge passed {passed}: run epc worktree check {shlex.quote(pull.head)}")
-    record = f"epc review record {item} --senior <file> --worker <file>"
     rounds = feature_rounds(session, pull)
     if not rounds:
-        return held + [f"no feature review round: record one: {record}"], rounds
+        return held + [f"no feature review round: record one: epc review record {item} {flags('feature')}"], rounds
+    record = f"epc review record {item} {flags('feature', rounds)}"
     last = f"round {len(rounds)} of the feature review"
-    left = blocking_left(rounds)
+    left = defects_left(rounds)
     if left:
-        held.append(f"{last} holds blocking {left_words(left)}: review the fixes in a round: {record}, or "
+        held.append(f"{last} holds defects {left_words(left)}: review the fixes in a round: {record}, or "
                     + ruling_fix(item, len(rounds)))
     reviewed = last_heads(rounds).get(pull.repo.lower())
     if not pull.sha or not has_ref(primary, f"{pull.sha}^{{commit}}"):

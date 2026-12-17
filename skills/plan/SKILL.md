@@ -5,8 +5,8 @@ description: Plan scope as Decisions, tasks, features or an epic in issues: size
 
 # Plan
 
-You orchestrate planning; a senior-tier `planner` researches and writes the plan and its issue
-files. Plans follow the spec, increments and accepted designs `AGENTS.md` names.
+You orchestrate planning; a `planner` researches and writes the plan and its issue files: an
+xl-size one at high effort for an epic, an lg-size one at high effort for a feature or a change. Plans follow the spec, increments and accepted designs `AGENTS.md` names.
 
 ## Sizing
 
@@ -23,7 +23,7 @@ vertical slice.
 
 You write a Decision, a task in an open feature and a patch where the task's rule is settled.
 A task introducing a rule with conditions goes to the planner, however small, as do a new
-feature and an epic. A task whose review reaches a second round on a design question, a code
+feature and an epic. A task whose fix review leaves a defect on a design question, a code
 slip aside, goes back to the planner.
 
 ## Research
@@ -91,14 +91,19 @@ feature's PR, else its feature issue while it has no PR.
 
 ## Plan review
 
-After an epic is planned, its rest re-planned or a feature added to it, and before its
-implementation, two senior-tier `reviewer`s review the posted feature issues in parallel at high
-effort in plan mode, each on a different model family where the harness offers two, else both on the
-senior model. A changed Decision of an open feature takes plan review where another open feature
-relies on what it changed; one review covers the changes made together. A patch and a task added to
-an open feature take no plan review. Each brief names the epic, its feature issues, any changed
-Decisions and the open features relying on them, and a checkout of each repo the epic changes, at its
-base branch.
+Before implementation, `reviewer`s review the posted feature issues in plan mode, each review at
+its size and effort:
+
+- a new epic's plan: one xl-size and one lg-size reviewer in parallel at high effort, the lg-size
+  one on another model family where the harness offers one;
+- a feature added to an epic: one lg-size and one md-size reviewer in parallel at high effort, the
+  md-size one on another model family where the harness offers one;
+- an epic's rest re-planned, or a changed Decision of an open feature that another open feature
+  relies on: one lg-size reviewer at medium effort; one review covers the changes made together.
+
+A patch and a task added to an open feature take no plan review. Each brief names the epic, its
+feature issues, any changed Decisions and the open features relying on them, and a checkout of each
+repo the epic changes, at its base branch.
 
 One pass: merge the findings by root cause, write the fixes into the issues and record your
 rulings as Decisions. A finding that turns on the user's choice goes to the user as a decision.
@@ -117,7 +122,8 @@ issue: `epc task add <n> --title <title> --file <section>` writes both and print
 open task where it fits; a Planned task a later one covers ends with
 `epc task cancel <task> --reason <text>`.
 
-A re-judgement, when the deliver skill's Stacking asks for one, is a senior-tier `planner` briefed
-with the feature, its record, the change and an answer file in the session scratchpad;
+A re-judgement, when the deliver skill's Stacking asks for one, is an lg-size `planner` at high
+effort, briefed with the feature, its record, the change and an answer file in the session
+scratchpad;
 `epc issue decide <n> "Depends on" --file <file>` writes the Decision's text from that file, and
 `epc task edit` re-plans each task its return names wrong.

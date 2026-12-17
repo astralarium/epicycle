@@ -127,12 +127,12 @@ epc worktree list
 
 epc watch [--pr <item>...] [-R <owner>/<repo>] [--since <time>]
   Wait for the user's or CI's changes to the workspace's PRs and issues, or to the --pr PRs. Prints
-  a line per change, each author it names labelled with its tier, runs epc sync after a merge, then
+  a line per change, each author it names labelled with its trust level, runs epc sync after a merge, then
   `since <time>` for the next watch's --since.
 
 epc pr view <item> [-R <owner>/<repo>]
 epc issue view <item> [-R <owner>/<repo>]
-  Print <item> with its comments and reviews, each author labelled with its tier: core (the user,
+  Print <item> with its comments and reviews, each author labelled with its trust level: core (the user,
   writers and bots of their apps), team (the repo's other members and collaborators) or community
   (everyone else); team and community text is fenced.
 
@@ -156,17 +156,21 @@ epc pr body <item> --file <sections> [--topic <topic>] [-R <owner>/<repo>]
   besides the default without an open PR, a failed check, a pending one outside the base's required
   checks, an unchecked item, a head epc worktree check passed on none, a head commit holding a
   marked block that differs from the kit it pins, fetched where the workspace lacks it, no feature
-  review or a last round holding a blocking finding not overruled or the user's, or a later commit
-  but a task its review clears or a clean base merge. Both write Review from the records; body the
-  file's sections, Decisions by name as decide does, keeping the rest.
+  review or a last round holding a defect not ruled refuted, documented or answered, or a later commit
+  but a task its review clears or a clean base merge. Both write Review from the records, listing each
+  finding ruled documented, with its reason: the feature review's, its tasks' reviews' and the epic
+  review's whose reason names the PR; body the file's sections, Decisions by name as decide does,
+  keeping the rest. The user's approval before the merge is the host's review request.
 
-epc review record (<item> | <task> [<branch>]) (--senior <file> | --worker <file>)...
+epc review record (<item> | <task> [<branch>]) (--xl <file> | --lg <file> | --md <file>)...
 epc review view <item>
   Record a round in one comment: a feature's on its PR; an epic's on its issue; a feature's task
   reviews all in one on its feature issue, each task's line `Review <n>`, a task's record moving to a
   further one where it would pass the host's limit. --round <n> --file <rulings> rules on it by
-  lines `F<n> <ruling>[: <reason>]`, each ruling fixed, declined, upheld, overruled or the user's.
-  View prints the range since the last round, rulings and Decisions.
+  lines `F<n> <ruling>[: <reason>]`, each ruling fixed, disputed, stands, refuted, documented or
+  answered; documented takes a reason, an epic review's naming a PR. A reviewer output's findings open
+  `F<n> defect` or `F<n> suggestion` and end `Defects: n, suggestions: m`; refuted, documented and
+  answered pass a defect. View prints the range since the last round, rulings and Decisions.
 
 epc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)
   Post each file (title line, blank line, body) in order as a feature issue of the repo its task ids
@@ -210,7 +214,11 @@ epc agent token [-R <owner>/<repo>]
 epc agent env
   Print an agent session's exports, which the workspace's Claude settings load at its start:
   EPICYCLE_AGENT and, in a workspace, PATH led by the gh shim's folder. The shim runs gh with the
-  app's token for the command's repo.
+  app's token for the command's repo. A session of a known harness (Claude Code, Codex) with a model
+  table also gets EPICYCLE_MODELS='<size>=<model> …' in scale order: the harness's built-in table with
+  the workspace's models overrides; an entry is a name the harness takes at launch, an alias for
+  Claude Code, and Codex loads the table once its harness runs `epc agent env`. A models field
+  breaking its schema warns on stderr and leaves the built-in table.
 
 epc check [--merge]
   Run check.commit, with --merge check.merge, of the checkout holding the current directory, from its
@@ -262,6 +270,7 @@ The workspace's `epicycle.json`, in its folder:
     [checkout]       as a checkout's, for a repo without `epicycle.json`
   [version, commit]  the workspace's pin; version main runs the kit's primary checkout in place
   [agent]            {"app": <ID>, "key": <path>} over $XDG_CONFIG_HOME/epicycle/agent.json
+  [models]           harness -> size -> a name the harness takes at launch (Claude Code: an alias), over the kit's built-in model tables
 
 Environment: EPICYCLE_REMOTE (kit git URL), EPICYCLE_ARCHIVE (archive URL with {commit}),
 EPICYCLE_CACHE (the cache folder of kit releases, the check lock and the agents' tokens; default:
@@ -269,7 +278,8 @@ ${XDG_CACHE_HOME:-~/.cache}/epicycle), EPICYCLE_GITHUB_API (API base URL), EPICY
 (push base URL; default https://github.com), GH_TOKEN (the
 user's token; default, and in an agent session: `gh auth token`), EPICYCLE_USER (default: the
 agents' app's owner, else the token's login); setup's restart step reads CLAUDECODE,
-CLAUDE_CODE_ENTRYPOINT, CODEX_SESSION_ID and CODEX_THREAD_ID.
+CLAUDE_CODE_ENTRYPOINT, CODEX_SESSION_ID and CODEX_THREAD_ID, and epc agent env reads CLAUDECODE,
+CODEX_SESSION_ID and CODEX_THREAD_ID.
 """
 
 import os
@@ -1495,9 +1505,9 @@ def main():
     sub = actions.add_parser("record")
     sub.add_argument("item", metavar="item|task")
     sub.add_argument("branch", nargs="?")
-    for tier in ("senior", "worker"):
-        sub.add_argument(f"--{tier}", dest="outputs", action="append", default=[], metavar="FILE",
-                         type=lambda path, tier=tier: (tier, path))
+    for size in ("xl", "lg", "md"):
+        sub.add_argument(f"--{size}", dest="outputs", action="append", default=[], metavar="FILE",
+                         type=lambda path, size=size: (size, path))
     sub.add_argument("--file", dest="files", action="append", default=[], metavar="FILE")
     sub.add_argument("--round", type=int, metavar="N")
     actions.add_parser("view").add_argument("item")

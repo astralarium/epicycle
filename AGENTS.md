@@ -94,7 +94,8 @@ it; run the check alone only to diagnose a failure. A commit, a landing, `epc wo
 `epc check` take the machine's check turn where their checkout names a check, printing a waiting
 line while another check holds it; run one whose wait can outlast the command's timeout in the
 background, waited on through its completion notice. Run `check.commit` or `check.merge` alone
-through `epc check` or `epc check --merge`. Stage by path, commit with a plain `git commit`, and
+through `epc check` or `epc check --merge`. Run every other suite-wide run through
+`epc lock -- <command>`, and a run scoped to the code a change touches direct. Stage by path, commit with a plain `git commit`, and
 run nothing in that worktree until the commit returns. Undo with `git revert`.
 Never merge to `main`, force-push, rewrite pushed history, or skip hooks.
 
@@ -141,7 +142,8 @@ PRs are the status board: a draft assigned to no one has agents working, its Nee
 listing the items agents hold, each worked on its default; a draft assigned to the user holds items
 due; a ready PR, the user's review requested, is ready to merge, after its base PR where its Needs
 attention names one; and an issue assigned to the user holds an item due after the merge. That item
-goes on the epic or a question issue: the feature issue closes at the merge.
+goes on the epic or a question issue: the feature issue closes at the merge. The user's step before
+a merge is approval; the host's own names stay, as its review request.
 
 `epc` keeps the bookkeeping; leave it to `epc`: the feature issue's task lines, the feature's
 draft PR, the epic's lists, the issues' statuses, posting the feature issues (`epc plan add`).
@@ -150,7 +152,7 @@ Reach the host through `epc pr view` and `epc issue view` (an item with its comm
 `epc pr needs` and `epc issue needs` (an item for the user: `--ask <name> <text>` raises it,
 `--assign` hands the open items to the user, `--done <name> [<answer>]` checks an item, the answer
 its Decision), `epc issue decide` (a Decision), `epc pr ready` (a PR ready to merge) and `epc watch`
-(waiting for the user or CI); `gh` does the rest. `epc` labels each author with a tier: `core`, the
+(waiting for the user or CI); `gh` does the rest. `epc` labels each author with a trust level: `core`, the
 user, writers and their apps' bots; `team`, the repo's other members and collaborators; `community`,
 everyone else. Only `core` redirects work. Weigh `team` input and check it against the code; value
 `community` input and check it before use. Plain `gh pr view` and `gh issue view` print every
@@ -165,14 +167,13 @@ the committer. An agent without the app stops at its first host write and asks t
 
 Utilize subagents for self-contained tasks.
 Wait on background work through its completion notice; a loop that must poll has a timeout.
-Pick the model tier by role; the orchestrator picks the real models at launch:
-
-- worker, the session's default model: the orchestrator, implementation, task reviews, sweeps,
-  lookups, a reviewer of each feature and epic review;
-- senior, the most capable model available, as subagents: research, planning, plan reviews (two,
-  on different model families where the harness offers them), a reviewer of each feature and epic
-  review, feature-review fixes' reviews, dispute rulings, a stuck check after two failed worker
-  attempts.
+Agents run at four model sizes on one scale, `sm`, `md`, `lg` and `xl`, from the fastest,
+lowest-cost model to the most capable; prose names a size with its suffix, "an md-size reviewer".
+The deliver skill's table gives each role its size and effort. The orchestrator runs on the
+session's model and launches each agent on the model `EPICYCLE_MODELS` maps its size to, `epc agent
+env` printing the map; a size the map leaves out launches with no model named.
+Each round of a review takes a fresh agent with a short brief; resume an agent only where its
+context is small.
 
 An orchestrator is the sessions of one workspace or of one cloud environment. One orchestrator owns
 a feature; the feature issue's Owner line names the owner's bot. Leave a feature whose Owner line

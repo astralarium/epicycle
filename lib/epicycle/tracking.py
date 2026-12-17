@@ -252,7 +252,7 @@ def issue_branch(ws, repo, number, bare=True):
 def feature_issue(ws, repo, number, bare=True, command="worktree add", closed=False):
     """(the session, the Details, the branch its title names) of issue number of ws's repo, an open
     feature issue a core author opened, or a closed one too where closed. Refuses an origin without a
-    provider, an issue the host lacks or leaves unread, an item an author outside the core tier
+    provider, an issue the host lacks or leaves unread, an item an author outside the core trust level
     opened, a PR, a closed issue and a title naming no branch. bare: the item was a bare number,
     which a fix repeats; else a fix names the repo. command: the epc command a fix names; None for a
     task's issue, which takes no fix of another item."""
@@ -277,7 +277,7 @@ def feature_issue(ws, repo, number, bare=True, command="worktree add", closed=Fa
     if not trusted:
         shown = "pr (fork)" if found.fork else found.kind
         raise Failure(f"{found.reference} {shown} {found.state} {found.author}: opened by an author outside the core "
-                      "tier; epc takes no branch from it")
+                      "trust level; epc takes no branch from it")
     if found.kind != "issue":
         named = membership.feature_named(found)
         if command is None:
@@ -869,7 +869,7 @@ def epic_of(session, item):
 def open_pull(issues, issue, ws, repo, branch, base, head, title=None, opening=None):
     """The feature's draft PR of branch, head its head commit, into base in ws's repo, issue's repo,
     made where no PR of the repo belongs to issue; None for one that belongs, for the
-    patch's PR (membership.patch_pull) and for an open PR of branch into base by an author outside the core tier,
+    patch's PR (membership.patch_pull) and for an open PR of branch into base by an author outside the core trust level,
     which it names. An open patch's PR, epc's own included, gains issue's Closes line; it belongs.
     Prints the PR made, in the open milestone of its repo naming its epic. issue None: a patch's PR,
     titled by title, made where the branch has none; opening, an Opening, gives its epic and
@@ -889,8 +889,8 @@ def open_pull(issues, issue, ws, repo, branch, base, head, title=None, opening=N
         return None
     held = next((pull for pull in pulls if pull.state in ("open", "draft") and pull.base == base), None)
     if held is not None:
-        print(f"{held.reference} pr {held.state} {held.author}: opened by an author outside the core tier; close it "
-              "to let epc open the feature's PR", flush=True)
+        print(f"{held.reference} pr {held.state} {held.author}: opened by an author outside the core "
+              "trust level; close it to let epc open the feature's PR", flush=True)
         return None
     if issue is not None:
         title = issue.title[epic.FEATURE_TITLE.match(issue.title).end():].strip()
@@ -968,7 +968,7 @@ def settled_base(issues, repo, primary, branch, cache):
 def check_bases(issues, checkouts):
     """Names each open PR of issues' repos whose base gives way, with its settled base; checkouts:
     owner/repo, lowercase -> its primary, a repo without one read from the host alone. A PR of a fork
-    or an author outside the core tier goes by its number, kind, state and author alone. Returns the failures."""
+    or an author outside the core trust level goes by its number, kind, state and author alone. Returns the failures."""
     session, failed, cache = issues.session, [], {}
     for repo in issues.repos:
         primary = checkouts.get(repo.lower())
@@ -1206,7 +1206,7 @@ def check_pull(issues, issue, ws, repo, branch, base, unchecked=()):
 def missing_pull(issues, issue, ws, repo, branch, base):
     """(the failures, the last landed task of the branch origin holds in ws's repo past base, a ref,
     without a PR of issue's feature, or of the patch for None, else None); names an open PR of
-    branch by an author outside the core tier, which stops epc's, with its fix."""
+    branch by an author outside the core trust level, which stops epc's, with its fix."""
     session, primary, own = issues.session, layout.path(ws, repo), served(ws, repo)[1]
     ref = f"refs/remotes/origin/{branch}"
     if not has_ref(primary, ref):
@@ -1224,8 +1224,8 @@ def missing_pull(issues, issue, ws, repo, branch, base):
         return [f"the PRs of {branch} in {own} went unread: {error}; rerun epc sync"], None
     held = next((pull for pull in pulls if pull.state in ("open", "draft") and not session.trusted_open(pull)), None)
     if held is not None:
-        print(f"{held.reference} pr {held.state} {held.author}: opened by an author outside the core tier; close it "
-              "to let epc open the feature's PR", flush=True)
+        print(f"{held.reference} pr {held.state} {held.author}: opened by an author outside the core "
+              "trust level; close it to let epc open the feature's PR", flush=True)
         return [], None
     return [], tasks[-1] if tasks else None
 

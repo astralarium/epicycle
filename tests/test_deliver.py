@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
 TEMPLATES = ROOT / "skills" / "deliver" / "templates"
 sys.path.insert(0, str(ROOT / "tests"))
-from test_model_tiers import MODEL, role_table  # noqa: E402
+from test_model_sizes import MODEL, role_table  # noqa: E402
 
 SECTIONS = ["Sizing", "Plan", "Stacking", "Ownership", "Task loop", "Stop rules", "Feature review", "The user's items", "The host",
             "Close", "Resuming", "Notes"]
@@ -120,25 +120,101 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("Briefs name the task, `<repo>#<n>.<k>`, or a patch's `<repo>#0.1 <branch>`", loop)
         self.assertIn("**Land.** `epc task finish <task> -m <message>`;", loop)
         self.assertIn("A failed landing leaves the feature branch unchanged", loop)
-        self.assertIn("the reviewer confirms once, and the landing reruns.", loop)
+        self.assertIn("a resolution review covers that merge, the implementer fixes its defects on the task branch, an lg-size fix review follows, and the landing reruns.", loop)
 
-    def test_the_skill_states_the_feature_review_a_senior_and_a_worker_reviewer_each_round_and_the_fix_range_after_the_first(self):
+    def test_the_skill_runs_the_feature_reviews_round_1_by_an_lg_size_and_an_md_size_reviewer_at_high_effort_and_round_2_as_one_fix_review_by_the_strongest_reviewers_size_alone_at_medium_effort(self):
         review = section(self.raw, "Feature review")
         for rule in ("At each feature's end, after `epc worktree check <branch>`, before the PR is marked ready.",
-                     "Each round runs a senior-tier and a worker-tier `reviewer` in parallel at high effort.",
-                     "Merge their blocking findings by root cause into fix tasks",
-                     "Round 1 reviews `<base>..<branch>`, later rounds the last round's fixes and what they touch."):
+                     "Round 1 runs an lg-size and an md-size `reviewer` in parallel at high effort; an xl-size and an "
+                     "lg-size one for a feature whose plan marks a `!` change or that touches the guard, the hooks, "
+                     "tokens or keys.",
+                     "Merge their defects by root cause into fix tasks",
+                     "Round 1 reviews `<base>..<branch>`.",
+                     "Round 2 is the fix review: one `reviewer` at round 1's strongest size and medium effort over the "
+                     "fix tasks together, recorded under its size."):
             with self.subTest(rule=rule):
                 self.assertIn(rule, review)
+        self.assertNotIn("fifth round", review)
+    def test_the_deliver_skill_runs_a_review_in_two_rounds_the_review_and_the_fix_review_each_by_a_fresh_agent_the_fix_review_by_one_reviewer_at_its_reviews_strongest_size(self):
+        loop = section(self.raw, "Task loop")
+        self.assertIn("A review is two rounds, each by a fresh agent: round 1 the review, round 2 the fix review; a "
+                      "review with no defects ends at round 1. Findings count from `F1`.", loop)
+        self.assertIn("A fresh `reviewer` at the review's strongest size and medium effort runs the fix review, "
+                      "round 2;", loop)
 
-    def test_the_deliver_skills_feature_review_counts_rounds_from_1_and_ends_at_a_round_without_blocking_findings_a_fifth_round_its_cap(self):
-        self.assertIn("Rounds count from 1, findings from `F1`.", section(self.raw, "Task loop"))
-        review = section(self.raw, "Feature review")
-        self.assertIn("Round 1 reviews `<base>..<branch>`,", review)
-        self.assertIn("It ends at a round without blocking findings. Once their count stops falling, a finding "
-                      "reopens, a fix undoes an earlier one, or a fifth round ends with one, those left go to the user "
-                      "as a PR item.", review)
+    def test_the_deliver_skills_fix_review_states_no_duty_the_reviewer_agent_states(self):
+        self.assertIn("the reviewer agent holds its duty.", section(self.raw, "Task loop"))
+        for duty in ("raises nothing new", "nothing regressed", "each defect fixed"):
+            self.assertNotIn(duty, self.text)
 
+    def test_the_deliver_skill_rules_a_defect_left_after_the_fix_review_documented_where_the_docs_state_it_else_puts_it_to_the_user_as_an_item(self):
+        self.assertIn("Each defect left is ruled `documented` where the docs can state it as an edge case, else goes "
+                      "to the user as an item;", section(self.raw, "Task loop"))
+
+    def test_the_deliver_skill_sends_a_task_whose_fix_review_leaves_a_defect_on_a_design_question_back_to_the_planner(self):
+        self.assertIn("a task's defect on a design question goes back to the planner first.",
+                      section(self.raw, "Task loop"))
+
+    def test_the_deliver_skill_fixes_suggestions_that_change_behaviour_or_clarity_and_drops_nits(self):
+        self.assertIn("Suggestions that change behaviour or clarity get fixed; nits drop.", section(self.raw, "Task loop"))
+
+    def test_the_deliver_skill_holds_no_late_fix_route_and_no_fifth_round_cap(self):
+        self.assertNotRegex(self.text, r"(?i)late fix|fifth round|third round")
+
+    def test_the_deliver_skills_dispute_rules_a_disputed_defect_stands_or_refuted_by_an_xl_size_reviewer_at_high_effort(self):
+        self.assertIn("**Dispute**: the implementer disputes a defect. A fresh xl-size `reviewer` at high effort rules "
+                      "on the goal, the spec text and both positions, `stands` or `refuted`;",
+                      section(self.raw, "Stop rules"))
+
+    def test_the_deliver_skills_stuck_check_gives_the_task_to_an_lg_size_implementer_after_two_failed_attempts(self):
+        self.assertIn("after two failed attempts. An lg-size `implementer` takes the task.", section(self.raw, "Stop rules"))
+
+    def test_the_deliver_skills_failed_landing_takes_a_resolution_review_of_the_task_branchs_merge(self):
+        self.assertIn("a resolution review covers that merge, the implementer fixes its defects on the task branch, an lg-size fix review follows, and the landing reruns.", section(self.raw, "Task loop"))
+
+    def test_the_deliver_skills_resolution_review_defects_take_fix_tasks_and_a_fix_review_by_the_lg_size_reviewer_at_medium_effort(self):
+        self.assertIn("A resolution review's defects take fix tasks too, then a fix review by an lg-size `reviewer` at "
+                      "medium effort.", section(self.raw, "Feature review"))
+
+    def test_the_deliver_skill_names_the_users_step_before_a_merge_approval(self):
+        self.assertIn("the user's step before a merge is approval.", section(self.raw, "Close"))
+
+    def test_the_deliver_skill_runs_check_commit_and_check_merge_alone_through_epc_check_and_every_other_suite_wide_run_through_epc_lock(self):
+        self.assertIn("`check.commit` and `check.merge` alone through `epc check` and `epc check --merge`, every other "
+                      "suite-wide run through `epc lock`,", section(self.raw, "Task loop"))
+
+    def test_the_deliver_skill_runs_a_test_run_scoped_to_the_code_a_change_touches_direct_the_verify_skills_quick_runs_first_else_the_tests_the_change_touches(self):
+        self.assertIn("Agents run the verify skill's Quick runs direct, else the tests their change touches.",
+                      section(self.raw, "Task loop"))
+        self.assertIn("a run scoped to the code a change touches direct.", section(self.raw, "Task loop"))
+
+    def test_the_deliver_skill_starts_work_only_for_the_next_few_open_features_in_the_epics_sub_issue_order_and_leaves_later_features_unstarted(self):
+        self.assertIn("Start work for the next few open features in the epic's sub-issue order; later features stay "
+                      "unstarted.", section(self.raw, "Stacking"))
+
+    def test_the_deliver_skill_runs_a_features_check_merge_at_its_end_before_its_feature_review_and_after_its_fix_tasks(self):
+        self.assertIn("2. `epc worktree check <branch>`, then the feature review; after its last fix task, check again.",
+                      section(self.raw, "Close"))
+
+    def test_the_deliver_skill_takes_the_epics_first_open_pr_in_its_sub_issue_order_as_the_pr_next_to_merge(self):
+        self.assertIn("The PR next to merge is the first among the epic's open PRs not yet ready, in its sub-issue "
+                      "order, patches after the features by PR number.", section(self.raw, "Stacking"))
+
+    def test_the_deliver_skill_merges_a_base_move_before_the_pr_is_next_only_where_a_task_needs_it_with_a_quick_run_of_the_touched_tests_at_most(self):
+        self.assertIn("Before its PR is next, a feature merges a base move only where a task needs the base, its "
+                      "conflicts resolved, with a quick run of the touched tests beside the commit hook's "
+                      "`check.commit`.", section(self.raw, "Stacking"))
+
+    def test_the_deliver_skill_runs_one_check_merge_and_one_resolution_review_of_every_resolution_since_the_last_once_the_pr_is_next_to_merge(self):
+        self.assertIn("Once the PR is next and its content changed since its check: one `epc worktree check <branch>` "
+                      "and one resolution review over every resolution since the last, recorded as a round after the "
+                      "fix review, then `epc pr ready <n>` again.", section(self.raw, "Stacking"))
+
+    def test_the_deliver_skill_keeps_a_background_watch_of_the_epics_open_prs_through_epc_watch_pr_at_all_times_re_armed_from_its_last_lines_since_time(self):
+        items = section(self.raw, "The user's items")
+        self.assertIn("Watching: a background watch of the epic's open PRs, `epc watch --pr` of each, runs at all "
+                      "times,", items)
+        self.assertIn("then re-arm from the watch's last line, `since <time>`, over the epic's open PRs.", items)
     def test_the_deliver_skill_names_a_finding_outside_its_round_as_item_r_n_f_n(self):
         self.assertIn("A finding outside its round is `<item> R<n>F<n>`, `<item>` the task or the feature's or epic's "
                       "`#<n>`: `<repo>#12.3 R1F2` is task 12.3's round 1, finding 2.", section(self.raw, "Task loop"))
@@ -147,38 +223,38 @@ class DeliverTest(unittest.TestCase):
         close = section(self.raw, "Close")
         step = close[close.index("6. **Epic review**"):]
         self.assertTrue(step.startswith("6. **Epic review**, the lead's, from `epc sync`'s first `<epic> closed: its "
-                                        "features merged`, before the release,"))
-        self.assertIn("each a patch or a feature", step)
+                                        "features merged`, before the release:"))
+        self.assertIn("its defects land as patches or features", step)
         self.assertLess(close.index("5. The user merges in base order;"), close.index(step))
-        self.assertIn(["Epic review", "`reviewer`, one of each tier", "senior and worker"], role_table(self.raw))
+        self.assertIn(["Epic review, before a release", "two `reviewer`s", "xl and lg", "high"], role_table(self.raw))
 
-    def test_the_deliver_skills_epic_review_runs_as_the_feature_review_over_the_epics_merged_range_then_its_merged_fixes_until_a_round_without_blocking_findings_a_fifth_round_its_cap(self):
+    def test_the_deliver_skills_epic_review_runs_round_1_over_the_epics_merged_range_then_one_fix_review_over_its_merged_fixes(self):
         close = section(self.raw, "Close")
-        self.assertIn("as the feature review: round 1 over the epic's merged range, later rounds over its merged fixes, "
-                      "each a patch or a feature, until a round without blocking findings, a fifth round its cap;",
-                      close[close.index("6. **Epic review**"):])
+        self.assertIn("round 1 by an xl-size and an lg-size `reviewer` at high effort over the epic's merged range; "
+                      "its defects land as patches or features; round 2 is one fix review by an xl-size `reviewer` at "
+                      "medium effort over the merged fixes.", close[close.index("6. **Epic review**"):])
 
     def test_the_deliver_skill_runs_the_epic_review_before_it_deletes_the_standing_note(self):
         close = section(self.raw, "Close")
         review = close.index("**Epic review**")
-        self.assertLess(review, close.index("Once its last round ends, check the standing note is empty and delete it;"))
+        self.assertLess(review, close.index("Once the fix review ends, check the standing note is empty and delete it;"))
         self.assertNotIn("standing note", close[:review])
 
     def test_the_deliver_skill_puts_the_epic_reviews_findings_left_on_the_epic_through_epc_issue_needs(self):
         close = section(self.raw, "Close")
-        self.assertIn("a fifth round its cap; those left go on the epic through `epc issue needs`.",
+        self.assertIn("its reason naming the PR that states it, else goes on the epic through `epc issue needs`.",
                       close[close.index("**Epic review**"):])
 
-    def test_the_deliver_skill_arms_the_watch_on_ask_escalates_a_feature_review_on_convergence_and_reviews_feature_review_fixes_at_the_senior_tier(self):
+    def test_the_deliver_skill_arms_the_watch_on_ask_and_runs_each_feature_review_fix_task_with_an_md_size_task_review(self):
         items = section(self.raw, "The user's items")
-        self.assertIn("While an item you raised is open, assigned or not, `epc watch` runs in the background, "
-                      "whatever else runs: armed right after `epc pr needs`, `epc issue needs` or `epc pr ready` with the command each "
-                      "prints last.", items)
-        self.assertIn("re-arm from the watch's last line, `since <time>`, until the item is done.", items)
+        self.assertIn("`epc watch --pr` of each, runs at all times, whatever else runs: armed right after "
+                      "`epc pr needs`, `epc issue needs` or `epc pr ready` with the command each prints last.", items)
+        self.assertIn("then re-arm from the watch's last line, `since <time>`, over the epic's open PRs.", items)
         review = section(self.raw, "Feature review")
-        self.assertIn("Each fix task runs the task loop with a senior-tier `reviewer` given the finding and the "
+        self.assertIn("Each fix task runs the task loop with its own md-size task review given the finding and the "
                       "feature's Decisions.", review)
-        self.assertIn("| Review a feature-review fix | `reviewer` | senior |", self.text)
+        self.assertIn(["Review a task, a feature-review fix task's included", "`reviewer`", "md", "medium"],
+                      role_table(self.raw))
 
     def test_the_skill_runs_epc_pr_ready_after_check_merge_and_the_feature_review_watches_a_pending_check_and_arms_the_watch_it_prints_once_it_marks_the_pr_ready(self):
         close = section(self.raw, "Close")
@@ -186,15 +262,10 @@ class DeliverTest(unittest.TestCase):
                  "4. `epc pr ready <n>`; where it refuses, run the fix each gate names; on a pending check, "
                  "`epc watch --pr <n>`, then `epc pr ready <n>` again. Once ready, arm the command it prints last.")
         self.assertLess(close.index(steps[0]), close.index(steps[1]))
-        self.assertEqual(self.text.count("epc watch --pr"), 1)
 
     def test_the_deliver_skills_status_board_states_the_merge_order_and_the_retarget(self):
         self.assertIn("5. The user merges in base order; the host then retargets a stacked PR to the default branch.",
                       section(self.raw, "Close"))
-
-    def test_the_deliver_skills_feature_review_lands_the_advisory_pass_as_fix_tasks_each_with_its_task_review(self):
-        self.assertIn("Advisory findings get one pass, landed as fix tasks, each with its task review.",
-                      section(self.raw, "Feature review"))
 
     def test_the_skill_makes_the_final_pr_body_with_epc_pr_body_which_keeps_epcs_lines_and_boxes_and_writes_review(self):
         self.assertIn("3. Make the PR body final: `epc pr body <n> --file <sections>`, its sections as `templates/pr.md` "
@@ -204,7 +275,7 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_deliver_skill_holds_no_rule_on_the_agents_own_writes_in_the_watch(self):
         items = section(self.raw, "The user's items")
-        self.assertIn("re-arm from the watch's last line, `since <time>`, until the item is done.", items)
+        self.assertIn("re-arm from the watch's last line, `since <time>`, over the epic's open PRs.", items)
         self.assertNotRegex(flat(self.text), r"(?i)\byour own writes\b|\bown writes it reports\b")
 
     def test_the_skill_keeps_the_reads_of_resuming_for_a_harness_without_a_working_watch(self):
@@ -238,7 +309,7 @@ class DeliverTest(unittest.TestCase):
         self.assertIn("Once nothing else can move, assign the user to every PR and issue holding an open item you "
                       "raised, at once, each with `epc pr needs <n> --assign` or `epc issue needs <n> --assign`: the "
                       "feature's review passed and only the user's answers stand before `epc pr ready`, each "
-                      "remaining task waits on an answer, or a capped review's findings await the user's ruling.",
+                      "remaining task waits on an answer, or a fix review's defects left await the user's ruling.",
                       section(self.raw, "The user's items"))
 
     def test_the_deliver_skill_gives_ask_assign_to_an_item_raised_when_nothing_else_can_move(self):
@@ -263,20 +334,15 @@ class DeliverTest(unittest.TestCase):
 
     def test_the_task_loop_starts_a_task_once_the_tasks_its_waits_for_names_have_landed(self):
         loop = section(self.raw, "Task loop")
-        self.assertIn("Run as much at once as the plan allows: a task starts once the tasks its Waits for names have "
-                      "landed, which `epc task start` holds it to; the planner judged what bears on what, and file "
-                      "lists and review stages decide nothing.",
+        self.assertIn("A task starts once the tasks its Waits for names have landed, which `epc task start` holds it to; "
+                      "the planner judged what bears on what, and Starting work adds its file clearance for later "
+                      "merges.",
                       loop)
         for rule in ("files allow", "disjoint", "plan order", "its Goal names"):
             self.assertNotIn(rule, loop)
 
     def test_the_task_loop_puts_the_work_closest_to_a_merge_first(self):
         self.assertIn("Work closest to a merge goes first: a PR's checks, reviews and fixes come before a new task.",
-                      " ".join(section(self.raw, "Task loop").split()))
-
-    def test_the_task_loop_has_agents_run_alone_only_the_tests_their_change_touches_where_each_commit_runs_the_check(self):
-        self.assertIn("runs the check. Where the hook runs `check.commit`, the commit runs that check in the machine's "
-                      "check turn, and agents run alone only the tests their change touches.",
                       " ".join(section(self.raw, "Task loop").split()))
 
     def test_the_deliver_skills_close_gives_the_user_the_merge_order_and_syncs_after_each_merge(self):
@@ -300,7 +366,7 @@ class DeliverTest(unittest.TestCase):
         note = resuming.index("note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`)")
         self.assertLess(note, resuming.index("then read the open items on the PRs and issues you own"))
         self.assertLess(resuming.index("the standing note"),
-                        resuming.index("while an item you raised is open, arm `epc watch --since <time>`."))
+                        resuming.index("arm the watch, `epc watch --pr` of the epic's open PRs, from the time noted."))
 
     def test_the_pr_template_opens_with_epcs_closes_and_epic_lines(self):
         first, second = (TEMPLATES / "pr.md").read_text(encoding="utf-8").splitlines()[:2]
@@ -382,7 +448,8 @@ class DeliverTest(unittest.TestCase):
     def test_the_pr_template_ends_with_its_review_section(self):
         pr = (TEMPLATES / "pr.md").read_text(encoding="utf-8")
         self.assertTrue(pr.endswith("\n## Review\n\n- <epc's: the feature review's rounds from its records, each finding "
-                                    "with its ruling and reason>\n"))
+                                    "with its ruling and reason, then each finding ruled documented in the feature's reviews, with its "
+                                    "reason>\n"))
         self.assertNotIn("squash", pr)
 
     def test_the_skill_writes_an_item_as_a_short_line_each_further_line_of_its_text_a_sub_bullet(self):
@@ -400,7 +467,7 @@ class DeliverTest(unittest.TestCase):
     def test_the_skill_names_the_standing_notes_file(self):
         self.assertIn("The standing note is `<ws>/.notes/<epic>.md`, `<epic>` the milestone's title in lower case "
                       "with `-` for each space.", section(self.raw, "Notes"))
-        self.assertIn("Once its last round ends, check the standing note is empty and delete it; an epic reopened "
+        self.assertIn("Once the fix review ends, check the standing note is empty and delete it; an epic reopened "
                       "after it starts a new one.", section(self.raw, "Close"))
 
     def test_the_skill_names_no_label_and_no_milestone_review(self):
@@ -434,9 +501,11 @@ class DeliverTest(unittest.TestCase):
                       "default, take it and raise the item to confirm; work that depends on no answer goes on.",
                       section(self.raw, "The user's items"))
 
-    def test_the_deliver_skill_sends_a_design_question_at_a_second_review_round_back_to_the_planner(self):
-        self.assertIn("A task whose review reaches a second round on a design question goes back to the planner, as "
+    def test_the_deliver_skills_plan_section_sends_a_design_question_a_fix_review_leaves_back_to_the_planner(self):
+        self.assertIn("A task whose fix review leaves a defect on a design question goes back to the planner, as "
                       "the plan skill's Sizing says.", section(self.raw, "Plan"))
+        self.assertIn("An xl-size `planner` at high effort plans an epic, an lg-size one a feature or a change.",
+                      section(self.raw, "Plan"))
 
     def test_the_deliver_skill_moves_each_lasting_decision_into_the_repos_docs_or_the_epics_decisions_at_close(self):
         close = section(self.raw, "Close")
@@ -445,34 +514,31 @@ class DeliverTest(unittest.TestCase):
         self.assertIn(step, close)
         self.assertLess(close.index(step), close.index("2. `epc worktree check <branch>`"))
 
-    def test_the_role_table_gives_the_plan_review_to_senior_tier_reviewers(self):
-        self.assertIn(["Review a plan", "`reviewer`", "senior"], role_table(self.raw))
-
     def test_the_deliver_skill_has_a_tasks_check_run_by_the_commits_pre_commit_hook_where_it_runs_check_commit(self):
         loop = section(self.raw, "Task loop")
-        self.assertIn("1. **Implement.** A worker-tier `implementer` commits each step on the task branch; where the "
-                      "pre-commit hook runs `check.commit`, each commit, the landing's included, runs the check.",
+        self.assertIn("1. **Implement.** An md-size `implementer` at medium effort commits each step on the task branch; "
+                      "where the pre-commit hook runs `check.commit`, each commit, the landing's included, runs the check.",
                       loop)
         self.assertIn("2. **Check.** Rerun any other check on the task's head; the implementer gets a failure "
                       "verbatim.", loop)
         self.assertNotIn("Rerun the task's check on its head", loop)
 
     def test_the_deliver_skill_records_each_task_and_feature_review_round_with_epc_review_record(self):
-        self.assertIn("Record each round: `epc review record <task> --worker|--senior <output>`, the reviewer's tier.",
+        self.assertIn("Record the review: `epc review record <task> --md <output>`.",
                       section(self.raw, "Task loop"))
-        self.assertIn("Record each round: `epc review record <n> --senior <output> --worker <output>`.",
+        self.assertIn("Record it: `epc review record <n> --lg <output> --md <output>`, or where the reviewers are xl and lg size, `epc review record <n> --xl <output> --lg <output>`.",
                       section(self.raw, "Feature review"))
 
     def test_the_deliver_skill_records_each_ruling_with_epc_review_record_round(self):
-        self.assertIn("Record rulings, `epc review record <item> --round <n> --file <rulings>`: fixed or declined by "
-                      "the implementer, upheld or overruled by a dispute, the user's by an answered item.",
+        self.assertIn("Record rulings, `epc review record <item> --round <n> --file <rulings>`: fixed or disputed by "
+                      "the implementer, stands or refuted by a dispute, documented where the docs state it, answered by an answered item.",
                       section(self.raw, "Task loop"))
-        self.assertIn("record the ruling `the user's` on a finding it answers.", section(self.raw, "The user's items"))
+        self.assertIn("record the ruling `answered` on a finding it answers.", section(self.raw, "The user's items"))
 
     def test_the_deliver_skill_records_both_reviewers_outputs_as_one_round(self):
         review = section(self.raw, "Feature review")
-        self.assertIn("Each round runs a senior-tier and a worker-tier `reviewer` in parallel at high effort. Record each "
-                      "round: `epc review record <n> --senior <output> --worker <output>`.", review)
+        self.assertIn("Round 1 runs an lg-size and an md-size `reviewer` in parallel at high effort;", review)
+        self.assertIn("Record it: `epc review record <n> --lg <output> --md <output>`,", review)
 
 
 class OwnershipTest(unittest.TestCase):
@@ -594,6 +660,25 @@ class UnmanagedRepoTest(unittest.TestCase):
         for step in ("`repos.<repo>.remotes`", "remote set-url origin <fork>", "--fork"):
             self.assertEqual(self.host.count(step), 1, step)
             self.assertTrue(opens < self.host.index(step) < closes, step)
+
+
+class DeliverSkillStartingWorkTest(unittest.TestCase):
+    def setUp(self):
+        self.raw = DELIVER.read_text(encoding="utf-8")
+
+    def test_the_deliver_skill_holds_no_sentence_running_work_beyond_starting_work(self):
+        self.assertNotIn("Run as much at once as the plan allows", self.raw)
+        self.assertIn("File lists and review stages decide nothing about what bears on what.", self.raw)
+
+    def test_the_deliver_skill_names_no_capped_review(self):
+        self.assertNotIn("capped review", flat(self.raw))
+
+    def test_the_deliver_skills_watching_re_arms_the_watch_over_the_epics_open_prs_from_the_printed_since(self):
+        self.assertIn("`since <time>`, over the epic's open PRs.", flat(self.raw))
+
+    def test_the_deliver_skill_fixes_a_failed_landings_resolution_review_defects_on_the_task_branch(self):
+        self.assertIn("the implementer fixes its defects on the task branch, an lg-size fix review follows",
+                      flat(section(self.raw, "Task loop")))
 
 
 if __name__ == "__main__":

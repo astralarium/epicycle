@@ -436,7 +436,7 @@ def made_from(issue, name, commit):
 
 def patch_of(session, ws, names, ref):
     """The Patch of the PR ref, an (owner/repo, number). Refuses an issue, a PR by an author
-    outside the core tier, a fork's, a closed one, a branch outside <type>/<slug>, a repo the
+    outside the core trust level, a fork's, a closed one, a branch outside <type>/<slug>, a repo the
     workspace lacks, an open task folder of the patch's task, a branch with another feature issue, a
     PR naming another feature issue and a patch whose task never landed."""
     pull = session.details(*ref)
@@ -444,7 +444,7 @@ def patch_of(session, ws, names, ref):
         raise items.Failure(f"{pull.reference} is an issue; --pr takes a patch's open PR")
     if not session.trusted(pull.repo, pull.author):
         raise items.Failure(f"{pull.reference} {'pr (fork)' if pull.fork else 'pr'} {pull.state} {pull.author}: "
-                            "opened by an author outside the core tier; epc takes no branch from it")
+                            "opened by an author outside the core trust level; epc takes no branch from it")
     if pull.fork:
         raise items.Failure(f"{pull.reference} is a fork's PR; --pr takes a PR of a branch of {pull.repo}")
     if pull.state not in ("open", "draft"):
@@ -697,7 +697,7 @@ def feature_of(session, ref, names):
     issue = session.details(*ref)
     if not session.trusted(issue.repo, issue.author):
         raise items.Failure(f"{issue.reference} {issue.kind} {issue.state} {issue.author}: opened by an author outside "
-                            "the core tier; name a feature issue you or a writer opened")
+                            "the core trust level; name a feature issue you or a writer opened")
     if issue.kind != "issue":
         held = membership.feature_named(issue)
         raise items.Failure(f"{issue.reference} is a PR; name its feature issue"
@@ -781,7 +781,7 @@ def epics_held(session, issue):
 def moving(session, issue, place, before, dependents=(), names=None):
     """The Moving of issue to place, an epic's (owner/repo, number), or None for the backlog, ahead of
     the sub-issue before where given; dependents the open features whose Base line names it. Refuses a
-    PR or an issue by an author outside the core tier as the epic, a repo without the epic's milestone,
+    PR or an issue by an author outside the core trust level as the epic, a repo without the epic's milestone,
     a --before naming the feature or no sub-issue of the epic, on a move to the backlog or another epic
     a dependent outside place's sub-issues, within its own epic an order placing the feature ahead of
     its Base's, and an order placing it after a dependent, naming the dependent's move to last where it
