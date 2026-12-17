@@ -1,50 +1,4 @@
-"""epc task add, edit, block, unblock, start, finish, cancel and view: a task's line under `## Tasks` of
-its feature issue and its section `## <repo>#<n>.<k> <title>`, the line's forms as
-lib/epicycle/tracking.py reads them, and its task worktree.
-
-Add lists `- [ ] <repo>#<n>.<k> <title>: Planned`, k after the largest of the issue's tasks of the
-repo, struck ones included: below the line of --after, else the last task line; with --file, the
-task's section holding the file's text goes after the section of --after, else the last task
-section, else at the body's end. Edit rewrites the title in a task's line and heading, and its
-section's text, keeping its status; block sets the status `Blocked by #<m>`; unblock sets
-`In progress (`<task branch>`)` where the repo's primary checkout holds the task branch, else
-Planned. A checked task, a cancelled one and a patch's task, which has no line, are refused.
-
-Start reads the feature branch from the title of the task's issue, a given branch checked against
-it, and adds the task worktree from the branch's head (worktree.add_task), its line In progress; a
-given branch starts it where the issue goes unread, warning, its waits unread. A Planned task waits for each
-task its section's `- **Waits for**: <task>, …` names, its line read on its own feature issue, open or
-closed, in any repo of the workspace: start refuses while one's line is unchecked or struck, and, origin
-fetched, while a branch of the feature's stack (its open Base, each open Base below it, the repo's base
-branch) holds the work of an awaited task of its repo, its line's commit or its merged feature's merge
-commit, that the feature branch lacks, naming the epc worktree merge steps. A task In progress starts
-with its waits unread. With the agents' app it refuses a feature whose Owner line names another bot,
-and a task In progress whose task branch the workspace lacks, which --take starts from the branch's
-head, its line as it stands. Finish lands it (worktree.land_task); a landed task, its trailer on the
-feature branch or origin's, lands nothing again (worktree.finish_landed). Cancel drops its task
-worktree and branch (worktree.discard), then strikes its line `- ~~<task> <title>~~: Cancelled:
-<reason>`. A patch's task, <repo>#0.1, has no issue: its branch is given, else read from its one task
-folder; its first landing opens its PR holding the sections of --file and the Epic line of --epic;
-its cancel comments the reason on its PR closed unmerged and drops the patch's worktrees and
-branches with the task's.
-
-View prints a task's context in one read: its line, feature issue, open or closed, base and waits, its
-worktree, task branch and review range since its last recorded round, its section, its task review's
-rounds and the Decisions of its feature and epic; a checked task's commit in place of its worktree. A
-patch's task prints its worktree, branch and range, its PR and the Decisions of the epic the PR
-names. Text of authors outside the core trust level is left out.
-
-Usage: epc task add (<item> | <branch>) [--after <task>] --title <title> [--file <section>]
-       epc task edit <task> [--title <title>] [--file <section>]
-       epc task block <task> <item>
-       epc task unblock <task>
-       epc task start <task> [<feature branch>] [--take]
-       epc task finish <task> [<branch>] [-m <message>] [--file <sections>] [--epic <item>]
-       epc task cancel <task> [<branch>] --reason <text>
-       epc task view <task> [<branch>]
-
-Environment: those of epicycle.provider.
-"""
+"""`epc task` commands: a task's line and section in its feature issue, and its worktree."""
 
 import re
 import shlex
@@ -53,19 +7,31 @@ import sys
 from pathlib import Path
 
 
-from . import body, commit_message, config, epic, items, layout, membership, provider, tracking, worktree
-from .branches import default_base, has_ref, task_branch
+from . import body
+from . import commit_message
+from . import config
+from . import epic
+from . import items
+from . import layout
+from . import membership
+from . import provider
+from . import tracking
+from . import worktree
+from .branches import default_base
+from .branches import has_ref
+from .branches import task_branch
 from .items import Edit
-from .workspace import Failure, git
-from .worktree import chosen_repos, item_of, item_repo, task_repo_named
+from .workspace import Failure
+from .workspace import git
+from .worktree import chosen_repos
+from .worktree import item_of
+from .worktree import item_repo
+from .worktree import task_repo_named
 
-# A task section's heading: its task, its title.
 HEADING = re.compile(r"##\s+([^\s:]+#\d+\.\d+)(?:\s+(.*?))?\s*")
 BLOCKED = "Blocked by "
 CANCELLED = "Cancelled: "
-# A task section's line naming the tasks that land before it starts.
 WAITS = re.compile(r"-\s+\*\*Waits for\*\*:\s*(.*)")
-# The values of a Waits for field that name no task.
 NO_WAITS = ("none", "nothing")
 # A feature file's name of a sibling feature's task before posting: `<branch>` task <k>.
 SIBLING = re.compile(r"`[^`]+`\s+task\s+\d+")
@@ -76,8 +42,8 @@ def title_of(title):
 
 
 def section_text(path):
-    """The lines of the section file at path, blank lines at either end dropped; refuses an
-    unreadable or empty file and one holding a # or ## heading outside a fenced block."""
+    """Refuses an unreadable or empty file and one holding a # or ## heading
+    outside a fenced block."""
     text = items.file_text(path, "the task's section")
     lines = body.trimmed(text.replace("\r\n", "\n").split("\n"))
     for index in body.unfenced(lines):
@@ -103,14 +69,11 @@ def heading(task, title):
 
 
 def with_block(lines, at, block):
-    """lines with block at index at, one blank line apart from the text either side."""
     head, tail = body.trimmed(lines[:at]), body.trimmed(lines[at:])
     return head + ([""] if head else []) + block + ([""] + tail if tail else [])
 
 
 def put_section(lines, task, title, text, after=None):
-    """lines with the section of task holding text: in place of its section's text, else after the
-    section of after, else after the last task section, else at the end."""
     sections = task_sections(lines)
     if task in sections:
         start, end = sections[task]
@@ -143,7 +106,8 @@ def listed(entries):
 
 def entry(text, reference, task, item):
     """(index, title, rank, status) of the line of task in text, an empty status read as its rank's
-    word (tracking.status_of); refuses a task without one. item: the feature issue as a fix names it."""
+    word (tracking.status_of); refuses a task without one.
+    item: the feature issue as a fix names it."""
     entries = tracking.task_entries(body.lines_of(text)[0])
     if task not in entries:
         raise ValueError(f"{reference} lists no task {task}; its tasks: {listed(entries)}; run "
@@ -153,7 +117,7 @@ def entry(text, reference, task, item):
 
 
 def open_entry(text, reference, task, item, verb):
-    """entry of task, refusing a checked task, naming its commit, and a cancelled one."""
+    """Refuses a checked task, naming its commit, and a cancelled one."""
     found = entry(text, reference, task, item)
     if found[2] == tracking.DONE:
         landed = "" if found[3] == "checked" else f", landed as {found[3]}"
@@ -166,8 +130,9 @@ def open_entry(text, reference, task, item, verb):
 
 
 def added(text, reference, repo, number, title, section, after):
-    """(text with the Planned line of the new task and its section, the task). Refuses a title an
-    open task's line holds, naming that task: a rerun after a lost answer names the task added."""
+    """(text with the new task's line and section, the task).
+    Refuses a title an open task's line holds, naming that task:
+    a rerun after a lost answer names the task added."""
     entries = tracking.task_entries(body.lines_of(text)[0])
     prefix = f"{repo}#{number}."
     held = [task for task, (_, held_title, rank, _) in entries.items()
@@ -197,8 +162,6 @@ def added(text, reference, repo, number, title, section, after):
 
 
 def edited(text, reference, task, item, title, section):
-    """text with title, where given, the title of task in its line and heading, and its section
-    holding section."""
     index, held_title, rank, status = open_entry(text, reference, task, item, "edit")
     held = Body(text)
     sections = task_sections(held.lines)
@@ -212,7 +175,6 @@ def edited(text, reference, task, item, title, section):
 
 
 def with_status(text, reference, task, item, status, verb):
-    """text with the status of task's line status, a task Planned or In progress."""
     index, title, rank, _ = open_entry(text, reference, task, item, verb)
     held = Body(text)
     held.lines[index] = tracking.render(task, title, rank, status)
@@ -220,8 +182,8 @@ def with_status(text, reference, task, item, status, verb):
 
 
 def write(session, issue, edit, rerun):
-    """Writes edit into issue's body; whether it wrote. rerun: the command running again once the host
-    answers."""
+    """Whether it wrote.
+    rerun: the command running again once the host answers."""
     try:
         return session.edit_body(issue.repo, issue.number, edit)
     except provider.HostError as error:
@@ -229,9 +191,8 @@ def write(session, issue, edit, rerun):
 
 
 def patch_refusal(ws, repo, task):
-    """The refusal of task, a patch's, naming the steps giving its patch a feature issue: the patch of
-    its one task folder, else of the one branch where it landed without a feature issue; several name
-    <branch>. Where only features hold its landings, it names each feature's task."""
+    """The refusal of task, a patch's, naming the steps giving its patch a feature issue.
+    Where only features hold its landings, it names each feature's task."""
     found = worktree.task_features(ws, repo, task)
     if len(found) == 1:
         fix = tracking.patch_fix(ws, repo, found[0], held=True)
@@ -254,8 +215,9 @@ def patch_refusal(ws, repo, task):
 
 
 def task_issue(ws, task, rerun):
-    """(repo, issue number, session, the feature issue, its branch) of the task id task; refuses a
-    patch's task. rerun: the command a read that fails names to run again."""
+    """(repo, issue number, session, the feature issue, its branch) of the task id task;
+    refuses a patch's task.
+    rerun: the command a read that fails names to run again."""
     repo = task_repo_named(ws, task)
     number = layout.task_issue(task)
     if number == 0:
@@ -264,8 +226,6 @@ def task_issue(ws, task, rerun):
 
 
 def feature_repo(ws, text, named, cwd):
-    """The repo of the feature text names: an <owner>/<repo>#<n>'s, else the repo holding cwd,
-    else ws's one repo."""
     if named is not None and named[1] is not None:
         return item_repo(ws, text, named, [], cwd)
     here = layout.place(ws, cwd).repo
@@ -276,15 +236,13 @@ def feature_repo(ws, text, named, cwd):
 
 
 def add_command(feature, title, path, after):
-    """The epc task add of feature with the given title, section file path and after, as a fix names it."""
     flags = [*(["--title", title] if title else []), *(["--file", str(path)] if path else []),
              *(["--after", str(after)] if after else [])]
     return "epc task add " + shlex.join([feature, *flags])
 
 
 def add(feature, title, path=None, after=None, cwd=None, out=sys.stdout):
-    """Lists a new Planned task on the feature issue feature names, an item or its branch, with
-    its section of the file at path; prints the task. The exit status."""
+    """Prints the task."""
     cwd = Path(cwd or Path.cwd())
     ws = worktree.load(cwd)
     title = title_of(title)
@@ -314,7 +272,6 @@ def add(feature, title, path=None, after=None, cwd=None, out=sys.stdout):
 
 
 def edit(task, title=None, path=None, cwd=None, out=sys.stdout):
-    """Rewrites the title and section of task, keeping its status. The exit status."""
     if title is None and path is None:
         raise Failure("pass --title <title>, --file <section> or both")
     title = title_of(title) if title is not None else None
@@ -330,8 +287,7 @@ def edit(task, title=None, path=None, cwd=None, out=sys.stdout):
 
 
 def blocker(item, task, issue):
-    """The reference of item, as its Blocked by status names it: #<m> in issue's repo. Refuses
-    issue, task's own feature issue."""
+    """Refuses issue, task's own feature issue."""
     named = item_of(item)
     if named is None:
         raise Failure(f"{item!r} names no item: give <n>, <owner>/<repo>#<n> or the item's URL")
@@ -344,7 +300,6 @@ def blocker(item, task, issue):
 
 
 def block(task, item, cwd=None, out=sys.stdout):
-    """Sets the status of task's line `Blocked by <item>`. The exit status."""
     ws = worktree.load(cwd)
     again = shlex.join(["epc", "task", "block", task, item])
     _, _, session, issue, _ = task_issue(ws, task, again)
@@ -357,8 +312,6 @@ def block(task, item, cwd=None, out=sys.stdout):
 
 
 def unblock(task, cwd=None, out=sys.stdout):
-    """Sets the status of task's blocked line In progress where the workspace holds its task
-    branch, else Planned. The exit status."""
     ws = worktree.load(cwd)
     repo, _, session, issue, branch = task_issue(ws, task, f"epc task unblock {task}")
     item = tracking.fix_item(ws, issue)
@@ -377,8 +330,10 @@ def unblock(task, cwd=None, out=sys.stdout):
 
 
 def unread_note(error, task, then, command, also=""):
-    """The line naming the feature issue of task that went unread, error a tracking.Unread; then:
-    what goes on unchecked; command: the epc command redoing it; also: what went unread with it."""
+    """error: a tracking.Unread.
+    then: what goes on unchecked.
+    command: the epc command redoing it.
+    also: what went unread with it."""
     rerun = f": run `{command}` again once the host answers" if error.host else ""
     return f"epc: {error.reference} went unread: {error.reason}{also}; {then} unchecked{rerun}"
 
@@ -395,9 +350,10 @@ def blocked(task, status):
 
 
 def start_issue(ws, repo, task, branch):
-    """(session, the feature issue, its branch) of task, a given branch checked against the issue's
-    title; None where the issue goes unread and branch is given, warning. Refuses an issue unread
-    without branch."""
+    """(session, the feature issue, its branch) of task,
+    a given branch checked against the issue's title;
+    None where the issue goes unread and branch is given, warning.
+    Refuses an issue unread without branch."""
     try:
         session, issue, titled = tracking.feature_issue(ws, repo, layout.task_issue(task), command=None)
     except tracking.Unread as error:
@@ -413,7 +369,8 @@ def start_issue(ws, repo, task, branch):
 
 
 class WaitError(Exception):
-    """An entry of a Waits for that names no task to wait for, or whose task went unread (unread)."""
+    """An entry of a Waits for that names no task to wait for,
+    or whose task went unread (unread)."""
 
     def __init__(self, why, unread=False):
         super().__init__(why)
@@ -421,8 +378,6 @@ class WaitError(Exception):
 
 
 def waits_for(lines, task):
-    """The entries of the `- **Waits for**:` field of the section of task in lines, its indented
-    continuation lines included; [] without one or where it holds none or nothing, in any case."""
     held = task_sections(lines).get(task)
     if held is None:
         return []
@@ -439,9 +394,10 @@ def waits_for(lines, task):
 
 
 def read_wait(ws, task, named, read):
-    """(the repo, the feature_issue answer, rank and status) of named, a task the Waits for of task
-    names, its line read on its feature issue, open or closed. read: (repo, issue number) -> its
-    feature_issue answer, filled as it reads. Raises WaitError."""
+    """(the repo, the feature_issue answer, rank and status) of named,
+    a task the Waits for of task names.
+    read: (repo, issue number) -> its feature_issue answer, filled as it reads.
+    Raises WaitError."""
     if SIBLING.fullmatch(named):
         raise WaitError("a sibling's task by its branch; write its task id")
     match = layout.TASK.fullmatch(named)
@@ -469,14 +425,13 @@ def read_wait(ws, task, named, read):
 
 
 def wait_status(rank, status):
-    """The status of an awaited task's line as start and view name it."""
     if rank == tracking.DONE:
         return "landed" if status in ("", "checked") else f"landed as {status}"
     return tracking.status_of(rank, status)
 
 
 def waits_line(ws, repo, task, found):
-    """The line of task's view naming each task its Waits for names with its status; None for none."""
+    """None where the Waits for names none."""
     read = {(repo, found[1].number): found}
     shown = []
     for named in waits_for(body.lines_of(found[1].body)[0], task):
@@ -488,13 +443,14 @@ def waits_line(ws, repo, task, found):
 
 
 def hold_waits(ws, repo, task, found, rerun):
-    """Refuses task, Planned, until each task its Waits for names has landed: an unchecked or struck
-    line refuses naming each with its status; an entry naming no task to wait for, epc task edit; a read
-    gone unread, rerun. An awaited task of repo holds its work in its line's commit, or once its feature
-    issue closed and its PR merged, that PR's merge commit. Where a wait of repo belongs to another
-    feature, origin is fetched, as epc worktree merge fetches it; where a branch of the feature's stack
-    holds that commit and the feature branch lacks it, refuses naming the merges, a stack's lower
-    branches first. found: the feature_issue answer of task's issue."""
+    """Refuses task, Planned, until each task its Waits for names has landed:
+    an unchecked or struck line refuses naming each with its status;
+    an entry naming no task to wait for, epc task edit; a read gone unread, rerun.
+    Where a wait of repo belongs to another feature, origin is fetched,
+    as epc worktree merge fetches it;
+    where a branch of the feature's stack holds that commit and the feature branch lacks it,
+    refuses naming the merges, a stack's lower branches first.
+    found: the feature_issue answer of task's issue."""
     session, issue, branch = found
     read, waits = {(repo, issue.number): found}, []
     replan = f"run `epc task edit {task} --file <section>` to re-plan the task"
@@ -555,14 +511,14 @@ def hold_waits(ws, repo, task, found, rerun):
 
 
 def merge_commit(session, issue, branch):
-    """The merge commit of the newest merged PR of branch belonging to issue; None while none merged."""
+    """None while none merged."""
     pulls = [pull for pull in session.head_pulls(issue.repo, branch)
              if pull.state == "merged" and membership.belongs(session, pull, issue)]
     return (pulls[-1].merge_commit_sha or None) if pulls else None
 
 
 def commit_of(primary, name):
-    """The commit name, hex digits, names in the repo of primary; None for another name or one it lacks."""
+    """None for another name or one it lacks."""
     if not re.fullmatch(r"[0-9a-f]{7,40}", name):
         return None
     run = subprocess.run(["git", "rev-parse", "--verify", "-q", f"{name}^{{commit}}"], cwd=primary,
@@ -571,10 +527,10 @@ def commit_of(primary, name):
 
 
 def stack_of(session, issue, primary, repo, rerun):
-    """(branch, ref) of each branch of the stack of issue's feature in the repo of primary, its Base, each
-    Base below it, then the repo's base branch, each ref read as epc worktree merge reads it. A Base
-    whose feature issue closed or whose PR merged (tracking.merged_base) gives way, as a Base the repo
-    lacks does."""
+    """(branch, ref) of each branch of the stack of issue's feature in the repo of primary,
+    its Base, each Base below it, then the repo's base branch.
+    A Base whose feature issue closed or whose PR merged (tracking.merged_base) gives way,
+    as a Base the repo lacks does."""
     issues, names, seen, current = tracking.Issues(session, [issue.repo]), [], {issue.key}, issue
     try:
         while current is not None:
@@ -607,9 +563,9 @@ def stack_of(session, issue, primary, repo, rerun):
 
 
 def check_owner(session, issue, branch, going=None, rerun=None):
-    """Refuses, with the agents' app, a feature whose issue's Owner line names another bot; the agents'
-    bot unread warns with going, the caller's step going on, else refuses naming rerun: after an error
-    naming its fix; else once the host answers."""
+    """Refuses, with the agents' app, a feature whose issue's Owner line names another bot;
+    the agents' bot unread warns with going, the caller's step going on,
+    else refuses naming rerun."""
     try:
         held = tracking.other_owner(session, issue.body)
     except provider.HostError as error:
@@ -623,8 +579,8 @@ def check_owner(session, issue, branch, going=None, rerun=None):
 
 
 def check_elsewhere(ws, repo, task, branch, rank, status):
-    """Refuses task In progress, its line naming its task branch, where the workspace lacks that branch,
-    naming --take."""
+    """Refuses task In progress, its line naming its task branch,
+    where the workspace lacks that branch, naming --take."""
     held = task_branch(branch, task)
     named = rank == tracking.STARTED and f"(`{held}`)" in status
     if named and not has_ref(layout.path(ws, repo), f"refs/heads/{held}"):
@@ -633,10 +589,8 @@ def check_elsewhere(ws, repo, task, branch, rank, status):
 
 
 def start(task, branch=None, cwd=None, take=False):
-    """Adds the task worktree of task on its feature branch, its line In progress; a Planned task waits
-    for its Waits for (hold_waits). With the agents' app, refuses a feature another bot owns
-    (check_owner) and a task In progress elsewhere (check_elsewhere), which take starts from the
-    branch's head. The exit status."""
+    """With the agents' app, refuses a feature another bot owns (check_owner) and a task In progress
+    elsewhere (check_elsewhere), which take starts from the branch's head."""
     ws = worktree.load(cwd)
     repo = task_repo_named(ws, task)
     found = None
@@ -675,8 +629,9 @@ def start(task, branch=None, cwd=None, take=False):
 
 
 def check_trailers(task, branch, message, path=None, epic_name=None):
-    """Refuses a message whose last paragraph holds a Task: trailer, naming the message without it
-    and a patch's given path and epic_name; a patch's task without path names --file <sections>."""
+    """Refuses a message whose last paragraph holds a Task: trailer,
+    naming the message without it and a patch's given path and epic_name;
+    a patch's task without path names --file <sections>."""
     if message is None:
         return
     lines = commit_message.message_lines(message, committed=True)
@@ -691,13 +646,12 @@ def check_trailers(task, branch, message, path=None, epic_name=None):
 
 
 def finish(task, message=None, branch=None, path=None, epic_name=None, cwd=None):
-    """Lands task on its feature branch as one commit (worktree.land_task), the branch read as start
-    reads it, else from the one task folder of a patch's task or of a task whose issue went unread,
-    warning; a task whose trailer the branch or origin's holds lands nothing again
-    (worktree.finish_landed). A patch's landing that opens its PR writes into it the sections of the
-    file at path and the epic epic_name names (opening). Refuses a message holding a Task: trailer,
-    path or epic_name for a feature's task, a cancelled or blocked task, a task yet to land without its
-    task folder or without message. The exit status."""
+    """A task whose trailer the branch or origin's holds lands nothing again
+    (worktree.finish_landed).
+    A patch's landing that opens its PR writes into it the sections of the file at path
+    and the epic epic_name names (opening).
+    Refuses a message holding a Task: trailer, path or epic_name for a feature's task,
+    a cancelled or blocked task, a task yet to land without its task folder or without message."""
     check_trailers(task, branch, message, path, epic_name)
     ws = worktree.load(cwd)
     repo = task_repo_named(ws, task)
@@ -745,10 +699,11 @@ def finish(task, message=None, branch=None, path=None, epic_name=None, cwd=None)
 
 
 def opening(ws, repo, task, branch, sections, epic_name, landed=False):
-    """The tracking.Opening of the PR of branch, a patch's, that the landing of task opens, or its
-    finish where landed: sections and the epic epic_name names; None where none opens. Refuses a PR to
-    open without sections, sections or epic_name where none opens, an epic no open milestone names, a
-    private repo's epic for a public repo's PR, and reads gone unread."""
+    """The tracking.Opening of the PR of branch, a patch's, that the landing of task opens,
+    or its finish where landed; None where none opens.
+    Refuses a PR to open without sections, sections or epic_name where none opens,
+    an epic no open milestone names, a private repo's epic for a public repo's PR,
+    and reads gone unread."""
     host, own = tracking.served(ws, repo)
     given = sections is not None or epic_name is not None
     if host is None:
@@ -800,8 +755,7 @@ def opening(ws, repo, task, branch, sections, epic_name, landed=False):
 
 
 def struck(text, reference, task, item, status):
-    """text with the line of task struck through, its status status; a struck line stays. Refuses a
-    checked task, naming the git revert of its commit."""
+    """Refuses a checked task, naming the git revert of its commit."""
     index, title, rank, held = entry(text, reference, task, item)
     if rank == tracking.DONE:
         commit = "<commit>" if held == "checked" else held
@@ -815,11 +769,10 @@ def struck(text, reference, task, item, status):
 
 
 def cancel(task, reason, branch=None, cwd=None, out=sys.stdout):
-    """Removes the task worktree and branch of task, their work dropped and the branch's head
-    printed, then strikes its line with reason, its section kept; a struck line stays, its task's
-    worktree and branch removed alike. With the agents' app, refuses before any removal a feature
-    another bot owns (check_owner), and one whose Owner line the agents' bot, unread, leaves unchecked.
-    A patch's task cancels as cancel_patch does. The exit status."""
+    """Prints the dropped branch's head.
+    With the agents' app, refuses before any removal a feature another bot owns (check_owner),
+    and one whose Owner line the agents' bot, unread, leaves unchecked.
+    A patch's task cancels as cancel_patch does."""
     reason = items.one_line(reason, "--reason", "why the task ends")
     ws = worktree.load(cwd)
     repo = task_repo_named(ws, task)
@@ -848,15 +801,14 @@ def cancel(task, reason, branch=None, cwd=None, out=sys.stdout):
 
 
 def cancel_command(task, branch, reason):
-    """The epc task cancel of task on branch, where given, with reason, as a fix names it."""
     return f"epc task cancel {task} " + shlex.join([*([branch] if branch else []), "--reason", reason])
 
 
 def patch_pull(ws, repo, branch, rerun):
-    """(the session, the patch's PR of branch closed unmerged) in ws's repo; (None, None) where its
-    origin has no provider, (session, None) where it has no PR. Refuses PRs gone unread, a branch
-    with a feature issue and an open or merged PR. rerun: the command running again once the host
-    answers."""
+    """(the session, the patch's PR of branch closed unmerged) in ws's repo; (None, None)
+    where its origin has no provider, (session, None) where it has no PR.
+    Refuses PRs gone unread, a branch with a feature issue and an open or merged PR.
+    rerun: the command running again once the host answers."""
     host, own = tracking.served(ws, repo)
     if host is None:
         return None, None
@@ -883,10 +835,10 @@ def patch_pull(ws, repo, branch, rerun):
 
 
 def cancel_patch(ws, repo, task, reason, branch, out):
-    """Cancels task, a patch's, on branch, else on its one task folder's branch: where the patch's PR
-    closed unmerged, comments reason on it unless a comment of the PR holds it, then removes the
-    patch's worktrees and branches, their work dropped; without a PR, its task worktree and branch
-    alone. The exit status."""
+    """Where the patch's PR closed unmerged, comments reason on it
+    unless a comment of the PR holds it,
+    then removes the patch's worktrees and branches, their work dropped;
+    without a PR, its task worktree and branch alone."""
     branch = branch or worktree.task_feature(ws, repo, task, f"epc task cancel {task} <branch> --reason <text>")
     rerun = cancel_command(task, branch, reason)
     session, pull = patch_pull(ws, repo, branch, rerun)
@@ -901,8 +853,6 @@ def cancel_patch(ws, repo, task, reason, branch, out):
 
 
 def view(task, branch=None, cwd=None, out=sys.stdout):
-    """Prints the context of task, a feature's (feature_view) or a patch's (patch_view). The exit
-    status."""
     ws = worktree.load(cwd)
     repo = task_repo_named(ws, task)
     try:
@@ -918,8 +868,6 @@ def view(task, branch=None, cwd=None, out=sys.stdout):
 
 
 def feature_view(ws, repo, task, branch):
-    """The lines of task's context: its line, feature, base, waits, worktree, branch and range, section,
-    task review rounds, and the feature's and the epic's Decisions."""
     from . import review
     session, issue, titled = tracking.feature_issue(ws, repo, layout.task_issue(task), command=None, closed=True,
                                                     rerun=shlex.join(["epc", "task", "view", task,
@@ -957,8 +905,6 @@ def feature_view(ws, repo, task, branch):
 
 
 def patch_view(ws, repo, task, branch):
-    """The lines of the context of task, a patch's: its worktree, branch and range, its PR, and the
-    Decisions of the epic the PR names."""
     from . import review
     branch = branch or worktree.task_feature(ws, repo, task, f"epc task view {task} <branch>")
     if task != tracking.patch_task(repo):
@@ -988,8 +934,7 @@ def patch_view(ws, repo, task, branch):
 
 
 def checkout_lines(ws, repo, feature, task, reviewed, missing):
-    """The lines naming task's worktree on feature, its task branch and its range to its head, from reviewed where
-    the branch holds it, else from where it forked; missing() gives the fix of a missing worktree."""
+    """missing() gives the fix of a missing worktree."""
     from . import review
     primary, named = layout.path(ws, repo), task_branch(feature, task)
     place = layout.path(ws, repo, feature, task)
