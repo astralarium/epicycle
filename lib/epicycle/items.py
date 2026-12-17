@@ -149,7 +149,7 @@ def view(kind, text, repo_option=None, cwd=".", out=sys.stdout):
         details = session.details(repo, number)
         if details.kind != kind:
             raise Failure(f"{details.reference} is {'a PR' if details.kind == 'pr' else 'an issue'}; "
-                          f"run epc {details.kind} view {details.reference}")
+                          f"run `epc {details.kind} view {details.reference}`")
         parts = session.parts(details)
         lines = render(details, parts, lambda author, association: session.trust_level(repo, author, association))
     except provider.HostError as error:
@@ -192,7 +192,7 @@ def file_text(path, what):
         raise Failure(f"--file {path} went unread: {getattr(error, 'strerror', None) or error}; "
                       "pass a readable text file") from None
     if not text.strip():
-        raise Failure(f"--file {path} is empty; write {what} into it")
+        raise Failure(f"--file {path} is empty; write {what} into {path}")
     return text
 
 
@@ -204,12 +204,12 @@ def comment_reason(session, item, reason, rerun, out):
                    and session.trusted(item.repo, provider.login(comment.get("user")))
                    for comment in session.pages(session.host.comments_url(item.repo, item.number)))
     except provider.HostError as error:
-        raise Failure(f"the comments of {item.reference} went unread: {error}; rerun {rerun}") from None
+        raise Failure(f"the comments of {item.reference} went unread: {error}; run `{rerun}` again") from None
     try:
         if not held:
             session.comment(item.repo, item.number, reason)
     except provider.HostError as error:
-        raise Failure(f"{item.reference}: its reason went unwritten: {error}; rerun {rerun}") from None
+        raise Failure(f"{item.reference}: its reason went unwritten: {error}; run `{rerun}` again") from None
     print(f"{item.reference}: {'holds the comment' if held else 'commented'} {reason}", file=out, flush=True)
 
 
@@ -249,9 +249,9 @@ def opened(session, kind, repo, number, command, cwd, on_pr=None, usage=None):
     details = session.details(repo, number)
     if details.kind != kind and command == "needs":
         raise Failure(f"{details.reference} is {'a PR' if details.kind == 'pr' else 'an issue'}; "
-                      f"run epc {details.kind} needs {fix_item(details, cwd)}")
+                      f"run `epc {details.kind} needs {fix_item(details, cwd)}`")
     if details.kind != kind and kind == "pr":
-        raise Failure(f"{details.reference} is an issue; epc pr {command} takes a PR: {usage}")
+        raise Failure(f"{details.reference} is an issue; epc pr {command} takes a PR: run `{usage}`")
     if details.kind != kind:
         raise Failure(f"{details.reference} is a PR; epc issue {command} takes an issue"
                       + (f"; {on_pr(details)}" if on_pr else ""))
@@ -404,9 +404,8 @@ def decide(item, name, path, topic=None, repo_option=None, cwd=".", out=sys.stdo
         holder = decision_holder(session, pull)
         rest = shlex.join([name, "--file", str(path), *(["--topic", topic] if topic is not None else [])])
         if holder is pull:
-            return (f"give the patch a feature issue: epc plan add <epic> --pr {fix_item(pull, cwd)}, then "
-                    f"epc issue decide <n> {rest}")
-        return f"decide on its feature issue: epc issue decide {fix_item(holder, cwd)} {rest}"
+            return f"run `epc plan add <epic> --pr {fix_item(pull, cwd)}`, then `epc issue decide <n> {rest}`"
+        return f"run `epc issue decide {fix_item(holder, cwd)} {rest}`"
 
     try:
         session = provider.session_of(host, cwd)
@@ -435,19 +434,20 @@ class Sections:
             line = lines[index].rstrip()
             if any(pattern.fullmatch(line) for pattern in (membership.CLOSES_LINE, membership.FEATURE_LINE,
                                                            epic.PULL_EPIC_LINE)):
-                raise Failure(f"{flag} holds the line {line.strip()!r}, which epc writes; drop it")
+                raise Failure(f"{flag} holds the line {line.strip()!r}, which epc writes; drop the line")
         starts = [index for index in outside if body.HEADING.match(lines[index])]
         if not starts or starts[0] > 0:
-            raise Failure(f"{flag} holds text ahead of its first section; put it under ## Delivers or ## Verification")
+            raise Failure(f"{flag} holds text ahead of its first section; put the text under ## Delivers or ## Verification")
         self.sections = {}
         for at, start in enumerate(starts):
             name = lines[start].lstrip("#").strip()
             if name in (body.NEEDS_ATTENTION, REVIEW):
-                raise Failure(f"{flag} holds the section {name}, which epc writes; drop it")
+                raise Failure(f"{flag} holds the section {name}, which epc writes; drop the section")
             if name not in WRITTEN:
-                raise Failure(f"{flag} holds the section {name!r}; name it {', '.join(WRITTEN)} or drop it")
+                raise Failure(f"{flag} holds the section {name!r}; rename the section to {' or '.join(WRITTEN)}, "
+                              "or drop the section")
             if name in self.sections:
-                raise Failure(f"{flag} holds the section {name} twice; merge them")
+                raise Failure(f"{flag} holds the section {name} twice; merge the two sections")
             self.sections[name] = body.trimmed(lines[start + 1:starts[at + 1] if at + 1 < len(starts) else len(lines)])
         try:
             self.decisions, unnamed = body.held_decisions("\n".join(lines))
@@ -459,7 +459,7 @@ class Sections:
             raise Failure(f"{flag}: {error}") from None
         twice = next((name for name in names if names.count(name) > 1), None)
         if twice is not None:
-            raise Failure(f"{flag} holds the Decision {twice} twice; merge them")
+            raise Failure(f"{flag} holds the Decision {twice} twice; merge the two Decisions")
         if unnamed:
             raise Failure(f"{flag} holds the Decision {unnamed[0].splitlines()[0]!r} without a name; open it "
                           "- **<name>.** <text>")
@@ -508,8 +508,8 @@ def pr_body(item, path, topic=None, repo_option=None, cwd=".", out=sys.stdout):
         holder = decision_holder(session, pull) if sections.decisions else pull
         if holder is not pull:
             raise Failure(f"{pull.reference} is the PR of {holder.reference}, whose Decisions sit on the issue; drop "
-                          f"## Decisions from {path} and write each there: epc issue decide {fix_item(holder, cwd)} "
-                          "<name> --file <file>")
+                          f"## Decisions from {path}, then run `epc issue decide {fix_item(holder, cwd)} "
+                          "<name> --file <file>` for each")
         from epicycle import review
         rounds = review.feature_rounds(session, pull)
         lines = review_lines(rounds, review.documented(session, pull, rounds, cwd))
@@ -547,9 +547,9 @@ def unopened_base(session, pull):
     from epicycle import tracking
     feature = tracking.Issues(session, [pull.repo]).feature(pull.base, pull.repo)
     if feature is None:
-        return (f"its base {pull.base} has no open PR and no feature issue: retarget it: gh pr edit {pull.number} "
-                f"-R {pull.repo} --base {session.default_branch(pull.repo)}")
-    return f"its base {pull.base} has no open PR: land a task of {feature.reference} to open it"
+        return (f"its base {pull.base} has no open PR and no feature issue; run `gh pr edit {pull.number} "
+                f"-R {pull.repo} --base {session.default_branch(pull.repo)}`")
+    return f"its base {pull.base} has no open PR: land a task of {feature.reference} to open the PR of {pull.base}"
 
 
 def ready(item, repo_option=None, cwd=".", out=sys.stdout):
@@ -638,7 +638,7 @@ def request_review(session, pull, user, cwd, out):
     pull; a failed request refuses, naming the rerun."""
     rerun = f"epc pr ready {fix_item(pull, cwd)}"
     if pull.author.lower() == user.lower():
-        print(f"{pull.reference} requests no review: {user} opened it", file=out)
+        print(f"{pull.reference} requests no review: {user} opened the PR", file=out)
         return
     try:
         if user.lower() in (login.lower() for login in session.requested_reviewers(pull.repo, pull.number)):
@@ -646,7 +646,7 @@ def request_review(session, pull, user, cwd, out):
             return
         session.request_review(pull.repo, pull.number, user)
     except provider.HostError as error:
-        raise Failure(f"{pull.reference} is ready; its review request of {user} failed: {error}; rerun {rerun}") \
+        raise Failure(f"{pull.reference} is ready; its review request of {user} failed: {error}; run `{rerun}` again") \
             from None
     print(f"{pull.reference} requested the review of {user}", file=out)
 
@@ -699,7 +699,7 @@ def check_assignees(session, repos, out=sys.stdout):
     try:
         user = session.user
     except provider.HostError as error:
-        return [f"the user's login went unread: {error}; rerun epc sync"]
+        return [f"the user's login went unread: {error}; run `epc sync` again"]
     if user is None:
         print(f"epc: left assignment unchecked: {NO_USER}", file=out, flush=True)
         return []
@@ -708,7 +708,7 @@ def check_assignees(session, repos, out=sys.stdout):
         try:
             found = session.open_items(repo)
         except provider.HostError as error:
-            failed.append(f"the open items of {repo} went unread: {error}; rerun epc sync")
+            failed.append(f"the open items of {repo} went unread: {error}; run `epc sync` again")
             continue
         for item in found:
             try:
@@ -716,8 +716,8 @@ def check_assignees(session, repos, out=sys.stdout):
                         or not session.trusted(repo, item.author):
                     continue
             except provider.HostError as error:
-                failed.append(f"{item.reference}: its author went unread: {error}; rerun epc sync")
+                failed.append(f"{item.reference}: its author went unread: {error}; run `epc sync` again")
                 continue
-            print(f"{item.reference} lists no unchecked item and {user} is assigned; unassign them: "
-                  f"gh {item.kind} edit {item.number} -R {repo} --remove-assignee {user}", file=out, flush=True)
+            print(f"{item.reference} lists no unchecked item and {user} is assigned; run "
+                  f"`gh {item.kind} edit {item.number} -R {repo} --remove-assignee {user}`", file=out, flush=True)
     return failed

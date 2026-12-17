@@ -302,7 +302,7 @@ class EpicTest(unittest.TestCase):
         self.host.pull(REPO, 40, "alice", head="fix/b", body="A change.")
         out = self.refresh()
         self.assertEqual(self.lists(), ["## Features", "", "1. #12", "", "## Open items", "", "Nothing open."])
-        self.assertIn("owner/repo#40 left out of owner/repo#33: a PR naming no Epic line of it", out)
+        self.assertIn("owner/repo#40 left out of owner/repo#33: a PR with no Epic line naming the epic", out)
 
     def test_a_listed_pr_of_a_fork_or_an_author_outside_the_core_trust_level_is_dropped_with_a_note_naming_why(self):
         listed = f"{MARK}\n## Features\n\n1. #12\n2. #40\n3. #41\n{MARK}"
@@ -466,8 +466,8 @@ class EpicTest(unittest.TestCase):
                                         "Nothing open."])
         self.assertEqual(run.stdout.count("owner/repo#33 refreshed"), 1)
         self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/34"]["body"], "Untouched.")
-        self.assertIn("owner/repo#34: its lists differ from the host's items; refresh them: "
-                      "epc epic refresh owner/repo#34\n", run.stdout)
+        self.assertIn("owner/repo#34: its lists differ from the host's items; run "
+                      "`epc epic refresh owner/repo#34`\n", run.stdout)
 
     def test_epc_sync_whose_merged_prs_go_unread_names_the_epics_refresh_still_reports_the_rest_and_exits_1(self):
         self.epic(subs=[self.feature(12, "feat/a", state="closed")])
@@ -479,17 +479,17 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(run.returncode, 1)
         self.assertFalse((self.scratch / "feat-a").exists(), run.stdout)
         self.assertIn("the epic of feat/a of owner/repo went unread: ", run.stderr)
-        self.assertIn("; refresh it: epc epic refresh <epic>", run.stderr)
-        self.assertIn("owner/lib#7 lists no unchecked item and alice is assigned; unassign them: "
-                      "gh issue edit 7 -R owner/lib --remove-assignee alice\n", run.stdout)
+        self.assertIn("; run `epc epic refresh <epic>`", run.stderr)
+        self.assertIn("owner/lib#7 lists no unchecked item and alice is assigned; run "
+                      "`gh issue edit 7 -R owner/lib --remove-assignee alice`\n", run.stdout)
 
     def test_epc_sync_without_a_merge_writes_no_epic(self):
         self.epic(subs=[self.feature(12, "feat/a")])
         self.primaries()
         run = self.epc("sync")
         self.assertEqual(self.body(), "## Aim\n\nThe aim.")
-        self.assertIn("owner/repo#33: its lists differ from the host's items; refresh them: "
-                      "epc epic refresh owner/repo#33\n", run.stdout)
+        self.assertIn("owner/repo#33: its lists differ from the host's items; run "
+                      "`epc epic refresh owner/repo#33`\n", run.stdout)
         self.assertEqual([path for path, _ in self.host.writes], [])
 
     def test_epc_sync_reports_an_epic_current_whose_lists_differ_from_its_body_in_trailing_whitespace_alone(self):
@@ -516,7 +516,7 @@ class EpicTest(unittest.TestCase):
         self.epic(body="Kept.", subs=[self.feature(12, "feat/a")])
         self.primaries()
         run = self.epc("sync", token=False)
-        self.assertIn("epc: skipped the host steps of GitHub: no GitHub token; set GH_TOKEN or run gh auth login",
+        self.assertIn("epc: skipped the host steps of GitHub: no GitHub token; set GH_TOKEN or run `gh auth login`",
                       run.stdout)
         self.assertEqual(self.body(), "Kept.")
         self.assertEqual(self.host.requests, [])

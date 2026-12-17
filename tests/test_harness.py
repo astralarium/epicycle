@@ -167,7 +167,7 @@ class HarnessTest(unittest.TestCase):
     def assert_warned_once(self, result, error):
         self.assertEqual(result.returncode, 0, result.stderr)
         line, = result.stderr.splitlines()
-        self.assertRegex(line, rf"^epc guard: .*{error}.*; the guard passes until it is fixed$")
+        self.assertRegex(line, rf"^epc guard: .*{error}.*; the guard passes until the error is fixed$")
 
     def test_epc_guard_passes_git_stash_with_one_warning_line_where_the_workspace_pins_a_version_whose_folder_is_missing(self):
         ws = self.workspace()
@@ -516,7 +516,7 @@ class HarnessTest(unittest.TestCase):
         (ws / ".claude/skills").symlink_to("../.epicycle/skills")
         out = self.epc("install", cwd=ws).stdout
         self.assertEqual(os.readlink(ws / ".claude/skills"), "../.epicycle/skills")
-        self.assertIn("epc: .claude/skills is a link; the harness leaves it as it is and writes nothing under it\n", out)
+        self.assertIn("epc: .claude/skills is a link; the harness writes nothing under .claude/skills\n", out)
         self.assertEqual(list((ws / ".epicycle/skills").iterdir()), [])
 
     def test_the_workspace_block_leaves_out_an_import_the_users_text_holds(self):

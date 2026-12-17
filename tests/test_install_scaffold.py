@@ -98,16 +98,16 @@ class InstallScaffoldTest(unittest.TestCase):
         self.task(check="true")
         primary = self.ws / "main" / "plain"
         result = self.epc("install", cwd=primary, ok=False)
-        self.assertEqual(result.stderr, "epc install: plain holds no epicycle.json; run epc install in a task "
-                                        "worktree: epc task start <task>\n")
+        self.assertEqual(result.stderr, "epc install: plain holds no epicycle.json; run `epc task start <task>`, "
+                                        "then `epc install` in the task worktree\n")
         self.assertFalse((primary / "epicycle.json").exists())
 
     def test_epc_install_in_a_feature_worktree_without_epicycle_json_names_epc_task_start_task(self):
         self.task(check="true")
         feature = self.ws / "feat-x" / "plain"
         result = self.epc("install", cwd=feature, ok=False)
-        self.assertEqual(result.stderr, "epc install: plain holds no epicycle.json; run epc install in a task "
-                                        "worktree: epc task start <task>\n")
+        self.assertEqual(result.stderr, "epc install: plain holds no epicycle.json; run `epc task start <task>`, "
+                                        "then `epc install` in the task worktree\n")
         self.assertEqual(git("status", "--porcelain", cwd=feature), "")
 
     def test_epc_install_carries_the_workspace_entrys_check_into_the_starter_epicycle_json(self):

@@ -158,48 +158,48 @@ AM_RESUME = ("--resolved", "-r", "--allow-empty", "--retry")
 DRY_RUN = ("--dry-run",)
 # A name free of variables and substitutions.
 LITERAL = re.compile(r"[^$`]+")
-TASK_FIX = "run epc task start <task>"
-DISCARD_FIX = "commit work in a task worktree: epc task start <task>"
+TASK_FIX = "run `epc task start <task>`"
+DISCARD_FIX = "commit work in a task worktree: run `epc task start <task>`"
 DISCARD_FIXES = {"feature": "its uncommitted work is the user's to move or discard",
                  "peer": "its uncommitted work is the user's to discard", OTHERWISE: DISCARD_FIX}
 USER_FILES = "the files are the user's to delete"
-CLEAN_FIXES = {"feature": USER_FILES, "peer": USER_FILES, OTHERWISE: "list the files with git clean -n"}
-WORKTREE_FIX = "run epc worktree add <branch>"
-CHECKOUT_FIX = ("read the pull request with epc pr view <n> or gh pr diff <n>; take its feature over with "
-                "epc worktree add <branch> --take only at the user's word")
-BASE_FIX = "run epc worktree merge <feature> [<base>]"
-PEER_FIX = "run epc worktree add <branch> --repo <repo>"
+CLEAN_FIXES = {"feature": USER_FILES, "peer": USER_FILES, OTHERWISE: "run `git clean -n` to list the files"}
+WORKTREE_FIX = "run `epc worktree add <branch>`"
+CHECKOUT_FIX = ("run `epc pr view <n>` or `gh pr diff <n>` to read the pull request; run "
+                "`epc worktree add <branch> --take` to take its feature over, only at the user's word")
+BASE_FIX = "run `epc worktree merge <feature> [<base>]`"
+PEER_FIX = "run `epc worktree add <branch> --repo <repo>`"
 BRANCH_FIXES = {"peer": PEER_FIX, OTHERWISE: WORKTREE_FIX}
-PULL_FIX = {"primary": "run git pull --ff-only", "peer": PEER_FIX, OTHERWISE: BASE_FIX}
-READY = "epc pr ready <n>"
+PULL_FIX = {"primary": "run `git pull --ff-only`", "peer": PEER_FIX, OTHERWISE: BASE_FIX}
+READY = "`epc pr ready <n>`"
 CHECKOUT_REASON = "switches this checkout to a pull request's branch"
 NO_APP_REASON = "writes to the host, which takes the agents' app"
 COMMENTS_REASON = "shows comments without their authors' trust levels (core, team, community)"
 MERGE_REASON = "without --ff-only can make a merge commit"
-SETUP_BLOCK = "epc agent setup creates an app on the user's GitHub account; ask the user to run it"
-FORK_BLOCK = ("{} makes and sets up a fork on the user's GitHub account with the user's token; ask the user "
-              "to run it")
+SETUP_BLOCK = "epc agent setup creates an app on the user's GitHub account; ask the user to run `epc agent setup`"
+FORK_BLOCK = ("{0} makes and sets up a fork on the user's GitHub account with the user's token; ask the user "
+              "to run `{0}`")
 DOCTOR_FIX_BLOCK = ("epc doctor --fix changes repository settings on the host, the user's; ask the user to run "
-                    "it in a terminal outside the agent session")
+                    "`epc doctor --fix` in a terminal outside the agent session")
 
 RULES = (
     Rule("git commit", ("-n", "--no-verify"), EVERY, "skips the hooks", "fix what the hook refuses"),
     Rule("git push", ("--no-verify",), EVERY, "skips the hooks", "fix what the hook refuses"),
     Rule("git stash", (), EVERY, "uses the one stash list every worktree shares",
          {**DISCARD_FIXES, "task": "commit work in progress on its branch"}, allow=("list", "show")),
-    Rule("gh pr", ("merge",), EVERY, "merges a pull request", f"the merge is the user's: {READY}"),
+    Rule("gh pr", ("merge",), EVERY, "merges a pull request", f"the merge is the user's; run {READY}"),
     Rule("gh pr ready", (), EVERY, "marks a pull request ready", f"run {READY}", unless=("--undo",)),
     Rule("gh pr review", ("-a", "--approve"), EVERY, "approves a pull request", f"the approval is the user's: {READY}"),
     Rule("gh api", (), EVERY, "approves a pull request", f"the approval is the user's: {READY}", match=api_approval),
     Rule("gh api", (), EVERY, "merges a pull request", f"the merge is the user's: {READY}", match=api_merge),
     Rule("gh pr create", (), EVERY, "opens a pull request ready for review",
-         f"add --draft; {READY} marks it ready", unless=("-d", "--draft", "--dry-run")),
-    Rule("gh pr view", (), EVERY, COMMENTS_REASON, "run epc pr view <n>", match=reads_comments),
-    Rule("gh issue view", (), EVERY, COMMENTS_REASON, "run epc issue view <n>", match=reads_comments),
+         f"add --draft; {READY} marks the PR ready", unless=("-d", "--draft", "--dry-run")),
+    Rule("gh pr view", (), EVERY, COMMENTS_REASON, "run `epc pr view <n>`", match=reads_comments),
+    Rule("gh issue view", (), EVERY, COMMENTS_REASON, "run `epc issue view <n>`", match=reads_comments),
     Rule("gh pr checkout", (), EVERY, CHECKOUT_REASON, CHECKOUT_FIX),
     Rule("gh co", (), EVERY, CHECKOUT_REASON, CHECKOUT_FIX),
     Rule("git worktree remove", (), EVERY, "discards the removed checkout's uncommitted work",
-         "run epc worktree remove <branch> or <task>",
+         "run `epc worktree remove <branch>` or `epc worktree remove <task>`",
          match=removes_checkout),
     Rule("git worktree add", (), RESOLVED, "names a new branch after the path's last folder", WORKTREE_FIX,
          unless=("-b", "-B", "-d", "--detach"), match=path_folder),
@@ -218,7 +218,7 @@ RULES = (
     Rule("git checkout", (), FAST_FORWARD, "changes the checkout's branch", BRANCH_FIXES,
          match=changes_branch),
     Rule("git merge", (), FAST_FORWARD, MERGE_REASON,
-         {"primary": f"the merge is the user's: {READY}", "peer": PEER_FIX, OTHERWISE: BASE_FIX},
+         {"primary": f"the merge is the user's; run {READY}", "peer": PEER_FIX, OTHERWISE: BASE_FIX},
          unless=("--ff-only",) + RESUME),
     Rule("git pull", (), FAST_FORWARD, "rewrites the branch", PULL_FIX, unless=("--ff-only",) + DRY_RUN,
          match=rebasing),
@@ -930,7 +930,7 @@ def check(command, cwd, checkouts=None):
 # --- the hook ---------------------------------------------------------------------------------
 
 NAME = "epc guard"
-WARNING = "{name}: {error}; the guard passes until it is fixed"
+WARNING = "{name}: {error}; the guard passes until the error is fixed"
 USAGE = "usage: {name} < <PreToolUse payload> | {name} --cwd <dir> -- <command>"
 
 

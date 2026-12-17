@@ -119,7 +119,7 @@ class SyncTest(BlockCase):
         result = self.sync(ok=False)
         self.assertIn(f"{self.main}/AGENTS.md:{self.line}: block block-one differs from {self.kit_at('v0.9.0')} at "
                       'word ', result.stderr)
-        self.assertIn('"changed" here: epc install in a task worktree of consumer fills it from the kit', result.stderr)
+        self.assertIn('"changed" here: run `epc install` in a task worktree of consumer', result.stderr)
         self.assertTrue(result.stderr.startswith("epc sync: "), result.stderr)
 
     def test_epc_sync_reports_nothing_for_a_primary_checkout_whose_blocks_match(self):
@@ -145,8 +145,8 @@ class DoctorTest(BlockCase):
         result = self.epc_at(self.ws, "doctor", ok=False)
         self.assertIn(f"epc doctor: main/consumer: AGENTS.md:{self.line}: block block-one differs from kit commit "
                       f"{test_epicycle.KIT_FIRST[:12]} at word ", result.stderr)
-        self.assertIn(f"epc doctor: main/consumer: the shim {shim} differs from this kit version's; write the shims: "
-                      "epc install", result.stderr)
+        self.assertIn(f"epc doctor: main/consumer: the shim {shim} differs from this kit version's; run "
+                      "`epc install`", result.stderr)
 
 
 class ReadyTest(BlockCase):
@@ -154,7 +154,7 @@ class ReadyTest(BlockCase):
         self.pull(REPO, self.main, head, sha)
         return self.ready(REPO, self.ws, self.env, ok)
 
-    def gate_line(self, sha, version, fix="epc install in a task worktree of feat/x fills it from the kit"):
+    def gate_line(self, sha, version, fix="run `epc install` in a task worktree of feat/x"):
         return (f"the head {sha[:12]} holds AGENTS.md:{self.line}: block block-one differs from {self.kit_at(version)} "
                 f"at word ", fix)
 
@@ -224,7 +224,7 @@ class ReadyTest(BlockCase):
         sha = self.head(feature)
         result = self.ready_on(sha, ok=False)
         self.assertIn(f"the marked blocks of the head {sha[:12]} went unread: the version folder "
-                      f"{self.ws / '.epicycle' / 'v0.10.0'} is missing; epc install in the checkout fetches it",
+                      f"{self.ws / '.epicycle' / 'v0.10.0'} is missing; run `epc install` in the checkout",
                       result.stderr)
 
     def test_epc_pr_ready_passes_the_gate_for_a_head_whose_blocks_match(self):

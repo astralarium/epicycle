@@ -201,7 +201,7 @@ epc agent setup [<name>]
   <user>-epicycle, or <user>-epicycle-<name> for another workspace or a cloud environment. Its key
   goes to $XDG_CONFIG_HOME/epicycle/<slug>.pem, mode 600, in a folder of mode 700; agent.json names
   the app where none exists, else setup prints its ID and key path for a workspace's agent field or
-  the cloud secrets. It opens the app's install page last: install it on the workspace's repos. The
+  the cloud secrets. It opens the app's install page last: install the app on the workspace's repos. The
   user runs it; the guard blocks agents.
 
 epc agent token [-R <owner>/<repo>]
@@ -372,7 +372,7 @@ if __name__ == "__main__" and sys.argv[1:2] in (["guard"], ["hook"], ["lock"]) a
 
 # The launcher serves epc lock; one older than the lock passes it here.
 if __name__ == "__main__" and sys.argv[1:2] == ["lock"]:
-    print("epc lock: the installed epc holds no check lock; upgrade it: pipx upgrade epicycle", file=sys.stderr)
+    print("epc lock: the installed epc holds no check lock; run `pipx upgrade epicycle`", file=sys.stderr)
     sys.exit(75)
 
 # guard and hook run on every agent command and git hook: each loads its own modules alone.
@@ -392,7 +392,7 @@ Failure = kit_config.ConfigError
 def checkout_root():
     root = layout.checkout_root(Path.cwd())
     if root is None:
-        raise Failure("run epc inside the project's git checkout")
+        raise Failure("run `epc` inside the project's git checkout")
     return root
 
 
@@ -522,7 +522,7 @@ def pin_field_problems(config, pinned):
         if value is not None and not isinstance(value, str):
             problems.append(f"{key} must be a string")
         elif pinned and not value:
-            problems.append(f"{key} is required; epc install pins it")
+            problems.append(f"{key} is required; run `epc install`")
     commit = config.get("commit")
     if isinstance(commit, str) and commit and not COMMIT.fullmatch(commit):
         problems.append("commit must be a full 40-character commit id")
@@ -599,13 +599,14 @@ def checkout_place():
     root = place.root if place else layout.checkout_root(Path.cwd())
     if root is not None and is_kit(root):
         raise Failure("this checkout is the kit: it runs its own working tree; edit its blocks in place, "
-                      "then run epc doctor")
+                      "then run `epc doctor`")
     if place is None:
         raise Failure(CONVERT)
     found = layout.checkout_root(Path.cwd(), top=place.workspace.root.resolve())
     if found is not None and place.kind is None:
         raise Failure(f"{found} is no checkout of the workspace's repos: neither a primary checkout nor a linked "
-                      "worktree of one; run epc in one, or at the workspace root outside any checkout")
+                      "worktree of one; run `epc` in a checkout of the workspace, or at the workspace root outside any "
+                      "checkout")
     return place
 
 
@@ -651,7 +652,7 @@ def install_checkout(place, requested, update):
         raise Failure("\n".join(f"{CONFIG}: {p}" for p in problems))
     if (from_pin or newest and update) and not RELEASE.fullmatch(pinned[0]):
         raise Failure(f"{CONFIG} pins {pinned[0]}, which is no release version (vMAJOR.MINOR.PATCH); "
-                      "run epc update <version>")
+                      "run `epc update <version>`")
     listed = releases.listed_releases() if newest else []
     version = requested or (pinned[0] if from_pin else newest_release(releases, listed) if newest
                             else place.workspace.version)
@@ -692,8 +693,8 @@ def checkout_config(place):
     if (place.root / CONFIG).is_file():
         return kit_config.read(place.root)
     if place.kind != "task":
-        raise Failure(f"{place.repo} holds no {CONFIG}; run epc install in a task worktree: "
-                      "epc task start <task>")
+        raise Failure(f"{place.repo} holds no {CONFIG}; run `epc task start <task>`, then `epc install` in the task "
+                      "worktree")
     entry = place.workspace.repos.get(place.repo) or {}
     return None, {group: entry[group] for group in kit_config.GROUPS if group in entry}
 
@@ -808,7 +809,7 @@ def check_verify_skill(root, texts, at):
     except (UnicodeDecodeError, Failure) as error:
         return [f"{VERIFY_SKILL}: {error}"]
     if not found:
-        return [f"{VERIFY_SKILL} holds no verify block; a verify skill opens with it"]
+        return [f"{VERIFY_SKILL} holds no verify block; open the skill with the kit's verify block"]
     if path.resolve() in compared or "verify" not in texts:
         return []
     kit = words(texts["verify"])
@@ -833,14 +834,14 @@ def check_conventions(root, texts):
     if CONVENTIONS not in texts:
         return []
     if not (root / AGENTS_MD).is_file():
-        return [f"{AGENTS_MD} is missing; epc install creates it holding the conventions block"]
+        return [f"{AGENTS_MD} is missing; run `epc install`"]
     try:
         found = find_blocks(AGENTS_MD, read_lines(root, AGENTS_MD))
     except Failure as error:
         return [str(error)]
     if any(b.name == CONVENTIONS for b in found):
         return []
-    return [f"{AGENTS_MD} holds no conventions block; epc install adds it"]
+    return [f"{AGENTS_MD} holds no conventions block; run `epc install`"]
 
 
 def check_claude_import(root):
@@ -864,7 +865,7 @@ def pin_problems(releases, config):
     if not isinstance(version, str) or not version:
         return []
     if not RELEASE.fullmatch(version):
-        return [f"{CONFIG}: {version} is not a release version (vMAJOR.MINOR.PATCH); run epc update <version>"]
+        return [f"{CONFIG}: {version} is not a release version (vMAJOR.MINOR.PATCH); run `epc update <version>`"]
     try:
         resolved = releases.resolve(version)
     except launcher.Failure as error:
@@ -879,7 +880,7 @@ def placed_folder(workspace, version, where):
     if folder is not None:
         return folder, []
     return None, [f"the version folder {Path(workspace.root) / layout.VERSIONS / version} is missing; "
-                  f"epc install {where} fetches it"]
+                  f"run `epc install` {where}"]
 
 
 def pinned_blocks(workspace, config):
@@ -932,11 +933,12 @@ def checkout_problems(workspace, root):
         problems += check_conventions(root, texts)
     claude = root / CLAUDE_MD
     if claude.is_symlink() and not claude.exists():
-        problems.append(f"link {CLAUDE_MD} is broken; it points at {os.readlink(claude)}: delete it, then epc install")
+        problems.append(f"link {CLAUDE_MD} is broken, pointing at {os.readlink(claude)}; delete the link, then run "
+                        "`epc install`")
     elif not claude.exists():
-        problems.append(f"{CLAUDE_MD} is missing; epc install creates it importing {AGENTS_MD}")
+        problems.append(f"{CLAUDE_MD} is missing; run `epc install`")
     elif not claude.is_file():
-        problems.append(f"{CLAUDE_MD} is no file; delete it, then epc install")
+        problems.append(f"{CLAUDE_MD} is no file; delete {CLAUDE_MD}, then run `epc install`")
     problems += check_claude_import(root)
     return problems
 
@@ -996,7 +998,7 @@ def workspace_pin_problems(workspace):
         except launcher.Failure as error:
             return problems + [str(error)], None
     if not isinstance(version, str) or not version:
-        return problems + [f"{label} pins no version; epc install at the workspace root pins it"], None
+        return problems + [f"{label} pins no version; run `epc install` at the workspace root"], None
     if not RELEASE.fullmatch(version):
         return problems + [f"{label}: {version} is not a release version (vMAJOR.MINOR.PATCH)"], None
     if isinstance(commit, str) and commit:
@@ -1011,13 +1013,13 @@ def unused_versions(workspace):
     """A notice for each version folder no pin names; none while a checkout's config fails to read."""
     unused, unread = sync.unused_versions(workspace)
     return [] if unread else [f"{layout.VERSIONS}/{folder.name} is a version folder no checkout and not the "
-                              "workspace pins; epc sync deletes it" for folder in unused]
+                              "workspace pins; run `epc sync`" for folder in unused]
 
 
 def moved_worktrees(workspace, repo, rel):
     """A problem for each linked worktree of repo git records outside the workspace."""
     return [f"{rel}: git records the linked worktree {place} at {recorded}, outside the workspace, as after a "
-            "move of the workspace; epc sync repairs it" for place, recorded in layout.moved_worktrees(workspace, repo)]
+            "move of the workspace; run `epc sync`" for place, recorded in layout.moved_worktrees(workspace, repo)]
 
 
 def entry_doubles(workspace, repo, primary):
@@ -1127,10 +1129,10 @@ def fix_settings(yes):
     user answers yes at the terminal, or unasked where yes. 1 where a read or a change failed."""
     from epicycle import agent, provider
     if agent.in_session():
-        raise Failure("the repository settings are the user's; run epc doctor --fix in a terminal outside the "
+        raise Failure("the repository settings are the user's; run `epc doctor --fix` in a terminal outside the "
                       "agent session")
     if not yes and not (sys.stdin.isatty() and sys.stdout.isatty()):
-        raise Failure("--fix asks at a terminal; run epc doctor --fix --yes to apply the changes unasked")
+        raise Failure("--fix asks at a terminal; run `epc doctor --fix --yes` to apply the changes unasked")
     place = layout.locate(Path.cwd())
     if place is None:
         raise Failure(CONVERT)
@@ -1189,7 +1191,7 @@ def workspace_doctor(workspace):
     if tree is not None:
         try:
             dry = harness.Harness(workspace, tree, dry=True).write()
-            problems += [f"the harness's {stale}; epc install at the workspace root rewrites the harness"
+            problems += [f"the harness's {stale}; run `epc install` at the workspace root"
                          for stale in dry.stale]
             notices += [f"the harness: {note}" for note in dry.notes]
         except (harness.Failure, Failure) as error:
@@ -1203,7 +1205,7 @@ def workspace_doctor(workspace):
             missing = f"{rel}: the primary checkout of the repo {repo} is missing"
             entry = workspace.repos[repo]
             if not kit_config.repo_problems(repo, entry):
-                missing += f"; epc repo add {repo}={shlex.quote(kit_config.origin(entry))} clones it"
+                missing += f"; run `epc repo add {repo}={shlex.quote(kit_config.origin(entry))}`"
             problems.append(missing)
             continue
         with contextlib.suppress(Failure):
@@ -1271,7 +1273,7 @@ def lock_problems():
         take = subprocess.Popen(["epc", "lock", "--", "true"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True)
     except OSError as error:
-        return [f"the check lock: cannot run epc from PATH: {error.strerror or error}; install it: {kit_hooks.INSTALL}"]
+        return [f"the check lock: cannot run epc from PATH: {error.strerror or error}; run `{kit_hooks.INSTALL}`"]
     try:
         err = take.communicate(timeout=LOCK_WAIT)[1]
     except subprocess.TimeoutExpired:
@@ -1327,15 +1329,15 @@ def check(merge):
         place = layout.place(kit_config.load_workspace(found), Path.cwd())
         root, repo = place.root, place.repo
     if root is None:
-        raise Failure("runs inside a git checkout; cd into one")
+        raise Failure("runs inside a git checkout; cd into a checkout")
     if not (root / CONFIG).is_file() and repo is None:
         if found is not None:
-            raise Failure(f"{root} holds no {CONFIG}, and the workspace lists no repo of it; "
-                          "list it: epc repo add <url>")
+            raise Failure(f"{root} holds no {CONFIG}, and the workspace lists no repo of this checkout; "
+                          "run `epc repo add <url>`")
         held = layout.stray_workspace(root)
-        raise Failure(f"{root} holds no {CONFIG}, and no workspace holds it; move this worktree into its workspace: "
-                      f"epc convert --worktrees {held}" if held else
-                      f"{root} holds no {CONFIG}, and no workspace lists it; make a workspace of it: epc convert")
+        raise Failure(f"{root} holds no {CONFIG}, and no workspace holds this checkout; "
+                      f"run `epc convert --worktrees {held}`" if held else
+                      f"{root} holds no {CONFIG}, and no workspace lists this checkout; run `epc convert`")
     try:
         commands = kit_config.load(root) if repo is None else kit_config.checkout_commands(place.workspace, repo, root)
     except Failure as error:

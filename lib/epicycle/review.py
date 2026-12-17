@@ -491,14 +491,14 @@ def repo_of(ws, own):
     """The workspace's repo whose origin is own, its primary checkout present."""
     held = [name for name in ws.repos if (tracking.served(ws, name)[1] or "").lower() == own.lower()]
     if not held:
-        raise Failure(f"the workspace holds no repo whose origin is {own}; add it: epc repo add <url>")
+        raise Failure(f"the workspace holds no repo whose origin is {own}; run `epc repo add <url>`")
     return worktree.chosen_repos(ws, held[:1], ws.root)[0]
 
 
 def patch_refusal(task, branch):
     finish = tracking.finish_command(task, branch, tracking.MESSAGE)
-    return (f"{task} is a patch's task, whose review needs no record; once {finish} opens its PR, record its "
-            "feature review there: epc review record <n>")
+    return (f"{task} is a patch's task, whose review needs no record; once `{finish}` opens its PR, run "
+            "`epc review record <n>` for that PR")
 
 
 def landed_refusal(ws, review):
@@ -506,8 +506,8 @@ def landed_refusal(ws, review):
     else its feature review on the feature's PR, else the merged PR's refusal."""
     _, data, _ = held_record(review)
     if data and data["rounds"]:
-        return (f"{review.task} landed; its task review takes rulings alone: epc review record {review.task} "
-                f"--round {len(data['rounds'])} --file <rulings>")
+        return (f"{review.task} landed; its task review takes rulings alone: run `epc review record {review.task} "
+                f"--round {len(data['rounds'])} --file <rulings>`")
     pulls = epic.feature_pulls(review.session, review.holder)
     held = [pull for pull in pulls if pull.state in ("open", "draft")]
     merged = [pull for pull in pulls if pull.state == "merged"]
@@ -515,8 +515,8 @@ def landed_refusal(ws, review):
         return merged_refusal(ws, review.session, merged[-1], review.holder, ws.root)
     named = tracking.fix_item(ws, held[0]) if held else "<n>"
     rounds = feature_rounds(review.session, held[0]) if held else []
-    return (f"{review.task} landed without a task review round; its feature review covers it: "
-            f"epc review record {named} {flags('feature', rounds)}")
+    return (f"{review.task} landed without a task review round; its feature review covers the task: "
+            f"run `epc review record {named} {flags('feature', rounds)}`")
 
 
 def landed(review):
@@ -548,7 +548,7 @@ def task_review(ws, task, branch, ranged):
         raise Failure(str(error)) from None
     primary, named = layout.path(ws, repo), task_branch(titled, task)
     if not has_ref(primary, f"refs/heads/{named}"):
-        raise Failure(f"{repo} holds no task branch {named}; start the task: epc task start {task}")
+        raise Failure(f"{repo} holds no task branch {named}; run `epc task start {task}`")
     review.spans = [Span(issue.repo, primary, worktree.task_start(primary, titled, named),
                          rev(primary, f"refs/heads/{named}"))]
     return review
@@ -558,7 +558,7 @@ def feature_review(ws, session, pull, issue, item, command, ranged):
     """The Review of the feature of pull, issue its feature issue or None for a patch."""
     if pull.fork:
         raise Failure(f"{pull.reference} is a fork's PR; a feature review sits on a PR of a branch of {pull.repo}: "
-                      f"name its feature issue: epc review {command} <n>")
+                      f"run `epc review {command} <n>`, naming its feature issue")
     review = Review(session, pull, "feature", item, sources=[issue or pull])
     if not ranged:
         return review
@@ -566,7 +566,7 @@ def feature_review(ws, session, pull, issue, item, command, ranged):
     head = next((ref for ref in (f"refs/heads/{pull.head}", f"refs/remotes/origin/{pull.head}", pull.sha)
                  if ref and has_ref(primary, ref)), None)
     if head is None:
-        raise Failure(f"{primary} holds no branch {pull.head}; fetch it: git -C {primary} fetch origin")
+        raise Failure(f"{primary} holds no branch {pull.head}; run `git -C {primary} fetch origin`")
     start = git("merge-base", head, worktree.base_of(primary, pull.repo, pull.base)[1], cwd=primary)
     review.spans = [Span(pull.repo, primary, start, rev(primary, head))]
     return review
@@ -613,20 +613,20 @@ def epic_spans(ws, session, held):
             if present and not reached and pull.base != name:
                 raise Failure(f"{primary} holds no merge of {pull.reference}, its head {short(pull.sha)}, into "
                               f"origin/{name}: it merged into {pull.base}; bring {pull.base} into {name} through its "
-                              f"PR, reopened where closed, or a new one: gh pr create --draft -R {pull.repo} -B "
-                              f"{shlex.quote(name)} -H {shlex.quote(pull.base)} -t <title> -b <body>; once "
-                              f"{pull.base} is in origin/{name}, move the checkouts: epc sync")
+                              f"PR, reopened where closed, or a new one: run `gh pr create --draft -R {pull.repo} -B "
+                              f"{shlex.quote(name)} -H {shlex.quote(pull.base)} -t <title> -b <body>`; once "
+                              f"{pull.base} is in origin/{name}, run `epc sync`")
             if not reached:
                 raise Failure(f"{primary} holds no merge of {pull.reference}, its head {short(pull.sha or '')}, into "
-                              f"origin/{name}; move the checkouts: epc sync")
+                              f"origin/{name}; run `epc sync`")
             found = git("rev-list", "--first-parent", "--ancestry-path", f"{pull.sha}..{ref}", cwd=primary).split()
             if found:
                 merges.append((int(git("rev-list", "--count", "--first-parent", found[-1], cwd=primary)), found[-1]))
         if merges:
             out.append(Span(repo, primary, rev(primary, f"{min(merges)[1]}^1"), rev(primary, ref)))
     if not out:
-        raise Failure(f"{held.reference} has no PR merged into a default branch the workspace holds; the epic review "
-                      "runs once its features merge and the checkouts move: epc sync")
+        raise Failure(f"{held.reference} has no PR merged into a default branch the workspace holds; once its "
+                      "features merge, run `epc sync`")
     return out
 
 
@@ -643,14 +643,14 @@ def merged_refusal(ws, session, pull, holder, cwd):
     if found:
         epic_issue = session.details(*found)
         data = held_record(Review(session, epic_issue, "epic", ""))[1]
-        return (f"{closed}; review it in the epic review: epc review record "
-                f"{items.fix_item(epic_issue, cwd)} {flags('epic', data['rounds'] if data else ())}")
+        return (f"{closed}; review it in the epic review: run "
+                f"`epc review record {items.fix_item(epic_issue, cwd)} {flags('epic', data['rounds'] if data else ())}`")
     try:
         repo = repo_of(ws, pull.repo)
     except Failure:
         repo = "<repo>"
-    return (f"{closed}; further work on it is a patch: epc worktree add <type>/<slug>, then "
-            f"epc task start {tracking.patch_task(repo)} <type>/<slug>")
+    return (f"{closed}; further work on it is a patch: run `epc worktree add <type>/<slug>`, then "
+            f"`epc task start {tracking.patch_task(repo)} <type>/<slug>`")
 
 
 def item_review(ws, text, cwd, command, ranged=True):
@@ -664,13 +664,13 @@ def item_review(ws, text, cwd, command, ranged=True):
     if not session.trusted(own, held.author):
         shown = "pr (fork)" if held.fork else held.kind
         raise Failure(f"{held.reference} {shown} {held.state} {held.author}: opened by an author outside the "
-                      f"core trust level; epc reads no review there: name a feature issue, PR or epic you or a writer "
-                      f"opened: epc review {command} <n>")
+                      f"core trust level; epc reads no review there: run `epc review {command} <n>`, "
+                      f"naming a feature issue, PR or epic you or a writer opened")
     rounds = command == "record" and ranged
     if held.kind == "pr":
         if rounds and held.state not in ("open", "draft", "merged"):
-            raise Failure(f"{held.reference} is {held.state}; a round records on an open PR: reopen it: "
-                          f"gh pr reopen {number} -R {own}")
+            raise Failure(f"{held.reference} is {held.state}; a round records on an open PR: run "
+                          f"`gh pr reopen {number} -R {own}`")
         holder = items.decision_holder(session, held)
         if rounds and held.state == "merged":
             raise Failure(merged_refusal(ws, session, held, holder, cwd))
@@ -683,14 +683,14 @@ def item_review(ws, text, cwd, command, ranged=True):
             raise Failure(merged_refusal(ws, session, merged[-1], held, cwd))
         if not pulls:
             raise Failure(f"{held.reference} has no open PR, which holds its feature review; its draft PR opens at "
-                          f"its first landing: {tracking.finish_command('<task>', message=tracking.MESSAGE)}")
+                          f"its first landing: run `{tracking.finish_command('<task>', message=tracking.MESSAGE)}`")
         return feature_review(ws, session, pulls[0], held, items.fix_item(pulls[0], cwd), command, ranged)
     if is_epic(session, ws, held, host):
         spans = epic_spans(ws, session, held) if ranged else []
         return Review(session, held, "epic", item, spans, sources=[held])
     raise Failure(f"{held.reference} is neither a feature issue, titled \"`<branch>`: <summary>\", nor an epic "
-                  f"an open milestone's Epic line names; name a feature issue, its PR or an epic: "
-                  f"epc review {command} <n>")
+                  f"an open milestone's Epic line names; run `epc review {command} <n>`, naming a feature issue, "
+                  "its PR or an epic")
 
 
 def item_flags(ws, item, cwd):
@@ -710,8 +710,8 @@ def located(ws, item, branch, cwd, ranged):
     if TASK.fullmatch(item):
         return task_review(ws, item, branch, ranged)
     if branch is not None:
-        raise Failure(f"<branch> names a patch's task alone; drop {branch}: epc review record {item} "
-                      f"{item_flags(ws, item, cwd)}")
+        raise Failure(f"<branch> names a patch's task alone; run "
+                      f"`epc review record {item} {item_flags(ws, item, cwd)}`")
     return item_review(ws, item, cwd, "record", ranged)
 
 
@@ -742,11 +742,11 @@ def record(item, outputs=(), files=(), branch=None, round_number=None, cwd=None,
     cwd = Path(cwd or Path.cwd())
     ws = worktree.load(cwd)
     if round_number is not None and (outputs or not files):
-        raise Failure(f"--round takes the rulings alone: epc review record {item} --round {round_number} "
-                      "--file <rulings>")
+        raise Failure(f"--round takes the rulings alone: run `epc review record {item} --round {round_number} "
+                      "--file <rulings>`")
     if round_number is None and (files or not outputs):
-        raise Failure(f"a round takes each reviewer's output: epc review record {item} "
-                      + item_flags(ws, item, cwd) + ("; --file takes rulings with --round <n>" if files else ""))
+        raise Failure(f"a round takes each reviewer's output: run `epc review record {item} "
+                      + item_flags(ws, item, cwd) + "`" + ("; --file takes rulings with --round <n>" if files else ""))
     ruled = rulings(files) if round_number is not None else None
     found = None if ruled is not None else [finding for size, path in outputs for finding in findings(size, path)]
     try:
@@ -818,7 +818,7 @@ def unchanged(review, rounds, texts, found, out):
         return 0
     heads = ", ".join(short(span.head) for span in review.spans)
     raise Failure(f"round {len(rounds)} of the {review.label} already reviews {heads}; commit the fixes first, or "
-                  f"rule on its findings: epc review record {review.item} --round {len(rounds)} --file <rulings>")
+                  f"run `epc review record {review.item} --round {len(rounds)} --file <rulings>`")
 
 
 def names_pulls(reason):
@@ -833,22 +833,22 @@ def rule(ws, review, rounds, number, ruled):
         if not rounds and review.task and landed(review):
             raise Failure(landed_refusal(ws, review))
         if not rounds:
-            raise Failure(f"--round {number} names no round of the {review.label}, which records none; record round 1: "
-                          f"epc review record {review.item} {flags('task' if review.task else review.key)}")
+            raise Failure(f"--round {number} names no round of the {review.label}, which records none; run "
+                          f"`epc review record {review.item} {flags('task' if review.task else review.key)}`")
         held = f"rounds 1 to {len(rounds)}" if len(rounds) > 1 else "round 1"
-        raise Failure(f"--round {number} names no round of the {review.label}, which records {held}; rule on one: "
-                      f"epc review record {review.item} --round {len(rounds)} --file <rulings>")
+        raise Failure(f"--round {number} names no round of the {review.label}, which records {held}; run "
+                      f"`epc review record {review.item} --round {len(rounds)} --file <rulings>`")
     held = rounds[number - 1]["findings"]
     for finding, (ruling, reason) in ruled.items():
         if not 1 <= finding <= len(held):
             if not held:
                 raise Failure(f"round {number} of the {review.label} holds no findings; nothing to rule on")
             listed = ", ".join(f"F{at}" for at in range(1, len(held) + 1))
-            raise Failure(f"round {number} of the {review.label} holds {listed}, no F{finding}; rule on those: "
-                          f"epc review record {review.item} --round {number} --file <rulings>")
+            raise Failure(f"round {number} of the {review.label} holds {listed}, no F{finding}; run "
+                          f"`epc review record {review.item} --round {number} --file <rulings>`")
         if ruling == "documented" and review.key == "epic" and not names_pulls(reason):
             raise Failure(f"--file: F{finding} documented names no PR in its reason; an epic review's documented "
-                          "ruling names the PR that states it: F<n> documented: <reason naming #<n>>")
+                          "ruling names the PR that states the ruling: write F<n> documented: <reason naming #<n>>")
         held[finding - 1].update(ruling=ruling, reason=reason)
 
 
@@ -897,7 +897,7 @@ def view(item, cwd=None, out=sys.stdout):
     ws = worktree.load(cwd)
     if TASK.fullmatch(item):
         named = f"{item} <branch>" if layout.task_issue(item) == 0 else item
-        raise Failure(f"{item} is a task; its review prints in its view: epc task view {named}")
+        raise Failure(f"{item} is a task; its review prints in its view: run `epc task view {named}`")
     try:
         review = item_review(ws, item, cwd, "view")
         _, data, text = held_record(review)
@@ -931,7 +931,7 @@ def left_words(left):
 def ruling_fix(item, number):
     """The fix that passes defects of round number of item's review without a new round."""
     return (f"record its ruling, a dispute's refuted, the docs' documented or an answered item's answered: "
-            f"epc review record {item} --round {number} --file <rulings>")
+            f"run `epc review record {item} --round {number} --file <rulings>`")
 
 
 def clean_merge(primary, commit, parents):
@@ -1067,7 +1067,7 @@ def block_gate(ws, primary, pull):
     except config.ConfigError as error:
         return [f"the marked blocks of the head {short(pull.sha)} went unread: {error}"]
     fix = "copy the block's text from blocks/ between its markers" if own \
-        else f"epc install in a task worktree of {pull.head} fills it from the kit"
+        else f"run `epc install` in a task worktree of {pull.head}"
     return [f"the head {short(pull.sha)} holds {problem}: {fix}" for problem in problems]
 
 
@@ -1079,7 +1079,7 @@ def ready_gates(session, pull, cwd):
     unreviewed."""
     root = layout.find_workspace(Path(cwd))
     if root is None:
-        raise Failure(f"epc pr ready reads the records of the workspace holding {pull.repo}; run it there")
+        raise Failure(f"epc pr ready reads the records of the workspace holding {pull.repo}; run `epc pr ready` there")
     ws = config.load_workspace(root)
     repo = repo_of(ws, pull.repo)
     primary = layout.path(ws, repo)
@@ -1096,36 +1096,36 @@ def ready_gates(session, pull, cwd):
     named = shlex.quote(pull.head)
     if pushable:
         held.append(f"check.merge passed on {short(checked)}, the head of {pull.head} here, not the PR's "
-                    f"{short(pull.sha or '')}: push it: git -C {at or primary} push origin {named}")
+                    f"{short(pull.sha or '')}: run `git -C {at or primary} push origin {named}`")
     elif behind:
         tracked = f"origin/{pull.head}"
         source = tracked if has_ref(primary, f"refs/remotes/{tracked}") \
             and rev(primary, f"refs/remotes/{tracked}") == pull.sha else pull.sha
-        forward = f"git -C {at} merge --ff-only {shlex.quote(source)}" if at \
-            else f"git -C {primary} fetch origin {named}:{named}, then epc worktree add {named} --repo {repo}"
+        forward = [f"git -C {at} merge --ff-only {shlex.quote(source)}"] if at \
+            else [f"git -C {primary} fetch origin {named}:{named}", f"epc worktree add {named} --repo {repo}"]
         held.append(f"the PR's head {short(pull.sha)} is ahead of {short(local)}, the head of {pull.head} here: "
-                    f"fast-forward it, then check it: {forward}, then epc worktree check {named}")
+                    "run " + ", then ".join(f"`{command}`" for command in [*forward, f"epc worktree check {named}"]))
     elif checked != pull.sha:
         passed = f"on {short(checked)}, not the head {short(pull.sha or '')}" if checked \
             else f"on no head of {pull.head}"
-        held.append(f"check.merge passed {passed}: run epc worktree check {shlex.quote(pull.head)}")
+        held.append(f"check.merge passed {passed}: run `epc worktree check {shlex.quote(pull.head)}`")
     rounds = feature_rounds(session, pull)
     if not rounds:
-        return held + [f"no feature review round: record one: epc review record {item} {flags('feature')}"], rounds
+        return held + [f"no feature review round: run `epc review record {item} {flags('feature')}`"], rounds
     record = f"epc review record {item} {flags('feature', rounds)}"
     last = f"round {len(rounds)} of the feature review"
     left = defects_left(rounds)
     if left:
-        held.append(f"{last} holds defects {left_words(left)}: review the fixes in a round: {record}, or "
+        held.append(f"{last} holds defects {left_words(left)}: review the fixes in a round: run `{record}`, or "
                     + ruling_fix(item, len(rounds)))
     reviewed = last_heads(rounds).get(pull.repo.lower())
     if not pull.sha or not has_ref(primary, f"{pull.sha}^{{commit}}"):
-        held.append(f"{primary} holds no head of {pull.head}, {short(pull.sha or '')}: fetch it: "
-                    f"git -C {primary} fetch origin")
+        held.append(f"{primary} holds no head of {pull.head}, {short(pull.sha or '')}: run "
+                    f"`git -C {primary} fetch origin`")
     elif reviewed is None or not worktree.is_ancestor(primary, reviewed, pull.sha):
-        held.append(f"the head {short(pull.sha)} holds none of {last}'s range: review it in a round: {record}")
+        held.append(f"the head {short(pull.sha)} holds none of {last}'s range: run `{record}`")
     else:
         found = unreviewed(ws, pull, primary, reviewed)
         if found:
-            held.append(f"commits past {last}: {', '.join(found)}: review them in a round: {record}")
+            held.append(f"commits past {last}: {', '.join(found)}: run `{record}`")
     return held, rounds

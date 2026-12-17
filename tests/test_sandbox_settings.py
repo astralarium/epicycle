@@ -22,7 +22,7 @@ from test_epicycle import EPC, KIT_BIN, KitTest
 sys.path.insert(0, str(test_epicycle.ROOT / "lib"))
 from epicycle import harness  # noqa: E402
 
-UPGRADE = "epc lock: the installed epc holds no check lock; upgrade it: pipx upgrade epicycle"
+UPGRADE = "epc lock: the installed epc holds no check lock; run `pipx upgrade epicycle`"
 # Seconds a test waits for a turn it starts to hold the lock.
 HOLD_TIMEOUT = 30
 
@@ -206,7 +206,7 @@ class SandboxSettingsTest(KitTest):
         self.claude.write_text(json.dumps(data, indent=2) + "\n")
         self.codex.write_text('model = "own"\n')
         result = self.doctor(ok=False)
-        fix = "; epc install at the workspace root rewrites the harness\n"
+        fix = "; run `epc install` at the workspace root\n"
         self.assertIn(f"epc doctor: the harness's {harness.CLAUDE_SETTINGS} lacks the sandbox.filesystem.allowWrite "
                       f"entry {self.lock}{fix}", result.stderr)
         self.assertIn(f"epc doctor: the harness's {harness.CODEX_CONFIG} lacks the table [sandbox_workspace_write] "

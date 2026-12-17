@@ -221,7 +221,7 @@ class CloneTest(unittest.TestCase):
             with self.subTest(cwd=str(cwd.relative_to(self.outside)), args=args[1:]):
                 before = snapshot(ws)
                 self.assertRegex(self.refused(*args, cwd=cwd),
-                                 rf"^epc clone: .*; add the repo to (this one|it): epc repo add {re.escape(str(other))}\n$")
+                                 rf"^epc clone: .*; run `epc repo add {re.escape(str(other))}`( there| in that workspace)?\n$")
                 self.assertEqual(snapshot(ws), before)
 
     def test_epc_init_builds_an_empty_workspace_with_its_pin_and_harness(self):
@@ -261,7 +261,7 @@ class CloneTest(unittest.TestCase):
     def test_epc_clone_of_several_urls_without_dir_refuses(self):
         app, lib = self.pinned(), self.remote(name="lib")
         self.assertEqual(self.refused(app, lib), f"epc clone: takes --dir <dir> with several repos: the workspace's "
-                                                 f"folder; epc clone {app} {lib} --dir <dir>\n")
+                                                 f"folder; run `epc clone {app} {lib} --dir <dir>`\n")
         self.assertEqual(list(self.outside.iterdir()), [])
 
     def test_epc_clone_whose_pin_cannot_be_resolved_leaves_nothing_behind(self):
@@ -359,8 +359,7 @@ class ForkCloneTest(unittest.TestCase):
         self.assertEqual(self.refused("--fork", upstream, "--dir", "ws"),
                          f"epc clone: {ws} holds lib from {self.github}/alice/lib.git listing no upstream; where it is "
                          f"the fork of {upstream}, set repos.lib.remotes.upstream to {upstream} in "
-                         f"{ws / 'epicycle.json'}, then run epc sync; else name the new repo: "
-                         f"epc repo add --fork up-lib={upstream}\n")
+                         f"{ws / 'epicycle.json'}, then run `epc sync`; else run `epc repo add --fork up-lib={upstream}`\n")
         self.assertEqual((ws / "epicycle.json").read_text(), before)
 
 

@@ -320,7 +320,7 @@ class RefusalTest(AgentCase):
         (self.user_config / "agent.json").write_text("{nope")
         run = self.epc("-R", REPO, ok=False)
         self.assertIn(str(self.user_config / "agent.json"), run.stderr)
-        self.assertIn("fix its JSON, or delete it and run epc agent setup", run.stderr)
+        self.assertIn("fix its JSON, or delete the file and run `epc agent setup`", run.stderr)
 
     def test_epc_agent_token_names_the_keys_path_or_epicycle_app_key_where_openssl_cannot_sign(self):
         self.host.app(installed=[REPO])
@@ -377,12 +377,12 @@ class MissingAppTest(AgentCase):
         config_file = self.user_config / "agent.json"
         field = ws.resolve() / "epicycle.json"
         sources = (("the user's config", self.scratch, {}, f"the app in {config_file}; correct its app and key, "
-                    "or delete it and run epc agent setup"),
+                    "or delete the file and run `epc agent setup`"),
                    ("the workspace's agent field", ws, {}, f"the app in the agent field of {field}; correct that "
-                    "field, or run epc agent setup and set the field to the new app"),
+                    "field, or run `epc agent setup` and set the field to the new app"),
                    ("the environment", self.scratch, {"EPICYCLE_APP": "1", "EPICYCLE_APP_KEY": self.key.read_text()},
                     "the app in EPICYCLE_APP; set EPICYCLE_APP and EPICYCLE_APP_KEY to an existing app's, or run "
-                    "epc agent setup and set them to the new app's"))
+                    "`epc agent setup` and set both to the new app's"))
         self.configure()
         for label, cwd, env, said in sources:
             with self.subTest(source=label):
@@ -726,7 +726,7 @@ class ShimTest(AgentCase):
                 self.assertEqual(run.returncode, 1)
                 self.assertEqual(run.stdout, "")
                 self.assertEqual(run.stderr, f"epc gh shim: the agents' app agents is not installed on {repo}; "
-                                             f"install it at {agent.install_page('agents')}\n")
+                                             f"install the app at {agent.install_page('agents')}\n")
 
 
 class Form(html.parser.HTMLParser):
@@ -865,7 +865,7 @@ class SetupTest(AgentCase):
         self.assertIn(f"Your default app stays the one in {self.user_config / 'agent.json'}.", out)
         self.assertIn(f'To use this app in a workspace, add "agent": {{"app": 9, "key": "{key}"}} to its epicycle.json.',
                       out)
-        self.assertIn("To use it in a cloud environment, set the secrets EPICYCLE_APP=9 and EPICYCLE_APP_KEY to the "
+        self.assertIn("To use this app in a cloud environment, set the secrets EPICYCLE_APP=9 and EPICYCLE_APP_KEY to the "
                       "key's text.", out)
         self.assertNotIn("Set as your default app", out)
 
@@ -890,7 +890,7 @@ class SetupTest(AgentCase):
         self.host.conversion("code1", 9, "carol-epicycle", PEM)
         _, err, _, _ = self.setup(state="forged", ok=False)
         self.assertIn("state", err)
-        self.assertIn("run epc agent setup again", err)
+        self.assertIn("run `epc agent setup` again", err)
         self.assertEqual(self.host.writes, [])
         self.assertFalse(self.user_config.exists())
 
@@ -908,13 +908,13 @@ class SetupTest(AgentCase):
                 self.host.conversion("code1", 66, "carol-epicycle", PEM)
                 self.host.refuse(CONVERSION, 422 if case == "conversion" else None)
                 _, err, _, _ = self.setup(ok=False, **options)
-                self.assertTrue(err.rstrip().endswith("; run epc agent setup again"), err)
+                self.assertTrue(err.rstrip().endswith("; run `epc agent setup` again"), err)
                 self.assertNotIn("delete the app", err)
 
     def test_epc_agent_setup_refused_after_the_conversion_names_the_app_to_delete_then_the_rerun(self):
         self.host.conversion("code1", 66, "mallory-app", PEM, owner="mallory")
         _, err, _, _ = self.setup(ok=False)
-        self.assertIn("; delete the app at https://github.com/settings/apps/mallory-app, then run epc agent setup "
+        self.assertIn("; delete the app at https://github.com/settings/apps/mallory-app, then run `epc agent setup` "
                       "again", err)
 
     def test_epc_agent_setup_refused_for_an_unreadable_conversion_answer_names_the_app_to_delete_then_the_rerun(
@@ -927,7 +927,7 @@ class SetupTest(AgentCase):
                 self.host.server.posts[CONVERSION] = lambda data, body=body: (201, body)
                 _, err, _, _ = self.setup(ok=False)
                 self.assertIn("the host's answer to the conversion is unreadable; delete the app", err)
-                self.assertIn(f"{page} run epc agent setup again", err)
+                self.assertIn(f"{page} run `epc agent setup` again", err)
                 self.assertFalse(self.user_config.exists())
 
     def test_epc_agent_setup_refused_for_an_unread_conversion_answer_names_the_app_to_delete_if_any_then_the_rerun(
@@ -946,8 +946,8 @@ class SetupTest(AgentCase):
         with mock.patch.object(Handler, "answer", answer):
             _, err, _, _ = self.setup(ok=False)
         self.assertIn("the host's answer to the conversion went unread: ", err)
-        self.assertIn("; delete the app GitHub created, if any, at https://github.com/settings/apps, then run epc "
-                      "agent setup again", err)
+        self.assertIn("; delete the app GitHub created, if any, at https://github.com/settings/apps, then run `epc "
+                      "agent setup` again", err)
         self.assertFalse(self.user_config.exists())
 
     def test_epc_agent_setup_opens_the_apps_install_page_and_prints_its_url(self):
@@ -955,7 +955,7 @@ class SetupTest(AgentCase):
         out, _, _, _ = self.setup()
         install = "https://github.com/apps/carol-epicycle/installations/new"
         self.assertEqual(self.opened_urls(), [self.page, install])
-        self.assertIn(f"Install it on the workspace's repos: {install}\n", out)
+        self.assertIn(f"Install the app on the workspace's repos: {install}\n", out)
 
 
 if __name__ == "__main__":

@@ -39,7 +39,7 @@ BUILD_TOOLS = {"build": None, "setuptools": 77, "setuptools-scm": 8}
 
 
 # The remedy the launcher names for a workspace pin that cannot run.
-REPIN = "pin the workspace to a release that runs, at its root: epc --kit <version> install <version>"
+REPIN = "run `epc --kit <version> install <version>` at the workspace root, naming a release that runs"
 
 # The build output .gitignore ignores, which a local build or editable install leaves behind.
 BUILD_OUTPUT = ("__pycache__", "build", "dist", "*.egg-info")
@@ -232,7 +232,7 @@ class BootstrapTest(unittest.TestCase):
         project = checkout(self.dir / "project", pin=("v0.9.0", COMMITS["v0.9.0"]))
         self.offline()
         self.assertEqual(self.refused("hook", "pre-commit", cwd=project / "src"),
-                         "epc: runs inside a workspace; make one of this checkout: epc convert\n")
+                         "epc: runs inside a workspace; run `epc convert`\n")
 
     def test_epc_hook_in_a_linked_worktree_outside_its_primarys_workspace_refuses_without_the_network_naming_epc_convert_worktrees(self):
         ws = workspace(self.dir / "ws", "v0.9.0", pin=("v0.9.0", COMMITS["v0.9.0"]))
@@ -240,7 +240,7 @@ class BootstrapTest(unittest.TestCase):
         git("worktree", "add", "-q", "-b", "fix/b", beside, cwd=ws / "main" / "app")
         self.offline()
         self.assertEqual(self.refused("hook", "pre-commit", cwd=beside),
-                         f"epc: runs inside a workspace; move this worktree into its workspace: epc convert --worktrees {ws}\n")
+                         f"epc: runs inside a workspace; run `epc convert --worktrees {ws}`\n")
 
     def test_a_workspace_field_unknown_to_the_launcher_still_runs_the_pinned_version(self):
         ws = workspace(self.dir / "ws", "v0.9.0")
