@@ -273,7 +273,7 @@ def feature_issue(ws, repo, number, bare=True, command="worktree add", closed=Fa
                               "`epc task add <n> --title <title>`") from None
             raise Failure(f"{own} holds no issue {number}: name the feature issue, or run "
                           f"`epc {command} <owner>/<repo>#{number}`") from None
-        again = rerun or (f"epc {command} <owner>/<repo>#{number}" if command else None)
+        again = rerun or (f"epc {command} {number if bare else f'{own}#{number}'}" if command else None)
         raise Unread(f"{own}#{number} went unread: {error}; run " + (f"`{again}`" if again else "the command")
                      + " again once the host answers", f"{own}#{number}", str(error), host=True) from None
     if not trusted:

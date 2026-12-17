@@ -3,6 +3,7 @@ marked comment on the item holding what it reviews, against a stub GitHub API on
 
 import json
 import re
+import shlex
 import subprocess
 import sys
 
@@ -590,6 +591,13 @@ class TaskRecordTest(ReviewCase):
 
     def comment_posts(self):
         return [path for path, _ in self.host.writes if path == f"/repos/{REPO}/issues/12/comments"]
+
+    def test_epc_review_record_of_a_task_whose_feature_issue_goes_unread_names_the_whole_record_command_to_run_again(self):
+        path = self.file("task-2", FINDINGS)
+        run = self.epc("review", "record", "repo#12.2", "--md", path, ok=False,
+                       env={"EPICYCLE_GITHUB_API": "http://127.0.0.1:1"})
+        self.assertEqual(run.returncode, 1)
+        self.assertIn(f"run `epc review record 'repo#12.2' --md {shlex.quote(path)}` again once the host answers", run.stderr)
 
     def test_epc_review_record_writes_the_rounds_of_two_tasks_of_one_feature_into_one_comment_on_the_feature_issue(
             self):

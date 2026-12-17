@@ -1082,8 +1082,8 @@ def base_lines(worktrees, linked):
         base, start = found
         primary = shlex.quote(str(tree.primary))
         out.append(f"the feature {tree.branch} of {tree.name}: base {base}, start {start[:12]}; run "
-                   f"`git -C {shlex.quote(str(primary))} config {shlex.quote(key)} {shlex.quote(base)} && "
-                   f"git -C {shlex.quote(str(primary))} config {shlex.quote(f'branch.{tree.branch}.{worktree.START_KEY}')} {start}`")
+                   f"`git -C {primary} config {shlex.quote(key)} {shlex.quote(base)} && "
+                   f"git -C {primary} config {shlex.quote(f'branch.{tree.branch}.{worktree.START_KEY}')} {start}`")
     return out
 
 

@@ -515,8 +515,10 @@ def pr_body(item, path, topic=None, repo_option=None, cwd=".", out=sys.stdout):
         lines = review_lines(rounds, review.documented(session, pull, rounds, cwd))
         written = session.edit_body(repo, number, Edit(pull.reference, sections, lines, topic))
     except provider.HostError as error:
-        raise Failure(f"{error}; run `epc pr body {shlex.join([item, *(['-R', repo_option] if repo_option else [])])} "
-                      f"--file {shlex.quote(str(path))}` again once the host answers") from None
+        again = shlex.join(["epc", "pr", "body", item, "--file", str(path),
+                            *(["--topic", topic] if topic is not None else []),
+                            *(["-R", repo_option] if repo_option else [])])
+        raise Failure(f"{error}; run `{again}` again once the host answers") from None
     parts = [*sections.names(), review_words(rounds)]
     print(f"{pull.reference} {'wrote' if written else 'already holds'}: {', '.join(parts)}", file=out)
     return 0
@@ -598,7 +600,8 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
         if checks.verdict == "pending" and not guarded:
             held.append(f"checks pending: {provider.listed(running) if running else checks.described()}")
         if held:
-            raise Failure(f"{details.reference} stays as it is: {'; '.join(held)}; run `{shlex.join(["epc", "pr", "ready", item, *(["-R", repo_option] if repo_option else [])])}` "
+            again = shlex.join(["epc", "pr", "ready", item, *(["-R", repo_option] if repo_option else [])])
+            raise Failure(f"{details.reference} stays as it is: {'; '.join(held)}; run `{again}` "
                           "again once these clear")
         if guarded:
             print(f"{details.reference} checks pending ({provider.listed(running)}), each required by "

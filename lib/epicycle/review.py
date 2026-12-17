@@ -527,14 +527,14 @@ def landed(review):
         raise Failure(str(error)) from None
 
 
-def task_review(ws, task, branch, ranged):
+def task_review(ws, task, branch, ranged, again=None):
     """The Review of task, read from its feature issue, and where ranged its open line and task
-    branch."""
+    branch. again: the command a failed read names to run again."""
     repo = worktree.task_repo_named(ws, task)
     if layout.task_issue(task) == 0:
         raise Failure(patch_refusal(task, branch))
     session, issue, titled = tracking.feature_issue(ws, repo, layout.task_issue(task), command=None,
-                                                    rerun=f"epc review record {task}")
+                                                    rerun=again or f"epc review record {task}")
     tasks.titled_refusal(issue, task, titled, branch)
     fix = tracking.fix_item(ws, issue)
     review = Review(session, issue, task, task, task=task, branch=titled, fix=fix, sources=[issue],
@@ -707,9 +707,9 @@ def item_flags(ws, item, cwd):
     return flags(review.key, data["rounds"] if data else ())
 
 
-def located(ws, item, branch, cwd, ranged):
+def located(ws, item, branch, cwd, ranged, again=None):
     if TASK.fullmatch(item):
-        return task_review(ws, item, branch, ranged)
+        return task_review(ws, item, branch, ranged, again)
     if branch is not None:
         raise Failure(f"<branch> names a patch's task alone; run "
                       f"`epc review record {item} {item_flags(ws, item, cwd)}`")
@@ -755,7 +755,7 @@ def record(item, outputs=(), files=(), branch=None, round_number=None, cwd=None,
     ruled = rulings(files) if round_number is not None else None
     found = None if ruled is not None else [finding for size, path in outputs for finding in findings(size, path)]
     try:
-        review = located(ws, item, branch, cwd, ranged=ruled is None)
+        review = located(ws, item, branch, cwd, ranged=ruled is None, again=again)
         with locked(review):
             return recorded(ws, review, outputs, files, found, ruled, round_number, out, again)
     except provider.HostError as error:
