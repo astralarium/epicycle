@@ -2,6 +2,7 @@
 bin/epc header as each command's -h, and refusals of one line."""
 
 import re
+import shutil
 import subprocess
 import sys
 import unittest
@@ -532,6 +533,24 @@ class UnmanagedTermTest(unittest.TestCase):
                  or word in path.read_text(encoding="utf-8", errors="replace").replace(self._testMethodName, "").lower()]
         self.assertEqual(named, [])
 
+
+
+class OldestPythonTest(unittest.TestCase):
+    """The kit's Python sources against each Python before 3.12 on the PATH."""
+
+    def test_every_python_source_of_the_kit_parses_under_each_python_from_3_9_to_3_11_on_the_path(self):
+        tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+        sources = [str(ROOT / name) for name in tracked if name.endswith(".py")
+                   or (ROOT / name).is_file() and (ROOT / name).read_bytes().startswith(b"#!") and
+                   b"python" in (ROOT / name).read_bytes().split(b"\n", 1)[0]]
+        found = [python for python in (shutil.which(f"python3.{minor}") for minor in (9, 10, 11)) if python]
+        if not found:
+            self.skipTest("no Python from 3.9 to 3.11 on the PATH")
+        parse = "import ast, sys\nfor path in sys.argv[1:]:\n    ast.parse(open(path, encoding='utf-8').read(), path)\n"
+        for python in found:
+            with self.subTest(python=python):
+                run = subprocess.run([python, "-I", "-c", parse, *sources], capture_output=True, text=True)
+                self.assertEqual(run.returncode, 0, run.stderr)
 
 if __name__ == "__main__":
     unittest.main()

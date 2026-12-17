@@ -29,6 +29,7 @@ checkout. A failure is reported and the rest runs, the failures closing the run 
 line, exiting 1, with the fixes they name; a refused folder stays.
 """
 
+import shlex
 import shutil
 import subprocess
 import sys
@@ -77,8 +78,8 @@ def update_primary(primary):
     upstream = subprocess.run(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
                               cwd=primary, capture_output=True, text=True, env=config.project_env())
     if upstream.returncode != 0:
-        return [f"the primary checkout {primary} tracks no branch; set the branch it tracks: "
-                f"git -C {primary} branch --set-upstream-to origin/<default branch>"]
+        return [f"the primary checkout {primary} tracks no branch; run "
+                f"`git -C {shlex.quote(str(primary))} branch --set-upstream-to origin/<default branch>`"]
     try:
         before = git("rev-parse", "HEAD", cwd=primary)
         git("merge", "-q", "--ff-only", "@{upstream}", cwd=primary)
@@ -106,13 +107,13 @@ def sync_fork(ws, repo, primary, sessions):
     host, fork = provider.provider(config.origin(entry))
     if host is None:
         return failed
-    branch, fix = None, f"sync it on the fork's page on {host.name}"
+    branch, fix = None, f"sync the fork on its page on {host.name}"
     try:
         if host.name not in sessions:
             sessions[host.name] = provider.session_of(host)
         branch = sessions[host.name].default_branch(fork)
         if not branch:
-            print(f"epc: kept the fork {fork} unsynced with upstream: the host names no default branch of it; {fix}")
+            print(f"epc: kept the fork {fork} unsynced with upstream: the host names no default branch for the fork; {fix}")
             return failed
         sessions[host.name].sync_fork(fork, branch)
     except provider.HostError as error:
@@ -134,8 +135,8 @@ def unstarted(primary, repo, branch):
                                                                    cwd=primary) == start:
         return f"{branch} of {repo} sits at its start commit: a fresh feature stays"
     if worktree.has_origin(primary) and worktree.branch_config(primary, branch, "remote") is None:
-        return f"{branch} of {repo} tracks no branch of origin: a fresh feature stays; push it with -u origin, " \
-               f"or remove it: epc worktree remove {branch}"
+        return f"{branch} of {repo} tracks no branch of origin: a fresh feature stays; run `git push -u origin " \
+               f"{branch}`, or run `epc worktree remove {branch}`"
     return None
 
 
@@ -270,7 +271,7 @@ def clone_missing(ws):
         if (primary / ".git").exists():
             continue
         if primary.exists() or primary.is_symlink():
-            failed.append(f"{primary} exists and holds no checkout of {repo}; move it aside, then rerun epc sync")
+            failed.append(f"{primary} exists and holds no checkout of {repo}; move it aside, then run `epc sync` again")
             continue
         primary.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -312,7 +313,7 @@ def block_failures(ws, primaries):
         own = launcher.is_own_kit(primary)
         kit = primary if own else lambda: check.pinned_blocks(ws, launcher.read_pin(primary)[0])
         fix = "copy the block's text from blocks/ between its markers" if own \
-            else f"epc install in a task worktree of {repo} fills it from the kit"
+            else f"run `epc install` in a task worktree of {repo}"
         try:
             problems = check.verification(primary, kit)
         except config.ConfigError as error:
@@ -341,7 +342,7 @@ def match_remotes(ws, repo, primary):
                   f"{url}; kept both: set the one you mean")
     for name in held:
         if name not in listed:
-            print(f"epc: the remote {name} of {primary} is missing from the workspace's {layout.CONFIG}; kept it")
+            print(f"epc: the remote {name} of {primary} is missing from the workspace's {layout.CONFIG}; kept the remote")
     return failed
 
 
@@ -349,7 +350,7 @@ def unlisted_checkouts(ws):
     """Reports each checkout in the primary folder the workspace's config omits, keeping it."""
     for folder in layout.subfolders(ws.root / layout.PRIMARY):
         if folder.name not in ws.repos and (folder / ".git").exists():
-            print(f"epc: {folder} is a checkout the workspace's {layout.CONFIG} omits; kept it: list it under "
+            print(f"epc: {folder} is a checkout the workspace's {layout.CONFIG} omits; kept the checkout: list it under "
                   "repos, or move it out")
 
 
@@ -367,8 +368,8 @@ def merged_epics(session, ws, branches):
                              if pull.state == "merged" and session.trusted(pull.repo, pull.author)), None)
                 held = pull and tracking.epic_of(session, pull)
             except provider.HostError as error:
-                failed.append(f"the epic of {branch} of {own} went unread: {error}; refresh it: "
-                              "epc epic refresh <epic>")
+                failed.append(f"the epic of {branch} of {own} went unread: {error}; run "
+                              "`epc epic refresh <epic>`")
                 continue
             if held:
                 found.append(held)

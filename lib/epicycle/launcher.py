@@ -81,13 +81,13 @@ stderr and exit status 75, the command unrun. The lock: lock/check and lock/hold
 EPICYCLE_CACHE, else of $XDG_CACHE_HOME/epicycle, else of ~/.cache/epicycle.
 
   -h  print this usage and run no command"""
-LOCK_UNKNOWN = ("epc lock: unknown option {option}, -h its one option; a later epc may add it: "
-                "pipx upgrade epicycle")
+LOCK_UNKNOWN = ("epc lock: unknown option {option}, -h its one option; a later epc may add the option: "
+                "run `pipx upgrade epicycle`")
 LOCK_TAKES = "epc lock: takes -- and a command: epc lock [-h] -- <command> [<arguments>]"
 # The agent guard: any failure to run it blocks the command, exit 2.
 GUARD = "guard"
 # The guard's warning on a workspace config error, which passes the command.
-GUARD_WARNING = "epc guard: {error}; the guard passes until it is fixed"
+GUARD_WARNING = "epc guard: {error}; the guard passes until the error is fixed"
 # Commands the newest release runs.
 NEWEST = ("setup", "init", "clone", "convert")
 RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
@@ -98,8 +98,8 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 # or moves to.
 INSTALLER = "EPICYCLE_INSTALLER"
 # The refusal of a workspace pin that cannot run.
-REPIN = "pin the workspace to a release that runs, at its root: epc --kit <version> install <version>"
-CONVERT = "runs inside a workspace; make one of this checkout: epc convert"
+REPIN = "run `epc --kit <version> install <version>` at the workspace root, naming a release that runs"
+CONVERT = "runs inside a workspace; run `epc convert`"
 
 
 class Failure(Exception):
@@ -377,11 +377,11 @@ def pinned_tree(workspace):
     if workspace.version == layout.MAIN:
         return kit_primary(workspace)
     if not workspace.version:
-        raise Failure(f"{workspace.root / layout.CONFIG} pins no version; epc install at the workspace root pins it")
+        raise Failure(f"{workspace.root / layout.CONFIG} pins no version; run `epc install` at the workspace root")
     tree = version_tree(workspace.root, workspace.version)
     if tree is None:
         raise Failure(f"the workspace's version folder {Path(workspace.root) / layout.VERSIONS / workspace.version} "
-                      "is missing; epc install at the workspace root fetches it")
+                      "is missing; run `epc install` at the workspace root")
     return tree
 
 
@@ -416,7 +416,7 @@ def outside_refusal(checkout):
     """The refusal of epc hook in the checkout at checkout, which no workspace holds: the convert
     moving it into its workspace for a linked worktree whose primary sits in one, else epc convert."""
     held = layout.stray_workspace(checkout) if checkout else None
-    return f"runs inside a workspace; move this worktree into its workspace: epc convert --worktrees {held}" \
+    return f"runs inside a workspace; run `epc convert --worktrees {held}`" \
         if held else CONVERT
 
 

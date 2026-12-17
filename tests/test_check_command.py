@@ -155,13 +155,13 @@ class CheckCommandTest(TurnCase):
         outside = self.dir / "nowhere"
         outside.mkdir()
         result = self.epc_check(cwd=outside, ok=False)
-        self.assertEqual(result.stderr, "epc check: runs inside a git checkout; cd into one\n")
+        self.assertEqual(result.stderr, "epc check: runs inside a git checkout; cd into a checkout\n")
 
     def test_epc_check_in_a_checkout_outside_a_workspace_holding_no_epicycle_json_refuses_in_one_line(self):
         path = self.standalone()
         result = self.epc_check(cwd=path, ok=False)
         self.assertEqual(result.stderr, f"epc check: {path.resolve()} holds no epicycle.json, and no workspace lists "
-                                        "it; make a workspace of it: epc convert\n")
+                                        "this checkout; run `epc convert`\n")
 
     def test_epc_check_in_a_worktree_outside_its_workspace_holding_no_epicycle_json_names_its_move_into_it(self):
         self.task_checkout(check="true")
@@ -169,8 +169,8 @@ class CheckCommandTest(TurnCase):
         git("worktree", "add", "-q", "-b", "stray", str(stray), cwd=self.ws / "main" / "plain")
         result = self.epc_check(cwd=stray, ok=False)
         self.assertEqual(result.stderr, f"epc check: {stray.resolve()} holds no epicycle.json, and no workspace holds "
-                                        "it; move this worktree into its workspace: epc convert --worktrees "
-                                        f"{self.ws.resolve()}\n")
+                                        "this checkout; run `epc convert --worktrees "
+                                        f"{self.ws.resolve()}`\n")
 
     def test_epc_check_prints_no_rename_hint(self):
         checkout = self.task_checkout(check="true")

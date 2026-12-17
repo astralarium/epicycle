@@ -190,6 +190,10 @@ messages, PR bodies and review comments. Fixtures and examples use generic names
 ## Code and tests
 
 Each script opens with a header: what it does, its usage, its environment.
+A message whose fix is a command reads: run `<command>`, with the context the command alone loses
+(a place, a condition, an actor, a later step) beside the command; several commands read: run `a`, then `b`;
+a rerun reads: run `<command>` again.
+A message names the folder, line, section, key or file it means; no clause ends on "it".
 Commands need git, coreutils and python3's standard library, Python 3.9 and later; with the
 agents' app configured, also `openssl`.
 The workflow uses plain git where git does the job; kit commands exist for what git lacks.

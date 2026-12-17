@@ -607,7 +607,7 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stderr.strip(), "Blocked by epc guard: git reset --hard discards uncommitted "
                                                 "work in the primary checkout; commit work in a task worktree: "
-                                                "epc task start <task> (AGENTS.md, Git).")
+                                                "run `epc task start <task>` (AGENTS.md, Git).")
 
 
 class RuleTest(unittest.TestCase):
@@ -849,7 +849,7 @@ class RuleTest(unittest.TestCase):
                     self.assertEqual(result.returncode, 2, command)
                     self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
                     self.assertIn(f"{named} writes to the host, which takes the agents' app in ", result.stderr)
-                    self.assertIn("; run epc agent setup, or in a cloud environment set the secrets EPICYCLE_APP and "
+                    self.assertIn("; run `epc agent setup`, or in a cloud environment set the secrets EPICYCLE_APP and "
                                   "EPICYCLE_APP_KEY", result.stderr)
 
     def test_the_guard_passes_gh_pr_view_gh_issue_list_gh_api_get_gh_api_x_get_with_fields_gh_api_graphql_with_a_query_gh_search_gh_run_watch_gh_run_download_gh_release_download_gh_repo_clone_gh_browse_and_gh_auth_status_in_a_workspace_without_an_app(
@@ -899,7 +899,7 @@ class RuleTest(unittest.TestCase):
                     self.assertEqual(result.returncode, 2, command)
                     self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
                     self.assertIn("epc agent setup creates an app on the user's GitHub account; ask the user to "
-                                  "run it", result.stderr)
+                                  "run `epc agent setup`", result.stderr)
         self.assert_verdicts([(0, command, cwd) for cwd in (TASK, PLAIN) for command in (
             "epc agent setup -h", "epc agent token", "epc agent env", "epc setup", "epc --kit 1.2.0 agent token",
             "echo epc agent setup")])
@@ -917,18 +917,18 @@ class RuleTest(unittest.TestCase):
                     self.assertEqual(result.returncode, 2, command)
                     self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
                     self.assertIn(f"{run} makes and sets up a fork on the user's GitHub account with the user's "
-                                  f"token; ask the user to run it", result.stderr)
+                                  f"token; ask the user to run `{run}`", result.stderr)
         self.assert_verdicts([(0, command, cwd) for cwd in (TASK, PLAIN) for command in (
             f"epc repo add {url}", f"epc clone {url} --dir ws", "epc repo add --fork -h", "epc clone --fork --help",
             f"echo epc repo add --fork {url}")])
 
     def test_the_guard_blocks_gh_pr_view_comments_and_names_epc_pr_view(self):
         for cwd in self.checkouts():
-            self.assert_blocked_naming("gh pr view 12 --comments", cwd, "run epc pr view <n>")
+            self.assert_blocked_naming("gh pr view 12 --comments", cwd, "run `epc pr view <n>`")
 
     def test_the_guard_blocks_gh_issue_view_c_and_names_epc_issue_view(self):
         for cwd in self.checkouts():
-            self.assert_blocked_naming("gh issue view 7 -c", cwd, "run epc issue view <n>")
+            self.assert_blocked_naming("gh issue view 7 -c", cwd, "run `epc issue view <n>`")
 
     def test_the_guards_reasons_for_gh_pr_view_comments_and_gh_issue_view_comments_name_the_trust_levels(self):
         for command in ("gh pr view 12 --comments", "gh issue view 7 --comments"):
@@ -945,7 +945,7 @@ class RuleTest(unittest.TestCase):
             for command in ("git checkout main", "git checkout -", "git checkout -b fix/x", "git checkout --detach"):
                 with self.subTest(command=command, cwd=str(cwd.relative_to(TMP))):
                     self.assert_blocked_naming(command, cwd, "changes the checkout's branch in ")
-                    self.assert_blocked_naming(command, cwd, "; run epc worktree add <branch>")
+                    self.assert_blocked_naming(command, cwd, "; run `epc worktree add <branch>`")
 
     def test_the_guard_blocks_git_switch_main_and_git_checkout_main_in_a_peer_naming_epc_worktree_add_branch_repo_repo(self):
         for peer in (FEATURE_PEER, TASK_PEER):
@@ -953,7 +953,7 @@ class RuleTest(unittest.TestCase):
                             "git checkout --detach", "git checkout -"):
                 with self.subTest(command=command, cwd=str(peer.relative_to(TMP))):
                     self.assert_blocked_naming(command, peer, "changes the checkout's branch in a peer; "
-                                                              "run epc worktree add <branch> --repo <repo> (")
+                                                              "run `epc worktree add <branch> --repo <repo>` (")
 
     def test_the_guard_passes_git_checkout_main_in_a_task_worktree(self):
         self.assert_verdicts([(0, "git checkout main", TASK), (0, "git checkout -b fix/x", TASK)])
@@ -966,16 +966,16 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_blocks_gh_pr_ready_12_and_passes_gh_pr_ready_12_undo(self):
         self.assert_blocked_naming("gh pr ready 12", TASK, "gh pr ready marks a pull request ready in a task worktree; "
-                                                           "run epc pr ready <n>")
+                                                           "run `epc pr ready <n>`")
         self.assert_verdicts([(0, "gh pr ready 12 --undo", cwd) for cwd in self.checkouts()])
 
     def test_the_guard_blocks_gh_pr_review_approve_and_gh_pr_review_a_in_every_checkout_naming_the_approval_as_the_users_and_epc_pr_ready(self):
         self.assert_blocked_naming("gh pr review 12 --approve", TASK,
                                    "gh pr review --approve approves a pull request in a task worktree; "
-                                   "the approval is the user's: epc pr ready <n>")
+                                   "the approval is the user's; run `epc pr ready <n>`")
         self.assert_blocked_naming("gh pr review -a 12", MAIN,
                                    "gh pr review -a approves a pull request in the primary checkout; "
-                                   "the approval is the user's: epc pr ready <n>")
+                                   "the approval is the user's; run `epc pr ready <n>`")
         self.assert_verdicts([(2, command, cwd) for cwd in self.checkouts()
                               for command in ("gh pr review 12 --approve", "gh pr review -a 12",
                                               "gh pr review --approve -b lgtm", "gh -R o/r pr review 12 -a",
@@ -1010,10 +1010,10 @@ class RuleTest(unittest.TestCase):
     def test_the_guard_blocks_a_gh_api_approval_of_a_pull_request_in_every_checkout_naming_epc_pr_ready(self):
         self.assert_blocked_naming("gh api repos/o/r/pulls/12/reviews -f event=APPROVE", TASK,
                                    "gh api repos/o/r/pulls/12/reviews approves a pull request in a task worktree; "
-                                   "the approval is the user's: epc pr ready <n>")
+                                   "the approval is the user's; run `epc pr ready <n>`")
         self.assert_blocked_naming("gh api -X POST /repos/{owner}/{repo}/pulls/12/reviews/9/events -F event=approve",
                                    SITE, "gh api /repos/{owner}/{repo}/pulls/12/reviews/9/events approves a pull "
-                                         "request in the primary checkout; the approval is the user's: epc pr ready <n>")
+                                         "request in the primary checkout; the approval is the user's; run `epc pr ready <n>`")
         self.assert_verdicts([(2, command, cwd) for cwd in (*self.checkouts(), WS, SITE, BARE) for command in (
             "gh api repos/o/r/pulls/12/reviews -f event=APPROVE",
             "gh api /repos/o/r/pulls/12/reviews -f body=ok -f event=Approve",
@@ -1026,7 +1026,7 @@ class RuleTest(unittest.TestCase):
     def test_the_guard_blocks_a_gh_api_merge_of_a_pull_request_in_every_checkout_naming_epc_pr_ready(self):
         self.assert_blocked_naming("gh api -X PUT repos/o/r/pulls/12/merge", MAIN,
                                    "gh api repos/o/r/pulls/12/merge merges a pull request in the primary checkout; "
-                                   "the merge is the user's: epc pr ready <n>")
+                                   "the merge is the user's; run `epc pr ready <n>`")
         self.assert_blocked_naming("gh api /repos/{owner}/{repo}/pulls/12/merge -f merge_method=squash", BARE,
                                    "gh api /repos/{owner}/{repo}/pulls/12/merge merges a pull request in ")
         self.assert_verdicts([(2, command, cwd) for cwd in (*self.checkouts(), WS, SITE, BARE) for command in (
@@ -1039,12 +1039,12 @@ class RuleTest(unittest.TestCase):
         for query, named in (
                 ('mutation { addPullRequestReview(input: {pullRequestId: "P", event: APPROVE}) { clientMutationId } }',
                  "gh api graphql addPullRequestReview approves a pull request in a task worktree; "
-                 "the approval is the user's: epc pr ready <n>"),
+                 "the approval is the user's; run `epc pr ready <n>`"),
                 ('mutation M { submitPullRequestReview(input: {pullRequestReviewId: "R", event: APPROVE}) { '
                  'clientMutationId } }', "gh api graphql submitPullRequestReview approves a pull request in "),
                 ('mutation { mergePullRequest(input: {pullRequestId: "P"}) { clientMutationId } }',
                  "gh api graphql mergePullRequest merges a pull request in a task worktree; "
-                 "the merge is the user's: epc pr ready <n>"),
+                 "the merge is the user's; run `epc pr ready <n>`"),
                 ('mutation { enablePullRequestAutoMerge(input: {pullRequestId: "P", mergeMethod: SQUASH}) { '
                  'clientMutationId } }', "gh api graphql enablePullRequestAutoMerge merges a pull request in ")):
             with self.subTest(query=query):
@@ -1105,7 +1105,7 @@ class RuleTest(unittest.TestCase):
                  'mergePullRequest"""}) { clientMutationId } }', ""))])
 
     def test_the_guard_blocks_gh_pr_create_t_x_b_y_and_passes_gh_pr_create_draft_t_x_and_gh_pr_create_d_b_d(self):
-        self.assert_blocked_naming("gh pr create -t x -b y", FEATURE, "add --draft; epc pr ready <n> marks it ready")
+        self.assert_blocked_naming("gh pr create -t x -b y", FEATURE, "add --draft; `epc pr ready <n>` marks the PR ready")
         self.assert_verdicts([(2, 'gh pr create -t "-d" -b y', MAIN), (2, "gh pr create --body --draft", MAIN)]
                              + [(0, command, cwd) for cwd in self.checkouts()
                                 for command in ("gh pr create --draft -t x", 'gh pr create -d -b "-d"')])
@@ -1113,14 +1113,14 @@ class RuleTest(unittest.TestCase):
     def test_the_guard_blocks_gh_pr_view_12_json_title_comments_and_gh_issue_view_3_json_latest_reviews_and_passes_gh_pr_view_12_json_title_body(self):
         self.assert_blocked_naming("gh pr view 12 --json title,comments", MAIN,
                                    "gh pr view --json comments shows comments without their authors' trust levels")
-        self.assert_blocked_naming("gh issue view 3 --json latestReviews", TASK, "run epc issue view <n>")
+        self.assert_blocked_naming("gh issue view 3 --json latestReviews", TASK, "run `epc issue view <n>`")
         self.assert_verdicts([(0, "gh pr view 12 --json title,body", cwd) for cwd in self.checkouts()])
 
     def test_the_guard_blocks_git_worktree_remove_force_of_a_task_worktree_naming_epc_worktree_remove(self):
         self.assert_blocked_naming(f"git worktree remove --force {TASK}", MAIN,
                                    "git worktree remove --force of a task worktree discards the removed checkout's "
-                                   "uncommitted work in the primary checkout; run epc worktree remove <branch> or "
-                                   "<task>")
+                                   "uncommitted work in the primary checkout; run `epc worktree remove <branch>` or "
+                                   "`epc worktree remove <task>`")
 
     def test_the_guard_blocks_git_worktree_remove_force_of_a_workspace_checkout_and_passes_one_outside_the_workspace_and_one_without_force(self):
         self.assert_verdicts([(2, "git worktree remove -f ../../.tasks/epic-01-data/1/app", MAIN),
@@ -1133,24 +1133,24 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_blocks_git_commit_in_the_primary_checkout_naming_epc_task_start_task(self):
         self.assert_blocked_naming("git commit -m x", MAIN, "git commit adds a commit in the primary checkout; "
-                                                            "run epc task start <task>")
+                                                            "run `epc task start <task>`")
 
     def test_the_guard_blocks_git_stash_in_the_primary_checkout_naming_epc_task_start_task(self):
         self.assert_blocked_naming("git stash", MAIN, "git stash uses the one stash list every worktree shares in the "
                                                       "primary checkout; commit work in a task worktree: "
-                                                      "epc task start <task>")
+                                                      "run `epc task start <task>`")
 
     def test_the_guard_blocks_git_pull_in_the_primary_checkout_naming_git_pull_ff_only_and_in_a_feature_worktree_naming_epc_worktree_merge(self):
-        self.assert_blocked_naming("git pull", MAIN, "in the primary checkout; run git pull --ff-only")
-        self.assert_blocked_naming("git pull", FEATURE, "in a feature worktree; run epc worktree merge <feature> [<base>]")
+        self.assert_blocked_naming("git pull", MAIN, "in the primary checkout; run `git pull --ff-only`")
+        self.assert_blocked_naming("git pull", FEATURE, "in a feature worktree; run `epc worktree merge <feature> [<base>]`")
 
     def test_the_guard_blocks_git_pull_in_a_peer_naming_epc_worktree_add_branch_repo_repo(self):
         for command in ("git pull", "git rebase main", "git merge main"):
             with self.subTest(command=command):
-                self.assert_blocked_naming(command, FEATURE_PEER, "in a peer; run epc worktree add <branch> --repo <repo>")
+                self.assert_blocked_naming(command, FEATURE_PEER, "in a peer; run `epc worktree add <branch> --repo <repo>`")
 
     def test_the_guard_blocks_git_checkout_main_in_the_primary_checkout_naming_epc_worktree_add_branch_alone(self):
-        self.assert_blocked_naming("git checkout main", MAIN, "in the primary checkout; run epc worktree add <branch> "
+        self.assert_blocked_naming("git checkout main", MAIN, "in the primary checkout; run `epc worktree add <branch>` "
                                                               "(AGENTS.md")
 
     def test_the_guard_blocks_git_stash_in_a_task_worktree_naming_a_commit_on_its_branch(self):
@@ -1170,7 +1170,7 @@ class RuleTest(unittest.TestCase):
                                                              "the files are the user's to delete (")
 
     def test_the_guard_blocks_git_clean_f_in_the_primary_checkout_naming_git_clean_n(self):
-        self.assert_blocked_naming("git clean -f", MAIN, "in the primary checkout; list the files with git clean -n (")
+        self.assert_blocked_naming("git clean -f", MAIN, "in the primary checkout; run `git clean -n` to list the files (")
 
     def test_the_guard_blocks_git_stash_in_a_peer_naming_the_peers_uncommitted_work_as_the_users_to_discard(self):
         for peer in (FEATURE_PEER, TASK_PEER):
@@ -1187,8 +1187,8 @@ class RuleTest(unittest.TestCase):
                                                               "to discard (")
 
     def test_the_guard_blocks_git_merge_feat_x_in_the_primary_checkout_naming_epc_pr_ready_n(self):
-        self.assert_blocked_naming("git merge feat/x", MAIN, "in the primary checkout; the merge is the user's: "
-                                                             "epc pr ready <n>")
+        self.assert_blocked_naming("git merge feat/x", MAIN, "in the primary checkout; the merge is the user's; "
+                                                             "run `epc pr ready <n>`")
 
     def test_the_guard_blocks_git_pull_rebase_in_the_primary_checkout_as_rewriting_the_branch(self):
         for command in ("git pull --rebase", "git pull -r origin main", "git pull --rebase=merges"):
@@ -1220,7 +1220,7 @@ class RuleTest(unittest.TestCase):
                     self.assertEqual(result.returncode, 2, command)
                     self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
                     self.assertIn("epc doctor --fix changes repository settings on the host, the user's; ask the "
-                                  "user to run it in a terminal outside the agent session", result.stderr)
+                                  "user to run `epc doctor --fix` in a terminal outside the agent session", result.stderr)
 
     def test_the_guard_blocks_epc_doctor_fix_and_epc_doctor_fix_yes_in_every_checkout_naming_the_repository_settings_as_the_users_and_the_users_run_in_a_terminal_outside_the_agent_session(
             self):
@@ -1256,8 +1256,8 @@ class RuleTest(unittest.TestCase):
         for command in ("gh pr checkout 12", "gh co 12"):
             for cwd in self.checkouts():
                 self.assert_blocked_naming(
-                    command, cwd, "read the pull request with epc pr view <n> or gh pr diff <n>; take its feature over "
-                                  "with epc worktree add <branch> --take only at the user's word")
+                    command, cwd, "run `epc pr view <n>` or `gh pr diff <n>` to read the pull request; run "
+                                  "`epc worktree add <branch> --take` to take its feature over, only at the user's word")
 
     def test_the_conventions_block_lists_the_three_blocked_commands(self):
         block = (ROOT / "blocks" / "conventions.md").read_text()

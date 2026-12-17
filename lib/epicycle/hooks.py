@@ -92,8 +92,8 @@ def push_refusals(remote, refs, default):
             out.append(f"refusing an update of {protected} on {remote}: it is the remote's default branch; "
                        f"the user's override is `git push --no-verify`")
         elif remote_ref.startswith("refs/heads/task/"):
-            out.append(f"refusing {remote_ref} on {remote}: task branches stay local; land the task with "
-                       "epc task finish")
+            out.append(f"refusing {remote_ref} on {remote}: task branches stay local; run "
+                       "`epc task finish`")
         elif ZERO.fullmatch(local_sha):
             out.append(f"refusing to delete {remote_ref} on {remote}")
         elif not ZERO.fullmatch(remote_sha) and not is_ancestor(remote_sha, local_sha):
@@ -241,7 +241,7 @@ def shim_problems(root):
         folder = hooks_dir(root)
     except config.ConfigError as error:
         return [str(error)]
-    fix = "write the shims: epc install"
+    fix = "run `epc install`"
     out = []
     for name in NAMES:
         path = folder / name

@@ -331,8 +331,8 @@ class EpicycleTest(KitTest):
                 result = self.epc(clone, "install", "v0.10.0", ok=False)
                 self.assertEqual(result.stderr,
                                  f"epc install: {clone.resolve()} is no checkout of the workspace's repos: neither a primary "
-                                 "checkout nor a linked worktree of one; run epc in one, or at the workspace root "
-                                 "outside any checkout\n")
+                                 "checkout nor a linked worktree of one; run `epc` in a checkout of the workspace, or at the "
+                                 "workspace root outside any checkout\n")
                 self.assertEqual(((ws / "epicycle.json").read_bytes(), (clone / "epicycle.json").read_bytes()),
                                  before)
 
@@ -385,7 +385,7 @@ class EpicycleTest(KitTest):
             with self.subTest(command=command):
                 result = self.epc(path, command, ok=False)
                 self.assertEqual(result.stderr,
-                                 f"epc {command}: runs inside a workspace; make one of this checkout: epc convert\n")
+                                 f"epc {command}: runs inside a workspace; run `epc convert`\n")
         self.assertEqual(git("status", "--porcelain", cwd=path), "")
         self.assertEqual(sorted(p.name for p in (path / ".git" / "hooks").iterdir() if not p.name.endswith(".sample")), [])
 
@@ -433,8 +433,8 @@ class EpicycleTest(KitTest):
         shutil.rmtree(path.parent.parent / ".epicycle")
         folder = (path.parent.parent / ".epicycle" / "v0.9.0").resolve()
         result = self.epc(path, "doctor", ok=False)
-        for named in (f"the version folder {folder} is missing; epc install at the workspace root fetches it",
-                      f"main/consumer: the version folder {folder} is missing; epc install in the checkout fetches it"):
+        for named in (f"the version folder {folder} is missing; run `epc install` at the workspace root",
+                      f"main/consumer: the version folder {folder} is missing; run `epc install` in the checkout"):
             self.assertIn(f"epc doctor: {named}", result.stderr)
 
     def test_install_passes_and_doctor_names_the_locks_refusal_with_a_cache_that_cannot_be_written(self):
@@ -694,7 +694,7 @@ class EpicycleTest(KitTest):
         self.edit_config(path, version=KIT_FIRST, commit=KIT_FIRST)
         result = self.epc(path, "doctor", ok=False)
         self.assertIn(f"epc doctor: main/consumer: epicycle.json: {KIT_FIRST} is not a release version "
-                      "(vMAJOR.MINOR.PATCH); run epc update <version>\n", result.stderr)
+                      "(vMAJOR.MINOR.PATCH); run `epc update <version>`\n", result.stderr)
 
     def test_epc_update_with_a_version_moves_a_pin_whose_version_is_no_release_version(self):
         path = self.consumer()
@@ -740,7 +740,7 @@ class DefaultVersionTest(KitTest):
         result = self.epc(path, "update", ok=False)
         self.assertEqual((result.stdout, result.stderr), (
             "", f"epc update: epicycle.json pins {KIT_SECOND}, which is no release version (vMAJOR.MINOR.PATCH); "
-                "run epc update <version>\n"))
+                "run `epc update <version>`\n"))
         self.assertEqual(tree(path.parent.parent), before)
 
     def test_epc_install_without_a_version_refuses_a_pin_whose_version_is_no_release_version_naming_epc_update_version(self):
@@ -751,15 +751,15 @@ class DefaultVersionTest(KitTest):
         result = self.epc(path, "install", ok=False)
         self.assertEqual((result.stdout, result.stderr), (
             "", f"epc install: epicycle.json pins {KIT_FIRST}, which is no release version (vMAJOR.MINOR.PATCH); "
-                "run epc update <version>\n"))
+                "run `epc update <version>`\n"))
         self.assertEqual(tree(path.parent.parent), before)
 
     def test_update_without_a_version_refuses_a_consumer_with_no_valid_pin_or_a_pin_past_the_newest_release(self):
         with self.subTest(pin="none"):
             path = self.consumer(install=False, ws="unpinned")
             result = self.epc(path, "update", ok=False)
-            self.assertEqual(result.stderr, "epc update: epicycle.json: version is required; epc install pins it\n"
-                                            "epc update: epicycle.json: commit is required; epc install pins it\n")
+            self.assertEqual(result.stderr, "epc update: epicycle.json: version is required; run `epc install`\n"
+                                            "epc update: epicycle.json: commit is required; run `epc install`\n")
             self.assertEqual(self.versions(path), [])
         with self.subTest(pin="a number"):
             path = self.consumer(ws="number")

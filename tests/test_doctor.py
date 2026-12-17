@@ -67,7 +67,7 @@ class DoctorTest(KitTest):
         shutil.rmtree(ws / "main" / "consumer")
         result = self.epc(ws, "doctor", ok=False)
         self.assertIn(f"epc doctor: main/consumer: the primary checkout of the repo consumer is missing; "
-                      f"epc repo add consumer={remote} clones it", result.stderr)
+                      f"run `epc repo add consumer={remote}`", result.stderr)
         self.epc(ws, "repo", "add", f"consumer={remote}")
         self.assertEqual(self.epc(ws, "doctor").stderr, "")
 
@@ -176,14 +176,14 @@ class DoctorTest(KitTest):
         (path / ".git" / "hooks" / "pre-commit").unlink()
         result = self.epc(path.parent.parent, "doctor", ok=False)
         self.assertIn(f"epc doctor: main/consumer: the shim {(path / '.git' / 'hooks' / 'pre-commit').resolve()} is missing; "
-                      "write the shims: epc install", result.stderr)
+                      "run `epc install`", result.stderr)
 
     def test_epc_doctor_names_core_hooks_path_set_in_a_managed_primary_checkout_with_its_fix(self):
         path = self.consumer()
         git("config", "core.hooksPath", ".githooks", cwd=path)
         result = self.epc(path.parent.parent, "doctor", ok=False)
         self.assertEqual(result.stderr, "epc doctor: main/consumer: core.hooksPath is .githooks, which turns the shims "
-                                        "aside; write the shims: epc install\nepc doctor: 1 failed\n")
+                                        "aside; run `epc install`\nepc doctor: 1 failed\n")
 
     def test_epc_doctor_passes_on_a_primary_checkout_holding_its_own_epicycle_folder_a_skill_link_into_it_and_a_hook_in_its_own_agent_settings(self):
         path = self.consumer()
@@ -284,7 +284,7 @@ class DoctorTest(KitTest):
         path = self.consumer()
         (path / "CLAUDE.md").unlink()
         result = self.epc(path.parent.parent, "doctor", ok=False)
-        self.assertIn("epc doctor: main/consumer: CLAUDE.md is missing; epc install creates it importing AGENTS.md\n",
+        self.assertIn("epc doctor: main/consumer: CLAUDE.md is missing; run `epc install`\n",
                       result.stderr)
 
     def test_epc_doctor_names_a_claude_md_that_is_a_directory(self):
@@ -292,15 +292,15 @@ class DoctorTest(KitTest):
         (path / "CLAUDE.md").unlink()
         (path / "CLAUDE.md").mkdir()
         result = self.epc(path.parent.parent, "doctor", ok=False)
-        self.assertIn("epc doctor: main/consumer: CLAUDE.md is no file; delete it, then epc install\n", result.stderr)
+        self.assertIn("epc doctor: main/consumer: CLAUDE.md is no file; delete CLAUDE.md, then run `epc install`\n", result.stderr)
 
     def test_epc_doctor_names_a_claude_md_link_pointing_at_nothing(self):
         path = self.consumer()
         (path / "CLAUDE.md").unlink()
         (path / "CLAUDE.md").symlink_to("GONE.md")
         result = self.epc(path.parent.parent, "doctor", ok=False)
-        self.assertIn("epc doctor: main/consumer: link CLAUDE.md is broken; it points at GONE.md: delete it, then "
-                      "epc install\n", result.stderr)
+        self.assertIn("epc doctor: main/consumer: link CLAUDE.md is broken, pointing at GONE.md; delete the link, then run "
+                      "`epc install`\n", result.stderr)
         self.assertNotIn("CLAUDE.md is missing", result.stderr)
 
     def test_epc_doctor_names_a_workspace_entrys_check_that_the_repos_epicycle_json_also_holds(self):
@@ -336,10 +336,10 @@ class DoctorTest(KitTest):
         before = snapshot(ws)
         result = self.epc(path, "doctor", ok=False)
         folder = (ws / ".epicycle" / "v0.9.0").resolve()
-        self.assertIn(f"epc doctor: the version folder {folder} is missing; epc install at the workspace root "
-                      "fetches it\n", result.stderr)
-        self.assertIn(f"epc doctor: main/consumer: the version folder {folder} is missing; epc install in the checkout "
-                      "fetches it\n", result.stderr)
+        self.assertIn(f"epc doctor: the version folder {folder} is missing; run `epc install` at the workspace "
+                      "root\n", result.stderr)
+        self.assertIn(f"epc doctor: main/consumer: the version folder {folder} is missing; run `epc install` in the "
+                      "checkout\n", result.stderr)
         self.assertEqual(snapshot(ws), before)
 
     def test_epc_doctor_called_in_a_task_worktree_reports_what_it_reports_at_the_workspace_root(self):
@@ -375,13 +375,13 @@ class DoctorTest(KitTest):
             with self.subTest(cwd=cwd.name):
                 result = self.epc(cwd, "doctor", ok=False)
                 self.assertEqual((result.stdout, result.stderr),
-                                 ("", "epc doctor: runs inside a workspace; make one of this checkout: epc convert\n"))
+                                 ("", "epc doctor: runs inside a workspace; run `epc convert`\n"))
 
 
 class AppTest(HostCase):
     """The workspace's agents' app, the user's config naming it and its key."""
 
-    NO_APP = ("epc doctor: no agents' app; run epc agent setup, or in a cloud environment set the secrets EPICYCLE_APP "
+    NO_APP = ("epc doctor: no agents' app; run `epc agent setup`, or in a cloud environment set the secrets EPICYCLE_APP "
               "and EPICYCLE_APP_KEY\n")
 
     def configure(self):
@@ -408,7 +408,7 @@ class AppTest(HostCase):
         key = self.configure()
         key.unlink()
         run = self.epc(self.ws, "doctor", ok=False)
-        self.assertIn(f"epc doctor: the app's key {key} is missing; restore it, or run epc agent setup for a new app\n",
+        self.assertIn(f"epc doctor: the app's key {key} is missing; restore the key, or run `epc agent setup` for a new app\n",
                       run.stderr)
 
     def test_epc_doctor_names_a_key_wider_than_600_and_a_config_folder_wider_than_700_each_with_its_chmod_and_fails(self):
@@ -416,9 +416,9 @@ class AppTest(HostCase):
         key.chmod(0o644)
         key.parent.chmod(0o755)
         run = self.epc(self.ws, "doctor", ok=False)
-        self.assertIn(f"epc doctor: the app's key {key} has mode 644, wider than 600; run chmod 600 {key}\n", run.stderr)
-        self.assertIn(f"epc doctor: the agents' config folder {key.parent} has mode 755, wider than 700; run chmod 700 "
-                      f"{key.parent}\n", run.stderr)
+        self.assertIn(f"epc doctor: the app's key {key} has mode 644, wider than 600; run `chmod 600 {key}`\n", run.stderr)
+        self.assertIn(f"epc doctor: the agents' config folder {key.parent} has mode 755, wider than 700; run "
+                      f"`chmod 700 {key.parent}`\n", run.stderr)
         self.assertIn("epc doctor: 2 failed\n", run.stderr)
 
     def test_epc_doctor_names_a_key_openssl_cannot_sign_with_and_fails(self):
@@ -443,14 +443,14 @@ class AppTest(HostCase):
         self.assertNotIn("openssl", self.epc(self.ws, "doctor").stdout)
         self.configure()
         run = self.epc(self.ws, "doctor", ok=False)
-        self.assertIn("epc doctor: signing the app's token needs openssl; install it on PATH\n", run.stderr)
+        self.assertIn("epc doctor: signing the app's token needs openssl; install openssl on PATH\n", run.stderr)
 
     def test_epc_doctor_names_a_repo_the_installation_leaves_out_with_the_install_page(self):
         self.configure()
         self.host.app(installed=["owner/other"])
         run = self.epc(self.ws, "doctor")
         self.assertEqual(self.app_lines(run), [
-            f"epc doctor: main/consumer: the agents' app agents is not installed on {REPO}; install it at "
+            f"epc doctor: main/consumer: the agents' app agents is not installed on {REPO}; install the app at "
             "https://github.com/apps/agents/installations/new"])
 
     def test_epc_doctor_names_no_app_problem_where_the_app_is_installed_on_every_repo(self):

@@ -369,8 +369,8 @@ def decisions(lines, span):
             after = lines[stop] if stop < span[1] else ""
             if lines[stop - 1].strip() and after.strip() and not DECISION.fullmatch(after.rstrip()) \
                     and not TOPIC.fullmatch(after) and not GROUP_END.fullmatch(after):
-                raise ValueError(f"the Decisions hold the line {after.strip()!r} right after a Decision; indent it two "
-                                 "spaces under that Decision, or put a blank line before it")
+                raise ValueError(f"the Decisions hold the line {after.strip()!r} right after a Decision; indent the line two "
+                                 "spaces under that Decision, or put a blank line ahead of the line")
             index = stop
             continue
         index += 1

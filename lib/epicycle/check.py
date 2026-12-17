@@ -193,7 +193,7 @@ def pinned_blocks(workspace, version):
         tree = launcher.version_tree(workspace.root, version)
         if tree is None:
             raise config.ConfigError(f"the version folder {Path(workspace.root) / layout.VERSIONS / version} is "
-                                     "missing; epc install in the checkout fetches it")
+                                     "missing; run `epc install` in the checkout")
     else:
         try:
             tree = launcher.pinned_tree(workspace)

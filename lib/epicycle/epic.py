@@ -265,7 +265,7 @@ class Refresh:
                 elif found is not None and found.kind == "pr" and not self.session.trusted(found.repo, found.author):
                     self.note(ref, "a PR by an author outside the core trust level")
                 elif found is not None and found.kind == "pr":
-                    self.note(ref, "a PR naming no Epic line of it")
+                    self.note(ref, "a PR with no Epic line naming the epic")
                 else:
                     self.note(ref, "no longer a sub-issue")
         queue = [ref for ref in self.subs + [patch for patch in self.patches if patch not in listed]
@@ -393,7 +393,7 @@ def sync_host(session, repos, touched, out):
             for milestone in session.milestones(repo, "open"):
                 epics += [ref for ref in epics_named(milestone.description) if key(ref) not in map(key, epics)]
         except provider.HostError as error:
-            failed.append(f"the milestones of {repo}: {error}; rerun epc sync")
+            failed.append(f"the milestones of {repo}: {error}; run `epc sync` again")
     refreshed = set(map(key, touched))
     for epic_repo, number in epics:
         rerun = f"epc epic refresh {epic_repo}#{number}"
@@ -401,10 +401,10 @@ def sync_host(session, repos, touched, out):
             if key((epic_repo, number)) in refreshed:
                 refresh(session, epic_repo, number, repos, out)
             elif stale(session, epic_repo, number, repos):
-                print(f"{epic_repo}#{number}: its lists differ from the host's items; refresh them: {rerun}",
+                print(f"{epic_repo}#{number}: its lists differ from the host's items; run `{rerun}`",
                       file=out, flush=True)
         except provider.HostError as error:
-            failed.append(f"{epic_repo}#{number}: {error}; rerun {rerun}")
+            failed.append(f"{epic_repo}#{number}: {error}; run `{rerun}` again")
         except items.Failure as error:
             failed.append(str(error))
     return failed
