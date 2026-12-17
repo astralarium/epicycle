@@ -1,14 +1,4 @@
-"""epc worktree add, remove, merge and list, epc task start and finish, and epc sync (bin/epc,
-lib/epicycle/worktree.py, lib/epicycle/tasks.py, lib/epicycle/listing.py, lib/epicycle/sync.py):
-feature and task worktrees at the layout's paths, each folder holding the workspace's other repos as
-peers; a task landing on its feature branch as one commit, a base as one merge commit; the list of
-each feature's state.
-
-The fixture kit is the one tests/test_clone.py builds. Each test builds a workspace with epc clone
-from a project's bare remote, adding others with epc repo add; each project's setup and teardown
-log their directory. The shims the clone writes call epc, a wrapper on PATH running this kit's bin/epc.
-A landing with the agents' app pushes to the stub host's git remote, signing with a throwaway RSA key.
-"""
+"""epc worktree add, remove, merge and list, epc task start and finish, and epc sync."""
 
 import base64
 import json
@@ -24,19 +14,28 @@ from unittest import mock
 import urllib.parse
 from pathlib import Path
 
-from test_clone import SETUP, release_kit, snapshot
-from test_epicycle import ENV, EPC, ROOT, git, git_reporting, run
+from test_clone import SETUP
+from test_clone import release_kit
+from test_clone import snapshot
+from test_epicycle import ENV
+from test_epicycle import EPC
+from test_epicycle import ROOT
+from test_epicycle import git
+from test_epicycle import git_reporting
+from test_epicycle import run
 
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import hooks, worktree  # noqa: E402
+from epicycle import hooks  # noqa: E402
+from epicycle import worktree  # noqa: E402
 from hoststub import HostStub  # noqa: E402
 from test_agent import agent_cache  # noqa: E402
 from test_tracking import ENV as HOST_ENV  # noqa: E402
-from test_tracking import LIB, REPO, HostCase  # noqa: E402
+from test_tracking import LIB  # noqa: E402
+from test_tracking import REPO  # noqa: E402
+from test_tracking import HostCase  # noqa: E402
 from test_tracking import git as host_git  # noqa: E402
 
 TEARDOWN = 'echo "teardown $(pwd -P)" >>"$KIT_TEST_LOG"'
-# The fixes of a task yet to land.
 FIX = "; run `epc task finish app#1.1 -m <message>`, or `epc task cancel app#1.1 --reason <text>`"
 
 
@@ -51,8 +50,6 @@ def tearDownModule():
 
 
 class WorktreeTestCase(unittest.TestCase):
-    """Builds workspaces from bare remotes and runs epc in them."""
-
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.log = self.dir / "setup.log"
@@ -63,8 +60,6 @@ class WorktreeTestCase(unittest.TestCase):
         self.ws = self.outside / "ws"
 
     def remote(self, name, own_config=True, setup=SETUP, teardown=TEARDOWN, prune=None):
-        """A bare remote of a project name on main; own_config, holding an epicycle.json pinning
-        v0.9.0 whose setup, teardown and prune are setup, teardown and prune."""
         source = self.dir / f"{name}-source"
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
         if own_config:
@@ -86,7 +81,6 @@ class WorktreeTestCase(unittest.TestCase):
         return result
 
     def workspace(self, *names):
-        """A workspace cloned from the remote of names[0], with each other name added."""
         self.epc("clone", self.remote(names[0]), "--dir", "ws", cwd=self.outside)
         for name in names[1:]:
             self.epc("repo", "add", self.remote(name), cwd=self.ws)
@@ -105,7 +99,6 @@ class WorktreeTestCase(unittest.TestCase):
         return run("git", "config", "--get", key, cwd=cwd, env=self.env, check=False).stdout.strip()
 
     def push_commit(self, name, branch="main", path="more.txt"):
-        """Adds a commit of a file path to branch of name's remote, through a scratch clone."""
         scratch = self.dir / f"{name}-scratch"
         run("git", "clone", "-q", self.dir / f"{name}.git", scratch, cwd=self.dir)
         git("checkout", "-q", "-B", branch, cwd=scratch)
@@ -116,21 +109,17 @@ class WorktreeTestCase(unittest.TestCase):
         return self.head("HEAD", scratch)
 
     def commit(self, checkout, name="work.txt"):
-        """Commits a new file name in checkout, its hooks aside."""
         (checkout / name).write_text(f"{name}\n")
         git("add", "-A", cwd=checkout)
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", f"feat: add {name}", cwd=checkout)
 
     def feature(self, branch="feat/x", *args):
-        """A workspace of app holding the feature worktree of branch; the setup log emptied."""
         ws = self.ws if self.ws.exists() else self.workspace("app")
         self.epc("worktree", "add", branch, *args, cwd=ws)
         self.log.unlink()
         return ws, ws / branch.replace("/", "-") / "app"
 
     def task(self, task="app#1.1"):
-        """A workspace of app holding feat/x and its task worktree task with a commit; the setup log
-        emptied."""
         ws, feature = self.feature()
         self.epc("task", "start", task, "feat/x", cwd=ws)
         self.log.unlink()
@@ -139,8 +128,6 @@ class WorktreeTestCase(unittest.TestCase):
         return ws, feature, checkout
 
     def plain_task(self, **entry):
-        """A workspace of plain, a repo without its own epicycle.json whose workspace entry holds
-        entry, holding feat/x and its task worktree 1 with a commit."""
         self.epc("clone", self.remote("plain", own_config=False), "--dir", "ws", cwd=self.outside)
         data = json.loads((self.ws / "epicycle.json").read_text())
         data["repos"]["plain"].update(entry)
@@ -155,17 +142,14 @@ class WorktreeTestCase(unittest.TestCase):
         return git("branch", "--format=%(refname:short)", cwd=ws / "main" / "app").splitlines()
 
     def publish(self, checkout, branch="feat/x"):
-        """Pushes branch from checkout to origin, its hooks aside."""
         git("-c", "core.hooksPath=/dev/null", "push", "-q", "origin", branch, cwd=checkout)
 
     def scratch(self, name="app"):
-        """A fresh clone of name's remote; its path."""
         clone = Path(tempfile.mkdtemp(dir=self.dir)) / name
         run("git", "clone", "-q", self.dir / f"{name}.git", clone, cwd=self.dir)
         return clone
 
     def advance(self, name="app", branch="feat/x", path="moved.txt"):
-        """Adds a commit of path to origin's branch of name's remote; its head."""
         clone = self.scratch(name)
         git("checkout", "-q", branch, cwd=clone)
         self.commit(clone, path)
@@ -173,8 +157,6 @@ class WorktreeTestCase(unittest.TestCase):
         return self.head("HEAD", clone)
 
     def mover(self, times, name="app", branch="feat/x"):
-        """A script adding a commit to origin's branch of name's remote at each of its first times runs: a
-        check moving origin's branch during a landing."""
         clone = self.scratch(name)
         script, count = clone.parent / "move", clone.parent / "count"
         script.write_text(f"""#!/bin/sh
@@ -189,13 +171,11 @@ cd "{clone}" && git fetch -q origin && git checkout -q -B {branch} origin/{branc
         return str(script)
 
     def checking(self, checkout, check):
-        """Commits check as the check of checkout's epicycle.json, its hooks aside."""
         data = json.loads((checkout / "epicycle.json").read_text())
         (checkout / "epicycle.json").write_text(json.dumps(dict(data, check=check)))
         git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: set the check", cwd=checkout)
 
     def deny_pushes(self, remote):
-        """Has the bare remote at remote refuse every push."""
         hook = remote / "hooks" / "pre-receive"
         hook.write_text("#!/bin/sh\necho 'the remote refuses every push' >&2\nexit 1\n")
         hook.chmod(0o755)
@@ -585,8 +565,6 @@ class WorktreeAddTest(WorktreeTestCase):
 
 
 class WorktreeTakeTest(WorktreeTestCase):
-    """epc worktree add --take: a feature origin holds, taken over from another workspace."""
-
     def take(self, *args):
         return self.epc("worktree", "add", "feat/x", *args, "--take", cwd=self.ws)
 
@@ -711,11 +689,7 @@ class WorktreeTakeTest(WorktreeTestCase):
 
 
 class WorktreeAddItemTest(WorktreeTestCase):
-    """epc worktree add <item>: an open feature issue on a stub host names the branch, its repo and
-    its base."""
-
     def hosted(self, *names):
-        """A workspace of names, each origin example/<name> on a stub host where alice writes."""
         ws = self.workspace(*names)
         data = json.loads((ws / "epicycle.json").read_text())
         for name in names:
@@ -731,8 +705,7 @@ class WorktreeAddItemTest(WorktreeTestCase):
         return ws
 
     def based(self):
-        """A workspace of app holding feat/w a commit ahead of main, and issue 12 of feat/x whose
-        Base line names feat/w; the head of feat/w."""
+        """Returns the head of feat/w."""
         ws = self.hosted("app")
         self.epc("worktree", "add", "feat/w", cwd=ws)
         self.commit(ws / "feat-w" / "app", "base.txt")
@@ -900,7 +873,7 @@ class WorktreeAddItemTest(WorktreeTestCase):
 
 class PeerTest(WorktreeTestCase):
     def peer_lock(self, checkout):
-        """The lock reason git lists for the worktree at checkout; None where it holds no lock."""
+        """Returns None where the worktree holds no lock."""
         listed = git("worktree", "list", "--porcelain", cwd=checkout).split("\n\n")
         entry = next(item for item in listed if item.startswith(f"worktree {checkout}\n"))
         locks = [line for line in entry.splitlines() if line.startswith("locked")]
@@ -1326,8 +1299,6 @@ class WorktreeRemoveTest(WorktreeTestCase):
 
 
 class WorktreeRemoveClosedPullTest(HostCase):
-    """A workspace of repo whose origin the stub host serves, holding feat/x with an unmerged commit."""
-
     def setUp(self):
         super().setUp()
         self.workspace("repo")
@@ -1375,9 +1346,6 @@ class WorktreeRemoveClosedPullTest(HostCase):
 
 
 class ForkSyncTest(HostCase):
-    """A workspace of repo, its origin owner/repo a fork of up/repo, listed as upstream; the stub's
-    merge-upstream fast-forwards origin's bare remote to upstream's."""
-
     SYNC = f"/repos/{REPO}/merge-upstream"
 
     def setUp(self):
@@ -1394,7 +1362,6 @@ class ForkSyncTest(HostCase):
         self.host.fork_remotes(REPO, self.origin, self.upstream)
 
     def advance(self, remote, name):
-        """Adds a commit of the file name to main of the bare remote; its head."""
         scratch = Path(tempfile.mkdtemp(dir=self.ws)) / "scratch"
         host_git("clone", "-q", str(remote), str(scratch), cwd=self.ws)
         head = self.commit(scratch, f"feat: add {name}", name=name)
@@ -1461,8 +1428,6 @@ class ForkSyncTest(HostCase):
 
 
 class TaskRemoveLineTest(HostCase):
-    """epc worktree remove of a task against its line on the feature issue owner/repo#18 of feat/x."""
-
     ISSUE = f"/repos/{REPO}/issues/18"
     STARTED = "## Tasks\n\n- [ ] repo#18.1 First: In progress (`task/feat/x/repo-18.1`)"
 
@@ -1549,8 +1514,6 @@ class TaskLandingTest(WorktreeTestCase):
         return git("log", "-1", "--format=%B", rev, cwd=cwd)
 
     def lines_task(self, blank=None):
-        """A workspace of app whose feat/x commits a ten-line lines.txt, the line blank empty, holding
-        its task worktree 1."""
         ws, feature = self.feature()
         (feature / "lines.txt").write_text("".join("\n" if n == blank else f"line {n}\n" for n in range(1, 11)))
         git("add", "-A", cwd=feature)
@@ -1559,7 +1522,6 @@ class TaskLandingTest(WorktreeTestCase):
         return ws, feature, ws / ".tasks" / "feat-x" / "app-1.1" / "app"
 
     def edit(self, checkout, line, text, amend=False):
-        """Commits line of lines.txt as text in checkout; amend rewrites the last commit, as a rebase does."""
         lines = (checkout / "lines.txt").read_text().splitlines()
         lines[line - 1] = text
         (checkout / "lines.txt").write_text("\n".join(lines) + "\n")
@@ -1567,7 +1529,6 @@ class TaskLandingTest(WorktreeTestCase):
             f"feat: set line {line}", cwd=checkout)
 
     def unchanged(self, ws, task, checkout, head, stderr):
-        """Asserts the feature branch stays at head and the task worktree is back on its clean branch."""
         self.assertEqual(self.head("feat/x", ws / "main" / "app"), head)
         self.assertEqual(git("branch", "--show-current", cwd=checkout), f"task/feat/x/{task.replace('#', '-')}")
         self.assertEqual(git("status", "--porcelain", cwd=checkout), "")
@@ -1593,7 +1554,6 @@ class TaskLandingTest(WorktreeTestCase):
         self.assertEqual(self.branches(ws), ["feat/x", "main"])
 
     def kept(self, ws, feature, checkout, head):
-        """Asserts feat/x stays at head and the task folder holds the task worktree, clean on its branch."""
         self.assertEqual(self.head("feat/x", ws / "main" / "app"), head)
         self.assertEqual(self.head("HEAD", feature), head)
         self.assertEqual(git("branch", "--show-current", cwd=checkout), "task/feat/x/app-1.1")
@@ -1853,7 +1813,6 @@ class TaskLandingTest(WorktreeTestCase):
         self.assertFalse((ws / ".tasks").exists())
 
     def commit_bytes(self, checkout, name, data, amend=False):
-        """Commits data as the file name in checkout; amend rewrites the last commit, as a rebase does."""
         (checkout / name).write_bytes(data)
         git("add", "-A", cwd=checkout)
         git("-c", "core.hooksPath=/dev/null", "commit", "-q", *(["--amend"] if amend else []), "-m",
@@ -2018,15 +1977,14 @@ class MergeTest(WorktreeTestCase):
         return result
 
     def moved_main(self, path="more.txt"):
-        """feat/x with a commit of its own, and main of the remote moved on by a commit of path;
-        (the feature worktree, its head, main's head)."""
+        """Returns (the feature worktree, its head, main's head)."""
         ws, feature = self.feature()
         self.commit(feature)
         return feature, self.head("HEAD", feature), self.push_commit("app", path=path)
 
     def conflicted(self):
-        """feat/x and main of the remote each changing README.md, merged into a stopped task worktree;
-        (the feature worktree, its head, main's head, the task worktree, the merge's stderr)."""
+        """Returns (the feature worktree, its head, main's head, the task worktree, the merge's
+        stderr)."""
         ws, feature = self.feature()
         (feature / "README.md").write_text("feature\n")
         git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: change the readme", cwd=feature)
@@ -2038,7 +1996,6 @@ class MergeTest(WorktreeTestCase):
         return git("log", "-1", "--format=%s", rev, cwd=cwd)
 
     def assert_landed(self, feature, head, base, base_name="main"):
-        """Asserts feat/x is one merge commit of base on head, git's message, pushed, its task gone."""
         self.assertEqual(git("rev-list", "--parents", "-n", "1", "HEAD", cwd=feature).split()[1:], [head, base])
         self.assertEqual(git("log", "-1", "--format=%s", cwd=feature), f"Merge branch '{base_name}' into feat/x")
         self.assertEqual(git("rev-parse", "feat/x", cwd=self.dir / "app.git"), self.head("HEAD", feature))
@@ -2107,7 +2064,6 @@ class MergeTest(WorktreeTestCase):
         self.moved_main_merge_lands_again(feature, head)
 
     def moved_main_merge_lands_again(self, feature, head):
-        """Asserts a new merge of main, its conflict resolved, lands on feat/x at head."""
         self.merge("feat/x", ok=False)
         checkout = self.ws / ".tasks" / "feat-x" / "merge" / "app"
         (checkout / "README.md").write_text("both\n")
@@ -2356,8 +2312,7 @@ class WorktreeCheckTest(WorktreeTestCase):
     KEY = "branch.feat/x.epc-checked"
 
     def checked(self, merge='echo "merge $(pwd -P)" >>"$KIT_TEST_LOG"'):
-        """A workspace of plain, its workspace entry's check.merge merge, holding feat/x with a
-        commit; (the feature worktree, the primary checkout)."""
+        """Returns (the feature worktree, the primary checkout)."""
         self.epc("clone", self.remote("plain", own_config=False), "--dir", "ws", cwd=self.outside)
         data = json.loads((self.ws / "epicycle.json").read_text())
         data["repos"]["plain"]["check"] = {"commit": "true", "merge": merge}
@@ -2416,21 +2371,18 @@ class WorktreeCheckTest(WorktreeTestCase):
 
 class WorktreeListTest(WorktreeTestCase):
     def list(self, cwd=None, env=None):
-        """epc worktree list's stdout; env: its environment (default: the test's)."""
         result = run(sys.executable, "-B", EPC, "worktree", "list", cwd=cwd or self.ws, env=env or self.env,
                      check=False)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout
 
     def landed(self, checkout, task, name):
-        """Commits a new file name in checkout with the trailer Task: task, its hooks aside."""
         (checkout / name).write_text(f"{name}\n")
         git("add", "-A", cwd=checkout)
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", f"feat: add {name}", "-m", f"Task: {task}",
             cwd=checkout)
 
     def feature_paths(self, out):
-        """The paths of the rows under the features' headings."""
         paths, heading = [], None
         for line in out.splitlines():
             if not line.startswith(" "):
@@ -2440,7 +2392,6 @@ class WorktreeListTest(WorktreeTestCase):
         return paths
 
     def row(self, out, path):
-        """The fields printed after path."""
         line = next(line for line in out.splitlines() if line.strip().startswith(path + " "))
         return line.strip()[len(path):].strip()
 
@@ -2489,8 +2440,7 @@ class WorktreeListTest(WorktreeTestCase):
         ])
 
     def hosted(self, *others):
-        """A feature feat/x, and one of each branch of others, whose origin is example/app on a stub host;
-        the host and the list's env."""
+        """Returns the host and the list's env."""
         ws, feature = self.feature()
         for branch in others:
             self.epc("worktree", "add", branch, cwd=ws)
@@ -2830,7 +2780,6 @@ class SyncTest(WorktreeTestCase):
         git("-c", "core.hooksPath=/dev/null", "push", "-q", "-u", "origin", f"HEAD:refs/heads/{branch}", cwd=checkout)
 
     def merge_on_remote(self, name, branch, into="main"):
-        """Merges branch into into on name's remote with a merge commit, as a PR merges."""
         scratch = Path(tempfile.mkdtemp(dir=self.dir)) / name
         run("git", "clone", "-q", self.dir / f"{name}.git", scratch, cwd=self.dir)
         git("checkout", "-q", into, cwd=scratch)
@@ -2838,7 +2787,6 @@ class SyncTest(WorktreeTestCase):
         git("push", "-q", "origin", into, cwd=scratch)
 
     def merged_feature(self, branch="feat/x", repo="app", *args):
-        """The worktree of branch in repo, holding a commit merged into origin's main."""
         self.epc("worktree", "add", branch, "--repo", repo, *args, cwd=self.ws)
         feature = self.ws / branch.replace("/", "-") / repo
         self.commit(feature, f"{branch.replace('/', '-')}.txt")
@@ -2999,8 +2947,6 @@ class SyncTest(WorktreeTestCase):
         self.assertEqual(self.log.read_text().splitlines(), [f"setup {peer}", f"setup {task_peer}"])
 
     def refill(self):
-        """Deletes a feature folder's peer and a task folder's peer by hand, then syncs; asserts each
-        comes back locked as a peer."""
         ws = self.workspace("app", "lib")
         self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
         self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
@@ -3211,7 +3157,6 @@ class SyncTest(WorktreeTestCase):
                          [f"teardown {feature}", f"prune {self.ws / 'main' / 'app'} app"])
 
     def moved(self):
-        """A workspace of app and lib holding feat/x and its task 1, moved to another folder."""
         ws = self.workspace("app", "lib")
         self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
         self.epc("task", "start", "app#1.1", "feat/x", cwd=ws)
@@ -3247,11 +3192,6 @@ class SyncTest(WorktreeTestCase):
 
 
 class AgentLandingTest(HostCase):
-    """A workspace of repo whose origin is git@github.com:owner/repo.git, which git's insteadOf turns
-    into its bare remote; EPICYCLE_GITHUB_GIT names the stub host's git remotes, owner/repo.git serving
-    that bare remote at self.pushes_to. Every other HTTP request of git goes through the stub as its
-    proxy, which refuses each tunnel; self.tunnels: the tunnels a test expects."""
-
     BOT = "agents[bot] <4100+agents[bot]@users.noreply.github.com>"
     USER = "t <t@example.invalid>"
     SSH = "git@github.com:owner/repo.git"
@@ -3282,8 +3222,7 @@ class AgentLandingTest(HostCase):
 
     @staticmethod
     def configs(*entries):
-        """The environment holding git config entries, each (key, value), with the stub alone exempt from
-        proxies."""
+        """The stub alone is exempt from proxies."""
         env = {"GIT_CONFIG_COUNT": str(len(entries)), "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"}
         for index, (key, value) in enumerate(entries):
             env.update({f"GIT_CONFIG_KEY_{index}": key, f"GIT_CONFIG_VALUE_{index}": value})
@@ -3293,7 +3232,6 @@ class AgentLandingTest(HostCase):
         return super().epc(*args, ok=ok, env={"EPICYCLE_GITHUB_GIT": self.host.git_url, **self.git_env, **(env or {})})
 
     def script(self, name, text):
-        """An executable shell script name in the workspace's scratch folder, its body text."""
         path = self.ws / ".scratch" / name
         path.parent.mkdir(exist_ok=True)
         path.write_text(f"#!/bin/sh\n{text}")
@@ -3301,8 +3239,6 @@ class AgentLandingTest(HostCase):
         return path
 
     def app(self, installed=(REPO,), expires=3600):
-        """The user's config naming the agents' app, installed on the repos of installed, its tokens
-        expiring expires seconds after their mint."""
         folder = Path(self.host.env()["XDG_CONFIG_HOME"]) / "epicycle"
         folder.mkdir(parents=True, exist_ok=True)
         key = folder / "app.pem"
@@ -3312,7 +3248,6 @@ class AgentLandingTest(HostCase):
         self.host.app(installed=list(installed), expires=expires)
 
     def user_config(self, text):
-        """A global git config file holding the fixture's and text."""
         user = self.ws / ".scratch" / "gitconfig"
         user.parent.mkdir(exist_ok=True)
         user.write_text(Path(HOST_ENV["GIT_CONFIG_GLOBAL"]).read_text() + text)
@@ -3322,17 +3257,16 @@ class AgentLandingTest(HostCase):
         return self.epc("task", "finish", "repo#18.1", "feat/x", "-m", "feat: add the first", ok=ok, env=env)
 
     def idents(self, rev):
-        """The author and committer of rev in the primary checkout."""
         return host_git("log", "-1", "--format=%an <%ae>%n%cn <%ce>", rev, cwd=self.primary).splitlines()
 
     def pushed(self):
-        """The head of feat/x on the bare remote; None where it lacks the branch."""
+        """Returns None where the bare remote lacks the branch."""
         run = subprocess.run(["git", "rev-parse", "--verify", "-q", "refs/heads/feat/x"], cwd=self.remote,
                              capture_output=True, text=True, env=HOST_ENV)
         return run.stdout.strip() or None
 
     def git_log(self):
-        """A git on PATH logging each argument to a file before running git; (its PATH, the file)."""
+        """Returns (its PATH, the file)."""
         folder, log = Path(tempfile.mkdtemp(dir=self.ws)), self.ws / "git-arguments.log"
         (folder / "git").write_text(f'#!/bin/sh\nfor arg in "$@"; do printf \'%s\\n\' "$arg"; done >>"{log}"\n'
                                     f'exec {shutil.which("git")} "$@"\n')
@@ -3340,8 +3274,7 @@ class AgentLandingTest(HostCase):
         return f"{folder}{os.pathsep}{HOST_ENV['PATH']}", log
 
     def moved_main(self, name="more.txt"):
-        """feat/x holding a commit of its own, of feature.txt, and main of the remote moved on by a
-        commit of name; (feat/x's head, main's head)."""
+        """Returns (feat/x's head, main's head)."""
         self.epc("worktree", "add", "feat/x")
         head = self.commit(self.ws / "feat-x" / "repo", "feat: feature work", name="feature.txt")
         source = self.ws / ".remotes" / "repo-source"
@@ -3410,8 +3343,6 @@ class AgentLandingTest(HostCase):
         self.assertNotIn(token, run.stdout + run.stderr)
 
     def checked(self, step):
-        """The workspace entry's check of repo running step, a shell line given cache, the app's cached token
-        of owner/repo, and held, a scratch file; held."""
         cache = agent_cache({**HOST_ENV, **self.host.env()}) / "1.owner.repo.json"
         held = self.ws / ".scratch" / "held.json"
         check = self.script("check", step.format(cache=shlex.quote(str(cache)), held=shlex.quote(str(held))))
@@ -3421,7 +3352,6 @@ class AgentLandingTest(HostCase):
         return held
 
     def pushed_after(self, held):
-        """Asserts the one push carried a token minted after the cached token held at the check."""
         auths = [auth for method, _, auth in self.host.git_requests if method == "POST"]
         self.assertEqual(len(auths), 1, auths)
         user, _, token = base64.b64decode(auths[0].removeprefix("Basic ")).decode().partition(":")
@@ -3512,9 +3442,6 @@ class AgentLandingTest(HostCase):
                                         env=HOST_ENV).returncode, 1)
 
     def refused_push(self, rule, shown):
-        """epc task finish under a global git config holding rule, its push refused in one line naming the
-        rule as shown and fixing it and landing again, feat/x and the task kept, nothing pushed and ssh never
-        run; the run."""
         self.app()
         checkout = self.task()
         head = host_git("rev-parse", "feat/x", cwd=self.primary)
@@ -3547,8 +3474,6 @@ class AgentLandingTest(HostCase):
         self.assertNotIn("usertoken", run.stdout + run.stderr)
 
     def pushed_past(self, rule):
-        """epc task finish under a global git config holding rule, its push carrying the app's token to
-        self.pushes_to; the run."""
         self.app()
         self.task()
         user = self.user_config(rule)
@@ -3694,7 +3619,7 @@ class AgentLandingTest(HostCase):
         self.assertFalse((self.ws / ".tasks").exists())
 
     def gpg(self):
-        """A stub gpg signing anything, logging its arguments to gpg.log beside it; (its path, the log)."""
+        """Returns (its path, the log)."""
         log = self.ws / ".scratch" / "gpg.log"
         return self.script("gpg", f'echo "$@" >>"{log}"\ncat >/dev/null\n'
                                   "printf '\\n[GNUPG:] SIG_CREATED D 1 8 00 0 0\\n' >&2\n"
@@ -3702,16 +3627,13 @@ class AgentLandingTest(HostCase):
                                   "printf -- '-----END PGP SIGNATURE-----\\n'\n"), log
 
     def signing(self, gpg):
-        """commit.gpgSign on, gpg.program gpg, in the git config of each epc run."""
         count = int(self.git_env["GIT_CONFIG_COUNT"])
         self.git_env.update({"GIT_CONFIG_COUNT": str(count + 2), f"GIT_CONFIG_KEY_{count}": "commit.gpgSign",
                              f"GIT_CONFIG_VALUE_{count}": "true", f"GIT_CONFIG_KEY_{count + 1}": "gpg.program",
                              f"GIT_CONFIG_VALUE_{count + 1}": str(gpg)})
 
     def stopped_merge(self, *merge):
-        """The merge of main into feat/x stopped on its conflict in feature.txt, then, merge given, merged
-        again as git merge with the arguments merge, and committed in its task worktree, feature.txt
-        resolved; the task worktree."""
+        """Returns the task worktree."""
         self.epc("worktree", "merge", "feat/x", ok=False)
         checkout = self.ws / ".tasks" / "feat-x" / "merge" / "repo"
         if merge:
@@ -3723,8 +3645,7 @@ class AgentLandingTest(HostCase):
         return checkout
 
     def tagged_merge(self, gpg):
-        """stopped_merge's of main's head through the signed tag v1, signed by gpg; (the task worktree,
-        main's head)."""
+        """Returns (the task worktree, main's head)."""
         signed = ["-c", f"gpg.program={gpg}", "-c", "user.signingKey=k"]
         _, main = self.moved_main(name="feature.txt")
         host_git("fetch", "-q", str(self.remote), "main", cwd=self.primary)

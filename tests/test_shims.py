@@ -1,11 +1,4 @@
-"""The repo's hook shims (lib/epicycle/hooks.py) and `epc hook` (bin/epc).
-
-Each test builds a one-repo workspace whose version folders hold copies of the kit's working
-tree; each copy's hooks log their version and checkout to KIT_TEST_LOG, then run the kit's
-hook. `epc` on PATH is the launcher (packaging/epicycle_bootstrap.py), offline: every version a
-test runs sits in its version folder. The check logs its checkout too. A stub git-lfs on PATH
-logs its calls.
-"""
+"""The repo's hook shims (lib/epicycle/hooks.py) and `epc hook` (bin/epc)."""
 
 import atexit
 import json
@@ -105,9 +98,6 @@ class ShimTest(unittest.TestCase):
         return run("git", *args, cwd=cwd, env=env or self.env, check=check)
 
     def workspace(self, version="v2.0.0", pin="v1.0.0", entry=None):
-        """A one-repo workspace pinned at version, its primary at main/app holding one commit, made
-        before any shim; pin, the checkout's own pin, else no epicycle.json and the workspace's
-        entry for the repo holding entry."""
         ws = self.dir / "ws"
         (ws / "main" / "app").mkdir(parents=True)
         repo = {"remotes": {"origin": "https://example.invalid/app.git"}, **(entry or {})}

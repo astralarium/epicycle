@@ -1,9 +1,5 @@
-"""Marked-block verification by `python3 -m epicycle.check`, and the conventions block's commit
-rules.
-
-The verification runs on a throwaway checkout, a `.git` folder alone, whose `AGENTS.md` and verify
-skill hold the kit's blocks, edited.
-"""
+"""Marked-block verification by `python3 -m epicycle.check`,
+and the conventions block's commit rules."""
 
 import os
 import shutil
@@ -31,7 +27,6 @@ def flat(text):
 
 
 def git_section():
-    """The conventions block's Git section, flattened."""
     text = CONVENTIONS.read_text(encoding="utf-8")
     rest = text[text.index("\n## Git\n"):]
     return flat(rest[:rest.index("\n## ", 1)])

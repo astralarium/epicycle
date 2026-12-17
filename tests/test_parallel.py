@@ -1,10 +1,13 @@
-"""Parallel work as the deliver skill follows it, and the kit's checks run alone through `epc check`."""
+"""Parallel work as the deliver skill follows it, and the kit's checks run through `epc check`."""
 
 import re
 import unittest
 from pathlib import Path
 
-from test_deliver import DELIVER, ROOT, flat, section
+from test_deliver import DELIVER
+from test_deliver import ROOT
+from test_deliver import flat
+from test_deliver import section
 
 VERIFY = ROOT / "docs" / "skills" / "verify" / "SKILL.md"
 AGENTS = ROOT / "AGENTS.md"

@@ -1,5 +1,4 @@
-"""tests/run-tests on fixture suites from tests/fixtures/run-tests/, each copied beside a copy of the
-runner in a temporary directory and run by this test's interpreter."""
+"""tests/run-tests on fixture suites from tests/fixtures/run-tests/."""
 
 import json
 import os
@@ -82,7 +81,7 @@ class RunTestsTest(unittest.TestCase):
         self.log.touch()
 
     def command(self, fixture, *args, jobs="4"):
-        """(the runner's command, its environment) for the fixture suite, or for the suite as it is."""
+        """Returns (the runner's command, its environment)."""
         for path in (FIXTURES / fixture).iterdir() if fixture else ():
             shutil.copy2(path, self.suite / path.name)
         env = dict(ENV, KIT_TEST_JOBS=jobs, TMPDIR=str(self.tmp), RUN_TESTS_LOG=str(self.log))

@@ -1,8 +1,4 @@
-"""The kit consuming its own working tree: a throwaway repository holding the kit's files, the
-primary checkout of a workspace pinned to main, the repo's hook shims written and an `epc` on PATH
-running the launcher. Its check is `true`, so a commit there runs the hooks without the kit's
-whole suite. Tagged v0.1.0 and served by a bare remote and file:// archives, it is the release a
-fixture consumer installs."""
+"""The kit consuming its own working tree: a throwaway repository, workspace and release."""
 
 import json
 import os
@@ -12,7 +8,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_epicycle import ENV, FIXTURES, ROOT, commit, git, run, serve, served, workspace
+from test_epicycle import ENV
+from test_epicycle import FIXTURES
+from test_epicycle import ROOT
+from test_epicycle import commit
+from test_epicycle import git
+from test_epicycle import run
+from test_epicycle import serve
+from test_epicycle import served
+from test_epicycle import workspace
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
@@ -22,14 +26,12 @@ VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
 
 
 def kit_files():
-    """The kit's paths as git sees them: tracked and untracked, ignored files (the root .gitignore:
-    `.claude/settings.local.json`) aside."""
+    """Ignored files (the root .gitignore: `.claude/settings.local.json`) are left out."""
     listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", cwd=ROOT)
     return sorted({p for p in listed.split("\0") if p and ((ROOT / p).exists() or (ROOT / p).is_symlink())})
 
 
 def copy_kit(target):
-    """Copies the kit's files into the fresh repo target, its check `true`, and commits them."""
     for rel in kit_files():
         source, path = ROOT / rel, target / rel
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -44,7 +46,6 @@ def copy_kit(target):
 
 
 def line_of(path, block):
-    """The line number, as text, of the opening marker of block in path."""
     lines = path.read_text().splitlines()
     return str(lines.index(f"<!-- epicycle:{block} -->") + 1)
 
@@ -189,9 +190,6 @@ class SelfConsumptionTest(unittest.TestCase):
         self.assertIn("Blocked by epc guard", result.stderr)
 
     def consumer(self, verify=True):
-        """A committed fixture consumer with an unpinned config, the primary checkout of a workspace
-        served the kit's release v0.1.0, its harness written; verify adds a project verify skill with an empty verify
-        block, linked from .claude/skills."""
         git("tag", "-a", "v0.1.0", "-m", "First release", cwd=self.kit)
         self.serve("v0.1.0")
         consumer = workspace(self.dir / "consumer-ws", "consumer", ("v0.1.0", git("rev-parse", "HEAD", cwd=self.kit)))
@@ -210,13 +208,11 @@ class SelfConsumptionTest(unittest.TestCase):
         return consumer
 
     def serve(self, version):
-        """Serves the kit's releases to version, epc on PATH."""
         folder = self.dir / f"served-{version}"
         folder.mkdir()
         self.env = dict(served(*serve(self.kit, folder), self.dir / "cache"), PATH=self.env["PATH"])
 
     def release(self, version, old, new):
-        """Tags the kit, its bin/epc's one text old turned into new, as version and serves it."""
         run("git", "switch", "-q", "-c", f"feat/{version}", cwd=self.kit, env=self.env)
         installer = self.kit / "bin" / "epc"
         text = installer.read_text()
@@ -227,7 +223,6 @@ class SelfConsumptionTest(unittest.TestCase):
         self.serve(version)
 
     def installed_epc(self, consumer, *args):
-        """The installed epc in the consumer: the workspace's pinned version runs."""
         return run("epc", *args, cwd=consumer, env=self.env, check=False)
 
     def test_update_hands_the_checkout_to_the_new_versions_installer(self):

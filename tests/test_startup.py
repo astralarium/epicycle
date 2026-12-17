@@ -1,9 +1,4 @@
-"""The modules each command loads (bin/epc, lib/epicycle/launcher.py), read from python3's
--X importtime report.
-
-Each test runs in a one-repo workspace from tests/test_bootstrap.py, pinned to v0.9.0 with no
-version folder: the commands under test read the disk alone.
-"""
+"""The modules each command loads, read from python3's -X importtime report."""
 
 import json
 import shutil
@@ -13,12 +8,16 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_bootstrap import BOOTSTRAP, STUB, checkout, workspace
-from test_epicycle import ENV, EPC, ROOT, git
+from test_bootstrap import BOOTSTRAP
+from test_bootstrap import STUB
+from test_bootstrap import checkout
+from test_bootstrap import workspace
+from test_epicycle import ENV
+from test_epicycle import EPC
+from test_epicycle import ROOT
+from test_epicycle import git
 
-# Modules that reach the network.
 NETWORK = ("urllib.request", "urllib.error", "http.client", "socket", "ssl")
-# The modules of the workspace commands: init, clone, convert, repo, worktree, sync, watch.
 WORKSPACE_COMMANDS = tuple(f"epicycle.{name}" for name in (
     "workspace", "worktree", "sync", "listing", "harness", "check", "watch", "provider"))
 LAUNCHER = "epicycle.launcher"
@@ -26,7 +25,7 @@ LOCK = "epicycle.lock"
 
 
 def import_report(args, cwd, stdin, env):
-    """(the run, the modules python3's -X importtime report names for a run of args)."""
+    """Returns (the run, the modules the report names)."""
     result = subprocess.run([sys.executable, "-B", "-X", "importtime", *map(str, args)], cwd=cwd, env=env,
                             input=stdin, capture_output=True, text=True)
     return result, {line.rsplit("|", 1)[1].strip() for line in result.stderr.splitlines()
@@ -34,8 +33,8 @@ def import_report(args, cwd, stdin, env):
 
 
 def imported(*args, cwd, stdin=None, env=None):
-    """(the run, the modules a python3 run of args imports beyond those of `python3 -c pass` in the
-    same environment: site, sitecustomize and .pth imports)."""
+    """Returns (the run, its imports beyond `python3 -c pass`: site, sitecustomize and .pth
+    imports)."""
     env = env or ENV
     result, modules = import_report(args, cwd, stdin, env)
     return result, modules - import_report(("-c", "pass"), cwd, None, env)[1]

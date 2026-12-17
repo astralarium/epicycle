@@ -1,10 +1,4 @@
-"""The lock folder's sandbox entries the harness writes (lib/epicycle/harness.py) and the check lock
-epc doctor takes (bin/epc).
-
-Runs against test_epicycle's fixture kit, whose lib is this kit's; each consumer is the primary
-checkout of a one-repo workspace pinning v0.9.0, its harness written with EPICYCLE_CACHE in the
-test's folder. An `epc` on PATH serves `epc lock` through this kit's launcher (tests/bin/epc).
-"""
+"""The lock folder's sandbox entries the harness writes and the check lock epc doctor takes."""
 
 import json
 import os
@@ -17,13 +11,14 @@ from pathlib import Path
 
 import test_epicycle
 from test_clone import snapshot
-from test_epicycle import EPC, KIT_BIN, KitTest
+from test_epicycle import EPC
+from test_epicycle import KIT_BIN
+from test_epicycle import KitTest
 
 sys.path.insert(0, str(test_epicycle.ROOT / "lib"))
 from epicycle import harness  # noqa: E402
 
 UPGRADE = "epc lock: the installed epc holds no check lock; run `pipx upgrade epicycle`"
-# Seconds a test waits for a turn it starts to hold the lock.
 HOLD_TIMEOUT = 30
 
 
@@ -64,7 +59,6 @@ class SandboxSettingsTest(KitTest):
         return result
 
     def path_epc(self, script):
-        """self.env with a folder first on PATH holding `epc`, the shell script given."""
         folder = self.dir / "path-epc"
         folder.mkdir(exist_ok=True)
         epc = folder / "epc"
@@ -98,7 +92,6 @@ class SandboxSettingsTest(KitTest):
         self.assertEqual(self.codex.read_text(), own + "\n\n" + roots_table(self.lock))
 
     def assert_reports(self, text, add):
-        """install and doctor leave the Codex config text as it is and report the lines to add."""
         report = (f"{harness.CODEX_CONFIG} names sandbox_workspace_write and lacks the lock folder in its "
                   f"writable_roots; the harness leaves it as it is: add {add}")
         self.codex.write_text(text)

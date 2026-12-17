@@ -1,6 +1,5 @@
-"""The feature issue's task lines, base and PRs (lib/epicycle/tracking.py) as epc worktree add,
-epc task start and epc task finish keep them and epc sync reports them, against a stub GitHub API on
-127.0.0.1."""
+"""The feature issue's task lines, base and PRs, as epc worktree add,
+task start and task finish keep them."""
 
 import atexit
 import json
@@ -43,7 +42,6 @@ def git(*args, cwd):
 
 
 def epc_env(env):
-    """env with tests/bin first on PATH, where a fixture's hooks find the tests' epc."""
     path = env.get("PATH", os.defpath).split(os.pathsep)
     return dict(env, PATH=os.pathsep.join([str(BIN), *(path[1:] if path[0] == str(BIN) else path)]))
 
@@ -106,8 +104,6 @@ class FinishCommandTest(unittest.TestCase):
 
 
 class HostCase(unittest.TestCase):
-    """A workspace of repos whose origins the stub host serves."""
-
     def setUp(self):
         self.host = HostStub().__enter__()
         self.addCleanup(self.host.__exit__)
@@ -118,8 +114,6 @@ class HostCase(unittest.TestCase):
             self.host.permission(repo, "alice", "write")
 
     def workspace(self, *names):
-        """A workspace of names, each origin on github.com in its config, its primary cloned from a
-        local bare remote."""
         (self.ws / "epicycle.json").write_text(json.dumps({"repos": {
             name: {"remotes": {"origin": f"https://github.com/owner/{name}.git"}, "check": "true"}
             for name in names}}))
@@ -153,7 +147,6 @@ class HostCase(unittest.TestCase):
         return git("rev-parse", "HEAD", cwd=checkout)
 
     def task(self, k="1", repo="repo", branch="feat/x", *args, number=18):
-        """The task worktree of the task <repo>#<number>.<k> on branch, holding a commit."""
         task = f"{repo}#{number}.{k}"
         folder = branch.replace("/", "-")
         if not (self.ws / folder / repo).exists():
@@ -167,15 +160,11 @@ class HostCase(unittest.TestCase):
         return git("rev-parse", "refs/heads/feat/x", cwd=self.ws / "main" / repo)[:12]
 
     def unchecked(self, task, commit, branch="feat/x", issue=f"{REPO}#18", missing=""):
-        """epc sync's line naming task, landed as commit on branch, its line unchecked; missing: the
-        repo whose branch has no PR."""
         missing = f", and {branch} of {missing} has no PR" if missing else ""
         return (f"{issue}: task {task} landed as {commit} and its line is unchecked{missing}; run "
                 f"`epc task finish {task} {branch}`\n")
 
     def based(self, base_line):
-        """feat/y on feat/x, feat/x holding a commit of task 9 pushed to origin, feat/y a commit
-        of task 2; the issue of feat/y names its base by base_line."""
         self.workspace("repo")
         self.feature_issue(number=17)
         self.feature_issue(body=f"- {base_line}\n\n## Tasks\n\n- [ ] repo#18.2 Second: Planned", branch="feat/y")
@@ -186,7 +175,6 @@ class HostCase(unittest.TestCase):
         return self.commit(self.ws / "feat-y" / "repo", "feat: second\n\nTask: repo#18.2")[:12]
 
     def drop_feature(self, branch):
-        """Removes the worktree and local branch of branch, as a merged feature's removal does."""
         primary = self.ws / "main" / "repo"
         git("worktree", "remove", str(self.ws / branch.replace("/", "-") / "repo"), cwd=primary)
         git("branch", "-q", "-D", branch, cwd=primary)
@@ -194,7 +182,6 @@ class HostCase(unittest.TestCase):
 
 class TrackingTest(HostCase):
     def lib_issue(self):
-        """A workspace of lib, its feature issue owner/lib#1 of feat/x listing lib#1.1, and feat/x's worktree."""
         self.workspace("lib")
         self.feature_issue(body="## Tasks\n\n- [ ] lib#1.1 First: Planned", number=1, repo=LIB)
         self.epc("worktree", "add", "feat/x")
@@ -346,8 +333,6 @@ class TrackingTest(HostCase):
         self.assertFalse((self.ws / ".tasks").exists())
 
     def lib_beside(self):
-        """A workspace of repo and lib, feat/x's issue owner/repo#18 and owner/lib#4 listing lib#4.1,
-        and feat/x's worktrees."""
         self.workspace("repo", "lib")
         self.feature_issue()
         self.feature_issue(body="## Tasks\n\n- [ ] lib#4.1 First: Planned", number=4, repo=LIB)
@@ -731,7 +716,6 @@ class BaseLineTest(unittest.TestCase):
                          "## Tasks\n\n- Base: #3")
 
 
-# A patch's PR sections; the body they open.
 PATCH_SECTIONS = "## Delivers\n\n- The fix.\n\n## Verification\n\n- `./check`: passes\n"
 PATCH_BODY = ("## Needs attention\n\nNothing: agents are working.\n\n## Delivers\n\n- The fix.\n\n## Verification\n\n"
               "- `./check`: passes")
@@ -739,18 +723,14 @@ PATCH_BODY = ("## Needs attention\n\nNothing: agents are working.\n\n## Delivers
 
 class FeaturePullTest(HostCase):
     def pulls(self, repo=REPO):
-        """{number: pulls entry} of repo's PRs."""
         return dict(self.host.pulls.get(repo, {}))
 
     def made(self, repo=REPO):
-        """The one PR epc made in repo."""
         posted = [path for path, _ in self.host.writes if path == f"/repos/{repo}/pulls"]
         self.assertEqual(len(posted), 1, self.host.writes)
         return max(self.host.pulls[repo].values(), key=lambda entry: entry["number"])
 
     def land(self, k="1", repo="repo", ok=True, number=18, sections=True):
-        """Lands <repo>#<number>.<k> on feat/x; a patch's task with the sections of PATCH_SECTIONS where
-        sections."""
         self.task(k, repo, number=number)
         given = ["--file", self.sections()] if number == 0 and sections else []
         return self.epc("task", "finish", f"{repo}#{number}.{k}", "feat/x", "-m", f"feat: add task {k}", *given, ok=ok)
@@ -761,8 +741,6 @@ class FeaturePullTest(HostCase):
         return str(path)
 
     def epic(self, *repos):
-        """Epic owner/repo#33 holding #18 as its sub-issue; each repo's milestone names it, the
-        feature issue in owner/repo's."""
         self.host.issue(REPO, 33, "alice", title="An epic", body="## Aim\n\nAn aim.")
         self.host.sub_issues(REPO, 33, (REPO, 18))
         for number, repo in enumerate(repos, 1):
@@ -810,7 +788,6 @@ class FeaturePullTest(HostCase):
         self.assertEqual(self.made()["milestone"]["title"], "owner/repo 01")
 
     def epic_of_12(self, epic_repo=REPO):
-        """Epic epic_repo#33, named by owner/repo's milestone, holding the feature issue #12 of feat/x."""
         self.host.milestone(REPO, 1, "owner/repo 01", f"Epic: {epic_repo}#33")
         self.host.issue(epic_repo, 33, "alice", title="An epic", body="## Aim\n\nAn aim.")
         self.host.sub_issues(epic_repo, 33, (REPO, 12))
@@ -1034,11 +1011,6 @@ class FeaturePullTest(HostCase):
         self.assertEqual(self.made()["head"]["repo"]["full_name"], REPO)
 
     def chained(self, base, w_state="closed", w_pull=(), draft_w=False, v_author="alice", v_pull=()):
-        """feat/x on base, its task repo#18.1 landed, its issue's Base line naming #17 of feat/w, in
-        w_state, merged through PR 21 with a Feature line, of w_pull's fields, its body included,
-        beside an open draft PR 22 of feat/w where draft_w; #17's Base line naming #16 of feat/v,
-        merged through PR 20 by v_author with no Feature line, of v_pull's fields; origin holding
-        base."""
         self.workspace("repo")
         if base != "main":
             git("push", "-q", "origin", f"main:{base}", cwd=self.ws / "main" / "repo")
@@ -1157,7 +1129,6 @@ class FeaturePullTest(HostCase):
                                      "`epc task finish repo#0.1 feat/x --file <sections> [--epic <n>]`\n")
 
     def pushed_patch(self):
-        """feat/x without a feature issue, holding the landing of repo#0.1 pushed to origin; its head."""
         self.workspace("repo")
         self.epc("worktree", "add", "feat/x")
         head = self.commit(self.ws / "feat-x" / "repo", "feat: first\n\nTask: repo#0.1")
@@ -1434,8 +1405,6 @@ class SettleTest(HostCase):
         return any(written == path and data.get("state") == "closed" for written, data in self.host.writes)
 
     def stacked(self, base_state="merged"):
-        """feat/w's merged PR #41 into main, feat/x's PR #40 into feat/w in base_state, feat/y's
-        open PR #42 into feat/x; #16 closed and #17 open, the issues of feat/w and feat/x."""
         self.workspace("repo")
         self.host.issue(REPO, 16, "alice", title="`feat/w`: a base", state="closed")
         self.feature_issue(number=17)
@@ -1686,8 +1655,6 @@ class SettleTest(HostCase):
 
 class StatusTest(HostCase):
     def epic(self, *features):
-        """Epic #33 in Backlog, named by milestone 01 Kit, features its sub-issues, each in the
-        milestone and in Backlog."""
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.", milestone="01 Kit")
         self.host.set_status(REPO, 33)
@@ -1776,8 +1743,6 @@ class StatusTest(HostCase):
 
 
 class OwnerLineTest(HostCase):
-    """The feature issue's Owner line as epc worktree add writes it with the agents' app."""
-
     OWNED = "- Owner: `other[bot]`\n\n## Tasks\n\n- [ ] repo#18.1 First: Planned"
 
     def setUp(self):
@@ -1790,7 +1755,6 @@ class OwnerLineTest(HostCase):
         return self.epc("worktree", "add", "feat/x", *args, ok=ok, env=self.host.app_env() if app else None)
 
     def published(self):
-        """origin's feat/x, a commit past main."""
         self.commit(self.primary, "feat: published work")
         git("push", "-q", "origin", "HEAD:refs/heads/feat/x", cwd=self.primary)
         git("reset", "-q", "--hard", "HEAD~1", cwd=self.primary)
@@ -1967,8 +1931,6 @@ class OwnerLineTest(HostCase):
 
 
 class BodyCheckTest(HostCase):
-    """The task lines' and Owner line's body edits as they check their write against the edit history."""
-
     def setUp(self):
         super().setUp()
         self.workspace("repo")

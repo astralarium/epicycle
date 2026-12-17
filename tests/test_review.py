@@ -1,5 +1,4 @@
-"""epc review record and epc review view (bin/epc, lib/epicycle/review.py): a review's rounds in one
-marked comment on the item holding what it reviews, against a stub GitHub API on 127.0.0.1."""
+"""epc review record and epc review view: a review's rounds in one marked comment on an item."""
 
 import json
 import re
@@ -7,7 +6,12 @@ import shlex
 import subprocess
 import sys
 
-from test_tracking import ENV, LIB, REPO, ROOT, HostCase, git
+from test_tracking import ENV
+from test_tracking import LIB
+from test_tracking import REPO
+from test_tracking import ROOT
+from test_tracking import HostCase
+from test_tracking import git
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import review  # noqa: E402
@@ -22,7 +26,6 @@ TWO = "## Tasks\n\n- [ ] repo#12.1 First: Planned\n- [ ] repo#12.2 Second: Plann
 
 
 class ReviewCase(HostCase):
-    # The workspace's repos.
     repos = ("repo",)
 
     def setUp(self):
@@ -39,8 +42,7 @@ class ReviewCase(HostCase):
         return self.host.answers[f"/repos/{REPO}/issues/{number}/comments"]
 
     def record(self, number, key):
-        """The one record of key, a task, feature or epic, on issue or PR number: (its comment, its
-        data)."""
+        """Returns (its comment, its data)."""
         found = [(comment, json.loads(RECORD.match(comment["body"]).group(1))) for comment in self.comments(number)
                  if RECORD.match(comment["body"])]
         found = [(comment, data["tasks"][key] if "tasks" in data else data) for comment, data in found
@@ -52,7 +54,6 @@ class ReviewCase(HostCase):
         return git("rev-parse", ref, cwd=primary or self.primary)
 
     def spans(self, data):
-        """Each round's ranges as (from, to) of its one repo."""
         return [tuple((span["from"], span["to"]) for span in held["ranges"]) for held in data["rounds"]]
 
     def refused(self, *args, said):
@@ -60,13 +61,10 @@ class ReviewCase(HostCase):
         self.assertEqual((run.returncode, run.stderr), (1, f"epc review {args[0]}: {said}\n"), run.stdout)
 
     def task_review(self):
-        """Feature issue 12 of feat/x listing repo#12.2, its task worktree holding a commit."""
         self.feature_issue(body=FEATURE, number=12)
         return self.task("2", number=12)
 
     def feature_pull(self, milestone=None):
-        """Feature issue 12 of feat/x, in milestone; its draft PR 13 into main; feat/x a commit ahead
-        of where main started, main a commit past it."""
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=FEATURE, milestone=milestone)
         self.host.pull(REPO, 13, "alice", head="feat/x", base="main", draft=True, body="- Closes #12")
         start = self.head("main")
@@ -76,8 +74,7 @@ class ReviewCase(HostCase):
         return start
 
     def merged(self, repo, number, pull, branch, name="repo"):
-        """Feature issue number of branch in repo, merged by PR pull into main after main gained a
-        commit; (main's commit before the merge, the merge)."""
+        """Returns (main's commit before the merge, the merge)."""
         primary = self.ws / "main" / name
         self.host.issue(repo, number, "alice", title=f"`{branch}`: a feature", body=FEATURE, state="closed",
                         milestone="01 Kit")
@@ -91,8 +88,7 @@ class ReviewCase(HostCase):
         return before, self.head("main", primary)
 
     def epic(self, state="open"):
-        """Epic 33, state, an open milestone naming it, its sub-issue 12 of feat/x merged into main
-        by PR 13 after main gained a commit; (main's commit before the merge, the merge)."""
+        """Returns (main's commit before the merge, the merge)."""
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="An epic", body=EPIC, state=state)
         self.host.sub_issues(REPO, 33, (REPO, 12))
@@ -562,9 +558,6 @@ class ReviewRecordTest(ReviewCase):
 
 
 class TaskRecordTest(ReviewCase):
-    """The task reviews of feat/x, whose feature issue 12 lists repo#12.1 and repo#12.2, each started
-    and holding a commit."""
-
     def setUp(self):
         super().setUp()
         self.feature_issue(body=TWO, number=12)
@@ -574,12 +567,9 @@ class TaskRecordTest(ReviewCase):
         return self.epc("review", "record", f"repo#12.{k}", "--md", self.file(name or f"task-{k}", output))
 
     def tasks(self, comment):
-        """The tasks the record comment holds, in its order."""
         return list(json.loads(RECORD.match(comment["body"]).group(1))["tasks"])
 
     def own_comment(self, task, author="alice"):
-        """A comment of task's record alone, round 1 holding a defect, from feat/x to its task
-        branch's head."""
         start, head = self.head("feat/x"), self.head(f"task/feat/x/{task.replace('#', '-')}")
         data = {"review": task, "rounds": [{"ranges": [{"repo": REPO, "from": start, "to": head}],
                                             "findings": [{"kind": "defect", "size": "md", "own": 1,
@@ -637,8 +627,6 @@ class TaskRecordTest(ReviewCase):
         self.assertIn("```\nClaim: x breaks.\nEvidence: a test.\n```", second_part)
 
     def moved(self):
-        """repo#12.2's round 2 moved out of the record comment it shared with repo#12.1, whose drop from
-        that comment the host refused; the run's result."""
         self.round("1", "F1 defect  lib/x.py:3\n" + "x\n" * 20000 + "\nDefects: 1, suggestions: 0\n")
         self.round("2")
         self.commit(self.checkouts["2"], "fix: x", name="fix.txt")
@@ -761,11 +749,8 @@ class TaskRecordTest(ReviewCase):
 
 
 class TaskTakeRecordTest(ReviewCase):
-    """repo#12.2 of feat/x taken after a round recorded to a head off its task branch."""
-
     def taken(self, off_branch):
-        """repo#12.2 taken after a round recorded to a head absent here, else to a commit off its task branch; its
-        task branch's start."""
+        """Returns the task branch's start."""
         self.host.app(installed=True)
         self.feature_issue(body=TASKS.replace("Planned", "Review 1 (`task/feat/x/repo-12.2`)"), number=12)
         self.epc("worktree", "add", "feat/x")
@@ -782,7 +767,7 @@ class TaskTakeRecordTest(ReviewCase):
         return start
 
     def recorded_range(self, off_branch):
-        """The range of round 2, recorded once the taken task holds a commit, and the one it should hold."""
+        """Returns the recorded range of round 2 and the range it should hold."""
         start = self.taken(off_branch)
         head = self.commit(self.ws / ".tasks" / "feat-x" / "repo-12.2" / "repo", "wip")
         self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS), env=self.host.app_env())
@@ -931,8 +916,6 @@ class ReviewViewTest(ReviewCase):
 
 class SizesKindsAndRulingsTest(ReviewCase):
     def earlier(self, start, head, rulings=("", "")):
-        """A feature review record of PR 13 written with the earlier words: a senior's blocking and a
-        worker's advisory finding, ruled as rulings."""
         found = [{"kind": "blocking", "tier": "senior", "own": 1, "at": "lib/x.py:3"},
                  {"kind": "advisory", "tier": "worker", "own": 1, "at": "lib/y.py:1"}]
         for finding, ruling in zip(found, rulings):
@@ -1128,7 +1111,6 @@ class DocumentedReviewTest(ReviewCase):
         self.assertEqual(lines, ["- #13 R1F1: README says so"])
 
     def documented(self, number):
-        """The documented findings epc pr body writes under Review of PR number."""
         sections = self.file("s", "## Delivers\n\n- x\n")
         self.epc("pr", "body", str(number), "--file", sections)
         body = self.host.pulls[REPO][number]["body"]
@@ -1158,7 +1140,6 @@ class DocumentedReviewTest(ReviewCase):
         self.assertEqual(self.documented(13), ["- #33 R1F1: stated in owner/repo#13"])
 
     def epic_review_comment(self, repo, reasons):
-        """Epic 33 of repo with a documented epic-review finding per reason."""
         start = self.head("main")
         found = [{"kind": "defect", "size": "lg", "own": at, "at": "", "ruling": "documented", "reason": reason}
                  for at, reason in enumerate(reasons, 1)]

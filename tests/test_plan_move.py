@@ -7,16 +7,15 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from test_tracking import REPO, HostCase, git  # noqa: E402
+from test_tracking import REPO  # noqa: E402
+from test_tracking import HostCase  # noqa: E402
+from test_tracking import git  # noqa: E402
 
 MARK = "<!-- epc-lists -->"
 TASKS = "## Tasks\n\n- [ ] repo#{n}.1 First: Planned\n"
 
 
 class PlanMoveCase(HostCase):
-    """Epics 33, holding 11, 12 and 13 in the milestone 01 Kit, and 34, holding 14 in 02 Next; 20 in
-    the backlog. 12's Base names 11."""
-
     def setUp(self):
         super().setUp()
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
@@ -36,7 +35,6 @@ class PlanMoveCase(HostCase):
         self.host.set_status(REPO, number, status)
 
     def hosted(self):
-        """The workspace of repo, its primary checkout absent."""
         (self.ws / "epicycle.json").write_text(json.dumps({"repos": {
             "repo": {"remotes": {"origin": f"https://github.com/{REPO}.git"}}}}))
 
@@ -399,8 +397,6 @@ class PlanCancelTest(PlanMoveCase):
 
 
 class PlanLocalTest(PlanMoveCase):
-    """A workspace of repo, its primary cloned, holding the worktree of feat/y."""
-
     def setUp(self):
         super().setUp()
         self.workspace("repo")

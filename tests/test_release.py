@@ -1,5 +1,4 @@
-"""lib/epicycle/release.py in a throwaway repository, run with only git and python3 on PATH, and the
-shape of the release workflow, .github/workflows/release.yml, read with the standard library."""
+"""lib/epicycle/release.py in a throwaway repository, and the shape of the release workflow."""
 
 import os
 import re
@@ -9,8 +8,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_epicycle import ENV, ROOT, git, run
-from test_commit_message import FOOTER_CASES, bang_message
+from test_epicycle import ENV
+from test_epicycle import ROOT
+from test_epicycle import git
+from test_epicycle import run
+from test_commit_message import FOOTER_CASES
+from test_commit_message import bang_message
 
 WORKFLOWS = ROOT / ".github" / "workflows"
 
@@ -29,7 +32,6 @@ class ReleaseTest(unittest.TestCase):
         self.start()
 
     def start(self):
-        """A fresh repository with one commit and a PATH of git and python3 alone."""
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.repo = self.dir / "repo"
         run("git", "init", "-q", "-b", "main", self.repo, cwd=self.dir)
@@ -178,15 +180,13 @@ class ReleaseTest(unittest.TestCase):
 
 
 def section(text, key, indent=0):
-    """The lines nested under the line `key:` at indent spaces in text, a workflow file; None where
-    text lacks it."""
+    """Returns None where text lacks key."""
     pad = " " * indent
     match = re.search(rf"^{pad}{re.escape(key)}:[^\n]*\n((?:{pad}  .*\n|[ \t]*\n)*)", text, re.M)
     return match and match.group(1)
 
 
 def keys(text, indent):
-    """The keys of the lines of text at indent spaces."""
     return re.findall(rf"^{' ' * indent}([\w-]+):", text, re.M)
 
 
@@ -197,7 +197,6 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.jobs = {name: section(jobs, name, 2) for name in keys(jobs, 2)}
 
     def needs(self, job):
-        """The jobs job waits on, directly or through others."""
         match = re.search(r"^    needs: \[?([\w, -]+?)\]?$", self.jobs[job], re.M)
         direct = [name.strip() for name in match.group(1).split(",")] if match else []
         return set(direct).union(*(self.needs(name) for name in direct))

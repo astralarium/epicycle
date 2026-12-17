@@ -1,12 +1,5 @@
-"""The machine's check turn (lib/epicycle/lock.py): one command at a time, under the cache folder.
-
-Each take runs DRIVER, a process calling lock.take with EPICYCLE_CACHE in the test's folder; its
-command is PROBE, which logs its start and end, reports whether the lock is held, and waits for
-its release file. Waiters arrive paced: each starts once every earlier one holds its place in the
-lock's queue. After a kill a test waits until the rest hold their places again before it frees
-the lock or kills another: Linux wakes every waiter behind a killed one, each re-queuing once it
-runs, so a lock freed or a second kill during that time serves them out of arrival order.
-"""
+"""The machine's check turn (lib/epicycle/lock.py):
+one command at a time, under the cache folder."""
 
 import errno
 import fcntl
@@ -24,10 +17,15 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from test_bootstrap import checkout, workspace
-from test_epicycle import ENV, ROOT, git
+from test_bootstrap import checkout
+from test_bootstrap import workspace
+from test_epicycle import ENV
+from test_epicycle import ROOT
+from test_epicycle import git
 
-from epicycle import launcher, layout, lock
+from epicycle import launcher
+from epicycle import layout
+from epicycle import lock
 
 # A take: `DRIVER [--watch] [--ignore-hup] [--refuse-flock] [--status=<file>] -- <command>...`,
 # its signals at their defaults but the dispositions its flags set; --status records the take's
@@ -131,8 +129,6 @@ CLEAN = {k: v for k, v in ENV.items() if k not in (lock.MARKER, "XDG_CACHE_HOME"
 
 
 class Take:
-    """A started take: its process and the files of its stdout and stderr."""
-
     def __init__(self, process, out, err):
         self.process, self.out, self.err = process, out, err
         self.pid = process.pid
@@ -142,8 +138,6 @@ class Take:
 
 
 class LockTest(unittest.TestCase):
-    """A temporary folder per test, holding the cache folder, the log and the release files."""
-
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="epicycle-lock-test.")).resolve()
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
@@ -170,7 +164,6 @@ class LockTest(unittest.TestCase):
                 pass
 
     def probe(self, name, release=True, **spec):
-        """PROBE's command, logging as name; release: it waits for release(name)."""
         (self.dir / f"spec-{name}").touch()
         spec = dict(dict(name=name, log=str(self.log), check=str(self.check)), **spec)
         if release:
@@ -184,8 +177,6 @@ class LockTest(unittest.TestCase):
         return [sys.executable, "-B", "-c", DRIVER, *flags, "--", *command]
 
     def start(self, command, flags=(), cwd=None, env=None, parent=None):
-        """A take of command started in cwd, the test's folder by default; under parent, a pid
-        file, it runs as the child of a PARENT process."""
         self.takes += 1
         out, err = self.dir / f"out-{self.takes}", self.dir / f"err-{self.takes}"
         argv = self.driver(command, flags)
@@ -198,7 +189,6 @@ class LockTest(unittest.TestCase):
         return Take(process, out, err)
 
     def finish(self, take):
-        """The exit status of take, once it ends."""
         return take.process.wait(timeout=TIMEOUT)
 
     def until(self, predicate, what):
@@ -221,7 +211,6 @@ class LockTest(unittest.TestCase):
         return [line.split()[1] for line in self.logged() if line.startswith("start ")]
 
     def held(self, check=None):
-        """Whether a take holds the lock on check, the test's own by default."""
         fd = os.open(check or self.check, os.O_RDWR)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -234,8 +223,7 @@ class LockTest(unittest.TestCase):
             os.close(fd)
 
     def hold(self, cache=None, line=""):
-        """Holds the lock of cache, the test's own by default, writing line to its holder; the
-        open lock file, whose closing frees it."""
+        """Returns the open lock file, whose closing frees the lock."""
         folder = (cache or self.cache) / "lock"
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "holder").write_text(line)
@@ -245,21 +233,17 @@ class LockTest(unittest.TestCase):
         return held
 
     def holding(self, name="holder", **kwargs):
-        """A take holding the turn, its command waiting for release(name)."""
         take = self.start(self.probe(name), **kwargs)
         self.started(name)
         return take
 
     def queue(self, pids):
-        """Those of pids waiting for a lock, in the order the kernel serves them; a test's waiters
-        wait for its lock alone."""
         fields = (line.split() for line in LOCKS.read_text().splitlines())
         return [int(f[-4]) for f in fields if "->" in f and f[-4].isdigit() and int(f[-4]) in pids]
 
     def queued(self, *pids, gone=()):
-        """Waits until the waiters of pids, each past its waiting line, hold their places in the
-        test's lock's queue in that order, and the waiters of gone have left it: as /proc/locks lists
-        them, else once MARGIN has passed."""
+        """Waits until the waiters of pids hold their places in that order and the waiters of
+        gone have left."""
         if LOCKS.exists():
             read = set(pids) | set(gone)
             try:
@@ -270,8 +254,6 @@ class LockTest(unittest.TestCase):
             time.sleep(MARGIN)
 
     def paced(self, *names, ahead=()):
-        """Waiters for the test's held lock, each started once every earlier one holds its place;
-        ahead: the pids queued before them."""
         takes, pids = {}, list(ahead)
         for name in names:
             takes[name] = self.start(self.probe(name, release=False, sleep=0.1))
@@ -352,7 +334,6 @@ class TakeTest(LockTest):
         self.assertEqual(take.stderr(), "")
 
     def assert_waiting_line(self, where, cwd):
-        """A holder's take from cwd, held while a waiter prints its line naming where."""
         before = datetime.now().replace(microsecond=0)
         take = self.holding(cwd=cwd)
         waiter = self.start(self.probe("waiter", release=False))
@@ -600,8 +581,6 @@ class TakeTest(LockTest):
 
 
 class OrderTest(LockTest):
-    """Waiters arriving paced behind a holder, and the kills that leave the queue."""
-
     def test_paced_waiters_take_the_lock_in_the_order_they_arrived(self):
         held = self.hold()
         takes = self.paced("a", "b", "c", "d")

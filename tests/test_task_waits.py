@@ -1,12 +1,15 @@
-"""epc task start and epc task view of a task whose section holds `- **Waits for**:` (bin/epc,
-lib/epicycle/tasks.py): start waits for each task it names to land, and for the feature branch to hold
-the work its stack's branches hold of it, against a stub GitHub API on 127.0.0.1."""
+"""epc task start and epc task view of a task whose section holds `- **Waits for**:`."""
 
 import os
 import unittest
 
-from test_tasks import COMMIT, ISSUE, DOWN, TaskStartCase
-from test_tracking import LIB, REPO, git
+from test_tasks import COMMIT
+from test_tasks import ISSUE
+from test_tasks import DOWN
+from test_tasks import TaskStartCase
+from test_tracking import LIB
+from test_tracking import REPO
+from test_tracking import git
 
 from epicycle import tasks  # noqa: E402
 
@@ -15,8 +18,6 @@ FIX = "run `epc task edit repo#12.3 --file <section>` to re-plan the task"
 
 
 def feature_body(waits, lines="", base="", second="Planned", third="Planned"):
-    """Issue 12's body: repo#12.1 checked, repo#12.2 and repo#12.3 of the statuses second and third, then lines;
-    the section of repo#12.3 holding the Waits for waits (None: no such line); base: its Base line."""
     tasks = (f"- [x] repo#12.1 First: {COMMIT}\n- [ ] repo#12.2 Second: {second}\n- [ ] repo#12.3 Third: {third}\n"
              + lines)
     section = THIRD if waits is None else THIRD + f"- **Waits for**: {waits}\n"
@@ -24,14 +25,11 @@ def feature_body(waits, lines="", base="", second="Planned", third="Planned"):
 
 
 def other_issue(number, line, branch="feat/w", state="open", base=""):
-    """The feature issue number of branch, its Tasks a single line."""
     return dict(title=f"`{branch}`: another feature", body=f"{base}## Tasks\n\n{line}\n", state=state)
 
 
 class TaskWaitsCase(TaskStartCase):
     def waiting(self, waits, lines="", **statuses):
-        """The workspace of repo, its feature issue 12 of feat/x holding repo#12.3, whose Waits for is waits, and
-        the feature worktree of feat/x."""
         return self.started(feature_body(waits, lines, **statuses))
 
     def issue_of(self, number, line, **fields):
@@ -54,12 +52,11 @@ class TaskWaitsCase(TaskStartCase):
         return self.ws / "main" / "repo"
 
     def worktree(self, branch, base):
-        """The feature worktree of branch, cut from base."""
         self.epc("worktree", "add", branch, "--base", base)
         return self.ws / branch.replace("/", "-") / "repo"
 
     def landed(self, checkout, name):
-        """A commit in checkout, its twelve-digit name."""
+        """Returns the commit's twelve-digit name."""
         return self.commit(checkout, f"feat: {name}", name=f"{name}.txt")[:12]
 
 
@@ -177,9 +174,6 @@ class TaskStartWaitsTest(TaskWaitsCase):
                      "`epc worktree merge feat/x main`")
 
     def squashed(self, held):
-        """feat/w merged by its PR 15's squash commit into origin's main, which feat/x holds where held, the
-        primary fetching origin's main last before it; its issue 14 closed, holding repo#14.1 checked at a later
-        commit of origin's main, which feat/x lacks: the merge commit alone starts the task."""
         self.waiting("repo#14.1")
         source, remote = self.ws / ".remotes" / "repo-source", str(self.ws / ".remotes" / "repo.git")
         squash = self.commit(source, "feat: other work", name="squash.txt")

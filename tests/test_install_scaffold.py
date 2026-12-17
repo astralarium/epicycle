@@ -1,11 +1,4 @@
-"""epc install in a task worktree of a repo new to the kit (bin/epc): the starter epicycle.json,
-the conventions block in AGENTS.md, the AGENTS.md import in CLAUDE.md and the hook shims, landed
-through epc task finish.
-
-The kit is the working tree's bin/, lib/, hooks/, blocks/, agents/ and skills/ committed to a
-throwaway repository, tagged v0.1.0 and served by a local bare remote and file:// archives. Each
-test clones a workspace from a project's bare remote holding no epicycle.json.
-"""
+"""epc install in a task worktree of a repo new to the kit, landed through epc task finish."""
 
 import json
 import shutil
@@ -14,7 +7,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_epicycle import EPC, ROOT, block, git, run, serve, served, tree
+from test_epicycle import EPC
+from test_epicycle import ROOT
+from test_epicycle import block
+from test_epicycle import git
+from test_epicycle import run
+from test_epicycle import serve
+from test_epicycle import served
+from test_epicycle import tree
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
@@ -54,8 +54,6 @@ class InstallScaffoldTest(unittest.TestCase):
         return result
 
     def task(self, files=None, **entry):
-        """The task worktree 1 of feat/x in a workspace cloned from plain, a project holding files,
-        path -> text, and no epicycle.json, its workspace entry holding entry."""
         source = self.dir / "plain-source"
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
         for path, text in {"README.md": "# plain\n", **(files or {})}.items():

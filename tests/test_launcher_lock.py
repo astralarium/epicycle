@@ -1,10 +1,4 @@
-"""`epc lock` and the turn around `epc hook pre-commit` (lib/epicycle/launcher.py), run through an
-installed epc: the working tree's launcher, its cache folder in the test's folder.
-
-The workspace pins v0.9.0, its version folder a link to this kit, and each repo's hook shims call
-the installed epc. A check is PROBE, which records whether the lock is held, the marker and the
-holder's line; a held turn is HOLD, run through `epc lock`, which waits for its release file.
-"""
+"""`epc lock` and the turn around `epc hook pre-commit`, run through an installed epc."""
 
 import json
 import os
@@ -19,9 +13,14 @@ import time
 import unittest
 from pathlib import Path
 
-from test_epicycle import ENV, EPC, KIT_BIN, ROOT, git
+from test_epicycle import ENV
+from test_epicycle import EPC
+from test_epicycle import KIT_BIN
+from test_epicycle import ROOT
+from test_epicycle import git
 
-from epicycle import hooks, lock
+from epicycle import hooks
+from epicycle import lock
 from epicycle.launcher import LOCK_TAKES
 
 # `PROBE <record> <lock/check> [<status>]`: appends a JSON line to record and exits with status.
@@ -82,8 +81,6 @@ UPGRADE = "pipx upgrade epicycle"
 
 
 class LauncherLockTest(unittest.TestCase):
-    """A temporary folder per test: the cache folder, the installed epc and a workspace."""
-
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(prefix="epicycle-launcher-lock-test.")).resolve()
         self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
@@ -140,7 +137,7 @@ class LauncherLockTest(unittest.TestCase):
                               capture_output=True, text=True, timeout=TIMEOUT)
 
     def start(self, argv, cwd=None, env=None, name="start"):
-        """argv started with its stderr in a file; (the process, that file)."""
+        """Returns (the process, its stderr file)."""
         err = self.dir / f"{name}-{len(self.processes)}.err"
         with open(err, "w") as stderr:
             process = subprocess.Popen([str(a) for a in argv], cwd=cwd or self.dir, env=env or self.env,
@@ -149,7 +146,7 @@ class LauncherLockTest(unittest.TestCase):
         return process, err
 
     def hold(self):
-        """A turn held through epc lock in the test's folder until released; (its process, release)."""
+        """Returns (the process, the release file)."""
         n = len(self.releases)
         started, release = self.dir / f"held-{n}", self.dir / f"release-{n}"
         self.releases.append(release)
@@ -162,8 +159,6 @@ class LauncherLockTest(unittest.TestCase):
         self.until(lambda: WAITING in err.read_text(), "the waiting line")
 
     def repo(self, name, config):
-        """A checkout main/<name> of the workspace, its epicycle.json config (a dict, else its text),
-        its hook shims calling the installed epc."""
         self.repos[name] = {"remotes": {"origin": f"https://example.invalid/{name}.git"}}
         (self.ws / "epicycle.json").write_text(json.dumps({"repos": self.repos, "version": "v0.9.0"}))
         path = self.ws / "main" / name
@@ -179,7 +174,6 @@ class LauncherLockTest(unittest.TestCase):
         return path
 
     def checked(self, record, status=0):
-        """A repo config whose check.commit is the probe."""
         return {"check": {"commit": shlex.join(self.probe(record, status))}}
 
     def stage(self, path, text="change"):
@@ -197,7 +191,6 @@ class LauncherLockTest(unittest.TestCase):
         return [int(line.split()[0]) for line in lines if line.split()[1:] == ["hook", hook]]
 
     def assertFreeTurn(self):
-        """A take after it runs at once: no waiting line, holder empty."""
         result = self.run_epc("lock", "--", "true")
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         self.assertEqual((self.cache / "lock" / "holder").read_text(), "")
@@ -482,8 +475,7 @@ class LauncherLockTest(unittest.TestCase):
 
 
 def ended(pid):
-    """pid has exited: gone, or a zombie awaiting its reaper. Its state from /proc where it
-    exists, else from ps."""
+    """A zombie awaiting its reaper counts as gone."""
     if os.path.isdir("/proc/self"):
         try:
             with open(f"/proc/{pid}/stat", "rb") as f:
