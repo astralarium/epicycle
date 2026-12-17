@@ -1,26 +1,4 @@
-"""The agents' app on GitHub: where it is configured, its installation tokens and their cache, and
-the token of each host request of epc.
-
-The app: EPICYCLE_APP and EPICYCLE_APP_KEY, else the workspace's epicycle.json field agent, else
-the user's config, agent.json in ${XDG_CONFIG_HOME:-~/.config}/epicycle/. A token is the
-installation token of the repo's owner, minted with a JWT that `openssl dgst -sha256 -sign` signs,
-and cached in agent/ of the kit's cache folder until five minutes before its expiry, beside the
-commit author of the agents' bot. EPICYCLE_AGENT marks an agent
-session. The gh shim, <ws>/.claude/shims/gh, runs gh with the token of the command's repo; without
-the app, a read with the session's own login; a write without the app or its token is refused. Setup
-creates the app through GitHub's manifest flow, a page on 127.0.0.1 posting the manifest and taking
-the redirect's code. Doctor checks its config, key, openssl and installations.
-
-Usage: epc agent setup [<name>]
-       epc agent token [-R <owner>/<repo>]
-       epc agent env
-
-Environment: EPICYCLE_APP (the app's ID), EPICYCLE_APP_KEY (its private key's text),
-EPICYCLE_AGENT (set in an agent session), CLAUDECODE, CODEX_SESSION_ID and CODEX_THREAD_ID (the session's
-harness, whose model table agent env prints), XDG_CONFIG_HOME, EPICYCLE_CACHE and XDG_CACHE_HOME (the
-cache folder: layout.cache_folder), BROWSER (the browser command of Python's webbrowser); those of
-epicycle.provider.
-"""
+"""The agents' app on GitHub: its configuration, its installation tokens and their cache."""
 
 import base64
 import contextlib
@@ -37,53 +15,48 @@ import sys
 import tempfile
 import time
 import urllib.parse
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from dataclasses import field
 from pathlib import Path
 
-from epicycle import config, guard, harness, launcher, layout, provider
+from epicycle import config
+from epicycle import guard
+from epicycle import harness
+from epicycle import launcher
+from epicycle import layout
+from epicycle import provider
 
 # Seconds the JWT's issue time sits back, for the host's clock running behind.
 ISSUED_BACK = 60
 # Seconds the JWT lives from its issue time; the host takes at most ten minutes ahead of its clock.
 JWT_LIFE = 600
-# Seconds before its expiry a cached token is renewed.
 RENEW = 300
 USER_CONFIG = "agent.json"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-# The fix where the agents have no app.
 SETUP = "run `epc agent setup`, or in a cloud environment set the secrets EPICYCLE_APP and EPICYCLE_APP_KEY"
 NO_APP = f"no agents' app; {SETUP}"
-# The fix, after the app's, of an agent session without the user's token.
 READS = "or run `gh auth login` for host reads"
-# The gh commands running locally alone, beside guard.GH_LOCAL's groups.
 GH_LOCAL = {"version", "help", "completion"}
-# The refusal of each host write a Tokens refused in this process, in order.
 REFUSED = []
 # The token the gh shim gives gh for a read where the token fails: one the host refuses.
 NO_TOKEN = "epicycle-no-token"
-# gh api's options taking a value.
 API_VALUES = {"-X", "--method", "-F", "--field", "-f", "--raw-field", "-H", "--header", "--input", "-q", "--jq",
               "-t", "--template", "-p", "--preview", "--cache", "--hostname"}
 API_PATH = re.compile(r"(?:https://[^/]+/)?/?repos/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:[/?#].*)?")
-# The kit's repo: the app's homepage.
 KIT_URL = launcher.REMOTE[:-len(".git")]
-# The permissions the app asks for.
 PERMISSIONS = {"contents": "write", "issues": "write", "pull_requests": "write", "workflows": "write",
                "actions": "read", "checks": "read", "statuses": "read", "metadata": "read"}
-# GitHub's form creating an app on the user's account from a manifest.
 NEW_APP = "https://github.com/settings/apps/new"
-# The local page's path GitHub redirects to with the code.
 CALLBACK = "/callback"
 SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
 AGAIN = "run `epc agent setup` again"
-# The user's apps on GitHub.
 APPS = "https://github.com/settings/apps"
 OPENSSL = "signing the app's token needs openssl; install openssl on PATH"
 
 
 class Failure(config.ConfigError):
-    """A refusal or a host failure; the command exits 1. status: the host's HTTP status, None for a
-    request that got no answer, 200 for a refusal of epc's own; headers: the host's answer's."""
+    """status: the host's HTTP status, None for a request that got no answer,
+    200 for a refusal of epc's own; headers: the host's answer's."""
 
     def __init__(self, message, status=200, headers=None):
         super().__init__(message)
@@ -107,14 +80,11 @@ class ModelsProblem(config.ConfigError):
 
 
 def in_session():
-    """Whether epc runs in an agent session."""
     return bool(os.environ.get("EPICYCLE_AGENT", "").strip())
 
 
 @dataclass(frozen=True)
 class App:
-    """The agents' app: its ID and its private key, a file or the key's text."""
-
     id: int
     key_path: Path = None  # the key's file; None where the text comes from the environment
     key_text: str = None  # the key's text from the environment
@@ -123,25 +93,22 @@ class App:
 
 
 def user_config():
-    """The user's agent config file."""
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
     return Path(base) / "epicycle" / USER_CONFIG
 
 
 def cache_folder():
-    """The agents' cache: agent/ of the kit's cache folder."""
     return layout.cache_folder() / "agent"
 
 
 def key_path(text, folder):
-    """The key's path as an entry names it: ~ expanded, a relative path from folder."""
     path = Path(text).expanduser()
     return path if path.is_absolute() else Path(folder) / path
 
 
 def workspace_config(cwd):
-    """(root, the parsed epicycle.json) of the workspace holding cwd, checked against its schema;
-    (None, {}) outside one."""
+    """(root, the parsed epicycle.json) checked against its schema; (None,
+    {}) outside a workspace."""
     root = layout.find_workspace(Path(cwd))
     if root is None:
         return None, {}
@@ -153,8 +120,9 @@ def workspace_config(cwd):
 
 
 def workspace_agent(cwd):
-    """(root, the parsed epicycle.json) of the workspace holding cwd, its agent field checked; (None, {})
-    outside one, and {} for a config that fails to parse, which the command's own read refuses."""
+    """(root, the parsed epicycle.json), its agent field checked.
+    (None, {}) outside a workspace, {} for a config that fails to parse,
+    which the command's own read refuses."""
     root = layout.find_workspace(Path(cwd))
     if root is None:
         return None, {}
@@ -169,8 +137,8 @@ def workspace_agent(cwd):
 
 
 def find_app(root, data):
-    """The App the environment names, else the workspace at root, its config data, else the user's
-    config; refuses where none does."""
+    """The App the environment names, else the workspace's agent field, else the user's config;
+    refuses where none does."""
     app, text = os.environ.get("EPICYCLE_APP", "").strip(), os.environ.get("EPICYCLE_APP_KEY", "")
     if app or text.strip():
         if not app.isdigit() or not text.strip():
@@ -201,8 +169,9 @@ def find_app(root, data):
 
 
 def default_repo(cwd, data):
-    """The owner/repo of the checkout's origin, else of the checkout's repo in the workspace's config
-    data, else of its first repo: the first of them on a host epc has a provider for."""
+    """The owner/repo of the checkout's origin,
+    else of the checkout's repo in the workspace's config,
+    else of its first repo: the first of them on a host epc has a provider for."""
     root = layout.checkout_root(Path(cwd))
     repos = data.get("repos") or {}
     try:
@@ -223,8 +192,7 @@ def default_repo(cwd, data):
 
 
 def key_problem(app):
-    """What fails of the app's key file, with its fix: missing, wider than 600 or unreadable; None where
-    it holds, and for the environment's key text."""
+    """None where the key holds, and for the environment's key text."""
     if app.key_text is not None:
         return None
     path = app.key_path
@@ -242,7 +210,6 @@ def key_problem(app):
 
 
 def check_key(app):
-    """Refuses the app's key file where key_problem names one."""
     problem = key_problem(app)
     if problem:
         raise Failure(problem)
@@ -253,9 +220,8 @@ def encoded(data):
 
 
 def jwt(app):
-    """The app's JWT, signed RS256 by openssl: issued ISSUED_BACK seconds back, the app's ID its
-    issuer. A key file signs in place; the environment's key text, from a file of mode 600 removed
-    after signing."""
+    """A key file signs in place; the environment's key text,
+    from a file of mode 600 removed after signing."""
     check_key(app)
     openssl = shutil.which("openssl")
     if openssl is None:
@@ -286,7 +252,6 @@ def sign(openssl, key, text):
 
 
 def answer(error):
-    """The host's answer of a HostError: its status and message."""
     try:
         message = json.loads(error.detail).get("message")
     except (ValueError, AttributeError):
@@ -295,7 +260,6 @@ def answer(error):
 
 
 def failed(error, what):
-    """The refusal of a HostError: a 401 refuses the app's JWT; else the host gave no what."""
     if error.status == 401:
         return Failure(f"the host refused the app's JWT: {answer(error)}; check the app's ID and key", 401,
                        error.headers)
@@ -303,7 +267,6 @@ def failed(error, what):
 
 
 def missing(app):
-    """The refusal of an app the host lacks, naming where it is configured and the fix there."""
     where, fix = app.place
     return Missing(f"the host has no agents' app {app.id}, the app in {where}; {fix}")
 
@@ -313,8 +276,7 @@ def app_session(app):
 
 
 def app_entry(app, session=None):
-    """The host's answer of GET /app, read with session, by default a new one with the app's JWT; refuses
-    an app the host lacks as Missing."""
+    """Refuses an app the host lacks as Missing."""
     session = session or app_session(app)
     host = session.host
     try:
@@ -340,7 +302,6 @@ def cache_file(app, repo):
 
 
 def cached(app, repo, now):
-    """The cache's entry of repo whose token holds more than RENEW seconds; None for none."""
     try:
         data = json.loads(cache_file(app, repo).read_text(encoding="utf-8"))
         expires = expiry(data["expires_at"])
@@ -350,19 +311,16 @@ def cached(app, repo, now):
 
 
 def expiry(text):
-    """The epoch seconds of the host's expiry stamp."""
     stamp = datetime.datetime.strptime(text, provider.STAMP).replace(tzinfo=datetime.timezone.utc)
     return stamp.timestamp()
 
 
 def store(app, repo, token, expires_at):
-    """Writes the token to the cache."""
     write_cache(cache_file(app, repo), {"token": token, "expires_at": expires_at})
 
 
 def write_cache(path, data):
-    """Writes data as JSON to path in the cache, folder 700 and file 600; a cache it cannot write keeps
-    none."""
+    """A cache it cannot write keeps none."""
     with contextlib.suppress(OSError):
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         path.parent.chmod(0o700)
@@ -407,8 +365,7 @@ def install_page(slug):
 
 
 def again(slug=None, created=False, possibly=False):
-    """The fix of a refused setup: the rerun; where the conversion created the app, or possibly did, its
-    deletion first, at {APPS}/<slug> where slug is given, else on the user's apps page."""
+    """The rerun, its deletion of the app first where the conversion created it."""
     if slug:
         return f"delete the app at {APPS}/{slug}, then {AGAIN}"
     if created or possibly:
@@ -421,8 +378,7 @@ def author_file(app):
 
 
 def author(cwd, token=None):
-    """[name, email] of the agents' bot of the workspace holding cwd as a commit's author: the cache's,
-    else bot_author's with token, stored. Raises NoApp where no source names the app."""
+    """Raises NoApp where no source names the app."""
     app = find_app(*workspace_config(cwd))
     try:
         held = json.loads(author_file(app).read_text(encoding="utf-8")).get("author")
@@ -436,9 +392,7 @@ def author(cwd, token=None):
 
 
 def bot_author(app, token=None):
-    """[name, email] of the agents' bot as a commit's author: <slug>[bot] and
-    <id>+<slug>[bot]@users.noreply.github.com, its slug from GET /app with the app's JWT, its id from
-    the public GET /users/<slug>[bot], with token where given."""
+    """[name, email] of the agents' bot as a commit's author, with token where given."""
     login = f"{app_entry(app)['slug']}[bot]"
     session = provider.Session(provider.PROVIDERS[0], token)
     try:
@@ -453,13 +407,11 @@ def bot_author(app, token=None):
 
 
 def is_author(entry):
-    """Whether a cache entry's author is [name, email]."""
     return isinstance(entry, list) and len(entry) == 2 and all(isinstance(part, str) for part in entry)
 
 
 def installation_token(app, repo, renew=False):
-    """(token, expires_at) of repo good for more than RENEW seconds: the cache's, else a new one,
-    stored; renew mints a new one whatever the cache holds."""
+    """(token, expires_at) of repo; renew mints a new one whatever the cache holds."""
     held = None if renew else cached(app, repo, time.time())
     if held:
         return held["token"], held["expires_at"]
@@ -469,16 +421,17 @@ def installation_token(app, repo, renew=False):
 
 
 def host_error(error):
-    """The provider.HostError of a Failure, keeping its status and headers."""
     return provider.HostError(str(error), error.status, headers=error.headers)
 
 
 class Tokens:
-    """The token of each host request of epc. With the agents' app: the installation token of the
-    request's repo, renewed RENEW seconds before its expiry; the user's token for a request naming no
-    repo and for a read of a repo the installation leaves out, a write there refused naming the
-    install page. Without it: the user's token, each write refused in an agent session. Each
-    refusal and failure raises provider.HostError."""
+    """The token of each host request of epc.
+    With the agents' app: the installation token of the request's repo;
+    the user's token for a request naming no repo and for a read of a repo the installation
+    leaves out,
+    a write there refused naming the install page.
+    Without it: the user's token, each write refused in an agent session.
+    Each refusal and failure raises provider.HostError."""
 
     def __init__(self, host, cwd=None):
         self.host = host
@@ -497,8 +450,9 @@ class Tokens:
             self.user_token()
 
     def user_token(self, repo=None):
-        """The user's token, read once; refuses without one, in an agent session naming the app's setup,
-        or the install page of repo where the installation leaves it out, ahead of gh's login."""
+        """The user's token, read once; refuses without one,
+        in an agent session naming the app's setup, or the install page of repo
+        where the installation leaves it out, ahead of gh's login."""
         if self.user is None:
             self.user = self.host.token()
             if self.user is None:
@@ -510,12 +464,10 @@ class Tokens:
 
     @staticmethod
     def refused(message):
-        """The HostError refusing a host write, recorded in REFUSED."""
         REFUSED.append(message)
         return provider.HostError(message, 403)
 
     def token(self, repo, write):
-        """The token of a request to repo, None for one naming no repo; write: whether it writes."""
         if self.app is None:
             if write and in_session():
                 raise self.refused(f"writes nothing to {repo or 'the host'}: {NO_APP}")
@@ -532,7 +484,6 @@ class Tokens:
         return held[0]
 
     def mint(self, repo, renew=False):
-        """repo's entry of held, minted where renew or the cache holds no token for it."""
         try:
             token, expires_at = installation_token(self.app, repo, renew)
             self.held[repo.lower()] = token, expiry(expires_at)
@@ -543,15 +494,14 @@ class Tokens:
         return self.held[repo.lower()]
 
     def renew(self, repo):
-        """Mints a new token for repo after the host refused its token; whether repo takes the app's
-        token."""
+        """Mints a new token for repo after the host refused its token;
+        whether repo takes the app's token."""
         if self.app is None or repo is None or isinstance(self.held.get(repo.lower()), NotInstalled):
             return False
         self.mint(repo, renew=True)
         return True
 
     def identity(self):
-        """(the agents' bot login, the login of the app's owner), read once; None without the app."""
         if self.app is not None and self.names is None:
             try:
                 self.names = identity(self.app)
@@ -560,17 +510,14 @@ class Tokens:
         return self.names
 
     def bot(self):
-        """The agents' bot login."""
         return self.identity()[0]
 
     def owner(self):
-        """The login of the app's owner; None without the app."""
         return self.identity()[1] if self.app is not None else None
 
 
 def token(repo, cwd):
-    """A token for repo good for more than RENEW seconds: the cache's, else a new one. repo: by default
-    as default_repo gives it. Raises NoApp where no source names the app."""
+    """Raises NoApp where no source names the app."""
     root, data = workspace_config(cwd)
     app = find_app(root, data)
     repo = repo or default_repo(cwd, data)
@@ -581,14 +528,12 @@ def token(repo, cwd):
 
 
 def main(repo, cwd):
-    """epc agent token: prints the token."""
     print(token(repo, cwd))
     return 0
 
 
 def has_app(cwd):
-    """Whether a source names the agents' app for the workspace holding cwd; an app whose config fails
-    counts."""
+    """An app whose config fails counts."""
     try:
         find_app(*workspace_agent(cwd))
     except NoApp:
@@ -599,8 +544,7 @@ def has_app(cwd):
 
 
 def app_problem(cwd):
-    """The failure of the agents' app of the workspace holding cwd, with its fix: no source names it, its
-    config fails or its key does; None where it holds."""
+    """The failure of the workspace's app with its fix; None where it holds."""
     try:
         check_key(find_app(*workspace_agent(cwd)))
     except Failure as error:
@@ -609,10 +553,9 @@ def app_problem(cwd):
 
 
 def doctor(cwd, repos):
-    """(problems, notices) of the agents' app of the workspace holding cwd. Problems: its config, its key,
-    the key's mode, the config folder's mode, openssl or the signing failing, the host lacking it. Notices:
-    no app; each of repos, each (label, owner/repo on GitHub), its installation leaves out or the host
-    leaves unread."""
+    """(problems, notices) of the agents' app of the workspace holding cwd.
+    Problems: the app's config, key, modes, openssl or signing failing, the host lacking it.
+    Notices: no app; a repo the installation leaves out or the host leaves unread."""
     try:
         app = find_app(*workspace_agent(cwd))
     except NoApp:
@@ -651,8 +594,7 @@ def doctor(cwd, repos):
 
 
 def installed(session, repo):
-    """Whether the installation of the app whose JWT session holds covers repo, owner/repo on GitHub;
-    raises provider.HostError where the host leaves it unread."""
+    """Raises provider.HostError where the host leaves it unread."""
     try:
         session.get(f"{session.host.base()}/repos/{repo}/installation")
     except provider.HostError as error:
@@ -663,14 +605,13 @@ def installed(session, repo):
 
 
 def not_installed(slug, repos):
-    """The line naming repos, the installation of the app slug leaves out, and the install page."""
     return f"the agents' app {slug} is not installed on {repos}; install the app at {install_page(slug)}"
 
 
 def uninstalled(cwd, repos):
-    """(the slug of the agents' app of the workspace holding cwd, the repos of repos, each owner/repo on
-    GitHub, its installation leaves out); raises Failure where the app fails, provider.HostError where the
-    host leaves an installation unread."""
+    """(the slug of the agents' app, the repos of repos its installation leaves out);
+    raises Failure where the app fails,
+    provider.HostError where the host leaves an installation unread."""
     app = find_app(*workspace_agent(cwd))
     session = app_session(app)
     slug = app_entry(app, session)["slug"]
@@ -678,9 +619,7 @@ def uninstalled(cwd, repos):
 
 
 def env(cwd):
-    """epc agent env: prints the exports of an agent session, PATH led by the gh shim's folder in a
-    workspace, then EPICYCLE_MODELS, the session's harness's model table with the workspace's overrides;
-    a workspace config breaking its schema leaves the built-in table and a warning on stderr."""
+    """A workspace config breaking its schema leaves the built-in table and a warning on stderr."""
     print("export EPICYCLE_AGENT=1")
     root = layout.find_workspace(Path(cwd))
     if root is not None:
@@ -705,8 +644,6 @@ def env(cwd):
 
 
 def manifest(login, name, redirect):
-    """The manifest of the agents' app of the user login: <login>-epicycle, -<name> appended where
-    given; GitHub redirects to redirect with the code."""
     return {"name": f"{login}-epicycle" + (f"-{name}" if name else ""),
             "description": f"Agent workflow on behalf of https://github.com/{login} via {KIT_URL}",
             "url": KIT_URL, "redirect_url": redirect,
@@ -714,7 +651,6 @@ def manifest(login, name, redirect):
 
 
 def manifest_page(state, data):
-    """The local page posting the manifest data to GitHub's form with state."""
     action = html.escape(f"{NEW_APP}?{urllib.parse.urlencode({'state': state})}")
     return f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>epc agent setup</title></head>
@@ -728,8 +664,9 @@ def manifest_page(state, data):
 
 
 def redirect_query(login, name):
-    """Serves the manifest page on 127.0.0.1 and opens it; the query of GitHub's redirect, each key's
-    values. Refuses a redirect whose state differs from the page's."""
+    """Serves the manifest page on 127.0.0.1 and opens it; the query of GitHub's redirect,
+    each key's values.
+    Refuses a redirect whose state differs from the page's."""
     import http.server
     import secrets
     import webbrowser
@@ -778,7 +715,6 @@ def redirect_query(login, name):
 
 
 def write_private(path, text):
-    """Writes text to path, mode 600, replacing it whole."""
     handle, scratch = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as out:
@@ -790,7 +726,6 @@ def write_private(path, text):
 
 
 def names_key(path, key):
-    """Whether the agent config at path names the key file key."""
     try:
         entry = json.loads(path.read_text(encoding="utf-8"))
         return key_path(entry["key"], path.parent).resolve() == key.resolve()
@@ -799,7 +734,7 @@ def names_key(path, key):
 
 
 def setup(name):
-    """epc agent setup: creates the agents' app through GitHub's manifest flow, stores its key and,
+    """Creates the agents' app through GitHub's manifest flow, stores its key and,
     where none exists, agent.json, then opens its install page."""
     host = provider.PROVIDERS[0]
     user = host.token()
@@ -857,8 +792,7 @@ def setup(name):
 
 
 def command_repo(args):
-    """The owner/repo a gh command names: -R or --repo, else the path of gh api's
-    repos/<owner>/<repo>/…; None for neither."""
+    """The owner/repo a gh command names; None for neither."""
     words = iter(args)
     for word in words:
         if word == "--":
@@ -881,9 +815,10 @@ def command_repo(args):
 
 
 def shim_token(args, cwd, root):
-    """The token the gh shim gives `gh <args>` run in cwd, the shim in the workspace at root: of the
-    repo the command names, else of the checkout's origin, else of the workspace's first repo; for a
-    read of a named repo the installation leaves out, of the checkout's origin."""
+    """The token the gh shim gives `gh <args>` run in cwd:
+    of the repo the command names, else of the checkout's origin,
+    else of the workspace's first repo;
+    for a read of a named repo the installation leaves out, of the checkout's origin."""
     root, data = workspace_config(root)
     app = find_app(root, data)
     check_key(app)
@@ -899,9 +834,8 @@ def shim_token(args, cwd, root):
 
 
 def local(args):
-    """Whether `gh <args>` runs locally alone: help, its version, a group of guard.GH_LOCAL or GH_LOCAL;
-    an extension's exec runs the extension. A help option, as guard.gh_help names them, right after
-    another option is its value."""
+    """An extension's exec runs the extension.
+    A help option right after another option is its value."""
     words = guard.read_options(args, guard.GH_OPTIONS, first=True)[1]
     if words[:1] and words[0] in guard.GH_LOCAL and words[1:2] == ["exec"]:
         return False
@@ -912,10 +846,11 @@ def local(args):
 
 
 def gh(args, shim):
-    """The gh shim at the path shim: runs the next gh on PATH past its folder with GH_TOKEN as
-    shim_token gives it, a local command as it is; without the app, a read with the session's own
-    login. Where the token fails, or without the app, a write prints the refusal and exits 1, running
-    no gh; where the token fails, a read prints it and gives gh NO_TOKEN."""
+    """Runs the next gh on PATH past the shim's folder with GH_TOKEN as shim_token gives it,
+    a local command as it is.
+    Where the token fails, or without the app, a write prints the refusal and exits 1,
+    running no gh;
+    where the token fails, a read prints it and gives gh NO_TOKEN."""
     folder = Path(shim).resolve().parent
     env = dict(os.environ)
     try:

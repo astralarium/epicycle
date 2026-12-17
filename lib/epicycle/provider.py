@@ -1,14 +1,4 @@
-"""The code host, reached through its REST API and its CLI.
-
-The seam rests on what GitHub, GitLab and Codeberg/Forgejo share: a PR or MR, its draft state,
-assignees, issues, comments, reviews, an author's permission and a CLI. GitHub is the one provider.
-
-Environment: EPICYCLE_GITHUB_API (the GitHub API's base URL; default https://api.github.com),
-EPICYCLE_GITHUB_GIT (the base URL epc pushes GitHub repos to; default https://github.com), GH_TOKEN
-(the user's GitHub token outside an agent session; default: `gh auth token`), EPICYCLE_USER (the
-user's login; default: the agents' app's owner, else the token's), EPICYCLE_AGENT (set in an agent
-session); those of epicycle.agent.
-"""
+"""The code host, reached through its REST API and its CLI."""
 
 import datetime
 import functools
@@ -17,27 +7,22 @@ import os
 import re
 import subprocess
 import urllib.parse
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
+from dataclasses import replace
 
 from epicycle.body import normalised
 
-# Writes a body edit makes at most, its repairs of a peer's write included.
 WRITES = 3
-# Seconds each call of the provider's CLI, and each API request, gets.
 TIMEOUT = 30
-# Concurrent requests of open_pulls.
 LOOKUPS = 8
 # The title prefix of a PR epc reads as a draft: a ready PR on a host refusing drafts.
 DRAFT_PREFIX = "Draft: "
 # Seconds a head with no checks and a workflow file stays pending, from the later of its commit
 # and the PR's creation or last reopening.
 QUIET = 600
-# Check results: pending while one runs; failed where one ends so.
 PENDING = ("queued", "in_progress", "waiting", "requested", "pending")
 FAILED = ("failure", "cancelled", "timed_out", "startup_failure", "action_required", "error")
-# The host's time format.
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
-# An issue's statuses, in the order its work moves through them.
 STATUSES = ("Backlog", "Todo", "In progress", "In review", "Done")
 # An author's trust level: core directs work, team informs it, community offers input.
 CORE, TEAM, COMMUNITY = "core", "team", "community"
@@ -45,8 +30,6 @@ CORE, TEAM, COMMUNITY = "core", "team", "community"
 
 @dataclass(frozen=True)
 class Details:
-    """A PR or issue as epc pr view and epc issue view print it."""
-
     repo: str  # owner/repo
     number: int
     kind: str  # pr or issue
@@ -85,8 +68,6 @@ class Milestone:
 
 @dataclass(frozen=True)
 class Part:
-    """A comment, review or inline review comment of an item."""
-
     kind: str  # comment, review or review comment
     author: str
     time: str  # ISO 8601 UTC
@@ -97,8 +78,6 @@ class Part:
 
 @dataclass(frozen=True)
 class Event:
-    """A state, assignee or title change of an item."""
-
     kind: str  # the host's event name: closed, reopened, merged, assigned, renamed, …
     time: str  # ISO 8601 UTC
     rename: tuple = ()  # a renamed event's (old title, new title)
@@ -108,8 +87,6 @@ class Event:
 
 @dataclass(frozen=True)
 class Edit:
-    """An edit of an item's body: the body it left."""
-
     time: str  # ISO 8601 UTC
     editor: str  # the editor's login, a bot's ending in [bot]; ghost for a deleted account
     body: str
@@ -117,8 +94,6 @@ class Edit:
 
 @dataclass(frozen=True)
 class Check:
-    """A check run or commit status of a head."""
-
     name: str
     result: str  # one of PENDING while it runs, then its conclusion
     time: str  # when it finished; empty while pending
@@ -126,8 +101,6 @@ class Check:
 
 @dataclass(frozen=True)
 class Checks:
-    """A PR head's checks as the Checks rule reads them."""
-
     head: str
     runs: tuple  # Check
     verdict: str  # pending, failed or passed
@@ -135,8 +108,6 @@ class Checks:
     finished: str  # when the last check finished, or a head with none passed; else empty
 
     def described(self, shown=True):
-        """The checks as words: each job and its result, else the wait on the workflow files,
-        named where shown."""
         if self.runs:
             return listed(self.runs)
         if not self.workflows:
@@ -147,8 +118,6 @@ class Checks:
 
 @dataclass(frozen=True)
 class Settings:
-    """A repo's settings on the host against the kit's."""
-
     differs: tuple  # each setting that differs, as its line with its fix
     unread: tuple  # (name, why) of each setting the token cannot read
     changes: tuple = ()  # each Change bringing a differing setting to the kit's
@@ -156,9 +125,6 @@ class Settings:
 
 @dataclass(frozen=True)
 class Change:
-    """A change of a repo's settings toward the kit's: repo fields, a ruleset or the Actions workflow
-    permissions."""
-
     line: str  # the change as epc doctor --fix prints it
     fields: dict  # the repo fields it sets by a PATCH of the repo; empty for the others
     ruleset: dict  # the ruleset it creates, or merges into the existing one; empty for the others
@@ -168,19 +134,16 @@ class Change:
 
 @dataclass(frozen=True)
 class Unread:
-    """A read of a setting that failed: why."""
-
     reason: str
 
 
 def listed(runs):
-    """Each of runs, a Check, as its name and result."""
     return ", ".join(f"{run.name} {run.result}" for run in runs)
 
 
 class HostError(Exception):
-    """A request the host failed or refused; status is the HTTP status, None without one; detail
-    the answer's body; headers the answer's headers."""
+    """status: the HTTP status, None without one; detail: the answer's body; headers:
+    its headers."""
 
     def __init__(self, message, status=None, detail="", headers=None):
         super().__init__(message)
@@ -194,58 +157,46 @@ class GitHub:
     # API statuses meaning the token or the repo is wrong; a rate-limited 403 is none of them.
     FATAL = (401, 403, 404, 410, 422)
 
-    # A PR's or issue's page: its repo and number.
     ITEM_URL = re.compile(r"^https://github\.com/([^/]+/[^/]+)/(?:pull|issues)/([0-9]+)(?:[/?#].*)?$")
-    # Permissions granting write access: role names, then the legacy permission field.
     WRITE_ROLES = ("admin", "maintain", "write")
     # The author associations of the team trust level: a relation to the repo, collaborators at any level.
     TEAM = ("OWNER", "MEMBER", "COLLABORATOR")
-    # A review's state -> its verdict.
     VERDICTS = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes requested", "COMMENTED": "comment",
                 "DISMISSED": "dismissed"}
 
     def repo(self, url):
-        """The owner/repo of a GitHub origin URL, or None."""
         match = self.URL.match(url)
         return match.group(1) if match else None
 
     def item_page(self, url):
-        """(owner/repo, number) of a PR's or issue's URL, or None."""
         match = self.ITEM_URL.match(url)
         return (match.group(1), int(match.group(2))) if match else None
 
     def ready_mutation(self, node, ready):
-        """(the GraphQL URL, the mutation marking the PR of node ready where ready, else returning it to
-        draft)."""
+        """(the GraphQL URL, the mutation marking the PR of node ready where ready, else draft)."""
         name = "markPullRequestReadyForReview" if ready else "convertPullRequestToDraft"
         return f"{self.base()}/graphql", {
             "query": f"mutation($id: ID!) {{ {name}(input: {{pullRequestId: $id}}) {{ pullRequest {{ isDraft }} }} }}",
             "variables": {"id": node}}
 
-    # The owner of the host's own apps, whose bots no trust reaches.
     HOST_APPS = "github"
 
     def app_url(self, slug):
-        """The app of slug, its owner included."""
         return f"{self.base()}/apps/{urllib.parse.quote(slug)}"
 
     def request_repo(self, url):
-        """The owner/repo of a request's URL under /repos/; None for another."""
         match = re.match(re.escape(self.base()) + r"/repos/([^/?#]+/[^/?#]+)", url)
         return match.group(1) if match else None
 
     def request_writes(self, url, method, data):
-        """Whether a request writes: a GraphQL mutation, any other method than GET elsewhere."""
         if url.partition("?")[0] == f"{self.base()}/graphql":
             return str((data or {}).get("query", "")).lstrip().startswith("mutation")
         return method != "GET"
 
     def issues_url(self, repo, since):
-        """The repo's PRs and issues updated at or after since (ISO 8601 UTC), oldest first."""
         return f"{self.api(repo)}/issues?state=all&sort=updated&direction=asc&per_page=100&since={since}"
 
     def item_url(self, repo, number):
-        """The PR or issue number, in the shape of an entry of the issues list."""
         return f"{self.api(repo)}/issues/{number}"
 
     def assignees_url(self, repo, number):
@@ -255,22 +206,17 @@ class GitHub:
         return f"{self.api(repo)}/issues"
 
     def issue_types_url(self, repo):
-        """The issue types repo offers; 404 for none."""
         return f"{self.api(repo)}/issue-types"
 
     def issue_data(self, title, body, kind, milestone=None):
-        """The answer creating an issue of title and body, of the issue type kind and in the milestone
-        number milestone where given."""
         return {"title": title, "body": body, **({"type": kind} if kind else {}),
                 **({"milestone": milestone} if milestone is not None else {})}
 
     def type_names(self, data):
-        """The names of the enabled types of an issue types answer."""
         return [entry.get("name") for entry in data
                 if isinstance(entry, dict) and entry.get("name") and entry.get("is_enabled") is True]
 
     def user_url(self):
-        """The token's user."""
         return os.environ.get("EPICYCLE_GITHUB_API", "https://api.github.com").rstrip("/") + "/user"
 
     def pull_url(self, repo, number):
@@ -280,11 +226,9 @@ class GitHub:
         return f"{self.api(repo)}/pulls"
 
     def reviewers_url(self, repo, number):
-        """The PR's pending review requests."""
         return f"{self.api(repo)}/pulls/{number}/requested_reviewers"
 
     def reviewer_logins(self, data):
-        """The logins of a pending review requests answer."""
         return [login(entry) for entry in (data.get("users") or []) if isinstance(entry, dict)] \
             if isinstance(data, dict) else []
 
@@ -295,7 +239,6 @@ class GitHub:
         return f"{self.api(repo)}/commits/{sha}/check-runs?per_page=100"
 
     def statuses_url(self, repo, sha):
-        """The commit's latest status of each context."""
         return f"{self.api(repo)}/commits/{sha}/status?per_page=100"
 
     def commit_url(self, repo, sha):
@@ -305,18 +248,14 @@ class GitHub:
         return f"{self.api(repo)}/contents/.github/workflows?ref={sha}"
 
     def rules_url(self, repo, branch):
-        """The rules of the repo's rulesets in force on branch."""
         return f"{self.api(repo)}/rules/branches/{urllib.parse.quote(branch, safe='')}?per_page=100"
 
     def branch_url(self, repo, branch):
-        """The branch with its classic branch protection."""
         return f"{self.api(repo)}/branches/{urllib.parse.quote(branch, safe='')}"
 
     def protection_url(self, repo, branch):
-        """The branch's classic branch protection; admin access reads it."""
         return f"{self.api(repo)}/branches/{urllib.parse.quote(branch, safe='')}/protection"
 
-    # Where the settings live in the host's web UI.
     PULL_REQUESTS = "Settings > General > Pull Requests"
     RULESETS = "Settings > Rules > Rulesets"
     # A fork's one setting, in REPO_SETTINGS' shape: its default branch mirrors upstream's.
@@ -348,16 +287,13 @@ class GitHub:
     PROTECTION_BYPASS = ("lets admins bypass its protection; turn on Do not allow bypassing the above settings "
                          "in Settings > Branches, or give the rules by a ruleset")
     RULESET_BYPASS = f"lets its ruleset's bypass list skip the rules; empty the bypass list in {RULESETS}"
-    # Why a setting the token cannot read is unread.
     ADMIN_READ = "a token with admin access reads these settings"
     # Why a setting is unread where the host answers 403 "Upgrade to ..." for an API the repo's plan lacks.
     PLAN_LACKS = "the repository's plan lacks the API; upgrade the plan or make the repository public"
     @staticmethod
     def plan_lacks(error):
-        """Whether a HostError is the host's 403 for an API the repo's plan lacks."""
         return error.status == 403 and "upgrade to" in error.detail.lower()
 
-    # The parameters of the ruleset rule pull_request the kit creates: a PR, no review required.
     PULL_REQUEST = {"required_approving_review_count": 0, "dismiss_stale_reviews_on_push": False,
                     "require_code_owner_review": False, "require_last_push_approval": False,
                     "required_review_thread_resolution": False,
@@ -370,7 +306,6 @@ class GitHub:
     def rulesets_url(self, repo):
         return f"{self.api(repo)}/rulesets"
 
-    # The names of the rulesets epc doctor --fix creates.
     BRANCH_RULESET = "default branch rules"
     CHECKS_RULESET = "required checks"
     AGENT_RULESET = "agent limits"
@@ -381,30 +316,24 @@ class GitHub:
                     "bypasses; require one approval, of the last push too, dismissed by a new push and with the extra approval for "
                     "unattributed changes off, by a ruleset "
                     "{bypass} in " + RULESETS)
-    # The fields of a ruleset a PUT replaces.
     RULESET_FIELDS = ("name", "target", "enforcement", "bypass_actors", "conditions", "rules")
 
     def ruleset(self, name, rules, bypass=()):
-        """A new ruleset of the default branch, its bypass list bypass."""
         return {"name": name, "target": "branch", "enforcement": "active", "bypass_actors": list(bypass),
                 "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}}, "rules": rules}
 
     def rulesets_list_url(self, repo):
-        """The repo's own rulesets, those of its organization left out."""
         return f"{self.rulesets_url(repo)}?includes_parents=false&per_page=100"
 
     def own_ruleset(self, entry):
-        """Whether a rulesets list entry is a ruleset of the repo itself."""
         return isinstance(entry, dict) and isinstance(entry.get("id"), int) \
             and entry.get("source_type", "Repository") == "Repository"
 
     def includes_default(self, ruleset):
-        """Whether a ruleset answer's ref_name condition includes the default branch."""
         include = ((ruleset.get("conditions") or {}).get("ref_name") or {}).get("include") or ()
         return "~DEFAULT_BRANCH" in include or "~ALL" in include
 
     def ruleset_fixes(self, ruleset):
-        """What making a ruleset answer apply to the default branch changes, as words."""
         fixes = [] if ruleset.get("enforcement") == "active" else ["enable the ruleset"]
         if ruleset.get("target", "branch") != "branch" \
                 or "conditions" in ruleset and not self.includes_default(ruleset):
@@ -412,8 +341,6 @@ class GitHub:
         return fixes
 
     def ruleset_change(self, repo, branch, wanted, named, gives):
-        """The Change creating the ruleset wanted, or updating the repo's ruleset of its name (named:
-        name -> its ruleset answer) to it; gives words what it requires."""
         existing = named.get(wanted["name"])
         if existing is None:
             return Change(f"{repo}'s {branch}: create a ruleset requiring {gives}", {}, wanted)
@@ -422,18 +349,13 @@ class GitHub:
                       f"{fixes}", {}, wanted, existing["id"])
 
     def approvals(self, parameters):
-        """The approval count of the approval rule merged into pull_request parameters: theirs where higher."""
         count = parameters.get("required_approving_review_count")
         return max(count, 1) if isinstance(count, int) and not isinstance(count, bool) else 1
 
     def approved(self, parameters):
-        """pull_request parameters made the approval rule's, their other parameters and a higher count kept."""
         return dict(parameters, **dict(self.APPROVAL, required_approving_review_count=self.approvals(parameters)))
 
     def approves(self, rule):
-        """Whether a rule of a rules answer is an approval rule: a pull_request rule requiring one approval
-        or more, of the last push too, dismissed by a new push, with the extra approval for unattributed
-        changes off."""
         parameters = rule.get("parameters") if rule.get("type") == "pull_request" else None
         if not isinstance(parameters, dict):
             return False
@@ -444,11 +366,9 @@ class GitHub:
             and parameters.get("require_extra_approval_for_unattributed_changes") is not True
 
     def merged_ruleset(self, existing, wanted):
-        """The ruleset answer existing with wanted's rules: a rule type it lacks added, required check
-        contexts joined, the agent limits' pull_request rule made the approval rule; its other rules
-        kept. It is made an active branch ruleset including the default branch; the branch rules'
-        ruleset gets an empty bypass list, the agent limits' keeps an empty one or one holding the
-        repository admin role alone and else takes wanted's."""
+        """The branch rules' ruleset gets an empty bypass list;
+        the agent limits' keeps an empty one or the repository admin role alone,
+        else takes wanted's."""
         merged = {field: existing[field] for field in self.RULESET_FIELDS if field in existing}
         merged.update(enforcement="active", target="branch")
         if not self.includes_default(existing):
@@ -478,8 +398,8 @@ class GitHub:
         return merged
 
     def repo_fields(self, repo, data, expected):
-        """(differs, unread, changes) of the repo answer data against expected, in REPO_SETTINGS'
-        shape."""
+        """(differs, unread, changes) of the repo answer data against expected,
+        in REPO_SETTINGS' shape."""
         differs, unread, changes = [], [], []
         for field, value, name, line in expected:
             if not isinstance(data.get(field), bool):
@@ -490,7 +410,6 @@ class GitHub:
         return differs, unread, changes
 
     def merged_pulls_url(self, repo, branch):
-        """The closed PRs into branch, most recently updated first."""
         return (f"{self.api(repo)}/pulls?state=closed&base={urllib.parse.quote(branch, safe='')}"
                 "&sort=updated&direction=desc&per_page=100")
 
@@ -498,22 +417,21 @@ class GitHub:
         return f"{self.api(repo)}/rulesets/{number}"
 
     def rule_types(self, rules):
-        """The rule types of a rules list; None for a malformed list."""
+        """None for a malformed list."""
         if not isinstance(rules, list) or not all(isinstance(rule, dict) and isinstance(rule.get("type"), str)
                                                   for rule in rules):
             return None
         return {rule["type"] for rule in rules}
 
     def branch_rulesets(self, rules):
-        """BRANCH_RULES type -> the ids of the rulesets giving it in a rules list; None where a rule
-        lacks its id."""
+        """BRANCH_RULES type -> the ids of the rulesets giving it;
+        None where a rule lacks its id."""
         found = {kind: sorted({rule.get("ruleset_id") for rule in rules if rule["type"] == kind})
                  for kind, *_ in self.BRANCH_RULES}
         return None if not all(isinstance(number, int) for ids in found.values() for number in ids) else found
 
     def admins_alone(self, data):
-        """Whether a ruleset answer's bypass list holds the repository admin role alone; None where the
-        answer leaves the list out."""
+        """None where the answer leaves the list out."""
         actors = data.get("bypass_actors") if isinstance(data, dict) else None
         if not isinstance(actors, list):
             return None
@@ -521,34 +439,34 @@ class GitHub:
             and actors[0].get("actor_id") == self.ADMIN_ROLE["actor_id"]
 
     def unbypassed(self, data):
-        """Whether a ruleset answer holds an empty bypass list."""
+        """False where the answer leaves the list out."""
         return self.bypassed(data) is False
 
     def bypassed(self, data):
-        """Whether a ruleset answer holds a bypass list; None where the answer leaves it out."""
+        """None where the answer leaves the list out."""
         actors = data.get("bypass_actors") if isinstance(data, dict) else None
         return None if not isinstance(actors, list) else bool(actors)
 
     def last_merged(self, pulls):
-        """The head commit of the most recently merged PR of a pulls list; None without one."""
         merged = [pull for pull in pulls if isinstance(pull, dict) and pull.get("merged_at")]
         return max(merged, key=lambda pull: pull["merged_at"])["head"]["sha"] if merged else None
 
     def protects(self, protection, field, value):
-        """Whether a protection answer sets field: present where value is None, else enabled at value."""
         found = protection.get(field)
         if value is None:
             return isinstance(found, dict)
         return isinstance(found, dict) and found.get("enabled") is value
 
     def settings(self, repo, data, rulesets, protection, reported, required, named=None, limited=True):
-        """The Settings of a repo answer data; of its default branch: BRANCH_RULES type -> whether
-        each ruleset giving it holds a bypass list, True, False or an Unread (rulesets), the
-        protection answer ({} unprotected), the checks a merged PR's head reports (reported) and
-        the required checks; each of the last four an Unread where unread; named, the repo's
-        own rulesets of the kit's names, name -> its ruleset answer; limited, whether a ruleset whose
-        bypass list is empty or the repository admin role alone gives an approval rule, or an Unread.
-        A fork's are FORK_SETTINGS alone."""
+        """The Settings of a repo answer data; a fork's are FORK_SETTINGS alone.
+        rulesets: BRANCH_RULES type -> True, False or an Unread,
+        whether each ruleset giving it holds a bypass list.
+        protection: {} where unprotected.
+        reported: the checks a merged PR's head reports; required: the checks required.
+        reported, required, rulesets and protection are an Unread where unread.
+        named: the repo's rulesets of the kit's names, name -> answer.
+        limited: True, False or an Unread,
+        whether a ruleset with an empty or admin-alone bypass list gives an approval rule."""
         named = named or {}
         if data.get("fork") is True:
             return Settings(*map(tuple, self.repo_fields(repo, data, self.FORK_SETTINGS)))
@@ -563,8 +481,6 @@ class GitHub:
         bypassed, admins_unread = [], []
 
         def unmet(name, line):
-            """Records a rule neither the rulesets nor the protection meet; an unread one leaves its
-            admins unread too."""
             held = next((read for read in (rulesets, protection) if isinstance(read, Unread)), None)
             if held is not None:
                 unread.append((name, held.reason))
@@ -620,8 +536,6 @@ class GitHub:
         return Settings(tuple(differs), tuple(unread), tuple(changes))
 
     def approval_words(self, existing):
-        """What the agent limits ruleset requires once it holds the approval rule, as words; existing, the
-        repo's ruleset answer of that name, or None."""
         rules = (existing or {}).get("rules")
         held = next((rule.get("parameters") for rule in rules if isinstance(rule, dict)
                      and rule.get("type") == "pull_request"), None) if isinstance(rules, list) else None
@@ -631,20 +545,16 @@ class GitHub:
         return (f"{'one approval' if count == 1 else f'{count} approvals'}, of the last push too and dismissed by "
                 f"a new push, {bypass}")
 
-    # The Actions secrets as a setting, which a token with admin access reads.
     SECRETS = "Actions secrets"
-    # Actions approving pull requests as a setting, which a token with admin access reads.
     ACTIONS_APPROVALS = "Actions approvals"
     APPROVING_ACTIONS = ("Actions approve pull requests; turn off Allow GitHub Actions to create and approve pull "
                          "requests in Settings > Actions > General")
 
     def workflow_url(self, repo):
-        """The repo's Actions workflow permissions: the GITHUB_TOKEN's default and whether it approves PRs."""
         return f"{self.api(repo)}/actions/permissions/workflow"
 
     def actions_approvals(self, repo, data):
-        """(differs, unread, changes) of the repo's Actions workflow permissions answer data, an Unread where
-        unread: Actions approving no pull request."""
+        """(differs, unread, changes) of the repo's Actions workflow permissions answer data."""
         if isinstance(data, Unread):
             return [], [(self.ACTIONS_APPROVALS, data.reason)], []
         approves = data.get("can_approve_pull_request_reviews") if isinstance(data, dict) else None
@@ -658,7 +568,6 @@ class GitHub:
                 "default_workflow_permissions": default, "can_approve_pull_request_reviews": False})]
 
     def secrets_url(self, repo, environment=None):
-        """The Actions secrets of repo, or of its environment."""
         place = f"/environments/{urllib.parse.quote(environment, safe='')}" if environment else "/actions"
         return f"{self.api(repo)}{place}/secrets?per_page=100"
 
@@ -670,32 +579,27 @@ class GitHub:
                 "/deployment-branch-policies?per_page=100")
 
     def custom_policies(self, environment):
-        """Whether an environment answer deploys from its custom branch and tag policies alone, rather than
-        from any branch or any protected one."""
         policy = environment.get("deployment_branch_policy")
         return isinstance(policy, dict) and policy.get("custom_branch_policies") is True \
             and policy.get("protected_branches") is not True
 
     def past(self, policies, branch):
-        """Whether a branch policies list lets a branch besides branch, or a tag, deploy."""
         return any(entry.get("type", "branch") != "branch" or entry.get("name") != branch for entry in policies)
 
     def secret_line(self, repo, branch, name, environment=None):
-        """The line naming the secret name, of repo or its environment, which a workflow on a branch
-        besides branch reads, with its fix."""
         where = f" of the environment {environment}" if environment else ""
         reach = "a branch or tag besides " + branch if environment else "any branch"
         return (f"{repo}'s Actions secret {name}{where} is readable by a workflow on {reach}; move the secret to an "
                 f"environment deploying from {branch} alone")
 
     def secret_names(self, secrets):
-        """The names of a secrets list; None for a malformed one."""
+        """None for a malformed list."""
         if not all(isinstance(entry, dict) and isinstance(entry.get("name"), str) for entry in secrets):
             return None
         return [entry["name"] for entry in secrets]
 
     def ruled_checks(self, rules):
-        """The status check contexts the rules of a rules list require; None for a malformed list."""
+        """None for a malformed list."""
         if not all(isinstance(rule, dict) for rule in rules):
             return None
         found = [(rule.get("parameters") or {}) for rule in rules if rule.get("type") == "required_status_checks"]
@@ -704,8 +608,7 @@ class GitHub:
         return contexts(check for parameters in found for check in parameters.get("required_status_checks") or ())
 
     def protected_checks(self, data):
-        """The status check contexts a branch answer's protection requires; None for a malformed
-        answer."""
+        """None for a malformed answer."""
         protection = data.get("protection") or {} if isinstance(data, dict) else None
         required = protection.get("required_status_checks") or {} if isinstance(protection, dict) else None
         if not isinstance(required, dict) or not isinstance(required.get("contexts") or [], list):
@@ -717,14 +620,10 @@ class GitHub:
         return checks | set(names)
 
     def refuses_drafts(self, detail):
-        """Whether a failure's detail, an API answer or a GraphQL error, is the host refusing a draft
-        in the repo."""
         detail = detail.lower()
         return "draft" in detail and "not supported" in detail
 
     def parts_urls(self, repo, number, pr, since=None):
-        """kind -> the list of the item's parts of that kind; since (ISO 8601 UTC) narrows the
-        comments to those updated from then on."""
         after = f"&since={since}" if since else ""
         urls = {"comment": f"{self.api(repo)}/issues/{number}/comments?per_page=100{after}"}
         if pr:
@@ -739,87 +638,68 @@ class GitHub:
         return f"{self.api(repo)}/contents/{urllib.parse.quote(path)}?ref={urllib.parse.quote(ref, safe='')}"
 
     def fork(self, data):
-        """Whether a repo answer is a fork."""
         return data.get("fork") is True
 
     def parent(self, data):
-        """The owner/repo a repo answer forks; None for a repo forking none."""
         parent = data.get("parent")
         name = parent.get("full_name") if isinstance(parent, dict) else None
         return name if isinstance(name, str) and name else None
 
     def merge_upstream_url(self, repo):
-        """A POST syncs a branch of the fork repo with its upstream's."""
         return f"{self.api(repo)}/merge-upstream"
 
     def forks_url(self, repo):
-        """A POST makes the token's user a fork of repo."""
         return f"{self.api(repo)}/forks"
 
     def fork_url(self, url, repo):
-        """url, a GitHub URL, naming repo in its place."""
         match = self.URL.match(url)
         return url[:match.start(1)] + repo + url[match.end(1):]
 
     def actions_page(self, repo):
-        """The page of repo's Actions, where a fork's workflows are turned on."""
         return f"https://github.com/{repo}/actions"
 
     def push_refusal(self, detail):
-        """Whether an error answer's detail refuses a token for its lack of push access."""
         return "must have push access" in detail.lower()
 
     def rate_limit(self, detail):
-        """Whether an error answer's detail names a rate limit, a secondary one included."""
         return "rate limit" in detail.lower()
 
     def unpushable(self, data):
-        """Whether a repo answer states the token's permissions and grants it no write access; False for an
-        answer stating none."""
         return isinstance(data.get("permissions"), dict) and not self.pushes(data)
 
     def pushes(self, data):
-        """Whether a repo answer grants the token's user write access or more."""
         permissions = data.get("permissions") or {}
         return isinstance(permissions, dict) and any(permissions.get(role) is True
                                                      for role in ("admin", "maintain", "push"))
 
     def sub_issues_base(self, repo, number):
-        """The issue's sub-issues; a POST adds one last."""
         return f"{self.item_url(repo, number)}/sub_issues"
 
     def sub_issues_url(self, repo, number):
         return f"{self.sub_issues_base(repo, number)}?per_page=100"
 
     def sub_issue_priority_url(self, repo, number):
-        """A PATCH moves a sub-issue ahead of another."""
         return f"{self.sub_issues_base(repo, number)}/priority"
 
     def remove_sub_issue_url(self, repo, number):
-        """A DELETE removes a sub-issue."""
         return f"{self.item_url(repo, number)}/sub_issue"
 
     def comments_url(self, repo, number):
         return f"{self.api(repo)}/issues/{number}/comments"
 
     def comment_url(self, repo, comment):
-        """A comment of an issue or PR of repo, by its id."""
         return f"{self.api(repo)}/issues/comments/{comment}"
 
     def milestones_url(self, repo, state):
-        """The repo's milestones; state: open, closed or all."""
         return f"{self.api(repo)}/milestones?state={state}&per_page=100"
 
     def open_issues_url(self, repo):
-        """The repo's open PRs and issues."""
         return f"{self.api(repo)}/issues?state=open&per_page=100"
 
     def milestone_issues_url(self, repo, number):
-        """The open PRs and issues of the repo's milestone number."""
         return f"{self.api(repo)}/issues?milestone={number}&state=open&per_page=100"
 
     def head_pulls_url(self, repo, branch, state="all"):
-        """The PRs in state (open, closed or all) whose head is branch of repo."""
         head = urllib.parse.quote(f"{repo.split('/')[0]}:{branch}", safe="")
         return f"{self.api(repo)}/pulls?state={state}&head={head}&per_page=100"
 
@@ -836,13 +716,12 @@ class GitHub:
         return os.environ.get("EPICYCLE_GITHUB_API", "https://api.github.com").rstrip("/")
 
     def git_url(self, repo):
-        """The HTTPS URL epc pushes repo to."""
         base = os.environ.get("EPICYCLE_GITHUB_GIT", "https://github.com").rstrip("/")
         return f"{base}/{repo}.git"
 
     def body_history(self, repo, number, after=None):
-        """(the GraphQL URL, the query of the item's body and a page of its body edits, newest
-        first, after the cursor after)."""
+        """(the GraphQL URL, the query of the item's body and a page of its body edits,
+        newest first)."""
         owner, name = repo.split("/", 1)
         fields = ("body userContentEdits(first: 100, after: $after) "
                   "{ nodes { editedAt diff editor { login __typename } } pageInfo { hasNextPage endCursor } }")
@@ -854,8 +733,7 @@ class GitHub:
             "owner": owner, "name": name, "number": number, "after": after}}
 
     def history_page(self, data):
-        """(the body, the edits as Edit, newest first, the next page's cursor or None) of a body_history
-        answer."""
+        """(the body, the edits as Edit, newest first, the next page's cursor or None)."""
         item = ((data.get("data") or {}).get("repository") or {}).get("issueOrPullRequest") or {}
         edits = item.get("userContentEdits") or {}
         info = edits.get("pageInfo") or {}
@@ -864,27 +742,24 @@ class GitHub:
                 info.get("endCursor") if info.get("hasNextPage") else None)
 
     def editor(self, actor):
-        """The login of a GraphQL actor, a bot's taking [bot] as REST names it; ghost for none."""
         found = login(actor)
         return f"{found}[bot]" if isinstance(actor, dict) and actor.get("__typename") == "Bot" else found
 
     def graphql_error(self, url, errors):
-        """The HostError of a GraphQL answer's errors, their messages its detail: a rate limit is retried
-        as REST's is."""
         if any(error.get("type") == "RATE_LIMITED" for error in errors):
             return HostError(f"{url}: rate limited", 429)
         message = errors[0].get("message", "GraphQL error")
         return HostError(f"{url}: {message}", 200, "\n".join(str(error.get("message", "")) for error in errors))
 
     def no_token(self):
-        """The refusal without the user's token, naming its fix: in an agent session gh's login."""
         if os.environ.get("EPICYCLE_AGENT", "").strip():
             return f"no {self.name} token; run `gh auth login`"
         return f"no {self.name} token; set GH_TOKEN or run `gh auth login`"
 
     def token(self):
-        """The user's token, or None: GH_TOKEN outside an agent session, else `gh auth token`, in an
-        agent session with GH_TOKEN, GITHUB_TOKEN and GH_ENTERPRISE_TOKEN unset."""
+        """The user's token, or None.
+        An agent session reads `gh auth token` with GH_TOKEN,
+        GITHUB_TOKEN and GH_ENTERPRISE_TOKEN unset."""
         session = bool(os.environ.get("EPICYCLE_AGENT", "").strip())
         if os.environ.get("GH_TOKEN") and not session:
             return os.environ["GH_TOKEN"]
@@ -901,18 +776,16 @@ class GitHub:
         return token or None
 
     def headers(self, token):
-        """A request's headers; token None: an anonymous request."""
         return {**({"Authorization": f"Bearer {token}"} if token else {}), "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28"}
 
     def refused(self, status, headers):
-        """Whether an API error answer with status and headers is final: a wrong token or repo.
+        """Whether an API error answer is final: a wrong token or repo.
         A rate limit and a server error pass in time."""
         limited = headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in headers
         return status in self.FATAL and not (status == 403 and limited)
 
     def state(self, data):
-        """The state of one entry of the issues list: open, draft, closed or merged."""
         pull = data.get("pull_request")
         if pull is None:
             return data["state"]
@@ -923,8 +796,7 @@ class GitHub:
         return data["state"]
 
     def details(self, repo, issue, pull):
-        """The Details of an issues entry and, for a PR, its pulls entry; a PR without its pulls
-        entry holds no base, head or fork."""
+        """A PR without its pulls entry holds no base, head or fork."""
         head = (pull or {}).get("head") or {}
         fork = pull is not None and (head.get("repo") or {}).get("full_name", "").lower() != repo.lower()
         milestone = issue.get("milestone") or {}
@@ -940,12 +812,10 @@ class GitHub:
                        node=(pull or {}).get("node_id") or "", association=association(issue))
 
     def status_name(self, issue):
-        """The name of an issues entry's status; empty for none or one of another shape."""
         status = issue.get("status")
         return (status.get("name") or "") if isinstance(status, dict) else ""
 
     def pull_details(self, repo, pull):
-        """The Details of a pulls entry."""
         state = "merged" if pull.get("merged_at") else pull.get("state", "open")
         if state == "open" and (pull.get("draft") or drafted(pull)):
             state = "draft"
@@ -961,22 +831,19 @@ class GitHub:
                        association=association(pull))
 
     def entry_repo(self, data):
-        """The owner/repo of an issues entry."""
         return "/".join(data["repository_url"].rstrip("/").split("/")[-2:])
 
     def milestone(self, data):
         return Milestone(data["number"], data.get("title") or "", data.get("description") or "")
 
     def public(self, data):
-        """Whether a repo answer is public; an internal repo is not."""
         return (data.get("visibility") or ("private" if data.get("private") else "public")) == "public"
 
     def default_branch(self, data):
-        """The default branch of a repo answer."""
         return data.get("default_branch") or ""
 
     def part(self, kind, data):
-        """The Part of kind of one entry of its list; None for a review not yet submitted."""
+        """None for a review not yet submitted."""
         if kind == "review":
             if not data.get("submitted_at"):
                 return None
@@ -990,11 +857,10 @@ class GitHub:
                     association(data))
 
     def writes(self, data):
-        """Whether a permission answer grants write access or more."""
         return data.get("role_name") in self.WRITE_ROLES or data.get("permission") in self.WRITE_ROLES
 
     def event(self, data):
-        """The Event of an issue event; an assignment's actor is its assignee, its author its assigner."""
+        """An assignment's actor is its assignee, its author its assigner."""
         rename = data.get("rename") or {}
         kind = data.get("event", "")
         author = (data.get("assigner") if kind in ("assigned", "unassigned") else None) or data.get("actor")
@@ -1007,7 +873,6 @@ class GitHub:
         return Check(data.get("name", ""), data.get("conclusion") or "neutral", data.get("completed_at") or "")
 
     def status(self, data):
-        """The Check of a commit status."""
         state = data.get("state", "pending")
         return Check(data.get("context", ""), state, "" if state == "pending" else data.get("updated_at", ""))
 
@@ -1015,22 +880,19 @@ class GitHub:
         return ((data.get("commit") or {}).get("committer") or {}).get("date", "")
 
     def workflow_files(self, data):
-        """The paths of the workflow files of a workflows folder listing."""
         return tuple(sorted(entry["path"] for entry in data if isinstance(entry, dict) and entry.get("type") == "file"
                             and entry.get("name", "").endswith((".yml", ".yaml"))))
 
     def person(self, data):
-        """The login of a user answer; None for a bot."""
+        """None for a bot."""
         found = data.get("login") or ""
         return None if data.get("type") == "Bot" or found.endswith("[bot]") or not found else found
 
 
-# The folder of the kit's gh shim, under a workspace: <ws>/.claude/shims.
 SHIMS = os.path.join(".claude", "shims")
 
 
 def cli_env():
-    """The environment epc runs the provider's CLI with: the shim's folder off PATH."""
     env = dict(os.environ)
     env["PATH"] = os.pathsep.join(folder for folder in env.get("PATH", "").split(os.pathsep)
                                   if not os.path.normpath(folder).endswith(os.sep + SHIMS))
@@ -1038,7 +900,7 @@ def cli_env():
 
 
 def contexts(checks):
-    """The context of each required check object of checks; None where one is malformed."""
+    """None where a check is malformed."""
     checks = list(checks) if not isinstance(checks, (str, dict)) else None
     if checks is None or not all(isinstance(check, dict) and isinstance(check.get("context", ""), str)
                                  for check in checks):
@@ -1047,35 +909,31 @@ def contexts(checks):
 
 
 def drafted(data):
-    """Whether an API PR's title marks it a draft."""
     return (data.get("title") or "").startswith(DRAFT_PREFIX)
 
 
 def merge_commit(pull):
-    """The merge_commit_sha of a merged PR's pulls entry; empty for none or an unmerged PR."""
     found = (pull or {}).get("merge_commit_sha") if (pull or {}).get("merged_at") else None
     return found if isinstance(found, str) else ""
 
 
 def login(user):
-    """The login of an API user object; ghost for a deleted account and a malformed one."""
     found = user.get("login") if isinstance(user, dict) else None
     return found if isinstance(found, str) and found else "ghost"
 
 
 def association(data):
-    """The author_association of an item, comment or review answer; empty where it holds none."""
     found = data.get("author_association")
     return found if isinstance(found, str) else ""
 
 
-# An item's name besides a URL: <n>, #<n> or <owner>/<repo>#<n>.
 NAME = re.compile(r"(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#|#)?([0-9]+)")
 
 
 def parse_name(text):
     """(host, owner/repo, number) of an item's name; host and repo are None for a bare number,
-    host None for <owner>/<repo>#<n>. Raises ValueError for any other text."""
+    host None for <owner>/<repo>#<n>.
+    Raises ValueError for any other text."""
     match = NAME.fullmatch(text.strip())
     if match:
         return None, match.group(1), int(match.group(2))
@@ -1087,18 +945,18 @@ def parse_name(text):
 
 
 class Session:
-    """Calls of one host's API, each with token, else with the token tokens (an agent.Tokens) gives its
-    repo; each author's trust level, each app's owner and each repo's answer is asked once. now is the host's
-    time at its last answer, started at its first; None for an answer without a Date."""
+    """Calls of one host's API, each with token, else with the token tokens gives its repo.
+    now: the host's time at its last answer, started at its first;
+    None for an answer without a Date."""
 
     def __init__(self, host, token=None, tokens=None):
         self.host, self.token, self.tokens, self.permissions, self.repos = host, token, tokens, {}, {}
         self.now, self.started, self.heads, self.apps = None, None, {}, {}
 
     def get(self, url, method="GET", data=None, repo=None, token=None):
-        """The decoded answer, None for a 204, and its next page's URL, or None; data goes as the
-        JSON body; repo: the repo of a request whose URL names none; token, where given, the request's
-        own. A 401 of the app's token renews it, and the request runs once more."""
+        """The decoded answer, None for a 204, and its next page's URL, or None.
+        repo: the repo of a request whose URL names none.
+        A 401 of the app's token renews it, and the request runs once more."""
         # Loaded at the first request: importers of this module stay off the network modules.
         import http.client
         import urllib.error
@@ -1131,8 +989,7 @@ class Session:
                 raise HostError(f"{url}: {' '.join(str(error).split())}") from error
 
     def graphql(self, repo, request):
-        """The answer of request, (the GraphQL URL, its query), which takes the token of repo; raises
-        graphql_error's HostError for an answer holding errors."""
+        """Raises graphql_error's HostError for an answer holding errors."""
         url, query = request
         data = self.get(url, "POST", query, repo=repo)[0]
         if data.get("errors"):
@@ -1151,8 +1008,9 @@ class Session:
             self.started = self.now
 
     def pages(self, url, key=None, repo=None):
-        """Every entry of a paged list; key names the list inside each page's object. Each page takes
-        the token of repo, by default the first URL's: the host's next pages name the repo by its id."""
+        """Every entry of a paged list; key names the list inside each page's object.
+        Each page takes the token of repo, by default the first URL's:
+        the host's next pages name the repo by its id."""
         repo = repo or self.host.request_repo(url)
         out = []
         while url:
@@ -1166,19 +1024,17 @@ class Session:
         return self.host.details(repo, issue, pull)
 
     def pull(self, repo, number):
-        """The Details of a PR, read from its pulls entry alone."""
         return self.host.pull_details(repo, self.get(self.host.pull_url(repo, number))[0])
 
     def stamped(self, repo, since):
-        """([(Details, its stamp)] of the PRs and issues the host stamped at or after since, from
-        the issues list; the host's time at its first page)."""
+        """([(Details, its stamp)] of the stamped items from the issues list;
+        the host's time at its first page)."""
         data, url = self.get(self.host.issues_url(repo, since))
         at = self.now
         return [(self.host.details(repo, entry, None), entry.get("updated_at") or "")
                 for entry in data + (self.pages(url, repo=repo) if url else [])], at
 
     def open_items(self, repo):
-        """The Details of the repo's open issues and PRs, each PR from its pulls entry."""
         pulls = {pull.number: pull for pull in self.open_pulls(repo)}
         issues = [self.host.details(repo, data, None) for data in self.pages(self.host.open_issues_url(repo))]
         return [pulls.get(item.number, item) for item in issues if item.kind == "issue" or item.number in pulls]
@@ -1187,9 +1043,9 @@ class Session:
         return [self.host.event(data) for data in self.pages(self.host.events_url(repo, number))]
 
     def body_edits(self, repo, number, until=None):
-        """(the item's body, its edits as Edit, oldest first, the earliest the original body where it
-        was edited). Pages the edits, newest first, until one precedes until (ISO 8601 UTC) where
-        given, else to the first."""
+        """(the item's body, its edits as Edit, oldest first,
+        the earliest the original body where it was edited).
+        Pages the edits, newest first, until one precedes until where given, else to the first."""
         edits, after = [], None
         while True:
             body, page, after = self.host.history_page(
@@ -1200,9 +1056,8 @@ class Session:
         return body, sorted(edits, key=lambda edit: edit.time)
 
     def checks(self, repo, pull):
-        """The Checks of the PR's head (Details with its sha), by the Checks rule at the host's
-        time: pending while a check runs, failed where one failed; with none, passed where the
-        head holds no workflow file, else pending for QUIET seconds."""
+        """The Checks of the PR's head: pending while a check runs, failed where one failed;
+        with none, passed where the head holds no workflow file, else pending for QUIET seconds."""
         runs = self.commit_checks(repo, pull.sha)
         if runs:
             if any(run.result in PENDING for run in runs):
@@ -1220,8 +1075,7 @@ class Session:
         return Checks(pull.sha, (), "passed", workflows, until)
 
     def required_checks(self, repo, branch):
-        """The status check contexts branch requires before a merge, by its rulesets and its branch
-        protection; a read that fails gives none."""
+        """A read that fails gives none."""
         return self.required_reads(repo, branch)[0]
 
     def required_reads(self, repo, branch):
@@ -1240,9 +1094,9 @@ class Session:
         return frozenset(required - {""}), failed
 
     def settings(self, repo, unmanaged=False):
-        """The Settings of repo against the kit's, its Actions approvals and secrets included; reads only.
-        A fork's are FORK_SETTINGS alone, and an unmanaged repo, one yet to adopt the kit, takes a fork's
-        settings alone. Raises HostError where the repo itself fails to read."""
+        """Reads only.
+        A fork's are FORK_SETTINGS alone, and an unmanaged repo's.
+        Raises HostError where the repo itself fails to read."""
         url = self.host.repo_url(repo)
         data = self.get(url)[0]
         if not isinstance(data, dict):
@@ -1265,7 +1119,6 @@ class Session:
         return replace(found, differs=found.differs + tuple(secrets))
 
     def branch_settings(self, repo, data):
-        """The Settings of repo, its answer data, its Actions secrets aside."""
         branch = data.get("default_branch")
         if data.get("fork") is True or not isinstance(branch, str) or not branch:
             return self.host.settings(repo, data, *[None] * 4)
@@ -1283,8 +1136,6 @@ class Session:
                                   Unread(failed) if failed else required, named, limited)
 
     def secrets(self, repo, branch):
-        """The secret_line of each Actions secret a workflow on a branch besides branch, or on a tag, reads:
-        the repo's own and its environments' deploying past branch; an Unread where a list fails to read."""
         url = self.host.secrets_url(repo)
         listed, failed = self.read(lambda: self.pages(url, "secrets"), url, admin=True)
         if failed:
@@ -1319,8 +1170,6 @@ class Session:
         return out
 
     def named_rulesets(self, repo):
-        """The repo's own rulesets of the kit's names: name -> its ruleset answer, else its list entry
-        where that fails to read; none where the list fails to read."""
         url = self.host.rulesets_list_url(repo)
         listed, _ = self.read(lambda: self.pages(url), url)
         names = (self.host.BRANCH_RULESET, self.host.CHECKS_RULESET, self.host.AGENT_RULESET)
@@ -1332,10 +1181,11 @@ class Session:
         return named
 
     def apply(self, repo, changes):
-        """Makes changes, the Changes of repo's Settings: the repo fields in one PATCH of the repo, each new
-        ruleset by a POST, each existing one by a PUT of it merged, read right before, the Actions workflow
-        permissions by a PUT; a failed one leaves the rest to run. (a line per change made, a ruleset's
-        naming its id; a line per change that failed, with its error)."""
+        """Applies changes: the repo fields in one PATCH, each new ruleset by a POST,
+        each existing one by a PUT of it merged, the Actions workflow permissions by a PUT;
+        a failed one leaves the rest to run.
+        (a line per change made, a ruleset's naming its id; a line per change that failed,
+        with its error)."""
         done, failed = [], []
         fields = [change for change in changes if change.fields]
         if fields:
@@ -1372,8 +1222,9 @@ class Session:
         return done, failed
 
     def read(self, call, url, admin=False, unprotected=False):
-        """(call's answer, None), or (an Unread, the Unread) where it fails: a 403 or 404 asks for admin
-        access where admin; a 404 Branch not protected answers {} where unprotected."""
+        """(call's answer, None), or (an Unread, the Unread) where it fails:
+        a 403 or 404 asks for admin access where admin;
+        a 404 Branch not protected answers {} where unprotected."""
         try:
             return call(), None
         except HostError as error:
@@ -1389,12 +1240,9 @@ class Session:
             return unread, unread
 
     def branch_rules(self, repo, rules_url, rules):
-        """(rulesets, limited) of a branch's rules answer: BRANCH_RULES type -> whether each ruleset giving
-        it holds a bypass list, True, False or an Unread where its bypass list fails to read; the
-        rules of an approval ruleset, and of the repo's own agent limits whatever rules it holds, left
-        out where the repository admin role alone bypasses it;
-        limited, whether a ruleset whose bypass list is empty or that role alone gives an approval rule,
-        an Unread where none does while a bypass list fails to read. Both an Unread for malformed rules."""
+        """(rulesets, limited) of a branch's rules answer: BRANCH_RULES type -> whether each ruleset
+        giving it holds a bypass list, True, False or an Unread;
+        both an Unread for malformed rules."""
         given = self.host.branch_rulesets(rules) if self.host.rule_types(rules) is not None else None
         if given is None:
             malformed = Unread(f"{rules_url}: malformed answer")
@@ -1421,15 +1269,13 @@ class Session:
         return found, next((held for held in map(bypassed, sorted(approving)) if isinstance(held, Unread)), False)
 
     def merged_checks(self, repo, branch):
-        """The names of the checks the head of the PR last merged into branch reports; an Unread
-        without one. Reads one page: the 100 closed PRs into branch most recently updated."""
+        """Reads one page: the 100 closed PRs into branch most recently updated."""
         sha = self.host.last_merged(self.get(self.host.merged_pulls_url(repo, branch))[0])
         if sha is None:
             return Unread(f"no PR merged into {branch}")
         return {run.name for run in self.commit_checks(repo, sha)}
 
     def commit_checks(self, repo, sha):
-        """The check runs and commit statuses of the commit sha, as Check."""
         runs = tuple(self.host.check_run(data)
                      for data in self.pages(self.host.check_runs_url(repo, sha), "check_runs"))
         return runs + tuple(self.host.status(data) for data in
@@ -1450,14 +1296,14 @@ class Session:
         return self.heads[key]
 
     def edit_body(self, repo, number, edit, claim=False):
-        """Reads the item's body right before the write, writes edit(body) where it differs beyond line
-        endings and trailing whitespace, then checks the write against the edit history: a peer's body
-        written between the read and the write takes edit and is written again, at most WRITES writes in
-        all, past which a warning names the item; where edit refuses a peer's body, or its owner check
-        refuses or fails, the peer's body is written back (write_back) and the error raised. With the
-        agents' app, refuses a write of a body another bot owns (tracking.owned_body) with
-        tracking.Owned, a peer's take written back; claim, the write of an Owner line, passes it. Whether
-        it wrote."""
+        """Writes edit(body) where it differs beyond line endings and trailing whitespace,
+        then checks the write against the edit history:
+        a peer's body written between the read and the write takes edit and is written again,
+        at most WRITES writes in all, past which a warning names the item;
+        where edit refuses, the peer's body is written back (write_back) and the error raised.
+        With the agents' app, refuses a write of a body another bot owns with tracking.Owned;
+        claim, the write of an Owner line, passes it.
+        Whether it wrote."""
         from epicycle import tracking
         url = self.host.item_url(repo, number)
         item = self.host.details(repo, self.get(url)[0], None)
@@ -1491,7 +1337,6 @@ class Session:
         return True
 
     def write_back(self, url, reference, peer):
-        """Writes peer, a peer's body, back over this run's write of the item at url; a failure warns."""
         try:
             self.get(url, "PATCH", {"body": peer})
         except HostError as error:
@@ -1499,10 +1344,8 @@ class Session:
                   f"check {reference}", flush=True)
 
     def peer_body(self, repo, number, before, written):
-        """The body a peer wrote ahead of the write of written over before, the body read or the previous
-        write: on the first page of the item's edit history, the edit below the newest run of edits holding
-        written, its own edit and a peer's same write; None where that edit holds before, or, warning, where
-        a newer edit follows, the history lacks written or goes unread."""
+        """The body a peer wrote ahead of the write of written over before;
+        None where the edit history holds none, or goes unread."""
         reference = f"{repo}#{number}"
         try:
             edits = self.host.history_page(self.graphql(repo, self.host.body_history(repo, number)))[1]
@@ -1525,8 +1368,7 @@ class Session:
         return edits[below].body
 
     def create_pull(self, repo, head, base, title, body):
-        """The Details of a new draft PR of head into base. A host refusing drafts gets a ready PR,
-        its title opening with DRAFT_PREFIX."""
+        """A host refusing drafts gets a ready PR, its title opening with DRAFT_PREFIX."""
         data = {"head": head, "base": base, "title": title, "body": body, "draft": True}
         try:
             answer = self.get(self.host.pulls_url(repo), "POST", data)[0]
@@ -1538,8 +1380,8 @@ class Session:
         return self.host.pull_details(repo, answer)
 
     def to_draft(self, details):
-        """Returns the open PR, Details with its node, to draft; a host refusing drafts gets DRAFT_PREFIX
-        on its title. Whether the title took the prefix."""
+        """Returns the open PR to draft; a host refusing drafts gets DRAFT_PREFIX on its title.
+        Whether the title took the prefix."""
         try:
             self.graphql(details.repo, self.host.ready_mutation(details.node, False))
         except HostError as error:
@@ -1550,8 +1392,7 @@ class Session:
         return False
 
     def ready(self, repo, number):
-        """Marks the PR ready, read right before: a draft by its mutation, a title opening with
-        DRAFT_PREFIX without it. Whether the title lost the prefix."""
+        """Whether the title lost the prefix."""
         data = self.get(self.host.pull_url(repo, number))[0]
         if data.get("draft"):
             self.graphql(repo, self.host.ready_mutation(data.get("node_id") or "", True))
@@ -1561,11 +1402,9 @@ class Session:
         return False
 
     def set_milestone(self, repo, number, milestone):
-        """Puts the PR or issue in the repo's milestone number."""
         self.get(self.host.item_url(repo, number), "PATCH", {"milestone": milestone})
 
     def clear_milestone(self, repo, number):
-        """Takes the PR or issue out of its milestone."""
         self.get(self.host.item_url(repo, number), "PATCH", {"milestone": None})
 
     def set_title(self, repo, number, title):
@@ -1578,18 +1417,15 @@ class Session:
         self.get(self.host.assignees_url(repo, number), "DELETE", {"assignees": [login]})
 
     def requested_reviewers(self, repo, number):
-        """The logins whose review of the PR is pending."""
         return self.host.reviewer_logins(self.get(self.host.reviewers_url(repo, number))[0])
 
     def request_review(self, repo, number, login):
         self.get(self.host.reviewers_url(repo, number), "POST", {"reviewers": [login]})
 
     def set_base(self, repo, number, base):
-        """Points the PR's base at the branch base."""
         self.get(self.host.pull_url(repo, number), "PATCH", {"base": base})
 
     def issue_types(self, repo):
-        """The names of the issue types repo offers; none for a repo offering none."""
         try:
             data = self.get(self.host.issue_types_url(repo))[0]
         except HostError as error:
@@ -1599,8 +1435,7 @@ class Session:
         return self.host.type_names(data) if isinstance(data, list) else []
 
     def create_issue(self, repo, title, body, kind=None, milestone=None):
-        """The Details of a new issue of repo, of the issue type kind where repo offers it, in the
-        milestone number milestone where given; a type the host refuses gives way to none."""
+        """A type the host refuses gives way to none."""
         offered = kind is not None and kind in self.issue_types(repo)
         url = self.host.new_issue_url(repo)
         try:
@@ -1615,24 +1450,20 @@ class Session:
         self.get(self.host.comments_url(repo, number), "POST", {"body": text})
 
     def edit_comment(self, repo, comment, text):
-        """Rewrites the comment of id comment in repo with text."""
         self.get(self.host.comment_url(repo, comment), "PATCH", {"body": text})
 
     def add_sub_issue(self, repo, number, sub, before=None):
-        """Makes sub, an issue's Details, the last sub-issue of repo#number, or the one ahead of
-        before where given."""
         self.get(self.host.sub_issues_base(repo, number), "POST", {"sub_issue_id": sub.id})
         if before is not None:
             self.get(self.host.sub_issue_priority_url(repo, number), "PATCH",
                      {"sub_issue_id": sub.id, "before_id": before.id})
 
     def remove_sub_issue(self, repo, number, sub):
-        """Removes sub, an issue's Details, from the sub-issues of repo#number."""
         self.get(self.host.remove_sub_issue_url(repo, number), "DELETE", {"sub_issue_id": sub.id})
 
     def advance(self, issue, status):
-        """Moves issue's status forward to status, of STATUSES; an issue without a status, at status
-        or past it keeps its own. Best effort: a refused write passes. Whether it wrote."""
+        """Best effort: a refused write passes.
+        Whether it wrote."""
         if issue.status not in STATUSES or STATUSES.index(issue.status) >= STATUSES.index(status):
             return False
         try:
@@ -1642,16 +1473,15 @@ class Session:
         return True
 
     def set_status(self, issue, status):
-        """Sets issue's status to status, of STATUSES, forward or backward; an issue at status keeps it.
-        Whether it wrote."""
+        """Whether it wrote."""
         if issue.status == status:
             return False
         self.get(self.host.item_url(issue.repo, issue.number), "PATCH", {"status": status})
         return True
 
     def reopen(self, issue, status):
-        """Reopens issue, then sets its status to status, of STATUSES. Best effort for the status:
-        a refused write passes. Whether the status wrote."""
+        """Best effort for the status: a refused write passes.
+        Whether the status wrote."""
         self.get(self.host.item_url(issue.repo, issue.number), "PATCH", {"state": "open", "state_reason": "reopened"})
         try:
             self.get(self.host.item_url(issue.repo, issue.number), "PATCH", {"status": status})
@@ -1660,15 +1490,12 @@ class Session:
         return True
 
     def close_pull(self, repo, number):
-        """Closes the PR unmerged."""
         self.get(self.host.pull_url(repo, number), "PATCH", {"state": "closed"})
 
     def close_issue(self, repo, number, reason="completed"):
-        """Closes the issue for reason: completed or not_planned."""
         self.get(self.host.item_url(repo, number), "PATCH", {"state": "closed", "state_reason": reason})
 
     def sub_issues(self, repo, number):
-        """The Details of the issue's sub-issues in their order."""
         return [self.host.details(self.host.entry_repo(data), data, None)
                 for data in self.pages(self.host.sub_issues_url(repo, number))]
 
@@ -1676,48 +1503,37 @@ class Session:
         return [self.host.milestone(data) for data in self.pages(self.host.milestones_url(repo, state))]
 
     def milestone_issues(self, repo, number):
-        """The Details of the open issues, no PR, of the repo's milestone number."""
         return [self.host.details(repo, data, None) for data in self.pages(self.host.milestone_issues_url(repo, number))
                 if "pull_request" not in data]
 
     def open_issues(self, repo):
-        """The Details of the repo's open issues, no PR."""
         return [self.host.details(repo, data, None) for data in self.pages(self.host.open_issues_url(repo))
                 if "pull_request" not in data]
 
     def head_pulls(self, repo, branch, state="all"):
-        """The Details of the PRs in state (open, closed or all) whose head is branch of repo
-        itself, by number."""
         found = (self.host.pull_details(repo, data)
                  for data in self.pages(self.host.head_pulls_url(repo, branch, state)))
         return sorted((pull for pull in found if not pull.fork and pull.head == branch), key=lambda pull: pull.number)
 
     def open_pulls(self, repo):
-        """The Details of the repo's open PRs, forks' included."""
         return [self.host.pull_details(repo, data) for data in self.pages(self.host.open_pulls_url(repo))]
 
     def trusted_open(self, pull):
-        """Whether pull is open, a draft included, and opened by a core author of its repo."""
         return pull.state in ("open", "draft") and self.trusted(pull.repo, pull.author)
 
     def public(self, repo):
-        """Whether repo is public."""
         return self.host.public(self.repo(repo))
 
     def default_branch(self, repo):
-        """The default branch of repo."""
         return self.host.default_branch(self.repo(repo))
 
     def parent(self, repo):
-        """The owner/repo repo forks; None for none."""
         return self.host.parent(self.repo(repo))
 
     def sync_fork(self, repo, branch):
-        """Syncs branch of the fork repo with its upstream's on the host."""
         self.get(self.host.merge_upstream_url(repo), "POST", {"branch": branch})
 
     def user_fork(self, upstream):
-        """The owner/repo of the token's user's fork of upstream under upstream's name; None for none."""
         login = self.token_user.get("login")
         if not login:
             raise HostError(f"{self.host.user_url()}: the token names no user", 200)
@@ -1735,9 +1551,8 @@ class Session:
         return data["full_name"]
 
     def make_fork(self, upstream):
-        """(owner/repo, whether the host made it now) of the token's user's fork of upstream, which the
-        host answers where the user holds one; the host makes a new fork's content in time. An answer
-        naming the fork's parent is kept as the fork's answer."""
+        """(owner/repo, whether the host made it now) of the token's user's fork of upstream.
+        An answer naming the fork's parent is kept as the fork's answer."""
         url = self.host.forks_url(upstream)
         asked = self.now
         data = self.get(url, "POST", {})[0]
@@ -1750,7 +1565,6 @@ class Session:
         return data["full_name"], made
 
     def serves(self, repo, branch):
-        """Whether the host serves branch of repo."""
         try:
             self.get(self.host.branch_url(repo, branch))
         except HostError as error:
@@ -1760,7 +1574,6 @@ class Session:
         return True
 
     def turn_on_issues(self, repo):
-        """Turns repo's issues on, FORK_SETTINGS' issues field, where they are off; whether it did."""
         field, value = next((field, value) for field, value, name, _ in self.host.FORK_SETTINGS if name == "issues")
         url = self.host.repo_url(repo)
         data = self.get(url)[0]
@@ -1770,13 +1583,11 @@ class Session:
         return True
 
     def repo(self, repo):
-        """repo's answer, asked once."""
         if repo.lower() not in self.repos:
             self.repos[repo.lower()] = self.get(self.host.repo_url(repo))[0]
         return self.repos[repo.lower()]
 
     def holds(self, repo, path, ref):
-        """Whether repo holds the file path at ref."""
         try:
             self.get(self.host.contents_url(repo, path, ref))
         except HostError as error:
@@ -1786,8 +1597,6 @@ class Session:
         return True
 
     def parts(self, details, since=None):
-        """The item's comments, reviews and review comments in time order; since (ISO 8601 UTC)
-        keeps those dated from then on."""
         found = [self.host.part(kind, data)
                  for kind, url in self.host.parts_urls(details.repo, details.number, details.kind == "pr",
                                                         since).items()
@@ -1797,19 +1606,15 @@ class Session:
         return sorted((part for part in found if part is not None), key=lambda part: part.time)
 
     def trusted(self, repo, author):
-        """Whether author is of the core trust level in repo: the host gives it write access or more, it is the
-        user or, without the agents' app, the token's own login, a bot's included; or it is a bot whose
-        app's owner is core, the host's own apps aside. Where the host refuses the permission read to a
-        token without push access, or answers 404, the user and the token's own login alone."""
+        """Whether author is of the core trust level in repo.
+        Where the host refuses the permission read to a token without push access, or answers 404,
+        the user and the token's own login alone are core."""
         key = (repo.lower(), author.lower())
         if key not in self.permissions:
             self.permissions[key] = self.judged(repo, author)
         return self.permissions[key]
 
     def trust_level(self, repo, author, association=""):
-        """author's trust level in repo: CORE as trusted says; else TEAM for an author whose association, the
-        host's author_association on the text, relates it to the repo; else COMMUNITY, a bot's
-        included."""
         if self.trusted(repo, author):
             return CORE
         return TEAM if association in self.host.TEAM and not author.lower().endswith("[bot]") else COMMUNITY
@@ -1833,27 +1638,21 @@ class Session:
         return self.host.writes(data) or name == self.own_login() or name == (self.user or "").lower()
 
     def unpushed(self, repo, error):
-        """Whether error, a permission read's, is the host's refusal of a token without push access to repo:
-        a final 403 naming it, or one where repo's answer states the token's permissions, push access
-        absent; a 403 naming a rate limit is none, with or without rate-limit headers."""
+        """A 403 naming a rate limit is none, with or without rate-limit headers."""
         if error.status != 403 or not self.host.refused(error.status, error.headers) \
                 or self.host.rate_limit(error.detail):
             return False
         return self.host.push_refusal(error.detail) or self.host.unpushable(self.repo(repo))
 
     def app(self):
-        """Whether the agents' app serves this Session's requests."""
         return self.tokens is not None and self.tokens.app is not None
 
     def own_login(self):
-        """The token's login, lowered; None with the agents' app, whose tokens are its bot's."""
         if self.app():
             return None
         return (self.token_user.get("login") or "").lower()
 
     def app_owner(self, slug, repo):
-        """The login of the owner of the app of slug, read with the token of repo, the item's whose text
-        the app's bot wrote; None for an app the host lacks."""
         if slug.lower() not in self.apps:
             url = self.host.app_url(slug)
             try:
@@ -1870,7 +1669,6 @@ class Session:
 
     @functools.cached_property
     def token_user(self):
-        """The user answer of the token; {} for a token with no login."""
         url = self.host.user_url()
         try:
             data = self.get(url)[0]
@@ -1884,8 +1682,6 @@ class Session:
 
     @functools.cached_property
     def user(self):
-        """The user's login: EPICYCLE_USER, else the agents' app's owner, else the token's; None for a
-        bot's token and one with no login."""
         held = os.environ.get("EPICYCLE_USER", "").strip()
         owner = None if held or self.tokens is None else self.tokens.owner()
         return held or owner or self.host.person(self.token_user)
@@ -1895,14 +1691,13 @@ PROVIDERS = (GitHub(),)
 
 
 def session_of(host, cwd=None):
-    """A Session of host whose requests take agent.Tokens' tokens, the agents' app found from cwd
-    (default: the current directory); raises HostError without a token or for a broken app."""
+    """Raises HostError without a token or for a broken app."""
     from epicycle import agent
     return Session(host, tokens=agent.Tokens(host, cwd))
 
 
 def user_session(host):
-    """A Session of host with the user's token alone; raises HostError without one."""
+    """Raises HostError without a token."""
     token = host.token()
     if token is None:
         raise HostError(host.no_token())
@@ -1915,7 +1710,7 @@ def origin_url(root):
 
 
 def provider(url):
-    """The provider serving url and the repo it names there, or (None, None)."""
+    """(provider, repo), or (None, None)."""
     for host in PROVIDERS:
         repo = host.repo(url)
         if repo:
@@ -1924,11 +1719,9 @@ def provider(url):
 
 
 def open_pulls(heads):
-    """The Details of the open PR of each (checkout, branch, base) of heads on the code host of the
-    checkout's origin, by a core author: the one into base, else the newest; None without one, a
-    provider for its host, a token or an answer. One Session per host serves every lookup; threads
-    read the heads' open PRs, the calling thread their authors' trust levels, asking once for an author and
-    repo whose trust level read fails."""
+    """The Details of the open PR of each (checkout, branch, base) of heads, by a core author:
+    the one into base, else the newest.
+    None without one, a provider for its host, a token or an answer."""
     from concurrent.futures import ThreadPoolExecutor
     found = [provider(origin_url(root)) for root, _, _ in heads]
     sessions = {}
