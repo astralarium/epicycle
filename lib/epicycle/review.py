@@ -127,11 +127,13 @@ class Review:
         return f"task review of {self.key}" if self.task else TITLES[self.key].lower()
 
 
-def flags(kind, rounds=0):
-    """The reviewer-output flags of a round of a review of kind task, feature or epic: its sizes, the
-    strongest alone once the review holds a round, the fix review's."""
+def flags(kind, rounds=()):
+    """The reviewer-output flags of a round of a review of kind task, feature or epic: its sizes; once
+    it holds rounds, round 1's strongest reviewer size alone, the fix review's."""
     sizes = {"task": ("md",), "feature": ("lg", "md"), "epic": ("xl", "lg")}[kind]
-    return " ".join(f"--{size} <file>" for size in (sizes[:1] if rounds else sizes))
+    if rounds:
+        sizes = (rounds[0]["size"],) if rounds[0].get("size") in SIZES else sizes[:1]
+    return " ".join(f"--{size} <file>" for size in sizes)
 
 
 def short(commit):
@@ -512,8 +514,9 @@ def landed_refusal(ws, review):
     if not held and merged:
         return merged_refusal(ws, review.session, merged[-1], review.holder, ws.root)
     named = tracking.fix_item(ws, held[0]) if held else "<n>"
+    rounds = feature_rounds(review.session, held[0]) if held else []
     return (f"{review.task} landed without a task review round; its feature review covers it: "
-            f"epc review record {named} {flags('feature')}")
+            f"epc review record {named} {flags('feature', rounds)}")
 
 
 def landed(review):
@@ -641,7 +644,7 @@ def merged_refusal(ws, session, pull, holder, cwd):
         epic_issue = session.details(*found)
         data = held_record(Review(session, epic_issue, "epic", ""))[1]
         return (f"{closed}; review it in the epic review: epc review record "
-                f"{items.fix_item(epic_issue, cwd)} {flags('epic', len(data['rounds']) if data else 0)}")
+                f"{items.fix_item(epic_issue, cwd)} {flags('epic', data['rounds'] if data else ())}")
     try:
         repo = repo_of(ws, pull.repo)
     except Failure:
@@ -683,9 +686,11 @@ def item_review(ws, text, cwd, command, ranged=True):
                           f"its first landing: {tracking.finish_command('<task>', message=tracking.MESSAGE)}")
         return feature_review(ws, session, pulls[0], held, items.fix_item(pulls[0], cwd), command, ranged)
     if is_epic(session, ws, held, host):
-        return Review(session, held, "epic", item, epic_spans(ws, session, held) if ranged else [], sources=[held])
-    raise Failure(f"{held.reference} is neither a feature issue, titled \"`<branch>`: <summary>\", nor an epic an "
-                  f"open milestone's Epic line names; name a feature issue, its PR or an epic: epc review {command} <n>")
+        spans = epic_spans(ws, session, held) if ranged else []
+        return Review(session, held, "epic", item, spans, sources=[held])
+    raise Failure(f"{held.reference} is neither a feature issue, titled \"`<branch>`: <summary>\", nor an epic "
+                  f"an open milestone's Epic line names; name a feature issue, its PR or an epic: "
+                  f"epc review {command} <n>")
 
 
 def item_flags(ws, item, cwd):
@@ -698,7 +703,7 @@ def item_flags(ws, item, cwd):
         data = held_record(review)[1]
     except (Failure, provider.HostError):
         return flags("feature")
-    return flags(review.key, len(data["rounds"]) if data else 0)
+    return flags(review.key, data["rounds"] if data else ())
 
 
 def located(ws, item, branch, cwd, ranged):
@@ -786,6 +791,7 @@ def recorded(ws, review, outputs, files, found, ruled, round_number, out):
                           "reviewed commits off its branch; commit the work first")
         return unchanged(review, rounds, texts, found, out)
     held = {"ranges": moved or spans,
+            **({} if rounds else {"size": next(size for size in SIZES if size in {size for size, _ in outputs})}),
             "findings": [{name: finding[name] for name in ("kind", "size", "own", "at")} for finding in found]}
     rounds = [{**past, "findings": [{name: finding[name] for name in ("kind", "at", "ruling", "reason")
                                     if name in finding}
@@ -993,9 +999,9 @@ def unreviewed(ws, pull, primary, start):
 
 
 def documented(session, pull, rounds, cwd):
-    """The lines of a PR's Review naming each finding ruled documented, `<item> R<n>F<n>: <reason>`, the item `#<n>`
-    or `<owner>/<repo>#<n>` in another repo: its feature review's, those of its feature's task reviews and the epic review's whose reason names the
-    PR; rounds are the feature review's."""
+    """The lines of a PR's Review naming each finding ruled documented, `<item> R<n>F<n>: <reason>`, the
+    item `#<n>` or `<owner>/<repo>#<n>` in another repo: its feature review's, those of its feature's
+    task reviews and the epic review's whose reason names the PR; rounds are the feature review's."""
     out = []
 
     def named(held):
@@ -1106,7 +1112,7 @@ def ready_gates(session, pull, cwd):
     rounds = feature_rounds(session, pull)
     if not rounds:
         return held + [f"no feature review round: record one: epc review record {item} {flags('feature')}"], rounds
-    record = f"epc review record {item} {flags('feature', len(rounds))}"
+    record = f"epc review record {item} {flags('feature', rounds)}"
     last = f"round {len(rounds)} of the feature review"
     left = defects_left(rounds)
     if left:

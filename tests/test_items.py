@@ -2044,6 +2044,15 @@ class ReadyRecordsTest(ReviewCase):
         self.ready()
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
 
+    def test_epc_pr_ready_with_a_community_record_whose_finding_kind_is_a_list_works(self):
+        self.round()
+        for kind in ([], {}):
+            data = {"review": "feature", "rounds": [{"ranges": [], "findings": [{"kind": kind}]}]}
+            self.host.comment(REPO, 13, "mallory", f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n", T4)
+        self.checked()
+        self.ready()
+        self.assertFalse(self.host.pulls[REPO][13]["draft"])
+
     def test_epc_pr_ready_passes_a_landed_task_whose_review_passed_in_a_comment_of_its_own(self):
         self.round()
         start = self.head("feat/x")
@@ -2078,7 +2087,7 @@ class ReadyRecordsTest(ReviewCase):
                       f"unrecorded), {third[:12]} (repo#12.3, its task review's round 1 holding defects F1 unruled, "
                       "or record its ruling, a dispute's refuted, the docs' documented or an answered item's answered: "
                       "epc review record repo#12.3 --round 1 --file <rulings>): "
-                      "review them in a round: epc review record 13 --lg <file>;", self.refused())
+                      "review them in a round: epc review record 13 --md <file>;", self.refused())
 
     def test_epc_pr_ready_refuses_an_unruled_defect_finding_of_a_landed_tasks_review_naming_the_ruling(self):
         self.round()
@@ -2086,7 +2095,7 @@ class ReadyRecordsTest(ReviewCase):
         self.checked()
         self.assertIn(f"{third[:12]} (repo#12.3, its task review's round 1 holding defects F1 unruled, or record its "
                       "ruling, a dispute's refuted, the docs' documented or an answered item's answered: epc review record repo#12.3 "
-                      "--round 1 --file <rulings>): review them in a round: epc review record 13 --lg <file>;", self.refused())
+                      "--round 1 --file <rulings>): review them in a round: epc review record 13 --md <file>;", self.refused())
 
     def test_epc_pr_ready_names_the_ruling_of_a_dispute_or_an_answered_item(self):
         self.round(("lg", FINDINGS))
@@ -2158,7 +2167,7 @@ class ReadyRecordsTest(ReviewCase):
         self.epc("worktree", "merge", "--continue", "feat/x")
         head = self.checked()
         self.assertIn(f"commits past round 1 of the feature review: {head[:12]} (a merge of main unlike git "
-                      "merge-tree's): review them in a round: epc review record 13 --lg <file>;",
+                      "merge-tree's): review them in a round: epc review record 13 --md <file>;",
                       self.refused())
 
     def test_epc_pr_ready_refuses_a_commit_past_the_reviewed_range_that_is_neither_a_landed_task_nor_a_merge_of_the_base(

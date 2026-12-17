@@ -446,6 +446,26 @@ class ReviewRecordTest(ReviewCase):
                 "epc review record 33 --xl <file>")
         self.refused("record", "13", "--md", self.file("g", FINDINGS), said=said)
 
+    def test_epc_review_record_of_a_task_with_no_output_names_epc_review_record_the_task_md_file(self):
+        self.task_review()
+        self.refused("record", "repo#12.2",
+                     said="a round takes each reviewer's output: epc review record repo#12.2 --md <file>")
+
+    def test_epc_review_record_round_of_a_task_holding_no_round_names_epc_review_record_the_task_md_file(self):
+        self.task_review()
+        self.refused("record", "repo#12.2", "--round", "1", "--file", self.file("r", "F1 fixed\n"),
+                     said="--round 1 names no round of the task review of repo#12.2, which records none; "
+                          "record round 1: epc review record repo#12.2 --md <file>")
+
+    def test_epc_review_record_of_a_landed_task_after_a_feature_round_of_xl_and_lg_names_the_strongest_size_alone(self):
+        self.task_review()
+        self.epc("task", "finish", "repo#12.2", "-m", "feat: add the second")
+        pull = next(number for number, held in self.host.pulls[REPO].items() if held["head"]["ref"] == "feat/x")
+        self.epc("review", "record", str(pull), "--xl", self.file("a", FINDINGS), "--lg", self.file("b", FINDINGS))
+        self.refused("record", "repo#12.2", "--md", self.file("f", FINDINGS),
+                     said="repo#12.2 landed without a task review round; its feature review covers it: "
+                          f"epc review record {pull} --xl <file>")
+
     def test_epc_review_record_of_a_landed_task_names_round_n_file_rulings(self):
         self.task_review()
         self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
@@ -1049,6 +1069,39 @@ class DocumentedReviewTest(ReviewCase):
         self.epc("review", "view", "12")
         self.epc("review", "record", "12", "--lg", self.file("f", FINDINGS))
         self.epc("pr", "body", "13", "--file", self.file("s", "## Delivers\n\n- x\n"))
+
+    def fix_flags(self):
+        return self.epc("review", "record", "12", ok=False).stderr
+
+    def test_the_fix_review_names_round_1s_strongest_size_alone(self):
+        self.feature_pull()
+        self.epc("review", "record", "12", "--xl", self.file("a", FINDINGS), "--lg", self.file("b", FINDINGS))
+        self.assertIn("epc review record 12 --xl <file>", self.fix_flags())
+        self.assertNotIn("--lg", self.fix_flags())
+
+    def test_the_fix_review_names_round_1s_lg_size_where_the_lg_reviewer_found_nothing_and_the_md_reviewer_found_defects(
+            self):
+        self.feature_pull()
+        self.epc("review", "record", "12", "--lg", self.file("a", "Defects: 0, suggestions: 0\n"),
+                 "--md", self.file("b", FINDINGS))
+        self.assertIn("epc review record 12 --lg <file>", self.fix_flags())
+
+    def test_the_fix_review_of_a_round_3_after_a_one_size_round_2_names_round_1s_size(self):
+        self.feature_pull()
+        feature = self.ws / "feat-x" / "repo"
+        self.epc("review", "record", "12", "--lg", self.file("a", FINDINGS), "--md", self.file("b", FINDINGS))
+        self.commit(feature, "fix: one", name="one.txt")
+        self.epc("review", "record", "12", "--md", self.file("c", FINDINGS))
+        self.commit(feature, "fix: two", name="two.txt")
+        self.assertIn("epc review record 12 --lg <file>", self.fix_flags())
+
+    def test_the_fix_review_of_a_record_holding_no_size_names_the_kinds_first_size(self):
+        start = self.feature_pull()
+        data = {"review": "feature", "rounds": [{"ranges": [{"repo": REPO, "from": start, "to": self.head("feat/x")}],
+                                                 "findings": [{"kind": "defect", "size": "md", "own": 1, "at": "a"}]}]}
+        self.host.comment(REPO, 13, "alice", f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n",
+                          "2026-01-01T00:00:00Z")
+        self.assertIn("epc review record 12 --lg <file>", self.fix_flags())
 
     def test_the_pr_bodys_review_lists_a_documented_finding_of_the_feature_review_with_its_reason(self):
         self.feature_pull()

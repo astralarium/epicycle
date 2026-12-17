@@ -52,7 +52,6 @@ named tasks landed, the PR ready or the merge. Start a feature review once its p
 read from the host: a task line checked, a PR ready, a PR merged; `epc task start` holds each
 task to its Waits for and its `Blocked by`, a task's PR point: once that PR meets the point,
 `epc task unblock <task>`. File lists and review stages decide nothing about what bears on what.
-Wait only when the work the records leave is the user's.
 
 Before a feature's next task or its feature review starts, an lg-size `planner` at high effort re-judges its
 `Depends on` (the plan skill's Open features) where its issue holds none, where a feature it names
@@ -63,7 +62,8 @@ where you re-planned a task or changed a Decision of a feature it names. Tasks i
 features stay unstarted. Tasks start across the started features alone, in the epic's merge order:
 the next merge's tasks once their own waits are met; a later merge's task only where it can land
 without a conflict, its files clear of every file the open work of the merges ahead of it changes,
-and only while no check waits for the check turn. Check both at each landing and each merge.
+and only while no check waits for the check turn. Check both at each landing and each merge. Wait only
+when the work the records leave is the user's.
 
 **Deferred checks.** A ready PR counts as merged for the work after it. The PR next to merge is the
 first among the epic's open PRs not yet ready, in its sub-issue order, patches after the features

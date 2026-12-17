@@ -49,8 +49,10 @@ class DeliverParallelTest(unittest.TestCase):
     def test_the_deliver_skill_lets_tasks_in_flight_run_on_through_a_re_judgement(self):
         self.assertRegex(self.stacking, r"re-judges .*\. Tasks in flight run on\.")
 
-    def test_the_deliver_skill_waits_only_when_the_work_the_records_leave_is_the_users(self):
-        self.assertIn("Wait only when the work the records leave is the user's.", self.stacking)
+    def test_the_deliver_skills_wait_sentence_holds_within_starting_work(self):
+        starting = flat(self.stacking).split("**Starting work.**")[1].split("**Deferred checks.**")[0]
+        self.assertIn("Wait only when the work the records leave is the user's.", starting)
+        self.assertEqual(flat(self.stacking).count("Wait only when"), 1)
 
     def test_the_deliver_skills_stacking_holds_no_sentence_waiting_only_when_all_planned_work_is_the_users(self):
         self.assertNotIn("all planned work", flat(self.raw))
