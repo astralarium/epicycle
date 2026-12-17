@@ -1,22 +1,15 @@
-"""`epc worktree list`: a workspace's checkouts at a glance.
-
-Prints the primary checkouts, then each feature folder: its branch, and per repo the path, the
-last landed task (the newest `Task: <repo>#<n>.<k>` trailer of the first-parent commits ahead of
-the base), the commits ahead of its base and its open PR by a core author through the provider
-seam; then its peers and its open task folders, under the branch taking the folder where the
-feature has no folder of its own; then, under "checkouts in trouble", each layout folder no one
-branch takes, with the reason and its task folders, and each task worktree holding a branch in
-place of its task branch. A layout folder is one a local branch takes or a local task branch's
-feature branch names. Paths are relative to the workspace root; a worktree outside the layout
-stays out.
-"""
+"""`epc worktree list`: a workspace's checkouts at a glance."""
 
 import contextlib
 import os
 
-from . import layout, sync, worktree
-from .layout import TASK, folder_task
-from .workspace import Failure, git
+from . import layout
+from . import sync
+from . import worktree
+from .layout import TASK
+from .layout import folder_task
+from .workspace import Failure
+from .workspace import git
 
 # FIELD separates a trailer from its summary, ENTRY the log entries; git()'s strip keeps both.
 FIELD, ENTRY = "\x00", "\x02"
@@ -24,8 +17,6 @@ TROUBLE = "checkouts in trouble"
 
 
 def base_ref(primary, repo, branch):
-    """(the name, the ref) of the base of the feature branch: its epicycleBase, else, where that is
-    unset or names no branch, the branch it lands on."""
     base = worktree.branch_config(primary, branch, worktree.BASE_KEY)
     if base is not None:
         with contextlib.suppress(Failure):
@@ -35,8 +26,7 @@ def base_ref(primary, repo, branch):
 
 
 def last_task(primary, base, branch):
-    """(task, summary) of the newest first-parent commit of base..branch carrying a Task trailer of
-    the task id's form, a merged branch's commits being another feature's; None for none."""
+    """Skips a merged branch's commits, another feature's; None for none."""
     log = git("log", "--first-parent", "--no-show-signature",
               "--format=%(trailers:key=Task,valueonly,separator=%x2C)%x00%s%x02",
               f"{base}..refs/heads/{branch}", cwd=primary)
@@ -49,12 +39,10 @@ def last_task(primary, base, branch):
 
 
 def ahead(primary, base, rev):
-    """The count of commits of base..rev."""
     return int(git("rev-list", "--count", f"{base}..{rev}", cwd=primary))
 
 
 def feature_fields(primary, repo, branch):
-    """The last landed task and the commits ahead of the base of repo's worktree of the feature branch."""
     try:
         name, ref = base_ref(primary, repo, branch)
         found = last_task(primary, ref, branch)
@@ -65,8 +53,6 @@ def feature_fields(primary, repo, branch):
 
 
 def task_fields(primary, entry, feature):
-    """The branch and the commits ahead of the feature branch of a task worktree; the branch alone
-    where feature is None."""
     held = entry.branch or "detached"
     if feature is None:
         return [held]
@@ -78,8 +64,7 @@ def task_fields(primary, entry, feature):
 
 
 def task_order(folder):
-    """Sort key of a task folder: its task id's repo, then its dot-separated parts, decimal numbers
-    by value, the rest as text; a folder outside the form after them, by its parts."""
+    """Decimal parts by value, the rest as text; a folder outside the task form sorts after."""
     task = folder_task(folder)
     repo, number = (task.split("#") if task else ("", folder))
     parts = tuple((0, int(part), "") if part.isdecimal() else (1, 0, part) for part in number.split("."))
@@ -87,20 +72,14 @@ def task_order(folder):
 
 
 class Row:
-    """One checkout: its path and what to print after it.
-
-    path    relative to the workspace root
-    fields  each printed, separated by commas
-    lookup  (primary, repo, branch) of a feature worktree whose PR joins its fields; None for none
-    """
+    """One checkout: path relative to the workspace root; fields printed comma-separated;
+    lookup (primary, repo, branch) of a feature worktree whose PR joins its fields."""
 
     def __init__(self, path, fields, lookup=None):
         self.path, self.fields, self.lookup = path, fields, lookup
 
 
 def branch_folders(ws, primaries):
-    """The folder of each local branch of the repos of primaries, and of the feature branch each
-    local task branch names."""
     out = set()
     for repo in primaries:
         for branch in git("for-each-ref", "--format=%(refname:short)", "refs/heads",
@@ -113,12 +92,10 @@ def branch_folders(ws, primaries):
 
 
 def entry_of(listed, root):
-    """The Listed of the worktree at root. listed: the Listed of each worktree of its repo."""
     return next((item for item in listed if item.path == os.path.realpath(root)), None)
 
 
 def of_task(branch, place):
-    """Whether branch is the task branch of place's task folder."""
     kind, _, rest = branch.partition("/")
     feature, _, task = rest.rpartition("/")
     if kind != "task" or task != place.task:
@@ -130,9 +107,8 @@ def of_task(branch, place):
 
 
 def folder_rows(ws, branch, places, listed):
-    """(the Row of each checkout of the branch folder, then of each of its task folders; the Row of
-    each task worktree holding a branch in place of its task branch). branch: the folder's feature
-    branch; None, for task folders alone, where no one branch takes the folder."""
+    """Returns (rows, task rows holding a branch in place of the task branch).
+    branch None: task folders alone, no one branch taking the folder."""
     rel = ws.root.resolve()
     order = list(ws.repos)
     rows, apart = [], []
@@ -182,8 +158,7 @@ def pull_requests(rows):
 
 
 def folder_feature(ws, folder, places):
-    """(the feature branch, None) of the branch folder holding task folders alone: the one branch
-    taking the folder in each repo of its task worktrees; (None, why) for none or several."""
+    """(branch, None), or (None, why)."""
     found = {worktree.folder_branch(layout.path(ws, place.repo), folder) for place in places
              if place.task is not None and place.kind == "task"}
     if len(found) == 1 and None not in found:
@@ -192,7 +167,8 @@ def folder_feature(ws, folder, places):
 
 
 def list_worktrees(cwd=None):
-    """Prints the checkouts of the workspace holding cwd (default: the current directory)."""
+    """Prints the primary checkouts, each feature folder, then "checkouts in trouble".
+    Paths are relative to the workspace root; a worktree outside the layout stays out."""
     ws = worktree.load(cwd)
     rel = ws.root.resolve()
     primaries = [repo for repo in ws.repos if (layout.path(ws, repo) / ".git").is_dir()]
@@ -241,6 +217,5 @@ def list_worktrees(cwd=None):
 
 
 def primary_branch(listed, ws, repo):
-    """The branch of repo's primary checkout. listed: the Listed of each worktree of repo."""
     entry = entry_of(listed, layout.path(ws, repo))
     return entry.branch if entry and entry.branch else "detached"

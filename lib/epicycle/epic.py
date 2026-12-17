@@ -1,67 +1,44 @@
-"""epc epic refresh: rewrites an epic issue's lists, Features and Open items, between its two
-`<!-- epc-lists -->` lines, keeping the rest of its body.
-
-Features: the epic's sub-issues in order, each with its repo's PRs of its branch, the PRs it
-already lists staying; then the patches, features without an issue: each open PR of a core author whose
-body holds the line `Epic: #<n>`, `Epic: <owner>/<repo>#<n>` in another repo, naming the epic and
-that belongs to no sub-issue and holds no Closes or Feature line (membership.feature_named). A
-line naming a repo the host cannot find counts for none. An entry naming a branch in place of an
-issue, or a patch's PR, keeps its ordinal and its lines; a patch's PR belonging to a sub-issue is
-listed under it alone, its entry dropped with a note. A ready PR reads
-`<PR> ready after <base PR>` while the PR of the branch it merges into is open.
-Open items: the other open issues of the epic's milestones, those whose description holds the
-line `Epic: <owner>/<repo>#<n>`. A public epic lists no item of a private repo.
-An empty Features reads `Nothing yet.`; an empty Open items `Nothing open.`.
-
-Statuses, best effort: an epic turns In progress once a feature started, its Backlog features
-then Todo; once every feature merged and no patch is open, the epic issue closes as completed,
-which the host shows as Done; a Done epic holding an open feature reopens In progress.
-
-Usage: epc epic refresh <item> [-R <owner>/<repo>]
-       sync_host(session, repos, touched, out) refreshes the epics a merge touched, naming each
-       other one whose lists differ.
-
-Environment: those of epicycle.provider.
-"""
+"""Refreshes an epic issue's Features and Open items lists."""
 
 import re
 import sys
 from pathlib import Path
 
-from epicycle import body, config, items, layout, provider
-from epicycle.membership import belongs, feature_named, key, reference
+from epicycle import body
+from epicycle import config
+from epicycle import items
+from epicycle import layout
+from epicycle import provider
+from epicycle.membership import belongs
+from epicycle.membership import feature_named
+from epicycle.membership import key
+from epicycle.membership import reference
 
 MARKER = "<!-- epc-lists -->"
 EPIC_LINE = re.compile(r"\s*Epic:\s*(\S+)\s*")
-# A patch's PR body line naming its epic.
 PULL_EPIC_LINE = re.compile(r"\s*(?:-\s+)?Epic:\s*(\S+).*")
-# A feature issue's title: `<branch>`: summary.
 FEATURE_TITLE = re.compile(r"`([^`]+)`:")
 ENTRY = re.compile(r"([0-9]+)\.\s+(.*)")
 NESTED = re.compile(r"(\s+)-\s+(.*)")
-# Text opening with an item, #<n>, <owner>/<repo>#<n> or its URL, then the end, a space or
-# punctuation besides # and /; then the rest.
 HEAD_ITEM = re.compile(r"((?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+|https://\S+?/(?:pull|issues)/[0-9]+)"
                        r"(?![\w#/])(.*)")
-# The rest of a PR's line the lists write: its status, a ready PR's.
 STATUS = re.compile(r"\s+ready(?:\s+after\s+\S+)?\s*")
-# Statuses of an item the host has gone or never had.
+# Host statuses of an item that is gone.
 GONE = (404, 410)
-# The statuses of a feature started; of one ended.
 STARTED = ("In progress", "In review", "Done")
 ENDED = ("Done", "Not planned", "Duplicate")
 
 
 def epics_named(description):
-    """The (owner/repo, number) of each epic a milestone's description names."""
+    """(owner/repo, number) of each epic the description names."""
     found = (EPIC_LINE.fullmatch(line) for line in description.replace("\r\n", "\n").split("\n"))
     refs = (reference(match.group(1), None) for match in found if match)
     return [ref for ref in refs if ref and ref[0]]
 
 
 def pull_lines(session, pull):
-    """The (owner/repo, number) each line `Epic:` of pull's body names, pull a core author's PR of its
-    repo's own branch; else none."""
+    """(owner/repo, number) per Epic line;
+    none unless a core author's PR of its repo's own branch."""
     if pull.kind != "pr" or pull.fork or not session.trusted(pull.repo, pull.author):
         return []
     found = (PULL_EPIC_LINE.fullmatch(line) for line in pull.body.replace("\r\n", "\n").split("\n"))
@@ -69,8 +46,8 @@ def pull_lines(session, pull):
 
 
 def milestone_epics(session, repos):
-    """Yields the key of each epic the open milestones of repos name, repo by repo, so a test for one
-    key reads no repo past the first naming it; a repo the host cannot find names none."""
+    """Yields lazily, repo by repo, so a lookup stops at the first repo naming the key.
+    A repo the host cannot find names none."""
     for repo in {repo.lower(): repo for repo in repos}.values():
         try:
             milestones = session.milestones(repo, "open")
@@ -83,7 +60,6 @@ def milestone_epics(session, repos):
 
 
 def pull_epics(session, pull):
-    """The epics pull_lines names that an open milestone of the epic's repo or of pull's repo names."""
     refs = pull_lines(session, pull)
     if not refs:
         return []
@@ -92,14 +68,11 @@ def pull_epics(session, pull):
 
 
 def names_epic(session, pull, epic):
-    """Whether pull is a patch of epic: a line of pull_lines names it."""
     return epic.key in map(key, pull_lines(session, pull))
 
 
 def start(session, epic, subs, out=sys.stdout):
-    """Moves the epic, an issue's Details, to In progress, reopening a Done one and printing the
-    reopen, then its sub-issues subs at Backlog to Todo. Best effort: a refused reopen retries at
-    the next refresh."""
+    """Prints a reopen. Best effort: a refused reopen retries at the next refresh."""
     if epic.status == "Done":
         try:
             started = session.reopen(epic, "In progress")
@@ -116,10 +89,8 @@ def start(session, epic, subs, out=sys.stdout):
 
 
 def advance(session, epic, subs, patches, out=sys.stdout):
-    """Moves the epic's status by its sub-issues subs and its open patches: closed as completed,
-    which the host shows as Done, once each sub-issue ended and one merged, no patch open,
-    printing the close; else In progress once one started or a patch is open, a Done epic
-    reopening (epic.start). Best effort: a refused close retries at the next refresh."""
+    """Closes an epic once each sub-issue ended and one merged, no patch open; else starts it.
+    Best effort: a refused close retries at the next refresh."""
     if not epic.status:
         return
     if subs and not patches and all(sub.status in ENDED for sub in subs) and any(sub.status == "Done" for sub in subs):
@@ -134,7 +105,6 @@ def advance(session, epic, subs, patches, out=sys.stdout):
 
 
 def feature_pulls(session, issue):
-    """The PRs of issue's branch in its repo belonging to it, as membership.belongs gives."""
     match = FEATURE_TITLE.match(issue.title)
     if not match or not session.trusted(issue.repo, issue.author):
         return []
@@ -142,7 +112,10 @@ def feature_pulls(session, issue):
 
 
 class Refresh:
-    """The lists of one epic: the host's items, and the edit putting them in its body."""
+    """The epic's Features and Open items lists.
+    Patches: open PRs of a core author with an `Epic:` line naming the epic,
+    belonging to no sub-issue.
+    A public epic lists no item of a private repo."""
 
     def __init__(self, session, epic, repos):
         self.session, self.epic, self.notes = session, epic, []
@@ -179,7 +152,7 @@ class Refresh:
             self.known[item.key] = item
 
     def item(self, ref):
-        """The Details of ref; None for one the host has gone or never had."""
+        """None for an item the host lacks."""
         if key(ref) not in self.known:
             try:
                 self.known[key(ref)] = self.session.details(*ref)
@@ -196,21 +169,19 @@ class Refresh:
             self.notes.append(note)
 
     def shown(self, ref):
-        """Whether the epic may list ref; notes one it leaves out."""
+        """Notes an item it leaves out."""
         if not self.public or self.session.public(ref[0]):
             return True
         self.note(ref, "an item of a private repo in a public issue")
         return False
 
     def line(self, ref, rest=""):
-        """ref as the epic's body names it, then rest."""
         item = self.item(ref)
         name = f"#{item.number}" if item.repo.lower() == self.epic.repo.lower() else item.reference
         return name + rest
 
     def status(self, ref):
-        """The status a ready PR's line ends in: ` ready after <base PR>` while the PR of the branch
-        it merges into is open, else empty; the host shows each PR's draft or ready state."""
+        """` ready after <base PR>` while the base PR is open, else empty."""
         item = self.item(ref)
         if item is None or item.kind != "pr" or item.state != "open":
             return ""
@@ -221,8 +192,6 @@ class Refresh:
         return f" ready after {self.line(base.key)}"
 
     def nested(self, lines, width, added=()):
-        """The nested lines of an entry, each PR named again with its status and shown or left out,
-        then added."""
         out, held = [], set()
         for line in lines:
             match = NESTED.fullmatch(line)
@@ -242,7 +211,10 @@ class Refresh:
         return out
 
     def features(self, text):
-        """The Features list, from the one text holds and the host's items."""
+        """An entry naming a branch in place of an issue, or a patch's PR,
+        keeps its ordinal and lines.
+        A patch's PR belonging to a sub-issue is listed under it alone,
+        its entry dropped with a note."""
         fixed, listed = [], {}
         for ordinal, head, lines in entries(text):
             match = HEAD_ITEM.match(head)
@@ -287,7 +259,7 @@ class Refresh:
         return out
 
     def edit(self, text):
-        """The body text with the epic's lists between its markers."""
+        """An empty Features reads `Nothing yet.`; an empty Open items `Nothing open.`."""
         try:
             inside = body.marked(text, MARKER) or ""
             features = self.features(inside)
@@ -300,7 +272,7 @@ class Refresh:
 
 
 def entries(text):
-    """(ordinal, head, nested lines) of each entry of the Features section of text."""
+    """(ordinal, head, nested lines) of each Features entry."""
     out, inside = [], False
     for line in text.replace("\r\n", "\n").split("\n"):
         if body.HEADING.match(line):
@@ -317,13 +289,11 @@ def entries(text):
 
 
 class Misdirected(items.Failure):
-    """A refusal of the item a milestone's Epic line names: a PR, or an issue an author outside the
-    core trust level opened. The message ends in its one fix."""
+    """A refusal of a misdirected Epic line; the message ends in its one fix."""
 
 
 def epic_issue(session, repo, number):
-    """The Details of the epic repo#number; refuses a PR and an issue an author outside the core
-    trust level opened."""
+    """Refuses a PR and an issue an author outside the core trust level opened."""
     epic = session.details(repo, number)
     if epic.kind != "issue":
         raise Misdirected(f"{epic.reference} is a PR; an epic is an issue; name an issue as the epic")
@@ -334,8 +304,8 @@ def epic_issue(session, repo, number):
 
 
 def refresh(session, repo, number, repos, out=sys.stdout):
-    """Rewrites the lists of the epic issue repo#number; repos: those whose PRs and milestones
-    count. Prints a line saying whether it wrote."""
+    """repos: those whose PRs and milestones count.
+    Prints whether the lists changed."""
     epic = epic_issue(session, repo, number)
     lists = Refresh(session, epic, [repo, *(other for other in repos if other.lower() != repo.lower())])
     written = session.edit_body(repo, number, lists.edit)
@@ -346,18 +316,15 @@ def refresh(session, repo, number, repos, out=sys.stdout):
 
 
 def workspace_repos(root, host):
-    """The owner/repo of each repo of the workspace at root that host serves."""
     return served_repos(workspace_names(root, host))
 
 
 def served_repos(names):
-    """The owner/repo of each repo of names, a workspace_names result, on its host."""
     return [repo for repo in (names or {}).values() if repo]
 
 
 def workspace_names(root, host):
-    """name -> owner/repo of each repo of the workspace at root, None for one on another host; None
-    outside a workspace."""
+    """name -> owner/repo, None for a repo on another host; None outside a workspace."""
     if root is None:
         return None
     found = ((name, provider.provider(config.origin(entry)))
@@ -366,7 +333,6 @@ def workspace_names(root, host):
 
 
 def main(text, repo_option=None, cwd=".", out=sys.stdout):
-    """epc epic refresh; the exit status."""
     host, repo, number = items.resolve(text, repo_option, cwd)
     try:
         session = provider.session_of(host)
@@ -377,16 +343,15 @@ def main(text, repo_option=None, cwd=".", out=sys.stdout):
 
 
 def stale(session, repo, number, repos):
-    """Whether the lists of the epic issue repo#number differ from the host's items, writing nothing;
-    repos as for refresh."""
+    """Writes nothing; repos as for refresh."""
     epic = epic_issue(session, repo, number)
     lists = Refresh(session, epic, [repo, *(other for other in repos if other.lower() != repo.lower())])
     return body.normalised(lists.edit(epic.body)) != body.normalised(epic.body)
 
 
 def sync_host(session, repos, touched, out):
-    """Refreshes, once each, the epics of touched, (owner/repo, number) each, then names each other
-    epic an open milestone of repos names whose lists differ, with its refresh; the failures."""
+    """Refreshes the touched epics, then names each other epic whose lists differ.
+    Returns the failures."""
     failed, epics = [], [ref for index, ref in enumerate(touched) if key(ref) not in map(key, touched[:index])]
     for repo in repos:
         try:
