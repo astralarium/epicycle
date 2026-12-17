@@ -42,7 +42,8 @@ pipx install epicycle && epc convert . && pipx install --force --editable ./main
 
 The workspace pins `main`:
 every command runs the working tree of the primary checkout, `main/epicycle`,
-and each checkout of the kit runs its own working tree's hooks (`lib/epicycle/launcher.py` header).
+and each checkout of the kit runs its own working tree's hooks
+(`kit_tree` in `lib/epicycle/launcher.py`).
 The installed `epc` runs the primary checkout's `lib/epicycle/launcher.py` too,
 so a launcher change reaches the workspace as `main` moves,
 with no reinstall; a `pyproject.toml` change takes the editable install again.
@@ -269,7 +270,8 @@ and builds the PyPI package `epicycle` (`pyproject.toml`) at the tag's version
 and publishes it through PyPI trusted publishing, from the GitHub environment `pypi`.
 The commits since the previous tag pick the bump;
 the tag message holds their `BREAKING CHANGE:` footers.
-The bump rules and what it refuses: the header of `lib/epicycle/release.py`.
+The bump rules and what it refuses:
+`release`, `changes` and `next_version` in `lib/epicycle/release.py`.
 A run failing after its tag is pushed resumes with "Re-run failed jobs".
 A new run refuses while `main`'s head carries that tag; once `main` moves,
 it releases the next version, and the failed version stays unpublished.

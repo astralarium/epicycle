@@ -1,12 +1,4 @@
-"""Tags HEAD as the kit's next release vMAJOR.MINOR.PATCH, annotated with the `BREAKING CHANGE:`
-footers since the previous tag (`First release` for the first), and prints the tag's name. The
-release workflow, .github/workflows/release.yml, runs it on the checked main and pushes the tag.
-
-The commits since the previous tag pick the version: a `!` header or a `BREAKING CHANGE:` footer
-bumps the major (the minor while the major is 0), else a `feat` the minor, else the patch. The
-first release is v0.1.0.
-
-Refuses a HEAD already released or lacking the previous tag, and a footer commit-msg refuses.
+"""Tags HEAD as the kit's next release vMAJOR.MINOR.PATCH and prints the tag's name.
 
 Usage: PYTHONPATH=<kit>/lib python3 -m epicycle.release [--major]   (in a checkout holding the
 history and tags since the previous release)
@@ -26,11 +18,11 @@ TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 FIRST_VERSION = (0, 1, 0)
 FIRST = "First release"
 NO_BREAKING = "No breaking changes."
-MAJOR, MINOR, PATCH = range(3)  # a bump: the index of the version part it raises
+MAJOR, MINOR, PATCH = range(3)  # the index of the version part a bump raises
 
 
 class Refusal(Exception):
-    """The release stops here; the message says why."""
+    pass
 
 
 def git(*args):
@@ -41,8 +33,8 @@ def git(*args):
 
 
 def changes(revisions):
-    """(tag message, bump) of the non-merge commits in revisions. The message holds each footer
-    once; the bump is MAJOR for a breaking change, else MINOR for a feat, else PATCH."""
+    """(tag message, bump) of the non-merge commits in revisions.
+    A footer commit-msg refuses is a Refusal."""
     seen, bump = [], PATCH
     log = git("log", "--no-merges", "--reverse", "--format=%H%x00%B%x00", revisions).split("\0")
     for commit, message in zip(log[0::2], log[1::2]):
@@ -61,8 +53,7 @@ def changes(revisions):
 
 
 def next_version(previous, bump):
-    """previous with its bump part raised and the parts after it zeroed; a major bump raises the
-    minor while the major is 0."""
+    """A major bump raises the minor while the major is 0."""
     if bump == MAJOR and previous[MAJOR] == 0:
         bump = MINOR
     return previous[:bump] + (previous[bump] + 1,) + (0,) * (PATCH - bump)
@@ -73,7 +64,7 @@ def tag_name(version):
 
 
 def previous_release():
-    """(version, commit) of the highest vMAJOR.MINOR.PATCH tag, or (None, None)."""
+    """(version, commit) of the highest release tag, or (None, None)."""
     releases = []
     refs = git("for-each-ref", "--format=%(refname:strip=2) %(objectname) %(*objectname)", "refs/tags")
     for line in refs.splitlines():
@@ -85,7 +76,7 @@ def previous_release():
 
 
 def release(major):
-    """Tags HEAD as the next release; returns the tag's name."""
+    """Annotates the tag with the footers since the previous tag."""
     target = git("rev-parse", "--verify", "HEAD^{commit}").strip()
     version, previous = previous_release()
     if previous == target:

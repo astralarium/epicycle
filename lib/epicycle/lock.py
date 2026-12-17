@@ -1,34 +1,4 @@
-"""The machine's check turn: one command at a time per user and machine, across every workspace.
-
-A turn is one whole-file exclusive flock on <cache>/lock/check, taken by this process and held
-through its open file description, which its command inherits at descriptor 10 or above: the
-turn lasts while any process holds that description: the launcher, or a process of its command
-that keeps it open. <cache>/lock/holder holds the holder's line:
-`<branch> in <workspace>, since <YYYY-MM-DD HH:MM:SS>, pid <pid>`. The command's environment
-holds the marker EPICYCLE_TURN, `<pid>:<the absolute real path of lock/check>`.
-
-Once the command exits, the launcher empties holder and releases the lock, so a process the
-command leaves running holds no turn. Where the launcher is killed, the turn lasts until the last
-process holding the description exits, and the holder's line stays until the next holder writes
-its own, which it composes before taking the lock.
-
-A take that finds the lock held runs its command at once where a line of holder names the pid
-of a live marker naming this lock, or of an ancestor of the take, or where the take holds the
-turn's description itself; any other take prints one waiting line on stderr and waits its turn,
-the kernel serving waiters in arrival order. A waiting line whose holder's pid is dead names
-lsof on lock/check, else fuser where lsof is missing, which lists the processes holding the
-turn; a turn holds as long as they run. A waiting take runs no signal handler, so it keeps its place; a termination, a hangup or
-an interrupt ends it.
-Holding the lock it passes a termination and a hangup on to the command and ignores an
-interrupt, which the terminal sends the command's group. A signal ignored at the start stays
-ignored and is passed to no one.
-
-A refusal is one line on stderr and exit status 75, the command unrun. A command that fails to
-start exits 127 where it is missing, else 126. The command inherits the caller's descriptors and
-the turn's; holder's stays closed to it.
-
-Environment: EPICYCLE_CACHE (the cache folder: layout.cache_folder), EPICYCLE_TURN (the marker).
-"""
+"""The machine's check turn: one command at a time per user and machine."""
 
 import errno
 import fcntl
@@ -56,32 +26,27 @@ WAITING_GONE = ("epc: waiting for the check of {holder}, its launcher gone; the 
 UNWRITABLE = "epc: cannot write {path}: {error}; allow writes to {folder}"
 UNLOCKABLE = "epc: cannot lock {path}: {error}; set EPICYCLE_CACHE to a local folder"
 PARENT_GONE = "epc: the caller exited while its command waited for the check turn; the command did not run"
-# The signals a turn passes on to its command.
 PASSED = (signal.SIGTERM, signal.SIGHUP)
-# The signals that end a waiting take.
 ENDING = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
-# Seconds between a waiting take's reads of its parent.
+# Seconds.
 WATCH_INTERVAL = 0.1
 HOLDER_PID = re.compile(r"\bpid ([0-9]+)$")
 # The lowest descriptor the command inherits the turn at, above the ones scripts redirect by number.
 INHERITED = 10
-# Folders listing this process's descriptors.
 FD_FOLDERS = ("/dev/fd", "/proc/self/fd")
 
 
 class Refusal(Exception):
-    """A take that cannot lock; the message is its one line."""
+    """A take that cannot lock; the message is its one line on stderr."""
 
 
 def lock_paths():
-    """(the lock folder, lock/check, lock/holder) under the cache folder."""
     folder = layout.cache_folder() / FOLDER
     return folder, folder / CHECK, folder / HOLDER
 
 
 def open_files(folder, paths, fds):
-    """Appends to fds the descriptor of each of paths, created with their folder where missing and
-    opened without truncating."""
+    """Appends each path's descriptor to fds, so the caller closes them."""
     try:
         folder.mkdir(parents=True, exist_ok=True)
         for path in paths:
@@ -92,7 +57,7 @@ def open_files(folder, paths, fds):
 
 
 def try_lock(fd, check):
-    """Whether the flock on check is taken without waiting; refused where the file system refuses it."""
+    """Whether the flock is taken without waiting; raises Refusal where the file system refuses."""
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return True
@@ -103,7 +68,6 @@ def try_lock(fd, check):
 
 
 def read_holder(fd):
-    """The lines of holder; none where it fails to read."""
     try:
         data = os.pread(fd, 1 << 16, 0)
     except OSError:
@@ -116,7 +80,6 @@ def holder_pids(lines):
 
 
 def alive(pid):
-    """Whether a process pid runs, one of another user's included."""
     try:
         os.kill(pid, 0)
     except PermissionError:
@@ -127,7 +90,6 @@ def alive(pid):
 
 
 def same_file_fds(fd):
-    """The descriptors of this process, fd's apart, open on fd's file."""
     target = os.fstat(fd)
     for folder in FD_FOLDERS:
         try:
@@ -147,7 +109,6 @@ def same_file_fds(fd):
 
 
 def turn_fds():
-    """The descriptors of this process open on lock/check, to pass on to a command started inside a turn."""
     try:
         fd = os.open(lock_paths()[1], os.O_RDONLY)
     except OSError:
@@ -159,10 +120,8 @@ def turn_fds():
 
 
 def holds_turn(fd, holder_fd):
-    """Whether this process holds the flock on fd's file through another, inherited descriptor: only
-    the description holding it takes it again without waiting. Where the lock frees between the
-    caller's try and this one, the probe takes the lock: with no holder line the lock was free, and
-    the probe is released."""
+    """Whether another descriptor of this process holds the flock. A probe that takes the lock
+    finds it free where holder has no line, and is released."""
     for other in same_file_fds(fd):
         try:
             fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -179,13 +138,11 @@ def holds_turn(fd, holder_fd):
 
 
 def read_marker(check):
-    """The pid of the environment's marker where it names check; None for any other."""
     pid, colon, path = os.environ.get(MARKER, "").partition(":")
     return int(pid) if colon and pid.isdigit() and path == str(check) else None
 
 
 def proc_parent(pid):
-    """The parent of pid read from /proc; 0 where it fails to read."""
     try:
         with open(f"/proc/{pid}/stat", "rb") as f:
             stat = f.read().decode("utf-8", "replace")
@@ -195,7 +152,6 @@ def proc_parent(pid):
 
 
 def ps_parents():
-    """{pid: parent pid} of the machine's processes as ps lists them; empty where ps fails."""
     try:
         run = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "ppid="], capture_output=True, text=True)
     except OSError:
@@ -205,8 +161,6 @@ def ps_parents():
 
 
 def ancestors():
-    """The pids of this process's ancestors, as far as their parents read: from /proc where it
-    exists, else from ps."""
     if os.path.isdir("/proc/self"):
         parent_of = proc_parent
     else:
@@ -220,7 +174,6 @@ def ancestors():
 
 
 def checked_out_branch(checkout):
-    """The branch checked out at checkout, as git reads it; None where its HEAD is detached or git fails."""
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")}
     try:
         run = subprocess.run(["git", "symbolic-ref", "-q", "--short", "HEAD"], cwd=checkout, capture_output=True,
@@ -231,9 +184,7 @@ def checked_out_branch(checkout):
 
 
 def place_of(directory):
-    """`<branch> in <workspace>` of directory: the checkout's branch, a detached HEAD's checkout by
-    its path within the workspace; the workspace its folder, else the checkout's root, else
-    directory itself."""
+    """`<branch> in <workspace>` of directory; a detached HEAD names its checkout's path."""
     directory = Path(directory).resolve()
     try:
         workspace = layout.find_workspace(directory)
@@ -249,7 +200,6 @@ def place_of(directory):
 
 
 def current_place():
-    """place_of the current directory; `no current directory` where it fails to read."""
     try:
         directory = os.getcwd()
     except OSError:
@@ -258,12 +208,11 @@ def current_place():
 
 
 def dispositions():
-    """{signal: its disposition} of each signal a take handles."""
     return {signum: signal.getsignal(signum) for signum in ENDING}
 
 
 def set_handlers(saved, handler, signums=ENDING):
-    """Sets handler for each of signums that saved holds unignored."""
+    """Skips a signal that was ignored at the start."""
     for signum in signums:
         if saved[signum] is not signal.SIG_IGN:
             signal.signal(signum, handler)
@@ -275,7 +224,7 @@ def restore(saved):
 
 
 class Watch:
-    """A thread that ends the process with REFUSED once its parent is gone, until stopped."""
+    """Ends the process with REFUSED once its parent is gone, until stopped."""
 
     def __init__(self, parent):
         self.parent = parent
@@ -298,8 +247,8 @@ class Watch:
 
 
 class Turn:
-    """The signal handlers of a turn: a termination and a hangup pass on to the command, held
-    back until it starts; an interrupt is ignored."""
+    """A termination and a hangup pass on to the command, held back until it starts; an interrupt
+    is ignored."""
 
     def __init__(self, saved):
         self.child, self.pending = None, []
@@ -313,7 +262,7 @@ class Turn:
             self.child.send_signal(signum)
 
     def run(self, command, env):
-        """Runs command as a child with env; its exit status, 128 + n for a command ended by signal n."""
+        """The exit status: 128 + n for a command ended by signal n, 127 where missing, else 126."""
         try:
             child = subprocess.Popen(command, env=env, close_fds=False)
         except OSError as error:
@@ -329,8 +278,8 @@ class Turn:
 
 
 def wait(fd, check, watch, saved):
-    """Waits for the flock on check with each ending signal at its default: a handler run during
-    the wait restarts the lock call at the queue's end."""
+    """Waits with each ending signal at its default: a handler run during the wait restarts the
+    lock call at the queue's end."""
     set_handlers(saved, signal.SIG_DFL)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
@@ -342,8 +291,8 @@ def wait(fd, check, watch, saved):
 
 
 def take(command, watch=False):
-    """Runs command, an argument list, in the machine's check turn; its exit status, REFUSED for a
-    refusal. watch: leave the queue with REFUSED once the parent is gone."""
+    """Runs command in the machine's check turn; the exit status is REFUSED for a refusal.
+    watch: leave the queue with REFUSED once the parent is gone."""
     parent = os.getppid()
     saved = dispositions()
     folder, check, holder = lock_paths()
