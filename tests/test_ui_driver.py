@@ -1,5 +1,4 @@
-"""The kit's UI-driver blocks installed into fixture consumers shaped like a simulator and a
-browser project."""
+"""The kit's UI-driver blocks installed into a fixture simulator project and a browser project."""
 
 import json
 import shutil

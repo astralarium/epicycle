@@ -1,10 +1,4 @@
-"""epc doctor (bin/epc): one scope, the workspace, from anywhere in it.
-
-Runs against test_epicycle's fixture kit, tagged v0.9.0 and v0.10.0;
-each consumer is the primary checkout of a one-repo workspace pinning v0.9.0,
-installed and its harness written.
-The agents' app's checks run against the GitHub stub, the consumer's origin on GitHub.
-"""
+"""epc doctor (bin/epc): one scope, the workspace, from anywhere in it."""
 
 import json
 import os

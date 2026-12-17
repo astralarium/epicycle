@@ -1,16 +1,6 @@
-"""`epc guard`: its verdicts on agent commands against the checkout each targets,
-the three ways an agent hook calls it, and its failures, which block.
-The rules run in this process through guard.main; a sample of verdicts, and the hook's own failures,
-run through the hook command.
+"""`epc guard`: its verdicts on agent commands against the checkout each targets.
 
-Case checkouts: a workspace ws/ of the repos app and lib,
-its agents' app named in its epicycle.json. app's primary checkout main/app/ is on main,
-its feature worktree epic-01-data/app/ on epic/01-data
-and its task worktree .tasks/epic-01-data/1/app/ on task/epic/01-data/1;
-lib's peers sit beside both, detached and locked.
-Outside it, plain/ on main, and the workspace bare/ of the repo site, whose agents have no app,
-with its primary checkout main/site/.
-`epc` on PATH runs bin/epc.
+Environment: `epc` on PATH runs bin/epc.
 """
 
 import atexit

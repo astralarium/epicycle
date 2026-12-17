@@ -2,9 +2,9 @@
 """Runs the script tests beside this file (test_*.py) as parallel jobs:
 each job a `python3 -B -m unittest` process for one class's tests, at most JOB_SIZE of them;
 a class with a class setup or teardown stays one job.
-Prints one line per module with its tests, skips and summed job seconds,
-a failing job's whole output and its rerun command, and a last line with tests, skips,
-seconds and the result.
+Prints one line per module with its tests, skips and summed job seconds.
+Prints a failing job's whole output and its rerun command.
+Prints a last line with tests, skips, seconds and the result.
 Fails when a job fails, no tests are discovered,
 or the tests run differ in number from the tests discovered.
 An interrupt, SIGTERM or SIGHUP stops every job.

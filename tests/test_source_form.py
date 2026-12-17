@@ -118,6 +118,18 @@ class SourceFormTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, "a.py:5: code differs from HEAD\n")
 
+    def test_source_form_same_code_names_a_constant_changed_from_1_to_true(self):
+        self.git_repo("a.py", "x = 1\n")
+        self.write("a.py", "x = True\n")
+        result = self.same_code("a.py")
+        self.assertEqual(result.stdout, "a.py:1: code differs from HEAD\n")
+
+    def test_source_form_same_code_names_a_constant_changed_from_0_0_to_false(self):
+        self.git_repo("a.py", "x = 0.0\n")
+        self.write("a.py", "x = False\n")
+        result = self.same_code("a.py")
+        self.assertEqual(result.stdout, "a.py:1: code differs from HEAD\n")
+
     def test_source_form_same_code_names_a_path_the_revision_lacks(self):
         self.git_repo("a.py", "x = 1\n")
         self.write("b.py", "y = 2\n")

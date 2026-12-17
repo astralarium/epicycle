@@ -1,8 +1,7 @@
 """epc check (bin/epc): the checkout's check.commit, or with --merge its check.merge,
 run from its root in the machine's check turn.
 
-The fixture workspaces and turns are test_check_turns.py's: tests/bin/epc first on PATH,
-the test's cache folder the lock's; PROBE records whether the lock is held and the turn's marker.
+Environment: tests/bin/epc first on PATH.
 """
 
 import json

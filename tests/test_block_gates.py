@@ -1,8 +1,4 @@
-"""Marked blocks where they change or merge: epc sync on the primary checkouts,
-epc pr ready on a PR's head commit, epc doctor beside them;
-on fixture consumers of the fixture kit's releases,
-and epc pr ready against a stub GitHub API on 127.0.0.1.
-"""
+"""Marked blocks where they change or merge: epc sync, epc pr ready and epc doctor."""
 
 import json
 import shutil

@@ -1,5 +1,4 @@
-"""The machine's check turn (lib/epicycle/lock.py):
-one command at a time, under the cache folder."""
+"""The machine's check turn (lib/epicycle/lock.py): one command at a time under the cache folder."""
 
 import errno
 import fcntl
@@ -242,8 +241,9 @@ class LockTest(unittest.TestCase):
         return [int(f[-4]) for f in fields if "->" in f and f[-4].isdigit() and int(f[-4]) in pids]
 
     def queued(self, *pids, gone=()):
-        """Waits until the waiters of pids hold their places in that order and the waiters of
-        gone have left."""
+        """Waits until the waiters of pids hold their places in that order, and gone have left."""
+        # After a kill Linux wakes every waiter behind it, each re-queuing once it runs;
+        # a lock freed or a second kill meanwhile serves them out of arrival order.
         if LOCKS.exists():
             read = set(pids) | set(gone)
             try:

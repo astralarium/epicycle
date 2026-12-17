@@ -1,11 +1,4 @@
-"""epc clone (bin/epc, lib/epicycle/workspace.py): a workspace built from a remote.
-
-The fixture kit is a git repository whose bin/epc is a stub (tests/fixtures/bootstrap/epc),
-tagged v0.9.0 and v0.10.0 and served by a local bare remote and by file:// archives.
-Each test clones a project from its own bare remote; the project's setup logs its directory.
-The --fork test serves GitHub's API from tests/hoststub.py
-and its repos from bare repos under a folder git's insteadOf puts in place of https://github.com/.
-"""
+"""epc clone (bin/epc, lib/epicycle/workspace.py): a workspace built from a remote."""
 
 import json
 import os

@@ -2,20 +2,24 @@
 """Checks the form of source files a script judges reliably, as the conventions block's prose rule
 and the kit's AGENTS.md set it, and prints one line per failure: `<path>:<line>: <what>`.
 
-Checks, for Markdown: each line fits 100 columns, aside from front matter, a table row, a fenced
-block's line, a usage line opening with `epc `, a line holding one word and the lines of
-`skills/*/templates/`; front matter holds no indented line.
-Checks, for Python: each import statement imports one name, Python held in a string aside; each
-docstring line fits 100 columns; a docstring of a module under `lib/` is one line, a command
-module's (`check.py`, `release.py`, `launcher.py`) then its Usage and Environment paragraphs alone.
+Checks, for Markdown: each line fits 100 columns, aside from front matter, a table row,
+a fenced block's line, a usage line opening with `epc `, a line holding one word
+and the lines of `skills/*/templates/`.
+Front matter holds no indented line.
+Checks, for Python: each import statement imports one name, Python held in a string aside.
+Each docstring line fits 100 columns.
+A docstring of a module under `lib/` is one line,
+a command module's (`check.py`, `release.py`, `launcher.py`) then its Usage and Environment
+paragraphs alone.
 Paths under `tests/fixtures/` are data and pass unread.
 
 Usage: tests/source_form.py <path>...   (exit 0 when every path passes, 1 when any fails)
        tests/source_form.py --same-code <rev> <path>...
 
---same-code compares each path's Python syntax tree at <rev> with the working tree, docstrings
-removed (a body left empty holds `pass`) and each import statement split into one per name;
-it prints `<path>:<line>: code differs from <rev>` or `<path>:1: missing at <rev>`.
+--same-code compares each path's Python syntax tree at <rev> with the working tree,
+docstrings removed (a body left empty holds `pass`)
+and each import statement split into one per name.
+It prints `<path>:<line>: code differs from <rev>` or `<path>:1: missing at <rev>`.
 
 Environment: python3's standard library alone, Python 3.9 and later.
 """
@@ -186,7 +190,7 @@ def first_difference(a, b):
                     found = first_difference(p, q)
                     if found is not None:
                         return found or getattr(b, "lineno", 0)
-                elif p != q:
+                elif type(p) is not type(q) or p != q:
                     return getattr(b, "lineno", 0)
             if len(x) != len(y):
                 longer = y if len(y) > len(x) else x
@@ -195,7 +199,7 @@ def first_difference(a, b):
             found = first_difference(x, y)
             if found is not None:
                 return found or getattr(b, "lineno", 0)
-        elif x != y:
+        elif type(x) is not type(y) or x != y:
             return getattr(b, "lineno", 0)
     return None
 

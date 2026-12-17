@@ -1,6 +1,4 @@
-"""epc agent token and the agents' app against a stub GitHub API on 127.0.0.1,
-signing with a throwaway RSA key.
-"""
+"""epc agent token and the agents' app against a stub GitHub API on 127.0.0.1."""
 
 import base64
 import contextlib

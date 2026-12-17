@@ -1,13 +1,7 @@
-"""The kit's git hooks in consumer checkouts: `.epicycle/` holding the kit's hooks/, bin/ and lib/,
-`epicycle.json` at the root and core.hooksPath at `.epicycle/hooks`.
+"""The kit's git hooks in consumer checkouts.
 
-Each hook case runs in its own repository with a local bare remote,
-once in the main checkout and once in a linked worktree, starting on main,
-while a second linked worktree of the same repository commits through the hooks.
-A stub git-lfs on PATH logs its calls.
-Git LFS is on where a tracked .gitattributes sets filter=lfs on a non-comment line.
-The Git LFS upload cases run the installed git-lfs and look for the object in the remote;
-where git-lfs is missing they run against the stub, and the test of the other kind reports a skip.
+Environment: a stub git-lfs on PATH logs its calls; the upload cases run an installed git-lfs
+where one exists.
 """
 
 import atexit

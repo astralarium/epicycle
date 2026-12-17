@@ -1,11 +1,6 @@
-"""The workspace as the agent harness (lib/epicycle/harness.py)
-and `epc guard` (lib/epicycle/guard.py).
+"""The workspace as the agent harness (lib/epicycle/harness.py) and `epc guard`.
 
-The fixture kit is tests/fixtures/kit with this kit's bin/epc and lib/epicycle,
-so each release writes the harness as this kit does, tagged v0.9.0,
-then without skill-three as v0.10.0, served by a local bare remote and by file:// archives.
-Each test builds its workspace with epc clone or epc convert from projects pinned at v0.9.0;
-an `epc` on PATH runs this kit's bin/epc, as the harness's guard hooks call it.
+Environment: `epc` on PATH runs this kit's bin/epc.
 """
 
 import json

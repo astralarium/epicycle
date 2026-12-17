@@ -1,13 +1,5 @@
-"""The kit's conventions block installed into fixture consumers shaped like the projects taking it,
-and epc doctor's demands on AGENTS.md and CLAUDE.md.
-
-Each directory under tests/fixtures/conventions holds a consumer's Markdown files
-with an empty conventions marker pair;
-each consumer is the primary checkout of a one-repo workspace.
-The kit is the working tree's bin/, lib/, hooks/, blocks/,
-agents/ and skills/ committed to a throwaway repository,
-tagged v0.1.0 and served by a local bare remote and file:// archives.
-"""
+"""The kit's conventions block installed into fixture consumers, and epc doctor's demands on
+AGENTS.md and CLAUDE.md."""
 
 import json
 import os

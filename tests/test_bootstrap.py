@@ -1,14 +1,7 @@
 """The installed epc command (packaging/epicycle_bootstrap.py) and its package.
 
-The fixture kit is a git repository whose bin/epc is a stub printing
-the kit's lib/release and its arguments (tests/fixtures/bootstrap/epc),
-tagged v0.9.0 and v0.10.0 (as strings, v0.10.0 sorts first),
-served by a local bare remote and by file:// archives; the launcher runs it in throwaway workspaces.
-The package tests build in a throwaway repository tagged as a release
-and install into fresh virtual environments,
-offline, the editable install from a throwaway checkout with this Python's build tools.
-They run under KIT_PACKAGE_TESTS (`./check --full` sets it) and need build,
-setuptools and setuptools-scm in the Python running them, failing without them; otherwise they skip.
+Environment: KIT_PACKAGE_TESTS (`./check --full` sets it) runs the package tests, which need
+build, setuptools and setuptools-scm in this Python and fail without them; otherwise they skip.
 """
 
 import importlib.metadata

@@ -1,10 +1,4 @@
-"""epc convert (bin/epc, lib/epicycle/workspace.py): a workspace built around checkouts in place.
-
-The fixture kit is the one tests/test_clone.py builds: a stub bin/epc tagged v0.9.0 and v0.10.0,
-served by a local bare remote and by file:// archives.
-Each test clones projects from their own bare remotes into a folder, then converts them;
-the project's setup logs its directory.
-"""
+"""epc convert (bin/epc, lib/epicycle/workspace.py): a workspace built around checkouts in place."""
 
 import contextlib
 import json
@@ -1427,7 +1421,7 @@ class ConvertTest(unittest.TestCase):
                          [f"setup {app / 'feat-beside' / 'app'}", f"setup {app / 'main' / 'app'}"])
 
     def features(self, app):
-        """Their (path, start) each."""
+        """Two stacked feature worktrees, each as (path, start)."""
         first = self.worktree(app, "feat/a", self.outside / "app-a")
         (first / "a.txt").write_text("a\n")
         git("add", "a.txt", cwd=first)

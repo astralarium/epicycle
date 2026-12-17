@@ -47,7 +47,7 @@ def owned(login):
 
 
 class Quiet(Exception):
-    pass
+    """The watch kept waiting through every poll the test allowed."""
 
 
 class WatchTest(unittest.TestCase):

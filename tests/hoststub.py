@@ -245,8 +245,7 @@ class HostStub:
         self.server.status_refused, self.server.between = set(), {}
         self.server.unserved, self.server.meetings = {}, {}
         self.server.patch, self.server.stub = self.patch, self
-        # requests: each GET's path by name; writes: each PATCH's, POST's, PUT's and DELETE's (path, data),
-        # GraphQL queries kept out.
+        # writes: each PATCH's, POST's, PUT's and DELETE's (path, data); GraphQL queries stay out.
         self.answers, self.requests, self.writes = self.server.answers, self.server.requests, self.server.writes
         self.milestones, self.issues, self.pulls = {}, {}, {}
         # (repo, number) -> its id on the host; (repo, number) -> its sub-issues, each (repo, number).
@@ -272,13 +271,13 @@ class HostStub:
         self.stored, self.revoked = None, set()
         # A PR's node id -> (repo, number); owner/repo -> its id, which its next pages name.
         self.nodes, self.repo_ids = {}, {}
-        # now: the host's clock, an ISO 8601 UTC time (None follows the real one); dateless drops each Date header.
+        # now: an ISO 8601 UTC time, None the real clock; dateless drops each Date header.
         self.now, self.dateless = None, False
         self.answers["/user"] = lambda params: {"login": self.login,
                                                 "type": "Bot" if self.login.endswith("[bot]") else "User"}
         self.url = f"http://127.0.0.1:{self.server.server_port}"
-        # Each request's (method, path as sent, Authorization header); the tokens POST access_tokens minted, and
-        # minted token -> the owner of its installation.
+        # authorizations: each request's (method, path as sent, Authorization header);
+        # minted_for: minted token -> the owner of its installation.
         self.authorizations, self.minted, self.minted_for = [], [], {}
         # The folders of XDG_CONFIG_HOME and XDG_CACHE_HOME env() names, empty at first.
         self.xdg = Path(tempfile.mkdtemp(prefix="epicycle-xdg."))
@@ -1040,7 +1039,7 @@ sys.exit(answer["status"])
             "content": base64.b64encode(text.encode()).decode()}
 
     def between(self, path, action):
-        # action runs before the next PATCH of path applies, as a peer's write between epc's read and write.
+        # action runs before the next PATCH of path applies.
         self.server.between.setdefault(path, []).append(action)
 
     def meet(self, path, count=2, timeout=5):

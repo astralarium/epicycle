@@ -1,4 +1,6 @@
-"""lib/epicycle/release.py in a throwaway repository, and the shape of the release workflow."""
+"""lib/epicycle/release.py in a throwaway repository, and the shape of the release workflow.
+
+Environment: runs with only git and python3 on PATH."""
 
 import os
 import re

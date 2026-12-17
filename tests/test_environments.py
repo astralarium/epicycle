@@ -1,10 +1,5 @@
-"""The environments the tests pass to git and epc:
-each resolves the lock's folder under a temporary folder, whatever cache folder its caller holds,
-and each built on the host stub runs the tests' epc.
-Each module is imported afresh under a caller holding a cache folder and a turn's marker of its own;
-each epc helper's environment is read as the helper passes it to subprocess.run.
-DEVELOPMENT.md's Tests section states them.
-"""
+"""The environments the tests pass to git and epc, each resolving the lock's folder under a
+temporary folder."""
 
 import importlib.util
 import os

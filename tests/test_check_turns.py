@@ -1,11 +1,6 @@
-"""epc's checks in the machine's check turn (lib/epicycle/worktree.py): epc task finish,
-epc worktree merge and epc worktree check run each check, or the commit whose hook runs it,
-through epc lock.
+"""epc's checks in the machine's check turn (lib/epicycle/worktree.py).
 
-The fixture workspaces are test_worktree.py's: tests/bin/epc first on PATH,
-the test's cache folder the lock's.
-A check is PROBE, which records whether the lock is held and the turn's marker; a held turn is HOLD,
-run through epc lock, which waits for its release file.
+Environment: tests/bin/epc first on PATH.
 """
 
 import json
