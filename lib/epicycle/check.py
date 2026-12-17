@@ -16,11 +16,9 @@ from . import launcher
 from . import layout
 from . import lock
 
-# The kit holding this module: lib/epicycle/check.py.
 KIT = Path(__file__).resolve().parent.parent.parent
 CONVENTIONS = "conventions"
 AGENTS_MD = "AGENTS.md"
-# Claude Code's instructions file, which imports AGENTS.md.
 CLAUDE_MD = "CLAUDE.md"
 AGENTS_IMPORT = re.compile(r"(?:^|\s)@(?:\./)?AGENTS\.md(?=\s|$)")
 VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
@@ -35,9 +33,6 @@ CELL_BORDER = re.compile(r"(?<!\\)\|")
 CODE_SPAN = re.compile(r"(`+)(.+?)\1")
 # Emphasis delimiters: a run of * or _ opening a word, or closing it before trailing punctuation.
 EMPHASIS = re.compile(r"^[*_]+|[*_]+(?=[^\w*_]*$)")
-
-
-# --- blocks ------------------------------------------------------------------------------
 
 
 def words(text):
@@ -76,8 +71,6 @@ def first_difference(kit, here):
 
 
 class Block:
-    """One marked block in a project file: the marker lines and the lines between them."""
-
     def __init__(self, name, start, end):
         self.name, self.start, self.end = name, start, end
 
@@ -109,9 +102,7 @@ def outside_code(lines):
 
 
 def find_blocks(rel, lines):
-    """The marker pairs of a file's lines, code blocks aside.
-    Raises on an unpaired or crossed marker.
-    """
+    """Raises on an unpaired or crossed marker."""
     found, open_at = [], None
     for i, line in outside_code(lines):
         match = MARKER.fullmatch(line)
@@ -130,7 +121,6 @@ def find_blocks(rel, lines):
     return found
 
 
-# The first section of a project file: a level-2 heading or an HTML comment line.
 SECTION = re.compile(r" {0,3}(##(\s|$)|<!--)")
 
 
@@ -151,7 +141,7 @@ def with_block(lines, name, text):
 
 
 def read_lines(root, rel, why=""):
-    """A project file's lines with their newlines; [] for a missing file.
+    """[] for a missing file;
     why prefixes the reason of the failure for a file that is not UTF-8."""
     try:
         with open(Path(root) / rel, encoding="utf-8", newline="") as f:
@@ -163,7 +153,6 @@ def read_lines(root, rel, why=""):
 
 
 def block_problems(rel, lines, found, texts, at):
-    """Each block of a file's found blocks that differs from the kit's texts; at names the kit."""
     problems = []
     for block in found:
         where = f"{rel}:{block.start + 1}"
@@ -176,11 +165,7 @@ def block_problems(rel, lines, found, texts, at):
     return problems
 
 
-# --- the verification ----------------------------------------------------------------------
-
-
 def kit_blocks(kit):
-    """The kit's block texts, by name, from its blocks/."""
     folder = Path(kit) / "blocks"
     if not folder.is_dir():
         raise config.ConfigError(f"the kit at {kit} has no blocks/")
@@ -188,8 +173,7 @@ def kit_blocks(kit):
 
 
 def pinned_blocks(workspace, version):
-    """(the block texts, the kit's name) of the kit tree version pins,
-    a version folder of workspace; for no version, of the kit tree the workspace pins.
+    """(the block texts, the kit's name); for no version, of the kit tree the workspace pins.
     Raises ConfigError naming the fix."""
     if version:
         tree = launcher.version_tree(workspace.root, version)
@@ -205,7 +189,7 @@ def pinned_blocks(workspace, version):
 
 
 def decoded(rel, data):
-    """The text of a file's bytes; raises ConfigError for bytes that are not UTF-8."""
+    """Raises ConfigError for bytes that are not UTF-8."""
     try:
         return data.decode("utf-8")
     except UnicodeDecodeError as error:
@@ -213,13 +197,11 @@ def decoded(rel, data):
 
 
 def lines_of(rel, data):
-    """The lines of a file's bytes with their newlines, as read_lines reads them."""
     return io.StringIO(decoded(rel, data), newline="").readlines()
 
 
 def commit_files(repository, commit, rels):
-    """{rel: its bytes} of each file of rels that commit holds in repository,
-    links within its tree followed."""
+    """{rel: its bytes} of each file of rels that commit holds; links within its tree followed."""
     asked = "".join(f"{commit}:{rel}\n" for rel in rels).encode()
     run = subprocess.run(["git", "cat-file", "--batch", "--follow-symlinks"], input=asked, cwd=repository,
                          capture_output=True, env=config.project_env())
@@ -240,7 +222,7 @@ def commit_files(repository, commit, rels):
 
 
 def commit_blocks(repository, commit):
-    """(the block texts, the kit's name) of the blocks/ commit holds in repository."""
+    """(the block texts, the kit's name)"""
     listed = subprocess.run(["git", "ls-tree", "-z", commit, "--", "blocks/"], cwd=repository, capture_output=True,
                             env=config.project_env())
     rels = [entry.split(b"\t", 1)[1].decode() for entry in listed.stdout.split(b"\0")
@@ -266,8 +248,8 @@ def commit_pin(repository, commit):
 
 
 def held_files(root, commit=None):
-    """[(rel, its lines or the ConfigError reading them)] of `AGENTS.md` and the verify skill:
-    of the working tree at root, each file once; else of commit in the repository at root."""
+    """[(rel, its lines or the ConfigError reading them)];
+    of commit when given, else of the working tree at root."""
     if commit:
         found = commit_files(root, commit, [AGENTS_MD, VERIFY_SKILL])
         out = []
@@ -291,12 +273,7 @@ def held_files(root, commit=None):
 
 
 def verification(root, kit=KIT, commit=None):
-    """Each way the marked blocks of `AGENTS.md` and the verify skill,
-    of the working tree at root or of commit in its repository, differ from the kit's.
-    The compared blocks are those in `AGENTS.md` and the verify skill, if any,
-    with the `blocks/` of a kit tree:
-    by default the kit holding this module, for epc sync and epc pr ready the kit a checkout pins.
-    kit: a kit tree; or a function returning (the block texts, the kit's name),
+    """kit: a kit tree; or a function returning (the block texts, the kit's name),
     called once a file holds a marked block."""
     problems, marked = [], []
     for rel, lines in held_files(root, commit):
@@ -318,12 +295,7 @@ def verification(root, kit=KIT, commit=None):
     return problems
 
 
-# --- pre-commit ------------------------------------------------------------------------------
-
-
 def run(hook="pre-commit"):
-    """The check pre-commit runs: check.commit of the checkout's `epicycle.json`, alone,
-    from the checkout root."""
     try:
         root = config.checkout_root()
         cfg = config.load(root)
@@ -342,7 +314,6 @@ def run(hook="pre-commit"):
 
 
 def main(args):
-    """The verification of the checkout holding args[0], else the current directory."""
     try:
         root = config.checkout_root(args[0] if args else None)
         problems = verification(root)

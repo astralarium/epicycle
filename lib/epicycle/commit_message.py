@@ -10,12 +10,11 @@ from .layout import TASK_FORM
 TYPES = ("feat", "fix", "perf", "refactor", "test", "docs", "build", "ci", "chore", "style", "revert")
 MAX_HEADER = 72
 SCISSORS = "# ------------------------ >8 ------------------------"
-# A commit scope: the characters package and directory names use; several are comma-separated.
 SCOPE = r"[A-Za-z0-9._-]+"
 SCOPE_WORDS = "letters, digits, `.`, `_` and `-`"
 HEADER = re.compile(rf"(?P<type>[a-z]+)(?:\((?P<scopes>{SCOPE}(?:,{SCOPE})*)\))?(?P<breaking>!)?: "
                     r"(?P<summary>\S.*)")
-# HEADER with any text for scopes, so check names each bad scope beside the header's other errors.
+# Any scope text, so check names each bad scope beside the header's other errors.
 LOOSE_HEADER = re.compile(r"(?P<type>[a-z]+)(?:\((?P<scopes>[^()]*)\))?(?P<breaking>!)?: (?P<summary>\S.*)")
 GIT_GENERATED = re.compile(r"Merge |Revert \"|fixup! |squash! |amend! ")
 FOOTER = re.compile(r"BREAKING[ -]CHANGE:(.*)")
@@ -30,9 +29,7 @@ USAGE = "usage: check-commit-message <message file>   (the commit-msg hook)"
 
 def breaking_change(lines):
     """(texts, problems) of a message's `BREAKING CHANGE:` footers.
-    A footer opens a line after the header and runs to the next blank line or footer;
-    its text is its lines joined.
-    Problems: `!` without footer text, a trailer-shaped line inside a footer."""
+    A footer runs to the next blank line or footer."""
     footers, trailers, current = [], [], None
     for line in lines[1:]:
         opened = FOOTER.match(line)
@@ -53,15 +50,13 @@ def breaking_change(lines):
 
 
 def marks_breaking(header):
-    """The header is a conventional-commit header with `!`."""
     match = HEADER.fullmatch(header)
     return bool(match and match["breaking"])
 
 
 def message_lines(message, committed=False):
-    """A message's lines, trailing blanks dropped;
-    one the hook reads, before git's cleanup, loses its scissors part and comment lines,
-    as an editor session's cleanup does; a committed one stays whole."""
+    """A message not yet committed loses its scissors part and comment lines,
+    as git's editor cleanup does."""
     if not committed:
         message = message.split(SCISSORS, 1)[0]
     lines = [line for line in message.splitlines() if committed or not line.startswith("#")]
@@ -71,13 +66,6 @@ def message_lines(message, committed=False):
 
 
 def check(message):
-    """The rule violations of a commit message.
-    Header: a known type, scopes of letters, digits, `.`, `_` and `-`, at most 72 characters,
-    a summary opening lowercase and ending without a period; a blank second line.
-    `!` needs a `BREAKING CHANGE:` footer.
-    A `Task:` trailer names a task, `<repo>#<n>.<k>`.
-    Headers git writes itself (merges, reverts, fixup!, squash!, amend!) pass.
-    """
     lines = message_lines(message)
     if not lines or not lines[0].strip():
         return ["empty message"]
@@ -106,7 +94,6 @@ def check(message):
 
 
 def task_trailers(lines):
-    """The problems of a message's `Task:` trailers, in its last paragraph: each names a task."""
     blank = max((index for index, line in enumerate(lines) if not line.strip()), default=0)
     values = [match[1].strip() for match in map(TASK_TRAILER.fullmatch, lines[blank + 1:] if blank else []) if match]
     return [f"the `Task:` trailer `{value}` names no task; write `Task: {TASK_FORM}`"

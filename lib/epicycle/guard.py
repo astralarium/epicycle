@@ -12,7 +12,6 @@ from typing import Union
 
 from . import layout
 
-# Where a rule applies.
 EVERY = "every checkout"
 # Every checkout, where the guard resolves the target: a scratch repo of its own passes.
 RESOLVED = "every resolved checkout"
@@ -22,7 +21,6 @@ FAST_FORWARD = "the primary checkout, feature worktrees and peers"
 # a target the guard cannot resolve.
 OTHER = "other"
 UNRESOLVED = "unresolved"
-# The layout's kinds of checkout that move only by fast-forward.
 FAST_FORWARD_KINDS = {"primary", "feature", "peer"}
 LAYOUT_KINDS = FAST_FORWARD_KINDS | {"task"}
 KIND_NAMES = {"primary": "the primary checkout", "feature": "a feature worktree", "peer": "a peer",
@@ -40,7 +38,6 @@ class Rule(NamedTuple):
     command: str
     words: tuple
     where: str
-    # What the command does.
     reason: str
     # The fix: a text, or one per kind of checkout with OTHERWISE for the rest.
     fix: Union[str, dict]
@@ -54,7 +51,6 @@ class Rule(NamedTuple):
 
 
 def options_named(found, names):
-    """The first option of `found` among `names`, or None."""
     return next((option for option, _ in found if option in names), None)
 
 
@@ -84,7 +80,6 @@ COMMENT_FIELDS = {"comments", "reviews", "latestReviews"}
 
 
 def reads_comments(found, arguments, target, checkouts):
-    """`--comments` without `--json`, or a `--json` naming a field that holds comments."""
     fields = [field.strip() for option, value in found if option == "--json" for field in value.split(",")]
     if options_named(found, ("--json",)):
         return next((f"--json {field}" for field in fields if field in COMMENT_FIELDS), None)
@@ -92,7 +87,6 @@ def reads_comments(found, arguments, target, checkouts):
 
 
 def removes_checkout(found, arguments, target, checkouts):
-    """`git worktree remove --force` of a checkout of the layout, its path taken from the target."""
     flag = options_named(found, ("-f", "--force"))
     path = resolve(arguments[0], target) if flag and arguments else None
     if path is None or not os.path.isdir(path) or layout.checkout_root(path) != Path(path).resolve():
@@ -102,7 +96,6 @@ def removes_checkout(found, arguments, target, checkouts):
 
 
 def rebasing(found, arguments, target, checkouts):
-    """`git pull -r` or `--rebase`, but `--rebase=false`."""
     return next((option for option, value in found if option in ("-r", "--rebase") and value != "false"), None)
 
 
@@ -139,14 +132,11 @@ def api_merge(found, arguments, target, checkouts):
     return None if api_method(found) == "GET" else arguments[0]
 
 
-# Options asking for a command's help, which every rule passes.
 HELP = {"-h", "--help"}
-# Options acting on an operation under way.
 RESUME = ("--abort", "--continue", "--quit", "--skip", "--edit-todo", "--show-current-patch")
 # Options of `git am` resuming after a conflict, beside RESUME.
 AM_RESUME = ("--resolved", "-r", "--allow-empty", "--retry")
 DRY_RUN = ("--dry-run",)
-# A name free of variables and substitutions.
 LITERAL = re.compile(r"[^$`]+")
 TASK_FIX = "run `epc task start <task>`"
 DISCARD_FIX = "commit work in a task worktree: run `epc task start <task>`"
@@ -217,7 +207,6 @@ RULES = (
 
 
 class Options(NamedTuple):
-    """The options of a command that take a value."""
     # Short flags whose value is the rest of the cluster, else the next word.
     short: str = ""
     # Short flags whose optional value is the rest of the cluster.
@@ -328,7 +317,6 @@ def scan(text, i=0, nested=False, commands=None):
     Raises Unparseable on an unclosed quote or substitution.
     """
     tokens, delimiters = [], []
-    # The word under way as parts, joined once it ends.
     word, shape = [], []
     state = {"in_word": False, "quoted": False, "delimiter": False}
 
@@ -502,7 +490,6 @@ def arithmetic(text, i):
 
 
 def heredoc_end(text, i, delimiters):
-    """The index after the bodies, starting at `i`, of the heredocs ending at `delimiters`."""
     for delimiter in delimiters:
         while i < len(text):
             end = text.find("\n", i)
@@ -629,7 +616,6 @@ def resolve(directory, base):
 
 
 def cd_target(args, here):
-    """The directory `cd <args>` run in `here` moves to; None where it cannot be resolved."""
     args = [word for word in args if word not in ("-L", "-P", "-e", "-@", "--")]
     if not args:
         return os.path.expanduser("~")
@@ -637,7 +623,6 @@ def cd_target(args, here):
 
 
 def shell_script(args):
-    """The script of `<shell> <args>` when its options hold -c, else None."""
     words = iter(args)
     for word in words:
         if word in SHELL_VALUE_OPTIONS:
@@ -690,7 +675,6 @@ def invocation(name, args, here):
 
 
 def epc_command(args):
-    """The words of `epc <args>` after the launcher's --kit option."""
     words = iter(args)
     for word in words:
         if word == "--kit":
@@ -701,7 +685,6 @@ def epc_command(args):
 
 
 def agent_setup(args):
-    """Whether `epc <args>` runs epc agent setup."""
     return epc_command(args)[:2] == ["agent", "setup"]
 
 
@@ -717,7 +700,6 @@ def user_fork(args):
 
 
 def doctor_fix(args):
-    """Whether `epc <args>` runs epc doctor --fix."""
     words = epc_command(args)
     return words[:1] == ["doctor"] and "--fix" in words[1:]
 
@@ -731,7 +713,6 @@ def gh_help(args):
 
 
 def api_fields(found):
-    """The fields of a `gh api` request, as (name, value)."""
     return [(value.partition("=")[0], value.partition("=")[2]) for option, value in found if option in FIELDS]
 
 
@@ -744,8 +725,6 @@ def api_mutations(found):
 
 
 def api_method(found):
-    """The method of a `gh api` request, upper case:
-    its -X, else POST with a field or --input, else GET."""
     method = next((value for option, value in reversed(found) if option in ("-X", "--method")), None)
     if method is not None:
         return method.upper()
@@ -794,7 +773,6 @@ class Checkouts:
 
     def __init__(self):
         self.cache = {}
-        # Each workspace config error read, once.
         self.warnings = []
         # The directories each `git init` earlier in the command makes a repo of.
         self.initialized = []
@@ -825,8 +803,6 @@ class Checkouts:
         return self.cache[str(found)]
 
     def app(self, directory):
-        """Whether the agents of the workspace holding directory have an app
-        (epicycle.agent.has_app)."""
         if directory not in self.apps:
             from . import agent
             self.apps[directory] = agent.has_app(directory)
@@ -946,8 +922,6 @@ def check(command, cwd, checkouts=None):
             here, stack = scopes.pop()
     return None
 
-
-# --- the hook ---------------------------------------------------------------------------------
 
 NAME = "epc guard"
 WARNING = "{name}: {error}; the guard passes until the error is fixed"
