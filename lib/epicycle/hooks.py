@@ -1,12 +1,4 @@
-"""The repo's hook shims, and the rules of the push and Git LFS hooks: pre-push's refusals and
-the git-lfs pass-through, on where a tracked .gitattributes sets filter=lfs on a non-comment line.
-
-A shim, `<git common dir>/hooks/<name>`, runs `epc hook <name>`: every worktree of the repo
-shares it, and each runs the hooks of the kit version its checkout pins.
-
-The shim text is a frozen interface: every kit version writes and checks the same bytes, so a
-checkout pinned at any version leaves the shims of a checkout pinned at another as they are.
-"""
+"""The repo's hook shims, and the rules of the push and Git LFS hooks."""
 
 import os
 import re
@@ -58,8 +50,8 @@ def symref_target(output):
 
 def default_branch(remote, url=None, cwd=None):
     """The remote's default branch, in the checkout holding cwd (default: the current directory):
-    refs/remotes/<remote>/HEAD, else the remote's own HEAD; None when neither names one. A cwd
-    runs git there, the hooks' git variables aside."""
+    refs/remotes/<remote>/HEAD, else the remote's own HEAD; None when neither names one.
+    A cwd runs git there, the hooks' git variables aside."""
     env = config.project_env() if cwd is not None else None
     local = subprocess.run(["git", "symbolic-ref", "--quiet", f"refs/remotes/{remote}/HEAD"],
                            cwd=cwd, env=env, capture_output=True, text=True)
@@ -74,9 +66,10 @@ def default_branch(remote, url=None, cwd=None):
 def push_refusals(remote, refs, default):
     """A reason per refused line of pre-push's stdin: `<local ref> <sha> <remote ref> <sha>`.
 
-    default: returns the remote's default branch, refused any update, creation and deletion
-    included; called only for a push naming a branch. A remote whose default branch cannot be
-    read (an empty remote, a failing ls-remote) has none: the first push to an empty remote passes.
+    default: returns the remote's default branch,
+    refused any update, creation and deletion included; called only for a push naming a branch.
+    A remote whose default branch cannot be read (an empty remote, a failing ls-remote) has none:
+    the first push to an empty remote passes.
     Every ref under refs/heads/task/ is refused: task branches stay local."""
     lines = [line for line in refs.splitlines() if line.split()]
     branches = any(len(line.split()) == 4 and line.split()[2].startswith("refs/heads/") for line in lines)
@@ -137,8 +130,9 @@ def pre_push(args, refs):
 
 
 def lfs_pass_through(hook, args):
-    """Runs `git lfs <hook>` when Git LFS is on and git-lfs is installed. It reads no config
-    field, so a checkout whose epicycle.json holds an unknown field passes through all the same."""
+    """Runs `git lfs <hook>` when Git LFS is on and git-lfs is installed.
+    It reads no config field,
+    so a checkout whose epicycle.json holds an unknown field passes through all the same."""
     try:
         root = config.checkout_root()
     except config.ConfigError as error:
@@ -153,19 +147,25 @@ def lfs_pass_through(hook, args):
 
 
 def shim(name):
-    """The text of name's shim."""
+    """The text of name's shim, `<git common dir>/hooks/<name>`, which runs `epc hook <name>`.
+    The text is a frozen interface: every kit version writes and checks the same bytes,
+    so a checkout pinned at any version leaves the shims of a checkout pinned at another
+    as they are.
+    """
     return SHIM.format(name=name, install=INSTALL)
 
 
 def is_lfs_hook(name, text):
-    """text is Git LFS's own name hook: `command -v git-lfs …` guards, then `git lfs <name> "$@"`."""
+    """text is Git LFS's own name hook:
+    `command -v git-lfs …` guards, then `git lfs <name> "$@"`."""
     lines = [line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#")]
     return (name in LFS_HOOKS and bool(lines) and lines[-1] == f'git lfs {name} "$@"'
             and all(line.startswith("command -v git-lfs ") for line in lines[:-1]))
 
 
 def git_output(root, *args):
-    """git's stdout in the checkout at root, None where git fails; the hooks' git variables aside."""
+    """git's stdout in the checkout at root, None where git fails;
+    the hooks' git variables aside."""
     run = subprocess.run(["git", *config.bare_args(root), *args], cwd=root, capture_output=True, text=True,
                          env=config.project_env())
     return run.stdout.strip() if run.returncode == 0 else None
@@ -191,8 +191,8 @@ def is_shim(path, name):
 
 
 def own_hook(root):
-    """The first hook file of the repo holding the checkout at root that is neither a shim nor Git
-    LFS's own; None where it holds none."""
+    """The first hook file of the repo holding the checkout at root
+    that is neither a shim nor Git LFS's own; None where it holds none."""
     folder = hooks_dir(root)
     for name in NAMES:
         path = folder / name
@@ -203,10 +203,13 @@ def own_hook(root):
 
 
 def write_shims(root):
-    """Writes the shims into the hooks dir of the repo holding the checkout at root: unsets the
-    repo's core.hooksPath, printing the value it held, and replaces Git LFS's own hook files. A
-    hook file of any other content stops it before it changes anything, naming the file. A shim
-    in place is left as it is."""
+    """Writes the shims into the hooks dir of the repo holding the checkout at root.
+    Every worktree of the repo shares the shims,
+    and each runs the hooks of the kit version its checkout pins.
+    It unsets the repo's core.hooksPath, printing the value it held,
+    and replaces Git LFS's own hook files.
+    A hook file of any other content stops it before it changes anything, naming the file.
+    A shim in place is left as it is."""
     own = own_hook(root)
     if own:
         raise config.ConfigError(f"{own} is a hook of the repo's own; move it aside, then write the shims again")
@@ -235,8 +238,8 @@ def write_shims(root):
 
 
 def shim_problems(root):
-    """Each shim of the repo holding the checkout at root that is missing or differs from this
-    kit's text, and the repo's core.hooksPath, which turns the shims aside."""
+    """Each shim of the repo holding the checkout at root that is missing,
+    or differs from this kit's text, and the repo's core.hooksPath, which turns the shims aside."""
     try:
         folder = hooks_dir(root)
     except config.ConfigError as error:

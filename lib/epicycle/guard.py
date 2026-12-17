@@ -1,28 +1,14 @@
-"""The agent guard's rules: a table of the git and gh mistakes of an agent that the git hooks
-cannot see (`epc guard`).
-
-A command's target is its checkout: a literal `cd`, `pushd` or `git -C` ahead of it, else the
-session's directory. `--git-dir`, `--work-tree`, a `GIT_DIR=` or `GIT_WORK_TREE=` prefix (`env`
-included) and a variable leave it unresolved. A directory a `git init` earlier in the same command
-creates, `git init <dir>` or a bare `git init` in its target, is outside the layout. A target
-outside every workspace passes, but for a linked worktree of a workspace's repo; an unresolved
-target takes the every-checkout rules. A workspace whose `epicycle.json` fails sits outside every
-workspace, with a warning. The layout names a checkout's kind from its place and its peer lock,
-read as files. A command carrying `-h` or `--help` passes; text the shell refuses to run (an
-unclosed quote) passes. Each block is one line: the command, what it does, the kind of checkout
-found, and its fix. In a workspace whose agents have no app, a `gh` write blocks: a GraphQL
-mutation, a `gh api` request besides a GET, a subcommand of GH_WRITES. `epc agent setup`,
-`epc doctor --fix`, `epc repo add --fork` and `epc clone --fork`, the user's, block everywhere.
-Scope: an agent's mistakes; a command written to get around the guard is out of scope, and the
-remote's ruleset and PR review are the backstop.
-"""
+"""The agent guard's rules: the git and gh mistakes of an agent that the git hooks cannot see."""
 
 import json
 import os
 import re
 import sys
 from pathlib import Path
-from typing import Callable, NamedTuple, Optional, Union
+from typing import Callable
+from typing import NamedTuple
+from typing import Optional
+from typing import Union
 
 from . import layout
 
@@ -47,8 +33,10 @@ OTHERWISE = ""
 
 
 class Rule(NamedTuple):
-    """Blocks `command` in `where` carrying one of `words` (an option, else its first argument), or
-    every form of it where `words` is empty; with `match`, only where it names the form."""
+    """Blocks `command` in `where` carrying one of `words` (an option, else its first argument),
+    or every form of it where `words` is empty; with `match`, only where it names the form.
+    Each block is one line: the command, what it does, the kind of checkout found, and its fix.
+    """
     command: str
     words: tuple
     where: str
@@ -76,8 +64,9 @@ def path_folder(found, arguments, target, checkouts):
 
 
 def changes_branch(found, arguments, target, checkouts):
-    """A `git checkout` carrying -b, -B, --orphan or --detach, or one argument, no `--`, naming no
-    existing path from the target; `-p` and `--patch` leave the branch."""
+    """A `git checkout` carrying -b, -B, --orphan or --detach,
+    or one argument, no `--`, naming no existing path from the target;
+    `-p` and `--patch` leave the branch."""
     if options_named(found, ("-p", "--patch")):
         return None
     flag = options_named(found, ("-b", "-B", "--orphan", "--detach"))
@@ -118,10 +107,11 @@ def rebasing(found, arguments, target, checkouts):
 
 
 def api_approval(found, arguments, target, checkouts):
-    """A `gh api` approval of a pull request, as the words naming it after `gh api`: a write to its
-    reviews or a review's events, without --input, whose fields hold event=APPROVE, any case; a
-    GraphQL mutation adding or submitting a review with the event APPROVE, inline, in the variable
-    its event names, or in a field `<variable>[event]`."""
+    """A `gh api` approval of a pull request, as the words naming it after `gh api`:
+    a write to its reviews or a review's events, without --input,
+    whose fields hold event=APPROVE, any case;
+    a GraphQL mutation adding or submitting a review with the event APPROVE,
+    inline, in the variable its event names, or in a field `<variable>[event]`."""
     if arguments[:1] == ["graphql"]:
         fields = api_fields(found)
         for query in api_mutations(found):
@@ -139,8 +129,8 @@ def api_approval(found, arguments, target, checkouts):
 
 
 def api_merge(found, arguments, target, checkouts):
-    """A `gh api` merge of a pull request, as the words naming it after `gh api`: a write to its
-    merge; a GraphQL mutation merging it or enabling its auto-merge."""
+    """A `gh api` merge of a pull request, as the words naming it after `gh api`:
+    a write to its merge; a GraphQL mutation merging it or enabling its auto-merge."""
     if arguments[:1] == ["graphql"]:
         mutations = [mutation for query in api_mutations(found) for mutation in MERGE_MUTATION.findall(query)]
         return f"graphql {mutations[0]}" if mutations else None
@@ -330,10 +320,12 @@ class Unparseable(Exception):
 def scan(text, i=0, nested=False, commands=None):
     """Splits shell text from `i` into (text, is_operator) tokens; heredoc bodies drop out.
 
-    Quoted text and substitutions stay inside their word. Inside `$(`, stops after its closing
-    parenthesis. Returns the tokens and the index after the scanned text. Appends to `commands`
-    (token index, body) for each word that is a substitution reading as commands. Raises
-    Unparseable on an unclosed quote or substitution.
+    Quoted text and substitutions stay inside their word.
+    Inside `$(`, stops after its closing parenthesis.
+    Returns the tokens and the index after the scanned text.
+    Appends to `commands` (token index, body) for each word that is a substitution reading as
+    commands.
+    Raises Unparseable on an unclosed quote or substitution.
     """
     tokens, delimiters = [], []
     # The word under way as parts, joined once it ends.
@@ -439,8 +431,8 @@ def scan(text, i=0, nested=False, commands=None):
 def quoted(text, i, closer):
     """Reads `"…"` (closer `"`) or `$'…'` (closer `'`) text from `i`.
 
-    Returns the index after the closer, the text with substitutions as written, and its shape:
-    the text with each substitution as SUBSTITUTED.
+    Returns the index after the closer, the text with substitutions as written,
+    and its shape: the text with each substitution as SUBSTITUTED.
     """
     escapes = '"\\$`\n' if closer == '"' else None
     plain = PLAIN_QUOTED[closer]
@@ -522,8 +514,8 @@ def heredoc_end(text, i, delimiters):
 
 
 def simple_commands(tokens, commands):
-    """Yields (words, substitution bodies, operator after) per simple command; redirection targets
-    drop out, and the operator after the last command is ""."""
+    """Yields (words, substitution bodies, operator after) per simple command;
+    redirection targets drop out, and the operator after the last command is ""."""
     bodies = {}
     for index, body in commands:
         bodies.setdefault(index, []).append(body)
@@ -543,8 +535,8 @@ def simple_commands(tokens, commands):
 
 
 def command_words(words):
-    """(the words of the command a simple command runs, whether a GIT_DIR or GIT_WORK_TREE
-    assignment ahead of it moves git off its directory)."""
+    """(the words of the command a simple command runs,
+    whether a GIT_DIR or GIT_WORK_TREE assignment ahead of it moves git off its directory)."""
     placed = False
     while words:
         word = words[0]
@@ -594,8 +586,9 @@ def command_words(words):
 
 
 def read_options(args, options, first=False):
-    """(options, arguments) of `args`: each option as (name, value), a short cluster one pair per
-    flag, `--` as ("--", ""). With `first`, the arguments start at the first one, the words after it unread."""
+    """(options, arguments) of `args`: each option as (name, value),
+    a short cluster one pair per flag, `--` as ("--", "").
+    With `first`, the arguments start at the first one, the words after it unread."""
     found, arguments, i = [], [], 0
     while i < len(args):
         word, i = args[i], i + 1
@@ -664,9 +657,14 @@ def invocation(name, args, here):
     or None.
 
     The command is `<name> <subcommand>`, or `<name> <subcommand> <action>` where
-    SUBCOMMAND_OPTIONS names one (`git worktree add`); the options are (name, value) pairs; the next
-    word is the one right after the command; the target is the directory it acts on, None when
-    unknown. None too where an option ahead of the subcommand asks for help.
+    SUBCOMMAND_OPTIONS names one (`git worktree add`); the options are (name, value) pairs;
+    the next word is the one right after the command;
+    the target is the directory it acts on, None when unknown.
+    A command's target is its checkout:
+    a literal `cd`, `pushd` or `git -C` ahead of it, else the session's directory.
+    `--git-dir`, `--work-tree`, a `GIT_DIR=` or `GIT_WORK_TREE=` prefix (`env` included)
+    and a variable leave it unresolved.
+    None too where an option ahead of the subcommand asks for help.
     """
     if name not in ("git", "gh"):
         return None
@@ -708,8 +706,8 @@ def agent_setup(args):
 
 
 def user_fork(args):
-    """The command `epc <args>` runs where it takes the user's fork, `epc repo add --fork` or
-    `epc clone --fork`; None for another."""
+    """The command `epc <args>` runs where it takes the user's fork,
+    `epc repo add --fork` or `epc clone --fork`; None for another."""
     words = epc_command(args)
     options = words[:words.index("--")] if "--" in words else words
     for command in (["repo", "add"], ["clone"]):
@@ -725,8 +723,8 @@ def doctor_fix(args):
 
 
 def gh_help(args):
-    """The options asking `gh <args>` for help: HELP, but --help alone for gh repo edit and gh repo create
-    (or new), whose -h is --homepage."""
+    """The options asking `gh <args>` for help: HELP,
+    but --help alone for gh repo edit and gh repo create (or new), whose -h is --homepage."""
     words = read_options(args, GH_OPTIONS, first=True)[1]
     action = read_options(words[1:], GH_OPTIONS, first=True)[1][:1]
     return {"--help"} if words[:1] == ["repo"] and action in (["edit"], ["create"], ["new"]) else HELP
@@ -738,15 +736,16 @@ def api_fields(found):
 
 
 def api_mutations(found):
-    """The queries of a `gh api graphql` request holding a mutation, their strings emptied and their
-    comments removed."""
+    """The queries of a `gh api graphql` request holding a mutation,
+    their strings emptied and their comments removed."""
     queries = (GRAPHQL_TEXT.sub(lambda text: "" if text.group().startswith("#") else '""', value)
                for name, value in api_fields(found) if name == "query")
     return [query for query in queries if MUTATION.search(query)]
 
 
 def api_method(found):
-    """The method of a `gh api` request, upper case: its -X, else POST with a field or --input, else GET."""
+    """The method of a `gh api` request, upper case:
+    its -X, else POST with a field or --input, else GET."""
     method = next((value for option, value in reversed(found) if option in ("-X", "--method")), None)
     if method is not None:
         return method.upper()
@@ -754,7 +753,10 @@ def api_method(found):
 
 
 def gh_write(args):
-    """The form of `gh <args>` writing to the host, as the words naming it after gh; None for a read."""
+    """The form of `gh <args>` writing to the host, as the words naming it after gh;
+    None for a read.
+    A write: a GraphQL mutation, a `gh api` request besides a GET, a subcommand of GH_WRITES.
+    """
     arguments = read_options(args, GH_OPTIONS, first=True)[1]
     if not arguments or arguments[0] in GH_LOCAL:
         return None
@@ -774,12 +776,21 @@ def gh_write(args):
 
 
 class Checkouts:
-    """The kind of checkout per directory: the layout's primary, feature, peer or task; OTHER for
-    any other directory in a workspace and a linked worktree of a workspace's repo outside it;
-    UNRESOLVED for an unknown directory; None elsewhere: in and below a new repo a `git init` of
-    the command makes, and for a workspace whose epicycle.json is not valid, its error kept in
-    warnings. A `git init` of an existing checkout, or above one, leaves that checkout its kind.
-    A directory not yet created takes the place of its nearest existing ancestor."""
+    """The kind of checkout per directory: the layout's primary, feature, peer or task;
+    OTHER for any other directory in a workspace
+    and a linked worktree of a workspace's repo outside it;
+    UNRESOLVED for an unknown directory;
+    None elsewhere: in and below a new repo a `git init` of the command makes,
+    and for a workspace whose epicycle.json is not valid, its error kept in warnings.
+    A `git init` of an existing checkout, or above one, leaves that checkout its kind.
+    A directory not yet created takes the place of its nearest existing ancestor.
+    A directory a `git init` earlier in the same command creates,
+    `git init <dir>` or a bare `git init` in its target, is outside the layout.
+    A target outside every workspace passes, but for a linked worktree of a workspace's repo;
+    an unresolved target takes the every-checkout rules.
+    A workspace whose `epicycle.json` fails sits outside every workspace, with a warning.
+    The layout names a checkout's kind from its place and its peer lock, read as files.
+    """
 
     def __init__(self):
         self.cache = {}
@@ -814,7 +825,8 @@ class Checkouts:
         return self.cache[str(found)]
 
     def app(self, directory):
-        """Whether the agents of the workspace holding directory have an app (epicycle.agent.has_app)."""
+        """Whether the agents of the workspace holding directory have an app
+        (epicycle.agent.has_app)."""
         if directory not in self.apps:
             from . import agent
             self.apps[directory] = agent.has_app(directory)
@@ -831,7 +843,11 @@ class Checkouts:
 
 def judge(words, here, stack, checkouts):
     """(the reason to block the simple command `words` run in `here` with the pushd stack `stack`,
-    or None; the directory the commands after it run in; the stack after it)."""
+    or None; the directory the commands after it run in; the stack after it).
+    A command carrying `-h` or `--help` passes.
+    `epc agent setup`, `epc doctor --fix`, `epc repo add --fork` and `epc clone --fork`,
+    the user's, block everywhere.
+    In a workspace whose agents have no app, a `gh` write blocks."""
     words, placed = command_words(words)
     if not words:
         return None, here, stack
@@ -901,7 +917,11 @@ def judge(words, here, stack, checkouts):
 
 
 def check(command, cwd, checkouts=None):
-    """The reason to block `command` run in `cwd` (None when unknown), or None."""
+    """The reason to block `command` run in `cwd` (None when unknown), or None.
+    Text the shell refuses to run (an unclosed quote) passes.
+    Scope: an agent's mistakes; a command written to get around the guard is out of scope,
+    and the remote's ruleset and PR review are the backstop.
+    """
     checkouts = checkouts or Checkouts()
     commands = []
     try:

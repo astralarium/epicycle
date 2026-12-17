@@ -1,16 +1,11 @@
-"""Conventional-commit rules: `type(scope): summary`, any well-formed scope.
-
-Header: a known type, scopes of letters, digits, `.`, `_` and `-`, at most 72 characters, a
-summary opening lowercase and ending without a period; a blank second line. `!` needs a
-`BREAKING CHANGE:` footer. A `Task:` trailer names a task, `<repo>#<n>.<k>`. Headers git writes
-itself (merges, reverts, fixup!, squash!, amend!) pass.
-"""
+"""Conventional-commit rules: `type(scope): summary`, any well-formed scope."""
 
 import re
 import sys
 from pathlib import Path
 
-from .layout import TASK, TASK_FORM
+from .layout import TASK
+from .layout import TASK_FORM
 
 TYPES = ("feat", "fix", "perf", "refactor", "test", "docs", "build", "ci", "chore", "style", "revert")
 MAX_HEADER = 72
@@ -34,9 +29,10 @@ USAGE = "usage: check-commit-message <message file>   (the commit-msg hook)"
 
 
 def breaking_change(lines):
-    """(texts, problems) of a message's `BREAKING CHANGE:` footers. A footer opens a line after the
-    header and runs to the next blank line or footer; its text is its lines joined. Problems: `!`
-    without footer text, a trailer-shaped line inside a footer."""
+    """(texts, problems) of a message's `BREAKING CHANGE:` footers.
+    A footer opens a line after the header and runs to the next blank line or footer;
+    its text is its lines joined.
+    Problems: `!` without footer text, a trailer-shaped line inside a footer."""
     footers, trailers, current = [], [], None
     for line in lines[1:]:
         opened = FOOTER.match(line)
@@ -63,9 +59,9 @@ def marks_breaking(header):
 
 
 def message_lines(message, committed=False):
-    """A message's lines, trailing blanks dropped; one the hook reads, before git's cleanup, loses
-    its scissors part and comment lines, as an editor session's cleanup does; a committed one stays
-    whole."""
+    """A message's lines, trailing blanks dropped;
+    one the hook reads, before git's cleanup, loses its scissors part and comment lines,
+    as an editor session's cleanup does; a committed one stays whole."""
     if not committed:
         message = message.split(SCISSORS, 1)[0]
     lines = [line for line in message.splitlines() if committed or not line.startswith("#")]
@@ -75,7 +71,13 @@ def message_lines(message, committed=False):
 
 
 def check(message):
-    """The rule violations of a commit message."""
+    """The rule violations of a commit message.
+    Header: a known type, scopes of letters, digits, `.`, `_` and `-`, at most 72 characters,
+    a summary opening lowercase and ending without a period; a blank second line.
+    `!` needs a `BREAKING CHANGE:` footer.
+    A `Task:` trailer names a task, `<repo>#<n>.<k>`.
+    Headers git writes itself (merges, reverts, fixup!, squash!, amend!) pass.
+    """
     lines = message_lines(message)
     if not lines or not lines[0].strip():
         return ["empty message"]
