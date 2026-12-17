@@ -1,12 +1,4 @@
-"""Builds a workspace around its primary checkouts: its config and pin, its version folder, each
-repo's shims and setup, and the agent harness (lib/epicycle/harness.py). `epc init` builds an
-empty one; `epc clone` builds one from remotes; `epc convert` builds a Plan of renames, refusals
-and by-hand updates, then moves checkouts and their linked worktrees into a workspace, making a bare
-repo a primary checkout, under one rollback Journal;
-`epc repo add` adds repos; with --fork, each from the user's fork of its upstream, which the user's
-token makes on the host where the user holds none; `epc install` and `epc update` at the workspace
-move its pin and refresh its harness.
-"""
+"""Builds a workspace around its primary checkouts and keeps its config, pin and harness."""
 
 import contextlib
 import json
@@ -21,7 +13,11 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import config, harness, hooks, launcher, layout
+from . import config
+from . import harness
+from . import hooks
+from . import launcher
+from . import layout
 
 CONFIG = layout.CONFIG
 # Seconds --fork waits for the host to serve each fork; the first pause between reads, doubling up to
@@ -32,11 +28,10 @@ FORK_PAUSE_MAX = 5
 
 
 class Failure(Exception):
-    """A refusal with its reason; the command exits 1."""
+    """The message is the user-facing reason; the command exits 1."""
 
 
 def git(*args, cwd):
-    """git's stdout; a failing git raises Failure with its stderr."""
     run = subprocess.run(["git", *config.bare_args(cwd), *args], cwd=cwd, capture_output=True, text=True,
                          env=config.project_env())
     if run.returncode != 0:
@@ -45,8 +40,6 @@ def git(*args, cwd):
 
 
 def repo_name(url):
-    """The folder git clone names for url: its last path component, trailing slashes and .git
-    dropped."""
     name = re.sub(r"/+\.git/*$", "", url.rstrip("/"))
     name = re.split(r"[/:]", name)[-1]
     name = name[:-len(".git")] if name.endswith(".git") else name
@@ -56,16 +49,14 @@ def repo_name(url):
 
 
 def other_name(url, name):
-    """The name a repo from url takes beside a held repo name: <owner>-<name>, the owner the URL's
-    segment before the repo's; <name> where the URL names none."""
     parts = re.split(r"[/:]", url.rstrip("/"))
     owner = parts[-2] if len(parts) > 1 else ""
     return f"{owner}-{name}" if owner and config.names_repo_folder(f"{owner}-{name}") else "<name>"
 
 
 def same_origin(url, origin, cwd):
-    """url, as given in cwd, names origin, as git reads it: the same text, the same local path, or the
-    same text once git's insteadOf rewrites url."""
+    """url, as given in cwd, names origin, as git reads it: the same text, the same local path,
+    or the same text once git's insteadOf rewrites url."""
     if url == origin:
         return True
     local = Path(cwd) / url
@@ -75,9 +66,10 @@ def same_origin(url, origin, cwd):
 
 
 def local_pin(primaries, pins=(), own_kit=False):
-    """(version, commit or None) the primaries name, read from disk, with pins, (version, commit) read
-    elsewhere: main for a primary that is the kit's own checkout, or for own_kit, else the newest
-    release a primary or pins names; None for none."""
+    """(version, commit or None) the primaries name, read from disk, with pins,
+    (version, commit) read elsewhere.
+    Main for a primary that is the kit's own checkout, or for own_kit.
+    Else the newest release a primary or pins names; None for none."""
     if own_kit or any(launcher.is_own_kit(Path(primary)) for primary in primaries):
         return layout.MAIN, None
     pins = [*pins, *(launcher.read_pin(primary) for primary in primaries)]
@@ -86,8 +78,6 @@ def local_pin(primaries, pins=(), own_kit=False):
 
 
 def resolved_pin(found, releases=None):
-    """(version, commit) of a local_pin: its commit resolved where missing, the newest release for
-    None."""
     if found is not None and (found[0] == layout.MAIN or found[1]):
         return found
     releases = releases or launcher.Releases()
@@ -97,14 +87,13 @@ def resolved_pin(found, releases=None):
 
 
 def pin(primaries, releases=None):
-    """(version, commit) a new workspace pins: main for a primary that is the kit's own checkout;
-    else the newest release a primary checkout pins, else the newest release."""
     return resolved_pin(local_pin(primaries), releases)
 
 
 def write_config(root, repos, version, commit):
     """Writes the workspace's epicycle.json at root: repos, name -> its remotes, remote name -> URL,
-    and the pin. A config in place is kept; returns whether it wrote one."""
+    and the pin.
+    A config in place is kept; returns whether it wrote one."""
     path = Path(root) / CONFIG
     if path.exists():
         return False
@@ -116,8 +105,8 @@ def write_config(root, repos, version, commit):
 
 
 def run_checkout(workspace, repo, root, key):
-    """Runs checkout.<key> of the checkout of repo at root, from root; returns the Config it read. A
-    non-zero exit, or a config the kit refuses, raises Failure naming the checkout."""
+    """Runs checkout.<key> of the checkout of repo at root, from root; returns the Config it read.
+    A non-zero exit, or a config the kit refuses, raises Failure naming the checkout."""
     try:
         commands = config.checkout_commands(workspace, repo, root)
     except config.ConfigError as error:
@@ -131,12 +120,12 @@ def run_checkout(workspace, repo, root, key):
 
 
 def setup(workspace, repo, root):
-    """Runs the checkout.setup of the checkout of repo at root, from root; returns its Config."""
     return run_checkout(workspace, repo, root, "setup")
 
 
 def teardown(workspace, repo, root):
-    """Runs the checkout.teardown of the checkout of repo at root, from root; a folder gone skips it."""
+    """Runs the checkout.teardown of the checkout of repo at root, from root;
+    a folder gone skips it."""
     if Path(root).is_dir():
         run_checkout(workspace, repo, root, "teardown")
 
@@ -149,8 +138,6 @@ GH_RANK = ("upstream", "github", "origin")
 
 
 def gh_resolved(checkout):
-    """Remote name -> its gh-resolved value, of each remote of the checkout at checkout holding one,
-    in the order gh reads them."""
     found = read_git("config", "--get-regexp", rf"^remote\..*\.{GH_RESOLVED}$", cwd=checkout) or ""
     held = {}
     for line in found.splitlines():
@@ -161,8 +148,6 @@ def gh_resolved(checkout):
 
 
 def set_gh_default(checkout):
-    """Makes origin gh's default repo in the checkout at checkout where it holds a remote beside
-    origin and no remote holds gh-resolved."""
     remotes = git("remote", cwd=checkout).splitlines()
     if "origin" not in remotes or len(remotes) < 2 or gh_resolved(checkout):
         return
@@ -171,8 +156,6 @@ def set_gh_default(checkout):
 
 
 def gh_default_problem(checkout):
-    """Names gh's default repo of the checkout at checkout where it is other than origin, with its
-    fix; None for origin or none."""
     held = gh_resolved(checkout)
     if not held:
         return None
@@ -187,10 +170,12 @@ def gh_default_problem(checkout):
 
 
 def lay_out(root, releases=None):
-    """Completes the workspace at root around its primary checkouts: places the version folder
-    its config pins, writes the shims of each present primary holding its own epicycle.json and
-    the harness, then runs each present primary's setup and makes origin gh's default repo; a
-    failing setup raises Failure once every setup has run. Returns the workspace."""
+    """Completes the workspace at root around its primary checkouts:
+    places the version folder its config pins,
+    writes the shims of each present primary holding its own epicycle.json and the harness,
+    then runs each present primary's setup and makes origin gh's default repo;
+    a failing setup raises Failure once every setup has run.
+    Returns the workspace."""
     workspace = config.load_workspace(Path(root).resolve())
     if workspace.version and workspace.version != layout.MAIN:
         launcher.workspace_release(workspace, workspace.version, workspace.commit, releases)
@@ -216,7 +201,6 @@ def lay_out(root, releases=None):
 
 
 def finish(root, releases):
-    """Lays the workspace at root out and prints its pin."""
     workspace = lay_out(root, releases)
     pinned = f"{workspace.version} ({launcher.short(workspace.commit)})" if workspace.commit else workspace.version
     print(f"epc: the workspace {root} runs {pinned}")
@@ -236,8 +220,6 @@ class Spec:
 
 
 def spec(given, url=True):
-    """The Spec of the argument given: a name before its first =, where that part holds neither / nor
-    :; url names the repo after the URL's last segment where no name is given."""
     head, equals, rest = given.partition("=")
     if equals and head and "/" not in head and ":" not in head:
         if not config.names_repo_folder(head):
@@ -247,7 +229,6 @@ def spec(given, url=True):
 
 
 def twin_specs(specs):
-    """The refusal of two arguments taking one name, ignoring case, or one URL; None for none."""
     names, values = {}, {}
     for found in specs:
         held = names.setdefault(found.name.lower(), found)
@@ -260,8 +241,6 @@ def twin_specs(specs):
 
 
 def init(path=None, cwd=None, releases=None):
-    """Builds an empty workspace at path (default: cwd): its config with no repos and the newest
-    release's pin, its version folder and the harness."""
     cwd = Path(cwd or Path.cwd())
     root = (cwd / (path or ".")).resolve()
     held = layout.find_workspace(root)
@@ -282,11 +261,11 @@ def init(path=None, cwd=None, releases=None):
 
 
 def clone(urls, path=None, cwd=None, releases=None, fork=False):
-    """Builds a workspace at path from the [<name>=]<url> arguments urls, as init then repo add: each
-    primary checkout at <path>/main/<name>, the config, the version folder, the shims and setup.
-    path defaults to the repo's name with one URL. The pin: the newest release a repo pins, else the
-    newest release. A workspace already holding each repo keeps its checkouts and config. fork takes
-    each URL as an upstream, as repo add does."""
+    """Builds a workspace at path from the [<name>=]<url> arguments urls, as init then repo add.
+    path defaults to the repo's name with one URL.
+    The pin: the newest release a repo pins, else the newest release.
+    A workspace already holding each repo keeps its checkouts and config.
+    With fork, each URL is an upstream, as repo add does."""
     cwd = Path(cwd or Path.cwd())
     given = " ".join(urls)
     add = f"epc repo add {'--fork ' if fork else ''}{given}"
@@ -333,9 +312,9 @@ def clone(urls, path=None, cwd=None, releases=None, fork=False):
 
 
 def listed_repo(workspace, name, url, cwd, holder, hint=""):
-    """Keeps the primary checkout of the repo name, which the workspace lists, cloning url into its
-    place where it is missing; refuses url as another origin, naming the workspace as holder and
-    the way out as hint."""
+    """Keeps the primary checkout of the repo name, which the workspace lists,
+    cloning url into its place where it is missing; refuses url as another origin,
+    naming the workspace as holder and the way out as hint."""
     check_listed(workspace, name, url, cwd, holder, hint)
     primary = layout.path(workspace, name)
     if not (primary / ".git").exists():
@@ -345,9 +324,11 @@ def listed_repo(workspace, name, url, cwd, holder, hint=""):
 
 
 def listed_origin(workspace, found, cwd, holder, hint=""):
-    """The origin of the repo found names, which the workspace lists with found's URL as its upstream;
-    refuses an entry from that URL itself, an entry listing no upstream, naming the edit listing found's
-    URL, and another upstream, naming the workspace as holder and the way out, "; <fix>", as hint."""
+    """The origin of the repo found names,
+    which the workspace lists with found's URL as its upstream;
+    refuses an entry from that URL itself, an entry listing no upstream,
+    naming the edit listing found's URL, and another upstream,
+    naming the workspace as holder and the way out, "; <fix>", as hint."""
     entry = workspace.repos[found.name]
     upstream = config.upstream(entry)
     if upstream is None and same_repo(found.value, config.origin(entry), cwd):
@@ -366,16 +347,14 @@ def listed_origin(workspace, found, cwd, holder, hint=""):
 
 
 def unlisted_upstream(workspace, name, upstream, holder, other=""):
-    """The refusal of upstream for the repo name, which the workspace, holder, lists with no upstream,
-    naming the edit listing it, then other, "; <fix>" where name is another repo."""
     return (f"{holder} holds {name} from {config.origin(workspace.repos[name])} listing no upstream; where it is "
             f"the fork of {upstream}, set repos.{name}.remotes.{config.UPSTREAM} to {upstream} in "
             f"{workspace.root / CONFIG}, then run `epc sync`{other}")
 
 
 def same_repo(url, origin, cwd):
-    """url, as given in cwd, names the repo of origin: one owner/repo on one code host, ignoring case,
-    or same_origin."""
+    """url, as given in cwd, names the repo of origin: one owner/repo on one code host,
+    ignoring case, or same_origin."""
     from . import provider
     (host, repo), (held_host, held) = provider.provider(url), provider.provider(origin)
     if host is not None and held_host is host and repo.lower() == held.lower():
@@ -384,7 +363,6 @@ def same_repo(url, origin, cwd):
 
 
 def check_listed(workspace, name, url, cwd, holder, hint=""):
-    """Refuses url as another origin than the listed repo name's, or its place holding no checkout."""
     origin = config.origin(workspace.repos[name])
     if not same_origin(url, origin, cwd):
         raise Failure(f"{holder} holds {name} from {origin}, and {url} is another origin{hint}")
@@ -398,9 +376,10 @@ def check_listed(workspace, name, url, cwd, holder, hint=""):
 
 
 def install(root, version=None, update=False, releases=None):
-    """Pins the workspace at root and writes its harness: at version where given; else update
-    moves to the newest release and install keeps the pin, else takes the newest release. Places
-    the version folder; each repo keeps its own pin."""
+    """Pins the workspace at root and writes its harness: at version where given;
+    else update moves to the newest release and install keeps the pin,
+    else takes the newest release.
+    Places the version folder; each repo keeps its own pin."""
     root = Path(root).resolve()
     workspace = config.load_workspace(root)
     before = workspace.version
@@ -436,7 +415,6 @@ def install(root, version=None, update=False, releases=None):
 
 
 def write_harness(root):
-    """Writes the harness of the workspace at root, as it pins."""
     harness.write(config.load_workspace(Path(root).resolve()))
     return 0
 
@@ -475,7 +453,7 @@ class Refusal:
 
 
 class NoOrigin(Failure):
-    """A checkout without origin."""
+    """A repo has no origin remote."""
 
 
 class OriginRefusal(Refusal):
@@ -486,21 +464,21 @@ class OriginRefusal(Refusal):
 
 
 def failure_refusal(error):
-    """The Refusal of a Failure: an OriginRefusal of a NoOrigin, else the agent's."""
     return OriginRefusal(str(error)) if isinstance(error, NoOrigin) else Refusal(str(error))
 
 
 class Journal:
-    """The changes a run made, each recorded before it is made with its undo, undone in reverse
-    order."""
+    """The changes a run made, each recorded before it is made with its undo,
+    undone in reverse order."""
 
     def __init__(self):
         self.steps = []  # (undo, label, renamed): undo holds where the change was never made
         self.first = {}  # path a rename moved something to -> where that first sat
 
     def step(self, undo, label):
-        """Records a change about to be made, undone by calling undo; label names the change, which
-        stays where undo fails. A signal interrupting caught stops the run here."""
+        """Records a change about to be made, undone by calling undo; label names the change,
+        which stays where undo fails.
+        A signal interrupting caught stops the run here."""
         raise_caught()
         self.steps.append((undo, label, False))
 
@@ -517,15 +495,14 @@ class Journal:
         folder.mkdir()
 
     def makedirs(self, folder):
-        """Makes folder and each missing folder above it."""
         missing = [folder, *folder.parents]
         missing = missing[:next(i for i, f in enumerate(missing) if f.exists())]
         for found in reversed(missing):
             self.mkdir(found)
 
     def rollback(self):
-        """Undoes every step; returns the label of each one whose undo fails, a rename's
-        "<path> sits at <where>", any other's with its error."""
+        """Undoes every step; returns the label of each one whose undo fails,
+        a rename's "<path> sits at <where>", any other's with its error."""
         stuck = []
         for undo, label, renamed in reversed(self.steps):
             try:
@@ -547,14 +524,13 @@ def rename_back(source, target):
 
 
 def rmdir_made(folder):
-    """Removes folder, a folder a run made, where it is empty."""
     with contextlib.suppress(OSError):
         folder.rmdir()
 
 
 def git_at(path):
-    """The git option naming the repo at path in a printed command: --git-dir for a bare repo, which
-    safe.bareRepository=explicit reads through it alone, else -C."""
+    """The git option naming the repo at path in a printed command: --git-dir for a bare repo,
+    which safe.bareRepository=explicit reads through it alone, else -C."""
     return f"--git-dir={shlex.quote(str(path))}" if config.bare_args(path) else f"-C {shlex.quote(str(path))}"
 
 
@@ -570,7 +546,6 @@ def origin_of(checkout):
 
 
 def remotes_of(checkout):
-    """Remote name -> URL of each remote of the checkout; its origin required."""
     remotes = {"origin": origin_of(checkout)}
     for remote in git("remote", cwd=checkout).splitlines():
         remotes.setdefault(remote, git("remote", "get-url", remote, cwd=checkout))
@@ -578,28 +553,26 @@ def remotes_of(checkout):
 
 
 def is_relative_path(url):
-    """Whether git reads the remote URL url as a path relative to the top of the working tree."""
     colon, slash = url.find(":"), url.find("/")
     return "://" not in url and not (colon != -1 and (slash == -1 or colon < slash)) and not os.path.isabs(url)
 
 
 def relative_remotes(checkout, remotes):
-    """(name, URL, the path it names) of each remote of the checkout at checkout whose URL is a
-    relative path."""
     return [(name, url, (checkout / url).resolve()) for name, url in remotes.items() if is_relative_path(url)]
 
 
 def is_bare(gitdir):
-    """Whether core.bare is true in the repo of gitdir, read through git, so a config.worktree under
-    extensions.worktreeConfig counts; False where gitdir holds no repo."""
+    """Whether core.bare is true in the repo of gitdir, read through git,
+    so a config.worktree under extensions.worktreeConfig counts;
+    False where gitdir holds no repo."""
     run = subprocess.run(["git", f"--git-dir={gitdir}", "config", "--type=bool", "--get", "core.bare"],
                          capture_output=True, text=True, env=config.project_env())
     return run.returncode == 0 and run.stdout.strip() == "true"
 
 
 def bare_common(top, target):
-    """The bare repo of the checkout at top, its .git a bare repo or naming one, or where top is None,
-    of target, a bare repo itself; None for any other."""
+    """The bare repo of the checkout at top, its .git a bare repo or naming one,
+    or where top is None, of target, a bare repo itself; None for any other."""
     if top is None:
         return target if is_bare(target) else None
     gitdir = layout.gitdir_of(top)
@@ -617,8 +590,9 @@ def bare_home(common):
 
 
 def bare_in_folder(folder):
-    """The refusal of each bare repo folder and its main hold, by itself or through a checkout whose
-    .git is or names one: a folder of checkouts converts no bare repo."""
+    """The refusal of each bare repo folder and its main hold,
+    by itself or through a checkout whose .git is or names one:
+    a folder of checkouts converts no bare repo."""
     main = folder / layout.PRIMARY
     held = layout.subfolders(folder, dot=False)
     held += [] if is_primary(main) else layout.subfolders(main, dot=False)
@@ -647,15 +621,15 @@ def no_primary(top):
 
 
 def held_checkouts(folder):
-    """The primary checkouts folder holds: each subfolder that is one, and each in its main."""
     main = folder / layout.PRIMARY
     found = [f for f in layout.subfolders(folder, dot=False) if is_primary(f)]
     return found + ([] if is_primary(main) else [f for f in layout.subfolders(main, dot=False) if is_primary(f)])
 
 
 def in_place(target, name=None):
-    """(the workspace root, a Move per primary checkout, the Refusals found) converting the checkout
-    holding target in place, named name where given, or the folder of checkouts target."""
+    """(the workspace root, a Move per primary checkout, the Refusals found).
+    Converts the checkout holding target in place, named name where given,
+    or the folder of checkouts target."""
     top = layout.checkout_root(target)
     common = bare_common(top, target)
     if common is not None:
@@ -698,8 +672,8 @@ def in_place(target, name=None):
 
 
 def first_into_main(moves, main):
-    """moves, the move of a checkout at main first: it moves into itself, emptying the folder the
-    others move into."""
+    """moves, the move of a checkout at main first: it moves into itself,
+    emptying the folder the others move into."""
     return sorted(moves, key=lambda move: move.source != main)
 
 
@@ -717,14 +691,12 @@ class Listed:
 
 
 def bare_repo(path):
-    """Whether the repo git lists first at path is bare, as its git folder, path itself or
-    path/.git, reads core.bare."""
     return is_bare(path if config.bare_args(path) else path / ".git")
 
 
 def worktree_list(checkout):
-    """A Listed per linked worktree of the repo of checkout, a primary checkout, a bare repo or a
-    linked worktree of one, but checkout itself."""
+    """A Listed per linked worktree of the repo of checkout, a primary checkout,
+    a bare repo or a linked worktree of one, but checkout itself."""
     run = subprocess.run(["git", *config.bare_args(checkout), "worktree", "list", "--porcelain", "-z"], cwd=checkout,
                          capture_output=True, text=True, env=config.project_env())
     if run.returncode != 0:
@@ -758,8 +730,8 @@ OPERATIONS = {"rebase-merge": "a rebase", "rebase-apply": "a rebase", "MERGE_HEA
 
 
 def operation_branch(git_dir):
-    """The branch an operation detached in the checkout whose git dir is git_dir: a rebase's or a
-    bisect's; None for none."""
+    """The branch an operation detached in the checkout whose git dir is git_dir:
+    a rebase's or a bisect's; None for none."""
     for name, prefix in (("rebase-merge/head-name", "refs/heads/"), ("rebase-apply/head-name", "refs/heads/"),
                          ("BISECT_START", "")):
         try:
@@ -772,14 +744,14 @@ def operation_branch(git_dir):
 
 
 def in_progress(git_dir):
-    """The operations a checkout whose git dir is git_dir is in the middle of."""
     return sorted({name for path, name in OPERATIONS.items() if (git_dir / path).exists()})
 
 
 def stranded_submodules(worktrees, moved, then):
-    """A Refusal per linked worktree among worktrees holding checked-out submodules whose way to
-    its git dir the moves change: each submodule's .git file and core.worktree name the other
-    relative to the depth they sit at. moved maps a path to where it sits after the moves."""
+    """A Refusal per linked worktree holding checked-out submodules
+    whose way to its git dir the moves change:
+    each submodule's .git file and core.worktree name the other relative to the depth they sit at.
+    moved maps a path to where it sits after the moves."""
     out = []
     for path in worktrees:
         path = path.resolve()
@@ -795,8 +767,6 @@ def stranded_submodules(worktrees, moved, then):
 
 
 def move_refusals(moves, then):
-    """Each Refusal of the primary checkouts of moves: one mid-operation, a sibling name a move
-    takes, a move across filesystems; then names the command to run again."""
     out = []
     for move in moves:
         gitdir = layout.gitdir_of(move.source)
@@ -809,7 +779,6 @@ def move_refusals(moves, then):
 
 
 def parked_refusal(move, then):
-    """The Refusal of the sibling name a move into a folder of its own takes, where it exists."""
     parked = aside(move.source)
     if move.moves and move.source in move.target.parents and (parked.exists() or parked.is_symlink()):
         return Refusal(f"{parked} exists", f"move it aside, then {then}", user=True)
@@ -817,7 +786,6 @@ def parked_refusal(move, then):
 
 
 def filesystem_refusal(path, move, then):
-    """The Refusal of move, of the folder now at path, across filesystems."""
     landing = next(folder for folder in move.target.parents if folder.exists())
     if move.moves and path.stat().st_dev != landing.stat().st_dev:
         return Refusal(f"{path} sits on another filesystem than {move.target}",
@@ -826,9 +794,9 @@ def filesystem_refusal(path, move, then):
 
 
 def placement_refusals(move, moves):
-    """Each Refusal of the primary checkout of move taking its place: its target taken, outside the
-    source of each of moves, which empties as it moves, its own epicycle.json or a hook of its own
-    refused."""
+    """Each Refusal of the primary checkout of move taking its place: its target taken,
+    outside the source of each of moves, which empties as it moves,
+    its own epicycle.json or a hook of its own refused."""
     out = []
     if move.moves and taken(move.target, moves):
         out.append(Refusal(f"{move.target} exists"))
@@ -846,8 +814,8 @@ def placement_refusals(move, moves):
 
 
 def taken(target, moves):
-    """Whether something sits at target that stays there: the source of a move among moves holding
-    it empties as it moves."""
+    """Whether something sits at target that stays there:
+    the source of a move among moves holding it empties as it moves."""
     held = target.exists() or target.is_symlink()
     return held and not any(move.moves and move.source in target.parents for move in moves)
 
@@ -877,13 +845,10 @@ class Worktree(Move):
 
     @property
     def shifts(self):
-        """It sits elsewhere after the conversion: by its own move or its primary's."""
         return self.path != self.target
 
 
 def at_place(root, names, name, path):
-    """Whether path is a place of the layout of the workspace at root, holding the repos names, for
-    the repo name."""
     try:
         parts = path.relative_to(root).parts
     except ValueError:
@@ -896,10 +861,11 @@ KEPT = {folder.lower() for folder in (layout.PRIMARY, layout.TASKS, layout.VERSI
 
 
 def place_worktrees(root, names, move, listed, stale):
-    """A Worktree per Listed of listed, the linked worktrees of the primary checkout of move, each
-    placed in the workspace at root holding the repos names: a peer and one at a place of the
-    layout stay; any other one takes its branch folder, where it has one. stale: path git records ->
-    the place of the layout holding that worktree."""
+    """A Worktree per Listed of listed, the linked worktrees of the primary checkout of move,
+    each placed in the workspace at root holding the repos names:
+    a peer and one at a place of the layout stay;
+    any other one takes its branch folder, where it has one.
+    stale: path git records -> the place of the layout holding that worktree."""
     out = []
     for found in listed:
         # A fold moves after the worktrees, which leave it from where they sit.
@@ -923,13 +889,13 @@ def place_worktrees(root, names, move, listed, stale):
 
 
 def inner_first(worktrees):
-    """worktrees, each one nested in another before it: an inner worktree moves out of its outer
-    one's folder while that folder sits where the plan read it."""
+    """worktrees, each one nested in another before it:
+    an inner worktree moves out of its outer one's folder
+    while that folder sits where the plan read it."""
     return sorted(worktrees, key=lambda tree: -len(tree.path.parts))
 
 
 def final_path(path, moves, worktrees):
-    """path after every move: the primary checkouts' moves, then the worktrees'."""
     for tree in inner_first(worktrees):
         if tree.moves and (path == tree.path or tree.path in path.parents):
             return tree.target / path.relative_to(tree.path)
@@ -937,10 +903,11 @@ def final_path(path, moves, worktrees):
 
 
 def worktree_refusals(worktrees, moves, then):
-    """Each Refusal of the linked worktrees: one outside the layout that cannot take a place, one
-    that moves locked or mid-operation, two taking one place, a place taken, a move across
-    filesystems, submodules a move strands, a branch folder that is a checkout or a bare repo the
-    moves leave in place; moves, the primary checkouts'."""
+    """Each Refusal of the linked worktrees: one outside the layout that cannot take a place,
+    one that moves locked or mid-operation, two taking one place, a place taken,
+    a move across filesystems, submodules a move strands,
+    a branch folder that is a checkout or a bare repo the moves leave in place; moves,
+    the primary checkouts'."""
     out = []
     for tree in worktrees:
         if tree.outside and tree.missing:
@@ -1004,8 +971,8 @@ def worktree_refusals(worktrees, moves, then):
 
 
 def same_path(path, other):
-    """Whether path and other name one folder: equal, or both on disk as one, as a disk folding case
-    holds two names differing in case."""
+    """Whether path and other name one folder: equal, or both on disk as one,
+    as a disk folding case holds two names differing in case."""
     path, other = Path(path), Path(other)
     if path == other:
         return True
@@ -1016,20 +983,17 @@ def same_path(path, other):
 
 
 def within(path, folders):
-    """Whether path is one of folders or sits in one."""
     path = Path(path)
     return any(same_path(held, folder) for held in (path, *path.parents) for folder in folders)
 
 
 def read_git(*args, cwd):
-    """git's stdout; None where git fails."""
     run = subprocess.run(["git", *config.bare_args(cwd), *args], cwd=cwd, capture_output=True, text=True,
                          env=config.project_env())
     return run.stdout.strip() if run.returncode == 0 else None
 
 
 def default_branch(checkout):
-    """The default branch of the repo of checkout: origin's HEAD, else the branch checked out there."""
     head = read_git("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD", cwd=checkout)
     if head and head.startswith("origin/"):
         return head[len("origin/"):]
@@ -1037,10 +1001,10 @@ def default_branch(checkout):
 
 
 def suggested_base(checkout, branch, others, placed=()):
-    """(base, start) of the feature branch in the repo of checkout: the default branch, or the branch
-    among others whose head is the nearest ancestor of branch's, one of placed, already at its place,
-    taken at an equal head; start, the merge base of branch and base. None where git reads no
-    default branch."""
+    """(base, start) of the feature branch in the repo of checkout: the default branch,
+    or the branch among others whose head is the nearest ancestor of branch's, one of placed,
+    already at its place, taken at an equal head; start, the merge base of branch and base.
+    None where git reads no default branch."""
     default = default_branch(checkout)
     if default is None or default == branch:
         return None
@@ -1064,9 +1028,9 @@ def suggested_base(checkout, branch, others, placed=()):
 
 
 def base_lines(worktrees, linked):
-    """The suggested base and start of each feature the worktrees, moving, become, with the git
-    config commands setting them; a branch holding a base already takes none. linked: every
-    linked worktree of their repos, whose branches are the candidate bases."""
+    """The suggested base and start of each feature the worktrees, moving, become,
+    with the git config commands setting them; a branch holding a base already takes none.
+    linked: every linked worktree of their repos, whose branches are the candidate bases."""
     from . import worktree  # worktree imports this module
     out = []
     for tree in worktrees:
@@ -1088,8 +1052,8 @@ def base_lines(worktrees, linked):
 
 
 def holders(folder):
-    """(pid, command) of each other process whose working directory sits in folder, as lsof reports
-    it; none where lsof is missing."""
+    """(pid, command) of each other process whose working directory sits in folder,
+    as lsof reports it; none where lsof is missing."""
     try:
         run = subprocess.run(["lsof", "-w", "-b", "-d", "cwd", "-F", "pcn"], cwd="/", capture_output=True,
                              text=True, timeout=30)
@@ -1109,13 +1073,12 @@ def holders(folder):
 
 
 def aside(source):
-    """The sibling name a checkout takes while a new folder takes its path."""
     return source.parent / f".{source.name}.epicycle-move"
 
 
 def move_one(move, journal):
-    """Moves the checkout of move to its target, journaled: into a folder of its own through a
-    temporary sibling name, else by one rename."""
+    """Moves the checkout of move to its target, journaled:
+    into a folder of its own through a temporary sibling name, else by one rename."""
     if not move.moves:
         return
     if move.source in move.target.parents:
@@ -1131,8 +1094,9 @@ def move_one(move, journal):
 
 
 def undone(journal, error):
-    """Undoes journal after error; the Failure naming what stays changed, or where error is an OSError
-    or a Failure, that nothing moved; None for an interrupt undone whole."""
+    """Undoes journal after error; the Failure naming what stays changed,
+    or where error is an OSError or a Failure, that nothing moved;
+    None for an interrupt undone whole."""
     stuck = journal.rollback()
     if stuck:
         return Failure(f"cannot move the checkouts ({str(error) or type(error).__name__}), and these stay moved: "
@@ -1143,8 +1107,8 @@ def undone(journal, error):
 
 
 def move_checkouts(moves, journal=None):
-    """Moves each checkout to its target, journaled in journal. Any failure or interrupt undoes the
-    journal; a Failure names each checkout that stays moved."""
+    """Moves each checkout to its target, journaled in journal.
+    Any failure or interrupt undoes the journal; a Failure names each checkout that stays moved."""
     journal = journal or Journal()
     try:
         for move in moves:
@@ -1157,11 +1121,13 @@ def move_checkouts(moves, journal=None):
 
 
 def place(moves, strays, linked):
-    """Parks each Bare's repo, moves the other primary checkouts of moves and the strays, then makes
-    each Bare's primary checkout; repairs each primary's linked worktrees, linked: repo name -> its
-    Worktrees, checks each Bare's and that git lists each moved worktree at its place. One Journal
-    holds it all: any failure or interrupt undoes every step, the repairs included; interrupting
-    holds a signal to the next step. Last, deletes what each Bare parked."""
+    """Parks each Bare's repo, moves the other primary checkouts of moves and the strays,
+    then makes each Bare's primary checkout; repairs each primary's linked worktrees;
+    checks each Bare's and that git lists each moved worktree at its place.
+    linked: repo name -> its Worktrees.
+    One Journal holds it all: any failure or interrupt undoes every step, the repairs included;
+    interrupting holds a signal to the next step.
+    Last, deletes what each Bare parked."""
     journal = Journal()
     bares = [move for move in moves if isinstance(move, Bare)]
     with interrupting():
@@ -1205,9 +1171,10 @@ CAUGHT, HOLDING = [], [0]
 
 @contextlib.contextmanager
 def interrupting():
-    """Records SIGINT, SIGTERM and SIGHUP while it holds, so a running git finishes its write; the
-    next journal step raises KeyboardInterrupt for them, and the journal rolls back; one held as the
-    outermost ends, past every step, it raises there. Outside the main thread it changes nothing."""
+    """Records SIGINT, SIGTERM and SIGHUP while it holds, so a running git finishes its write;
+    the next journal step raises KeyboardInterrupt for them, and the journal rolls back;
+    one held as the outermost ends, past every step, it raises there.
+    Outside the main thread it changes nothing."""
     names = [name for name in ("SIGINT", "SIGTERM", "SIGHUP") if hasattr(signal, name)]
     try:
         held = {name: signal.signal(getattr(signal, name), lambda signum, frame: CAUGHT.append(signum))
@@ -1232,15 +1199,12 @@ def interrupting():
 
 
 def raise_caught():
-    """Raises KeyboardInterrupt for a signal interrupting caught, once."""
     if CAUGHT:
         CAUGHT.clear()
         raise KeyboardInterrupt
 
 
 def repair(primary, paths):
-    """Runs git worktree repair in primary for the linked worktrees at paths, warning of what it
-    leaves broken."""
     run = subprocess.run(["git", *config.bare_args(primary), "worktree", "repair", *map(str, paths)], cwd=primary,
                          capture_output=True, text=True, env=config.project_env())
     for line in (run.stderr.strip().splitlines() if run.returncode != 0 else []):
@@ -1248,7 +1212,6 @@ def repair(primary, paths):
 
 
 def misplaced(primary, worktrees):
-    """The problem of each of worktrees, shifted, that git lists away from its place or as prunable."""
     listed = {found.path.resolve(): found for found in worktree_list(primary)}
     out = []
     for tree in worktrees:
@@ -1262,8 +1225,6 @@ def misplaced(primary, worktrees):
 
 
 def remove_emptied(root, worktrees, keep):
-    """Removes each folder a move of worktrees emptied, walking up from where each sat, below the
-    workspace root and its parents and outside keep."""
     stops = {root, *root.parents, *keep}
     for tree in worktrees:
         folder = tree.source.parent
@@ -1277,7 +1238,6 @@ def remove_emptied(root, worktrees, keep):
 
 
 def moved_path(path, moves):
-    """path after the moves: a path inside a moved checkout moves with it."""
     for move in moves:
         if move.moves and (path == move.source or move.source in path.parents):
             return move.target / path.relative_to(move.source)
@@ -1289,8 +1249,8 @@ REPO_ONLY = ".claude/, .mcp.json, CLAUDE.md"
 
 
 def stage_version(root, version, commit, releases):
-    """A temporary folder beside root holding the version folder of the pin (version, commit), which
-    proves the pin runs before anything moves; None for the pin main."""
+    """A temporary folder beside root holding the version folder of the pin (version, commit),
+    which proves the pin runs before anything moves; None for the pin main."""
     if version == layout.MAIN:
         return None
     stage = None
@@ -1309,9 +1269,10 @@ def stage_version(root, version, commit, releases):
 
 
 def joined(specs, directory, cwd):
-    """(the workspace root or None where none is known, the workspace it holds or None, a Move per
-    checkout, the Refusals found) of the checkouts of specs joining one workspace at directory,
-    default: the folder each sits in."""
+    """(the workspace root or None where none is known, the workspace it holds or None,
+    a Move per checkout, the Refusals found)
+    of the checkouts of specs joining one workspace at directory.
+    directory defaults to the folder each sits in."""
     refusals, found = [], []  # found: (Spec, its checkout's root or its bare repo's home, the bare repo or None)
     for item in specs:
         target = (cwd / item.value).resolve()
@@ -1391,13 +1352,12 @@ REFSPEC = "+refs/heads/*:refs/remotes/origin/*"
 
 
 def bare_git(common, *args):
-    """git's stdout run on the bare repo common; None where git fails."""
     return read_git(*args, cwd=common)
 
 
 class Bare(Move):
-    """The primary checkout a bare repo becomes at target: the linked worktree on its default branch
-    folds into it, else git fills a fresh one.
+    """The primary checkout a bare repo becomes at target:
+    the linked worktree on its default branch folds into it, else git fills a fresh one.
 
     common   the bare repo
     pointer  the .git file of the folder the repo stands for, naming it; None for none
@@ -1423,11 +1383,9 @@ class Bare(Move):
         return self.fold is None
 
     def tree_file(self, path):
-        """The text of path in the default branch's tree; None where it holds none."""
         return bare_git(self.common, "show", f"refs/heads/{self.branch}:{path}") if self.branch else None
 
     def tree_pin(self):
-        """(version, commit) the default branch's epicycle.json pins, each None where it names none."""
         try:
             data = json.loads(self.tree_file(CONFIG) or "{}")
         except ValueError:
@@ -1437,12 +1395,10 @@ class Bare(Move):
                                                                                          data.get("commit")))
 
     def own_kit(self):
-        """The default branch's tree is the kit's own: it holds bin/epc, and its epicycle.json no pin."""
         return (bool(self.branch) and self.tree_file(CONFIG) is not None and self.tree_pin()[0] is None
                 and bare_git(self.common, "cat-file", "-e", f"refs/heads/{self.branch}:{launcher.COMMAND}") is not None)
 
     def parks(self):
-        """Each sibling name park_repo and place park a path at, as it sits before the moves."""
         out = [aside(self.common), *([aside(self.pointer)] if self.pointer else [])]
         out.append(aside(self.common / "index"))
         if self.fold and self.admin is not None:
@@ -1465,18 +1421,18 @@ class Bare(Move):
         return out
 
     def park_repo(self, journal):
-        """Parks the bare repo and its pointer beside where they sit, journaled, so no move lands
-        inside them before place."""
         self.mode = self.common.stat().st_mode & 0o7777
         journal.rename(self.common, aside(self.common))
         if self.pointer is not None:
             self.park(journal, self.pointer)
 
     def place(self, journal):
-        """Makes the primary checkout from the parked repo, each step journaled: the fold moves to
-        its place, the repo to its .git, the fold's index and HEAD reflog become the repo's,
-        core.bare goes false and HEAD names the default branch; a fresh primary takes its files
-        from git reset --hard. What place parks, finish deletes."""
+        """Makes the primary checkout from the parked repo, each step journaled:
+        the fold moves to its place, the repo to its .git,
+        the fold's index and HEAD reflog become the repo's,
+        core.bare goes false and HEAD names the default branch;
+        a fresh primary takes its files from git reset --hard.
+        What place parks, finish deletes."""
         primary, gitdir = self.target, self.target / ".git"
         if self.fold:
             move_one(Move(self.name, self.source, primary), journal)
@@ -1514,8 +1470,8 @@ class Bare(Move):
         journal.rename(path, aside(path))
 
     def take_reflog(self, journal, logs, held):
-        """Appends the fold's HEAD reflog, logs, to the repo's, held, journaled; the reftable format
-        keeps its reflogs in its tables, and there the fold's goes."""
+        """Appends the fold's HEAD reflog, logs, to the repo's, held, journaled;
+        the reftable format keeps its reflogs in its tables, and there the fold's goes."""
         if not logs.is_file():
             return
         journal.makedirs(held.parent)
@@ -1525,7 +1481,6 @@ class Bare(Move):
             out.write(logs.read_bytes())
 
     def point_head(self, journal, gitdir):
-        """Points HEAD of the repo at gitdir at the default branch, journaled."""
         head = f"refs/heads/{self.branch}"
         held = read_git(f"--git-dir={gitdir}", "symbolic-ref", "-q", "HEAD", cwd=self.target)
         if held == head:
@@ -1539,14 +1494,12 @@ class Bare(Move):
         git(f"--git-dir={gitdir}", "symbolic-ref", "HEAD", head, cwd=self.target)
 
     def check(self):
-        """Raises a Failure where git reads the primary checkout as bare or its status fails."""
         bare = read_git("rev-parse", "--is-bare-repository", cwd=self.target)
         if bare != "false":
             raise Failure(f"git reads {self.target} as {'a bare repo' if bare else 'no repo'}")
         git("status", "--porcelain", cwd=self.target)
 
     def finish(self):
-        """Deletes what place parked: the fold's admin dir and .git file, the pointer, a bare index."""
         for path in self.parked:
             try:
                 shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink()
@@ -1554,12 +1507,9 @@ class Bare(Move):
                 print(f"epc: warning: cannot remove {path}: {error}", file=sys.stderr)
 
     def untracked(self):
-        """The default branch has no upstream."""
         return bool(self.branch) and bare_git(self.common, "config", "--get", f"branch.{self.branch}.merge") is None
 
     def hand_steps(self):
-        """The commands doing by hand what the run does after the moves: the fetch refspec, the
-        fetch and origin/HEAD, the default branch's upstream."""
         target = shlex.quote(str(self.target))
         out = [f"git -C {target} config remote.origin.fetch '{REFSPEC}'", f"git -C {target} fetch origin",
                f"git -C {target} remote set-head origin -a"] if self.fetch else []
@@ -1569,9 +1519,9 @@ class Bare(Move):
         return out
 
     def track(self):
-        """Sets the default branch's upstream to origin's branch of its name, where it has none and
-        origin holds one or the fetch of origin failed; else warns. The config needs no
-        remote-tracking ref."""
+        """Sets the default branch's upstream to origin's branch of its name,
+        where it has none and origin holds one or the fetch of origin failed; else warns.
+        The config needs no remote-tracking ref."""
         if read_git("config", "--get", f"branch.{self.branch}.merge", cwd=self.target) is not None:
             return
         ref_decides = not self.offline or read_git("config", "--get", "remote.origin.url", cwd=self.target) is None
@@ -1584,7 +1534,6 @@ class Bare(Move):
         git("config", f"branch.{self.branch}.merge", f"refs/heads/{self.branch}", cwd=self.target)
 
     def fetch_origin(self):
-        """Gives origin its fetch refspec, fetches it and sets origin/HEAD; offline, warns."""
         git("config", "remote.origin.fetch", REFSPEC, cwd=self.target)
         try:
             git("fetch", "-q", "origin", cwd=self.target)
@@ -1595,12 +1544,10 @@ class Bare(Move):
 
 
 def folded(gitdir, name):
-    """The sibling name the admin dir name of a fold takes in the repo gitdir until finish deletes it."""
     return gitdir / f".{name}.epicycle-fold"
 
 
 def cut(path, size):
-    """Truncates the file at path to size; deletes it for None."""
     if size is None:
         with contextlib.suppress(FileNotFoundError):
             path.unlink()
@@ -1609,8 +1556,8 @@ def cut(path, size):
 
 
 def clear_tree(primary, orig):
-    """Undoes git reset --hard in the fresh primary checkout at primary: deletes all it holds but its
-    .git, the index, and ORIG_HEAD, or points it back at orig."""
+    """Undoes git reset --hard in the fresh primary checkout at primary:
+    deletes all it holds but its .git, the index, and ORIG_HEAD, or points it back at orig."""
     for path in primary.iterdir():
         if path.name == ".git":
             continue
@@ -1624,14 +1571,11 @@ def clear_tree(primary, orig):
 
 
 def listed_branch(found):
-    """The branch of the Listed found, or the branch a rebase or bisect detached there."""
     gitdir = layout.gitdir_of(found.path) if found.branch is None and found.path.exists() else None
     return found.branch or (operation_branch(gitdir) if gitdir else None)
 
 
 def bare_move(name, common, target, then):
-    """(the Bare making a primary checkout of the repo name at target from the bare repo common, its
-    Refusals); then names the command to run again."""
     move = Bare(name, common, target)
     if bare_git(common, "config", "--type=bool", "--get", "remote.origin.mirror") == "true":
         return move, [Refusal(f"{common} is a mirror clone, whose fetch overwrites its local branches",
@@ -1674,8 +1618,8 @@ def bare_move(name, common, target, then):
 
 
 def writes_branches(refspec):
-    """Whether the fetch refspec refspec can write a ref under refs/heads/: its destination one, or a
-    pattern whose text before * opens refs/heads/ or is part of it."""
+    """Whether the fetch refspec refspec can write a ref under refs/heads/: its destination one,
+    or a pattern whose text before * opens refs/heads/ or is part of it."""
     if refspec.startswith("^"):
         return False
     destination = refspec.partition(":")[2]
@@ -1685,8 +1629,9 @@ def writes_branches(refspec):
 
 def fold_refusals(move, then):
     """Each Refusal of the fold of move: a worktree missing, locked, or holding per-worktree config,
-    sparse-checkout, submodules, per-worktree refs, a split index or any admin dir entry outside
-    INERT; the primary checkout's own refusals name an operation in progress."""
+    sparse-checkout, submodules, per-worktree refs,
+    a split index or any admin dir entry outside INERT;
+    the primary checkout's own refusals name an operation in progress."""
     tree, admin, common = move.source, move.admin, move.common
     reasons = []  # (what, its fix)
     if move.fold.prunable or not tree.exists() or admin is None:
@@ -1728,10 +1673,10 @@ INERT = {"HEAD", "ORIG_HEAD", "FETCH_HEAD", "AUTO_MERGE", "COMMIT_EDITMSG", "ind
 
 
 def unknown_entries(tree, admin):
-    """(path, its fix) of each entry of admin, the admin dir of the worktree at tree, outside INERT
-    and the files fold_refusals names: a refs folder holding refs, info beside sparse-checkout, a
-    sequence's sequencer, a message a commit takes, the shared index files of an index git reads
-    whole."""
+    """(path, its fix) of each entry of admin, the admin dir of the worktree at tree,
+    outside INERT and the files fold_refusals names: a refs folder holding refs,
+    info beside sparse-checkout, a sequence's sequencer, a message a commit takes,
+    the shared index files of an index git reads whole."""
     out = []
     for entry in sorted(admin.iterdir()):
         name = entry.name
@@ -1837,7 +1782,6 @@ class Plan:
         self.refusals = list({str(refusal): refusal for refusal in self.refusals}.values())
 
     def place_worktrees(self):
-        """Repo name -> a Worktree per linked worktree of the primary checkout of each move."""
         held = self.workspace.repos if self.workspace else {}
         names = set(held) | {move.name for move in self.moves}
         out = {}
@@ -1853,8 +1797,9 @@ class Plan:
         return out
 
     def folder_peers(self):
-        """Branch -> the repos whose peers the feature folder each stray fills takes: every repo of
-        the workspace, or those the branch's epicyclePeers names, less those the folder holds."""
+        """Branch -> the repos whose peers the feature folder each stray fills takes:
+        every repo of the workspace, or those the branch's epicyclePeers names,
+        less those the folder holds."""
         from . import worktree  # worktree imports this module
         names = list(dict.fromkeys([*(self.workspace.repos if self.workspace else ()), *(m.name for m in self.moves)]))
         out = {}
@@ -1889,7 +1834,6 @@ class Plan:
         return out
 
     def lines(self, refusals=True):
-        """The plan as printed, a line each; refusals adds each refusal."""
         out = [f"{self.root} is already the workspace; convert lays it out again" if self.relay
                else f"the checkouts join the workspace {self.root}" if self.workspace
                else f"{self.root} becomes the workspace" if self.root else "the workspace's folder is unknown"]
@@ -1913,8 +1857,9 @@ class Plan:
         return out + ([f"refused: {refusal}" for refusal in self.refusals] if refusals else [])
 
     def move(self, root, version, commit, releases):
-        """Places the version folder of the pin (version, commit) of a new workspace at root, and
-        moves the checkouts and the worktrees, as place does; a signal while place holds rolls back,
+        """Places the version folder of the pin (version, commit) of a new workspace at root,
+        and moves the checkouts and the worktrees, as place does;
+        a signal while place holds rolls back,
         and one after raises KeyboardInterrupt as the moves end."""
         with interrupting():
             stage = stage_version(root, version, commit, releases) if self.workspace is None else None
@@ -1937,11 +1882,6 @@ class Plan:
                     shutil.rmtree(stage, ignore_errors=True)
 
     def run(self, releases):
-        """Executes the plan: places the version folder, moves the checkouts and the worktrees, makes
-        each bare repo a primary checkout, repairs the linked worktrees, fetches origin into a bare
-        repo lacking its refspec, sets the upstream of a bare repo's default branch, writes the
-        config, lays the workspace out, runs each moved worktree's setup and gives each feature
-        folder the moves filled its peers."""
         root = self.root
         version, commit = resolved_pin(self.pinned, releases) if self.workspace is None else (None, None)
         bares = [move for move in self.moves if isinstance(move, Bare)]
@@ -1999,8 +1939,6 @@ class Plan:
 
 
 def foreign_checkouts(workspace, target):
-    """A Refusal of each checkout at or in target, a folder of the workspace, that is no checkout of
-    it."""
     root = workspace.root
     if target == root:
         return []
@@ -2012,8 +1950,6 @@ def foreign_checkouts(workspace, target):
 
 
 def relay(held, target, worktrees, rerun):
-    """The Plan laying the workspace held, holding target, out again: its repos' worktrees outside
-    the layout move under worktrees."""
     workspace = config.load_workspace(held)
     primaries = [(repo, layout.path(workspace, repo)) for repo in workspace.repos]
     moves = [Move(repo, primary, primary) for repo, primary in primaries if is_primary(primary)]
@@ -2022,14 +1958,10 @@ def relay(held, target, worktrees, rerun):
 
 
 def convert(paths=(), directory=None, dry_run=False, worktrees=False, cwd=None, releases=None):
-    """Converts the checkouts of the [<name>=]<path> arguments paths (default: the current
-    directory). One path, without directory: the checkout holding it, or the folder of checkouts it
-    names, becomes a workspace in place; a workspace already there is laid out again. Several, or a
-    directory: each joins one workspace at directory (default: the folder each sits in), an existing
-    one included. worktrees moves each linked worktree outside the layout to its branch folder; else
-    one refuses, as does a bare repo, which worktrees makes a primary checkout. Builds the Plan
-    first; dry_run prints it and changes nothing, exiting 1 where a refusal stands; a run refuses on
-    any refusal, else prints the plan and executes it."""
+    """Converts the checkouts of the [<name>=]<path> arguments paths, default the current directory.
+    One path without directory becomes a workspace in place; several, or a directory, join one.
+    Without worktrees, a linked worktree outside the layout or a bare repo refuses.
+    dry_run prints the plan and changes nothing, exiting 1 where a refusal stands."""
     cwd = Path(cwd or Path.cwd())
     specs = [spec(path, url=False) for path in paths] or [Spec(".", None, ".")]
     rerun = shlex.join(["epc", "convert", *paths, *(["--dir", directory] if directory else []), "--worktrees"])
@@ -2067,14 +1999,11 @@ def convert(paths=(), directory=None, dry_run=False, worktrees=False, cwd=None, 
 
 
 def clone_into(url, path, cwd):
-    """Clones url, as given in cwd, into path; git leaves nothing at path where it fails."""
     git("clone", "-q", "--", url, str(path), cwd=cwd)
     return git("remote", "get-url", "origin", cwd=path)
 
 
 def fork_target(found):
-    """(the code host, the owner/repo there) of the upstream URL of the Spec found; refuses a URL no
-    host serves."""
     from . import provider
     host, upstream = provider.provider(found.value)
     if host is None:
@@ -2083,13 +2012,15 @@ def fork_target(found):
 
 
 def take_forks(specs, cwd, rerun):
-    """(a Spec per spec of specs naming the user's fork of its URL, name -> upstream URL): finds the
-    user's fork of each upstream, else makes one, waits up to FORK_WAIT seconds until the host serves
-    it, then turns its issues on, each host request with the user's token. A fork it makes prints a
-    note that its Actions start off; the forks, once served, the install page of the agents' app
-    where its installation leaves one out. A host failure names its step and rerun; past the wait it
-    refuses, naming the fork and rerun."""
-    from . import agent, provider
+    """(a Spec per spec of specs naming the user's fork of its URL, name -> upstream URL):
+    finds the user's fork of each upstream, else makes one,
+    waits up to FORK_WAIT seconds until the host serves it, then turns its issues on,
+    each host request with the user's token.
+    A fork it makes prints a note that its Actions start off; the forks, once served,
+    the install page of the agents' app where its installation leaves one out.
+    A host failure names its step and rerun; past the wait it refuses, naming the fork and rerun."""
+    from . import agent
+    from . import provider
     targets = [fork_target(found) for found in specs]
     sessions, forks, upstreams, served = {}, [], {}, []
     for found, (host, upstream) in zip(specs, targets):
@@ -2129,8 +2060,6 @@ def take_forks(specs, cwd, rerun):
 
 
 def await_fork(session, fork, upstream, rerun):
-    """Waits until the host serves the default branch of the fork, up to FORK_WAIT seconds; refuses
-    past it."""
     branch = session.default_branch(fork) or session.default_branch(upstream)
     began, pause = time.monotonic(), FORK_PAUSE
     while not session.serves(fork, branch):
@@ -2142,10 +2071,10 @@ def await_fork(session, fork, upstream, rerun):
 
 
 def install_note(cwd, forks):
-    """The note naming the install page of the agents' app of the workspace holding cwd where its
-    installation leaves out forks, each owner/repo on GitHub, or naming what left it unread; None
-    without the app or where it covers each."""
-    from . import agent, provider
+    """The note naming the install page of the agents' app, where its installation leaves out forks,
+    or naming what left it unread; None without the app or where it covers each."""
+    from . import agent
+    from . import provider
     if not forks:
         return None
     try:
@@ -2160,8 +2089,6 @@ def install_note(cwd, forks):
 
 
 def add_to_config(root, repos):
-    """Lists each repo of repos, name -> its remotes, remote name -> URL, in the repos of the
-    workspace's epicycle.json at root."""
     path = Path(root) / CONFIG
     data = json.loads(path.read_text(encoding="utf-8"))
     for name, remotes in repos.items():
@@ -2170,9 +2097,9 @@ def add_to_config(root, repos):
 
 
 def checked_clone(url, path, name, cwd, held):
-    """Clones url into path as the repo name and returns its origin; a clone whose own
-    epicycle.json or hooks the shims refuse, or whose origin held, origin -> repo name, holds, is
-    removed, naming the repo."""
+    """Clones url into path as the repo name and returns its origin;
+    a clone whose own epicycle.json or hooks the shims refuse, or whose origin held,
+    origin -> repo name, holds, is removed, naming the repo."""
     origin = clone_into(url, path, cwd)
     try:
         if origin in held:
@@ -2193,9 +2120,9 @@ def checked_clone(url, path, name, cwd, held):
 
 def clone_all(specs, root, cwd, held, upstreams=None):
     """Clones each of specs into <root>/main/<name>, checking each, and returns name -> its remotes,
-    remote name -> URL as git reads it; any failure removes every clone made. held: origin -> repo
-    name of the repos already listed; upstreams: name -> the URL each clone adds and fetches as its
-    remote upstream."""
+    remote name -> URL as git reads it; any failure removes every clone made. held:
+    origin -> repo name of the repos already listed; upstreams:
+    name -> the URL each clone adds and fetches as its remote upstream."""
     held, entries, made, upstreams = dict(held), {}, [], upstreams or {}
     try:
         for found in specs:
@@ -2218,12 +2145,13 @@ def clone_all(specs, root, cwd, held, upstreams=None):
 
 
 def repo_add(urls, cwd=None, releases=None, fork=False):
-    """Adds the repos of the [<name>=]<url> arguments urls to the workspace holding cwd, each named
-    for the URL where no name is given: clones every one into main/<name> and checks it before
-    listing any, lists them in the config, lays the workspace out once and gives each feature and
-    task folder made with the default peers a peer of each, a failed layout included; epc sync
-    adds a peer left out. A repo the workspace already lists keeps its checkout. fork takes each URL
-    as an upstream: the clone is the user's fork of it (take_forks), the URL its upstream."""
+    """Adds the repos of the [<name>=]<url> arguments urls to the workspace holding cwd.
+    Clones every one and checks it before listing any,
+    lists them in the config and lays the workspace out once.
+    A feature or task folder made with the default peers gets a peer of each,
+    a failed layout included; epc sync adds a peer left out.
+    A repo the workspace already lists keeps its checkout.
+    With fork, each URL is an upstream and the clone is the user's fork of it (take_forks)."""
     cwd = Path(cwd or Path.cwd())
     given = " ".join(urls)
     flag = "--fork " if fork else ""
