@@ -501,8 +501,8 @@ class ApprovalTest(unittest.TestCase):
 
     def test_the_conventions_blocks_line_opening_gh_pr_view_comments_and_its_other_sentences_stay_as_they_are_and_its_copy_in_agents_md_matches_it(
             self):
-        self.assertIn("  `gh pr view --comments`, `gh issue view --comments` and a `--json` naming `comments`,",
-                      CONVENTIONS.splitlines())
+        self.assertIn("`gh pr view --comments`, `gh issue view --comments` and a `--json` naming `comments`,",
+                      " ".join(CONVENTIONS.split()))
         self.assertTrue(self.guard.startswith(
             "The agent guard blocks, in every checkout: skipping the hooks (`commit -n`, `commit --no-verify`, "
             "`push --no-verify`); every `git stash` except `list` and `show` (every worktree shares the stash; in a "

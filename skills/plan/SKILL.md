@@ -5,8 +5,9 @@ description: Plan scope as Decisions, tasks, features or an epic in issues: size
 
 # Plan
 
-You orchestrate planning; a `planner` researches and writes the plan and its issue files: an
-xl-size one at high effort for an epic, an lg-size one at high effort for a feature or a change. Plans follow the spec, increments and accepted designs `AGENTS.md` names.
+You orchestrate planning; a `planner` researches and writes the plan and its issue files:
+an xl-size one at high effort for an epic, an lg-size one at high effort for a feature or a change.
+Plans follow the spec, increments and accepted designs `AGENTS.md` names.
 
 ## Sizing
 
@@ -17,20 +18,21 @@ Each piece of scope is one of:
 - a new feature;
 - an epic.
 
-An epic is features planned together: an increment, where `AGENTS.md` names increments, else
-work the user asks to plan as one. A task is one implementer pass: one set of files or one
-vertical slice.
+An epic is features planned together: an increment,
+where `AGENTS.md` names increments, else work the user asks to plan as one.
+A task is one implementer pass: one set of files or one vertical slice.
 
 You write a Decision, a task in an open feature and a patch where the task's rule is settled.
-A task introducing a rule with conditions goes to the planner, however small, as do a new
-feature and an epic. A task whose fix review leaves a defect on a design question, a code
-slip aside, goes back to the planner.
+A task introducing a rule with conditions goes to the planner,
+however small, as do a new feature and an epic.
+A task whose fix review leaves a defect on a design question,
+a code slip aside, goes back to the planner.
 
 ## Research
 
-Research is planning's first step, and it also runs on its own. Brief the planner with the
-question and a research report file in local notes. Its findings stay in local notes; only
-what the user decides becomes a Decision.
+Research is planning's first step, and it also runs on its own.
+Brief the planner with the question and a research report file in local notes.
+Its findings stay in local notes; only what the user decides becomes a Decision.
 
 ## Brief
 
@@ -44,86 +46,94 @@ The planner's brief names:
 
 ## The user's decisions
 
-Before any issue opens, bring the user the plan's foundational changes and open questions, each
-decision in the form deliver's The user's items gives. Adopt a low-stakes recommendation
-yourself and say so. Then resume the planner with the answers, or brief a fresh one with them
-and the plan file, to write the issue files to a folder in the session scratchpad. That brief
-gives the path of this skill's `templates/` folder and the rules of Issues: each title's form and
-a feature's fields.
+Before any issue opens, bring the user the plan's foundational changes and open questions,
+each decision in the form deliver's The user's items gives.
+Adopt a low-stakes recommendation yourself and say so.
+Then resume the planner with the answers, or brief a fresh one with them and the plan file,
+to write the issue files to a folder in the session scratchpad.
+That brief gives the path of this skill's `templates/` folder and the rules of Issues:
+each title's form and a feature's fields.
 
 ## Issues
 
-- The epic issue, from `templates/epic.md`, sits in one repo. Each repo the epic changes holds
-  its milestone, whose description holds `Epic: <owner>/<repo>#<n>`.
-- A feature issue, from `templates/feature.md`, is its plan, written before work starts. It is
-  titled "`<branch>`: summary" and gives its Base: a feature of its repo, else its repo's base
-  branch; each task its goal, interface, files, acceptance tests named as sentences, check and
-  Verified by, and the spec sections and acceptance entries, where `AGENTS.md` names them. A
-  task's fields hold its Waits for where it waits; a task waiting for nothing omits the line.
-- A feature issue's Decision `Depends on` holds one entry for each open feature that bears on
-  it: `<branch> (#<n>): <what of that feature this one builds on, or would redo if it changed>.
-  Tasks wait for <point>; the feature review waits for <point>. Judged through its task <k>.` A
-  point is one of: nothing; its tasks `<k>`, named, landed; its PR ready; its merge. A feature
-  nothing bears on holds `No open feature.`
-- A feature is one repo: one branch, one issue, one PR. Work across repos is an epic of
-  single-repo features; a branch name may serve in several repos, each its own feature.
-- Issue types Epic and Feature where the host offers them; else the epic's title opens with
-  `Epic <nn>:`.
+- The epic issue, from `templates/epic.md`, sits in one repo.
+  Each repo the epic changes holds its milestone,
+  whose description holds `Epic: <owner>/<repo>#<n>`.
+- A feature issue, from `templates/feature.md`, is its plan, written before work starts.
+  It is titled "`<branch>`: summary" and gives its Base:
+  a feature of its repo, else its repo's base branch; each task its goal,
+  interface, files, acceptance tests named as sentences, check and Verified by,
+  and the spec sections and acceptance entries, where `AGENTS.md` names them.
+  A task's fields hold its Waits for where it waits; a task waiting for nothing omits the line.
+- A feature issue's Decision `Depends on` holds one entry for each open feature that bears on it:
+  `<branch> (#<n>): <what of that feature this one builds on, or would redo if it changed>.
+  Tasks wait for <point>; the feature review waits for <point>. Judged through its task <k>.`
+  A point is one of: nothing; its tasks `<k>`, named, landed; its PR ready; its merge.
+  A feature nothing bears on holds `No open feature.`
+- A feature is one repo: one branch, one issue, one PR.
+  Work across repos is an epic of single-repo features;
+  a branch name may serve in several repos, each its own feature.
+- Issue types Epic and Feature where the host offers them;
+  else the epic's title opens with `Epic <nn>:`.
 - An open question is an issue in the milestone, from `templates/question.md`.
 - A decision lives in the narrowest issue it governs.
 
 ## Posting
 
-1. Make a new epic's issue from the planner's epic file, and its milestone in each repo the epic
-   changes, with `gh`. Post each question file in its repo's milestone of the epic with
-   `gh issue create`.
-2. `epc plan add <epic> <file>...` posts the feature files in merge order, each in the repo its
-   task ids name, in that repo's milestone of the epic, as its sub-issues; `--before <item>` places
-   them ahead of a sub-issue. `epc plan add --backlog <file>...` posts features outside an epic.
+1. Make a new epic's issue from the planner's epic file,
+   and its milestone in each repo the epic changes, with `gh`.
+   Post each question file in its repo's milestone of the epic with `gh issue create`.
+2. `epc plan add <epic> <file>...` posts the feature files in merge order,
+   each in the repo its task ids name, in that repo's milestone of the epic,
+   as its sub-issues; `--before <item>` places them ahead of a sub-issue.
+   `epc plan add --backlog <file>...` posts features outside an epic.
 3. `epc plan move <n> (--epic <epic> [--before <item>] | --backlog)` re-places a posted feature;
-   `epc plan cancel <n> --reason <text>` ends one, closed as not planned. The epic's prose naming
-   the feature stays yours to edit.
+   `epc plan cancel <n> --reason <text>` ends one, closed as not planned.
+   The epic's prose naming the feature stays yours to edit.
 
-Once `epc plan add` posts the features, write each sibling's task id in place of
-`` `<branch>` task <k> `` with `epc task edit <task> --file <section>`. A task whose point in
-`Depends on` is a PR ready or a merge takes `epc task block <task> <n>`, `<n>` the named
-feature's PR, else its feature issue while it has no PR.
+Once `epc plan add` posts the features, write each sibling's task id in place of ``
+`<branch>` task <k> `` with `epc task edit <task> --file <section>`.
+A task whose point in `Depends on` is a PR ready or a merge takes `epc task block <task> <n>`,
+`<n>` the named feature's PR, else its feature issue while it has no PR.
 
 ## Plan review
 
-Before implementation, `reviewer`s review the posted feature issues in plan mode, each review at
-its size and effort:
+Before implementation, `reviewer`s review the posted feature issues in plan mode,
+each review at its size and effort:
 
-- a new epic's plan: one xl-size and one lg-size reviewer in parallel at high effort, the lg-size
-  one on another model family where the harness offers one;
-- a feature added to an epic: one lg-size and one md-size reviewer in parallel at high effort, the
-  md-size one on another model family where the harness offers one;
-- an epic's rest re-planned, or a changed Decision of an open feature that another open feature
-  relies on: one lg-size reviewer at medium effort; one review covers the changes made together.
+- a new epic's plan: one xl-size and one lg-size reviewer in parallel at high effort,
+  the lg-size one on another model family where the harness offers one;
+- a feature added to an epic: one lg-size and one md-size reviewer in parallel at high effort,
+  the md-size one on another model family where the harness offers one;
+- an epic's rest re-planned,
+  or a changed Decision of an open feature that another open feature relies on:
+  one lg-size reviewer at medium effort; one review covers the changes made together.
 
-A patch and a task added to an open feature take no plan review. Each brief names the epic, its
-feature issues, any changed Decisions and the open features relying on them, and a checkout of each
-repo the epic changes, at its base branch.
+A patch and a task added to an open feature take no plan review.
+Each brief names the epic, its feature issues,
+any changed Decisions and the open features relying on them,
+and a checkout of each repo the epic changes, at its base branch.
 
-One pass: merge the findings by root cause, write the fixes into the issues and record your
-rulings as Decisions. A finding that turns on the user's choice goes to the user as a decision.
+One pass: merge the findings by root cause,
+write the fixes into the issues and record your rulings as Decisions.
+A finding that turns on the user's choice goes to the user as a decision.
 
 ## Task ids
 
-Issue `<n>` of `<repo>` holds tasks `<repo>#<n>.1`, `<repo>#<n>.2` and on; a patch's task is
-`<repo>#0.1`, `<repo>#<n>.1` once its issue opens. A line of features merges in the epic's
-sub-issue order, so inserting a feature renumbers nothing.
+Issue `<n>` of `<repo>` holds tasks `<repo>#<n>.1`, `<repo>#<n>.2` and on;
+a patch's task is `<repo>#0.1`, `<repo>#<n>.1` once its issue opens.
+A line of features merges in the epic's sub-issue order, so inserting a feature renumbers nothing.
 
 ## Open features
 
-A task added to an open feature is a new numbered task section and a Planned task line in its
-issue: `epc task add <n> --title <title> --file <section>` writes both and prints the task.
-`epc task edit <task> [--title <title>] [--file <section>]` re-plans a task. Work folds into an
-open task where it fits; a Planned task a later one covers ends with
-`epc task cancel <task> --reason <text>`.
+A task added to an open feature is a new numbered task section and a Planned task line in its issue:
+`epc task add <n> --title <title> --file <section>` writes both and prints the task.
+`epc task edit <task> [--title <title>] [--file <section>]` re-plans a task.
+Work folds into an open task where it fits;
+a Planned task a later one covers ends with `epc task cancel <task> --reason <text>`.
 
-A re-judgement, when the deliver skill's Stacking asks for one, is an lg-size `planner` at high
-effort, briefed with the feature, its record, the change and an answer file in the session
-scratchpad;
-`epc issue decide <n> "Depends on" --file <file>` writes the Decision's text from that file, and
-`epc task edit` re-plans each task its return names wrong.
+A re-judgement, when the deliver skill's Stacking asks for one,
+is an lg-size `planner` at high effort, briefed with the feature,
+its record, the change and an answer file in the session scratchpad;
+`epc issue decide <n> "Depends on" --file <file>` writes the Decision's text from that file,
+and `epc task edit` re-plans each task its return names wrong.
