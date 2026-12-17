@@ -1060,7 +1060,17 @@ class SizesKindsAndRulingsTest(ReviewCase):
 
 
 class DocumentedReviewTest(ReviewCase):
-    def test_a_community_comment_holding_a_record_whose_finding_kind_is_a_list_leaves_the_review_commands_working(self):
+    def test_a_core_comment_holding_a_record_whose_finding_kind_is_a_list_leaves_the_review_commands_working(self):
+        self.feature_pull()
+        for kind in ([], {}):
+            data = {"review": "feature", "rounds": [{"ranges": [], "findings": [{"kind": kind}]}]}
+            self.host.comment(REPO, 13, "alice", f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n",
+                              "2026-01-02T00:00:00Z")
+        self.epc("review", "view", "12")
+        self.epc("review", "record", "12", "--lg", self.file("f", FINDINGS))
+        self.epc("pr", "body", "13", "--file", self.file("s", "## Delivers\n\n- x\n"))
+
+    def test_an_untrusted_comment_holding_a_record_whose_finding_kind_is_a_list_leaves_the_review_commands_working(self):
         self.feature_pull()
         for kind in ([], {}):
             data = {"review": "feature", "rounds": [{"ranges": [], "findings": [{"kind": kind}]}]}

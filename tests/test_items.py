@@ -2044,7 +2044,16 @@ class ReadyRecordsTest(ReviewCase):
         self.ready()
         self.assertFalse(self.host.pulls[REPO][13]["draft"])
 
-    def test_epc_pr_ready_with_a_community_record_whose_finding_kind_is_a_list_works(self):
+    def test_epc_pr_ready_with_a_core_record_whose_finding_kind_is_a_list_works(self):
+        self.round()
+        for kind in ([], {}):
+            data = {"review": "feature", "rounds": [{"ranges": [], "findings": [{"kind": kind}]}]}
+            self.host.comment(REPO, 13, "alice", f"<!-- epc-review {json.dumps(data)} -->\n### Feature review\n", T4)
+        self.checked()
+        self.ready()
+        self.assertFalse(self.host.pulls[REPO][13]["draft"])
+
+    def test_epc_pr_ready_with_an_untrusted_record_whose_finding_kind_is_a_list_works(self):
         self.round()
         for kind in ([], {}):
             data = {"review": "feature", "rounds": [{"ranges": [], "findings": [{"kind": kind}]}]}
