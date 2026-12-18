@@ -543,8 +543,14 @@ class Watch:
                         details, session.checks(target.repo, details), before, upper, lines)
             for number, details in latest.items():
                 if checks[number].verdict == "pending" and number not in numbers:
-                    checks[number] = self.settle(details, session.checks(target.repo, details), checks[number],
-                                                 upper, lines)
+                    found = session.checks(target.repo, details)
+                    if found.verdict != "pending":
+                        # A push the lists lag leaves the stored head superseded; judge the current one.
+                        details = self.completed(details)
+                        latest[number] = details
+                        if details.sha != found.head:
+                            found = session.checks(target.repo, details)
+                    checks[number] = self.settle(details, found, checks[number], upper, lines)
             kept.append((target, start, advanced, latest, checks))
         for target, start, advanced, latest, checks in kept:
             target.start, target.advanced, target.latest, target.checks = start, advanced, latest, checks
