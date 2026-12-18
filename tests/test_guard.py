@@ -1356,33 +1356,6 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(judged("git reset --hard", missing).returncode, 0)
 
 
-class ConventionsTest(unittest.TestCase):
-
-    def block(self):
-        return (ROOT / "blocks" / "conventions.md").read_text()
-
-    def test_the_conventions_block_names_epc_doctor_fix_among_the_guards_blocks_the_repository_settings_the_users_run_in_a_terminal_outside_the_agent_session(
-            self):
-        guard_line, = [" ".join(item.split()) for item in self.block().split("\n- ")
-                       if item.startswith("The agent guard blocks")]
-        self.assertIn("(the merge and its approval are the user's: `epc pr ready <n>`); `epc doctor --fix` (the "
-                      "repository settings are the user's: ask the user to run it in a terminal outside the agent "
-                      "session); `gh pr create` without `--draft`;", guard_line)
-
-    def test_the_conventions_block_has_epc_doctor_name_each_setting_that_differs_and_the_user_run_epc_doctor_fix_in_a_terminal_outside_the_agent_session(
-            self):
-        self.assertIn("- The remote's branch protection keeps `main`; the settings the kit expects: the kit's "
-                      "`DEVELOPMENT.md`, Repository settings. `epc doctor` names each that differs; `epc doctor --fix` "
-                      "applies them, run by the user in a terminal outside the agent session.",
-                      " ".join(self.block().split()))
-
-    def test_the_conventions_block_and_the_kits_agents_md_hold_the_same_text(self):
-        marker = "<!-- epicycle:conventions -->\n"
-        agents = (ROOT / "AGENTS.md").read_text().split(marker)
-        self.assertEqual(len(agents), 3)
-        self.assertEqual(agents[1], self.block())
-
-
 class FailureTest(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))

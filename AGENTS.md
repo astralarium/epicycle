@@ -234,9 +234,22 @@ The guard catches an agent's plausible mistakes;
 a false positive costs more than a miss, and deliberate evasion is out of scope.
 Rules every agent needs go in the `conventions` block,
 which every agent and subagent loads; role rules go in the agent files.
+A rule enters once its failure recurs and costs more than the rule;
+where a check can hold the rule, the check does, and the text names the check alone.
 Each import statement imports one name.
 Test names state the behaviour as a sentence.
-A test of prose pins the fewest words stating its fact, its whitespace normalised.
+A test fails only when behaviour breaks.
+A test calls a function of `lib/epicycle` where the logic lives,
+and runs `bin/epc`, a hook or git as a process
+where the exit status, output, hooks, environment or git are the behaviour;
+it goes through `epc`'s commands and each module's public functions.
+A test reads a kit text in three cases:
+a program parses the text (a marked block, an agent's front matter, a template);
+the test checks the text against the program
+(each `epc` command and option a skill names, the `bin/epc` header, the Git section's types,
+the role table's sizes);
+a script holds one standing rule, that no kit text names a model.
+A review reads every other sentence of a kit text.
 Tests build throwaway repositories from `tests/fixtures/` in a temporary directory.
 
 ## Commits
