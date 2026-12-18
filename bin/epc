@@ -199,6 +199,7 @@ epc review view <item>
   an epic review's naming a PR.
   A reviewer output's findings open `F<n> defect` or `F<n> suggestion`
   and end `Defects: n, suggestions: m`; refuted, documented and answered pass a defect.
+  A round on the head of the last round, whose defects are all ruled fixed, confirms the fixes.
   View prints the range since the last round, rulings and Decisions.
 
 epc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)
