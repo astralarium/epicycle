@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Checks the form of source files a script judges reliably, as the conventions block's prose rule
-and the kit's AGENTS.md set it, and prints one line per failure: `<path>:<line>: <what>`.
+"""Checks the form of source files a script judges reliably,
+as the conventions block's prose rule and the kit's AGENTS.md set it,
+and prints one line per failure: `<path>:<line>: <what>`.
 
 Checks, for Markdown: each line fits 100 columns, aside from front matter, a table row,
 a fenced block's line, a usage line opening with `epc `, a line holding one word
@@ -9,8 +10,8 @@ Front matter holds no indented line.
 Checks, for Python: each import statement imports one name, Python held in a string aside.
 Each docstring line fits 100 columns.
 A docstring of a module under `lib/` is one line,
-a command module's (`check.py`, `release.py`, `launcher.py`) then its Usage and Environment
-paragraphs alone.
+a command module's (`check.py`, `release.py`, `launcher.py`)
+then its Usage and Environment paragraphs alone.
 Paths under `tests/fixtures/` are data and pass unread.
 
 Usage: tests/source_form.py <path>...   (exit 0 when every path passes, 1 when any fails)

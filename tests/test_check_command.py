@@ -1,5 +1,4 @@
-"""epc check (bin/epc): the checkout's check.commit, or with --merge its check.merge,
-run from its root in the machine's check turn.
+"""epc check (bin/epc): the checkout's check.commit, or with --merge its check.merge.
 
 Environment: tests/bin/epc first on PATH.
 """

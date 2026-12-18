@@ -17,6 +17,8 @@ TROUBLE = "checkouts in trouble"
 
 
 def base_ref(primary, repo, branch):
+    """(the name, the ref) of the base of the feature branch: its epicycleBase,
+    else, where that is unset or names no branch, the branch it lands on."""
     base = worktree.branch_config(primary, branch, worktree.BASE_KEY)
     if base is not None:
         with contextlib.suppress(Failure):

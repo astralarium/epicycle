@@ -41,6 +41,7 @@ class Refusal(Exception):
 
 
 def lock_paths():
+    """(the lock folder, lock/check, lock/holder) under the cache folder."""
     folder = layout.cache_folder() / FOLDER
     return folder, folder / CHECK, folder / HOLDER
 

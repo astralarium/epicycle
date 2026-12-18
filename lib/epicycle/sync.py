@@ -317,6 +317,8 @@ def unlisted_checkouts(ws):
 
 
 def merged_epics(session, ws, branches):
+    """(the epic, (owner/repo, number), of the newest merged PR by a writer of each of branches
+    in each of ws's repos session serves; the failures, each naming the refresh)."""
     found, failed = [], []
     for repo in ws.repos:
         host, own = tracking.served(ws, repo)

@@ -79,6 +79,8 @@ def local_pin(primaries, pins=(), own_kit=False):
 
 
 def resolved_pin(found, releases=None):
+    """(version, commit) of a local_pin: its commit resolved where missing,
+    the newest release for None."""
     if found is not None and (found[0] == layout.MAIN or found[1]):
         return found
     releases = releases or launcher.Releases()
@@ -1571,6 +1573,8 @@ def listed_branch(found):
 
 
 def bare_move(name, common, target, then):
+    """(the Bare making a primary checkout of the repo name at target from the bare repo common,
+    its Refusals)."""
     move = Bare(name, common, target)
     if bare_git(common, "config", "--type=bool", "--get", "remote.origin.mirror") == "true":
         return move, [Refusal(f"{common} is a mirror clone, whose fetch overwrites its local branches",
@@ -1996,6 +2000,8 @@ def clone_into(url, path, cwd):
 
 
 def fork_target(found):
+    """(the code host, the owner/repo there) of the upstream URL of the Spec found;
+    refuses a URL no host serves."""
     from . import provider
     host, upstream = provider.provider(found.value)
     if host is None:

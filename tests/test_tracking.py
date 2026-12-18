@@ -1,5 +1,4 @@
-"""The feature issue's task lines, base and PRs, as epc worktree add,
-task start and task finish keep them."""
+"""The feature issue's task lines, base and PRs, as worktree add and task commands keep them."""
 
 import atexit
 import json

@@ -74,12 +74,12 @@ HOOK_FAILED = ("{name}: the commit's hook failed (the check or a block); its out
                "the task worktree {path} and commit, then run {again}; or drop check from repos.{name}.adopt")
 STALE_BRANCH = f"{{name}}: origin holds {FEATURE} from an earlier adoption; stopped before {{before}}"
 ISSUES = "open adoption issues {refs}"
-# {refs} names each.
+# {refs} names each open adoption issue.
 SEVERAL = (f"{{refs}} are each titled for {FEATURE}; ask the user which adoption stays, close the others, then run "
            "`epc setup` again")
-# {reasons} names each and why.
+# {reasons} names each repo GitHub leaves unread and why.
 UNREAD = "{reasons}; run `epc setup` again once GitHub answers"
-# {issues} names each.
+# {issues} names each open adoption issue.
 ELSEWHERE = ("{issues} {verb} open, begun in another workspace; continue {which} there, or on the user's word close "
              "{issue}, then run `epc setup` again")
 NO_CHECK_NAME = "check"
@@ -318,6 +318,8 @@ def read_answers(mode):
 
 
 def commands_of(data):
+    """(check.commit, check.merge, checkout) of a parsed epicycle.json;
+    None where it breaks the schema."""
     try:
         held = config.Config(data)
     except config.ConfigError:
@@ -326,6 +328,7 @@ def commands_of(data):
 
 
 def adopt_commands(adopt):
+    """(check, checkout setup) of an adopt object; None for each it lacks."""
     try:
         held = config.Config(adopt)
     except config.ConfigError:
@@ -394,6 +397,8 @@ class Host:
         return (Adoption.of(found[0]) if len(found) == 1 else None), None, refs
 
     def pull(self, url):
+        """(the newest PR of the adoption feature in the GitHub repo at url,
+        why its PRs went unread), each None where none holds."""
         host, name = provider.provider(url or "")
         if host is None:
             return None, None
@@ -886,6 +891,7 @@ def progressed(repos):
 
 
 def adopt_question(repo):
+    """(text, default, key) of the question whether to adopt repo."""
     return f"Adopt the epicycle workflow in {repo.name}, or leave it unmanaged", "adopt ({})", f"repos.{repo.name}.adopt"
 
 
@@ -1418,6 +1424,8 @@ def config_at(repo, ref):
 
 
 def committed(repo):
+    """(check, checkout setup) of the epicycle.json on repo's task branch;
+    None for each it lacks."""
     data = config_at(repo, f"refs/heads/{repo.task_branch}")
     check, checkout = data.get("check"), data.get("checkout")
     check = check.get("commit") if isinstance(check, dict) else check

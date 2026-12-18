@@ -98,6 +98,7 @@ class Releases:
         return f"{hashlib.sha256(self.remote.encode()).hexdigest()[:16]}-{version}.commit"
 
     def newest(self):
+        """(version, commit) of the newest release."""
         tags = self.tags("refs/tags/v*")
         if not tags:
             raise Failure(f"{self.remote} has no release (vMAJOR.MINOR.PATCH tag)")

@@ -1,5 +1,4 @@
-"""epc pr view, epc issue view, epc pr needs, epc issue needs,
-epc pr ready and epc sync's assignment."""
+"""epc pr view, issue view, pr needs, issue needs, pr ready and sync's assignment."""
 
 import json
 import os

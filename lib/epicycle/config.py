@@ -208,7 +208,7 @@ def agent_problems(entry, prefix="agent."):
     return out + field_problems(f"{prefix}key", entry.get("key"), False)
 
 
-# A repos entry: remote name -> URL, origin required;
+# A repos entry: remotes, remote name -> URL, origin required;
 # check and checkout for a repo without its own config.
 REPO_FIELDS = ("remotes", *GROUPS)
 # The remote naming the repo origin forks.

@@ -1,5 +1,4 @@
-"""The environments the tests pass to git and epc, each resolving the lock's folder under a
-temporary folder."""
+"""The environments the tests pass to git and epc, each with the lock's folder temporary."""
 
 import importlib.util
 import os

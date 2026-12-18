@@ -1,6 +1,4 @@
-"""The implementer, reviewer and planner agents against their roles, the deliver skill's briefs,
-the conventions block and the verify block's check.
-"""
+"""The implementer, reviewer and planner agents against their roles and the briefs they follow."""
 
 import re
 import sys

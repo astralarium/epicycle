@@ -1,5 +1,4 @@
-"""Marked-block verification by `python3 -m epicycle.check`,
-and the conventions block's commit rules."""
+"""Marked-block verification by `python3 -m epicycle.check`, and the commit rules."""
 
 import os
 import shutil

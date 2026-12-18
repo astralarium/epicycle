@@ -1,5 +1,4 @@
-"""The kit's conventions block installed into fixture consumers, and epc doctor's demands on
-AGENTS.md and CLAUDE.md."""
+"""The conventions block in fixture consumers, and epc doctor's demands on its files."""
 
 import json
 import os

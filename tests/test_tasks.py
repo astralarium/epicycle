@@ -1,5 +1,4 @@
-"""epc task add, edit, block, unblock, start, finish, cancel and view,
-and epc worktree remove of a task."""
+"""epc task add, edit, block, unblock, start, finish, cancel and view, and worktree remove."""
 
 import json
 import shlex

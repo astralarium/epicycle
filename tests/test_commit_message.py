@@ -1,6 +1,4 @@
-"""bin/check-commit-message, and the commit-msg hook running it,
-in a checkout whose epicycle.json lists no scopes: any well-formed scope passes.
-"""
+"""bin/check-commit-message, and the commit-msg hook running it."""
 
 import atexit
 import json

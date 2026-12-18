@@ -132,6 +132,7 @@ def put(text, task, rank, status, title=None):
 
 
 def moved(text, moves):
+    """(text with its task lines moved forward, the lines moved)."""
     changes = []
     for task, rank, status, title in moves:
         changed = put(text, task, rank, status, title)

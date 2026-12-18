@@ -1,7 +1,4 @@
-"""epc epic refresh,
-and epc sync's refresh of a merged feature's epic and its check of the others' lists,
-against a stub GitHub API on 127.0.0.1.
-"""
+"""epc epic refresh, and epc sync's refresh and check of epics."""
 
 import json
 import os

@@ -1,6 +1,4 @@
-"""The essentials for use: the README's sections, the command summaries of bare epc and the README,
-the bin/epc header as each command's -h, and refusals of one line.
-"""
+"""The README's sections, the command summaries, the bin/epc header as each command's -h."""
 
 import re
 import shutil
