@@ -1,5 +1,9 @@
 <the question, one paragraph>
 
+## Findings
+
+- <finding>: <its evidence, linked>
+
 ## Options
 
 - <option>: <what it costs and gives>

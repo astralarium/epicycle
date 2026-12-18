@@ -343,3 +343,5 @@ The standing note is `<ws>/.notes/<epic>.md`,
 `<epic>` the milestone's title in lower case with `-` for each space.
 The epic's lead keeps it.
 The conventions block gives each kind of note its home.
+Local notes hold the standing note and private reference.
+An answer or a ruling written as a Decision states its reason.

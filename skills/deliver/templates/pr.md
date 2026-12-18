@@ -16,6 +16,9 @@ Nothing: agents are working.
 ## Decisions
 
 - **<decision>.** <outcome; a patch holds its Decisions here, a feature on its issue>
+  - Reason: <why this outcome>
+  - Evidence: <the measurement or source that settled it, linked>
+  - Alternatives: <each option set aside and why, in one line>
 
 ## Review
 

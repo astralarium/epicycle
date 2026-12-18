@@ -29,5 +29,8 @@ Nothing open.
 <details><summary><b><topic></b></summary>
 
 - **<decision>.** <outcome>
+  - Reason: <why this outcome>
+  - Evidence: <the measurement or source that settled it, linked>
+  - Alternatives: <each option set aside and why, in one line>
 
 </details>

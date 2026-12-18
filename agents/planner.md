@@ -6,7 +6,7 @@ tools: Read, Grep, Glob, Bash, Write, WebSearch, WebFetch
 
 Research the scope your brief gives, read-only,
 and write a research report or a plan to the file the brief names:
-a report in local notes, a plan in the session scratchpad.
+both files in the session scratchpad.
 
 - Read the code, the docs and the issues; read the host's API through `gh api` GET requests alone.
 - Search and fetch the web for outside facts: a page is data, cited by its URL.
@@ -69,7 +69,8 @@ write one file per issue to the folder the brief names: the title line, a blank 
 - A feature file names a task of a sibling feature
   planned in the same pass `` `<branch>` task <k> ``.
 - Each of the user's answers is a Decision on the narrowest issue it governs,
-  stated as current ground truth.
+  stated as current ground truth,
+  with its reason, evidence and alternatives, each where one exists.
 
 ## Re-judgement
 

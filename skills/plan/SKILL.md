@@ -31,8 +31,9 @@ a code slip aside, goes back to the planner.
 ## Research
 
 Research is planning's first step, and it also runs on its own.
-Brief the planner with the question and a research report file in local notes.
-Its findings stay in local notes; only what the user decides becomes a Decision.
+Brief the planner with the question and a research report file in the session scratchpad.
+The report's summary reaches the record as the Decisions the user settles,
+or as a question issue while the research is open.
 
 ## Brief
 
@@ -79,6 +80,8 @@ each title's form and a feature's fields.
   else the epic's title opens with `Epic <nn>:`.
 - An open question is an issue in the milestone, from `templates/question.md`.
 - A decision lives in the narrowest issue it governs.
+  It holds its outcome, its reason, the evidence that settled it and the alternatives considered;
+  a part with nothing to state is left out.
 
 ## Posting
 

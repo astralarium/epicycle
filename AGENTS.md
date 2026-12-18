@@ -60,11 +60,11 @@ Never address the reviewer: no edit justifications, no debugging history.
 
 | Kind | Home | Ends when |
 |---|---|---|
-| Record | the epic and feature issues, PR bodies, commits, the repo's docs | never |
-| Standing note: where work stands, how to resume, record waiting for its home | one local file per epic, kept by the epic's lead, rewritten in place | each part has moved to its home |
-| Private reference: names kept out of repos, research, briefs | local notes | it is spent |
+| Record: each Decision with its reason, the evidence that settled it and the alternatives considered, each where one exists | the epic and feature issues, PR bodies, commits, the repo's docs | never |
+| Standing note: where work stands, how to resume, pointers to the record | one local file per epic, kept by the epic's lead, rewritten in place | each part has moved to its home |
+| Private reference: names kept out of repos, briefs | local notes | it is spent |
 | Conventions note: an unmanaged repo's commit, PR and merge rules, each with its source | `<ws>/.notes/unmanaged/<repo>.md`, written by the deliver skill | the repo adopts the kit or leaves the workspace |
-| Scratch: logs, output, drafts, probes | the session scratchpad | the session ends |
+| Scratch: logs, output, drafts, probes, a research report, a plan file | the session scratchpad | the session ends; a report or plan ends once its summary reaches the record: a Decision, or a question issue while the research is open |
 
 Write to the record where it has a home, else to the standing note.
 A note points to the record and never restates it.
@@ -236,6 +236,8 @@ A test builds a throwaway repository from `tests/fixtures/` where the test needs
 - `!` marks a change to the consumer interface: a config field,
   a block name, a hook's contract, a skill's or agent's workflow.
   Its `BREAKING CHANGE:` footer names the edit each consumer makes; release notes are these footers.
+  A change to a marked block takes the footer `none; the conventions block changes with the update`,
+  since `epc update` writes the blocks.
 - No attribution lines in commits or PRs.
 
 Pre-authorized, no confirmation needed: running `./check`, `epc check`,

@@ -80,6 +80,12 @@ class PlanAddTest(unittest.TestCase):
                          "- Epic: #33\n- Base: `main`\n\n## Tasks\n\n- [ ] 34.1 The first: Planned\n")
         self.assertIn(f"{REPO}#34 posted: `feat/b`: the second", out)
 
+    def test_epc_plan_add_posts_a_feature_whose_decisions_hold_reason_evidence_and_alternatives_sub_lines_whole(self):
+        decisions = ("## Decisions\n\n- **one.** An outcome.\n  - Reason: why.\n  - Evidence: [a source](https://example.com/a)\n"
+                     "  - Alternatives: other, since it costs more.\n- **Depends on.** No open feature.\n")
+        self.post(self.file("a.md", "`feat/a`: one", rest="## Tasks\n\n- [ ] N.1 The first: Planned\n\n" + decisions))
+        self.assertIn(decisions, self.entry(34)["body"])
+
     def test_epc_plan_add_puts_each_issue_in_the_milestone_naming_the_epic_as_the_epics_last_sub_issue(self):
         self.post(self.file("a.md", "`feat/a`: one"), self.file("b.md", "`feat/b`: two"))
         self.assertEqual([self.entry(n)["milestone"]["title"] for n in (34, 35)], ["01 Kit", "01 Kit"])

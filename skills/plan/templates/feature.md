@@ -12,6 +12,9 @@ Nothing: agents are working.
 ## Decisions
 
 - **<decision>.** <outcome>
+  - Reason: <why this outcome>
+  - Evidence: <the measurement or source that settled it, linked>
+  - Alternatives: <each option set aside and why, in one line>
 - **Depends on.** <`No open feature.`, else an entry for each open feature that bears on this one:>
   - <branch> (#<n>): <what of that feature this one builds on, or would redo if it changed>. Tasks wait for <point>; the feature review waits for <point>. Judged through its task <k>.
 
