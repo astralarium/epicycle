@@ -13,7 +13,6 @@ Projects pin a release of it; their workspace holds it in `.epicycle/<version>/`
 
 <!-- epicycle:conventions -->
 
-
 ## Writing
 
 ### Prose
@@ -240,7 +239,7 @@ A test builds a throwaway repository from `tests/fixtures/` where the test needs
 - `!` marks a change to the consumer interface: a config field,
   a block name, a hook's contract, a skill's or agent's workflow.
   Its `BREAKING CHANGE:` footer names the edit each consumer makes; release notes are these footers.
-  A change to a marked block takes the footer `none; the conventions block changes with the update`,
+  A change to a marked block takes the footer `none; the marked blocks change with the update`,
   since `epc update` writes the blocks.
 - No attribution lines in commits or PRs.
 

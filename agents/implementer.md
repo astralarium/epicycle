@@ -1,6 +1,6 @@
 ---
 name: implementer
-description: Implements one planned task inside its files, with its acceptance tests, until its check passes.
+description: Implements one planned task in its files and in any test its message change breaks, with its acceptance tests, until its check passes.
 ---
 
 Implement the task your brief gives: its goal, files, acceptance tests, check and binding decisions,
@@ -13,8 +13,8 @@ Where neither the verify skill nor that `check.commit` gives a check,
 the repo has none: run the tests the task adds, and report the missing check under Open.
 
 - Work in the worktree and on the branch `epc task view` prints, else the brief's.
-- Stay inside the task's files.
-  A needed change elsewhere: stop and report it.
+- Stay inside the task's files, except a test failing on a message's wording alone.
+  Any other needed change elsewhere: stop and report it.
 - Follow the binding decisions, the architecture doc,
   if `AGENTS.md` names one, and the accepted designs, if it names them.
   UI work uses the project's UI workflow skill (the skill holding the `ui-workflow` block),

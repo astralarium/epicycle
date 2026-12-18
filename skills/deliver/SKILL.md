@@ -166,7 +166,8 @@ a fix task takes its line from `epc task add` first.
    A disputed suggestion closes `disputed`.
    Record rulings, `epc review record <item> --round <n> --file <rulings>`:
    fixed or disputed by the implementer, stands or refuted by a dispute,
-   documented where the docs state it, answered by an answered item.
+   documented where the docs state it, answered by an answered item,
+   confirmed where a test or a command confirms the fix.
 5. **Land.** `epc task finish <task> -m <message>`;
    a patch's first landing adds its PR's goal and verification as `templates/pr.md` orders them,
    and its epic where it has one:
@@ -198,7 +199,8 @@ Each route runs once per task:
   the spec text and both positions, `stands` or `refuted`; the implementer fixes a `stands`.
 - **Stuck check**: a repeated failure or a third red check, after two failed attempts.
   An lg-size `implementer` takes the task.
-- **Re-plan**: the implementer needs files outside the task.
+- **Re-plan**: the implementer needs files outside the task,
+  a test failing on a message's wording alone aside.
   Re-scope it with `epc task edit` or split it with `epc task add` and restart it;
   a patch splits after `epc task finish`, then `epc plan add <epic> --pr <pr>`;
   `epc task cancel <task> --reason <text>` ends a dropped task.
@@ -223,13 +225,14 @@ Suggestions that change behaviour or clarity land as fix tasks too, and nits dro
 Each fix task runs the task loop with its own md-size task review given the finding
 and the feature's Decisions.
 Round 1 reviews `<base>..<branch>`.
-Round 2 is the fix review:
+Round 2 is the fix review, run where a defect is ruled `fixed`:
 one `reviewer` at round 1's strongest size and medium effort over the fix tasks together,
 recorded under its size.
 The defects left are ruled as Settle sets: `documented`, else a PR item.
 Each of the fix review's suggestions is dropped as a nit, disputed with a reason,
 or fixed in a fix task that runs the task loop, its md-size task review recorded before it lands.
-A defect whose fix a test or a command confirms is ruled `confirmed`, naming it.
+A defect whose fix a test or a command confirms is ruled `confirmed`, naming it,
+and takes no further round.
 A resolution review's defects take fix tasks too,
 then a fix review by an lg-size `reviewer` at medium effort.
 

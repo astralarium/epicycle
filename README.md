@@ -16,7 +16,7 @@ and the `epc` command that keeps the bookkeeping.
 - Each task gets its own worktree and its own review before it lands,
   so parallel work stays apart and each change meets a reviewer.
 - Every commit runs the repo's check, one at a time per machine, so agents never pile up load.
-- The guard keeps agents from skipping hooks, force-pushing or merging;
+- The hooks and the guard keep agents from skipping hooks, force-pushing or merging;
   you alone merge.
 - Agents act on GitHub as your app, so their issues, PRs and commits show who wrote them.
 
@@ -59,4 +59,4 @@ so GitHub notifies you of assignments and review requests.
 
 - Run bare `epc` for the commands; `epc <command> -h` prints a command's usage.
 - `DEVELOPMENT.md` serves contributors to the kit.
-- The code is open: skills in `skills/`, agents in `agents/`, the launcher in `bin/epc`.
+- The code is open: skills in `skills/`, agents in `agents/`, the `epc` command in `bin/epc`.
