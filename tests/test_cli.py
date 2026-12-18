@@ -34,6 +34,8 @@ class HelpTest(unittest.TestCase):
             for parser in every_parser(cli.parser()):
                 with self.subTest(command=parser.prog, width=width):
                     self.assertTrue(parser.format_help())
+                    for action in parser._actions:
+                        self.assertNotRegex(action.metavar or "", r"[()]")
 
     def test_epc_h_and_epc_help_exit_0_and_print_a_row_per_command(self):
         rows = cli.rows(cli.parser())
@@ -52,11 +54,22 @@ class HelpTest(unittest.TestCase):
                     self.assertTrue(run.stdout.startswith(f"usage: epc {' '.join(words)} "), run.stdout)
 
     def test_a_command_defined_with_a_blank_summary_or_description_fails_the_parsers_build(self):
-        commands = argparse.ArgumentParser(prog="epc").add_subparsers(parser_class=cli.Command)
+        commands = argparse.ArgumentParser(prog="epc").add_subparsers(parser_class=cli.Parser)
         for summary, description in (("", "Does it."), ("Does it", " \n")):
             with self.subTest(summary=summary, description=description):
                 with self.assertRaises(ValueError):
                     cli.add_command(commands, "it", summary, description)
+
+    def test_an_argument_defined_with_a_blank_help_fails_the_parsers_build(self):
+        commands = argparse.ArgumentParser(prog="epc").add_subparsers(parser_class=cli.Parser)
+        command = cli.add_command(commands, "it", "Does it", "Does it.")
+        group = command.exclusive()
+        for blank in ("", "  \n"):
+            with self.subTest(help=blank):
+                with self.assertRaises(ValueError):
+                    command.argument("--a", help=blank)
+                with self.assertRaises(ValueError):
+                    group.argument("--b", help=blank)
 
 
 if __name__ == "__main__":

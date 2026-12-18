@@ -15,7 +15,6 @@ SETUP = """Print the folder's state and the questions, each with its default and
 {"dir": <dir>, "move": {<entry>: <path>}, "repos": {<name>: {"url": <url>,
 "adopt": false | <epicycle.json keys>, "skip_setup": true}}}; defaults: dir here,
 adopt {} where the repo can, each entry stays; skip_setup commits checkout.setup unrun.
---plan prints --apply's steps and command.
 Plain setup and --plan write nothing and stop on a missing prerequisite.
 --apply builds the workspace, adds and moves what the answers name,
 then names the session's restart;
@@ -27,18 +26,13 @@ naming --plan, and, like --end, a missing Python 3.9+ or gh login or agents' app
 it refuses an adopted repo outside the app's installation.
 Each mode stops at a repo holding several open adoption issues, one GitHub leaves unread,
 or one it converts or adds by URL holding an open adoption issue.
---end <repo> ends that repo's adoption and closes its issue as not planned;
-it refuses a repo whose PR merged, and one holding no open adoption issue."""
-INIT = """Build an empty workspace in <dir> (default: here), pinned at the newest release."""
-CLONE = """Clone each repo to `main/<name>` in <dir> (default, for one URL: its name).
-A rerun keeps them.
---fork clones the user's fork of each <url>, as epc repo add --fork does."""
-CONVERT = """Convert the checkout holding <path> (default: here) in place, or gather several into <dir>.
---worktrees moves linked worktrees in as features; --dry-run prints the plan,
-each refusal with its fix."""
+--end refuses a repo whose PR merged, and one holding no open adoption issue."""
+INIT = """Build an empty workspace pinned at the newest release."""
+CLONE = """Clone each repo to `main/<name>` in --dir.
+A rerun keeps them."""
+CONVERT = """Convert the checkout holding a path in place, or gather several into --dir."""
 REPO_ADD = """Clone each repo to `main/<name>` and list it in the workspace.
---fork clones the user's fork of each <url> as origin and lists <url> as upstream:
-it makes the fork where the user holds none,
+--fork makes the fork where the user holds none,
 waits up to five minutes until GitHub serves each fork and turns its issues on,
 each with the user's token.
 A fork it makes starts with its Actions off: it prints where to turn them on.
@@ -50,54 +44,50 @@ remove merged feature folders and refresh their epics' lists and status, closing
 On the host it writes nothing else: it names each task line, PR, base, issue,
 assignment or epic's lists that differs, with its fix.
 A primary checkout's marked block that differs from the kit it pins fails, naming the fix."""
-INSTALL = """In a checkout: pin <version> (default: the pin, else the workspace's), fill the marked blocks,
+INSTALL = """In a checkout: pin the version, fill the marked blocks,
 add the conventions block to `AGENTS.md` and `@AGENTS.md` to `CLAUDE.md`, creating each,
 write the hook shims; a task worktree of a repo new to the kit gains `epicycle.json`.
 Elsewhere: pin the workspace, write its harness.
 A repo's files: the kit's `DEVELOPMENT.md`, The consumer interface."""
-UPDATE = """Move the pin to <version> (default: the newest release) and print the release notes since;
+UPDATE = """Move the pin to the version and print the release notes since;
 make their edits in the same change."""
 DOCTOR = """Doctor names each missing or stale piece of the workspace, the primary checkouts, the agents' app,
 the host settings of adopted repos and forks, an origin that is no fork of its upstream,
 and a check lock that refuses; it writes nothing in the workspace or on the host.
---fix prints each change bringing the host settings to the kit's and asks before applying them;
---yes applies them unasked, and without a terminal --fix needs --yes.
+--fix asks before applying each change; --yes applies them unasked,
+and without a terminal --fix needs --yes.
 The user runs --fix, which refuses in an agent session."""
-WORKTREE_ADD = """Add the feature worktree `<branch folder>/<repo>`,
-other repos joining as peers (default: all; --peers names them).
-An <item>, an open feature issue, gives the branch its title names in its repo.
+WORKTREE_ADD = """Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers.
 A local branch is taken as it is; a new one, named `<type>/<slug>` with a commit type,
-starts at --base (default: the feature issue's Base line, else origin's default branch).
+starts at --base.
 In a repo listing upstream, a new branch based on origin's default branch starts at upstream's.
---take takes over a branch origin holds and the workspace lacks:
-it creates the branch from origin's,
+--take creates the branch from origin's,
 fast-forwards a local one origin's is ahead of and refuses one diverged from it.
 With the agents' app, the feature issue's Owner line names the bot owning the feature:
 add writes it where the issue holds none and refuses another bot's feature; --take rewrites it."""
-WORKTREE_MERGE = """Land a checked merge of <base> (default: the PR's base, else the feature's) in a task folder;
+WORKTREE_MERGE = """Land a checked merge of <base> in a task folder;
 on a conflict, commit the resolution and rerun with --continue, or drop it with --abort.
 It takes origin's branch, commits and pushes as finish does, then removes the task folder;
 a failure keeps it, a move of origin's branch naming the redo.
-A rerun pushes a landed merge origin lacks.
-Check runs check.merge in each feature worktree of <branch> (default: each repo's),
+A rerun pushes a landed merge origin lacks."""
+WORKTREE_CHECK = """Run check.merge in each feature worktree of <branch>,
 clean and on it, recording its head."""
 WORKTREE_REMOVE = """Remove each feature folder, or the task folder, with its peers and branch,
 a patch's `<repo>#0.1` taking its <branch>; a task yet to land has its line set back to Planned.
 Refuses uncommitted work, and unmerged commits unless its PR closed unmerged."""
-TASK = """Add lists a Planned task after --after's, else the last, with --file's section; edit rewrites it.
-Block sets its line `Blocked by <item>`; unblock clears it.
-View prints its line, waits, section, base, worktree, branch, range since its last review round,
-rulings and Decisions of its feature and epic; a checked task's commit;
-a patch's PR and the Decisions of the epic the PR names.
-Start adds `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>`
+TASK_ADD = """Add a Planned task after the --after task, else last."""
+TASK_EDIT = """Rewrite the task's title and section."""
+TASK_BLOCK = """Set the task's line `Blocked by <item>`."""
+TASK_UNBLOCK = """Clear the task's `Blocked by` line."""
+TASK_START = """Add `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>`
 from the head of the branch its issue's title names, its line In progress;
 a Planned task waits until each task its section's `- **Waits for**:` names has a checked line,
 and its feature branch holds the work of each, where its stack's branches hold it.
 With the agents' app, start refuses a feature whose Owner line names another bot,
-and refuses a task In progress whose task branch the workspace lacks;
---take starts it from the branch's head, its line as it stands.
-Finish fast-forwards the branch to origin's and lands the task
-as one checked commit of <message> with `Task: <task>`:
+and refuses a task In progress whose task branch the workspace lacks.
+A patch's `<repo>#0.1` takes its <branch>."""
+TASK_FINISH = """Fast-forward the branch to origin's and land the task
+as one checked commit with `Task: <task>`:
 it pushes the commit to origin's branch before the local branch moves,
 then checks its line, opens the feature's draft PR and removes the task folder;
 for a landed task it lands nothing and redoes those steps left undone.
@@ -107,29 +97,36 @@ With the agents' app, the commit's author is its bot
 and a push to github.com carries its token over HTTPS;
 in an agent session (EPICYCLE_AGENT) without it,
 finish lands locally, push and host steps wait, and it exits 1.
-Cancel drops the task folder and branch with their work and strikes its line,
-`Cancelled: <reason>`.
 A patch's `<repo>#0.1` takes its <branch>.
 Its first finish opens its PR with --file's sections, as pr body writes them,
-and --epic's Epic line; its cancel drops the patch,
+and --epic's Epic line."""
+TASK_CANCEL = """Drop the task folder and branch with their work and strike its line,
+`Cancelled: <reason>`.
+A patch's `<repo>#0.1` takes its <branch>; its cancel drops the patch,
 commenting the reason on its PR closed unmerged."""
+TASK_VIEW = """Print the task's line, waits, section, base, worktree, branch,
+range since its last review round, rulings and Decisions of its feature and epic;
+a checked task's commit; a patch's PR and the Decisions of the epic the PR names.
+A patch's `<repo>#0.1` takes its <branch>."""
 WORKTREE_LIST = """Print each feature folder's branch, last landed task,
 commits ahead of its base and open PR by a core author; then the checkouts in trouble."""
 WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues, or to the --pr PRs.
 Prints a line per change, each author it names labelled with its trust level,
 runs epc sync after a merge, then `since <time>` for the next watch's --since."""
-VIEW = """Print <item> with its comments and reviews, each author labelled with its trust level:
+VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
 core (the user, writers and bots of their apps),
 team (the repo's other members and collaborators) or community (everyone else);
 team and community text is fenced."""
-NEEDS = """Each takes -R <owner>/<repo>.
+NEEDS = """Raise an item on {noun} for the user, or check one off.
+Takes --ask <name> with <text>, with --assign or without; --assign alone;
+or --done <name>, with an <answer> as <text> and a --topic.
 --ask lists `- [ ] **<name>.** <text>` under Needs attention, each further line a sub-bullet,
 and leaves the assignment; a ready PR returns to draft, assigned to the user.
 --assign assigns the user where Needs attention holds an unchecked item.
 --ask and --assign end with the item's epc watch.
 --done checks it, unassigning the user at the last; an <answer> first writes the Decision <name>,
-on a feature PR's issue.
-Decide writes `- **<name>.** <file's text>` under Decisions in place of <name>'s, else last,
+on a feature PR's issue."""
+DECIDE = """Write `- **<name>.** <file's text>` under Decisions in place of <name>'s, else last,
 in the <details> group --topic names where the Decisions hold some."""
 READY = """Mark the PR ready to merge, its issue In review, after #<base PR> where its base has an open PR,
 and request the user's review where another opened it; ends with its epc watch.
@@ -141,28 +138,31 @@ fetched where the workspace lacks it,
 no feature review or a last round holding a defect not ruled refuted, documented,
 answered or confirmed,
 or a later commit but a task its review clears or a clean base merge.
-Both write Review from the records, listing each finding ruled documented, with its reason:
-the feature review's, its tasks' reviews' and the epic review's whose reason names the PR;
-body the file's sections, Decisions by name as decide does, keeping the rest.
+{review}
 The user's approval before the merge is the host's review request."""
-REVIEW = """Record a round in one comment: a feature's on its PR; an epic's on its issue;
+BODY = """Write the PR's sections: Decisions by name as decide does, keeping the rest.
+{review}"""
+REVIEW_FROM_RECORDS = """Write Review from the records, listing each finding ruled documented, with its reason:
+the feature review's, its tasks' reviews' and the epic review's whose reason names the PR."""
+REVIEW_RECORD = """Record a round in one comment: a feature's on its PR; an epic's on its issue;
 a feature's task reviews all in one on its feature issue, each task's line `Review <n>`,
 a task's record moving to a further one where it would pass the host's limit.
---round <n> --file <rulings> rules on it by lines `F<n> <ruling>[: <reason>]`, each ruling fixed,
+Takes reviewer outputs (--xl, --lg, --md), each repeatable, or --check for a task.
+--round <n> --file <rulings> rules on a round by lines `F<n> <ruling>[: <reason>]`, each ruling fixed,
 disputed, stands, refuted, documented, answered or confirmed; documented takes a reason,
 an epic review's naming a PR; confirmed takes the test or command that confirms the fix.
---check <file> records a task's round of a tool's check on its head, holding no finding:
-the file's first line is the command, its output below; it takes no reviewer output
-and refuses a task whose record holds a reviewer's round.
+--check records a task's round of a tool's check on its head, holding no finding;
+it takes no reviewer output and refuses a task whose record holds a reviewer's round.
 A reviewer output's findings open `F<n> defect` or `F<n> suggestion`
 and end `Defects: n, suggestions: m`; refuted, documented, answered and confirmed pass a defect.
 A round on the head of the last round, one defect ruled fixed and each other a passing ruling,
-confirms the fixes.
-View prints the range since the last round, rulings and Decisions."""
-PLAN = """Post each file (title line, blank line, body) in order
+confirms the fixes."""
+REVIEW_VIEW = """Print the range since the last round, rulings and Decisions."""
+PLAN_ADD = """Post each file (title line, blank line, body) in order
 as a feature issue of the repo its task ids <repo>#N.<k> name, else the epic's repo:
 in that repo's milestone of the epic, typed Feature where offered,
 as the epic's last sub-issue or ahead of --before, with an Epic line.
+Takes an <epic> or --backlog, and files or --pr.
 The issue's number fills its task ids and a later file's Base naming its branch in that repo.
 Refuses, before any post, each file it can't post, naming the file and the fix;
 a branch is `<type>/<slug>`.
@@ -170,18 +170,20 @@ a branch is `<type>/<slug>`.
 --pr opens the feature issue of a patch's open PR,
 its task `<repo>#<n>.1` checked at the landed commit, holding the PR's Decisions;
 the PR gains its Closes line and drops its Decisions.
-Rerun to finish a failed post.
-Move places a feature as add does, status Todo (Backlog in a Backlog epic),
-its Base the repo's base branch outside its own epic, then refreshes each epic it leaves or joins;
+Rerun to finish a failed post."""
+PLAN_MOVE = """Place a feature as add does, status Todo (Backlog in a Backlog epic),
+its Base the repo's base branch outside its own epic, then refresh each epic it leaves or joins;
 within its own epic a status of In progress or In review stays.
-Cancel makes --backlog's edits, comments <text>,
-drops its local worktrees and branch and closes it as not planned.
-A cancel, or a move to the backlog or another epic,
+Takes --epic, with --before, or --backlog.
+A move to the backlog or another epic
 refuses while a feature outside that epic has a Base naming this one, naming that feature's move,
 its Base then the default branch.
-Move keeps each feature after the one its Base names,
-and refuses a local worktree or an open PR where the Base or the epic changes;
-cancel refuses an open PR."""
+It keeps each feature after the one its Base names,
+and refuses a local worktree or an open PR where the Base or the epic changes."""
+PLAN_CANCEL = """Make --backlog's edits, comment the reason,
+drop the feature's local worktrees and branch and close it as not planned.
+It refuses while a feature outside its epic has a Base naming it, naming that feature's move,
+its Base then the default branch, and refuses an open PR."""
 EPIC_REFRESH = """Rewrite the epic's lists, its features with their PRs and its milestones' other open issues,
 and its status: In progress at a first task, Backlog features Todo; Done, closing it,
 once all merged."""
@@ -208,21 +210,20 @@ the harness's built-in table with the workspace's models overrides;
 an entry is a name the harness takes at launch, an alias for Claude Code,
 and Codex loads the table once its harness runs `epc agent env`.
 A models field breaking its schema warns on stderr and leaves the built-in table."""
-CHECK = """Run check.commit, with --merge check.merge, of the checkout holding the current directory,
+CHECK = """Run check.commit of the checkout holding the current directory,
 from its root, in the machine's check turn: of its own epicycle.json,
 else of the workspace's entry for its repo.
 A failing check, or a refusal by the lock, exits 1; a checkout holding no check warns.
 It refuses outside a git checkout, and in one outside a workspace holding no epicycle.json."""
-HOOK = """Run the kit's git hook <name>; the hook shims call it."""
-GUARD = """Judge an agent's command from its pre-command hook: exit 0 allows it,
-2 blocks it with the reason on stderr.
---cwd takes <command> as one quoted argument; split words block.
+HOOK = """Run the kit's git hook; the hook shims call it."""
+GUARD = """Judge an agent's command from its pre-command hook, read from the PreToolUse payload
+on stdin or given with --cwd: exit 0 allows it, 2 blocks it with the reason on stderr.
+With --cwd, <command> is one quoted argument; split words block.
 A command's target is a literal cd, pushd or git -C ahead of it, else the session's directory;
 a target outside every workspace passes, but for a linked worktree of a workspace's repo,
 and an unresolved target is guarded.
 A workspace whose epicycle.json or pin fails passes every command
 with a warning; the guard failing to run blocks."""
-NEEDS_RULE = "Takes one of --ask, --assign and --done.\n"
 CLOSING = "\n\n".join((
     """An <item> is <n>, <owner>/<repo>#<n> or its URL, on GitHub.
 A <task> is `<repo>#<n>.<k>`: task `<k>` of the repo's feature issue `<n>`.
@@ -262,12 +263,14 @@ USAGE_NOTE = ("  Bare epc lists the commands; epc <command> -h, its usage and de
             " --kit runs that release.")
 
 
+
 class Formatter(argparse.RawDescriptionHelpFormatter):
     """Prints a description with its line breaks as written."""
 
 
 class Parser(argparse.ArgumentParser):
-    children: Optional[dict[str, Command]] = None
+    children: Optional[dict[str, Parser]] = None
+    summary: str = ""
 
     def error(self, message: str) -> Any:
         print(f"{self.prog}: {message}; {self.prog} -h prints its usage", file=sys.stderr)
@@ -286,39 +289,63 @@ class Parser(argparse.ArgumentParser):
             self._intermixed = False
 
 
-class Command(Parser):
-    summary: str
-
-    def __init__(self, *, summary: str, description: str, **options: Any) -> None:
-        if not summary.strip():
-            raise ValueError("a command's summary is blank")
-        if not description.strip():
-            raise ValueError(f"the description of `{summary}` is blank")
-        super().__init__(description=description, **options)
-        self.summary = summary
-
-
 class Root(Parser):
 
     def format_help(self) -> str:
         return "\n".join([USAGE, USAGE_NOTE, "", rows(self), "", CLOSING, ""])
 
 
-def add_command(parent: argparse._SubParsersAction[Command], name: str, summary: str, description: str,
+def nonblank(text: str, what: str) -> str:
+    if not text.strip():
+        raise ValueError(f"{what} has no text")
+    return text
+
+
+class Exclusive:
+    """A mutually exclusive group of a command."""
+
+    def __init__(self, group: argparse._MutuallyExclusiveGroup) -> None:
+        self._group = group
+
+    def argument(self, *names: str, help: str, **options: Any) -> None:
+        self._group.add_argument(*names, help=nonblank(help, f"the help of {names[0]}"), **options)
+
+
+class Command:
+    """A command's parser, offering `argument` in place of argparse's `add_argument`."""
+
+    def __init__(self, parser: Parser) -> None:
+        self._parser = parser
+
+    def argument(self, *names: str, help: str, **options: Any) -> None:
+        self._parser.add_argument(*names, help=nonblank(help, f"the help of {names[0]}"), **options)
+
+    def subcommands(self, **options: Any) -> argparse._SubParsersAction[Parser]:
+        """Adds the command's own commands; the parser's `children` lists them."""
+        inside = self._parser.add_subparsers(**options)
+        self._parser.children = inside.choices
+        return inside
+
+    def exclusive(self, *, required: bool = False) -> Exclusive:
+        return Exclusive(self._parser.add_mutually_exclusive_group(required=required))
+
+
+def add_command(parent: argparse._SubParsersAction[Parser], name: str, summary: str, description: str,
                 **options: Any) -> Command:
     """options pass to argparse's parser."""
     options = {"formatter_class": Formatter, **options}
-    return parent.add_parser(name, help=summary, summary=summary, description=description, **options)
+    parser = parent.add_parser(name, help=nonblank(summary, f"the summary of {name}"),
+                               description=nonblank(description, f"the description of {name}"), **options)
+    parser.summary = summary
+    return Command(parser)
 
 
-def add_group(parent: argparse._SubParsersAction[Command], name: str, summary: str,
-              **options: Any) -> argparse._SubParsersAction[Command]:
+def add_group(parent: argparse._SubParsersAction[Parser], name: str, summary: str,
+              **options: Any) -> argparse._SubParsersAction[Parser]:
     """Returns the group's commands' parent."""
     group = add_command(parent, name, summary, summary, **options)
-    inside = group.add_subparsers(dest="action", required=True, metavar="<command>", title="commands",
-                                  parser_class=Command)
-    group.children = inside.choices
-    return inside
+    return group.subcommands(dest="action", required=True, metavar="<command>", title="commands",
+                             parser_class=Parser)
 
 
 def since_time(text: str) -> Any:
@@ -329,177 +356,208 @@ def since_time(text: str) -> Any:
         raise argparse.ArgumentTypeError(f"{text!r} is no ISO 8601 time") from None
 
 
-def repo_option(command: Command) -> None:
-    command.add_argument("-R", "--repo", metavar="<owner>/<repo>")
+def repo_option(command: Command, help: str) -> None:
+    command.argument("-R", "--repo", metavar="<owner>/<repo>", help=help)
 
 
 def parser() -> Root:
     root = Root(prog="epc")
-    top = root.add_subparsers(dest="command", required=True, metavar="<command>", parser_class=Command)
+    top = root.add_subparsers(dest="command", required=True, metavar="<command>", parser_class=Parser)
     root.children = top.choices
     command = add_command(top, "setup", "Set up a folder as an epicycle workspace", SETUP)
-    mode = command.add_mutually_exclusive_group()
-    mode.add_argument("--plan", action="store_true")
-    mode.add_argument("--apply", action="store_true")
-    mode.add_argument("--end", metavar="<repo>")
-    add_command(top, "init", "Initialize an empty workspace", INIT).add_argument(
-        "dir", nargs="?", metavar="<dir>")
+    mode = command.exclusive()
+    mode.argument("--plan", action="store_true", help="print the steps and command --apply runs")
+    mode.argument("--apply", action="store_true", help="build the workspace from the answers on stdin")
+    mode.argument("--end", metavar="<repo>",
+                  help="end the repo's adoption and close its issue as not planned")
+    add_command(top, "init", "Initialize an empty workspace", INIT).argument(
+        "dir", nargs="?", metavar="<dir>", help="the workspace's folder; default: here")
     command = add_command(top, "clone", "Clone git repos into a new workspace", CLONE)
-    command.add_argument("urls", nargs="+", metavar="[<name>=]<url>")
-    command.add_argument("--dir", metavar="<dir>")
-    command.add_argument("--fork", action="store_true")
+    command.argument("urls", nargs="+", metavar="[<name>=]<url>",
+                     help="a repo's git URL, with the name of its folder where it differs from the URL's")
+    command.argument("--dir", metavar="<dir>", help="the workspace's folder; default, for one URL: its name")
+    command.argument("--fork", action="store_true",
+                     help="clone the user's fork of each URL, as `repo add --fork` does")
     command = add_command(top, "convert", "Convert a checkout, or several, into a workspace", CONVERT)
-    command.add_argument("paths", nargs="*", metavar="[<name>=]<path>")
-    command.add_argument("--dir", metavar="<dir>")
-    command.add_argument("--worktrees", action="store_true")
-    command.add_argument("--dry-run", action="store_true")
+    command.argument("paths", nargs="*", metavar="[<name>=]<path>",
+                     help="a path in a checkout, with the name of its repo; default: here")
+    command.argument("--dir", metavar="<dir>", help="the workspace's folder, where several checkouts gather")
+    command.argument("--worktrees", action="store_true", help="move linked worktrees in as features")
+    command.argument("--dry-run", action="store_true", help="print the plan, each refusal with its fix")
     actions = add_group(top, "repo", "Manage the workspace's repos")
     command = add_command(actions, "add", "Add repos to the workspace", REPO_ADD)
-    command.add_argument("urls", nargs="+", metavar="[<name>=]<url>")
-    command.add_argument("--fork", action="store_true")
+    command.argument("urls", nargs="+", metavar="[<name>=]<url>",
+                     help="a repo's git URL, with the name of its folder where it differs from the URL's")
+    command.argument("--fork", action="store_true",
+                     help="clone the user's fork of each URL as origin and list the URL as upstream")
     add_command(top, "sync", "Sync the workspace", SYNC)
-    for name, summary, text in (("install", "Install the epicycle workflow", INSTALL),
-                                ("update", "Update the epicycle workflow", UPDATE)):
-        add_command(top, name, summary, text).add_argument("version", nargs="?", metavar="<version>")
+    command = add_command(top, "install", "Install the epicycle workflow", INSTALL)
+    command.argument("version", nargs="?", metavar="<version>",
+                     help="a release; default: the pin, else the workspace's")
+    command = add_command(top, "update", "Update the epicycle workflow", UPDATE)
+    command.argument("version", nargs="?", metavar="<version>", help="a release; default: the newest")
     command = add_command(top, "doctor", "Check the setup; --fix applies the host settings", DOCTOR,
                           allow_abbrev=False)
-    command.add_argument("--fix", action="store_true")
-    command.add_argument("--yes", action="store_true")
+    command.argument("--fix", action="store_true",
+                     help="print each change bringing the host settings to the kit's")
+    command.argument("--yes", action="store_true", help="apply the changes of --fix unasked")
     actions = add_group(top, "worktree", "Feature worktrees")
     command = add_command(actions, "add", "Start a feature worktree", WORKTREE_ADD)
-    command.add_argument("branch", metavar="<item>|<branch>")
-    command.add_argument("--base", metavar="<ref>")
-    command.add_argument("--repo", dest="repos", action="append", default=[], metavar="<name>")
-    command.add_argument("--peers", metavar="<name>,…|none")
-    command.add_argument("--take", action="store_true")
+    command.argument("branch", metavar="<item>|<branch>",
+                     help="an open feature issue, whose title names the branch in the issue's repo, or a branch")
+    command.argument("--base", metavar="<ref>",
+                     help="where a new branch starts; default: the feature issue's Base line, "
+                     "else origin's default branch")
+    command.argument("--repo", dest="repos", action="append", default=[], metavar="<name>",
+                     help="a repo holding the feature worktree; repeat or comma-separate; "
+                     "default: the repo holding the current directory")
+    command.argument("--peers", metavar="<name>,…|none", help="the repos joining as peers; default: all")
+    command.argument("--take", action="store_true",
+                     help="take over a branch origin holds and the workspace lacks")
     command = add_command(actions, "merge", "Merge the base into the worktree", WORKTREE_MERGE)
-    mode = command.add_mutually_exclusive_group()
-    mode.add_argument("--continue", dest="resume", action="store_true")
-    mode.add_argument("--abort", action="store_true")
-    command.add_argument("branch", metavar="<branch>")
-    command.add_argument("base", nargs="?", metavar="<base>")
-    command.add_argument("--repo", dest="repos", action="append", default=[], metavar="<name>")
-    command = add_command(actions, "check", "Run the merge check and record its head", WORKTREE_MERGE)
-    command.add_argument("branch", metavar="<branch>")
-    command.add_argument("--repo", dest="repos", action="append", default=[], metavar="<name>")
-    add_command(actions, "remove", "Remove a worktree", WORKTREE_REMOVE).add_argument(
-        "names", nargs="+", metavar="<branch>|<task>")
+    mode = command.exclusive()
+    mode.argument("--continue", dest="resume", action="store_true",
+                  help="resume the merge after committing a conflict's resolution")
+    mode.argument("--abort", action="store_true", help="drop the merge")
+    command.argument("branch", metavar="<branch>", help="the feature branch")
+    command.argument("base", nargs="?", metavar="<base>",
+                     help="the branch to merge; default: the PR's base, else the feature's")
+    command.argument("--repo", dest="repos", action="append", default=[], metavar="<name>",
+                     help="the repo to merge in; default: the repo holding the current directory")
+    command = add_command(actions, "check", "Run the merge check and record its head", WORKTREE_CHECK)
+    command.argument("branch", metavar="<branch>", help="the feature branch")
+    command.argument("--repo", dest="repos", action="append", default=[], metavar="<name>",
+                     help="a repo to check; repeat or comma-separate; default: each repo of the feature")
+    add_command(actions, "remove", "Remove a worktree", WORKTREE_REMOVE).argument(
+        "names", nargs="+", metavar="<branch>|<task>",
+        help="a feature branch, or a task and then its branch where the task is a patch's")
     add_command(actions, "list", "List features and their state", WORKTREE_LIST)
     actions = add_group(top, "task", "Tasks of a feature issue")
-    command = add_command(actions, "add", "Add a task to a feature issue", TASK)
-    command.add_argument("feature", metavar="<item>|<branch>")
-    command.add_argument("--after", metavar="<task>")
-    command.add_argument("--title", required=True, metavar="<title>")
-    command.add_argument("--file", metavar="<section>")
-    command = add_command(actions, "edit", "Edit a task's title and section", TASK)
-    command.add_argument("task", metavar="<task>")
-    command.add_argument("--title", metavar="<title>")
-    command.add_argument("--file", metavar="<section>")
-    command = add_command(actions, "block", "Block a task on an issue", TASK)
-    command.add_argument("task", metavar="<task>")
-    command.add_argument("item", metavar="<item>")
-    add_command(actions, "unblock", "Unblock a task", TASK).add_argument("task", metavar="<task>")
-    command = add_command(actions, "start", "Start a task worktree", TASK)
-    command.add_argument("task", metavar="<task>")
-    command.add_argument("branch", nargs="?", metavar="<branch>")
-    command.add_argument("--take", action="store_true")
-    command = add_command(actions, "finish", "Land a task onto the feature", TASK)
-    command.add_argument("task", metavar="<task>")
-    command.add_argument("branch", nargs="?", metavar="<branch>")
-    command.add_argument("-m", "--message", metavar="<message>")
-    command.add_argument("--file", metavar="<sections>")
-    command.add_argument("--epic", metavar="<item>")
-    command = add_command(actions, "cancel", "Cancel a task", TASK)
-    command.add_argument("task", metavar="<task>")
-    command.add_argument("branch", nargs="?", metavar="<branch>")
-    command.add_argument("--reason", required=True, metavar="<text>")
-    command = add_command(actions, "view", "View a task's context", TASK)
-    command.add_argument("task", metavar="<task>")
-    command.add_argument("branch", nargs="?", metavar="<branch>")
+    task_help = "the task, `<repo>#<n>.<k>`"
+    branch_help = "the patch's branch, for a task `<repo>#0.1`"
+    command = add_command(actions, "add", "Add a task to a feature issue", TASK_ADD)
+    command.argument("feature", metavar="<item>|<branch>", help="the feature issue, or its branch")
+    command.argument("--after", metavar="<task>", help="the task the new one follows")
+    command.argument("--title", required=True, metavar="<title>", help="the task's title")
+    command.argument("--file", metavar="<section>", help="a file holding the task's section")
+    command = add_command(actions, "edit", "Edit a task's title and section", TASK_EDIT)
+    command.argument("task", metavar="<task>", help=task_help)
+    command.argument("--title", metavar="<title>", help="the task's new title")
+    command.argument("--file", metavar="<section>", help="a file holding the task's new section")
+    command = add_command(actions, "block", "Block a task on an issue", TASK_BLOCK)
+    command.argument("task", metavar="<task>", help=task_help)
+    command.argument("item", metavar="<item>", help="the issue the task waits on")
+    add_command(actions, "unblock", "Unblock a task", TASK_UNBLOCK).argument(
+        "task", metavar="<task>", help=task_help)
+    command = add_command(actions, "start", "Start a task worktree", TASK_START)
+    command.argument("task", metavar="<task>", help=task_help)
+    command.argument("branch", nargs="?", metavar="<branch>", help=branch_help)
+    command.argument("--take", action="store_true",
+                     help="start from the branch's head, the task's line as it stands")
+    command = add_command(actions, "finish", "Land a task onto the feature", TASK_FINISH)
+    command.argument("task", metavar="<task>", help=task_help)
+    command.argument("branch", nargs="?", metavar="<branch>", help=branch_help)
+    command.argument("-m", "--message", metavar="<message>", help="the landed commit's message")
+    command.argument("--file", metavar="<sections>", help="a file holding the sections of a patch's PR")
+    command.argument("--epic", metavar="<item>", help="the epic named by a patch's Epic line")
+    command = add_command(actions, "cancel", "Cancel a task", TASK_CANCEL)
+    command.argument("task", metavar="<task>", help=task_help)
+    command.argument("branch", nargs="?", metavar="<branch>", help=branch_help)
+    command.argument("--reason", required=True, metavar="<text>", help="why the task is cancelled")
+    command = add_command(actions, "view", "View a task's context", TASK_VIEW)
+    command.argument("task", metavar="<task>", help=task_help)
+    command.argument("branch", nargs="?", metavar="<branch>", help=branch_help)
     command = add_command(top, "watch", "Wait for changes on the git host", WATCH)
-    command.add_argument("--pr", dest="prs", nargs="+", action="extend", default=[], metavar="<item>")
-    repo_option(command)
-    command.add_argument("--since", type=since_time, metavar="<time>")
+    command.argument("--pr", dest="prs", nargs="+", action="extend", default=[], metavar="<item>",
+                     help="a PR to watch in place of the workspace's repos")
+    repo_option(command, "the repo to watch")
+    command.argument("--since", type=since_time, metavar="<time>", help="an ISO 8601 time after which changes count; "
+                     "default: the host's time at its first answer")
     pr = add_group(top, "pr", "Pull requests on the git host")
     issue = add_group(top, "issue", "Issues on the git host")
-    for actions, noun in ((pr, "a PR"), (issue, "an issue")):
-        command = add_command(actions, "view", f"View {noun}", VIEW)
-        command.add_argument("item", metavar="<item>")
-        repo_option(command)
-        command = add_command(actions, "needs", "Raise an item for the user", NEEDS_RULE + NEEDS)
-        command.add_argument("item", metavar="<item>")
-        command.add_argument("text", nargs="?", metavar="<text>")
-        command.add_argument("--ask", metavar="<name>")
-        command.add_argument("--done", metavar="<name>")
-        command.add_argument("--assign", action="store_true")
-        command.add_argument("--topic", metavar="<topic>")
-        repo_option(command)
-    command = add_command(issue, "decide", "Record a Decision", NEEDS)
-    command.add_argument("item", metavar="<item>")
-    command.add_argument("name", metavar="<name>")
-    command.add_argument("--file", required=True, metavar="<file>")
-    command.add_argument("--topic", metavar="<topic>")
-    repo_option(command)
-    command = add_command(pr, "body", "Write a PR's sections", READY)
-    command.add_argument("item", metavar="<item>")
-    command.add_argument("--file", required=True, metavar="<sections>")
-    command.add_argument("--topic", metavar="<topic>")
-    repo_option(command)
-    command = add_command(pr, "ready", "Mark a PR ready to merge", READY)
-    command.add_argument("item", metavar="<item>")
-    repo_option(command)
+    for actions, noun, kind in ((pr, "a PR", "PR"), (issue, "an issue", "issue")):
+        command = add_command(actions, "view", f"View {noun}", VIEW.format(noun=noun, reviews=" and reviews" if kind == "PR" else ""))
+        command.argument("item", metavar="<item>", help=f"the {kind}")
+        repo_option(command, f"the {kind}'s repo")
+        command = add_command(actions, "needs", "Raise an item for the user", NEEDS.format(noun=noun))
+        command.argument("item", metavar="<item>", help=f"the {kind}")
+        command.argument("text", nargs="?", metavar="<text>", help="an item's text, or the answer of --done")
+        command.argument("--ask", metavar="<name>", help="the name of an item to list under Needs attention")
+        command.argument("--done", metavar="<name>", help="the name of an item to check")
+        command.argument("--assign", action="store_true", help="assign the user")
+        command.argument("--topic", metavar="<topic>", help="the <details> group of the Decisions")
+        repo_option(command, f"the {kind}'s repo")
+    command = add_command(issue, "decide", "Record a Decision", DECIDE)
+    command.argument("item", metavar="<item>", help="the issue")
+    command.argument("name", metavar="<name>", help="the Decision's name")
+    command.argument("--file", required=True, metavar="<file>", help="a file holding the Decision's text")
+    command.argument("--topic", metavar="<topic>", help="the <details> group of the Decisions")
+    repo_option(command, "the issue's repo")
+    command = add_command(pr, "body", "Write a PR's sections", BODY.format(review=REVIEW_FROM_RECORDS))
+    command.argument("item", metavar="<item>", help="the PR")
+    command.argument("--file", required=True, metavar="<sections>", help="a file holding the PR's sections")
+    command.argument("--topic", metavar="<topic>", help="the <details> group of the Decisions")
+    repo_option(command, "the PR's repo")
+    command = add_command(pr, "ready", "Mark a PR ready to merge", READY.format(review=REVIEW_FROM_RECORDS))
+    command.argument("item", metavar="<item>", help="the PR")
+    repo_option(command, "the PR's repo")
     actions = add_group(top, "review", "Review rounds")
-    command = add_command(actions, "record", "Record a review round", REVIEW)
-    command.add_argument("item", metavar="<item>|<task>")
-    command.add_argument("branch", nargs="?", metavar="<branch>")
+    command = add_command(actions, "record", "Record a review round", REVIEW_RECORD)
+    command.argument("item", metavar="<item>|<task>", help="the PR, epic or feature issue, or a task")
+    command.argument("branch", nargs="?", metavar="<branch>", help="the patch's branch, for a task `<repo>#0.1`")
     for size in ("xl", "lg", "md"):
-        command.add_argument(f"--{size}", dest="outputs", action="append", default=[], metavar="<file>",
-                             type=lambda path, size=size: (size, path))
-    command.add_argument("--file", dest="files", action="append", default=[], metavar="<rulings>")
-    command.add_argument("--round", type=int, metavar="<n>")
-    command.add_argument("--check", metavar="<file>")
-    add_command(actions, "view", "View a review's context", REVIEW).add_argument("item", metavar="<item>")
+        command.argument(f"--{size}", dest="outputs", action="append", default=[], metavar="<file>",
+                         type=lambda path, size=size: (size, path),
+                         help=f"a file holding the {size}-size reviewer's output")
+    command.argument("--file", dest="files", action="append", default=[], metavar="<rulings>",
+                     help="a file of rulings on the round")
+    command.argument("--round", type=int, metavar="<n>", help="the round the rulings rule on")
+    command.argument("--check", metavar="<file>",
+                     help="a file holding the check's command on its first line, its output below")
+    add_command(actions, "view", "View a review's context", REVIEW_VIEW).argument(
+        "item", metavar="<item>", help="the PR, epic or feature issue")
     actions = add_group(top, "plan", "Plan feature issues")
-    command = add_command(actions, "add", "Post a plan's feature issues", PLAN)
-    command.add_argument("epic", nargs="?", metavar="<epic>")
-    command.add_argument("files", nargs="*", metavar="<file>")
-    command.add_argument("--before", metavar="<item>")
-    command.add_argument("--backlog", action="store_true")
-    command.add_argument("--pr", metavar="<pr>")
-    command = add_command(actions, "move", "Move a feature to an epic or the backlog", PLAN)
-    command.add_argument("item", metavar="<item>")
-    mode = command.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--epic", metavar="<epic>")
-    mode.add_argument("--backlog", action="store_true")
-    command.add_argument("--before", metavar="<item>")
-    command = add_command(actions, "cancel", "Cancel a feature", PLAN)
-    command.add_argument("item", metavar="<item>")
-    command.add_argument("--reason", required=True, metavar="<text>")
+    command = add_command(actions, "add", "Post a plan's feature issues", PLAN_ADD)
+    command.argument("epic", nargs="?", metavar="<epic>", help="the epic the features join")
+    command.argument("files", nargs="*", metavar="<file>", help="a file holding a feature issue")
+    command.argument("--before", metavar="<item>", help="the feature the new ones precede")
+    command.argument("--backlog", action="store_true", help="post to the backlog")
+    command.argument("--pr", metavar="<pr>", help="a patch's open PR")
+    command = add_command(actions, "move", "Move a feature to an epic or the backlog", PLAN_MOVE)
+    command.argument("item", metavar="<item>", help="the feature issue")
+    mode = command.exclusive(required=True)
+    mode.argument("--epic", metavar="<epic>", help="the epic to move the feature to")
+    mode.argument("--backlog", action="store_true", help="move the feature to the backlog")
+    command.argument("--before", metavar="<item>", help="the feature the moved one precedes")
+    command = add_command(actions, "cancel", "Cancel a feature", PLAN_CANCEL)
+    command.argument("item", metavar="<item>", help="the feature issue")
+    command.argument("--reason", required=True, metavar="<text>", help="why the feature is cancelled")
     actions = add_group(top, "epic", "Epics")
     command = add_command(actions, "refresh", "Update epic status", EPIC_REFRESH)
-    command.add_argument("item", metavar="<item>")
-    repo_option(command)
+    command.argument("item", metavar="<item>", help="the epic issue")
+    repo_option(command, "the epic's repo")
     actions = add_group(top, "agent", "The agents' app")
-    add_command(actions, "setup", "Set up the agents' app on GitHub", AGENT_SETUP).add_argument(
-        "name", nargs="?", metavar="<name>")
-    repo_option(add_command(actions, "token", "Print the token of the agents' app", AGENT_TOKEN))
+    add_command(actions, "setup", "Set up the agents' app on GitHub", AGENT_SETUP).argument(
+        "name", nargs="?", metavar="<name>", help="the name of another workspace or a cloud environment")
+    repo_option(add_command(actions, "token", "Print the token of the agents' app", AGENT_TOKEN),
+                "the repo to take the token for")
     add_command(actions, "env", "Print the agent session's environment", AGENT_ENV)
     command = add_command(top, "check", "Run the checkout's check in the check turn", CHECK)
-    command.add_argument("--merge", action="store_true")
+    command.argument("--merge", action="store_true", help="run check.merge in place of check.commit")
     add_command(top, "lock", "Run a command in the machine's check turn", launcher.LOCK_DESCRIPTION,
                 usage=launcher.LOCK_SYNOPSIS)
     command = add_command(top, "hook", "Run a git hook", HOOK)
-    command.add_argument("name", metavar="<name>")
-    command.add_argument("arguments", nargs="*", metavar="<git's arguments>")
+    command.argument("name", metavar="<name>", help="the hook's name")
+    command.argument("arguments", nargs="*", metavar="<git's arguments>", help="the arguments git passes the hook")
     command = add_command(top, "guard", "Judge an agent's command", GUARD)
-    command.add_argument("--cwd", metavar="<dir>")
-    command.add_argument("command", nargs="*", metavar="<command>")
+    command.argument("--cwd", metavar="<dir>", help="the directory the command runs in")
+    command.argument("command", nargs="*", metavar="<command>", help="the command to judge")
     return root
 
 
-def commands(root: Parser) -> list[tuple[tuple[str, ...], str, Command]]:
+def commands(root: Parser) -> list[tuple[tuple[str, ...], str, Parser]]:
     """Each command of the parser, its words, its summary and its parser."""
-    found: list[tuple[tuple[str, ...], str, Command]] = []
+    found: list[tuple[tuple[str, ...], str, Parser]] = []
     for name, child in (root.children or {}).items():
         if child.children is None:
             found.append(((name,), child.summary, child))
@@ -509,7 +567,7 @@ def commands(root: Parser) -> list[tuple[tuple[str, ...], str, Command]]:
     return found
 
 
-def command_parser(root: Parser, *words: str) -> Command:
+def command_parser(root: Parser, *words: str) -> Parser:
     return next(found for found_words, _, found in commands(root) if found_words == words)
 
 
