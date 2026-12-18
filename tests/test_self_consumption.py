@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -43,6 +44,11 @@ def copy_kit(target):
     config["check"] = "true"
     (target / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
     commit(target, "feat: kit")
+
+
+def changed(text):
+    """The text with its first level-2 heading changed."""
+    return re.sub(r"(?m)^## ", "## Changed ", text, count=1)
 
 
 def line_of(path, block):
@@ -103,18 +109,16 @@ class SelfConsumptionTest(unittest.TestCase):
 
     def test_epc_doctor_compares_the_kits_blocks_with_its_working_tree(self):
         conventions = self.kit / "blocks" / "conventions.md"
-        conventions.write_text(conventions.read_text().replace("## Writing\n", "## Writing changed\n", 1))
+        conventions.write_text(changed(conventions.read_text()))
         result = self.epc("doctor")
         self.assertEqual(result.returncode, 1)
         self.assertIn("AGENTS.md", result.stderr)
         self.assertIn("block conventions differs from the kit's working tree", result.stderr)
 
     def test_the_kits_check_names_each_marked_block_that_differs_from_its_working_trees_blocks_and_a_commit_in_the_kits_checkout_runs_check_commit_alone(self):
-        for name, old, new in (("conventions", "## Writing\n", "## Writing changed\n"),
-                               ("verify", "golden file", "golden output file")):
+        for name in ("conventions", "verify"):
             block = self.kit / "blocks" / f"{name}.md"
-            self.assertIn(old, block.read_text())
-            block.write_text(block.read_text().replace(old, new))
+            block.write_text(changed(block.read_text()))
         config = json.loads((self.kit / "epicycle.json").read_text())
         config["check"] = 'pwd -P >"$(git rev-parse --absolute-git-dir)/check.log"'
         (self.kit / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
@@ -295,13 +299,13 @@ class SelfConsumptionTest(unittest.TestCase):
         (app / "epicycle.json").write_text(json.dumps({"check": "true"}) + "\n")
         commit(app, "chore: start")
         for rel in ("blocks/conventions.md", "AGENTS.md"):
-            (kit / rel).write_text((kit / rel).read_text().replace("## Writing\n", "## Writing changed\n", 1))
+            (kit / rel).write_text(changed((kit / rel).read_text()))
 
         result = self.installed_epc(app, "install")
         self.assert_ok(result)
         self.assertIn("filled the blocks from the kit's working tree", result.stdout)
         self.assertEqual(json.loads((app / "epicycle.json").read_text()), {"check": "true"})
-        self.assertIn("## Writing changed", (app / "AGENTS.md").read_text())
+        self.assertIn("## Changed ", (app / "AGENTS.md").read_text())
         run("git", "add", "-A", cwd=app)
         self.assert_ok(run("git", "commit", "-qm", "chore: take epicycle", cwd=app, env=self.env, check=False))
         self.assert_ok(self.installed_epc(ws, "install"))
@@ -316,7 +320,7 @@ class SelfConsumptionTest(unittest.TestCase):
         consumer = self.consumer()
         self.assert_ok(self.epc("doctor", cwd=consumer))
         self.assertEqual(sorted(p.name for p in (consumer / ".claude" / "skills").iterdir()), ["verify"])
-        self.assertIn("## Contract", (consumer / "docs" / "skills" / "verify" / "SKILL.md").read_text())
+        self.assertTrue((consumer / "docs" / "skills" / "verify" / "SKILL.md").is_file())
 
     def test_epc_doctor_passes_in_a_consumer_without_a_verify_skill(self):
         consumer = self.consumer(verify=False)
@@ -341,7 +345,7 @@ class SelfConsumptionTest(unittest.TestCase):
     def test_epc_doctor_names_a_verify_skill_whose_block_differs_from_the_kits(self):
         consumer = self.consumer()
         skill = consumer / "docs" / "skills" / "verify" / "SKILL.md"
-        skill.write_text(skill.read_text().replace("## Contract", "## Contracts", 1))
+        skill.write_text(skill.read_text().replace("<!-- epicycle:verify -->\n", "<!-- epicycle:verify -->\nA stale line.\n", 1))
         stale = self.epc("doctor", cwd=consumer)
         self.assertEqual(stale.returncode, 1)
         self.assertIn("block verify differs from kit commit", stale.stderr)

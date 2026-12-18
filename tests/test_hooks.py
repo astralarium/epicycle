@@ -7,6 +7,7 @@ where one exists.
 import atexit
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -500,7 +501,7 @@ class HookTest(unittest.TestCase):
 
     def test_pre_commit_passes_a_commit_whose_marked_block_differs_from_the_kits(self):
         kit = (ROOT / "blocks" / "conventions.md").read_text()
-        work = self.marked_consumer(kit.replace("## Writing\n", "## Writing changed\n", 1))
+        work = self.marked_consumer(re.sub(r"(?m)^## ", "## Changed ", kit, count=1))
         result = self.commit(work, "feat: add code")
         self.assertEqual(result.stderr, "")
         self.assertEqual(self.check_log(work), [str(work.resolve())])

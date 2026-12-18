@@ -26,10 +26,8 @@ class PlanTest(unittest.TestCase):
                 status, usage = epc_help(*command)
                 self.assertEqual(status, 0)
                 self.assertRegex(usage, r"(?m)^%s( |$)" % re.escape(" ".join(("epc", *command))))
-        for option in ("--before <item>", "--backlog"):
-            with self.subTest(option=option):
-                self.assertIn(option, self.raw)
-                self.assertIn(option, epc_help("plan", "add")[1])
+                for option in (o for w in words for o in w.strip("[]()").split("|") if o.startswith("--")):
+                    self.assertRegex(usage, r"(?<![\w-])%s(?![\w-])" % re.escape(option))
 
 
 if __name__ == "__main__":
