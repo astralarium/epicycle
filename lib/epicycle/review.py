@@ -63,9 +63,7 @@ LOCK = "epc-review-lock"
 
 @dataclass
 class Span:
-    """A review's commits in one repo: from start to head in the repo of primary.
-    Round 1's range runs from the review's start, round n's from the repo's last recorded head
-    to its head: the task branch's, the feature branch's, origin's default branch's."""
+    """A review's commits in one repo: from start to head in the repo of primary."""
 
     repo: str  # owner/repo
     primary: Path
@@ -75,9 +73,6 @@ class Span:
 
 @dataclass
 class Review:
-    """A task review sits on its feature issue, a feature review on the feature's PR,
-    an epic review on the epic issue."""
-
     session: provider.Session
     holder: provider.Details
     key: str  # the task's id, feature or epic
@@ -122,10 +117,7 @@ def fenced(flag, lines, index):
 def findings(size, path):
     """The findings of the reviewer output at path, of size, each a dict with its text;
     refuses a finding numbered out of order, a line opening the next finding with another kind,
-    an output without its counts or holding others, and one inside a fence.
-    A reviewer output is unfenced, from a reviewer of the xl, lg or md size:
-    a finding opens with the line `F<n> defect` or `F<n> suggestion`, its location after,
-    numbered from F1, and the output ends `Defects: n, suggestions: m`."""
+    an output without its counts or holding others, and one inside a fence."""
     flag = f"--{size} {path}"
     lines = body.lines_of(file_text(path, "the reviewer's output"))[0]
     outside = body.unfenced(lines)
@@ -184,9 +176,7 @@ def findings(size, path):
 def rulings(paths):
     """F<n> -> (ruling, reason) of the files at paths;
     refuses a line other than F<n> <ruling>[: <reason>], a ruling outside RULINGS,
-    documented without a reason and a finding ruled twice.
-    A ruling goes on a finding of a recorded round, with its reason.
-    Documented takes a reason, an epic review's naming the PR that states it."""
+    documented without a reason and a finding ruled twice."""
     out = {}
     for path in paths:
         for line in file_text(path, "lines F<n> <ruling>[: <reason>]").splitlines():
@@ -245,10 +235,7 @@ def modern(data):
 
 @dataclass
 class Sheet:
-    """A feature's record comment of task reviews.
-    Its JSON holds each task's record by task, `{"tasks": {"<task>": {"rounds": […]}}}`,
-    then `### Task reviews` and a part `#### Task review of <task>` per task in task order,
-    each shown as a review's comment shows it."""
+    """A feature's record comment of task reviews."""
 
     id: int
     at: int  # its place among the item's comments
@@ -278,8 +265,7 @@ def sheet_of(data, text):
 
 def comments(review):
     """(comment, its record's JSON) of each record comment on review's item by a core author,
-    in order.
-    A record counts where a core author wrote it."""
+    in order."""
     session, holder = review.session, review.holder
     for comment in session.pages(session.host.comments_url(holder.repo, holder.number)):
         match = RECORD.match(comment.get("body") or "")
@@ -295,10 +281,9 @@ def comments(review):
 
 def task_records(review):
     """(the Sheets on the feature issue of review, a task review, in order;
-    the task's record in the newest comment holding it,
-    a Sheet or a task's own comment `{"review": "<task>", …}`, written before,
-    included and left unedited: (its Sheet, None for a task's own comment; the comment's id;
-    the record; the text holding its rounds; the comment's place), each None for none)."""
+    the task's record in the newest comment holding it:
+    (its Sheet, None for a task's own comment; the comment's id; the record;
+    the text holding its rounds; the comment's place), each None for none)."""
     sheets, found = [], (None, None, None, None, None)
     for at, (comment, data) in enumerate(comments(review)):
         text = comment.get("body") or ""
@@ -313,8 +298,8 @@ def task_records(review):
 
 
 def held_record(review):
-    """(the comment's id, the record, the text holding its rounds) of review by a core author, the
-    last one; (None, None, None)."""
+    """(the comment's id, the record, the text holding its rounds) of review by a core author,
+    the last one; (None, None, None)."""
     if review.task:
         return task_records(review)[1][1:4]
     found = None, None, None
@@ -368,9 +353,7 @@ def ranges(held):
 
 
 def marked(data):
-    """The opening line of a record comment holding data:
-    the record as JSON in an HTML comment, each round's ranges and findings
-    by ID, kind, size, location and ruling."""
+    """The opening line of a record comment holding data."""
     encoded = json.dumps(data, separators=(",", ":")).replace("<", "\\u003c").replace(">", "\\u003e")
     return f"<!-- epc-review {encoded} -->"
 
@@ -382,9 +365,7 @@ def rendered(review, rounds, texts):
 
 def shown(title, rounds, texts):
     """The text showing rounds under the line title, texts the last round's findings' texts,
-    empty for none.
-    Earlier rounds' findings show by ID, location and ruling and the last round's in full,
-    each finding's text fenced, which epc reads back."""
+    empty for none."""
     texts = texts or [""] * (len(rounds[-1]["findings"]) if rounds else 0)
     lines = [title]
     for number, held in enumerate(rounds, 1):
@@ -404,8 +385,8 @@ def shown(title, rounds, texts):
 
 
 def bounded(review, text, paths, rerun):
-    """text, a comment holding review's record alone; refuses one past the host's LIMIT, naming the
-    files at paths and the rerun command."""
+    """text, a comment holding review's record alone;
+    refuses one past the host's LIMIT, naming the files at paths and the rerun command."""
     if len(text) > LIMIT:
         raise Failure(f"the record of the {review.label} would run to {len(text)} characters, past the host's {LIMIT}; "
                       f"shorten {', '.join(map(str, paths))}, then run `{rerun}` again")
@@ -425,7 +406,6 @@ def placed(review, sheets, home, at, rounds, texts, paths, rerun):
     putting the record of review, a task review, holding rounds into home, the Sheet holding it,
     else into the newest Sheet of sheets past at, the place of the comment holding it, with room,
     else a new comment; then dropping it from each other Sheet.
-    A new comment is written before the old copy goes.
     Refuses a record past the host's LIMIT alone, naming the files at paths."""
     key, record = review.key, {"rounds": rounds}
     part = shown(f"{PART}{key}", rounds, texts).rstrip("\n")
@@ -453,9 +433,7 @@ def write(review, comment, text):
 @contextlib.contextmanager
 def locked(review):
     """Holds the lock on the record comments of the feature of review, a task review;
-    nothing for another review.
-    In a workspace, writes of a feature's record comments run one at a time
-    under a lock in the git directory of its repo."""
+    nothing for another review."""
     if not review.task:
         yield
         return
@@ -504,11 +482,9 @@ def landed(review):
 
 
 def task_review(ws, task, branch, ranged, again=None):
-    """The Review of task, read from its feature issue, and where ranged its open line and task
-    branch.
-    again: the command a failed read names to run again.
-    Its range starts at the task's fork from its feature branch.
-    A patch's task review has no record: its feature review sits on its PR."""
+    """The Review of task, read from its feature issue,
+    and where ranged its open line and task branch.
+    again: the command a failed read names to run again."""
     repo = worktree.task_repo_named(ws, task)
     if layout.task_issue(task) == 0:
         raise Failure(patch_refusal(task, branch))
@@ -535,9 +511,7 @@ def task_review(ws, task, branch, ranged, again=None):
 
 
 def feature_review(ws, session, pull, issue, item, command, ranged):
-    """The Review of the feature of pull, issue its feature issue or None for a patch.
-    Its range starts at the feature's merge-base with its PR's base,
-    as epc worktree merge takes it (worktree.base_of)."""
+    """The Review of the feature of pull, issue its feature issue or None for a patch."""
     if pull.fork:
         raise Failure(f"{pull.reference} is a fork's PR; a feature review sits on a PR of a branch of {pull.repo}: "
                       f"run `epc review {command} <n>`, naming its feature issue")
@@ -577,8 +551,6 @@ def epic_merges(session, held):
 def epic_spans(ws, session, held):
     """A Span per repo where a PR of the epic held merged into origin's default branch,
     a PR merged through another's merge covered by that one.
-    Each range starts at the first parent of the oldest merge into origin's default branch bringing
-    a PR of the epic's feature issues or of the patches its lists name.
     Refuses a merged PR whose head the repo's checkout lacks or holds outside origin's default
     branch, naming the route of its base into the default branch where that is another branch."""
     merged = {}
@@ -716,10 +688,8 @@ def since(span, heads):
 
 
 def record(item, outputs=(), files=(), branch=None, round_number=None, cwd=None, out=sys.stdout):
-    """Records a review round of item from the reviewer outputs, each (size, path), or with
-    round_number the rulings of files on that round.
-    epc numbers the round's findings F1… in argument order,
-    each keeping its reviewer's size and own number."""
+    """Records a review round of item from the reviewer outputs, each (size, path),
+    or with round_number the rulings of files on that round."""
     cwd = Path(cwd or Path.cwd())
     ws = worktree.load(cwd)
     if round_number is not None and (outputs or not files):
@@ -744,8 +714,7 @@ def record(item, outputs=(), files=(), branch=None, round_number=None, cwd=None,
 
 def recorded(ws, review, outputs, files, found, ruled, round_number, out, again):
     """Records the round of found, the findings of outputs,
-    or the rulings ruled of files on round round_number, in the record of review.
-    A task review sets the task's line `Review <n> (`<task branch>`)`."""
+    or the rulings ruled of files on round round_number, in the record of review."""
     sheets, home, at, comment = [], None, None, None
     if review.task:
         sheets, (home, _, data, text, at) = task_records(review)
@@ -858,9 +827,9 @@ def epic_decisions(session, item):
 
 
 def round_lines(rounds, text=None, item=""):
-    """A review's rounds: a line per round, each finding with its ruling indented under it, the last
-    round's with its text where text, the record's comment, is given. item opens each line: a list
-    item's marker, its ranges in backticks."""
+    """A review's rounds: a line per round, each finding with its ruling indented under it,
+    the last round's with its text where text, the record's comment, is given.
+    item opens each line: a list item's marker, its ranges in backticks."""
     texts = last_texts(text, rounds) if rounds and text is not None else []
     out = []
     for number, held in enumerate(rounds, 1):

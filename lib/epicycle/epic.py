@@ -72,7 +72,8 @@ def names_epic(session, pull, epic):
 
 
 def start(session, epic, subs, out=sys.stdout):
-    """Prints a reopen. Best effort: a refused reopen retries at the next refresh."""
+    """Prints a reopen.
+    Best effort: a refused reopen retries at the next refresh."""
     if epic.status == "Done":
         try:
             started = session.reopen(epic, "In progress")
@@ -212,9 +213,7 @@ class Refresh:
 
     def features(self, text):
         """An entry naming a branch in place of an issue, or a patch's PR,
-        keeps its ordinal and lines.
-        A patch's PR belonging to a sub-issue is listed under it alone,
-        its entry dropped with a note."""
+        keeps its ordinal and lines."""
         fixed, listed = [], {}
         for ordinal, head, lines in entries(text):
             match = HEAD_ITEM.match(head)

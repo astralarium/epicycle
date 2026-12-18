@@ -635,8 +635,7 @@ def base_chain(issues, issue, primary, repo, seen=frozenset(), branch=None):
 
 
 def base_branch(issues, issue, ws, repo, branch=None):
-    """A base gives way (merged_base) where its feature merged:
-    a new PR and a feature's worktrees take that feature's base."""
+    """The base branch of issue's feature, or of the patch branch for issue None."""
     primary = layout.path(ws, repo)
     primary = primary if (primary / ".git").exists() else None
     return list(base_chain(issues, issue, primary, served(ws, repo)[1], branch=branch))[-1]

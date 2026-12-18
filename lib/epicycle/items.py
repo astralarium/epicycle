@@ -237,8 +237,8 @@ def opened(session, kind, repo, number, command, cwd, on_pr=None, usage=None):
 
 
 def decision_holder(session, details):
-    """The item whose Decisions hold an answer given on details: a feature's PR's feature issue, as
-    review finds it; a patch's PR itself; an issue itself."""
+    """The item whose Decisions hold an answer given on details:
+    a feature's PR's feature issue, as review finds it; a patch's PR itself; an issue itself."""
     if details.kind != "pr":
         return details
     from epicycle import membership
@@ -265,8 +265,9 @@ def needs(kind, item, ask=None, done=None, text=None, topic=None, repo_option=No
     a ready PR returns to draft and gains the user as assignee,
     refusing before any write where the token names no user, as does assign.
     A rerun of the same text writes nothing and redoes the rest.
-    With assign, alone or with ask, assigns the user to an item whose Needs attention holds an
-    unchecked item; refuses one holding none.
+    With assign, alone or with ask,
+    assigns the user to an item whose Needs attention holds an unchecked item;
+    refuses one holding none.
     With done, writes text, the answer, as the Decision of that name on the item decision_holder
     gives, then checks the item named done, unassigning the user once none is left unchecked.
     With ask or done, refreshes the lists of the item's epic.
@@ -441,9 +442,9 @@ class Sections:
                           "- **<name>.** <text>")
 
     def __call__(self, text, review=None, topic=None):
-        """text with these sections, Needs attention where it lacks one, these Decisions in place of
-        those of their names, a new one in the topic group topic names, and review, where given, as
-        its Review."""
+        """text with these sections, Needs attention where it lacks one,
+        these Decisions in place of those of their names, a new one in the topic group topic names,
+        and review, where given, as its Review."""
         if body.section(body.lines_of(text)[0], body.NEEDS_ATTENTION) is None:
             text = body.put_first(text, [body.EMPTY_NEEDS])
         for name in WRITTEN[:2]:
@@ -459,8 +460,8 @@ class Sections:
 
 
 def review_lines(rounds, documented=()):
-    """The lines of a PR's Review: rounds, a feature review's, each ruling with its reason, then the
-    findings ruled documented, documented from review.documented."""
+    """The lines of a PR's Review: rounds, a feature review's, each ruling with its reason,
+    then the findings ruled documented, documented from review.documented."""
     from epicycle import review
     return review.round_lines(rounds, item="- ") + list(documented)
 
@@ -509,7 +510,8 @@ def watch_line(details, repo, since):
 
 
 def base_pull(session, pull):
-    """For a PR into a branch besides the default; None otherwise."""
+    """The open PR of the base branch of pull, for a PR into a branch besides the default;
+    None otherwise."""
     if not pull.base or pull.base == session.default_branch(pull.repo):
         return None
     return next((found for found in session.head_pulls(pull.repo, pull.base, "open") if session.trusted_open(found)),
@@ -631,8 +633,8 @@ def request_review(session, pull, user, cwd, out):
 
 
 def readied(text, attention, lines):
-    """(text with its Needs attention reading attention and its Review the lines lines, whether each
-    changed)."""
+    """(text with its Needs attention reading attention and its Review the lines lines,
+    whether each changed)."""
     marked = body.put_ready(text, attention)
     reviewed = body.with_section(marked, REVIEW, lines)
     return reviewed, marked != text, reviewed != marked
@@ -660,8 +662,8 @@ def in_review(session, pull):
 
 
 def refresh_epic(session, details, cwd, out):
-    """Refreshes the lists of the epic of details, as tracking.epic_of gives; prints a refusal of
-    the item named as epic as a note."""
+    """Refreshes the lists of the epic of details, as tracking.epic_of gives;
+    prints a refusal of the item named as epic as a note."""
     from epicycle import epic
     from epicycle import tracking
     found = tracking.epic_of(session, details)

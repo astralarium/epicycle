@@ -13,7 +13,6 @@ from . import launcher
 from . import layout
 from . import lock
 
-# The kit holding this module: lib/epicycle/harness.py.
 KIT = Path(__file__).resolve().parent.parent.parent
 BLOCK = "workspace"
 AGENTS_MD = check.AGENTS_MD
@@ -38,7 +37,6 @@ CODEX_CONFIG = ".codex/config.toml"
 # The Codex table and key holding the lock folder, read in .codex/config.toml as text.
 CODEX_TABLE = "sandbox_workspace_write"
 CODEX_ROOTS = "writable_roots"
-# A TOML string as written: a basic or literal one, multi-line or of one line.
 TOML_STRING = re.compile(r'"""(?:[^\\]|\\.)*?"""|\'\'\'.*?\'\'\'|"(?:[^"\\\n]|\\.)*"|\'[^\'\n]*\'', re.S)
 TOML_KEY_PART = re.compile(r"""[A-Za-z0-9_-]+|"[^"\n]*"|'[^'\n]*'""")
 # A key/value pair: its key, dotted or not, and its value.
@@ -107,9 +105,6 @@ def conventions_note(workspace, repo):
     return Path(workspace.root) / CONVENTIONS_NOTES / f"{repo}.md"
 
 
-# --- Codex agents ------------------------------------------------------------------------
-
-
 def toml_string(text, multiline=False):
     out = []
     for c in text:
@@ -163,9 +158,6 @@ def is_kit_codex_agent(path):
         return False
     with open(path, "rb") as f:
         return f.readline().startswith(CODEX_MARK.encode())
-
-
-# --- settings ----------------------------------------------------------------------------
 
 
 def has_hook(settings, command):
@@ -346,9 +338,6 @@ def read_json(path, rel):
     return text, data
 
 
-# --- the writer --------------------------------------------------------------------------
-
-
 class Harness:
     """The harness of the workspace at root, linking the kit tree tree.
 
@@ -462,8 +451,6 @@ class Harness:
                 return None
         return folder
 
-    # --- links
-
     def kit_names(self, key, suffix):
         folder = self.tree / key
         if not folder.is_dir():
@@ -552,8 +539,6 @@ class Harness:
         self.repo_entries(CODEX_AGENTS, wanted, kit, lambda entry: entry.suffix == ".toml")
         self.place(CODEX_AGENTS, None, wanted)
 
-    # --- AGENTS.md and CLAUDE.md
-
     def holds_conventions(self):
         for _, primary in self.primaries():
             try:
@@ -615,8 +600,6 @@ class Harness:
         text = "".join(lines)
         self.write_file(path, text + ("" if not text or text.endswith("\n") else "\n")
                         + ("\n" if text.strip() else "") + f"@{AGENTS_MD}\n")
-
-    # --- settings
 
     def gh_shim(self):
         if self.folder(str(Path(GH_SHIM).parent)) is not None:

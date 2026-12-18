@@ -187,9 +187,7 @@ def loads(text):
     return Config(as_object(parse(text)))
 
 
-# The workspace config's fields: repos, name -> entry, the workspace's pin, agent (its agents' app) and models (its model overrides).
 WORKSPACE_FIELDS = ("repos", *PIN, "agent", "models")
-# An agents' app entry: app, its ID; key, its private key's path.
 AGENT_FIELDS = ("app", "key")
 AGENT_SHAPE = '{"app": <ID>, "key": <path>}'
 
@@ -210,8 +208,8 @@ def agent_problems(entry, prefix="agent."):
     return out + field_problems(f"{prefix}key", entry.get("key"), False)
 
 
-# A repos entry: remotes, remote name -> URL, origin required; check and checkout for a repo
-# without its own config.
+# A repos entry: remote name -> URL, origin required;
+# check and checkout for a repo without its own config.
 REPO_FIELDS = ("remotes", *GROUPS)
 # The remote naming the repo origin forks.
 UPSTREAM = "upstream"

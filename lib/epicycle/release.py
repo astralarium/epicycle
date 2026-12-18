@@ -22,7 +22,7 @@ MAJOR, MINOR, PATCH = range(3)  # the index of the version part a bump raises
 
 
 class Refusal(Exception):
-    pass
+    """The release stops here; the message says why."""
 
 
 def git(*args):

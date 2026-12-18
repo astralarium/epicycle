@@ -137,8 +137,8 @@ def trimmed(lines):
 
 
 def needs(lines):
-    """(index, checked, text) of each item of the Needs attention section of lines; None without the
-    section."""
+    """(index, checked, text) of each item of the Needs attention section of lines;
+    None without the section."""
     span = section(lines, NEEDS_ATTENTION)
     if span is None:
         return None

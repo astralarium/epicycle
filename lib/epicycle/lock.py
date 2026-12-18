@@ -120,8 +120,8 @@ def turn_fds():
 
 
 def holds_turn(fd, holder_fd):
-    """Whether another descriptor of this process holds the flock. A probe that takes the lock
-    finds it free where holder has no line, and is released."""
+    """Whether another descriptor of this process holds the flock.
+    A probe that takes the lock finds it free where holder has no line, and is released."""
     for other in same_file_fds(fd):
         try:
             fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -278,8 +278,8 @@ class Turn:
 
 
 def wait(fd, check, watch, saved):
-    """Waits with each ending signal at its default: a handler run during the wait restarts the
-    lock call at the queue's end."""
+    """Waits with each ending signal at its default:
+    a handler run during the wait restarts the lock call at the queue's end."""
     set_handlers(saved, signal.SIG_DFL)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)

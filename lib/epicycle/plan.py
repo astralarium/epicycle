@@ -275,8 +275,6 @@ def same_repo(branches, repo):
 
 
 def posted_before(issue, plan, milestone, epic_ref, branches):
-    """An open issue holding the file's title and body, in the epic's milestone
-    or, in the backlog, in none, is that file posted before."""
     if issue.title != plan.title or issue.milestone != (milestone.title if milestone else ""):
         return False
     expected = with_epic(rebased(plan.body, same_repo(branches, plan.repo)), epic_ref)
@@ -674,7 +672,8 @@ def check_open_pull(session, issue, branch):
 
 
 def dependents_of(session, issue, branch):
-    """In the sub-issue order of its own epic, the rest after."""
+    """The open features whose Base line names the issue or the branch,
+    in the sub-issue order of the issue's epic, the rest after."""
     found = []
     for other in tracking.Issues(session, [issue.repo]).features():
         index = base_index(other.body)
@@ -718,12 +717,7 @@ def epics_held(session, issue):
 
 
 def moving(session, issue, place, before, dependents=(), names=None):
-    """Into an epic, its own included: the epic's last sub-issue or ahead of before,
-    its repo's milestone, the Epic line, status Todo, Backlog while the epic is in Backlog;
-    within its own epic In progress and In review stay.
-    To the backlog: no sub-issue, milestone or Epic line, status Backlog.
-    Base becomes the default branch outside its own epic.
-    dependents: the open features whose Base line names it."""
+    """dependents: the open features whose Base line names the issue."""
     held = epics_held(session, issue)
     within = place is not None and bool(held) and key(held[0]) == key(place)
     left = [ref for ref in held if place is None or key(ref) != key(place)]

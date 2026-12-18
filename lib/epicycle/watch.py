@@ -270,6 +270,9 @@ class Watch:
                 and (not self.peer(details, writer) or self.followed(details, time))]
 
     def compared(self, details, before, lower, upper):
+        """[(what, writer, time)] of each change of details since its state before,
+        the events read from lower to upper.
+        A box's writer is the editor who last checked it."""
         whats = [transition(before.state, details.state)] if before.state != details.state else []
         if sorted(before.assignees) != sorted(details.assignees):
             whats.append(self.assigned(details))
@@ -285,6 +288,7 @@ class Watch:
         return changes
 
     def read_through(self, details, lower, upper, boxes):
+        """[(what, writer, time)] of each change dated from lower to upper."""
         opener = self.trusted(details, details.author)
         changes = [(f"opened by {self.named(details, details.author)}", details.author, details.created)] \
             if opener and lower <= details.created < upper else []
@@ -363,11 +367,15 @@ class Watch:
         return self.bases[repo.lower()]
 
     def made(self, details, lower, upper):
+        """[(what, actor, time)] of each of the item's events
+        dated from lower to upper making a change."""
         changes = [(event_change(event, self.assigned(details)), event.actor, event.time)
                    for event in self.session.events(details.repo, details.number) if lower <= event.time < upper]
         return [change for change in changes if change[0]]
 
     def by(self, details, what, writer, time):
+        """(what, writer, time), what naming writer
+        where it is a bot or outside the core trust level."""
         if writer is None or not is_bot(writer) and self.trusted(details, writer):
             return what, writer, time
         return f"{what} by {self.writer(details, writer)}", writer, time
@@ -413,11 +421,7 @@ class Watch:
         return self.line(details, f"checks {checks.verdict} ({jobs})")
 
     def poll(self):
-        """Updates the targets once every read succeeds, each compared item taking its list's state
-        and assignees as its start state.
-        Only what is dated before the earliest list's time counts:
-        an item stamped later is read through its events and edit history up to then,
-        and the rest waits for the next lists."""
+        """The lines of the changes; updates the targets once every read succeeds."""
         session, self.bases, self.feature_issues, self.histories = self.session, {}, {}, {}
         listed = [(target, *session.stamped(target.repo, self.window)) for target in self.targets]
         upper = min(self.host_time(at) for _, _, at in listed)

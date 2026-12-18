@@ -32,6 +32,7 @@ class Failure(Exception):
 
 
 def git(*args, cwd):
+    """git's stdout; a failing git raises Failure with its stderr."""
     run = subprocess.run(["git", *config.bare_args(cwd), *args], cwd=cwd, capture_output=True, text=True,
                          env=config.project_env())
     if run.returncode != 0:
@@ -417,9 +418,6 @@ def install(root, version=None, update=False, releases=None):
 def write_harness(root):
     harness.write(config.load_workspace(Path(root).resolve()))
     return 0
-
-
-# --- convert -----------------------------------------------------------------------------------
 
 
 class Move:
@@ -1344,9 +1342,6 @@ def joined(specs, directory, cwd):
     return root, workspace, first_into_main(moves, main), refusals
 
 
-# --- bare repos --------------------------------------------------------------------------------
-
-
 # The fetch refspec of origin a bare clone lacks.
 REFSPEC = "+refs/heads/*:refs/remotes/origin/*"
 
@@ -1993,9 +1988,6 @@ def convert(paths=(), directory=None, dry_run=False, worktrees=False, cwd=None, 
         print(f"epc: {line}")
     sys.stdout.flush()
     return plan.run(releases)
-
-
-# --- repo add ----------------------------------------------------------------------------------
 
 
 def clone_into(url, path, cwd):

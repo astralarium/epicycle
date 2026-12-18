@@ -1402,7 +1402,9 @@ def task_repo_named(ws, task):
 
 
 def task_repo(ws, feature, task):
-    """For the merge task, its folder's one checkout other than a peer."""
+    """The repo of the task worktree in the task folder of feature:
+    the repo the id task names,
+    or for the merge task its folder's one checkout other than a peer."""
     if task != MERGE_TASK:
         repo = task_repo_named(ws, task)
         if not (layout.path(ws, repo, feature, task) / ".git").exists():
@@ -1417,7 +1419,8 @@ def task_repo(ws, feature, task):
 
 
 def task_start(primary, feature, branch):
-    """As the feature's reflog holds it through a rewrite; else their merge base."""
+    """The commit the task branch forked from the feature branch at,
+    as the feature's reflog holds it through a rewrite; else their merge base."""
     for how in (["--fork-point"], []):
         run = subprocess.run(["git", "merge-base", *how, f"refs/heads/{feature}", f"refs/heads/{branch}"],
                              cwd=primary, capture_output=True, text=True, env=config.project_env())
@@ -2376,8 +2379,8 @@ def authored(checkout, feature, branch, commit, writer):
 
 
 def check(feature, repos=(), cwd=None):
-    """Runs check.merge in the feature worktree of feature, recording the head it passed on as
-    branch.<feature>.epc-checked.
+    """Runs check.merge in the feature worktree of feature,
+    recording the head it passed on as branch.<feature>.epc-checked.
     Refuses, before any check runs, a worktree missing, detached,
     off feature or holding uncommitted changes.
     A repo without a check warns and records its head.

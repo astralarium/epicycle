@@ -2,11 +2,11 @@
 
 Usage: epc [--kit <version>] <command> [<arguments>]
 
-Which version runs, and where it is fetched to: lib/epicycle/launcher.py, which the package
-ships as `epicycle.launcher`.
+Which version runs, and where it is fetched to: lib/epicycle/launcher.py,
+which the package ships as `epicycle.launcher`.
 
-Environment: EPICYCLE_REMOTE (git URL of the kit), EPICYCLE_ARCHIVE (archive URL with
-{commit}), EPICYCLE_CACHE (cache directory).
+Environment: EPICYCLE_REMOTE (git URL of the kit),
+EPICYCLE_ARCHIVE (archive URL with {commit}), EPICYCLE_CACHE (cache directory).
 """
 
 import sys

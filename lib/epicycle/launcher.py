@@ -3,10 +3,11 @@
 Usage: epc [--kit <version>] <command> [<arguments>]
        epc lock [-h] -- <command> [<arguments>]
 
-Environment: EPICYCLE_REMOTE (git URL of the kit), EPICYCLE_ARCHIVE (archive URL with
-{commit}), EPICYCLE_CACHE (cache directory, its `lock/` the check lock's; default:
-$XDG_CACHE_HOME/epicycle, else ~/.cache/epicycle), EPICYCLE_TURN (the marker of the turn a
-command runs in).
+Environment: EPICYCLE_REMOTE (git URL of the kit),
+EPICYCLE_ARCHIVE (archive URL with {commit}),
+EPICYCLE_CACHE (cache directory, its `lock/` the check lock's;
+default: $XDG_CACHE_HOME/epicycle, else ~/.cache/epicycle),
+EPICYCLE_TURN (the marker of the turn a command runs in).
 """
 
 import contextlib
@@ -121,8 +122,8 @@ class Releases:
         return commit
 
     def newest_cached(self):
-        """The newest release's version folder in the cache, read from disk alone; None where the
-        cache holds none."""
+        """The newest release's version folder in the cache, read from disk alone;
+        None where the cache holds none."""
         prefix = self.tag_entry("")[:-len(".commit")]
         found = []
         try:

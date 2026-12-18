@@ -32,9 +32,7 @@ OTHERWISE = ""
 
 class Rule(NamedTuple):
     """Blocks `command` in `where` carrying one of `words` (an option, else its first argument),
-    or every form of it where `words` is empty; with `match`, only where it names the form.
-    Each block is one line: the command, what it does, the kind of checkout found, and its fix.
-    """
+    or every form of it where `words` is empty; with `match`, only where it names the form."""
     command: str
     words: tuple
     where: str
@@ -312,8 +310,8 @@ def scan(text, i=0, nested=False, commands=None):
     Quoted text and substitutions stay inside their word.
     Inside `$(`, stops after its closing parenthesis.
     Returns the tokens and the index after the scanned text.
-    Appends to `commands` (token index, body) for each word that is a substitution reading as
-    commands.
+    Appends to `commands` (token index, body)
+    for each word that is a substitution reading as commands.
     Raises Unparseable on an unclosed quote or substitution.
     """
     tokens, delimiters = [], []
@@ -645,10 +643,6 @@ def invocation(name, args, here):
     SUBCOMMAND_OPTIONS names one (`git worktree add`); the options are (name, value) pairs;
     the next word is the one right after the command;
     the target is the directory it acts on, None when unknown.
-    A command's target is its checkout:
-    a literal `cd`, `pushd` or `git -C` ahead of it, else the session's directory.
-    `--git-dir`, `--work-tree`, a `GIT_DIR=` or `GIT_WORK_TREE=` prefix (`env` included)
-    and a variable leave it unresolved.
     None too where an option ahead of the subcommand asks for help.
     """
     if name not in ("git", "gh"):
@@ -762,14 +756,7 @@ class Checkouts:
     None elsewhere: in and below a new repo a `git init` of the command makes,
     and for a workspace whose epicycle.json is not valid, its error kept in warnings.
     A `git init` of an existing checkout, or above one, leaves that checkout its kind.
-    A directory not yet created takes the place of its nearest existing ancestor.
-    A directory a `git init` earlier in the same command creates,
-    `git init <dir>` or a bare `git init` in its target, is outside the layout.
-    A target outside every workspace passes, but for a linked worktree of a workspace's repo;
-    an unresolved target takes the every-checkout rules.
-    A workspace whose `epicycle.json` fails sits outside every workspace, with a warning.
-    The layout names a checkout's kind from its place and its peer lock, read as files.
-    """
+    A directory not yet created takes the place of its nearest existing ancestor."""
 
     def __init__(self):
         self.cache = {}
@@ -819,11 +806,7 @@ class Checkouts:
 
 def judge(words, here, stack, checkouts):
     """(the reason to block the simple command `words` run in `here` with the pushd stack `stack`,
-    or None; the directory the commands after it run in; the stack after it).
-    A command carrying `-h` or `--help` passes.
-    `epc agent setup`, `epc doctor --fix`, `epc repo add --fork` and `epc clone --fork`,
-    the user's, block everywhere.
-    In a workspace whose agents have no app, a `gh` write blocks."""
+    or None; the directory the commands after it run in; the stack after it)."""
     words, placed = command_words(words)
     if not words:
         return None, here, stack
