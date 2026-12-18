@@ -2009,6 +2009,14 @@ class ReadyRecordsTest(ReviewCase):
                       "refuted, the docs' documented or an answered item's answered: run `epc review record 13 --round 1 --file <rulings>`;",
                       self.refused())
 
+    def test_epc_pr_ready_passes_a_round_on_the_same_head_confirming_each_defect_ruled_fixed(self):
+        self.round(("lg", FINDINGS))
+        self.epc("review", "record", "12", "--round", "1", "--file", self.file("rulings", "F1 fixed\n"))
+        self.round(("lg", "Defects: 0, suggestions: 0\n"))
+        self.checked()
+        self.ready()
+        self.assertFalse(self.host.pulls[REPO][13]["draft"])
+
     def test_epc_pr_ready_passes_a_landed_task_past_the_reviewed_range_whose_task_review_is_recorded_with_no_defect_left(
             self):
         self.round()
