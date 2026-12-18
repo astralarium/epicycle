@@ -211,34 +211,62 @@ class Refresh:
                 out.append(" " * width + "- " + self.line(ref, self.status(ref)))
         return out
 
+    def nested_pull(self, lines):
+        """The first PR a nested line names, else None."""
+        for line in lines:
+            match = NESTED.fullmatch(line)
+            named = match and HEAD_ITEM.fullmatch(match.group(2).strip())
+            ref = named and (not named.group(2) or STATUS.fullmatch(named.group(2))) \
+                and reference(named.group(1), self.epic.repo)
+            found = ref and self.item(ref)
+            if found and found.kind == "pr":
+                return ref
+        return None
+
+    def dropped(self, ref):
+        """Notes why a listed PR leaves the list; False where it stays as a patch."""
+        found = self.item(ref)
+        if found is not None and found.kind == "pr" and names_epic(self.session, found, self.epic):
+            return False
+        if found is not None and found.kind == "pr" and found.fork:
+            self.note(ref, "a fork's PR")
+        elif found is not None and found.kind == "pr" and not self.session.trusted(found.repo, found.author):
+            self.note(ref, "a PR by an author outside the core trust level")
+        elif found is not None and found.kind == "pr":
+            self.note(ref, "a PR with no Epic line naming the epic")
+        else:
+            self.note(ref, "no longer a sub-issue")
+        return True
+
     def features(self, text):
-        """An entry naming a branch in place of an issue, or a patch's PR,
-        keeps its ordinal and lines."""
+        """A patch reads as its branch with its PR nested.
+        An entry naming a branch in place of an issue keeps its ordinal and lines."""
         fixed, listed = [], {}
         for ordinal, head, lines in entries(text):
             match = HEAD_ITEM.match(head)
             ref = match and reference(match.group(1), self.epic.repo)
             if not ref:
-                fixed.append((ordinal, head, lines))
+                pull = self.nested_pull(lines)
+                if pull is None:
+                    fixed.append((ordinal, head, lines))
+                    continue
+                listed.setdefault(key(pull), ("", []))
+                if key(pull) in self.claimed:
+                    self.note(pull, "listed under its feature issue")
+                elif self.shown(pull):
+                    fixed.append((ordinal, head, lines))
             elif key(ref) not in listed:
                 listed[key(ref)] = match.group(2).rstrip(), lines
                 if key(ref) in self.claimed:
                     self.note(ref, "listed under its feature issue")
                 if key(ref) in self.subs or key(ref) in self.claimed:
                     continue
-                found = self.item(ref)
-                if found is not None and found.kind == "pr" and names_epic(self.session, found, self.epic):
-                    rest = match.group(2).rstrip()
-                    fixed.append((ordinal, self.line(ref, self.status(ref)) if not rest or STATUS.fullmatch(rest)
-                                  else head, lines))
-                elif found is not None and found.kind == "pr" and found.fork:
-                    self.note(ref, "a fork's PR")
-                elif found is not None and found.kind == "pr" and not self.session.trusted(found.repo, found.author):
-                    self.note(ref, "a PR by an author outside the core trust level")
-                elif found is not None and found.kind == "pr":
-                    self.note(ref, "a PR with no Epic line naming the epic")
-                else:
-                    self.note(ref, "no longer a sub-issue")
+                if not self.dropped(ref) and self.shown(ref):
+                    found, rest = self.item(ref), match.group(2).rstrip()
+                    if (not rest or STATUS.fullmatch(rest)) and found.head:
+                        fixed.append((ordinal, f"`{found.head}`", [f"   - {self.line(ref, self.status(ref))}", *lines]))
+                    else:
+                        fixed.append((ordinal, head, lines))
         queue = [ref for ref in self.subs + [patch for patch in self.patches if patch not in listed]
                  if self.shown(ref)]
         out, ordinal = [], 0
@@ -253,8 +281,11 @@ class Refresh:
             else:
                 ref = queue.pop(0)
                 rest, lines = listed.get(ref, ("", []))
-                out += [f"{ordinal}. {self.line(ref, rest + self.status(ref))}",
-                        *self.nested(lines, width, self.pulls.get(ref, ()))]
+                if ref in self.patches:
+                    out += [f"{ordinal}. `{self.item(ref).head}`", *self.nested(lines, width, [ref])]
+                else:
+                    out += [f"{ordinal}. {self.line(ref, rest + self.status(ref))}",
+                            *self.nested(lines, width, self.pulls.get(ref, ()))]
         return out
 
     def edit(self, text):

@@ -1656,14 +1656,14 @@ class ReadyTest(WriteCase):
     def test_epc_pr_ready_refreshes_the_epic_a_patchs_epic_line_names(self):
         self.patch()
         run = self.ready(f"{REPO}#8")
-        self.assertIn("1. #18\n2. #8\n", self.body(f"/repos/{REPO}/issues/33"))
+        self.assertIn("1. #18\n2. `fix/y`\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
         self.assertIn("owner/repo#33 refreshed", run.stdout)
 
     def test_epc_pr_needs_refreshes_the_epic_a_patchs_epic_line_names(self):
         self.patch()
         run = self.epc("pr", "needs", f"{REPO}#8", "--ask", "name", "Choose the name", env={"PATH": self.path})
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn("1. #18\n2. #8\n", self.body(f"/repos/{REPO}/issues/33"))
+        self.assertIn("1. #18\n2. `fix/y`\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
 
     def test_a_patch_merged_after_epc_pr_ready_stays_among_its_epics_features(self):
         self.patch()
@@ -1671,7 +1671,7 @@ class ReadyTest(WriteCase):
         self.assertEqual(self.host.status_name(REPO, 33), "In progress")
         self.host.edit(REPO, 8, merged=True)
         self.assertEqual(self.epc("epic", "refresh", f"{REPO}#33").returncode, 0)
-        self.assertIn("1. #18\n2. #8\n", self.body(f"/repos/{REPO}/issues/33"))
+        self.assertIn("1. #18\n2. `fix/y`\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
 
     def test_a_pr_whose_milestone_names_an_epic_refreshes_that_epic_over_its_epic_line(self):
         self.patch()
