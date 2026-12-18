@@ -513,7 +513,7 @@ def peer(primary, folder, rev="HEAD"):
 
 
 def setUpModule():
-    global ENVIRON, TMP, WS, MAIN, FEATURE, TASK, FEATURE_PEER, TASK_PEER, LIB, PLAIN, PLACES, BARE, SITE
+    global ENVIRON, TMP, WS, MAIN, FEATURE, TASK, FEATURE_PEER, TASK_PEER, LIB, PLAIN, MANAGED, PLACES, BARE, SITE
     TMP = Path(tempfile.mkdtemp(prefix="epicycle-guard.")).resolve()
     WS = TMP / "ws"
     MAIN, LIB = WS / "main" / "app", WS / "main" / "lib"
@@ -538,6 +538,11 @@ def setUpModule():
     peer(LIB, FEATURE_PEER)
     peer(LIB, TASK_PEER)
     git("init", "-q", "-b", "main", PLAIN, cwd=TMP)
+    MANAGED = TMP / "managed"
+    git("init", "-q", "-b", "main", MANAGED, cwd=TMP)
+    (MANAGED / "epicycle.json").write_text("{}")
+    (MANAGED / "msg.txt").write_text("Fix the thing.\n")
+    (MANAGED / "good.txt").write_text("fix: the thing\n\nWhy.\n")
     tools = TMP / "bin"
     tools.mkdir()
     (tools / "epc").write_text(f'#!/bin/sh\nexec {shlex.quote(str(ROOT / "bin" / "epc"))} "$@"\n')
@@ -607,6 +612,34 @@ class RuleTest(unittest.TestCase):
 
     def checkouts(self):
         return (MAIN, FEATURE, TASK, FEATURE_PEER, TASK_PEER, LIB)
+
+    def test_the_guard_blocks_git_commit_m_with_a_message_breaking_the_format_naming_each_error(self):
+        result = judged('git commit -m "Fix the thing."', MANAGED)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("header must be `type(scope): summary`, got: Fix the thing.", result.stderr)
+        result = judged('git commit -m "fix: Thing." -m "Why."', MANAGED)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("summary starts with an uppercase letter; summary ends with a period", result.stderr)
+
+    def test_the_guard_blocks_git_commit_f_with_a_file_whose_message_breaks_the_format(self):
+        self.assert_verdicts([(2, "git commit -F msg.txt", MANAGED), (2, f"git commit -F {MANAGED}/msg.txt", MANAGED),
+                              (2, "git -C managed commit --file=msg.txt", TMP)])
+
+    def test_the_guard_passes_git_commit_m_with_a_well_formed_message(self):
+        self.assert_verdicts([(0, 'git commit -m "fix: the thing"', MANAGED),
+                              (0, "git commit -m 'fix(guard): the thing' -m Why.", MANAGED),
+                              (0, "git commit -F good.txt", MANAGED),
+                              (0, "git commit --amend --no-edit", MANAGED)])
+
+    def test_the_guard_passes_a_commit_whose_message_holds_a_substitution(self):
+        self.assert_verdicts([(0, 'git commit -m "$(cat msg.txt)"', MANAGED),
+                              (0, 'git commit -m "Fix $msg"', MANAGED),
+                              (0, "git commit -F - < msg.txt", MANAGED),
+                              (0, "git commit -F missing.txt", MANAGED),
+                              (0, 'git commit --fixup HEAD -m "Why"', MANAGED)])
+
+    def test_the_guard_passes_a_commit_in_a_checkout_without_epicycle_json(self):
+        self.assert_verdicts([(0, 'git commit -m "Fix the thing."', PLAIN), (0, 'git commit -m "Fix the thing."', TASK)])
 
     def test_the_guard_passes_git_push_u_origin_head_in_a_task_worktree(self):
         self.assert_verdicts([(0, "git push -u origin HEAD", TASK)])

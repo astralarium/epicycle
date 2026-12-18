@@ -1,5 +1,7 @@
 """The agent guard's rules: the git and gh mistakes of an agent that the git hooks cannot see."""
 
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -10,6 +12,7 @@ from typing import NamedTuple
 from typing import Optional
 from typing import Union
 
+from . import commit_message
 from . import layout
 
 EVERY = "every checkout"
@@ -128,6 +131,35 @@ def api_merge(found, arguments, target, checkouts):
     if not arguments or not MERGE_ENDPOINT.fullmatch(arguments[0].partition("?")[0]):
         return None
     return None if api_method(found) == "GET" else arguments[0]
+
+
+# Options that add text of git's own to a commit message, so its -m and -F text is not the whole.
+MESSAGE_FROM_GIT = ("--fixup", "--squash", "-C", "--reuse-message", "-c", "--reedit-message", "-t", "--template",
+                    "--dry-run")
+
+
+def message_errors(found: list, target: Optional[str]) -> list:
+    """The commit-format errors of the literal message of a `git commit` run in target,
+    where the checkout holds epicycle.json; [] for a message not read literally:
+    a substitution or variable, `-F -`, a missing file, git's own text."""
+    root = layout.checkout_root(target) if target is not None else None
+    if root is None or not (root / layout.CONFIG).is_file() or options_named(found, MESSAGE_FROM_GIT):
+        return []
+    texts = [value for option, value in found if option in ("-m", "--message")]
+    files = [value for option, value in found if option in ("-F", "--file")]
+    if bool(texts) == bool(files) or len(files) > 1:
+        return []
+    if files:
+        path = resolve(files[0], target)
+        if files[0] == "-" or path is None:
+            return []
+        try:
+            texts = [Path(path).read_bytes().decode("utf-8")]
+        except (OSError, UnicodeDecodeError):
+            return []
+    elif not all(LITERAL.fullmatch(text) or not text for text in texts):
+        return []
+    return commit_message.check("\n\n".join(texts))
 
 
 HELP = {"-h", "--help"}
@@ -867,6 +899,10 @@ def judge(words, here, stack, checkouts):
             named = f"{command} {form}" if form else named
         fix = rule.fix if isinstance(rule.fix, str) else rule.fix.get(kind, rule.fix[OTHERWISE])
         return f"{named} {rule.reason} in {KIND_NAMES[kind]}; {fix}", here, stack
+    if command == "git commit":
+        errors = message_errors(found, target)
+        if errors:
+            return f"git commit's message breaks the commit format ({'; '.join(errors)}); fix the message", here, stack
     # An unresolved target leaves the workspace, and so its app, unknown: the write passes.
     form = gh_write(words[1:]) if name == "gh" and target is not None else None
     if form and checkouts(target) and not checkouts.app(target):
