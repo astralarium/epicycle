@@ -1,4 +1,4 @@
-"""The agent guard's rules: the git and gh mistakes of an agent that the git hooks cannot see."""
+"""The agent guard: blocks the git and gh mistakes the git hooks cannot see."""
 
 from __future__ import annotations
 
@@ -16,12 +16,13 @@ from . import commit_message
 from . import layout
 
 EVERY = "every checkout"
-# Every checkout, where the guard resolves the target: a scratch repo of its own passes.
+# Every checkout with a resolved target; a scratch repo of its own passes.
 RESOLVED = "every resolved checkout"
 FAST_FORWARD = "the primary checkout, feature worktrees and peers"
-# The kinds of target beside the layout's primary, feature, peer and task: a directory of a
-# workspace outside the layout's checkouts or a linked worktree of a workspace's repo outside it;
-# a target the guard cannot resolve.
+# Target kinds beside the layout's primary, feature, peer and task:
+# a workspace directory outside the layout's checkouts,
+# a linked worktree of a workspace repo outside the layout,
+# and a target the guard cannot resolve.
 OTHER = "other"
 UNRESOLVED = "unresolved"
 FAST_FORWARD_KINDS = {"primary", "feature", "peer"}
@@ -29,7 +30,7 @@ LAYOUT_KINDS = FAST_FORWARD_KINDS | {"task"}
 KIND_NAMES = {"primary": "the primary checkout", "feature": "a feature worktree", "peer": "a peer",
               "task": "a task worktree", OTHER: "a folder outside the layout's checkouts",
               UNRESOLVED: "a checkout the guard cannot resolve"}
-# The key of a fix per kind that holds the fix of every other kind.
+# The fix key for every kind not named.
 OTHERWISE = ""
 
 
@@ -40,7 +41,7 @@ class Rule(NamedTuple):
     words: tuple
     where: str
     reason: str
-    # The fix: a text, or one per kind of checkout with OTHERWISE for the rest.
+    # The fix: a string, or one per checkout kind with OTHERWISE for the rest.
     fix: Union[str, dict]
     # Options that make the command harmless.
     unless: tuple = ()
@@ -133,7 +134,7 @@ def api_merge(found, arguments, target, checkouts):
     return None if api_method(found) == "GET" else arguments[0]
 
 
-# Options that add text of git's own to a commit message, so its -m and -F text is not the whole.
+# Options adding git's own text to a commit message, so the -m and -F text is partial.
 MESSAGE_FROM_GIT = ("--fixup", "--squash", "-C", "--reuse-message", "-c", "--reedit-message", "-t", "--template",
                     "--dry-run")
 
@@ -256,10 +257,10 @@ FIELDS = ("-F", "-f", "--field", "--raw-field")
 # A GraphQL mutation operation: the keyword opening the document or following an operation's
 # closing brace.
 MUTATION = re.compile(r"(?:\A|\})\s*mutation\b")
-# A GraphQL string, block string or comment: text the operation's words never sit in.
+# GraphQL strings and comments: no operation words sit inside.
 GRAPHQL_TEXT = re.compile(r'"""(?:[^"\\]|\\.|"(?!""))*"""|"(?:[^"\\\n]|\\.)*"|#[^\n]*')
-# A pull request's endpoints in the REST API, read with or without a leading / or the host's URL;
-# the owner and repo may sit in one variable.
+# Pull request REST endpoints, with or without a leading / or the host's URL;
+# owner and repo may share one variable.
 PULL = r"(?:https?://[^/]+/(?:api/v3/)?|/)?repos/.+/pulls/[^/]+"
 APPROVAL_ENDPOINT = re.compile(PULL + r"/reviews(?:/[^/]+/events)?/?")
 MERGE_ENDPOINT = re.compile(PULL + r"/merge/?")
@@ -299,18 +300,18 @@ SUBCOMMAND_OPTIONS = {
     "gh api": GH_API_OPTIONS,
 }
 
-# The gh subcommands writing to the host, new gh's alias of create, and gh workflow's.
+# The gh subcommands writing to the host (`new` aliases create); WORKFLOW_WRITES are gh workflow's.
 GH_WRITES = {"create", "new", "edit", "comment", "close", "reopen", "ready", "review", "merge", "update-branch", "delete",
              "rerun", "cancel", "lock", "unlock", "transfer", "pin", "unpin", "develop", "fork", "sync", "rename",
              "archive", "unarchive", "set", "upload"}
 WORKFLOW_WRITES = {"run", "enable", "disable"}
-# gh's groups acting on its local config alone.
+# gh groups acting on local config alone.
 GH_LOCAL = {"config", "alias", "extension", "extensions", "ext"}
 
 OPERATOR_CHARS = ";<>|&"
-# A run of characters with no meaning to the shell: plain word text, read in one step.
+# Plain word text, read in one step.
 PLAIN = re.compile(r"[^\\'\"$`#\s();<>|&]+")
-# Runs of plain text inside `"…"` and `$'…'`.
+# Plain text inside `"…"` and `$'…'`.
 PLAIN_QUOTED = {'"': re.compile(r'[^"\\$`]+'), "'": re.compile(r"[^'\\]+")}
 REDIRECT = re.compile(r"&?[<>]+[&|-]?")
 HEREDOC = re.compile(r"(?<!<)<<-?$")
@@ -715,8 +716,7 @@ def agent_setup(args):
 
 
 def user_fork(args):
-    """The command `epc <args>` runs where it takes the user's fork,
-    `epc repo add --fork` or `epc clone --fork`; None for another."""
+    """`epc repo add --fork` or `epc clone --fork` where `epc <args>` runs one, else None."""
     words = epc_command(args)
     options = words[:words.index("--")] if "--" in words else words
     for command in (["repo", "add"], ["clone"]):
@@ -782,18 +782,18 @@ def gh_write(args):
 
 class Checkouts:
     """The kind of checkout per directory: the layout's primary, feature, peer or task;
-    OTHER for any other directory in a workspace
-    and a linked worktree of a workspace's repo outside it;
+    OTHER for another workspace directory
+    or a linked worktree of a workspace repo outside the layout;
     UNRESOLVED for an unknown directory;
     None elsewhere: in and below a new repo a `git init` of the command makes,
-    and for a workspace whose epicycle.json is not valid, its error kept in warnings.
+    and for a workspace whose epicycle.json is invalid, its error kept in warnings.
     A `git init` of an existing checkout, or above one, leaves that checkout its kind.
-    A directory not yet created takes the place of its nearest existing ancestor."""
+    A directory not yet created takes its nearest existing ancestor's kind."""
 
     def __init__(self):
         self.cache = {}
         self.warnings = []
-        # The directories each `git init` earlier in the command makes a repo of.
+        # Directories made repos by an earlier `git init` in the command.
         self.initialized = []
         # Directory -> whether its workspace's agents have an app.
         self.apps = {}
@@ -913,9 +913,9 @@ def judge(words, here, stack, checkouts):
 
 def check(command, cwd, checkouts=None):
     """The reason to block `command` run in `cwd` (None when unknown), or None.
-    Text the shell refuses to run (an unclosed quote) passes.
-    Scope: an agent's mistakes; a command written to get around the guard is out of scope,
-    and the remote's ruleset and PR review are the backstop.
+    Text the shell refuses to run passes.
+    Commands written to evade the guard are out of scope;
+    the remote's ruleset and PR review are the backstop.
     """
     checkouts = checkouts or Checkouts()
     commands = []

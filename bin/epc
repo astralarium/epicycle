@@ -646,7 +646,7 @@ def checkout_place():
 
 
 def release_pin(version, commit):
-    """[version, commit], each None but for a non-empty string."""
+    """[version, commit], each None unless a non-empty string."""
     return [value if isinstance(value, str) and value else None for value in (version, commit)]
 
 
@@ -734,7 +734,7 @@ def checkout_config(place):
 
 
 def with_claude_import(root, lines):
-    """None where CLAUDE.md imports AGENTS.md, links to it or is no file."""
+    """None where CLAUDE.md imports AGENTS.md, links to it or is not a file."""
     path = root / CLAUDE_MD
     if (path.is_symlink() or path.exists()) and (not path.is_file()
                                                  or path.resolve() == (root / AGENTS_MD).resolve()):
@@ -885,7 +885,7 @@ def check_claude_import(root):
 
 
 def pin_problems(releases, config):
-    """A version that is no non-empty string is config_problems' to report."""
+    """config_problems reports a version that is not a non-empty string."""
     version, commit = config.get("version"), config["commit"]
     if not isinstance(version, str) or not version:
         return []
@@ -899,7 +899,7 @@ def pin_problems(releases, config):
 
 
 def placed_folder(workspace, version, where):
-    """Returns (folder or None, problems); a missing folder is named, `epc install` the fix."""
+    """Returns (folder or None, problems); the problem of a missing folder names `epc install`."""
     folder = launcher.version_tree(workspace.root, version)
     if folder is not None:
         return folder, []
@@ -1550,8 +1550,7 @@ def main():
 
 
 def refused_writes(label, status):
-    """status, or 1 after a command that exited 0 past a host write
-    the agents' app's tokens refused, printing that refusal."""
+    """status, or 1 with the refusal printed where a command exited 0 past a refused host write."""
     agent = sys.modules.get("epicycle.agent")
     if status == 0 and agent is not None and agent.REFUSED:
         refuse(label, agent.REFUSED[0])
