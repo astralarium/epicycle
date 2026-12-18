@@ -4,7 +4,7 @@ Shared agent workflow: skills, subagents, convention blocks,
 git hooks, the commit-message checker and the agent git guard.
 Projects pin a release of it; their workspace holds it in `.epicycle/<version>/`.
 
-- What a user needs: `README.md`; commands and config fields: the `bin/epc` header.
+- What a user needs: `README.md`; commands and config fields: bare `epc` and `epc -h`.
 - Setup, layout, the consumer interface, the hooks and releases: `DEVELOPMENT.md`.
 - The kit's workspace pins `main`:
   every command and each checkout's hooks run a working tree of the kit.
@@ -47,7 +47,8 @@ A doc comment states what a caller reads in none of them:
 a return or argument shape the code leaves implicit, a side effect, a refusal, a reason.
 A fact the code states is dropped, never moved to another comment.
 A file's top doc is its one-line essence;
-a script run as a command adds its usage and environment.
+a script run as a command adds its usage and environment,
+or names the command that prints one the code generates.
 
 Cut words that add nothing, and keep grammar whole: each sentence has its articles and verbs.
 Be concrete, not aphoristic.
@@ -197,7 +198,8 @@ Fixtures and examples use generic names.
 
 ## Code and tests
 
-Each script run as a command opens with a header (what it does, its usage, its environment);
+Each script run as a command opens with a header (what it does; its usage and environment,
+or the command that prints one the code generates);
 a library module opens with one line.
 A message whose fix is a command reads: run `<command>`;
 several commands read: run `a`, then `b`; a rerun reads: run `<command>` again.
@@ -225,7 +227,7 @@ it goes through `epc`'s commands and each module's public functions.
 A test reads a kit text in three cases:
 a program parses the text (a marked block, an agent's front matter, a template);
 the test checks the text against the program
-(each `epc` command and option a skill names, the `bin/epc` header, the Git section's types,
+(each `epc` command and option a skill names, the Git section's types,
 the role table's sizes);
 a script holds one standing rule, that no kit text names a model.
 A review reads every other sentence of a kit text.

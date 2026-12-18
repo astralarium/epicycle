@@ -1,7 +1,6 @@
 """The deliver skill's `epc` commands and PR template are epc's."""
 
 import re
-import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -11,15 +10,23 @@ DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
 TEMPLATES = ROOT / "skills" / "deliver" / "templates"
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import body  # noqa: E402
+from epicycle import cli  # noqa: E402
 
 SPAN = re.compile(r"`([^`]*)`")
 
 
-def epc_help(*words):
-    """(exit status, output) of `epc <words> --help`."""
-    run = subprocess.run([sys.executable, "-B", str(ROOT / "bin" / "epc"), *words, "--help"], cwd=ROOT,
-                         capture_output=True, text=True, timeout=60)
-    return run.returncode, run.stdout
+def epc_command(*words):
+    """The parser of the `epc` command or group of commands `words` name, else None."""
+    found = cli.parser()
+    for word in words:
+        found = (found.children or {}).get(word)
+        if found is None:
+            return None
+    return found
+
+
+def epc_options(command):
+    return {option for action in command._actions for option in action.option_strings}
 
 
 class DeliverTest(unittest.TestCase):
@@ -37,11 +44,10 @@ class DeliverTest(unittest.TestCase):
                     break
                 command.append(word)
             with self.subTest(span=span):
-                status, usage = epc_help(*command)
-                self.assertEqual(status, 0)
-                self.assertRegex(usage, r"(?m)^%s( |$)" % re.escape(" ".join(("epc", *command))))
+                parser = epc_command(*command)
+                self.assertIsNotNone(parser)
                 for option in (o for w in words for o in w.split("|") if o.startswith("-")):
-                    self.assertRegex(usage, r"(?<![\w-])%s(?![\w-])" % re.escape(option))
+                    self.assertIn(option, epc_options(parser))
 
 
 class PrTemplateTest(unittest.TestCase):

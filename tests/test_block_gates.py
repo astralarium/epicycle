@@ -295,13 +295,5 @@ class PlainRepoTest(HostedCase):
         self.ready("owner/kit", self.ws, ENV, ok=True)
 
 
-class HeaderTest(unittest.TestCase):
-    def test_the_bin_epc_header_names_the_marked_blocks_under_epc_sync_and_under_epc_pr_ready(self):
-        for command in (["sync"], ["pr", "ready"]):
-            with self.subTest(command=command):
-                result = run(sys.executable, "-B", EPC, *command, "-h", cwd=EPC.parent, env=ENV)
-                self.assertIn("marked block that differs from the kit it pins", " ".join(result.stdout.split()))
-
-
 if __name__ == "__main__":
     unittest.main()

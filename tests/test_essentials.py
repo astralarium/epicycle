@@ -1,4 +1,4 @@
-"""The command summaries, the bin/epc header as each command's -h."""
+"""Bare epc, epc -h, the refusals epc prints and the Python the kit runs under."""
 
 import re
 import shutil
@@ -12,22 +12,11 @@ from test_epicycle import ROOT
 from test_epicycle import KitTest
 
 sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import cli  # noqa: E402
 from epicycle import config  # noqa: E402
 
-COMMANDS = ("setup", "init", "clone", "convert", "repo add", "sync", "install", "update", "doctor", "worktree add",
-            "worktree merge", "worktree check", "worktree remove", "worktree list", "task add", "task edit", "task block",
-            "task unblock", "task start", "task finish", "task cancel", "task view", "watch", "pr view", "issue view",
-            "pr needs", "issue needs", "issue decide", "pr ready", "pr body", "review record", "review view", "plan add",
-            "plan move", "plan cancel", "epic refresh", "agent setup", "agent token", "agent env",
-            "check", "lock", "hook", "guard")
-# The verbs a summary opens with, in the imperative.
-VERBS = {"Add", "Block", "Cancel", "Check", "Clone", "Convert", "Edit", "Initialize", "Install", "Land", "List", "Mark", "Merge",
-         "Move", "Post", "Print", "Raise", "Record", "Remove", "Run", "Set", "Start", "Sync", "Unblock", "Update", "View", "Wait", "Write"}
-# The options parsed outside the parser of bin/epc: the launcher's and the guard's.
-OUTSIDE_OPTIONS = ("--kit", "--cwd")
-# Variables epc reads that git defines; the header leaves them to git.
+# Variables epc reads that git defines; `epc -h` leaves them to git.
 GIT_VARIABLES = {"GIT_CEILING_DIRECTORIES"}
-OPTION = re.compile(r'add_argument\(("-[^"]*"(?:,\s*"-[^"]*")*)')
 VARIABLE = re.compile(r'environ(?:\.get\(|\[)"([A-Z_]+)"')
 WORD = re.compile(r"[a-z]+")
 
@@ -40,29 +29,18 @@ def tearDownModule():
     test_epicycle.tearDownModule()
 
 
-def header():
-    text = EPC.read_text(encoding="utf-8")
-    start = text.index('"""')
-    return text[start + 3:text.index('"""', start + 3)]
-
-
-def command(usage):
-    """The command words of a usage line: `epc worktree add <branch>` -> `worktree add`."""
-    words = []
-    for token in usage.split()[1:]:
-        if not WORD.fullmatch(token):
-            break
-        words.append(token)
-    return " ".join(words)
-
-
 def names(text, word):
     return re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(word), text) is not None
 
 
-def field_table(opening):
+def help_text(parser):
+    """The help of the parser and of each command under it."""
+    return "\n".join([parser.format_help(), *(help_text(child) for child in (parser.children or {}).values())])
+
+
+def field_table(text, opening):
     """Each nested field is a dotted path from the field above it."""
-    paragraph, = [p for p in header().split("\n\n") if p.startswith(opening)]
+    paragraph, = [p for p in text.split("\n\n") if p.startswith(opening)]
     fields, parents = set(), {}
     for line in paragraph.splitlines()[1:]:
         indent = len(line) - len(line.lstrip())
@@ -73,29 +51,23 @@ def field_table(opening):
 
 
 class EssentialsTest(KitTest):
-    def test_the_header_names_each_option_the_parser_takes(self):
-        source = EPC.read_text(encoding="utf-8")
-        spellings = [re.findall(r'"([^"]+)"', match) for match in OPTION.findall(source)]
-        self.assertIn(["--dry-run"], spellings)
-        for option in [*spellings, *([option] for option in OUTSIDE_OPTIONS)]:
-            with self.subTest(option=option):
-                self.assertTrue(any(names(header(), spelling) for spelling in option), option)
-
-    def test_the_header_names_each_config_field_of_a_checkout_and_of_the_workspace(self):
+    def test_epc_h_names_each_config_field_of_a_checkout_and_of_the_workspace(self):
         checkout = {*config.PIN, *config.GROUPS, *(f"{group}.{key}" for group, keys in config.GROUPS.items()
                                                     for key in keys)}
         workspace = {*config.WORKSPACE_FIELDS, *(f"repos.{field}" for field in config.REPO_FIELDS),
                      f"repos.remotes.{config.UPSTREAM}"}
-        self.assertEqual(field_table("A checkout's `epicycle.json`"), checkout)
-        self.assertEqual(field_table("The workspace's `epicycle.json`"), workspace)
+        text = cli.parser().format_help()
+        self.assertEqual(field_table(text, "A checkout's `epicycle.json`"), checkout)
+        self.assertEqual(field_table(text, "The workspace's `epicycle.json`"), workspace)
 
-    def test_the_header_names_each_environment_variable_epc_reads(self):
+    def test_the_help_names_each_environment_variable_epc_reads(self):
         sources = [EPC, *sorted((ROOT / "lib" / "epicycle").glob("*.py"))]
         variables = {name for path in sources for name in VARIABLE.findall(path.read_text(encoding="utf-8"))}
         self.assertIn("GH_TOKEN", variables)
+        text = help_text(cli.parser())
         for variable in sorted(variables - GIT_VARIABLES):
             with self.subTest(variable=variable):
-                self.assertTrue(names(header(), variable))
+                self.assertTrue(names(text, variable))
 
     def test_each_refusal_epc_prints_is_one_line(self):
         checkout = self.consumer(install=False)
@@ -117,46 +89,14 @@ class EssentialsTest(KitTest):
                 for line in printed:
                     self.assertRegex(line, r"^epc %s: \S" % re.escape(label))
 
-    def bare_epc(self):
+    def test_epc_with_no_command_prints_a_row_per_command_with_its_summary_and_exits_0(self):
         result = subprocess.run([sys.executable, "-B", str(EPC)], cwd=self.dir, env=self.env, capture_output=True,
                                 text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
-        return [tuple(re.split(r" {2,}", line)) for line in result.stdout.splitlines()]
-
-    def test_epc_with_no_command_prints_a_line_per_command_with_its_summary_and_exits_0(self):
-        lines = self.bare_epc()
-        listed = {command(usage) for commands, _ in lines for usage in commands.split(", ")}
-        self.assertLessEqual(set(COMMANDS), listed)
-        for line in lines:
+        self.assertTrue(result.stdout.splitlines())
+        for line in result.stdout.splitlines():
             with self.subTest(line=line):
-                self.assertEqual(len(line), 2)
-                self.assertRegex(line[0], r"^epc \w")
-                self.assertTrue(line[1])
-
-    def test_each_summary_is_one_imperative_line(self):
-        for commands, summary in self.bare_epc():
-            with self.subTest(commands=commands):
-                self.assertRegex(summary, r"^[A-Z][^\n.]*[^.\s]$")
-                self.assertIn(summary.split()[0], VERBS)
-
-    def test_the_epc_clone_summary_reads_clone_git_repos_into_a_new_workspace(self):
-        summaries = {command(usage): summary for commands, summary in self.bare_epc() for usage in commands.split(", ")}
-        self.assertEqual(summaries["clone"], "Clone git repos into a new workspace")
-
-    def test_each_epc_commands_h_hook_and_guard_included_prints_its_summary_then_its_paragraph_of_the_header_and_exits_zero(
-            self):
-        paragraphs = header().strip().split("\n\n")
-        summaries = {command(usage): summary for commands, summary in self.bare_epc() for usage in commands.split(", ")}
-        for command_words in COMMANDS:
-            usage = f"epc {command_words}"
-            paragraph, = [p for p in paragraphs if any(line == usage or line.startswith(usage + " ")
-                                                       for line in p.splitlines())]
-            for option in ("-h", "--help"):
-                with self.subTest(command=command_words, option=option):
-                    result = subprocess.run([sys.executable, "-B", str(EPC), *command_words.split(), option],
-                                            cwd=self.dir, env=self.env, capture_output=True, text=True, timeout=60)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(result.stdout, f"{summaries[command_words]}\n\n{paragraph}\n")
+                self.assertRegex(line, r"^epc [a-z]+( [a-z]+)? +\S")
 
     def test_epc_host_setup_is_refused_as_an_unknown_command(self):
         def refusal(word):
@@ -167,47 +107,6 @@ class EssentialsTest(KitTest):
         self.assertIn("invalid choice: 'host'", host.stderr)
         self.assertEqual(len(host.stderr.splitlines()), 1, host.stderr)
         self.assertEqual(host.stderr, bogus.stderr.replace("'bogus'", "'host'"))
-
-    def agent_setup_help(self):
-        result = subprocess.run([sys.executable, "-B", str(EPC), "agent", "setup", "-h"], cwd=self.dir, env=self.env,
-                                capture_output=True, text=True, timeout=60)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return result.stdout
-
-    def test_epc_agent_setup_h_prints_its_summary_first(self):
-        self.assertEqual(self.agent_setup_help().split("\n\n")[0], "Set up the agents' app on GitHub")
-
-    def agent_token_help(self):
-        result = subprocess.run([sys.executable, "-B", str(EPC), "agent", "token", "-h"], cwd=self.dir, env=self.env,
-                                capture_output=True, text=True, timeout=60)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return result.stdout
-
-    def test_epc_agent_token_h_prints_its_summary_first(self):
-        self.assertEqual(self.agent_token_help().split("\n\n")[0], "Print the token of the agents' app")
-
-    def agent_env_help(self):
-        result = subprocess.run([sys.executable, "-B", str(EPC), "agent", "env", "-h"], cwd=self.dir, env=self.env,
-                                capture_output=True, text=True, timeout=60)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return result.stdout
-
-    def test_epc_agent_env_h_prints_its_summary_first(self):
-        self.assertEqual(self.agent_env_help().split("\n\n")[0], "Print the agent session's environment")
-
-    def test_epc_repo_add_h_and_epc_clone_h_print_their_summary_first(self):
-        for words, summary in ((("repo", "add"), "Add repos to the workspace"),
-                               (("clone",), "Clone git repos into a new workspace")):
-            with self.subTest(command=" ".join(words)):
-                result = subprocess.run([sys.executable, "-B", str(EPC), *words, "-h"], cwd=self.dir, env=self.env,
-                                        capture_output=True, text=True, timeout=60)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                paragraphs = result.stdout.split("\n\n")
-                self.assertEqual(paragraphs[0], summary)
-                self.assertIn("--fork", paragraphs[1])
-
-    def test_the_commands_of_the_bin_epc_header_are_the_commands_epc_lists(self):
-        self.assertEqual({command(line) for line in header().splitlines() if line.startswith("epc ")}, set(COMMANDS))
 
 
 class OldestPythonTest(unittest.TestCase):

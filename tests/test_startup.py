@@ -21,6 +21,7 @@ NETWORK = ("urllib.request", "urllib.error", "http.client", "socket", "ssl")
 WORKSPACE_COMMANDS = tuple(f"epicycle.{name}" for name in (
     "workspace", "worktree", "sync", "listing", "harness", "check", "watch", "provider"))
 LAUNCHER = "epicycle.launcher"
+CLI = "epicycle.cli"
 LOCK = "epicycle.lock"
 
 
@@ -56,7 +57,7 @@ class StartupTest(unittest.TestCase):
         result, modules = imported(EPC, "guard", cwd=self.primary, stdin=payload)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("epicycle.guard", modules)
-        self.assertNoneImported(modules, (*WORKSPACE_COMMANDS, LAUNCHER, *NETWORK))
+        self.assertNoneImported(modules, (*WORKSPACE_COMMANDS, CLI, LAUNCHER, *NETWORK))
 
     def test_epc_hook_imports_neither_the_workspace_commands_nor_a_network_module(self):
         for where in (self.primary, self.dir / "outside"):
@@ -65,7 +66,7 @@ class StartupTest(unittest.TestCase):
                 result, modules = imported(EPC, "hook", "pre-commit", cwd=where)
                 self.assertEqual(result.returncode, 0 if where == self.primary else 1, result.stderr)
                 self.assertIn("epicycle.hooks", modules)
-                self.assertNoneImported(modules, (*WORKSPACE_COMMANDS, *NETWORK))
+                self.assertNoneImported(modules, (*WORKSPACE_COMMANDS, CLI, *NETWORK))
 
     def test_the_launcher_imports_no_network_module_before_it_downloads_a_release(self):
         kit = checkout(self.dir / "kit", kit="v0.9.0")

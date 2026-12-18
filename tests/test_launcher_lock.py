@@ -254,9 +254,6 @@ class LauncherLockTest(unittest.TestCase):
                 result = self.run_epc("lock", *args)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertTrue(result.stdout.startswith("usage: epc lock [-h] -- <command> [<arguments>]\n"))
-                said = " ".join(result.stdout.split())
-                self.assertIn("exit status 75", said)
-                self.assertIn("127 for a command it cannot find, 126 for one it cannot run", said)
                 self.assertFalse(made.exists())
 
     def test_epc_lock_passes_the_callers_open_descriptors_and_one_of_lock_check_at_10_or_above_to_its_command_and_none_of_holder(

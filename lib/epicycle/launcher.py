@@ -28,21 +28,31 @@ COMMAND = Path("bin") / "epc"
 HOOK = "hook"
 PRE_COMMIT = "pre-commit"
 LOCK = "lock"
-LOCK_USAGE = """usage: epc lock [-h] -- <command> [<arguments>]
-
-Runs <command> with its arguments, no shell, from the current directory with the caller's
-environment and streams, in the machine's check turn: one check at a time per user and machine.
+LOCK_SYNOPSIS = "epc lock [-h] -- <command> [<arguments>]"
+LOCK_DESCRIPTION = """Runs <command> with its arguments, no shell, from the current directory with the caller's
+environment and streams, in the machine's check turn:
+one check at a time per user and machine, across workspaces.
 While another turn holds the lock it prints `epc: waiting for the check of <holder>` and waits,
-without limit. A command inside a turn, a descendant of its holder or one carrying its
-EPICYCLE_TURN, runs at once. Its exit status is the command's, 128 + n for a command ended by
-signal n; 127 for a command it cannot find, 126 for one it cannot run; a refusal is one line on
-stderr and exit status 75, the command unrun. The lock: lock/check and lock/holder of
+without limit.
+A command inside a turn, a descendant of its holder or one carrying its
+EPICYCLE_TURN, runs at once.
+Its exit status is the command's, 128 + n for a command ended by
+signal n; 127 for a command it cannot find, 126 for one it cannot run;
+a refusal is one line on stderr and exit status 75, the command unrun.
+The lock: lock/check and lock/holder of
 EPICYCLE_CACHE, else of $XDG_CACHE_HOME/epicycle, else of ~/.cache/epicycle.
+epc hook pre-commit holds a turn where the checkout's epicycle.json holds check.commit.
+epc task finish, epc worktree merge, epc worktree check and epc check run their checks,
+or the commit whose hook runs one, in a turn.
+The installed epc serves it; for an older one, run pipx upgrade epicycle."""
+LOCK_USAGE = f"""usage: {LOCK_SYNOPSIS}
+
+{LOCK_DESCRIPTION}
 
   -h  print this usage and run no command"""
 LOCK_UNKNOWN = ("epc lock: unknown option {option}, -h its one option; a later epc may add the option: "
                 "run `pipx upgrade epicycle`")
-LOCK_TAKES = "epc lock: takes -- and a command: epc lock [-h] -- <command> [<arguments>]"
+LOCK_TAKES = f"epc lock: takes -- and a command: {LOCK_SYNOPSIS}"
 GUARD = "guard"
 GUARD_WARNING = "epc guard: {error}; the guard passes until the error is fixed"
 NEWEST = ("setup", "init", "clone", "convert")

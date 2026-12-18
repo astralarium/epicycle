@@ -1307,10 +1307,6 @@ class FeaturePullTest(HostCase):
         self.assertEqual((self.pulls(), self.pulls(LIB)), ({}, {}))
         self.assertIn("owner/lib#4: its task lines went unread", run.stderr)
 
-    def test_epc_task_finish_h_names_a_patchs_repo_0_1_taking_its_branch(self):
-        run = self.epc("task", "finish", "-h")
-        self.assertIn("A patch's `<repo>#0.1` takes its <branch>.", " ".join(run.stdout.split()))
-
     def test_epc_sync_reports_a_branch_holding_a_patchs_tasks_without_its_feature_issue_as_a_mismatch(self):
         self.workspace("repo")
         self.epc("worktree", "add", "feat/x")

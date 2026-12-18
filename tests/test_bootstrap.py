@@ -478,7 +478,7 @@ class PackageTest(unittest.TestCase):
     def test_an_editable_install_of_the_package_from_a_checkout_installs_epc_which_runs_that_checkouts_lib_epicycle_launcher_py(self):
         source, venv = self.editable()
         launcher = source / "lib" / "epicycle" / "launcher.py"
-        launcher.write_text(launcher.read_text().replace('"""usage: epc lock ', '"""usage: checkout epc lock ', 1))
+        launcher.write_text(launcher.read_text().replace('LOCK_SYNOPSIS = "epc lock ', 'LOCK_SYNOPSIS = "checkout epc lock ', 1))
         self.assertTrue(run(venv / "bin" / "epc", "lock", "-h", cwd=self.dir, env=ENV).stdout.startswith("usage: checkout epc lock "))
         ws = workspace(self.dir / "editable", "main", kit="working tree")
         result = run(venv / "bin" / "epc", "doctor", cwd=ws / "main" / "app" / "src", env=ENV)
@@ -488,7 +488,7 @@ class PackageTest(unittest.TestCase):
         source, venv = self.editable()
         self.assertTrue(run(venv / "bin" / "epc", "lock", "-h", cwd=self.dir, env=ENV).stdout.startswith("usage: epc lock "))
         launcher = source / "lib" / "epicycle" / "launcher.py"
-        launcher.write_text(launcher.read_text().replace('"""usage: epc lock ', '"""usage: edited epc lock ', 1))
+        launcher.write_text(launcher.read_text().replace('LOCK_SYNOPSIS = "epc lock ', 'LOCK_SYNOPSIS = "edited epc lock ', 1))
         self.assertTrue(run(venv / "bin" / "epc", "lock", "-h", cwd=self.dir, env=ENV).stdout.startswith("usage: edited epc lock "))
 
     def test_an_editable_install_serves_epc_lock_from_the_checkouts_lock_module(self):
