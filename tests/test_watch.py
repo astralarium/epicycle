@@ -297,6 +297,20 @@ class WatchTest(unittest.TestCase):
         lines = self.changes(lambda: self.host.check_run(REPO, sha, "build"))
         self.assertEqual(lines, ["owner/repo#6 pr open: checks passed (build success, lint success)"])
 
+    def test_epc_watch_reports_no_failure_for_checks_a_newer_push_cancelled(self):
+        self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
+        old, new = f"{3:040x}", f"{4:040x}"
+        self.host.check_run(REPO, old, "build", status="in_progress")
+
+        def push():
+            self.host.commit(REPO, new, self.host.now)
+            self.host.pulls[REPO][3]["head"]["sha"] = new
+            self.host.check_run(REPO, new, "build", status="in_progress")
+            self.host.check_run(REPO, old, "build", conclusion="cancelled")
+
+        lines = self.changes(push, lambda: self.host.check_run(REPO, new, "build"))
+        self.assertEqual(lines, ["owner/repo#3 pr draft: checks passed (build success)"])
+
     def test_epc_watch_reads_no_checks_of_a_pr_whose_checks_have_finished(self):
         self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
         self.host.check_run(REPO, f"{3:040x}", "build", time=at(-50))
