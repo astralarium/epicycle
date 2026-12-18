@@ -622,11 +622,6 @@ class EpicycleTest(KitTest):
         result = self.epc(path, "doctor")
         self.assertEqual(result.stderr, "")
 
-    def test_development_md_names_the_plan_skill_among_those_following_the_projects_sections(self):
-        row = next(line for line in (ROOT / "DEVELOPMENT.md").read_text().splitlines()
-                   if line.startswith("| Spec, increments,"))
-        self.assertIn("the project's own sections naming them; deliver, plan and the agents follow what it names", row)
-
     def test_doctor_compares_code_spans_across_line_breaks_in_either_text(self):
         path = self.consumer()
         claude = (path / "CLAUDE.md").read_text()

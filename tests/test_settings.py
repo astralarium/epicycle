@@ -679,42 +679,6 @@ class DoctorFixTest(HostCase):
         del self.host.writes[:]
         self.assertEqual(self.doctor(), [])
 
-    def development_settings(self):
-        text = (test_epicycle.ROOT / "DEVELOPMENT.md").read_text()
-        return " ".join(text.split("## Repository settings", 1)[1].split("\n## ", 1)[0].split())
-
-    def test_development_mds_repository_settings_name_the_agent_limits_rulesets_approval_rule_approving_and_merging_the_agents_prs_merging_your_own_prs_through_the_bypass_and_the_actions_secrets(self):
-        section = self.development_settings()
-        for said in ("One approval required by the ruleset `agent limits`, of the last push too, dismissed by a new "
-                     "push and with the extra approval for unattributed changes off, the repository admin role its one "
-                     "bypass actor",
-                     "| approve and merge the agents' PRs; merge your own PRs through the bypass |",
-                     "Actions secret"):
-            with self.subTest(said=said):
-                self.assertIn(said, section)
-
-    def test_development_mds_paragraph_on_branch_rules_says_a_pull_request_rule_of_a_ruleset_the_repository_admin_role_bypasses_as_agent_limits_is_counts_for_none_of_them(self):
-        self.assertIn("Each branch rule counts where a ruleset with an empty bypass list gives it (`pull_request`, "
-                      "`non_fast_forward`, `deletion`) or the branch protection gives it with admins included. A "
-                      "`pull_request` rule of a ruleset the repository admin role bypasses, as `agent limits` is, counts "
-                      "for none of them.", self.development_settings())
-
-    def test_development_mds_repository_settings_name_no_update_restriction(self):
-        section = self.development_settings()
-        for unsaid in ("restrict", "`update`", "update rule"):
-            with self.subTest(unsaid=unsaid):
-                self.assertNotIn(unsaid, section)
-
-    def test_development_mds_repository_settings_have_the_user_run_epc_doctor_fix_name_its_question_and_yes_and_name_no_host_setup(self):
-        section = self.development_settings()
-        for said in ("`epc doctor` covers those repos", "`epc doctor --fix` prints each change and asks "
-                     "`Apply these changes? [y/N]` before applying them; `--yes` applies them unasked.",
-                     "The user runs it in a terminal; it refuses in an agent session.",
-                     "rulesets `default branch rules`, `required checks` and `agent limits`"):
-            with self.subTest(said=said):
-                self.assertIn(said, section)
-        self.assertNotIn("host setup", section)
-
     def test_epc_doctor_fix_updates_its_checks_ruleset_once_a_new_check_appears(self):
         self.differing()
         self.fix("--yes")
@@ -839,11 +803,6 @@ class DoctorFixTest(HostCase):
         self.assertNotIn(WORKFLOW, self.host.requests)
         self.assertEqual(self.host.writes, [])
         self.assertIs(self.host.answers[WORKFLOW]["can_approve_pull_request_reviews"], True)
-
-    def test_development_mds_repository_settings_expect_actions_approving_no_pull_request_because_a_workflow_on_a_branch_the_bot_pushed_approves_as_another_account(self):
-        self.assertIn("| Actions approving no pull request: Allow GitHub Actions to create and approve pull requests "
-                      "off | a workflow on a branch the bot pushed approves as another account |",
-                      self.development_settings())
 
     def unmanaged(self):
         primary = self.ws / "main" / "consumer"

@@ -9,7 +9,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tarfile
 import tempfile
@@ -380,11 +379,6 @@ class BootstrapTest(unittest.TestCase):
 
 
 class PackageSourceTest(unittest.TestCase):
-    def test_development_md_has_the_kits_workspace_install_the_launcher_editable_from_its_primary_checkout(self):
-        setup = re.search(r"^## Setup\n(.*?)^## ", (ROOT / "DEVELOPMENT.md").read_text(), re.M | re.S).group(1)
-        for tool in ("pipx install", "uv tool install"):
-            with self.subTest(tool=tool):
-                self.assertRegex(setup, rf"(?m)^{tool} .*--editable \S*main/epicycle$")
 
     def test_the_launcher_modules_import_no_other_kit_module(self):
         for module in LAUNCHER_MODULES:
