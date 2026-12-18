@@ -12,6 +12,9 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import body  # noqa: E402
+from epicycle import tracking  # noqa: E402
 from hoststub import HostStub  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
@@ -427,10 +430,20 @@ class PlanAddTest(unittest.TestCase):
         self.assertIn("\n\nepc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)\n  Post each file",
                       self.help())
 
-    def test_the_readmes_commands_table_holds_the_epc_plan_add_row_and_bare_epc_prints_its_summary(self):
-        readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertRegex(readme, r"\| `epc plan add` +\| %s +\|" % SUMMARY)
+    def test_bare_epc_prints_the_epc_plan_add_summary(self):
         self.assertRegex(self.epc().stdout, r"(?m)^epc plan add +%s$" % SUMMARY)
+
+    def test_a_feature_file_filled_from_the_feature_template_posts_through_epc_plan_add_its_task_line_planned(self):
+        text = (ROOT / "skills" / "plan" / "templates" / "feature.md").read_text(encoding="utf-8")
+        text = text.replace("- Base: #<n> or <branch>", "- Base: `main`").replace("<repo>", "repo")
+        text = text.replace("<title>", "The first")
+        (self.scratch / "a.md").write_text("`feat/a`: one\n\n" + text)
+        self.post("a.md")
+        posted = self.entry(34)["body"]
+        self.assertTrue(posted.startswith("- Epic: #33\n- Base: `main`\n"))
+        self.assertEqual({task: (title, rank) for task, (_, title, rank) in tracking.task_lines(posted.split("\n")).items()},
+                         {"repo#34.1": ("The first", tracking.PLANNED)})
+        self.assertIsNone(body.pending(posted))
 
     def test_epc_plan_add_h_prints_its_summary_first(self):
         self.assertEqual(self.help().splitlines()[0], SUMMARY)

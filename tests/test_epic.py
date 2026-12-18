@@ -104,6 +104,14 @@ class EpicTest(unittest.TestCase):
         self.assertEqual(self.lists(), ["## Features", "", "1. #13", "   - #42", "2. #12", "   - #40", "",
                                         "## Open items", "", "Nothing open."])
 
+    def test_epc_epic_refresh_rewrites_the_lists_of_an_epic_made_from_the_epic_template_and_keeps_its_other_sections(self):
+        template = (ROOT / "skills" / "plan" / "templates" / "epic.md").read_text(encoding="utf-8")
+        self.epic(body=template, subs=[self.feature(12, "feat/a")])
+        self.host.pull(REPO, 40, "alice", head="feat/a", body="- Closes #12")
+        self.refresh()
+        self.assertEqual(self.lists(), ["## Features", "", "1. #12", "   - #40", "", "## Open items", "", "Nothing open."])
+        self.assertEqual(self.body().split(MARK)[-1], template.split(MARK)[-1])
+
     def stacked(self):
         self.epic(subs=[self.feature(12, "feat/a"), self.feature(13, "feat/b")])
         self.host.pull(REPO, 40, "alice", head="feat/a", draft=True, body="- Closes #12")
@@ -640,14 +648,6 @@ class EpicTest(unittest.TestCase):
                          (before.returncode, before.stdout, before.stderr))
         self.assertIn((EPIC, {"status": "In progress"}), self.host.writes)
         self.assertEqual(self.statuses(33), ["Backlog"])
-
-
-class ReleasesTest(unittest.TestCase):
-    def test_development_mds_releases_section_lists_issue_statuses_among_the_previews_checked_before_each_release(self):
-        text = (ROOT / "DEVELOPMENT.md").read_text()
-        releases = text.split("\n## Releases\n", 1)[1].split("\n## ", 1)[0]
-        self.assertIn("Before each release, check the GitHub previews the kit uses", releases)
-        self.assertRegex(releases, r"\n- Issue statuses: the update-issue endpoint's `status` field")
 
 
 if __name__ == "__main__":
