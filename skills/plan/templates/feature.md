@@ -27,4 +27,4 @@ Nothing: agents are working.
 - **Spec**: <spec sections and acceptance entries>
 - **Acceptance tests**: <omit the field in a task of prose alone>
   - <a sentence naming one behaviour>
-- **Check**: `<command>`. **Verified by**: <agent; agent, its reviewer reading a text against the goal; user>.
+- **Check**: `<command>`. **Verified by**: <agent; agent, its reviewer reading a text against the goal; `check: <command>`, where the command checks the change completely; user>.

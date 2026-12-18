@@ -67,6 +67,9 @@ each title's form and a feature's fields.
   and the spec sections and acceptance entries, where `AGENTS.md` names them.
   A task of prose alone omits its Acceptance tests field;
   its Verified by reads `agent, its reviewer reading <a text> against <the goal>`.
+  A task whose change a command checks completely,
+  a formatter's output or a rename its tests confirm,
+  reads `check: <command>`.
   A task's fields hold its Waits for where it waits; a task waiting for nothing omits the line.
 - A feature issue's Decision `Depends on` holds one entry for each open feature that bears on it:
   `<branch> (#<n>): <what of that feature this one builds on, or would redo if it changed>.

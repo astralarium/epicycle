@@ -143,6 +143,8 @@ a fix task takes its line from `epc task add` first.
    each commit, the landing's included, runs the check.
    Agents run the verify skill's Quick runs direct, else the tests their change touches.
    A task of prose alone is verified by its review.
+   A task verified by `check: <command>` takes no review round:
+   the orchestrator runs the command and records its run, `epc review record <task> --check <file>`.
 2. **Check.** Rerun any other check on the task's head; the implementer gets a failure verbatim.
 3. **Review.** A fresh md-size `reviewer` at medium effort reviews the task
    branch's range against the current feature issue; a patch, against its brief.
@@ -158,6 +160,9 @@ a fix task takes its line from `epc task add` first.
    Each defect left is ruled `documented`
    where the docs can state it as an edge case, else goes to the user as an item;
    a task's defect on a design question goes back to the planner first.
+   A defect whose fix a test or a command confirms is ruled `confirmed`, naming it,
+   and takes no further round;
+   every other fixed defect takes the fix review.
    A disputed suggestion closes `disputed`.
    Record rulings, `epc review record <item> --round <n> --file <rulings>`:
    fixed or disputed by the implementer, stands or refuted by a dispute,
@@ -222,6 +227,9 @@ Round 2 is the fix review:
 one `reviewer` at round 1's strongest size and medium effort over the fix tasks together,
 recorded under its size.
 The defects left are ruled as Settle sets: `documented`, else a PR item.
+Each of the fix review's suggestions is dropped as a nit, disputed with a reason,
+or fixed in a fix task that runs the task loop, its md-size task review recorded before it lands.
+A defect whose fix a test or a command confirms is ruled `confirmed`, naming it.
 A resolution review's defects take fix tasks too,
 then a fix review by an lg-size `reviewer` at medium effort.
 

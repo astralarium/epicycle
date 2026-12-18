@@ -32,6 +32,8 @@ A plan holds, in order:
    A task's acceptance tests name each behaviour its goal states, negatives included.
    A task of prose alone holds no acceptance tests;
    its Verified by names what the reviewer reads against what.
+   A task takes `check: <command>` as its Verified by
+   only where no reader's judgement adds to the command's result.
    A feature's Base names a feature of its repo whose unmerged work it builds on,
    else its repo's base branch, so independent features run in parallel.
    - Where a feature builds on two unmerged lines, stack one line on the other,

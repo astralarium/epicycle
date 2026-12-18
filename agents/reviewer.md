@@ -90,7 +90,8 @@ These findings take the place of the Findings lists, and the review runs no chec
 - a Base naming a feature of another repo, or one the plan shows no dependency on;
 - issues contradicting each other or a Decision;
 - an open feature the change leaves stale: a Decision or task the change makes wrong or incomplete;
-- an open choice deciding a task.
+- an open choice deciding a task;
+- a task verified by `check: <command>` whose change asks for judgement.
 
 **Suggestions**: wording, task split, naming.
 
