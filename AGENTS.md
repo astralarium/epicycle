@@ -215,6 +215,10 @@ where a check can hold the rule, the check does, and the text names the check al
 Each import statement imports one name.
 Test names state the behaviour, briefly; a test name is no copy of the doc sentence.
 A test fails only when behaviour breaks.
+A structure that guarantees a behaviour holds it before a test does:
+a type the checker holds, a parser's generated help.
+A test holds what no structure can; a test of a message checks the values its reader acts on:
+an item, a path, the command to run.
 A test calls a function of `lib/epicycle` where the logic lives,
 and runs `bin/epc`, a hook or git as a process
 where the exit status, output, hooks, environment or git are the behaviour;

@@ -30,6 +30,8 @@ A plan holds, in order:
    Each task holds its goal, interface, files,
    acceptance tests named as sentences, check and Verified by.
    A task's acceptance tests name each behaviour its goal states, negatives included.
+   A behaviour a structure can guarantee (a type, a parser's generated help)
+   is planned as that structure, before a test.
    A task of prose alone holds no acceptance tests;
    its Verified by names what the reviewer reads against what.
    A task takes `check: <command>` as its Verified by

@@ -25,6 +25,8 @@ the repo has none: run the tests the task adds, and report the missing check und
   a process run where the exit status, output, hooks, environment or git are the behaviour.
   Each test goes through the public seam; none pins the wording of prose.
   An acceptance line naming what a text states is a review check and takes no test.
+  A test that fails on a message's wording alone is loosened to the values the message carries,
+  in the task that changes the message, whatever the task's files.
 - A spec gap or contradiction that decides an acceptance test: stop and report it.
 - Commit each step on the task branch with the brief's trailer,
   if it gives one, staging the task's files by path.
