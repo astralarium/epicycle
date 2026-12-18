@@ -203,6 +203,7 @@ epc review view <item>
   the file's first line is the command, its output below; it takes no reviewer output.
   A reviewer output's findings open `F<n> defect` or `F<n> suggestion`
   and end `Defects: n, suggestions: m`; refuted, documented, answered and confirmed pass a defect.
+  A round on the head of the last round, whose defects are all ruled fixed, confirms the fixes.
   View prints the range since the last round, rulings and Decisions.
 
 epc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)

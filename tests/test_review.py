@@ -369,6 +369,29 @@ class ReviewRecordTest(ReviewCase):
                      said=f"round 1 of the feature review already reviews {self.head('feat/x')[:12]}; commit the fixes "
                           "first, or run `epc review record 13 --round 1 --file <rulings>`")
 
+    def test_a_round_on_the_head_of_a_round_whose_defects_are_all_ruled_fixed_is_recorded(self):
+        self.feature_pull()
+        self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
+        self.epc("review", "record", "12", "--round", "1", "--file", self.file("r", "F1 fixed\n"))
+        run = self.epc("review", "record", "12", "--md", self.file("g", "Defects: 0, suggestions: 0\n"))
+        self.assertIn("round 2", run.stdout)
+        self.assertEqual(len(self.record(13, "feature")[1]["rounds"]), 2)
+
+    def test_a_round_on_the_head_of_a_round_with_an_unruled_defect_refuses(self):
+        self.feature_pull()
+        self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
+        self.refused("record", "12", "--md", self.file("g", "Defects: 0, suggestions: 0\n"),
+                     said=f"round 1 of the feature review already reviews {self.head('feat/x')[:12]}; commit the fixes "
+                          "first, or run `epc review record 13 --round 1 --file <rulings>`")
+
+    def test_a_round_on_the_head_of_a_round_with_a_defect_ruled_disputed_refuses(self):
+        self.feature_pull()
+        self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
+        self.epc("review", "record", "12", "--round", "1", "--file", self.file("r", "F1 disputed: no\n"))
+        self.refused("record", "12", "--md", self.file("g", "Defects: 0, suggestions: 0\n"),
+                     said=f"round 1 of the feature review already reviews {self.head('feat/x')[:12]}; commit the fixes "
+                          "first, or run `epc review record 13 --round 1 --file <rulings>`")
+
     def test_epc_review_record_repo_0_1_fix_y_refuses_naming_the_feature_review_on_its_pr_after_epc_task_finish(self):
         self.refused("record", "repo#0.1", "fix/y", "--md", self.file("f", FINDINGS),
                      said="repo#0.1 is a patch's task, whose review needs no record; once `epc task finish repo#0.1 "

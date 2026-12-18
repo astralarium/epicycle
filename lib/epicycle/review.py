@@ -769,7 +769,8 @@ def recorded(ws, review, outputs, files, found, ruled, round_number, out, again,
             starts = ", ".join(short(span.head) for span in review.spans)
             raise Failure(f"the {review.label} holds no commit past its start, {starts}, and round {len(rounds)} "
                           "reviewed commits off its branch; commit the work first")
-        return unchanged(review, rounds, texts, found, out, ran)
+        if unchanged(review, rounds, texts, found, out, ran):
+            return 0
     held = {"ranges": moved or spans,
             **({} if rounds or ran else
                {"size": next(size for size in SIZES if size in {size for size, _ in outputs})}),
@@ -793,13 +794,18 @@ def recorded(ws, review, outputs, files, found, ruled, round_number, out, again,
 
 
 def unchanged(review, rounds, texts, found, out, ran=None):
-    """Prints a rerun of the last round as recorded; refuses other findings on its heads."""
+    """Prints a rerun of the last round as recorded and returns True;
+    refuses other findings on its heads, unless the last round holds a defect, each ruled fixed,
+    which a new round confirms: then returns False."""
     last = rounds[-1]["findings"]
     if (ran and ran[0]) == rounds[-1].get("check") and \
             [(finding["kind"], finding["size"], finding["at"], finding["text"]) for finding in found] == \
             [(finding["kind"], finding.get("size"), finding.get("at"), text) for finding, text in zip(last, texts)]:
         print(f"{review.holder.reference} {review.label}, round {len(rounds)}: already recorded", file=out)
-        return 0
+        return True
+    defects = [finding for finding in last if finding["kind"] == "defect"]
+    if defects and all(finding.get("ruling") == "fixed" for finding in defects):
+        return False
     heads = ", ".join(short(span.head) for span in review.spans)
     raise Failure(f"round {len(rounds)} of the {review.label} already reviews {heads}; commit the fixes first, or "
                   f"run `epc review record {review.item} --round {len(rounds)} --file <rulings>`")
