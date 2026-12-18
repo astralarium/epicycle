@@ -1,26 +1,9 @@
 #!/usr/bin/env python3
-"""Runs the script tests beside this file (test_*.py) as parallel jobs:
-each job a `python3 -B -m unittest` process for one class's tests, at most JOB_SIZE of them;
-a class with a class setup or teardown stays one job.
-Prints one line per module with its tests, skips and summed job seconds.
-Prints a failing job's whole output and its rerun command.
-With --durations <n>, prints after the modules' lines the <n> slowest tests of the run,
-each with its seconds and its module; 0 prints every test unittest reports, those of 1 ms and more.
-Prints a last line with tests, skips, seconds and the result.
-Fails when a job fails, no tests are discovered,
-or the tests run differ in number from the tests discovered.
-An interrupt, SIGTERM or SIGHUP stops every job.
-Each job's environment holds a cache folder of its own under the temporary root as
-XDG_CACHE_HOME and drops EPICYCLE_CACHE and the launcher's marker, EPICYCLE_TURN:
-a job's turns stay in its own folder.
+"""Runs the script tests beside this file as parallel jobs, one `unittest` process per job.
 
 Usage: tests/run-tests [--durations <n>] [module | module.Class]...   (no arguments: every test)
---durations passes unittest's --durations 0 to each job: Python 3.12 and later.
 
-Environment: KIT_TEST_JOBS, the jobs at a time (default: the usable cores).
-Jobs share one temporary root, removed at exit,
-holding TMPDIR and the empty folders of XDG_CONFIG_HOME and XDG_CACHE_HOME:
-no job reads the developer's config or cache."""
+Environment: KIT_TEST_JOBS, the jobs at a time (default: the usable cores)."""
 
 import os
 import re
@@ -207,7 +190,7 @@ def run(modules, slots, env):
         while pending or running:
             while pending and len(running) < slots:
                 job = pending.pop(0)
-                # An interrupt lands once the job is in running, where stop() finds it.
+                # An interrupt arrives once the job is in running, where stop() finds it.
                 signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
                 try:
                     start(job, env)

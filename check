@@ -1,15 +1,9 @@
 #!/usr/bin/env bash
-# The kit's check: the verification of the working tree's marked blocks against its blocks/, then
-# the script tests as parallel jobs (tests/run-tests) beside the distribution test; --full adds the
-# package tests. Prints each step's result; a failing step prints its full output.
+# The kit's check: marked blocks, script tests and distribution test; --full adds package tests.
 #
 # Usage: ./check [--full]
 #
-#   --full   runs the package tests (tests/test_bootstrap.py, PackageTest) first; they need
-#            build, setuptools>=77 and setuptools-scm>=8 in python3 and fail without them
-#
-# Environment: tests/run-tests' KIT_TEST_JOBS and tests/test-distribution's DIST_* variables pass
-# through.
+# Environment: KIT_TEST_JOBS (tests/run-tests) and DIST_* (tests/test-distribution) pass through.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,8 +23,6 @@ if [ -n "$full" ]; then
   step "package tests (tests/test_bootstrap.py, PackageTest)"
   (cd "$ROOT/tests" && KIT_PACKAGE_TESTS=1 python3 -B -m unittest -v test_bootstrap.PackageTest 2>&1)
 fi
-# The distribution test runs beside the script tests; its step prints its last line when it
-# passes, all of its output when it fails.
 distribution=$(mktemp "${TMPDIR:-/tmp}/epicycle-check.XXXXXX")
 "$ROOT/tests/test-distribution" >"$distribution" 2>&1 &
 pid=$!

@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
-# Distribution test: a consumer built as a workspace runs, in every checkout, the hooks of the kit
-# version that checkout pins, from the workspace's version folders, through the repo's shims, and
-# epc update is an ordinary diff of the pin and the blocks; commits in two worktrees take the
-# machine's check turn one after the other. Prints one pass/FAIL line per assertion; exits 1 on
-# any failure.
+# Distribution test: a consumer workspace runs each checkout's pinned kit version.
 #
 # Usage: tests/test-distribution   (a ./check step)
 #
@@ -14,7 +10,6 @@ here=$(cd "$(dirname "$0")" && pwd -P)
 root=$(cd "$here/.." && pwd -P)
 fixtures=$here/fixtures
 
-# Isolate from the caller's git config and environment.
 export GIT_CONFIG_GLOBAL=$fixtures/gitconfig GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
 export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
@@ -28,7 +23,7 @@ passes=0 failures=0
 pass() { passes=$((passes + 1)); printf 'pass  %s\n' "$1"; }
 fail() { failures=$((failures + 1)); printf 'FAIL  %s\n' "$1"; }
 die() { printf 'test setup failed: %s\n' "$*" >&2; exit 1; }
-# t <label> <condition>: the condition is evaluated in the caller's scope.
+# t <label> <condition>: the condition runs in the caller's scope.
 t() { if eval "$2"; then pass "$1"; else fail "$1"; fi; }
 
 hook_log() { echo "$(git -C "$1" rev-parse --absolute-git-dir)/epicycle-hooks.log"; }
@@ -44,15 +39,14 @@ run_guard() {
   guard_code=$?
 }
 
-# --- fixture kit: this kit's bin/epc, lib/epicycle and workspace block with the fixture hooks, blocks, skills and
-# agents, tagged v0.1.0 and v0.2.0, served by a bare remote and file:// archives ------------------
+# --- fixture kit: tags v0.1.0 and v0.2.0, served by a bare remote and file:// archives ---------
 kit=$T/kit
 git init -q -b main "$kit" || die "kit init"
 cp -R "$fixtures/kit/." "$kit/"
 mkdir "$kit/bin" && cp "$root/bin/epc" "$kit/bin/epc"
 mkdir -p "$kit/lib/epicycle" && cp "$root"/lib/epicycle/*.py "$kit/lib/epicycle/"
 cp "$root/blocks/workspace.md" "$kit/blocks/"
-for name in pre-push post-commit post-merge; do # every hook a shim runs records itself
+for name in pre-push post-commit post-merge; do # each hook a shim runs records itself
   sed "s/commit-msg/$name/" "$kit/hooks/commit-msg" >"$kit/hooks/$name" && chmod +x "$kit/hooks/$name"
 done
 git -C "$kit" add -A && git -C "$kit" commit -qm "feat: fixture kit" && git -C "$kit" tag -a v0.1.0 -m "First release" || die "kit v0.1.0"
@@ -68,7 +62,7 @@ for c in "$kit_first" "$kit_second"; do
 done
 export EPICYCLE_REMOTE=$T/kit.git EPICYCLE_ARCHIVE="file://$T/archives/{commit}.tar.gz" EPICYCLE_CACHE=$T/cache
 
-# The installed epc: the launcher of this kit.
+# The installed epc: this kit's launcher.
 mkdir "$T/bin"
 cat >"$T/bin/epc" <<EOF
 #!/bin/sh
@@ -102,8 +96,8 @@ t "1 clone: core.hooksPath is unset and the shims sit in the common hooks dir" \
       grep -qxF "exec epc hook $n \"\$@\"" "$main/.git/hooks/$n" && [ -x "$main/.git/hooks/$n" ] || exit 1
     done)'
 
-# check_commit <n> <checkout> <label> <version> <rev>: a commit there fires the pre-commit and
-# commit-msg of the version folder the checkout pins, leaves it clean and passes epc doctor.
+# check_commit <n> <checkout> <label> <version> <rev>: a commit there fires the pinned version's
+# pre-commit and commit-msg, leaves the checkout clean and passes epc doctor.
 check_commit() {
   local n=$1 dir=$2 label=$3 version=$4 rev=$5 log
   log=$(hook_log "$dir")
@@ -137,9 +131,9 @@ git -C "$main" worktree add -q -b feat/a "$ws/feat-a/consumer" || die "worktree 
 git -C "$main" worktree add -q -b feat/b "$ws/feat-b/consumer" || die "worktree add feat-b"
 : >"$(hook_log "$ws/feat-a/consumer")"
 : >"$(hook_log "$ws/feat-b/consumer")"
-# busy <worktree>: three commits, each held open 1 s by pre-commit, marking $T/busy meanwhile; the
-# consumer's check.commit puts each pre-commit in a turn of the launcher's lock in $T/cache, and a
-# commit waiting for the other's turn prints its waiting line to $T/busy-<worktree>.err.
+# busy <worktree>: three commits, each held open 1 s by pre-commit, marking $T/busy meanwhile.
+# Each pre-commit takes a turn of the lock in $T/cache; a commit waiting for the other's turn
+# prints its waiting line to $T/busy-<worktree>.err.
 mkdir "$T/busy"
 busy() {
   local dir=$1 i
