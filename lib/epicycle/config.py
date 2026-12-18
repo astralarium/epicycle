@@ -8,6 +8,7 @@ import re
 import sys
 from pathlib import Path
 
+from . import environment
 from . import layout
 
 CONFIG = layout.CONFIG
@@ -57,8 +58,8 @@ def bare_args(cwd):
     return []
 
 
-def project_env():
-    return {k: v for k, v in os.environ.items() if k not in HOOK_GIT_VARIABLES and k != IN_SETUP}
+def project_env() -> dict[str, str]:
+    return environment.copy(without=(*HOOK_GIT_VARIABLES, IN_SETUP))
 
 
 def checkout_root(cwd=None):
@@ -206,11 +207,11 @@ def no_check(repo, root):
 
 
 # Set to 1 for the epc and git commands epc setup runs; mutes the no-check warning.
-IN_SETUP = "EPICYCLE_SETUP"
+IN_SETUP = environment.SETUP.name
 
 
-def warn_no_check(prefix, repo, root):
-    if os.environ.get(IN_SETUP) != "1":
+def warn_no_check(prefix: str, repo: str, root: Path) -> None:
+    if environment.SETUP.read() != "1":
         print(f"{prefix}: warning: {no_check(repo, root)}", file=sys.stderr)
 
 

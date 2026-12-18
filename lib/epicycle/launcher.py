@@ -3,12 +3,10 @@
 Usage: epc [--kit <version>] <command> [<arguments>]
        epc lock [-h] -- <command> [<arguments>]
 
-Environment: EPICYCLE_REMOTE (git URL of the kit),
-EPICYCLE_ARCHIVE (archive URL with {commit}),
-EPICYCLE_CACHE (cache directory, its `lock/` the check lock's;
-default: $XDG_CACHE_HOME/epicycle, else ~/.cache/epicycle),
-EPICYCLE_TURN (the marker of the turn a command runs in).
+Environment: `epc -h` lists each variable.
 """
+
+from __future__ import annotations
 
 import contextlib
 import hashlib
@@ -20,10 +18,11 @@ import sys
 import tempfile
 from pathlib import Path
 
+from . import environment
 from . import layout
 
-REMOTE = "https://github.com/astralarium/epicycle.git"
-ARCHIVE = "https://github.com/astralarium/epicycle/archive/{commit}.tar.gz"
+REMOTE = environment.REMOTE.default
+ARCHIVE = environment.ARCHIVE.default
 COMMAND = Path("bin") / "epc"
 HOOK = "hook"
 PRE_COMMIT = "pre-commit"
@@ -60,7 +59,7 @@ RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 
 
-INSTALLER = "EPICYCLE_INSTALLER"
+INSTALLER = environment.INSTALLER.name
 REPIN = "run `epc --kit <version> install <version>` at the workspace root, naming a release that runs"
 CONVERT = "runs inside a workspace; run `epc convert`"
 
@@ -86,9 +85,10 @@ class Releases:
     """The kit remote's release tags and commit archives.
     remote, archive and cache default to the environment's."""
 
-    def __init__(self, remote=None, archive=None, cache=None):
-        self.remote = remote or os.environ.get("EPICYCLE_REMOTE") or REMOTE
-        self.archive = archive or os.environ.get("EPICYCLE_ARCHIVE") or ARCHIVE
+    def __init__(self, remote: str | None = None, archive: str | None = None,
+                 cache: str | Path | None = None) -> None:
+        self.remote = remote or environment.REMOTE.read()
+        self.archive = archive or environment.ARCHIVE.read()
         self.cache = Path(cache) if cache else layout.cache_folder()
 
     def tags(self, *patterns):
@@ -349,9 +349,9 @@ def guard_tree(directory, releases=None):
         return None
 
 
-def checked_out_branch(checkout):
+def checked_out_branch(checkout: str | Path) -> str | None:
     """None where HEAD is detached or git fails."""
-    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")}
+    env = environment.copy(without=("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"))
     try:
         run = subprocess.run(["git", "symbolic-ref", "-q", "--short", "HEAD"], cwd=checkout, capture_output=True,
                              text=True, env=env)

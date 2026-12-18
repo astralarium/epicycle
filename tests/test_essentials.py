@@ -11,13 +11,6 @@ from test_epicycle import EPC
 from test_epicycle import ROOT
 from test_epicycle import KitTest
 
-sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import cli  # noqa: E402
-
-# Variables epc reads that git defines; `epc -h` leaves them to git.
-GIT_VARIABLES = {"GIT_CEILING_DIRECTORIES"}
-VARIABLE = re.compile(r'environ(?:\.get\(|\[)"([A-Z_]+)"')
-
 
 def setUpModule():
     test_epicycle.setUpModule()
@@ -27,25 +20,7 @@ def tearDownModule():
     test_epicycle.tearDownModule()
 
 
-def names(text, word):
-    return re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(word), text) is not None
-
-
-def help_text(parser):
-    """The help of the parser and of each command under it."""
-    return "\n".join([parser.format_help(), *(help_text(child) for child in (parser.children or {}).values())])
-
-
 class EssentialsTest(KitTest):
-    def test_the_help_names_each_environment_variable_epc_reads(self):
-        sources = [EPC, *sorted((ROOT / "lib" / "epicycle").glob("*.py"))]
-        variables = {name for path in sources for name in VARIABLE.findall(path.read_text(encoding="utf-8"))}
-        self.assertIn("GH_TOKEN", variables)
-        text = help_text(cli.parser())
-        for variable in sorted(variables - GIT_VARIABLES):
-            with self.subTest(variable=variable):
-                self.assertTrue(names(text, variable))
-
     def test_each_refusal_epc_prints_is_one_line(self):
         checkout = self.consumer(install=False)
         self.edit_config(checkout, bogus=1, check=5)

@@ -1,5 +1,7 @@
 """The machine's check turn: one command at a time per user and machine."""
 
+from __future__ import annotations
+
 import errno
 import fcntl
 import os
@@ -12,9 +14,10 @@ import threading
 import time
 from pathlib import Path
 
+from . import environment
 from . import layout
 
-MARKER = "EPICYCLE_TURN"
+MARKER = environment.TURN.name
 FOLDER = "lock"
 CHECK = "check"
 HOLDER = "holder"
@@ -138,8 +141,8 @@ def holds_turn(fd, holder_fd):
     return False
 
 
-def read_marker(check):
-    pid, colon, path = os.environ.get(MARKER, "").partition(":")
+def read_marker(check: str | Path) -> int | None:
+    pid, colon, path = environment.TURN.read().partition(":")
     return int(pid) if colon and pid.isdigit() and path == str(check) else None
 
 
@@ -174,8 +177,8 @@ def ancestors():
     return found
 
 
-def checked_out_branch(checkout):
-    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")}
+def checked_out_branch(checkout: str | Path) -> str | None:
+    env = environment.copy(without=("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"))
     try:
         run = subprocess.run(["git", "symbolic-ref", "-q", "--short", "HEAD"], cwd=checkout, capture_output=True,
                              text=True, env=env)
@@ -291,7 +294,7 @@ def wait(fd, check, watch, saved):
             watch.stop()
 
 
-def take(command, watch=False):
+def take(command: list[str], watch: bool = False) -> int:
     """Runs command in the machine's check turn; the exit status is REFUSED for a refusal.
     watch: leave the queue with REFUSED once the parent is gone."""
     parent = os.getppid()
@@ -312,7 +315,7 @@ def take(command, watch=False):
             if inside is None and holds_turn(check_fd, holder_fd):
                 inside = os.getpid()
             if inside is not None:
-                return Turn(saved).run(command, dict(os.environ, **{MARKER: f"{inside}:{check}"}))
+                return Turn(saved).run(command, {**environment.copy(), MARKER: f"{inside}:{check}"})
             if not try_lock(check_fd, check):
                 gone = pids and not any(map(alive, pids))
                 lister = "lsof" if shutil.which("lsof") else "fuser"
@@ -327,7 +330,7 @@ def take(command, watch=False):
         except OSError as error:
             raise Refusal(UNWRITABLE.format(path=holder, error=error.strerror or error, folder=folder))
         fds.append(fcntl.fcntl(check_fd, fcntl.F_DUPFD, INHERITED))
-        status = turn.run(command, dict(os.environ, **{MARKER: f"{os.getpid()}:{check}"}))
+        status = turn.run(command, {**environment.copy(), MARKER: f"{os.getpid()}:{check}"})
         try:
             os.ftruncate(holder_fd, 0)
         except OSError:

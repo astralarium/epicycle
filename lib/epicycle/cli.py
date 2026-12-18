@@ -8,6 +8,7 @@ from typing import Any
 from typing import Optional
 
 from . import config
+from . import environment
 from . import launcher
 
 SETUP = """Print the folder's state and the questions, each with its default and JSON key.
@@ -248,6 +249,14 @@ def field_table(title: str, fields: tuple[config.Field, ...]) -> str:
     return "\n".join([title, *(f"{label:<{width}}  {help}" for label, help in table)])
 
 
+def environment_table() -> str:
+    listed = [variable for variable in environment.VARIABLES if variable.listed]
+    width = max(len(variable.name) for variable in listed)
+    return "\n".join(["Environment:", *(
+        f"  {variable.name:<{width}}  {variable.help}" + (f" (default {variable.default})" if variable.default else "")
+        for variable in listed)])
+
+
 CLOSING = "\n\n".join((
     """An <item> is <n>, <owner>/<repo>#<n> or its URL, on GitHub.
 A <task> is `<repo>#<n>.<k>`: task `<k>` of the repo's feature issue `<n>`.
@@ -257,14 +266,7 @@ Commands that change a workspace need git @git@+.""",
     field_table("A checkout's `epicycle.json`, at its root ([optional]; other fields are refused):",
                 config.CHECKOUT_FIELDS),
     field_table("The workspace's `epicycle.json`, in its folder:", config.WORKSPACE_FIELDS),
-    """Environment: EPICYCLE_REMOTE (kit git URL), EPICYCLE_ARCHIVE (archive URL with {commit}),
-EPICYCLE_CACHE (the cache folder of kit releases, the check lock and the agents' tokens;
-default: ${XDG_CACHE_HOME:-~/.cache}/epicycle), EPICYCLE_GITHUB_API (API base URL),
-EPICYCLE_GITHUB_GIT (push base URL; default https://github.com),
-GH_TOKEN (the user's token; default, and in an agent session: `gh auth token`),
-EPICYCLE_USER (default: the agents' app's owner, else the token's login);
-setup's restart step reads CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, CODEX_SESSION_ID and CODEX_THREAD_ID,
-and epc agent env reads CLAUDECODE, CODEX_SESSION_ID and CODEX_THREAD_ID.""",
+    environment_table(),
 )).replace("@git@", ".".join(map(str, config.GIT_FLOOR)))
 
 USAGE = "Usage: epc [--kit <version>] <command> [<arguments>]"

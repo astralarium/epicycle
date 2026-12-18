@@ -5,6 +5,8 @@ Usage: epc [--kit <version>] <command> [<arguments>]
 Environment: epc -h lists each variable.
 """
 
+from __future__ import annotations
+
 import os
 import sys
 from pathlib import Path
@@ -37,6 +39,7 @@ if __name__ == "__main__" and sys.argv[1:2] == ["guard"]:
     sys.exit(guard.main(sys.argv[2:], sys.stdin.buffer))
 
 from epicycle import config as kit_config  # noqa: E402
+from epicycle import environment  # noqa: E402
 from epicycle import hooks as kit_hooks  # noqa: E402
 from epicycle import layout  # noqa: E402
 
@@ -75,6 +78,7 @@ if __name__ == "__main__" and sys.argv[1:2] == ["hook"]:  # git's arguments pass
         refuse("hook", error)
         sys.exit(1)
 
+import argparse  # noqa: E402
 import contextlib  # noqa: E402
 import json  # noqa: E402
 import re  # noqa: E402
@@ -257,23 +261,23 @@ def release_pin(version, commit):
     return [value if isinstance(value, str) and value else None for value in (version, commit)]
 
 
-def install(args, update):
+def install(args: argparse.Namespace, update: bool) -> int:
     place = checkout_place()
     requested = requested_version(args.version)
     if place.root is None:
-        if os.environ.get(HANDED_OFF) == "1":
+        if environment.INSTALLER.read() == "1":
             return workspace.write_harness(place.workspace.root)
         return workspace.install(place.workspace.root, requested, update)
     done = install_checkout(place, requested, update)
     # A primary's AGENTS.md decides the harness's conventions import.
-    if done == 0 and place.kind == "primary" and os.environ.get(HANDED_OFF) != "1":
+    if done == 0 and place.kind == "primary" and environment.INSTALLER.read() != "1":
         failed = sync.write_harness(place.workspace)
         if failed:
             raise Failure("; ".join(failed))
     return done
 
 
-def install_checkout(place, requested, update):
+def install_checkout(place: layout.Place, requested: str | None, update: bool) -> int:
     root = place.root
     text, config = checkout_config(place)
     if not isinstance(config, dict):
@@ -315,10 +319,10 @@ def install_checkout(place, requested, update):
     # The notes name the edits an update needs, so a refused update prints them too.
     try:
         folder = launcher.workspace_release(place.workspace, version, commit, releases)
-        if os.environ.get(HANDED_OFF) != "1" and not runs_installer(folder):
+        if environment.INSTALLER.read() != "1" and not runs_installer(folder):
             # Each version lays the checkout out by its own rules: its schema, its blocks.
             command = folder / INSTALLER
-            env = dict(os.environ, **{HANDED_OFF: "1"})
+            env = {**environment.copy(), HANDED_OFF: "1"}
             sys.stdout.flush()
             return subprocess.run([str(command), "update" if update else "install", version], env=env).returncode
         return lay_out(root, update, text, config, version, commit, kit_check.kit_blocks(folder))
@@ -576,9 +580,9 @@ def checkout_problems(workspace, root):
 FAILED = re.compile(r"[0-9]+ failed")
 
 
-def handed_off(folder, root):
+def handed_off(folder: Path, root: Path) -> list[str]:
     command = folder / INSTALLER
-    env = dict(os.environ, **{HANDED_OFF: "1"})
+    env = {**environment.copy(), HANDED_OFF: "1"}
     try:
         run = subprocess.run([str(command), "doctor"], cwd=root, env=env, capture_output=True, text=True)
     except OSError as error:
@@ -910,14 +914,14 @@ def pin_label(version, commit):
     return f"{version} ({short(commit)})" if isinstance(commit, str) and commit else str(version)
 
 
-def doctor(fix=False, yes=False):
+def doctor(fix: bool = False, yes: bool = False) -> int:
     if fix:
         return fix_settings(yes)
     place = layout.locate(Path.cwd())
     if place is None:
         raise Failure(CONVERT)
     workspace = place.workspace
-    if os.environ.get(HANDED_OFF) == "1":
+    if environment.INSTALLER.read() == "1":
         if place.root is None:
             raise Failure("examines a checkout; run it inside one")
         return report(checkout_problems(workspace, place.root), [], pin_label(*launcher.read_pin(place.root)))
