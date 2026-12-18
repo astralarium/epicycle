@@ -4,6 +4,8 @@ each job a `python3 -B -m unittest` process for one class's tests, at most JOB_S
 a class with a class setup or teardown stays one job.
 Prints one line per module with its tests, skips and summed job seconds.
 Prints a failing job's whole output and its rerun command.
+With --durations <n>, prints after the modules' lines the <n> slowest tests of the run,
+each with its seconds and its module; 0 prints every test unittest reports, those of 1 ms and more.
 Prints a last line with tests, skips, seconds and the result.
 Fails when a job fails, no tests are discovered,
 or the tests run differ in number from the tests discovered.
@@ -12,7 +14,8 @@ Each job's environment holds a cache folder of its own under the temporary root 
 XDG_CACHE_HOME and drops EPICYCLE_CACHE and the launcher's marker, EPICYCLE_TURN:
 a job's turns stay in its own folder.
 
-Usage: tests/run-tests [module | module.Class]...   (no arguments: every test)
+Usage: tests/run-tests [--durations <n>] [module | module.Class]...   (no arguments: every test)
+--durations passes unittest's --durations 0 to each job: Python 3.12 and later.
 
 Environment: KIT_TEST_JOBS, the jobs at a time (default: the usable cores).
 Jobs share one temporary root, removed at exit,
@@ -41,6 +44,9 @@ JOB_SIZE = 8
 STOPS = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
 RAN = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
 SKIPPED = re.compile(r"^(?:OK|FAILED) \(.*\bskipped=(\d+)", re.MULTILINE)
+DURATIONS = re.compile(r"^Slowest test durations\n-+\n(.*?)\n\n", re.MULTILINE | re.DOTALL)
+DURATION = re.compile(r"^(\d+\.\d+)s +.*\(((\w+)\.[\w.]+)\)$")
+USAGE = "usage: tests/run-tests [--durations <n>] [module | module.Class]..."
 
 
 class Interrupted(Exception):
@@ -58,15 +64,35 @@ class Job:
         self.ran = 0
         self.skipped = 0
         self.ok = False
+        self.durations = []
+        self.profile = False
 
     def expected(self):
         return 1 if self.names == [self.module] else len(self.names)
 
     def command(self):
-        return [sys.executable, "-B", "-m", "unittest", *self.names]
+        return [sys.executable, "-B", "-m", "unittest", *(["--durations", "0"] if self.profile else []),
+                *self.names]
 
     def rerun(self):
-        return f"(cd {shlex.quote(str(HERE))} && {shlex.join(self.command())})"
+        command = [sys.executable, "-B", "-m", "unittest", *self.names]
+        return f"(cd {shlex.quote(str(HERE))} && {shlex.join(command)})"
+
+
+def durations_refusal(version):
+    if tuple(version[:2]) < (3, 12):
+        return "run-tests: --durations needs Python 3.12 or later"
+    return None
+
+
+def parse_durations(text):
+    block = DURATIONS.search(text)
+    found = []
+    for line in block.group(1).splitlines() if block else ():
+        match = DURATION.match(line)
+        if match:
+            found.append((float(match.group(1)), match.group(3), match.group(2)))
+    return found
 
 
 def usable_cores():
@@ -145,6 +171,7 @@ def finish(job):
     job.ran = int(found[-1]) if found else 0
     skipped = SKIPPED.findall(text)
     job.skipped = int(skipped[-1]) if skipped else 0
+    job.durations = parse_durations(text) if job.profile else []
     job.ok = job.process.returncode == 0 and job.ran == job.expected()
 
 
@@ -203,7 +230,26 @@ def interrupt(signum, frame):
     raise Interrupted()
 
 
+def print_slowest(modules, count):
+    tests = sorted((t for _, jobs in modules for j in jobs for t in j.durations), reverse=True)
+    for seconds, module, name in tests[:count] if count else tests:
+        print(f"{seconds:8.3f} s  {module}  {name}")
+
+
 def main(args):
+    count = None
+    if "--durations" in args:
+        at = args.index("--durations")
+        value = args[at + 1] if at + 1 < len(args) else ""
+        if not re.fullmatch(r"[0-9]+", value):
+            print(USAGE, file=sys.stderr)
+            return 2
+        count = int(value)
+        args = args[:at] + args[at + 2:]
+        refusal = durations_refusal(sys.version_info)
+        if refusal:
+            print(refusal, file=sys.stderr)
+            return 1
     slots = job_count()
     for signum in (signal.SIGTERM, signal.SIGHUP):
         if signal.getsignal(signum) is not signal.SIG_IGN:
@@ -220,6 +266,9 @@ def main(args):
         for folder in folders.values():
             os.mkdir(folder)
         env = dict(os.environ, **folders)
+        for _, jobs in modules:
+            for job in jobs:
+                job.profile = count is not None
         passed = run(modules, slots, env)
     except (KeyboardInterrupt, Interrupted):
         print("run-tests: interrupted", file=sys.stderr)
@@ -232,6 +281,8 @@ def main(args):
     if ran != discovered:
         print(f"run-tests: ran {ran} tests of {discovered} discovered")
         passed = False
+    if count is not None:
+        print_slowest(modules, count)
     print(f"ran {ran} tests, {skipped} skipped, in {time.monotonic() - began:.1f} s: {'OK' if passed else 'FAILED'}")
     return 0 if passed else 1
 
