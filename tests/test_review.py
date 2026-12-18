@@ -1219,10 +1219,39 @@ class CheckRoundTest(ReviewCase):
 
     def test_a_round_of_the_check_sets_the_tasks_line_to_review_n_as_a_reviewers_round_does(self):
         checkout = self.task_review()
-        self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
+        self.epc("review", "record", "repo#12.2", "--check", self.file("c", CHECK))
         self.commit(checkout, "fix: x", name="fix.txt")
         self.epc("review", "record", "repo#12.2", "--check", self.file("c", CHECK))
         self.assertIn("- [ ] repo#12.2 Second: Review 2 (`task/feat/x/repo-12.2`)", self.body(f"/repos/{REPO}/issues/12"))
+
+    def test_epc_review_record_check_refuses_a_task_whose_record_holds_a_reviewers_round(self):
+        checkout = self.task_review()
+        self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
+        self.commit(checkout, "fix: x", name="fix.txt")
+        run = self.epc("review", "record", "repo#12.2", "--check", self.file("c", CHECK), ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("reviewer's round", run.stderr)
+        self.assertEqual(len(self.record(12, "repo#12.2")[1]["rounds"]), 1)
+
+    def test_epc_review_record_check_names_the_check_file_where_the_record_would_pass_the_hosts_limit(self):
+        self.task_review()
+        path = self.file("c", "make check\n" + "x" * 70000)
+        run = self.epc("review", "record", "repo#12.2", "--check", path, ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn(f"shorten {path}", run.stderr)
+
+    def test_epc_review_record_check_keeps_the_output_in_the_record_once(self):
+        self.task_review()
+        self.epc("review", "record", "repo#12.2", "--check", self.file("c", "make check\n" + "x" * 40000))
+        comment, data = self.record(12, "repo#12.2")
+        self.assertNotIn("output", data["rounds"][0])
+        self.assertEqual(comment["body"].count("x" * 100), 400)
+
+    def test_epc_task_view_prints_a_check_rounds_command(self):
+        self.task_review()
+        self.epc("review", "record", "repo#12.2", "--check", self.file("c", CHECK))
+        view = self.epc("task", "view", "repo#12.2").stdout
+        self.assertIn("check `python3 -m unittest`", view)
 
     def test_epc_review_record_refuses_check_beside_a_reviewers_output(self):
         self.task_review()
@@ -1309,7 +1338,19 @@ class ReadyChecksTest(ReviewCase):
         self.round(("lg", FINDINGS))
         self.epc("review", "record", "12", "--round", "1", "--file", self.file("r", "F1 fixed\n"))
         self.checked()
-        self.assertIn("F1 ruled fixed passes once a test or command confirms the fix", self.refused())
+        refused = self.refused()
+        self.assertEqual(len([line for line in refused.splitlines() if "F1 ruled fixed" in line]), 1)
+        self.assertIn("epc review record 13 --round 1 --file <rulings>", refused)
+        self.assertIn("F<n> confirmed:", refused)
+
+    def test_epc_review_record_takes_a_round_on_the_last_rounds_head_where_one_defect_is_ruled_fixed_and_another_confirmed(self):
+        two = FINDINGS.replace("F2 suggestion", "F2 defect").replace("suggestions: 1", "suggestions: 0").replace(
+            "Defects: 1", "Defects: 2")
+        self.round(("lg", two))
+        self.epc("review", "record", "12", "--round", "1", "--file",
+                 self.file("r", "F1 fixed\nF2 confirmed: test_y\n"))
+        self.round(("md", "Defects: 0, suggestions: 0\n"))
+        self.assertEqual(len(self.record(13, "feature")[1]["rounds"]), 2)
 
     def test_epc_pr_ready_passes_a_finished_task_past_the_feature_review_whose_record_is_a_round_of_the_check(self):
         self.round()

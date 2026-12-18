@@ -191,7 +191,7 @@ epc pr body <item> --file <sections> [--topic <topic>] [-R <owner>/<repo>]
   The user's approval before the merge is the host's review request.
 
 epc review record (<item> | <task> [<branch>]) (--xl <file> | --lg <file> | --md <file>)...
-epc review record <task> --check <file>
+epc review record <task> [<branch>] --check <file>
 epc review view <item>
   Record a round in one comment: a feature's on its PR; an epic's on its issue;
   a feature's task reviews all in one on its feature issue, each task's line `Review <n>`,
@@ -200,10 +200,12 @@ epc review view <item>
   disputed, stands, refuted, documented, answered or confirmed; documented takes a reason,
   an epic review's naming a PR; confirmed takes the test or command that confirms the fix.
   --check <file> records a task's round of a tool's check on its head, holding no finding:
-  the file's first line is the command, its output below; it takes no reviewer output.
+  the file's first line is the command, its output below; it takes no reviewer output
+  and refuses a task whose record holds a reviewer's round.
   A reviewer output's findings open `F<n> defect` or `F<n> suggestion`
   and end `Defects: n, suggestions: m`; refuted, documented, answered and confirmed pass a defect.
-  A round on the head of the last round, whose defects are all ruled fixed, confirms the fixes.
+  A round on the head of the last round, one defect ruled fixed and each other a passing ruling,
+  confirms the fixes.
   View prints the range since the last round, rulings and Decisions.
 
 epc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)
