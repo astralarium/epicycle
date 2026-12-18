@@ -43,13 +43,13 @@ KINDS = ("defect", "suggestion")
 SIZES = ("xl", "lg", "md")
 # A rulings file's line: the finding's number, its ruling, its reason.
 RULING = re.compile(r"F([0-9]+)\s+([^:]*?)\s*(?::\s*(.*))?")
-RULINGS = ("fixed", "disputed", "stands", "refuted", "documented", "answered")
+RULINGS = ("fixed", "disputed", "stands", "refuted", "documented", "answered", "confirmed")
 EARLIER = {"senior": "lg", "worker": "md", "blocking": "defect", "advisory": "suggestion", "declined": "disputed",
            "upheld": "stands", "overruled": "refuted", "the user's": "answered"}
 TITLES = {"feature": "Feature review", "epic": "Epic review"}
 OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # The rulings that leave a defect passing epc pr ready and a landed task's gate.
-PASSING = ("refuted", "documented", "answered")
+PASSING = ("refuted", "documented", "answered", "confirmed")
 # A PR a ruling's reason names: <owner>/<repo>#<n>, #<n> or a pull URL.
 # A bare #<n> has no word right before it and no task id's `.<k>` after it.
 PULL_NAME = re.compile(r"(?:([\w.-]+/[\w.-]+)#|(?<![\w.-])#)([0-9]+)(?![0-9]|\.[0-9])"
@@ -176,7 +176,7 @@ def findings(size, path):
 def rulings(paths):
     """F<n> -> (ruling, reason) of the files at paths;
     refuses a line other than F<n> <ruling>[: <reason>], a ruling outside RULINGS,
-    documented without a reason and a finding ruled twice."""
+    documented or confirmed without a reason and a finding ruled twice."""
     out = {}
     for path in paths:
         for line in file_text(path, "lines F<n> <ruling>[: <reason>]").splitlines():
@@ -188,7 +188,10 @@ def rulings(paths):
             number, ruling = int(match.group(1)), match.group(2)
             if ruling not in RULINGS:
                 raise Failure(f"--file {path}: F{number} reads {ruling!r}; a ruling is fixed, disputed, stands, "
-                              "refuted, documented or answered")
+                              "refuted, documented, answered or confirmed")
+            if ruling == "confirmed" and not (match.group(3) or "").strip():
+                raise Failure(f"--file {path}: F{number} confirmed takes a reason naming the test or command that "
+                              "confirms the fix; write F<n> confirmed: <test or command>")
             if ruling == "documented" and not (match.group(3) or "").strip():
                 raise Failure(f"--file {path}: F{number} documented takes a reason naming where the docs "
                               "state the ruling; write F<n> documented: <reason>")
@@ -196,6 +199,15 @@ def rulings(paths):
                 raise Failure(f"--file {path}: F{number} is ruled twice; give it one line")
             out[number] = ruling, (match.group(3) or "").strip()
     return out
+
+
+def check_run(path):
+    """(the command, the output) of the check file at path: the command on its first line,
+    the command's output below."""
+    command, _, output = file_text(path, "the command on its first line and its output below").partition("\n")
+    if not command.strip():
+        raise Failure(f"--check {path} holds no command on its first line; write the command, then its output")
+    return command.strip(), output.strip("\n")
 
 
 def valid(data):
@@ -370,9 +382,12 @@ def shown(title, rounds, texts):
     lines = [title]
     for number, held in enumerate(rounds, 1):
         lines += ["", f"Round {number}, {ranges(held)}:", ""]
-        if not held["findings"]:
-            lines.append("No findings.")
         last = number == len(rounds)
+        if held.get("check"):
+            lines.append(f"Check `{held['check']}`:")
+            lines += ["", *items.fence(held.get("output", ""))] if last and held.get("output") else []
+        elif not held["findings"]:
+            lines.append("No findings.")
         for at, finding in enumerate(held["findings"], 1):
             if not last:
                 lines.append(f"- {finding_line(at, finding)}")
@@ -687,34 +702,44 @@ def since(span, heads):
     return reached(span.primary, heads.get(span.repo.lower()), span.head) or span.start
 
 
-def record(item, outputs=(), files=(), branch=None, round_number=None, cwd=None, out=sys.stdout):
+def record(item, outputs=(), files=(), branch=None, round_number=None, cwd=None, out=sys.stdout, check_file=None):
     """Records a review round of item from the reviewer outputs, each (size, path),
-    or with round_number the rulings of files on that round."""
+    or with round_number the rulings of files on that round,
+    or with check_file the round of a tool's check, holding no finding."""
     cwd = Path(cwd or Path.cwd())
     ws = worktree.load(cwd)
+    if check_file is not None:
+        if outputs or files or round_number is not None:
+            raise Failure("--check records a round alone: run `epc review record <task> --check <file>`")
+        if not TASK.fullmatch(item):
+            raise Failure(f"--check records on a task: run `epc review record <task> --check <file>`; "
+                          f"{item} is no task")
     if round_number is not None and (outputs or not files):
         raise Failure(f"--round takes the rulings alone: run `epc review record {item} --round {round_number} "
                       "--file <rulings>`")
-    if round_number is None and (files or not outputs):
+    if round_number is None and check_file is None and (files or not outputs):
         raise Failure(f"a round takes each reviewer's output: run `epc review record {item} "
                       + item_flags(ws, item, cwd) + "`" + ("; --file takes rulings with --round <n>" if files else ""))
     again = shlex.join(["epc", "review", "record", item, *([branch] if branch else []),
                         *(["--round", str(round_number)] if round_number is not None else []),
                         *[arg for size, path in outputs for arg in (f"--{size}", str(path))],
+                        *(["--check", str(check_file)] if check_file is not None else []),
                         *[arg for path in files for arg in ("--file", str(path))]])
+    ran = check_run(check_file) if check_file is not None else None
     ruled = rulings(files) if round_number is not None else None
     found = None if ruled is not None else [finding for size, path in outputs for finding in findings(size, path)]
     try:
         review = located(ws, item, branch, cwd, ranged=ruled is None, again=again)
         with locked(review):
-            return recorded(ws, review, outputs, files, found, ruled, round_number, out, again)
+            return recorded(ws, review, outputs, files, found, ruled, round_number, out, again, ran)
     except provider.HostError as error:
         raise Failure(f"{error}; run `{again}` again once the host answers") from None
 
 
-def recorded(ws, review, outputs, files, found, ruled, round_number, out, again):
+def recorded(ws, review, outputs, files, found, ruled, round_number, out, again, ran=None):
     """Records the round of found, the findings of outputs,
-    or the rulings ruled of files on round round_number, in the record of review."""
+    or the rulings ruled of files on round round_number,
+    or the round of the check ran, (command, output), in the record of review."""
     sheets, home, at, comment = [], None, None, None
     if review.task:
         sheets, (home, _, data, text, at) = task_records(review)
@@ -744,13 +769,15 @@ def recorded(ws, review, outputs, files, found, ruled, round_number, out, again)
             starts = ", ".join(short(span.head) for span in review.spans)
             raise Failure(f"the {review.label} holds no commit past its start, {starts}, and round {len(rounds)} "
                           "reviewed commits off its branch; commit the work first")
-        return unchanged(review, rounds, texts, found, out)
+        return unchanged(review, rounds, texts, found, out, ran)
     held = {"ranges": moved or spans,
-            **({} if rounds else {"size": next(size for size in SIZES if size in {size for size, _ in outputs})}),
+            **({} if rounds or ran else
+               {"size": next(size for size in SIZES if size in {size for size, _ in outputs})}),
+            **({"check": ran[0], "output": ran[1]} if ran else {}),
             "findings": [{name: finding[name] for name in ("kind", "size", "own", "at")} for finding in found]}
-    rounds = [{**past, "findings": [{name: finding[name] for name in ("kind", "at", "ruling", "reason")
-                                    if name in finding}
-                                    for finding in past["findings"]]} for past in rounds] + [held]
+    rounds = [{**{name: value for name, value in past.items() if name != "output"},
+               "findings": [{name: finding[name] for name in ("kind", "at", "ruling", "reason") if name in finding}
+                            for finding in past["findings"]]} for past in rounds] + [held]
     planned = writes(rounds, [finding["text"] for finding in found], [path for _, path in outputs])
     if review.task:
         status = f"Review {len(rounds)} (`{task_branch(review.branch, review.task)}`)"
@@ -765,10 +792,11 @@ def recorded(ws, review, outputs, files, found, ruled, round_number, out, again)
     return 0
 
 
-def unchanged(review, rounds, texts, found, out):
+def unchanged(review, rounds, texts, found, out, ran=None):
     """Prints a rerun of the last round as recorded; refuses other findings on its heads."""
     last = rounds[-1]["findings"]
-    if [(finding["kind"], finding["size"], finding["at"], finding["text"]) for finding in found] == \
+    if (ran and ran[0]) == rounds[-1].get("check") and \
+            [(finding["kind"], finding["size"], finding["at"], finding["text"]) for finding in found] == \
             [(finding["kind"], finding.get("size"), finding.get("at"), text) for finding, text in zip(last, texts)]:
         print(f"{review.holder.reference} {review.label}, round {len(rounds)}: already recorded", file=out)
         return 0
@@ -919,7 +947,10 @@ def landed_task(ws, pull, task):
     if not left:
         return None
     fix = ruling_fix(task, len(rounds))
-    return f"{task}, its task review's round {len(rounds)} holding defects {left_words(left)}, or {fix}"
+    out = f"{task}, its task review's round {len(rounds)} holding defects {left_words(left)}, or {fix}"
+    if any(ruling == "fixed" for _, ruling in left):
+        out += "; a fix a test or command confirms is ruled `F<n> confirmed: <test or command>`"
+    return out
 
 
 def unreviewed(ws, pull, primary, start):
@@ -1073,6 +1104,11 @@ def ready_gates(session, pull, cwd):
     if left:
         held.append(f"{last} holds defects {left_words(left)}: review the fixes in a round: run `{record}`, or "
                     + ruling_fix(item, len(rounds)))
+        fixed = [f"F{number}" for number, ruling in left if ruling == "fixed"]
+        if fixed:
+            held.append(f"{', '.join(fixed)} ruled fixed passes once a test or command confirms the fix: "
+                        f"run `epc review record {item} --round {len(rounds)} --file <rulings>`, "
+                        "ruling it `F<n> confirmed: <test or command>`")
     reviewed = last_heads(rounds).get(pull.repo.lower())
     if not pull.sha or not has_ref(primary, f"{pull.sha}^{{commit}}"):
         held.append(f"{primary} holds no head of {pull.head}, {short(pull.sha or '')}: run "

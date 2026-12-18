@@ -182,7 +182,8 @@ epc pr body <item> --file <sections> [--topic <topic>] [-R <owner>/<repo>]
   a head epc worktree check passed on none,
   a head commit holding a marked block that differs from the kit it pins,
   fetched where the workspace lacks it,
-  no feature review or a last round holding a defect not ruled refuted, documented or answered,
+  no feature review or a last round holding a defect not ruled refuted, documented,
+  answered or confirmed,
   or a later commit but a task its review clears or a clean base merge.
   Both write Review from the records, listing each finding ruled documented, with its reason:
   the feature review's, its tasks' reviews' and the epic review's whose reason names the PR;
@@ -190,15 +191,18 @@ epc pr body <item> --file <sections> [--topic <topic>] [-R <owner>/<repo>]
   The user's approval before the merge is the host's review request.
 
 epc review record (<item> | <task> [<branch>]) (--xl <file> | --lg <file> | --md <file>)...
+epc review record <task> --check <file>
 epc review view <item>
   Record a round in one comment: a feature's on its PR; an epic's on its issue;
   a feature's task reviews all in one on its feature issue, each task's line `Review <n>`,
   a task's record moving to a further one where it would pass the host's limit.
   --round <n> --file <rulings> rules on it by lines `F<n> <ruling>[: <reason>]`, each ruling fixed,
-  disputed, stands, refuted, documented or answered; documented takes a reason,
-  an epic review's naming a PR.
+  disputed, stands, refuted, documented, answered or confirmed; documented takes a reason,
+  an epic review's naming a PR; confirmed takes the test or command that confirms the fix.
+  --check <file> records a task's round of a tool's check on its head, holding no finding:
+  the file's first line is the command, its output below; it takes no reviewer output.
   A reviewer output's findings open `F<n> defect` or `F<n> suggestion`
-  and end `Defects: n, suggestions: m`; refuted, documented and answered pass a defect.
+  and end `Defects: n, suggestions: m`; refuted, documented, answered and confirmed pass a defect.
   View prints the range since the last round, rulings and Decisions.
 
 epc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)
@@ -1510,6 +1514,7 @@ def main():
                          type=lambda path, size=size: (size, path))
     sub.add_argument("--file", dest="files", action="append", default=[], metavar="FILE")
     sub.add_argument("--round", type=int, metavar="N")
+    sub.add_argument("--check", metavar="FILE")
     actions.add_parser("view").add_argument("item")
     actions = commands.add_parser("plan").add_subparsers(dest="action", required=True)
     sub = actions.add_parser("add")
@@ -1619,7 +1624,7 @@ def dispatch(args, label):
         if args.command == "review":
             from epicycle import review
             if args.action == "record":
-                return review.record(args.item, args.outputs, args.files, args.branch, args.round)
+                return review.record(args.item, args.outputs, args.files, args.branch, args.round, check_file=args.check)
             return review.view(args.item)
         if args.command == "plan":
             from epicycle import items
