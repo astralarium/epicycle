@@ -62,9 +62,9 @@ sys.exit(status)
 # A command: `PROBE <spec>`, spec a JSON object. name: logged as `start <name> held|free` and
 # `end <name>` to log; check: the lock file it tries; env: a file it writes its cwd and
 # environment to; signals: a file it appends each termination, hangup and interrupt to, its
-# starting hangup disposition first; release: a file it waits for; kill: a signal it sends
-# itself; leave: a file it writes the pid of a process it leaves running to, that process holding its
-# descriptors; exit: its status.
+# starting hangup disposition first; release: a file it waits for, exiting 1 once its folder is
+# gone; kill: a signal it sends itself; leave: a file it writes the pid of a process it leaves
+# running to, that process holding its descriptors; exit: its status.
 PROBE = r"""
 import fcntl, json, os, signal, subprocess, sys, time
 spec = json.loads(sys.argv[1])
@@ -101,6 +101,8 @@ if spec.get("log"):
 if spec.get("kill"):
     os.kill(os.getpid(), spec["kill"])
 while spec.get("release") and not os.path.exists(spec["release"]):
+    if not os.path.isdir(os.path.dirname(spec["release"])):
+        sys.exit(1)
     time.sleep(0.02)
 time.sleep(spec.get("sleep", 0))
 if spec.get("log"):
@@ -597,6 +599,16 @@ class TakeTest(LockTest):
         for start, end in zip(logged[::2], logged[1::2]):
             name = start.split()[1]
             self.assertEqual((start, end), (f"start {name} held", f"end {name}"))
+
+
+    def test_a_probe_waiting_for_its_release_exits_once_its_folder_is_gone(self):
+        folder = self.dir / "gone"
+        folder.mkdir()
+        spec = json.dumps({"release": str(folder / "release")})
+        probe = subprocess.Popen([sys.executable, "-B", "-c", PROBE, spec])
+        self.addCleanup(probe.kill)
+        shutil.rmtree(folder)
+        self.assertEqual(probe.wait(timeout=TIMEOUT), 1)
 
 
 class OrderTest(LockTest):
