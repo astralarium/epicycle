@@ -79,10 +79,10 @@ class Slow(unittest.TestCase):
         time.sleep(0.06)
 
     def test_sleeps_a_little_longer(self):
-        time.sleep(0.08)
+        time.sleep(0.25)
 
     def test_sleeps_longest(self):
-        time.sleep(0.1)
+        time.sleep(0.6)
 
     def test_returns_at_once(self):
         pass
