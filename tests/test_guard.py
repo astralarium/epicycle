@@ -1,7 +1,4 @@
-"""`epc guard`: its verdicts on agent commands against the checkout each targets.
-
-Environment: `epc` on PATH runs bin/epc.
-"""
+"""`epc guard` verdicts on agent commands, by the checkout each targets."""
 
 import atexit
 import contextlib
@@ -39,11 +36,11 @@ ENV.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", XDG_CONFIG
            GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid", XDG_CACHE_HOME=CACHE)
 
 
-# The guard command the workspace's agent settings call.
+# The guard command the agent settings call.
 HOOK = harness.GUARD
 # A recorded Claude Code PreToolUse payload.
 CLAUDE_PAYLOAD = json.loads((FIXTURES / "guard" / "claude-pretooluse.json").read_text())
-# A Codex PreToolUse payload that matches a recorded Codex payload.
+# A Codex PreToolUse payload matching a recorded one.
 CODEX_PAYLOAD = {"session_id": "00000000-0000-4000-8000-000000000201", "turn_id": "turn-1",
                  "transcript_path": "/home/user/.codex/sessions/rollout-fixture.jsonl",
                  "cwd": "", "hook_event_name": "PreToolUse", "model": "model-fixture",
@@ -724,7 +721,7 @@ class RuleTest(unittest.TestCase):
 
     def test_the_guard_judges_a_command_holding_a_quoted_word_of_2_mb_in_under_two_seconds_of_cpu_time(self):
         def cpu():
-            """User and system seconds of this process, where the guard runs, and its children."""
+            """User and system seconds of this process, which runs the guard, and its children."""
             return sum(usage.ru_utime + usage.ru_stime
                        for usage in map(resource.getrusage, (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)))
 

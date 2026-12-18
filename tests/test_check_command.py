@@ -1,7 +1,4 @@
-"""epc check (bin/epc): the checkout's check.commit, or with --merge its check.merge.
-
-Environment: tests/bin/epc first on PATH.
-"""
+"""`epc check` runs the checkout's check.commit, or with --merge its check.merge."""
 
 import json
 import re
@@ -34,7 +31,7 @@ def tearDownModule():
 
 class CheckCommandTest(TurnCase):
     def epc_check(self, *args, cwd, ok=True, env=None):
-        """The result of epc check with args, its exit status 0 where ok, else 1."""
+        """The result of `epc check` with args; its exit status is 0 where ok, else 1."""
         result = subprocess.run([str(a) for a in self.epc_argv("check", *args)], cwd=cwd, env=env or self.env,
                                 capture_output=True, text=True, timeout=TIMEOUT)
         self.assertNotIn("Traceback", result.stderr)

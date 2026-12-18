@@ -1,7 +1,4 @@
-"""The workspace as the agent harness (lib/epicycle/harness.py) and `epc guard`.
-
-Environment: `epc` on PATH runs this kit's bin/epc.
-"""
+"""The workspace as the agent harness (lib/epicycle/harness.py) and `epc guard`."""
 
 import json
 import os
