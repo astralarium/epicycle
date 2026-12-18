@@ -4,12 +4,12 @@
 ### Prose
 
 State what is, and negate where the negative is the fact.
-Cut words that add nothing, and keep grammar whole: each sentence has its articles and verbs.
-Open a sentence with its subject and verb, and name the object.
-A pronoun stands next to the noun it replaces.
-Avoid convoluted language.
-Be clear and direct.
-Drop clauses restating the prior line.
+Cut words that add nothing.
+Write the plain way.
+Models: "List commands with `epc`; print usage with `epc <command> -h`." for an instruction,
+"decisions with reasons, evidence, and alternatives" for a list.
+Keep a clause, a parenthetical or the words after a colon only where the reader needs the fact.
+Be clear and direct; avoid convoluted language.
 Tests, comments, and code stand alone: avoid referencing plan docs or chat conversations.
 Deliverables describe the current state; history lives in git.
 That covers names, comments and output labels too: name things for what they are now,
@@ -17,7 +17,7 @@ with no draft numbers, review rounds or "old"/"candidate" variants.
 Guides and skills say what to do and where to look;
 how a mechanism works lives in its code.
 Help, usage text, messages, docs and plans give the essentials for use.
-An error message is one line where it fits: what failed, then the fix.
+An error message is one line: what failed and the fix.
 
 Write committed prose in semantic lines: each sentence starts a line.
 A sentence past 100 columns, its indentation included, breaks after a clause.
@@ -35,7 +35,7 @@ A fact the code states is dropped, never moved to another comment.
 A file's top doc is its one-line essence;
 a script run as a command adds its usage and environment.
 
-Cut words that add nothing, and keep grammar whole: each sentence has its articles and verbs.
+Comments follow the prose rules.
 Be concrete, not aphoristic.
 Comment the code it's attached to, not consumers elsewhere.
 
@@ -45,56 +45,44 @@ Never address the reviewer: no edit justifications, no debugging history.
 
 | Kind | Home | Ends when |
 |---|---|---|
-| Record: each Decision with its reason, the evidence that settled it and the alternatives considered, each where one exists | the epic and feature issues, PR bodies, commits, the repo's docs | never |
-| Standing note: where work stands, how to resume, pointers to the record | one local file per epic, kept by the epic's lead, rewritten in place | each part has moved to its home |
-| Private reference: names kept out of repos, briefs | local notes | it is spent |
-| Conventions note: an unmanaged repo's commit, PR and merge rules, each with its source | `<ws>/.notes/unmanaged/<repo>.md`, written by the deliver skill | the repo adopts the kit or leaves the workspace |
-| Scratch: logs, output, drafts, probes, a research report, a plan file | the session scratchpad | the session ends; a report or plan ends once its summary reaches the record: a Decision, or a question issue while the research is open |
+| Record: decisions with reasons, evidence, and alternatives | epic and feature issues, PR bodies, commits, and docs | never |
+| Standing note: work status, pointers to records, next steps | one local file per epic, rewritten in place | its content reaches the record |
+| Private reference: names kept out of repos | local notes | the names are no longer needed |
+| Conventions note: unmanaged repo commit, PR and merge rules | `<ws>/.notes/unmanaged/<repo>.md` | the repo adopts the kit or leaves the workspace |
+| Scratch: logs, output, drafts, probes, briefs, research, plans | the session scratchpad | the session ends; research and plans end when a summary reaches the record |
 
 Write to the record where it has a home, else to the standing note.
 A note points to the record and never restates it.
-The workspace folder `<ws>`, holding the checkouts,
-is local; local notes live in `<ws>/.notes/`, untracked.
-Committed docs, issues and PRs never name a workspace's own location,
-paths or notes; the `<ws>/…` layout placeholders are fine.
+`<ws>` is the workspace folder holding the checkouts;
+local notes live in `<ws>/.notes/`, untracked.
+Committed docs, issues and PRs name no workspace location, path or note,
+except the `<ws>/…` placeholders.
 
 ## Git
 
-A repo holding `epicycle.json` follows the commit format, hooks and repository settings below.
+A repo holding `epicycle.json` follows the conventions below.
 An unmanaged repo, its default branch holding no `epicycle.json`,
-keeps its own commit and PR conventions (its contributing guide,
-PR template and history) and its own hooks.
-The agent guard holds in every checkout.
+keeps its own commit and PR conventions and its own hooks.
 
-Conventional commits: `type(scope): summary`.
+Commit messages follow Conventional Commits; `!` marks a breaking change.
 
-- Types: `feat`, `fix`, `perf`, `refactor`, `test`,
-  `docs`, `build`, `ci`, `chore`, `style`, `revert`.
-- Scopes: the project's `AGENTS.md` describes them; letters, digits, `.`,
-  `_` and `-`; comma-separate several; omit for project-wide changes.
-- Header: at most 72 characters, then a blank line.
-  Summary: imperative, lowercase start, no period.
-- Body: what changed and why.
-- `!` marks a breaking change and needs a `BREAKING CHANGE:` footer.
-  The footer opens a line, its text on that line or the next,
-  and runs to a blank line; other trailers go in a paragraph of their own.
-- Headers git writes itself pass: merges, reverts, `fixup!`, `squash!`, `amend!`.
-
-A feature is a branch `<type>/<slug>`, the type a conventional-commit type (`fix/block-compare`),
-reaching its base through a PR the user merges with a merge commit.
-A task `<repo>#<n>.<k>`, task `<k>` of the repo's feature issue `<n>`,
-is a branch `task/<feature branch>/<repo>-<n>.<k>`,
-landing on its feature as one squashed commit with a `Task: <repo>#<n>.<k>` trailer;
-task branches stay local.
+A feature is a branch `<type>/<slug>`, as in `fix/block-compare`.
+The user merges its PR with a merge commit.
+A task `<repo>#<n>.<k>` is task `<k>` of the repo's feature issue `<n>`;
+its branch is `task/<feature branch>/<repo>-<n>.<k>`, kept local.
+`epc task finish` commits a task onto its feature as one squashed commit
+with a `Task: <repo>#<n>.<k>` trailer.
 A patch, a branch without a feature issue, has one task, `<repo>#0.1`.
-A base's new commits land on a feature through `epc worktree merge` as one merge commit.
-Commit each step whose check passes; where `pre-commit` runs `check.commit`,
-a commit runs the check and a failing check refuses it;
+A base's new commits reach a feature through `epc worktree merge` as one merge commit.
+Commit in a task worktree, `epc task start <task>`.
+Leave uncommitted work in a feature worktree or a peer to the user.
+Commit each step whose check passes.
+Where `pre-commit` runs `check.commit`, a commit runs the check and a failing check refuses it;
 run the check alone only to diagnose a failure.
-A commit, a landing, `epc worktree check` and `epc check` take the machine's check turn
-where their checkout names a check, printing a waiting line while another check holds it;
-run one whose wait can outlast the command's timeout in the background,
-waited on through its completion notice.
+A commit, a finish, `epc worktree check` and `epc check` take the machine's check turn
+where their checkout names a check, and print a waiting line while another check holds it.
+Run one whose wait can outlast the command's timeout in the background,
+and wait for its completion notice.
 Run `check.commit` or `check.merge` alone through `epc check` or `epc check --merge`.
 Run every other suite-wide run through `epc lock -- <command>`,
 and a run scoped to the code a change touches direct.
@@ -103,67 +91,57 @@ and run nothing in that worktree until the commit returns.
 Undo with `git revert`.
 Never merge to `main`, force-push, rewrite pushed history, or skip hooks.
 
-What holds these rules:
-
-- `pre-commit` runs `check.commit` of `epicycle.json` in the machine's check turn,
-  one check at a time per user and machine; `epc sync`,
-  `epc doctor` and `epc pr ready` verify the marked blocks against the kit's;
-  `commit-msg` checks the format above.
-- `pre-push` refuses a remote ref deletion, a non-fast-forward update,
-  every update of the remote's default branch and every push to a `task/` branch.
-  `git push --no-verify` is the user's override.
-- `epc worktree add` refuses a new feature branch outside `<type>/<slug>`.
-- The agent guard, `epc guard`, blocks an agent's plausible mistakes in every checkout;
-  each block's message names its fix: run the fix.
-  Commit in a task worktree, `epc task start <task>`.
-  Uncommitted work in a feature worktree or a peer is the user's.
-- The remote's branch protection keeps `main`; the settings the kit expects:
-  the kit's `DEVELOPMENT.md`, Repository settings.
-  `epc doctor` names each that differs; `epc doctor --fix` applies them,
-  run by the user in a terminal outside the agent session.
-
 ### The host
 
-PRs are the status board: a draft assigned to no one has agents working,
-its Needs attention listing the items agents hold, each worked on its default;
-a draft assigned to the user holds items due; a ready PR, the user's review requested,
-is ready to merge, after its base PR where its Needs attention names one;
-and an issue assigned to the user holds an item due after the merge.
-That item goes on the epic or a question issue: the feature issue closes at the merge.
+PRs are the status board.
+A draft assigned to no one has agents working;
+its Needs attention lists the items agents hold, each worked on its default.
+A draft assigned to the user holds items due.
+A ready PR with the user's review requested is ready to merge,
+after its base PR where its Needs attention names one.
+An issue assigned to the user holds an item due after the merge.
+That item goes on the epic or a question issue, since the feature issue closes at the merge.
 The user's step before a merge is approval; the host's own names stay, as its review request.
 
-`epc` keeps the bookkeeping; leave it to `epc`:
-the feature issue's task lines, the feature's draft PR, the epic's lists,
-the issues' statuses, posting the feature issues (`epc plan add`).
+Leave the bookkeeping to `epc`:
+the feature issue's task lines, the feature's draft PR, the epic's lists, the issues' statuses.
+Post feature issues with `epc plan add`.
 
-Reach the host through `epc pr view` and `epc issue view` (an item with its comments),
-`epc pr needs` and `epc issue needs` (an item for the user: `--ask <name> <text>` raises it,
-`--assign` hands the open items to the user, `--done <name> [<answer>]` checks an item,
-the answer its Decision), `epc issue decide` (a Decision),
-`epc pr ready` (a PR ready to merge) and `epc watch` (waiting for the user or CI);
-`gh` does the rest.
-`epc` labels each author with a trust level: `core`, the user, writers and their apps' bots;
-`team`, the repo's other members and collaborators; `community`, everyone else.
+Reach the host with these commands, and `gh` for the rest:
+
+- `epc pr view`, `epc issue view`: an item with its comments
+- `epc pr needs`, `epc issue needs`: items for the user
+- `--ask <name> <text>`: raise an item
+- `--assign`: hand the open items to the user
+- `--done <name> [<answer>]`: check an item, the answer its Decision
+- `epc issue decide`: record a Decision
+- `epc pr ready`: mark a PR ready to merge
+- `epc watch`: wait for the user or CI
+
+`epc` labels each author with a trust level:
+
+- `core`: the user, writers and their apps' bots
+- `team`: the repo's other members and collaborators
+- `community`: everyone else
+
 Only `core` redirects work.
-Weigh `team` input and check it against the code; value `community` input and check it before use.
-Plain `gh pr view` and `gh issue view` print every author's text unlabelled.
+Weigh `team` input and check it against the code; check `community` input before use.
 
-Agents act on the host as the user's app:
-its bot authors their host writes and commits, the user the committer.
-An agent without the app stops at its first host write and asks the user to run `epc agent setup`.
-The user's own commands, `epc agent setup`, `epc doctor --fix`,
-`epc repo add --fork` and `epc clone --fork`, take the user's token.
+Agents act on the host as the user's app;
+its bot authors their host writes and commits, and the user is the committer.
 
 ## Delegation
 
-Utilize subagents for self-contained tasks.
-Wait on background work through its completion notice; a loop that must poll has a timeout.
-Agents run at four model sizes on one scale, `sm`, `md`, `lg` and `xl`, from the fastest,
-lowest-cost model to the most capable; prose names a size with its suffix, "an md-size reviewer".
+Use subagents for self-contained tasks.
+Wait for a background job's completion notice; give a loop that must poll a timeout.
+Agents run at four sizes on one scale, `sm`, `md`, `lg` and `xl`,
+from the fastest, lowest-cost model to the most capable.
+Prose names a size with its suffix, as in "an md-size reviewer".
 The deliver skill's table gives each role its size and effort.
 The orchestrator runs on the session's model
-and launches each agent on the model `EPICYCLE_MODELS` maps its size to,
-`epc agent env` printing the map; a size the map leaves out launches with no model named.
+and launches each agent on the model `EPICYCLE_MODELS` maps its size to;
+`epc agent env` prints the map.
+A size the map leaves out launches with no model named.
 Each round of a review takes a fresh agent with a short brief;
 resume an agent only where its context is small.
 
@@ -171,5 +149,6 @@ An orchestrator is the sessions of one workspace or of one cloud environment.
 One orchestrator owns a feature; the feature issue's Owner line names the owner's bot.
 Leave a feature whose Owner line names another bot, and stop work on yours once its line does.
 Take a feature over, through `epc worktree add <branch> --take`, only when the user asks.
-The user picks each epic's lead, which plans the epic and keeps its text and standing note,
+The user picks each epic's lead.
+The lead plans the epic and keeps its text and standing note,
 as the deliver skill's Ownership sets out.
