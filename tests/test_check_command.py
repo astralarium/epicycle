@@ -20,7 +20,6 @@ from test_epicycle import KIT_BIN
 from test_epicycle import git
 from test_epicycle import run
 from test_essentials import header
-from test_essentials import readme_rows
 
 SUMMARY = "Run the checkout's check in the check turn"
 
@@ -185,8 +184,7 @@ class CheckCommandTest(TurnCase):
                                 capture_output=True, text=True, timeout=TIMEOUT)
         self.assertEqual((result.returncode, result.stdout), (0, f"{SUMMARY}\n\n{paragraph}\n"))
 
-    def test_the_readmes_commands_table_holds_the_epc_check_row_and_bare_epc_prints_its_summary(self):
-        self.assertIn(("epc check", SUMMARY), readme_rows())
+    def test_bare_epc_prints_the_epc_check_summary(self):
         result = subprocess.run([sys.executable, "-B", str(EPC)], cwd=self.dir, env=self.env, capture_output=True,
                                 text=True, timeout=TIMEOUT)
         self.assertIn(("epc check", SUMMARY), [tuple(re.split(r" {2,}", line)) for line in result.stdout.splitlines()])

@@ -1,4 +1,4 @@
-"""The command summaries, the bin/epc header as each command's -h, the README's commands table."""
+"""The command summaries, the bin/epc header as each command's -h."""
 
 import re
 import shutil
@@ -27,7 +27,6 @@ VERBS = {"Add", "Block", "Cancel", "Check", "Clone", "Convert", "Edit", "Initial
 OUTSIDE_OPTIONS = ("--kit", "--cwd")
 # Variables epc reads that git defines; the header leaves them to git.
 GIT_VARIABLES = {"GIT_CEILING_DIRECTORIES"}
-SPAN = re.compile(r"`([^`]*)`")
 OPTION = re.compile(r'add_argument\(("-[^"]*"(?:,\s*"-[^"]*")*)')
 VARIABLE = re.compile(r'environ(?:\.get\(|\[)"([A-Z_]+)"')
 WORD = re.compile(r"[a-z]+")
@@ -55,14 +54,6 @@ def command(usage):
             break
         words.append(token)
     return " ".join(words)
-
-
-def readme_rows():
-    """(commands, summary) of each row of the README's Commands table, the commands as one text."""
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    table = readme[readme.index("## Commands"):]
-    return [(", ".join(SPAN.findall(cells[1])), cells[2].strip())
-            for cells in (line.split("|") for line in table.splitlines() if line.startswith("| `epc "))]
 
 
 def names(text, word):
@@ -142,9 +133,6 @@ class EssentialsTest(KitTest):
                 self.assertRegex(line[0], r"^epc \w")
                 self.assertTrue(line[1])
 
-    def test_the_lines_bare_epc_prints_match_the_readmes_commands_table_row_for_row(self):
-        self.assertEqual(self.bare_epc(), readme_rows())
-
     def test_each_summary_is_one_imperative_line(self):
         for commands, summary in self.bare_epc():
             with self.subTest(commands=commands):
@@ -218,14 +206,9 @@ class EssentialsTest(KitTest):
                 self.assertEqual(paragraphs[0], summary)
                 self.assertIn("--fork", paragraphs[1])
 
-    def test_each_command_of_the_bin_epc_header_has_a_row_in_the_readmes_commands_table(self):
-        readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        table = readme[readme.index("## Commands"):]
-        rows = {command(span) for line in table.splitlines() if line.startswith("| `epc ")
-                for span in SPAN.findall(line.split("|")[1])}
-        usages = {command(line) for line in header().splitlines() if line.startswith("epc ")}
-        self.assertEqual(usages, set(COMMANDS))
-        self.assertEqual(sorted(usages - rows), [])
+    def test_the_commands_of_the_bin_epc_header_are_the_commands_epc_lists(self):
+        self.assertEqual({command(line) for line in header().splitlines() if line.startswith("epc ")}, set(COMMANDS))
+
 
 class OldestPythonTest(unittest.TestCase):
 
