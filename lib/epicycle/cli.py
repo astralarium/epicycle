@@ -224,30 +224,39 @@ a target outside every workspace passes, but for a linked worktree of a workspac
 and an unresolved target is guarded.
 A workspace whose epicycle.json or pin fails passes every command
 with a warning; the guard failing to run blocks."""
+
+
+def field_label(field: config.Field) -> str:
+    if field.name.startswith("<") or field.need == config.REQUIRED:
+        return field.name
+    if field.need == config.PINNED:
+        return f"{field.name} (pinned: required once `epc install` has run)"
+    return f"[{field.name}]"
+
+
+def field_rows(fields: tuple[config.Field, ...], depth: int = 0) -> list[tuple[str, str]]:
+    rows: list[tuple[str, str]] = []
+    for field in fields:
+        rows.append(("  " * (depth + 1) + field_label(field), field.help))
+        rows += field_rows(field.fields, depth + 1)
+    return rows
+
+
+def field_table(title: str, fields: tuple[config.Field, ...]) -> str:
+    table = field_rows(fields)
+    width = max(len(label) for label, _ in table)
+    return "\n".join([title, *(f"{label:<{width}}  {help}" for label, help in table)])
+
+
 CLOSING = "\n\n".join((
     """An <item> is <n>, <owner>/<repo>#<n> or its URL, on GitHub.
 A <task> is `<repo>#<n>.<k>`: task `<k>` of the repo's feature issue `<n>`.
 A <version> is a release, a tag vMAJOR.MINOR.PATCH annotated with its notes; 1.2.3 means v1.2.3.
 In a workspace, epc runs its pinned release from `.epicycle/<version>/`.
 Commands that change a workspace need git @git@+.""",
-    """A checkout's `epicycle.json`, at its root ([optional]; other fields are refused):
-  version, commit    the pinned release; install writes them
-  [check]            a command run from the root, or the keys below; without one, commits warn
-    commit           run on every commit
-    [merge]          run before a merge; default: commit
-  [checkout]         commands run from a checkout's root:
-    [setup]          after its creation
-    [teardown]       before its removal
-    [prune]          sweeping leftovers of removed checkouts""",
-    """The workspace's `epicycle.json`, in its folder:
-  repos              repo name -> its entry:
-    remotes          remote name -> URL, origin required
-      [upstream]     the repo origin forks; sync syncs origin's default branch with it
-    [check]          as a checkout's, for a repo without `epicycle.json`
-    [checkout]       as a checkout's, for a repo without `epicycle.json`
-  [version, commit]  the workspace's pin; version main runs the kit's primary checkout in place
-  [agent]            {"app": <ID>, "key": <path>} over $XDG_CONFIG_HOME/epicycle/agent.json
-  [models]           harness -> size -> its model name or alias at launch, over the kit's tables""",
+    field_table("A checkout's `epicycle.json`, at its root ([optional]; other fields are refused):",
+                config.CHECKOUT_FIELDS),
+    field_table("The workspace's `epicycle.json`, in its folder:", config.WORKSPACE_FIELDS),
     """Environment: EPICYCLE_REMOTE (kit git URL), EPICYCLE_ARCHIVE (archive URL with {commit}),
 EPICYCLE_CACHE (the cache folder of kit releases, the check lock and the agents' tokens;
 default: ${XDG_CACHE_HOME:-~/.cache}/epicycle), EPICYCLE_GITHUB_API (API base URL),

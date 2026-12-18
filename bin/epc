@@ -171,7 +171,7 @@ def tag_messages(repository, versions):
 
 def pin_field_problems(config, pinned):
     problems = []
-    for key in ("version", "commit"):
+    for key in kit_config.PIN:
         value = config.get(key)
         if value is not None and not isinstance(value, str):
             problems.append(f"{key} must be a string")

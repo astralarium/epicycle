@@ -13,12 +13,10 @@ from test_epicycle import KitTest
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import cli  # noqa: E402
-from epicycle import config  # noqa: E402
 
 # Variables epc reads that git defines; `epc -h` leaves them to git.
 GIT_VARIABLES = {"GIT_CEILING_DIRECTORIES"}
 VARIABLE = re.compile(r'environ(?:\.get\(|\[)"([A-Z_]+)"')
-WORD = re.compile(r"[a-z]+")
 
 
 def setUpModule():
@@ -38,28 +36,7 @@ def help_text(parser):
     return "\n".join([parser.format_help(), *(help_text(child) for child in (parser.children or {}).values())])
 
 
-def field_table(text, opening):
-    """Each nested field is a dotted path from the field above it."""
-    paragraph, = [p for p in text.split("\n\n") if p.startswith(opening)]
-    fields, parents = set(), {}
-    for line in paragraph.splitlines()[1:]:
-        indent = len(line) - len(line.lstrip())
-        for field in WORD.findall(re.split(r" {2,}", line.strip())[0]):
-            parents[indent] = field
-            fields.add(".".join([*(parents[level] for level in sorted(parents) if level < indent), field]))
-    return fields
-
-
 class EssentialsTest(KitTest):
-    def test_epc_h_names_each_config_field_of_a_checkout_and_of_the_workspace(self):
-        checkout = {*config.PIN, *config.GROUPS, *(f"{group}.{key}" for group, keys in config.GROUPS.items()
-                                                    for key in keys)}
-        workspace = {*config.WORKSPACE_FIELDS, *(f"repos.{field}" for field in config.REPO_FIELDS),
-                     f"repos.remotes.{config.UPSTREAM}"}
-        text = cli.parser().format_help()
-        self.assertEqual(field_table(text, "A checkout's `epicycle.json`"), checkout)
-        self.assertEqual(field_table(text, "The workspace's `epicycle.json`"), workspace)
-
     def test_the_help_names_each_environment_variable_epc_reads(self):
         sources = [EPC, *sorted((ROOT / "lib" / "epicycle").glob("*.py"))]
         variables = {name for path in sources for name in VARIABLE.findall(path.read_text(encoding="utf-8"))}
