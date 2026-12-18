@@ -33,7 +33,8 @@ A doc comment states what a caller reads in none of them:
 a return or argument shape the code leaves implicit, a side effect, a refusal, a reason.
 A fact the code states is dropped, never moved to another comment.
 A file's top doc is its one-line essence;
-a script run as a command adds its usage and environment.
+a script run as a command adds its usage and environment,
+or names the command that prints one the code generates.
 
 Cut words that add nothing, and keep grammar whole: each sentence has its articles and verbs.
 Be concrete, not aphoristic.

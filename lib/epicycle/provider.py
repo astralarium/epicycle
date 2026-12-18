@@ -1,5 +1,7 @@
 """The code host, reached through its REST API and its CLI."""
 
+from __future__ import annotations
+
 import datetime
 import functools
 import json
@@ -10,6 +12,7 @@ import urllib.parse
 from dataclasses import dataclass
 from dataclasses import replace
 
+from epicycle import environment
 from epicycle.body import normalised
 
 WRITES = 3
@@ -216,8 +219,8 @@ class GitHub:
         return [entry.get("name") for entry in data
                 if isinstance(entry, dict) and entry.get("name") and entry.get("is_enabled") is True]
 
-    def user_url(self):
-        return os.environ.get("EPICYCLE_GITHUB_API", "https://api.github.com").rstrip("/") + "/user"
+    def user_url(self) -> str:
+        return environment.GITHUB_API.read().rstrip("/") + "/user"
 
     def pull_url(self, repo, number):
         return f"{self.api(repo)}/pulls/{number}"
@@ -712,11 +715,11 @@ class GitHub:
     def api(self, repo):
         return f"{self.base()}/repos/{repo}"
 
-    def base(self):
-        return os.environ.get("EPICYCLE_GITHUB_API", "https://api.github.com").rstrip("/")
+    def base(self) -> str:
+        return environment.GITHUB_API.read().rstrip("/")
 
-    def git_url(self, repo):
-        base = os.environ.get("EPICYCLE_GITHUB_GIT", "https://github.com").rstrip("/")
+    def git_url(self, repo: str) -> str:
+        base = environment.GITHUB_GIT.read().rstrip("/")
         return f"{base}/{repo}.git"
 
     def body_history(self, repo, number, after=None):
@@ -751,18 +754,18 @@ class GitHub:
         message = errors[0].get("message", "GraphQL error")
         return HostError(f"{url}: {message}", 200, "\n".join(str(error.get("message", "")) for error in errors))
 
-    def no_token(self):
-        if os.environ.get("EPICYCLE_AGENT", "").strip():
+    def no_token(self) -> str:
+        if environment.AGENT.read().strip():
             return f"no {self.name} token; run `gh auth login`"
         return f"no {self.name} token; set GH_TOKEN or run `gh auth login`"
 
-    def token(self):
+    def token(self) -> str | None:
         """The user's token, or None.
         An agent session reads `gh auth token` with GH_TOKEN,
         GITHUB_TOKEN and GH_ENTERPRISE_TOKEN unset."""
-        session = bool(os.environ.get("EPICYCLE_AGENT", "").strip())
-        if os.environ.get("GH_TOKEN") and not session:
-            return os.environ["GH_TOKEN"]
+        session = bool(environment.AGENT.read().strip())
+        if environment.GH_TOKEN.read() and not session:
+            return environment.GH_TOKEN.read()
         env = cli_env()
         if session:
             for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"):
@@ -892,8 +895,8 @@ class GitHub:
 SHIMS = os.path.join(".claude", "shims")
 
 
-def cli_env():
-    env = dict(os.environ)
+def cli_env() -> dict[str, str]:
+    env = environment.copy()
     env["PATH"] = os.pathsep.join(folder for folder in env.get("PATH", "").split(os.pathsep)
                                   if not os.path.normpath(folder).endswith(os.sep + SHIMS))
     return env
@@ -1681,8 +1684,8 @@ class Session:
         return data
 
     @functools.cached_property
-    def user(self):
-        held = os.environ.get("EPICYCLE_USER", "").strip()
+    def user(self) -> str:
+        held = environment.USER.read().strip()
         owner = None if held or self.tokens is None else self.tokens.owner()
         return held or owner or self.host.person(self.token_user)
 

@@ -4,10 +4,8 @@ Environment: tests/bin/epc first on PATH.
 """
 
 import json
-import re
 import shlex
 import subprocess
-import sys
 import unittest
 
 import test_check_turns
@@ -15,13 +13,9 @@ from test_check_turns import TIMEOUT
 from test_check_turns import WAITING
 from test_check_turns import TurnCase
 from test_check_turns import records
-from test_epicycle import EPC
 from test_epicycle import KIT_BIN
 from test_epicycle import git
 from test_epicycle import run
-from test_essentials import header
-
-SUMMARY = "Run the checkout's check in the check turn"
 
 
 def setUpModule():
@@ -178,16 +172,6 @@ class CheckCommandTest(TurnCase):
         result = self.epc_check(cwd=checkout)
         self.assertEqual((result.stdout, result.stderr), ("", ""))
 
-    def test_epc_check_h_prints_its_summary_then_its_paragraph_of_the_header(self):
-        paragraph, = [p for p in header().strip().split("\n\n") if p.startswith("epc check ")]
-        result = subprocess.run([sys.executable, "-B", str(EPC), "check", "-h"], cwd=self.dir, env=self.env,
-                                capture_output=True, text=True, timeout=TIMEOUT)
-        self.assertEqual((result.returncode, result.stdout), (0, f"{SUMMARY}\n\n{paragraph}\n"))
-
-    def test_bare_epc_prints_the_epc_check_summary(self):
-        result = subprocess.run([sys.executable, "-B", str(EPC)], cwd=self.dir, env=self.env, capture_output=True,
-                                text=True, timeout=TIMEOUT)
-        self.assertIn(("epc check", SUMMARY), [tuple(re.split(r" {2,}", line)) for line in result.stdout.splitlines()])
 
 
 if __name__ == "__main__":

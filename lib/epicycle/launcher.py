@@ -3,12 +3,10 @@
 Usage: epc [--kit <version>] <command> [<arguments>]
        epc lock [-h] -- <command> [<arguments>]
 
-Environment: EPICYCLE_REMOTE (git URL of the kit),
-EPICYCLE_ARCHIVE (archive URL with {commit}),
-EPICYCLE_CACHE (cache directory, its `lock/` the check lock's;
-default: $XDG_CACHE_HOME/epicycle, else ~/.cache/epicycle),
-EPICYCLE_TURN (the marker of the turn a command runs in).
+Environment: `epc -h` lists each variable.
 """
+
+from __future__ import annotations
 
 import contextlib
 import hashlib
@@ -20,29 +18,40 @@ import sys
 import tempfile
 from pathlib import Path
 
+from . import environment
 from . import layout
 
-REMOTE = "https://github.com/astralarium/epicycle.git"
-ARCHIVE = "https://github.com/astralarium/epicycle/archive/{commit}.tar.gz"
+REMOTE = environment.REMOTE.default
+ARCHIVE = environment.ARCHIVE.default
 COMMAND = Path("bin") / "epc"
 HOOK = "hook"
 PRE_COMMIT = "pre-commit"
 LOCK = "lock"
-LOCK_USAGE = """usage: epc lock [-h] -- <command> [<arguments>]
-
-Runs <command> with its arguments, no shell, from the current directory with the caller's
-environment and streams, in the machine's check turn: one check at a time per user and machine.
+LOCK_SYNOPSIS = "epc lock [-h] -- <command> [<arguments>]"
+LOCK_DESCRIPTION = """Runs <command> with its arguments, no shell, from the current directory with the caller's
+environment and streams, in the machine's check turn:
+one check at a time per user and machine, across workspaces.
 While another turn holds the lock it prints `epc: waiting for the check of <holder>` and waits,
-without limit. A command inside a turn, a descendant of its holder or one carrying its
-EPICYCLE_TURN, runs at once. Its exit status is the command's, 128 + n for a command ended by
-signal n; 127 for a command it cannot find, 126 for one it cannot run; a refusal is one line on
-stderr and exit status 75, the command unrun. The lock: lock/check and lock/holder of
+without limit.
+A command inside a turn, a descendant of its holder or one carrying its
+EPICYCLE_TURN, runs at once.
+Its exit status is the command's, 128 + n for a command ended by
+signal n; 127 for a command it cannot find, 126 for one it cannot run;
+a refusal is one line on stderr and exit status 75, the command unrun.
+The lock: lock/check and lock/holder of
 EPICYCLE_CACHE, else of $XDG_CACHE_HOME/epicycle, else of ~/.cache/epicycle.
+epc hook pre-commit holds a turn where the checkout's epicycle.json holds check.commit.
+epc task finish, epc worktree merge, epc worktree check and epc check run their checks,
+or the commit whose hook runs one, in a turn.
+The installed epc serves it; for an older one, run pipx upgrade epicycle."""
+LOCK_USAGE = f"""usage: {LOCK_SYNOPSIS}
+
+{LOCK_DESCRIPTION}
 
   -h  print this usage and run no command"""
 LOCK_UNKNOWN = ("epc lock: unknown option {option}, -h its one option; a later epc may add the option: "
                 "run `pipx upgrade epicycle`")
-LOCK_TAKES = "epc lock: takes -- and a command: epc lock [-h] -- <command> [<arguments>]"
+LOCK_TAKES = f"epc lock: takes -- and a command: {LOCK_SYNOPSIS}"
 GUARD = "guard"
 GUARD_WARNING = "epc guard: {error}; the guard passes until the error is fixed"
 NEWEST = ("setup", "init", "clone", "convert")
@@ -50,7 +59,7 @@ RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 
 
-INSTALLER = "EPICYCLE_INSTALLER"
+INSTALLER = environment.INSTALLER.name
 REPIN = "run `epc --kit <version> install <version>` at the workspace root, naming a release that runs"
 CONVERT = "runs inside a workspace; run `epc convert`"
 
@@ -76,9 +85,10 @@ class Releases:
     """The kit remote's release tags and commit archives.
     remote, archive and cache default to the environment's."""
 
-    def __init__(self, remote=None, archive=None, cache=None):
-        self.remote = remote or os.environ.get("EPICYCLE_REMOTE") or REMOTE
-        self.archive = archive or os.environ.get("EPICYCLE_ARCHIVE") or ARCHIVE
+    def __init__(self, remote: str | None = None, archive: str | None = None,
+                 cache: str | Path | None = None) -> None:
+        self.remote = remote or environment.REMOTE.read()
+        self.archive = archive or environment.ARCHIVE.read()
         self.cache = Path(cache) if cache else layout.cache_folder()
 
     def tags(self, *patterns):
@@ -339,9 +349,9 @@ def guard_tree(directory, releases=None):
         return None
 
 
-def checked_out_branch(checkout):
+def checked_out_branch(checkout: str | Path) -> str | None:
     """None where HEAD is detached or git fails."""
-    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")}
+    env = environment.copy(without=("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"))
     try:
         run = subprocess.run(["git", "symbolic-ref", "-q", "--short", "HEAD"], cwd=checkout, capture_output=True,
                              text=True, env=env)

@@ -1,11 +1,14 @@
 """A checkout's and a workspace's `epicycle.json`, and the commands each checkout runs."""
 
+from __future__ import annotations
+
 import json
 import os
 import re
 import sys
 from pathlib import Path
 
+from . import environment
 from . import layout
 
 CONFIG = layout.CONFIG
@@ -55,8 +58,8 @@ def bare_args(cwd):
     return []
 
 
-def project_env():
-    return {k: v for k, v in os.environ.items() if k not in HOOK_GIT_VARIABLES and k != IN_SETUP}
+def project_env() -> dict[str, str]:
+    return environment.copy(without=(*HOOK_GIT_VARIABLES, IN_SETUP))
 
 
 def checkout_root(cwd=None):
@@ -70,15 +73,97 @@ def non_empty(value):
     return isinstance(value, str) and value.strip() != ""
 
 
-# The pin `epc install` writes; `bin/epc` checks it.
-PIN = ("version", "commit")
-# The closed groups of shell commands, run from the checkout root: group -> key -> required
-# within its group. check, optional: commit runs on every commit; merge, before a merge, defaults
-# to commit. A string check names both. checkout: run around a checkout's life.
-GROUPS = {
-    "check": {"commit": True, "merge": False},
-    "checkout": {"setup": False, "teardown": False, "prune": False},
-}
+REQUIRED = "required"
+OPTIONAL = "optional"
+PINNED = "pinned"
+UPSTREAM = "upstream"
+
+
+class Field:
+    """One config field: its need (required, optional or pinned) and its nested fields.
+    A map level is named by its placeholder, `names` the names it takes, any name where None.
+    `command`: the field takes one command string in place of its nested fields."""
+
+    def __init__(self, name: str, help: str, need: str = REQUIRED, fields: tuple[Field, ...] = (),
+                 names: tuple[str, ...] | None = None, command: bool = False) -> None:
+        self.name = name
+        self.help = help
+        self.need = need
+        self.fields = fields
+        self.names = names
+        self.command = command
+
+
+# The model sizes from the fastest, lowest-cost model to the most capable.
+SIZES = ("sm", "md", "lg", "xl")
+# Each harness's built-in model table, size -> model; a size left out runs the harness's default model.
+BUILT_IN_MODELS = {"claude": {"sm": "haiku", "md": "sonnet", "lg": "opus", "xl": "fable"}, "codex": {}}
+
+# The shell commands, run from the checkout root.
+CHECK = Field("check", "a command run from the root, or the keys below; without one, commits warn", OPTIONAL, (
+    Field("commit", "run on every commit"),
+    Field("merge", "run before a merge; default: commit", OPTIONAL),
+), command=True)
+CHECKOUT = Field("checkout", "commands run from a checkout's root", OPTIONAL, (
+    Field("setup", "after its creation", OPTIONAL),
+    Field("teardown", "before its removal", OPTIONAL),
+    Field("prune", "sweeping leftovers of removed checkouts", OPTIONAL),
+))
+COMMAND_FIELDS = (CHECK, CHECKOUT)
+
+# A checkout's `epicycle.json`.
+CHECKOUT_FIELDS = (
+    Field("version", "the pinned release; install writes it", PINNED),
+    Field("commit", "the pinned release's commit; install writes it", PINNED),
+    *COMMAND_FIELDS,
+)
+
+REMOTES = Field("remotes", "remote name -> URL", fields=(
+    Field("origin", "the repo's URL"),
+    Field(UPSTREAM, "the repo origin forks; sync syncs origin's default branch with it", OPTIONAL),
+    Field("<remote>", "another remote's URL", OPTIONAL),
+))
+REPO_FIELDS = (
+    REMOTES,
+    Field(CHECK.name, "as a checkout's, for a repo without `epicycle.json`", OPTIONAL, CHECK.fields,
+          command=True),
+    Field(CHECKOUT.name, "as a checkout's, for a repo without `epicycle.json`", OPTIONAL, CHECKOUT.fields),
+)
+AGENT_FIELDS = (
+    Field("app", "the app's ID, a positive integer"),
+    Field("key", "the path of the app's key"),
+)
+MODELS = Field("models", "harness -> size -> its model name or alias at launch, over the kit's tables",
+               OPTIONAL, (
+    Field("<harness>", "the sizes of the harness's models", OPTIONAL, (
+        Field("<size>", "the model name or alias at launch", OPTIONAL, names=SIZES),
+    ), names=tuple(BUILT_IN_MODELS)),
+))
+
+# A workspace's `epicycle.json`.
+WORKSPACE_FIELDS = (
+    Field("repos", "the workspace's repos", fields=(
+        Field("<repo>", "the repo's entry", fields=REPO_FIELDS),
+    )),
+    Field("version", "the workspace's pin; version main runs the kit's primary checkout in place",
+          OPTIONAL),
+    Field("commit", "the commit of the pinned version", OPTIONAL),
+    Field("agent", "the agents' app, over $XDG_CONFIG_HOME/epicycle/agent.json", OPTIONAL, AGENT_FIELDS),
+    MODELS,
+)
+
+PIN = tuple(field.name for field in CHECKOUT_FIELDS if field.need == PINNED)
+GROUPS = tuple(field.name for field in COMMAND_FIELDS)
+
+
+def field_names(fields: tuple[Field, ...]) -> list[str]:
+    return [field.name for field in fields]
+
+
+def holding(fields: tuple[Field, ...]) -> str:
+    """The fields as a sentence's list: optional ones in brackets."""
+    named = [field.name if field.need == REQUIRED else f"[{field.name}]" for field in fields]
+    return named[0] if len(named) == 1 else ", ".join(named[:-1]) + " and " + named[-1]
 
 
 def field_problems(label, value, required):
@@ -87,27 +172,29 @@ def field_problems(label, value, required):
     return [] if non_empty(value) else [f"{label} must be a non-empty string"]
 
 
-def group_problems(data, prefix=""):
+def group_problems(data: dict, prefix: str = "") -> list[str]:
     out = []
-    check = data.get("check")
-    if check is not None and not non_empty(check) and not isinstance(check, dict):
-        out.append(f"{prefix}check must be a command or an object holding commit and [merge]")
-    checkout = data.get("checkout")
-    if checkout is not None and not isinstance(checkout, dict):
-        out.append(f"{prefix}checkout must be an object holding [setup], [teardown] and [prune]")
-    for group, keys in GROUPS.items():
-        value = data.get(group)
+    for group in COMMAND_FIELDS:
+        value = data.get(group.name)
+        if value is None or isinstance(value, dict) or (group.command and non_empty(value)):
+            continue
+        command = "a command or " if group.command else ""
+        out.append(f"{prefix}{group.name} must be {command}an object holding {holding(group.fields)}")
+    for group in COMMAND_FIELDS:
+        value = data.get(group.name)
         if not isinstance(value, dict):
             continue
-        known = ", ".join(keys)
-        out += [f"unknown field '{prefix}{group}.{k}'; {group} holds {known}" for k in value if k not in keys]
-        for key, required in keys.items():
-            out += field_problems(f"{prefix}{group}.{key}", value.get(key), required)
+        known = field_names(group.fields)
+        out += [f"unknown field '{prefix}{group.name}.{k}'; {group.name} holds {', '.join(known)}"
+                for k in value if k not in known]
+        for key in group.fields:
+            out += field_problems(f"{prefix}{group.name}.{key.name}", value.get(key.name),
+                                  key.need == REQUIRED)
     return out
 
 
-def problems(data):
-    known = (*PIN, *GROUPS)
+def problems(data: dict) -> list[str]:
+    known = field_names(CHECKOUT_FIELDS)
     out = [f"unknown field {key!r}; {CONFIG} holds {', '.join(known)}" for key in data if key not in known]
     return out + group_problems(data)
 
@@ -120,11 +207,11 @@ def no_check(repo, root):
 
 
 # Set to 1 for the epc and git commands epc setup runs; mutes the no-check warning.
-IN_SETUP = "EPICYCLE_SETUP"
+IN_SETUP = environment.SETUP.name
 
 
-def warn_no_check(prefix, repo, root):
-    if os.environ.get(IN_SETUP) != "1":
+def warn_no_check(prefix: str, repo: str, root: Path) -> None:
+    if environment.SETUP.read() != "1":
         print(f"{prefix}: warning: {no_check(repo, root)}", file=sys.stderr)
 
 
@@ -187,32 +274,29 @@ def loads(text):
     return Config(as_object(parse(text)))
 
 
-WORKSPACE_FIELDS = ("repos", *PIN, "agent", "models")
-AGENT_FIELDS = ("app", "key")
 AGENT_SHAPE = '{"app": <ID>, "key": <path>}'
 
 
-def agent_problems(entry, prefix="agent."):
+def agent_problems(entry: object, prefix: str = "agent.") -> list[str]:
     if not isinstance(entry, dict):
         label = prefix.rstrip(".") or "the agents' app"
         return [f"{label} must be an object: {AGENT_SHAPE}"]
-    out = [f"unknown field '{prefix}{key}'; {AGENT_SHAPE} holds app and key" for key in entry
-           if key not in AGENT_FIELDS]
-    app = entry.get("app")
-    if app is None:
-        out.append(f"{prefix}app is required: {AGENT_SHAPE}")
-    elif isinstance(app, bool) or not isinstance(app, int) or app < 1:
-        out.append(f"{prefix}app must be the app's ID, a positive integer")
-    if entry.get("key") is None:
-        out.append(f"{prefix}key is required: {AGENT_SHAPE}")
-    return out + field_problems(f"{prefix}key", entry.get("key"), False)
+    known = field_names(AGENT_FIELDS)
+    out = [f"unknown field '{prefix}{key}'; {AGENT_SHAPE} holds {' and '.join(known)}" for key in entry
+           if key not in known]
+    for field in AGENT_FIELDS:
+        value = entry.get(field.name)
+        if value is None:
+            out.append(f"{prefix}{field.name} is required: {AGENT_SHAPE}")
+        elif field.name == "app":
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                out.append(f"{prefix}app must be the app's ID, a positive integer")
+        else:
+            out += field_problems(f"{prefix}{field.name}", value, False)
+    return out
 
 
-# A repos entry: remotes, remote name -> URL, origin required;
-# check and checkout for a repo without its own config.
-REPO_FIELDS = ("remotes", *GROUPS)
 # The remote naming the repo origin forks.
-UPSTREAM = "upstream"
 REPOS_SHAPE = "repos must be an object, repo name to its entry"
 REPO_NAME = re.compile(layout.REPO_PATTERN)
 REPO_NAME_RULE = "letters, digits, ., _ and -, opening with neither . nor -"
@@ -231,20 +315,22 @@ def upstream(entry):
     return entry["remotes"].get(UPSTREAM)
 
 
-def repo_problems(name, entry):
+def repo_problems(name: str, entry: object) -> list[str]:
     if not names_repo_folder(name):
         return [f"repos holds {name!r}, which names no repo folder: {REPO_NAME_RULE}"]
     if not isinstance(entry, dict):
-        return [f"repos.{name} must be an object holding remotes, [check] and [checkout]"]
-    out = [f"unknown field 'repos.{name}.{key}'; a repos entry holds {', '.join(REPO_FIELDS)}"
-           for key in entry if key not in REPO_FIELDS]
-    remotes = entry.get("remotes")
+        return [f"repos.{name} must be an object holding {holding(REPO_FIELDS)}"]
+    known = field_names(REPO_FIELDS)
+    out = [f"unknown field 'repos.{name}.{key}'; a repos entry holds {', '.join(known)}"
+           for key in entry if key not in known]
+    remotes = entry.get(REMOTES.name)
+    required = [field.name for field in REMOTES.fields if field.need == REQUIRED]
     if not isinstance(remotes, dict):
-        out.append(f"repos.{name}.remotes.origin is required: remotes maps each remote's name to its URL")
+        out += [f"repos.{name}.{REMOTES.name}.{key} is required: {REMOTES.name} maps each remote's name to its URL"
+                for key in required]
     else:
-        out += field_problems(f"repos.{name}.remotes.origin", remotes.get("origin"), True)
-        out += [problem for remote, url in remotes.items() if remote != "origin"
-                for problem in field_problems(f"repos.{name}.remotes.{remote}", url, True)]
+        for remote in [*required, *(remote for remote in remotes if remote not in required)]:
+            out += field_problems(f"repos.{name}.{REMOTES.name}.{remote}", remotes.get(remote), True)
     return out + group_problems(entry, f"repos.{name}.")
 
 
@@ -263,27 +349,25 @@ def shared_problems(repos):
     return out
 
 
-# The model sizes from the fastest, lowest-cost model to the most capable.
-SIZES = ("sm", "md", "lg", "xl")
-# Each harness's built-in model table, size -> model; a size left out runs the harness's default model.
-BUILT_IN_MODELS = {"claude": {"sm": "haiku", "md": "sonnet", "lg": "opus", "xl": "fable"}, "codex": {}}
 MODELS_SHAPE = '{"claude": {"lg": "<model>"}}'
 
 
-def models_problems(entry, prefix="models"):
+def models_problems(entry: object, prefix: str = "models") -> list[str]:
     if not isinstance(entry, dict):
         return [f"{prefix} must be an object of harness to size to model: {MODELS_SHAPE}"]
+    harness_level, = MODELS.fields
+    size_level, = harness_level.fields
     out = []
     for harness, sizes in entry.items():
-        if harness not in BUILT_IN_MODELS:
-            out.append(f"unknown field '{prefix}.{harness}'; {prefix} holds {', '.join(BUILT_IN_MODELS)}")
+        if harness not in harness_level.names:
+            out.append(f"unknown field '{prefix}.{harness}'; {prefix} holds {', '.join(harness_level.names)}")
         elif not isinstance(sizes, dict):
             out.append(f"{prefix}.{harness} must be an object of size to model: {MODELS_SHAPE}")
         else:
             for size, model in sizes.items():
                 label = f"{prefix}.{harness}.{size}"
-                if size not in SIZES:
-                    out.append(f"unknown field '{label}'; {prefix}.{harness} holds {', '.join(SIZES)}")
+                if size not in size_level.names:
+                    out.append(f"unknown field '{label}'; {prefix}.{harness} holds {', '.join(size_level.names)}")
                 elif not isinstance(model, str) or not model or re.search(r"\s", model):
                     out.append(f"{label} must be a model name, a non-empty string with no whitespace")
     return out
@@ -294,11 +378,13 @@ def resolved_models(harness, data):
     return {size: found[size] for size in SIZES if size in found}
 
 
-def workspace_problems(data):
-    out = [f"unknown field {key!r}; the workspace's {CONFIG} holds {', '.join(WORKSPACE_FIELDS)}"
-           for key in data if key not in WORKSPACE_FIELDS]
-    for key in PIN:
-        out += field_problems(key, data.get(key), False)
+def workspace_problems(data: dict) -> list[str]:
+    known = field_names(WORKSPACE_FIELDS)
+    out = [f"unknown field {key!r}; the workspace's {CONFIG} holds {', '.join(known)}"
+           for key in data if key not in known]
+    for field in WORKSPACE_FIELDS:
+        if not field.fields:
+            out += field_problems(field.name, data.get(field.name), field.need == REQUIRED)
     if data.get("commit") is not None:
         if data.get("version") is None:
             out.append("commit takes the version it belongs to")

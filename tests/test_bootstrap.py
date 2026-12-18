@@ -31,7 +31,8 @@ WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 PACKAGE_FILES = ("pyproject.toml", "MANIFEST.in", "packaging", "lib", "README.md", "LICENSE")
 # The kit modules the package ships, under lib/: the launcher's, which read leniently and
 # leave the config's schema to the kit that runs.
-LAUNCHER_MODULES = ("epicycle/__init__.py", "epicycle/launcher.py", "epicycle/layout.py", "epicycle/lock.py")
+LAUNCHER_MODULES = ("epicycle/__init__.py", "epicycle/environment.py", "epicycle/launcher.py", "epicycle/layout.py",
+                    "epicycle/lock.py")
 # Distribution -> the oldest version the build-system tables require; None for any.
 BUILD_TOOLS = {"build": None, "setuptools": 77, "setuptools-scm": 8}
 
@@ -380,12 +381,12 @@ class BootstrapTest(unittest.TestCase):
 
 class PackageSourceTest(unittest.TestCase):
 
-    def test_the_launcher_modules_import_no_other_kit_module(self):
+    def test_the_launcher_modules_import_no_kit_module_besides_layout_and_environment(self):
         for module in LAUNCHER_MODULES:
             imported = re.findall(r"^from \.(\w*) import (.+)$", (ROOT / "lib" / module).read_text(), re.M)
             names = {name.strip() for package, names in imported for name in names.split(",")}
             with self.subTest(module=module):
-                self.assertLessEqual(names, {"layout"})
+                self.assertLessEqual(names, {"layout", "environment"})
                 self.assertNotIn("import epicycle", (ROOT / "lib" / module).read_text())
 
     def test_the_package_tests_build_from_a_source_holding_no_ignored_build_output(self):
@@ -478,7 +479,7 @@ class PackageTest(unittest.TestCase):
     def test_an_editable_install_of_the_package_from_a_checkout_installs_epc_which_runs_that_checkouts_lib_epicycle_launcher_py(self):
         source, venv = self.editable()
         launcher = source / "lib" / "epicycle" / "launcher.py"
-        launcher.write_text(launcher.read_text().replace('"""usage: epc lock ', '"""usage: checkout epc lock ', 1))
+        launcher.write_text(launcher.read_text().replace('LOCK_SYNOPSIS = "epc lock ', 'LOCK_SYNOPSIS = "checkout epc lock ', 1))
         self.assertTrue(run(venv / "bin" / "epc", "lock", "-h", cwd=self.dir, env=ENV).stdout.startswith("usage: checkout epc lock "))
         ws = workspace(self.dir / "editable", "main", kit="working tree")
         result = run(venv / "bin" / "epc", "doctor", cwd=ws / "main" / "app" / "src", env=ENV)
@@ -488,13 +489,13 @@ class PackageTest(unittest.TestCase):
         source, venv = self.editable()
         self.assertTrue(run(venv / "bin" / "epc", "lock", "-h", cwd=self.dir, env=ENV).stdout.startswith("usage: epc lock "))
         launcher = source / "lib" / "epicycle" / "launcher.py"
-        launcher.write_text(launcher.read_text().replace('"""usage: epc lock ', '"""usage: edited epc lock ', 1))
+        launcher.write_text(launcher.read_text().replace('LOCK_SYNOPSIS = "epc lock ', 'LOCK_SYNOPSIS = "edited epc lock ', 1))
         self.assertTrue(run(venv / "bin" / "epc", "lock", "-h", cwd=self.dir, env=ENV).stdout.startswith("usage: edited epc lock "))
 
     def test_an_editable_install_serves_epc_lock_from_the_checkouts_lock_module(self):
         source, venv = self.editable()
         lock = source / "lib" / "epicycle" / "lock.py"
-        lock.write_text(lock.read_text().replace('MARKER = "EPICYCLE_TURN"', 'MARKER = "EPICYCLE_CHECKOUT_TURN"', 1))
+        lock.write_text(lock.read_text().replace('MARKER = environment.TURN.name', 'MARKER = "EPICYCLE_CHECKOUT_TURN"', 1))
         cache = self.dir / "editable-cache"
         result = run(venv / "bin" / "epc", "lock", "--", sys.executable, "-c",
                      "import os; print(os.environ['EPICYCLE_CHECKOUT_TURN'])",
@@ -509,6 +510,12 @@ class PackageTest(unittest.TestCase):
         found = self.epc_module(venv, "epicycle.lock")
         self.assertIn(venv.resolve(), found.parents)
         self.assertEqual(found.parts[-2:], ("epicycle", "lock.py"))
+
+    def test_the_package_ships_epicycle_environment_py_and_the_installed_epc_imports_it(self):
+        venv = self.venv("epicycle")
+        found = self.epc_module(venv, "epicycle.environment")
+        self.assertIn(venv.resolve(), found.parents)
+        self.assertEqual(found.parts[-2:], ("epicycle", "environment.py"))
 
     def test_the_package_installs_epc_and_no_epicycle_command(self):
         venv = self.venv("epicycle")

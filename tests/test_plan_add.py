@@ -24,7 +24,6 @@ REPO = "owner/repo"
 OTHER = "owner/other"
 EPIC = f"{REPO}#33"
 MARK = "<!-- epc-lists -->"
-SUMMARY = "Post a plan's feature issues"
 
 
 class PlanAddTest(unittest.TestCase):
@@ -429,16 +428,6 @@ class PlanAddTest(unittest.TestCase):
         self.assert_refused(run, "a.md", "other, repo", "a feature is one repo")
         self.assertNotIn(OTHER, self.host.issues)
 
-    def help(self):
-        return self.epc("plan", "add", "-h").stdout
-
-    def test_epc_plan_add_h_prints_its_paragraph_of_the_header(self):
-        self.assertIn("\n\nepc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)\n  Post each file",
-                      self.help())
-
-    def test_bare_epc_prints_the_epc_plan_add_summary(self):
-        self.assertRegex(self.epc().stdout, r"(?m)^epc plan add +%s$" % SUMMARY)
-
     def test_a_feature_file_filled_from_the_feature_template_posts_through_epc_plan_add_its_task_line_planned(self):
         text = (ROOT / "skills" / "plan" / "templates" / "feature.md").read_text(encoding="utf-8")
         text = text.replace("- Base: #<n> or <branch>", "- Base: `main`").replace("<repo>", "repo")
@@ -451,8 +440,6 @@ class PlanAddTest(unittest.TestCase):
                          {"repo#34.1": ("The first", tracking.PLANNED)})
         self.assertIsNone(body.pending(posted))
 
-    def test_epc_plan_add_h_prints_its_summary_first(self):
-        self.assertEqual(self.help().splitlines()[0], SUMMARY)
 
 
 PULL = f"/repos/{REPO}/issues/40"

@@ -1,9 +1,13 @@
 """Where a workspace's checkouts sit: a checkout's path, and a directory's place in the layout."""
 
+from __future__ import annotations
+
 import json
 import os
 import re
 from pathlib import Path
+
+from . import environment
 
 CONFIG = "epicycle.json"
 MAIN = "main"
@@ -18,9 +22,9 @@ VERSIONS = ".epicycle"
 PEER_LOCK = "epicycle peer"
 
 
-def cache_folder():
-    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
-    return Path(os.path.realpath(os.environ.get("EPICYCLE_CACHE") or os.path.join(base, "epicycle")))
+def cache_folder() -> Path:
+    base = environment.XDG_CACHE_HOME.read() or os.path.join(os.path.expanduser("~"), ".cache")
+    return Path(os.path.realpath(environment.CACHE.read() or os.path.join(base, "epicycle")))
 
 
 class LayoutError(Exception):
@@ -174,12 +178,12 @@ def locked_as_peer(gitdir):
         return False
 
 
-def checkout_root(directory, top=None):
+def checkout_root(directory: str | Path, top: str | Path | None = None) -> Path | None:
     """The walk stops at top, where given,
     and at each folder of GIT_CEILING_DIRECTORIES above directory.
     None outside a checkout."""
     start = Path(directory).resolve()
-    ceilings = {Path(folder).resolve() for folder in os.environ.get("GIT_CEILING_DIRECTORIES", "").split(os.pathsep)
+    ceilings = {Path(folder).resolve() for folder in environment.GIT_CEILING_DIRECTORIES.read().split(os.pathsep)
                 if folder}
     for folder in (start, *start.parents):
         if folder == top or (folder != start and folder in ceilings):
