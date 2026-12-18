@@ -1,11 +1,4 @@
-"""epc clone (bin/epc, lib/epicycle/workspace.py): a workspace built from a remote.
-
-The fixture kit is a git repository whose bin/epc is a stub (tests/fixtures/bootstrap/epc),
-tagged v0.9.0 and v0.10.0 and served by a local bare remote and by file:// archives. Each
-test clones a project from its own bare remote; the project's setup logs its directory. The --fork
-test serves GitHub's API from tests/hoststub.py and its repos from bare repos under a folder git's
-insteadOf puts in place of https://github.com/.
-"""
+"""epc clone (bin/epc, lib/epicycle/workspace.py): a workspace built from a remote."""
 
 import json
 import os
@@ -17,7 +10,13 @@ import unittest
 from pathlib import Path
 
 from hoststub import HostStub
-from test_epicycle import ENV, EPC, FIXTURES, ROOT, git, git_reporting, run
+from test_epicycle import ENV
+from test_epicycle import EPC
+from test_epicycle import FIXTURES
+from test_epicycle import ROOT
+from test_epicycle import git
+from test_epicycle import git_reporting
+from test_epicycle import run
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
@@ -27,7 +26,7 @@ SETUP = 'echo "setup $(pwd -P)" >>"$KIT_TEST_LOG"'
 
 
 def release_kit(tmp):
-    """(bare remote, archives folder, {version: commit}) of the fixture kit, built in tmp."""
+    """(bare remote, archives folder, {version: commit})."""
     kit = tmp / "kit"
     run("git", "init", "-q", "-b", "main", kit, cwd=tmp)
     (kit / "bin").mkdir()
@@ -60,7 +59,8 @@ def tearDownModule():
 
 
 def snapshot(folder):
-    """{relative path: (link target or bytes, mode, mtime)} of every file and folder under folder."""
+    """{relative path: (link target or bytes, mode, mtime)} of every file and folder under folder.
+    """
     out = {}
     for item in sorted(Path(folder).rglob("*")):
         stat = item.lstat()
@@ -79,8 +79,7 @@ class CloneTest(unittest.TestCase):
         self.outside.mkdir()
 
     def remote(self, config=None, name="app", files=None):
-        """A bare remote of a project name on main; config, its epicycle.json; files, path ->
-        source file copied in."""
+        """config is the epicycle.json; files map path -> source file copied in."""
         source = self.dir / f"{name}-source"
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
         if config is not None:
@@ -315,7 +314,6 @@ class CloneTest(unittest.TestCase):
 
 
 class ForkCloneTest(unittest.TestCase):
-    """epc clone --fork of up/lib, whose fork alice/lib the user holds."""
 
     setUp_plain = CloneTest.setUp
     remote = CloneTest.remote

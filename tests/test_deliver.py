@@ -10,7 +10,8 @@ ROOT = Path(__file__).resolve().parent.parent
 DELIVER = ROOT / "skills" / "deliver" / "SKILL.md"
 TEMPLATES = ROOT / "skills" / "deliver" / "templates"
 sys.path.insert(0, str(ROOT / "tests"))
-from test_model_sizes import MODEL, role_table  # noqa: E402
+from test_model_sizes import MODEL  # noqa: E402
+from test_model_sizes import role_table  # noqa: E402
 
 SECTIONS = ["Sizing", "Plan", "Stacking", "Ownership", "Task loop", "Stop rules", "Feature review", "The user's items", "The host",
             "Close", "Resuming", "Notes"]
@@ -21,12 +22,10 @@ SPAN = re.compile(r"`([^`]*)`")
 
 
 def flat(text):
-    """The text with each whitespace run as one space."""
     return " ".join(text.split())
 
 
 def section(text, heading):
-    """The flattened text of the `## ` section named heading."""
     rest = text[text.index(f"\n## {heading}\n") + len(heading) + 5:]
     end = rest.find("\n## ")
     return flat(rest[:end if end != -1 else len(rest)])

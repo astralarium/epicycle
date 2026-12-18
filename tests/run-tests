@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
-"""Runs the script tests beside this file (test_*.py) as parallel jobs: each job a
-`python3 -B -m unittest` process for one class's tests, at most JOB_SIZE of them; a class with a
-class setup or teardown stays one job. Prints one line per module with its tests, skips and summed
-job seconds, a failing job's whole output and its rerun command, and a last line with tests, skips,
-seconds and the result. Fails when a job fails, no tests are discovered, or the tests run differ in
-number from the tests discovered. An interrupt, SIGTERM or SIGHUP stops every job. Each job's
-environment holds a cache folder of its own under the temporary root as XDG_CACHE_HOME and drops
-EPICYCLE_CACHE and the launcher's marker, EPICYCLE_TURN: a job's turns stay in its own folder.
+"""Runs the script tests beside this file (test_*.py) as parallel jobs:
+each job a `python3 -B -m unittest` process for one class's tests, at most JOB_SIZE of them;
+a class with a class setup or teardown stays one job.
+Prints one line per module with its tests, skips and summed job seconds.
+Prints a failing job's whole output and its rerun command.
+Prints a last line with tests, skips, seconds and the result.
+Fails when a job fails, no tests are discovered,
+or the tests run differ in number from the tests discovered.
+An interrupt, SIGTERM or SIGHUP stops every job.
+Each job's environment holds a cache folder of its own under the temporary root as
+XDG_CACHE_HOME and drops EPICYCLE_CACHE and the launcher's marker, EPICYCLE_TURN:
+a job's turns stay in its own folder.
 
 Usage: tests/run-tests [module | module.Class]...   (no arguments: every test)
 
-Environment: KIT_TEST_JOBS, the jobs at a time (default: the usable cores). Jobs share one
-temporary root, removed at exit, holding TMPDIR and the empty folders of XDG_CONFIG_HOME and
-XDG_CACHE_HOME: no job reads the developer's config or cache.
-"""
+Environment: KIT_TEST_JOBS, the jobs at a time (default: the usable cores).
+Jobs share one temporary root, removed at exit,
+holding TMPDIR and the empty folders of XDG_CONFIG_HOME and XDG_CACHE_HOME:
+no job reads the developer's config or cache."""
 
 import os
 import re
@@ -44,8 +48,6 @@ class Interrupted(Exception):
 
 
 class Job:
-    """One unittest process: names to run, their module, and once done its output and status."""
-
     def __init__(self, module, names):
         self.module = module
         self.names = names
@@ -96,7 +98,6 @@ def has_class_fixture(cls):
 
 
 def discover(selected):
-    """Jobs by module, the modules largest first; a module that fails to import is one job by name."""
     suite = unittest.defaultTestLoader.discover(str(HERE), pattern="test_*.py", top_level_dir=str(HERE))
     classes = OrderedDict()
     for test in tests_in(suite):
@@ -124,7 +125,6 @@ def discover(selected):
 
 
 def start(job, env):
-    """Starts the job in env, its cache folder a new one under env's."""
     env = {k: v for k, v in env.items() if k not in ("EPICYCLE_CACHE", lock.MARKER)}
     env["XDG_CACHE_HOME"] = tempfile.mkdtemp(prefix="job.", dir=env["XDG_CACHE_HOME"])
     job.output = tempfile.TemporaryFile()
@@ -171,7 +171,6 @@ def report(module, jobs, width):
 
 
 def run(modules, slots, env):
-    """Runs every job, slots at a time; reports each module as its last job ends. True if all pass."""
     width = max(len(m) for m, _ in modules)
     pending = [job for _, jobs in modules for job in jobs]
     left = {module: len(jobs) for module, jobs in modules}

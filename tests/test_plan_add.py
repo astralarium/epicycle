@@ -13,7 +13,9 @@ ROOT = HERE.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 sys.path.insert(0, str(HERE))
 from hoststub import HostStub  # noqa: E402
-from test_tracking import HostCase, epc_env, git  # noqa: E402
+from test_tracking import HostCase  # noqa: E402
+from test_tracking import epc_env  # noqa: E402
+from test_tracking import git  # noqa: E402
 
 REPO = "owner/repo"
 OTHER = "owner/other"
@@ -342,7 +344,6 @@ class PlanAddTest(unittest.TestCase):
         self.assert_refused(run, "--before owner/repo#20 names no sub-issue")
 
     def other_repo(self, milestone=True):
-        """The workspace repo other, owner/other, holding the epic's milestone where milestone."""
         self.host.repo(OTHER)
         self.host.permission(OTHER, "alice", "write")
         (self.scratch / "epicycle.json").write_text(json.dumps({"repos": {
@@ -442,8 +443,6 @@ PULL_BODY = PULL_HEAD + "## Decisions\n\n- **one.** A Decision.\n  Its second li
 
 
 class PlanAddPullTest(HostCase):
-    """epc plan add --pr in a workspace of repo, its patch fix/y and the patch's open PR 40."""
-
     def setUp(self):
         super().setUp()
         self.workspace("repo")
@@ -454,8 +453,7 @@ class PlanAddPullTest(HostCase):
         self.feature = self.ws / "fix-y" / "repo"
 
     def landed_patch(self, **fields):
-        """fix/y holding the landed patch task repo#0.1, pushed, and its PR 40 by fields; the landed
-        commit."""
+        """Returns the landed commit."""
         commit = self.commit(self.feature, "fix: y\n\nTask: repo#0.1")
         git("push", "-q", "-u", "origin", "fix/y", cwd=self.feature)
         self.pull(commit, **fields)

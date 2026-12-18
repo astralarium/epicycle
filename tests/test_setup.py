@@ -1,10 +1,4 @@
-"""epc setup (bin/epc, lib/epicycle/setup.py): its questions and its plan, outside a workspace and in
-one.
-
-Each test builds a folder or a workspace in a temporary directory, its repos cloned from local bare
-remotes, and runs epc setup against the GitHub stub (tests/hoststub.py), a stub gh first on PATH. A
-workspace pins the fixture kit's v0.9.0, served beside v0.10.0 (test_epicycle).
-"""
+"""epc setup: its questions and its plan, outside a workspace and in one."""
 
 import contextlib
 import importlib.machinery
@@ -26,19 +20,31 @@ from unittest import mock
 import test_epicycle
 from hoststub import HostStub
 from test_clone import snapshot
-from test_epicycle import ENV, EPC, ROOT, KitTest, commit, git, git_reporting, run
+from test_epicycle import ENV
+from test_epicycle import EPC
+from test_epicycle import ROOT
+from test_epicycle import KitTest
+from test_epicycle import commit
+from test_epicycle import git
+from test_epicycle import git_reporting
+from test_epicycle import run
 
 from epicycle import launcher  # noqa: E402  (test_epicycle puts lib on sys.path)
 
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import agent, config, harness, layout, provider, setup, worktree  # noqa: E402
+from epicycle import agent  # noqa: E402
+from epicycle import config  # noqa: E402
+from epicycle import harness  # noqa: E402
+from epicycle import layout  # noqa: E402
+from epicycle import provider  # noqa: E402
+from epicycle import setup  # noqa: E402
+from epicycle import worktree  # noqa: E402
 
 GITHUB_URL = "https://github.com/alice/app.git"
 CLOSING = "Ask the user all of them in one message, then run `epc setup --plan` with the answers as JSON on stdin."
 PLAN_CLOSING = "Show the user this plan; once they confirm, run:"
 READY = "nothing to do"
 AGAIN = "`epc setup --apply` with the same JSON on stdin"
-# The stop at alice/lib#5 and alice/lib#6, each titled for chore/epicycle.
 SEVERAL = ("epc setup: alice/lib#5 and alice/lib#6 are each titled for chore/epicycle; ask the user which adoption "
            "stays, close the others, then run `epc setup` again\n")
 # The stop at lib, whose adoption issue alice/lib#5 is open while the run converts lib or adds it by URL.
@@ -47,54 +53,47 @@ ELSEWHERE = ("epc setup: lib's adoption issue https://github.com/alice/lib/issue
 # The stop at lib, whose adoption issues GitHub leaves unread.
 UNREAD = r"\Aepc setup: lib's adoption issues are unread on GitHub: 500 [^\n]*; run `epc setup` again once GitHub answers\n\Z"
 NEEDS = "## Needs attention\n\nNothing: agents are working.\n\n"
-# The path of a POST minting an installation token of the agents' app.
 MINT = re.compile(r"/app/installations/[0-9]+/access_tokens")
 
 
 def no_answers(mode):
-    """The refusal of --plan or --apply given no JSON on stdin; --apply's names epc setup --plan."""
     source = "the JSON `epc setup --plan` prints" if mode == "apply" else "the JSON"
     return (f"epc setup: --{mode} reads the answers as JSON on stdin; pass {source} in a heredoc: `epc setup "
             f"--{mode} <<'EOF'`, the JSON, then `EOF`\n")
 
 
 def feed(*args, cwd, env, answers=None):
-    """The run of args in cwd, answers on stdin: a dict as its JSON, a str as it is; None for no stdin."""
+    """answers: a dict goes as its JSON, a str as it is; None sends no stdin."""
     text = json.dumps(answers) if isinstance(answers, dict) else answers
     stdin = {"input": text} if text is not None else {"stdin": subprocess.DEVNULL}
     return subprocess.run([str(arg) for arg in args], cwd=cwd, env=env, capture_output=True, text=True, **stdin)
 
 
 def command(answers):
-    """The epc setup --apply command, its heredoc holding answers."""
     return f"epc setup --apply <<'EOF'\n{json.dumps(answers)}\nEOF"
 
 
 def closed_with(out):
-    """The JSON of the heredoc closing out."""
     lines = out.splitlines()
     assert lines[-3].endswith("epc setup --apply <<'EOF'") and lines[-1] == "EOF", lines[-3:]
     return json.loads(lines[-2])
 
 
 def adopting(names, **checks):
-    """The answers adopting each of names, comma-separated, each name of checks with that check."""
     return {"repos": {name: {"adopt": {"check": checks[name]} if name in checks else {}}
                       for name in names.split(",")}}
 
 
 def changes(host, start=0):
-    """The host's writes from start on, the agents' app's token mints aside."""
     return [(path, data) for path, data in host.writes[start:] if not MINT.fullmatch(path)]
 
 
 def app_reads_no_permissions(host, repo):
-    """GET /repos/<repo> answering every permission false for a token the agents' app minted, as GitHub
-    answers an installation token; the user's token reads the repo's answer as it is."""
+    """GET /repos/<repo> answers every permission false for a token the agents' app minted,
+    as GitHub does."""
     held = host.answers[f"/repos/{repo}"]
 
     def answer(params):
-        # The stub answers one request at a time: the last authorization is this GET's.
         token = (host.authorizations[-1][2] or "").removeprefix("Bearer ")
         return dict(held, permissions={key: False for key in held["permissions"]}) if token in host.minted else held
     host.answers[f"/repos/{repo}"] = answer
@@ -104,8 +103,6 @@ def url_answers(url, adopt=False, name="app"):
     return {"repos": {name: {"url": url, "adopt": adopt}}}
 
 
-# The kit's merge settings, which a token reads with admin access: the consumer's repo answer holds
-# them, so doctor names none of its settings unread for want of admin access.
 ADMIN_READ = {"allow_merge_commit": True, "allow_squash_merge": False, "allow_rebase_merge": False,
               "allow_auto_merge": False, "delete_branch_on_merge": True, "has_issues": True}
 
@@ -133,8 +130,6 @@ class EndedBodyTest(unittest.TestCase):
 
 
 class FolderTest(unittest.TestCase):
-    """A folder under outside/ and the GitHub stub, its gh first on PATH."""
-
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(dir=TMP))
         self.host = HostStub().__enter__()
@@ -149,7 +144,6 @@ class FolderTest(unittest.TestCase):
         self.outside.mkdir()
 
     def remote(self, name="app"):
-        """A bare remote of a project name on main."""
         source = Path(tempfile.mkdtemp(dir=self.dir)) / name
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
         (source / "README.md").write_text(f"# {name}\n")
@@ -160,14 +154,12 @@ class FolderTest(unittest.TestCase):
         return remote
 
     def checkout(self, path, name="app", origin=None):
-        """A clone of name's remote at path; origin, where given, its origin URL."""
         run("git", "clone", "-q", self.remote(name), path, cwd=self.dir)
         if origin:
             git("remote", "set-url", "origin", origin, cwd=path)
         return path
 
     def folder(self, name, **files):
-        """A folder under outside holding files, name -> text."""
         path = self.outside / name
         path.mkdir()
         for file, text in files.items():
@@ -193,7 +185,6 @@ class FolderTest(unittest.TestCase):
         return result.stderr
 
     def questions(self, out):
-        """The numbered questions' lines of plain setup's output."""
         return [line.strip() for line in out.splitlines() if line[:3].strip().rstrip(".").isdigit()]
 
 
@@ -703,9 +694,6 @@ class FrontEndTest(unittest.TestCase):
 
 
 class ApplyTest(FolderTest):
-    """epc setup --apply outside a workspace, served the fixture kit's releases, under no agent; git
-    reaches local repos alone."""
-
     def setUp(self):
         super().setUp()
         env = {key: value for key, value in self.env.items() if not key.startswith(("CLAUDE", "CODEX"))}
@@ -724,11 +712,9 @@ class ApplyTest(FolderTest):
         return out.splitlines()[-1]
 
     def resume(self, out):
-        """The line naming the step after the building, before the command and its heredoc."""
         return out.splitlines()[-4]
 
     def ran(self, out):
-        """The steps --apply ran."""
         return [line for line in out.splitlines() if line.startswith("run: ")]
 
     def assertWorkspace(self, root, *repos):
@@ -860,7 +846,6 @@ class ApplyTest(FolderTest):
         self.assertWorkspace(folder, "app", "lib")
 
     def resumed(self, env):
-        """The resume line of --apply converting a lone clone in place under env, and its folder."""
         app = self.checkout(self.outside / "app")
         return self.resume(self.apply({}, app, env=env)), app
 
@@ -1085,9 +1070,6 @@ class ApplyTest(FolderTest):
 
 
 class WorkspaceTestCase(KitTest):
-    """A workspace pinning v0.9.0: the fixture consumer, adopted, and the unmanaged repos each test
-    adds, each origin on GitHub (the stub) unless named otherwise."""
-
     def setUp(self):
         super().setUp()
         self.host = HostStub().__enter__()
@@ -1116,9 +1098,6 @@ class WorkspaceTestCase(KitTest):
         self.write_config(data)
 
     def unmanaged(self, name, url=None, **repo):
-        """An unmanaged repo name: its primary checkout, listed in the workspace, its origin url
-        (default: alice/name on GitHub, served by the stub with repo's fields); the harness
-        rewritten."""
         url = url or f"https://github.com/alice/{name}.git"
         if "github.com" in url:
             self.host.repo(f"alice/{name}", **repo)
@@ -1144,7 +1123,6 @@ class WorkspaceTestCase(KitTest):
         return result.stdout
 
     def stopped(self, *args, answers=None):
-        """The result of epc setup with args, its exit 1 and no write on the host asserted."""
         writes = len(self.host.writes)
         result = self.run_setup(*args, answers=answers)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -1159,13 +1137,10 @@ class WorkspaceTestCase(KitTest):
         return [line.strip() for line in out.splitlines() if line[:3].strip().rstrip(".").isdigit()]
 
     def adoption(self, name, number=5, status="In progress"):
-        """The open adoption issue alice/<name>#<number>, its adoption task <name>#<number>.1 at status."""
         self.host.issue(f"alice/{name}", number, "alice", title=setup.ISSUE_TITLE,
                         body=f"## Needs attention\n\n## Tasks\n\n- [ ] {name}#{number}.1 {setup.TASK_TITLE}: {status}\n")
 
     def feature_pull(self, repo, number, **fields):
-        """The adoption feature's PR repo#number into main, its head the local feature branch, made at
-        the primary checkout's HEAD where it is missing."""
         primary = self.ws / "main" / repo.partition("/")[2]
         if not git("branch", "--list", setup.FEATURE, cwd=primary):
             git("branch", setup.FEATURE, cwd=primary)
@@ -1173,8 +1148,6 @@ class WorkspaceTestCase(KitTest):
         self.host.pull(repo, number, "alice", head=setup.FEATURE, title="adopt", sha=sha, **fields)
 
     def task_branch(self, repo, task, installed=True):
-        """The task worktree of the adoption's task in repo's primary checkout; installed, holding the
-        install's commit."""
         path = self.ws / ".tasks" / "chore-epicycle" / f"{repo}-{task}" / repo
         git("worktree", "add", "-q", "-b", f"task/chore/epicycle/{repo}-{task}", path, cwd=self.ws / "main" / repo)
         if installed:
@@ -1186,7 +1159,6 @@ class WorkspaceTestCase(KitTest):
         return {key: value for key, value in self.env.items() if key != "GH_TOKEN"}
 
     def without_gh(self):
-        """The environment with no gh on PATH and no token."""
         tools = self.dir / "no-gh"
         if not tools.exists():
             tools.mkdir()
@@ -1792,9 +1764,6 @@ class WorkspaceSetupTest(WorkspaceTestCase):
 
 
 class AdoptTestCase(WorkspaceTestCase):
-    """epc setup --apply adopting unmanaged repos: each origin on GitHub, its git URL reaching a bare
-    repo under github/, served by the stub."""
-
     def setUp(self):
         super().setUp()
         self.github = self.dir / "github"
@@ -1808,8 +1777,6 @@ class AdoptTestCase(WorkspaceTestCase):
         run("git", "branch", "--set-upstream-to", "origin/main", cwd=self.primary, env=self.env)
 
     def adoptable(self, name, default="main"):
-        """An unmanaged repo name whose default branch is default, cloned from its bare repo under
-        github/; a default besides main holds a main too."""
         source = self.dir / "sources" / name
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
         (source / "README.md").write_text(f"# {name}\n")
@@ -1853,19 +1820,17 @@ class AdoptTestCase(WorkspaceTestCase):
         return [line[len(prefix):] for line in result.stdout.splitlines() if line.startswith(prefix)]
 
     def finish(self, task, check=True):
-        """The deliver skill's landing of the adoption's task as the user, opening the repo's draft PR; its
-        push reaches the bare repo under github/, which a push as the app's bot passes by."""
+        """The task's push reaches the bare repo under github/,
+        which a push as the app's bot passes by."""
         env = {key: value for key, value in self.env.items() if not key.startswith("EPICYCLE_APP")}
         return run(EPC, "task", "finish", task, setup.FEATURE, "-m", setup.INSTALLED, cwd=self.ws, env=env,
                    check=check)
 
     def start_fix(self, name, title):
-        """The fix task <name>#1.2 of name's adoption issue alice/<name>#1, its line added, started."""
         run(EPC, "task", "add", f"alice/{name}#1", "--title", title, cwd=self.ws, env=self.env)
         return run(EPC, "task", "start", f"{name}#1.2", setup.FEATURE, cwd=self.ws, env=self.env)
 
     def task(self, name, task):
-        """The task worktree of name's task <name>#<task>, or of the task merge."""
         folder = task if task == worktree.MERGE_TASK else f"{name}-{task}"
         return self.ws / ".tasks" / "chore-epicycle" / folder / name
 
@@ -1873,7 +1838,6 @@ class AdoptTestCase(WorkspaceTestCase):
         return self.host.issues[repo][number]
 
     def created(self, repo="alice/lib", number=1):
-        """The body setup wrote first to the adoption issue."""
         return next(data["body"] for path, data in self.host.writes
                     if path == f"/repos/{repo}/issues/{number}" and "body" in data)
 
@@ -1884,7 +1848,6 @@ class AdoptTestCase(WorkspaceTestCase):
         return list(self.host.pulls.get(repo, {}).values())
 
     def close(self, name, number):
-        """The user's close of name's PR number unmerged, its head the feature branch pushed to origin."""
         repo = f"alice/{name}"
         sha = git("rev-parse", f"refs/heads/{setup.FEATURE}", cwd=self.github / "alice" / f"{name}.git")
         self.host.pulls[repo][number]["head"]["sha"] = sha
@@ -2255,7 +2218,6 @@ class AdoptTest(AdoptTestCase):
         self.assertEqual(git("status", "--porcelain", cwd=task), "")
 
     def failed_check(self):
-        """lib adopted with the check false, stopped at its check commit."""
         self.adoptable("lib")
         return self.apply(adopting("lib", lib="false"))
 
@@ -2450,15 +2412,10 @@ class AdoptTest(AdoptTestCase):
 
 
 class FinishTest(AdoptTestCase):
-    """epc setup --apply after the deliver skill's landing: each repo's PR alice/<repo>#2, its issue
-    alice/<repo>#1."""
-
     LIB = "https://github.com/alice/lib/pull/2"
     WEB = "https://github.com/alice/web/pull/2"
 
     def landed(self, *names, checks=True):
-        """names adopted, each with the check true where checks, then each task landed as the deliver
-        skill lands it, opening the repo's draft PR."""
         for name in names:
             self.adoptable(name)
         self.apply(adopting(",".join(names), **({name: "true" for name in names} if checks else {})))
@@ -2466,15 +2423,12 @@ class FinishTest(AdoptTestCase):
             self.finish(f"{name}#1.1")
 
     def check_run(self, repo, number, conclusion="failure", status="completed", ref=None):
-        """The check ci of the PR repo#number, or of ref, in the state given."""
         sha = ref or self.host.pulls[repo][number]["head"]["sha"]
         if ref is not None:
             self.host.commit(repo, ref, "2026-01-01T00:00:00Z")
         self.host.check_run(repo, sha, "ci", status=status, conclusion=conclusion, time="2026-01-01T00:00:00Z")
 
     def merge(self, name, number):
-        """The user's merge of name's PR number into main: the bare repo's main at the feature branch,
-        its Closes line closing the adoption issue."""
         bare = self.github / "alice" / f"{name}.git"
         git("update-ref", "refs/heads/main", git("rev-parse", "refs/heads/chore/epicycle", cwd=bare), cwd=bare)
         self.host.edit(f"alice/{name}", number, merged=True)
@@ -2589,7 +2543,6 @@ class FinishTest(AdoptTestCase):
         self.assertNotIn("delete lib's remote branch", result.stdout)
 
     def ended(self):
-        """lib and web landed, web's PR closed unmerged, then web's adoption ended."""
         self.landed("lib", "web")
         self.close("web", 2)
         return self.end("web")
@@ -2932,7 +2885,6 @@ class FinishTest(AdoptTestCase):
                          [(2, "closed", True), (4, "open", True)])
 
     def without_feature_branch(self, name):
-        """name's feature worktree and local feature branch removed; its origin keeps the branch."""
         primary = self.ws / "main" / name
         git("worktree", "remove", "--force", self.ws / "chore-epicycle" / name, cwd=primary)
         git("branch", "-q", "-D", "chore/epicycle", cwd=primary)
@@ -3098,7 +3050,6 @@ class RefusedWriteTest(AdoptTestCase):
         self.assertEqual(snapshot(self.ws), before)
 
     def landed_pair(self):
-        """lib and web adopted, each task landed, opening alice/lib#2 and alice/web#2."""
         self.adoptable("lib")
         self.adoptable("web")
         self.apply(adopting("lib,web"))

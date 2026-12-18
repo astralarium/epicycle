@@ -20,7 +20,6 @@ SIZE = re.compile(r"\b(sm|md|lg|xl)\b")
 
 
 def kit_texts():
-    """Each kit skill, agent, block and doc file."""
     files = [ROOT / "README.md", ROOT / "DEVELOPMENT.md", ROOT / "AGENTS.md"]
     for folder in ("skills", "agents", "blocks", "docs"):
         files += sorted(p for p in (ROOT / folder).rglob("*") if p.is_file())
@@ -28,7 +27,6 @@ def kit_texts():
 
 
 def role_table(text):
-    """The rows of the table whose header is Role | Agent | Size | Effort, as lists of cells."""
     lines = text.splitlines()
     for i, line in enumerate(lines):
         cells = [c.strip() for c in line.strip().strip("|").split("|")]

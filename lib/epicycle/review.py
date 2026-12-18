@@ -1,46 +1,4 @@
-"""epc review record and epc review view: a review's rounds, each its commit ranges and its
-findings, in one marked comment on the item holding what it reviews: a task review on its feature
-issue, a feature review on the feature's PR, an epic review on the epic issue.
-
-A round's findings come from reviewer outputs, one file per reviewer, each of the xl, lg or md
-size, unfenced: a finding opens with the line `F<n> defect` or `F<n> suggestion`, its location
-after, numbered from F1, and the output ends `Defects: n, suggestions: m`; epc numbers the round's
-findings F1… in argument order, each keeping its reviewer's size and own number. A range runs in one
-repo. Round 1's runs from the review's start: the task's fork from its feature branch, the feature's
-merge-base with its PR's base as epc worktree merge takes it (worktree.base_of); an epic's, in each
-repo where a PR of its feature issues or of the patches its lists name merged, from the first parent
-of the oldest merge into origin's default branch bringing one. Round n's runs from the repo's last
-recorded head to its head: the task branch's, the feature branch's, origin's default branch's. A
-ruling, fixed, disputed, stands, refuted, documented or answered, with its reason, goes on a finding
-of a recorded round; documented takes a reason, an epic review's naming the PR that states it.
-refuted, documented and answered pass a defect at epc pr ready and a landed task's gate. A record
-written earlier reads as the current words: its tiers as sizes (senior lg, worker md), blocking and
-advisory as defect and suggestion, declined, upheld, overruled and the user's as disputed, stands,
-refuted and answered; its next write holds them.
-
-The comment opens with the record as JSON in an HTML comment: each round's ranges and findings by
-ID, kind, size, location and ruling. Then it shows the rounds, earlier rounds' findings by ID,
-location and ruling and the last round's in full, each finding's text fenced, which epc reads back.
-A record counts where a core author wrote it.
-
-A feature's task reviews share one record comment on its feature issue: its JSON holds each task's
-record by task, `{"tasks": {"<task>": {"rounds": […]}}}`, then `### Task reviews` and a part
-`#### Task review of <task>` per task in task order, each shown as a review's comment shows it. A
-task's record that would pass the host's LIMIT there moves to a record comment newer than its own
-with room, else to a new one, written before the old copy goes; each write drops the task from every
-other record comment. A task's record is the newest a core author's comment holds, a task's own comment
-`{"review": "<task>", …}`, written before, included and left unedited. In a workspace, writes of a
-feature's record comments run one at a time under a lock in the git directory of its repo. A task
-review sets the task's line `Review <n> (`<task branch>`)`; a patch's task review has no record: its
-feature review sits on its PR. epc pr ready reads the records and the head commit's marked blocks
-(ready_gates).
-
-Usage: epc review record (<item> | <task> [<branch>]) (--xl <file> | --lg <file> | --md <file>)...
-       epc review record (<item> | <task>) --round <n> --file <rulings>
-       epc review view <item>
-
-Environment: those of epicycle.provider.
-"""
+"""epc review record and epc review view: a review's rounds, findings, rulings."""
 
 import contextlib
 import fcntl
@@ -49,39 +7,48 @@ import re
 import shlex
 import subprocess
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from dataclasses import field
 from pathlib import Path
 
-from . import body, check, config, epic, items, layout, membership, provider, tasks, tracking, workspace, worktree
-from .branches import default_base, has_ref, task_branch
-from .items import Failure, file_text
+from . import body
+from . import check
+from . import config
+from . import epic
+from . import items
+from . import layout
+from . import membership
+from . import provider
+from . import tasks
+from . import tracking
+from . import workspace
+from . import worktree
+from .branches import default_base
+from .branches import has_ref
+from .branches import task_branch
+from .items import Failure
+from .items import file_text
 from .layout import TASK
 from .workspace import git
 
-# The comment's opening line: the record's JSON.
 RECORD = re.compile(r"<!-- epc-review (\{.*\}) -->")
 # A reviewer output's line opening a finding: its number, its kind, its location.
 OPENER = re.compile(r"F([0-9]+)\s+(defect|suggestion)(?:\s+(.*))?")
-# A line opening a finding with a kind of a record written earlier.
 EARLIER_OPENER = re.compile(r"F([0-9]+)\s+(blocking|advisory)(?:\s+.*)?")
 # A line reading like an opener of another kind.
 PROSE = re.compile(r"F[0-9]+\s+\S.*")
-# A reviewer output's closing line: its counts.
 COUNTS = re.compile(r"Defects:\s*([0-9]+),\s*suggestions:\s*([0-9]+)\.?")
-# A closing line of a reviewer output of the earlier words.
 EARLIER_COUNTS = re.compile(r"Blocking:\s*([0-9]+),\s*advisory:\s*([0-9]+)\.?")
 KINDS = ("defect", "suggestion")
 SIZES = ("xl", "lg", "md")
 # A rulings file's line: the finding's number, its ruling, its reason.
 RULING = re.compile(r"F([0-9]+)\s+([^:]*?)\s*(?::\s*(.*))?")
 RULINGS = ("fixed", "disputed", "stands", "refuted", "documented", "answered")
-# What a record written earlier calls each size, kind and ruling.
 EARLIER = {"senior": "lg", "worker": "md", "blocking": "defect", "advisory": "suggestion", "declined": "disputed",
            "upheld": "stands", "overruled": "refuted", "the user's": "answered"}
 TITLES = {"feature": "Feature review", "epic": "Epic review"}
-# An object name, SHA-1 or SHA-256.
 OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-# The rulings that leave a defect passing epc pr ready.
+# The rulings that leave a defect passing epc pr ready and a landed task's gate.
 PASSING = ("refuted", "documented", "answered")
 # A PR a ruling's reason names: <owner>/<repo>#<n>, #<n> or a pull URL.
 # A bare #<n> has no word right before it and no task id's `.<k>` after it.
@@ -89,10 +56,8 @@ PULL_NAME = re.compile(r"(?:([\w.-]+/[\w.-]+)#|(?<![\w.-])#)([0-9]+)(?![0-9]|\.[
                        r"|https?://[^\s/]+/([\w.-]+/[\w.-]+)/pull/([0-9]+)")
 # The longest comment the host takes, in characters.
 LIMIT = 65536
-# The heading of a feature's record comment of task reviews, and the opening of each task's part.
 SHEET = "### Task reviews"
 PART = "#### Task review of "
-# The lock file, in the git directory of a feature's repo, held across writes of its record comments.
 LOCK = "epc-review-lock"
 
 
@@ -108,9 +73,6 @@ class Span:
 
 @dataclass
 class Review:
-    """A review: the item holding its record, its key there, its spans, and for a task review the
-    task and its feature issue."""
-
     session: provider.Session
     holder: provider.Details
     key: str  # the task's id, feature or epic
@@ -120,7 +82,7 @@ class Review:
     branch: str = None  # the task's feature branch
     fix: str = None  # the feature issue as a fix names it
     sources: list = field(default_factory=list)  # the items whose Decisions the review reads
-    primary: Path = None  # a task review's primary checkout
+    primary: Path = None
 
     @property
     def label(self):
@@ -128,8 +90,8 @@ class Review:
 
 
 def flags(kind, rounds=()):
-    """The reviewer-output flags of a round of a review of kind task, feature or epic: its sizes; once
-    it holds rounds, round 1's strongest reviewer size alone, the fix review's."""
+    """The reviewer-output flags of a round of a review of kind task, feature or epic: its sizes;
+    once it holds rounds, round 1's strongest reviewer size alone, the fix review's."""
     sizes = {"task": ("md",), "feature": ("lg", "md"), "epic": ("xl", "lg")}[kind]
     if rounds:
         sizes = (rounds[0]["size"],) if rounds[0].get("size") in SIZES else sizes[:1]
@@ -145,8 +107,7 @@ def rev(primary, ref):
 
 
 def fenced(flag, lines, index):
-    """The refusal of lines[index], a line inside a fenced block, naming the block's opening line: the
-    last fence line before it that body.unfenced reads outside a block."""
+    """The refusal of a line inside a fenced block, naming the block's opening line."""
     opening = next(at for at in range(index - 1, -1, -1)
                    if body.FENCE.match(lines[at]) and at in body.unfenced(lines[:at] + [""]))
     return Failure(f"{flag} holds `{lines[index].strip()}` inside the fence {lines[opening].strip()} on line "
@@ -154,9 +115,9 @@ def fenced(flag, lines, index):
 
 
 def findings(size, path):
-    """The findings of the reviewer output at path, of size, each a dict with its text; refuses a
-    finding numbered out of order, a line opening the next finding with another kind, an output
-    without its counts or holding others, and one inside a fence."""
+    """The findings of the reviewer output at path, of size, each a dict with its text;
+    refuses a finding numbered out of order, a line opening the next finding with another kind,
+    an output without its counts or holding others, and one inside a fence."""
     flag = f"--{size} {path}"
     lines = body.lines_of(file_text(path, "the reviewer's output"))[0]
     outside = body.unfenced(lines)
@@ -213,9 +174,9 @@ def findings(size, path):
 
 
 def rulings(paths):
-    """F<n> -> (ruling, reason) of the files at paths; refuses a line other than
-    F<n> <ruling>[: <reason>], a ruling outside RULINGS, documented without a reason and a finding
-    ruled twice."""
+    """F<n> -> (ruling, reason) of the files at paths;
+    refuses a line other than F<n> <ruling>[: <reason>], a ruling outside RULINGS,
+    documented without a reason and a finding ruled twice."""
     out = {}
     for path in paths:
         for line in file_text(path, "lines F<n> <ruling>[: <reason>]").splitlines():
@@ -238,7 +199,6 @@ def rulings(paths):
 
 
 def valid(data):
-    """Whether data is a record's shape, written in the current words or earlier ones."""
     rounds = data.get("rounds") if isinstance(data, dict) else None
     return isinstance(rounds, list) and all(
         isinstance(held, dict) and isinstance(held.get("ranges"), list) and isinstance(held.get("findings"), list)
@@ -251,8 +211,7 @@ def valid(data):
 
 
 def modern(data):
-    """data, a record, with its sizes, kinds and rulings in the current words; its findings' other
-    fields stay."""
+    """data, a record, in the current words; its findings' other fields stay."""
     def word(value):
         return EARLIER.get(value, value) if isinstance(value, str) else value
 
@@ -290,8 +249,8 @@ def task_order(task):
 
 
 def sheet_of(data, text):
-    """(records, parts) of a feature's record comment of task reviews holding data and text; None for
-    another comment."""
+    """(records, parts) of a feature's record comment of task reviews holding data and text;
+    None for another comment."""
     held = data.get("tasks") if isinstance(data, dict) else None
     if not isinstance(held, dict) or not all(TASK.fullmatch(task) and valid(record) for task, record in held.items()):
         return None
@@ -305,8 +264,8 @@ def sheet_of(data, text):
 
 
 def comments(review):
-    """(comment, its record's JSON) of each record comment on review's item by a core author, in
-    order."""
+    """(comment, its record's JSON) of each record comment on review's item by a core author,
+    in order."""
     session, holder = review.session, review.holder
     for comment in session.pages(session.host.comments_url(holder.repo, holder.number)):
         match = RECORD.match(comment.get("body") or "")
@@ -321,9 +280,10 @@ def comments(review):
 
 
 def task_records(review):
-    """(the Sheets on the feature issue of review, a task review, in order; the task's record in the
-    newest comment holding it: (its Sheet, None for a task's own comment; the comment's id; the
-    record; the text holding its rounds; the comment's place), each None for none)."""
+    """(the Sheets on the feature issue of review, a task review, in order;
+    the task's record in the newest comment holding it:
+    (its Sheet, None for a task's own comment; the comment's id; the record;
+    the text holding its rounds; the comment's place), each None for none)."""
     sheets, found = [], (None, None, None, None, None)
     for at, (comment, data) in enumerate(comments(review)):
         text = comment.get("body") or ""
@@ -338,8 +298,8 @@ def task_records(review):
 
 
 def held_record(review):
-    """(the comment's id, the record, the text holding its rounds) of review by a core author, the
-    last one; (None, None, None)."""
+    """(the comment's id, the record, the text holding its rounds) of review by a core author,
+    the last one; (None, None, None)."""
     if review.task:
         return task_records(review)[1][1:4]
     found = None, None, None
@@ -381,13 +341,11 @@ def ruling_text(finding):
 
 
 def finding_line(number, finding):
-    """A finding as a line: its ID, kind, location and ruling."""
     where = f" {finding['at']}" if finding.get("at") else ""
     return f"F{number} {finding['kind']}{where}{ruling_text(finding)}"
 
 
 def ranges(held):
-    """A round's ranges as words: a..b, each repo named where it holds several."""
     spans = held["ranges"]
     if len(spans) == 1:
         return f"`{short(spans[0]['from'])}..{short(spans[0]['to'])}`"
@@ -401,14 +359,13 @@ def marked(data):
 
 
 def rendered(review, rounds, texts):
-    """The comment of review's record, a feature's or an epic's, holding rounds, texts the last
-    round's findings' texts."""
+    """texts: the last round's findings' texts."""
     return marked({"review": review.key, "rounds": rounds}) + "\n" + shown(f"### {TITLES[review.key]}", rounds, texts)
 
 
 def shown(title, rounds, texts):
-    """The text showing rounds under the line title, texts the last round's findings' texts, empty for
-    none."""
+    """The text showing rounds under the line title, texts the last round's findings' texts,
+    empty for none."""
     texts = texts or [""] * (len(rounds[-1]["findings"]) if rounds else 0)
     lines = [title]
     for number, held in enumerate(rounds, 1):
@@ -428,8 +385,8 @@ def shown(title, rounds, texts):
 
 
 def bounded(review, text, paths, rerun):
-    """text, a comment holding review's record alone; refuses one past the host's LIMIT, naming the
-    files at paths and the rerun command."""
+    """text, a comment holding review's record alone;
+    refuses one past the host's LIMIT, naming the files at paths and the rerun command."""
     if len(text) > LIMIT:
         raise Failure(f"the record of the {review.label} would run to {len(text)} characters, past the host's {LIMIT}; "
                       f"shorten {', '.join(map(str, paths))}, then run `{rerun}` again")
@@ -437,7 +394,6 @@ def bounded(review, text, paths, rerun):
 
 
 def sheet_text(records, parts):
-    """A feature's record comment of task reviews holding records, each task's part from parts."""
     order = sorted(records, key=task_order)
     lines = [marked({"tasks": {task: records[task] for task in order}}), SHEET]
     for task in order:
@@ -446,11 +402,11 @@ def sheet_text(records, parts):
 
 
 def placed(review, sheets, home, at, rounds, texts, paths, rerun):
-    """The writes, each (a comment's id, None for a new comment; its text), putting the record of
-    review, a task review, holding rounds into home, the Sheet holding it, else into the newest Sheet
-    of sheets past at, the place of the comment holding it, with room, else a new comment; then
-    dropping it from each other Sheet. Refuses a record past the host's LIMIT alone, naming the files
-    at paths."""
+    """The writes, each (a comment's id, None for a new comment; its text),
+    putting the record of review, a task review, holding rounds into home, the Sheet holding it,
+    else into the newest Sheet of sheets past at, the place of the comment holding it, with room,
+    else a new comment; then dropping it from each other Sheet.
+    Refuses a record past the host's LIMIT alone, naming the files at paths."""
     key, record = review.key, {"rounds": rounds}
     part = shown(f"{PART}{key}", rounds, texts).rstrip("\n")
     alone = bounded(review, sheet_text({key: record}, {key: part}), paths, rerun)
@@ -476,8 +432,8 @@ def write(review, comment, text):
 
 @contextlib.contextmanager
 def locked(review):
-    """Holds the lock on the record comments of the feature of review, a task review; nothing for
-    another review."""
+    """Holds the lock on the record comments of the feature of review, a task review;
+    nothing for another review."""
     if not review.task:
         yield
         return
@@ -488,7 +444,6 @@ def locked(review):
 
 
 def repo_of(ws, own):
-    """The workspace's repo whose origin is own, its primary checkout present."""
     held = [name for name in ws.repos if (tracking.served(ws, name)[1] or "").lower() == own.lower()]
     if not held:
         raise Failure(f"the workspace holds no repo whose origin is {own}; run `epc repo add <url>`")
@@ -520,7 +475,6 @@ def landed_refusal(ws, review):
 
 
 def landed(review):
-    """Whether the task of review landed, its line checked."""
     try:
         return tasks.entry(review.holder.body, review.holder.reference, review.task, review.fix)[2] == tracking.DONE
     except ValueError as error:
@@ -528,8 +482,9 @@ def landed(review):
 
 
 def task_review(ws, task, branch, ranged, again=None):
-    """The Review of task, read from its feature issue, and where ranged its open line and task
-    branch. again: the command a failed read names to run again."""
+    """The Review of task, read from its feature issue,
+    and where ranged its open line and task branch.
+    again: the command a failed read names to run again."""
     repo = worktree.task_repo_named(ws, task)
     if layout.task_issue(task) == 0:
         raise Failure(patch_refusal(task, branch))
@@ -574,8 +529,6 @@ def feature_review(ws, session, pull, issue, item, command, ranged):
 
 
 def epic_merges(session, held):
-    """The merged PRs of the epic held: its feature issues', then those of the patches its lists
-    name."""
     pulls = [pull for sub in session.sub_issues(held.repo, held.number)
              for pull in epic.feature_pulls(session, sub) if pull.state == "merged"]
     for _, head, nested in epic.entries(body.marked(held.body, epic.MARKER) or ""):
@@ -596,10 +549,10 @@ def epic_merges(session, held):
 
 
 def epic_spans(ws, session, held):
-    """A Span per repo where a PR of the epic held merged into origin's default branch, a PR merged
-    through another's merge covered by that one; refuses a merged PR whose head the repo's checkout
-    lacks or holds outside origin's default branch, naming the route of its base into the default
-    branch where that is another branch."""
+    """A Span per repo where a PR of the epic held merged into origin's default branch,
+    a PR merged through another's merge covered by that one.
+    Refuses a merged PR whose head the repo's checkout lacks or holds outside origin's default
+    branch, naming the route of its base into the default branch where that is another branch."""
     merged = {}
     for pull in epic_merges(session, held):
         merged.setdefault(pull.repo.lower(), (pull.repo, []))[1].append(pull)
@@ -632,13 +585,10 @@ def epic_spans(ws, session, held):
 
 
 def is_epic(session, ws, held, host):
-    """Whether an open milestone of held's repo or of a workspace repo names held."""
     return held.key in epic.milestone_epics(session, [held.repo, *epic.workspace_repos(ws.root, host)])
 
 
 def merged_refusal(ws, session, pull, holder, cwd):
-    """The refusal of a round on pull, merged, holder its feature issue or itself: naming the epic
-    review, else a patch."""
     closed = f"{pull.reference} is merged, its feature review closed"
     found = tracking.epic_of(session, holder)
     if found:
@@ -655,9 +605,9 @@ def merged_refusal(ws, session, pull, holder, cwd):
 
 
 def item_review(ws, text, cwd, command, ranged=True):
-    """The Review of the item text names: a feature's issue or PR, a patch's PR or an epic. A round
-    (ranged, of epc review record) takes an open PR; a ruling or a view, a PR in any state, a feature
-    issue's merged PR where none is open."""
+    """The Review of the item text names: a feature's issue or PR, a patch's PR or an epic.
+    A round (ranged, of epc review record) takes an open PR; a ruling or a view, a PR in any state,
+    a feature issue's merged PR where none is open."""
     host, own, number = items.resolve(text, None, cwd)
     session = provider.session_of(host)
     held = session.details(own, number)
@@ -695,8 +645,8 @@ def item_review(ws, text, cwd, command, ranged=True):
 
 
 def item_flags(ws, item, cwd):
-    """The flags of a round of the review item names, the feature review's where the host or the item
-    leaves its kind unread."""
+    """The flags of a round of the review item names,
+    the feature review's where the host or the item leaves its kind unread."""
     if TASK.fullmatch(item):
         return flags("task")
     try:
@@ -726,20 +676,20 @@ def last_heads(rounds):
 
 
 def reached(primary, reviewed, head):
-    """reviewed, the head a recorded range reached, where head holds it in the repo of primary; else None, as
-    for a task taken from another workspace."""
+    """reviewed, the head a recorded range reached, where head holds it in the repo of primary;
+    else None, as for a task taken from another workspace."""
     return reviewed if reviewed and worktree.is_ancestor(primary, reviewed, head) else None
 
 
 def since(span, heads):
-    """Where span's range starts: the head heads, of last_heads, recorded for its repo where span's head holds it;
-    else span's start."""
+    """Where span's range starts: the head heads, of last_heads,
+    recorded for its repo where span's head holds it; else span's start."""
     return reached(span.primary, heads.get(span.repo.lower()), span.head) or span.start
 
 
 def record(item, outputs=(), files=(), branch=None, round_number=None, cwd=None, out=sys.stdout):
-    """Records a review round of item from the reviewer outputs, each (size, path), or with
-    round_number the rulings of files on that round. The exit status."""
+    """Records a review round of item from the reviewer outputs, each (size, path),
+    or with round_number the rulings of files on that round."""
     cwd = Path(cwd or Path.cwd())
     ws = worktree.load(cwd)
     if round_number is not None and (outputs or not files):
@@ -763,8 +713,8 @@ def record(item, outputs=(), files=(), branch=None, round_number=None, cwd=None,
 
 
 def recorded(ws, review, outputs, files, found, ruled, round_number, out, again):
-    """Records the round of found, the findings of outputs, or the rulings ruled of files on round
-    round_number, in the record of review. The exit status."""
+    """Records the round of found, the findings of outputs,
+    or the rulings ruled of files on round round_number, in the record of review."""
     sheets, home, at, comment = [], None, None, None
     if review.task:
         sheets, (home, _, data, text, at) = task_records(review)
@@ -834,7 +784,6 @@ def names_pulls(reason):
 
 
 def rule(ws, review, rounds, number, ruled):
-    """Puts each ruling of ruled on its finding of round number of rounds."""
     if not 1 <= number <= len(rounds):
         if not rounds and review.task and landed(review):
             raise Failure(landed_refusal(ws, review))
@@ -859,7 +808,6 @@ def rule(ws, review, rounds, number, ruled):
 
 
 def decisions(session, item):
-    """The lines naming the Decisions of item, a core author's."""
     if not session.trusted(item.repo, item.author):
         return ["", f"Decisions of {item.reference}: left out, by an author outside the core trust level"]
     lines = body.lines_of(item.body)[0]
@@ -869,7 +817,6 @@ def decisions(session, item):
 
 
 def epic_decisions(session, item):
-    """The lines naming the Decisions of item's epic (tracking.epic_of); none without one."""
     found = tracking.epic_of(session, item)
     if not found:
         return []
@@ -880,9 +827,9 @@ def epic_decisions(session, item):
 
 
 def round_lines(rounds, text=None, item=""):
-    """A review's rounds: a line per round, each finding with its ruling indented under it, the last
-    round's with its text where text, the record's comment, is given. item opens each line: a list
-    item's marker, its ranges in backticks."""
+    """A review's rounds: a line per round, each finding with its ruling indented under it,
+    the last round's with its text where text, the record's comment, is given.
+    item opens each line: a list item's marker, its ranges in backticks."""
     texts = last_texts(text, rounds) if rounds and text is not None else []
     out = []
     for number, held in enumerate(rounds, 1):
@@ -896,9 +843,9 @@ def round_lines(rounds, text=None, item=""):
 
 
 def view(item, cwd=None, out=sys.stdout):
-    """Prints the context of the feature or epic review of item: the range since its last round in
-    each repo, its rounds' findings and rulings, and the feature's and the epic's Decisions. The exit
-    status."""
+    """Prints the context of the feature or epic review of item:
+    the range since its last round in each repo, its rounds' findings and rulings,
+    and the feature's and the epic's Decisions."""
     cwd = Path(cwd or Path.cwd())
     ws = worktree.load(cwd)
     if TASK.fullmatch(item):
@@ -935,14 +882,14 @@ def left_words(left):
 
 
 def ruling_fix(item, number):
-    """The fix that passes defects of round number of item's review without a new round."""
     return (f"record its ruling, a dispute's refuted, the docs' documented or an answered item's answered: "
             f"run `epc review record {item} --round {number} --file <rulings>`")
 
 
 def clean_merge(primary, commit, parents):
-    """Whether the tree of commit is the one git merge-tree writes for parents, merged without a
-    conflict. A git error, which exits 1 as a conflict does but writes no tree, raises Failure."""
+    """Whether the tree of commit is the one git merge-tree writes for parents,
+    merged without a conflict.
+    A git error, which exits 1 as a conflict does but writes no tree, raises Failure."""
     args = ["merge-tree", "--write-tree", *parents]
     run = subprocess.run(["git", *args], cwd=primary, capture_output=True, text=True, env=config.project_env())
     written = run.stdout.split("\n", 1)[0]
@@ -1005,9 +952,10 @@ def unreviewed(ws, pull, primary, start):
 
 
 def documented(session, pull, rounds, cwd):
-    """The lines of a PR's Review naming each finding ruled documented, `<item> R<n>F<n>: <reason>`, the
-    item `#<n>` or `<owner>/<repo>#<n>` in another repo: its feature review's, those of its feature's
-    task reviews and the epic review's whose reason names the PR; rounds are the feature review's."""
+    """The lines of a PR's Review naming each finding ruled documented, `<item> R<n>F<n>: <reason>`,
+    the item `#<n>` or `<owner>/<repo>#<n>` in another repo: its feature review's,
+    those of its feature's task reviews and the epic review's whose reason names the PR;
+    rounds are the feature review's."""
     out = []
 
     def named(held):
@@ -1049,16 +997,17 @@ def documented(session, pull, rounds, cwd):
 
 
 def feature_rounds(session, pull):
-    """The rounds of pull's feature review, as its record holds them."""
     _, data, _ = held_record(Review(session, pull, "feature", pull.reference))
     return data["rounds"] if data else []
 
 
 def block_gate(ws, primary, pull):
-    """Each marked block of pull's head commit, read in primary, that differs from the kit the
-    head's epicycle.json pins, else the workspace's, in the kit's own repo from the head's blocks/,
-    as check.verification compares them, with its fix. Fetches a head primary lacks first; a head
-    still missing passes here, the head's gate of ready_gates naming it."""
+    """Each marked block of pull's head commit, read in primary,
+    that differs from the kit the head's epicycle.json pins, else the workspace's,
+    in the kit's own repo from the head's blocks/, as check.verification compares them,
+    with its fix.
+    Fetches a head primary lacks first; a head still missing passes here,
+    the head's gate of ready_gates naming it."""
     if not pull.sha:
         return []
     if not has_ref(primary, f"{pull.sha}^{{commit}}"):

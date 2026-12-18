@@ -1,9 +1,4 @@
-"""epc convert (bin/epc, lib/epicycle/workspace.py): a workspace built around checkouts in place.
-
-The fixture kit is the one tests/test_clone.py builds: a stub bin/epc tagged v0.9.0 and v0.10.0,
-served by a local bare remote and by file:// archives. Each test clones projects from their own
-bare remotes into a folder, then converts them; the project's setup logs its directory.
-"""
+"""epc convert (bin/epc, lib/epicycle/workspace.py): a workspace built around checkouts in place."""
 
 import contextlib
 import json
@@ -18,11 +13,19 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from test_clone import SETUP, STUB, release_kit, snapshot
-from test_epicycle import ENV, EPC, ROOT, git, run
+from test_clone import SETUP
+from test_clone import STUB
+from test_clone import release_kit
+from test_clone import snapshot
+from test_epicycle import ENV
+from test_epicycle import EPC
+from test_epicycle import ROOT
+from test_epicycle import git
+from test_epicycle import run
 
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import hooks, workspace  # noqa: E402
+from epicycle import hooks  # noqa: E402
+from epicycle import workspace  # noqa: E402
 
 
 # The harness files a workspace of the fixture kit holds at its root (lib/epicycle/harness.py).
@@ -40,31 +43,26 @@ def tearDownModule():
 
 
 def without(tree, *prefixes):
-    """tree, a snapshot, without the paths under prefixes."""
     return {path: entry for path, entry in tree.items()
             if not any(path == prefix or path.startswith(f"{prefix}/") for prefix in prefixes)}
 
 
 def unrefreshed(tree, git_dir):
-    """tree, a snapshot, without what a git read rewrites in git_dir: its index and its own mtime."""
     tree = without(tree, f"{git_dir}/index")
     content, mode, _ = tree[git_dir]
     return dict(tree, **{git_dir: (content, mode, None)})
 
 
 def unstamped(tree, folder):
-    """tree, a snapshot, without the mtime of folder."""
     content, mode, _ = tree[folder]
     return dict(tree, **{folder: (content, mode, None)})
 
 
 def unstamped_files(tree):
-    """tree, a snapshot, without the mtime of each file and folder."""
     return {path: (content, mode, None) for path, (content, mode, _) in tree.items()}
 
 
 def unstamped_folders(tree):
-    """tree, a snapshot, without the mtime of each folder."""
     return {path: (content, mode, None if content is None else mtime) for path, (content, mode, mtime) in tree.items()}
 
 
@@ -78,8 +76,7 @@ class ConvertTest(unittest.TestCase):
         self.outside.mkdir()
 
     def remote(self, config=None, name="app", files=None):
-        """A bare remote of a project name on main; config, its epicycle.json; files, path ->
-        source file copied in."""
+        """config is the epicycle.json; files map path -> source file copied in."""
         source = self.dir / f"{name}-source"
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
         if config is not None:
@@ -120,8 +117,7 @@ class ConvertTest(unittest.TestCase):
         return result.stderr
 
     def unwritable(self, folder):
-        """Takes the write permission of folder away; the returned call, also a cleanup, restores
-        the mode it found."""
+        """The returned call, also a cleanup, restores the mode it found."""
         mode = stat.S_IMODE(folder.stat().st_mode)
         folder.chmod(mode & ~0o222)
         self.addCleanup(folder.chmod, mode)
@@ -334,9 +330,7 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(snapshot(self.outside), before)
 
     def bare_project(self, proj, *options, worktree_config=False, git_dir=".bare"):
-        """proj holding a bare clone of a fixture remote in git_dir, .bare named by a .git file or
-        .git itself, with the linked worktrees main on main and feature on feat/x; options go to
-        git clone."""
+        """options go to git clone."""
         remote = self.dir / "app.git"
         if not remote.exists():
             self.remote()
@@ -412,7 +406,6 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(snapshot(self.outside), before)
 
     def assert_folds_a_bare_project(self, proj, dropped_reflog):
-        """epc convert --worktrees folds proj, a bare_project, keeping the work in its worktree main."""
         (proj / "main" / "work.txt").write_text("uncommitted\n")
         dropped = f"epc: drop the HEAD reflog of {proj / 'main'}, which the reftable format keeps"
         (self.assertIn if dropped_reflog else self.assertNotIn)(
@@ -426,7 +419,8 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(self.listed(primary), [(primary, False), (proj / "feat-x" / "app", False)])
 
     def test_epc_convert_worktrees_folds_a_bare_repo_that_keeps_core_bare_in_its_worktree_config(self):
-        """Git before 2.48, run in a linked worktree, lists such a repo's own entry without "bare"."""
+        """Git before 2.48, run in a linked worktree, lists such a repo's own entry without "bare".
+        """
         proj = self.outside / "proj"
         self.bare_project(proj, worktree_config=True)
         self.assert_folds_a_bare_project(proj, dropped_reflog=False)
@@ -802,9 +796,7 @@ class ConvertTest(unittest.TestCase):
         self.assertEqual(snapshot(self.outside), before)
 
     def rolls_back(self, stops):
-        """Runs workspace.place on a fold and on a fresh primary, stopping it at each of its calls in
-        turn as each of stops, (stop, the exception place raises), does, and asserts each stop leaves
-        the bare repo and its worktrees as they were."""
+        """stops are (stop, the exception place raises) pairs."""
         def fold(proj):
             self.bare_project(proj)
             (proj / "main" / "README.md").write_text("# staged\n")
@@ -820,8 +812,7 @@ class ConvertTest(unittest.TestCase):
             return [proj / "feature"]
 
         def state(proj, trees):
-            """Every path's content and mode, the indexes aside, which git status refreshes; each
-            worktree's status; the worktrees git lists."""
+            """The indexes are left out: git status refreshes them."""
             tree = {path: (content, mode) for path, (content, mode, _) in snapshot(proj).items()
                     if not path.endswith("/index")}
             return tree, [git("status", "--porcelain", cwd=t) for t in trees], self.listed(trees[0])
@@ -857,8 +848,6 @@ class ConvertTest(unittest.TestCase):
                 self.assertGreater(at, 5)
 
     def stopping(self, act):
-        """A stop for rolls_back: stand-ins for os.rename and subprocess.run calling act once the call
-        at is made."""
         rename, call_run = os.rename, subprocess.run
 
         def stop(calls, at):
@@ -878,7 +867,6 @@ class ConvertTest(unittest.TestCase):
         rename, call_git = os.rename, workspace.git
 
         def failing(calls, at):
-            """A stand-in for os.rename and workspace.git that fails the call at before making it."""
             def call(*args, **kwargs):
                 calls.append(args)
                 if len(calls) == at:
@@ -1433,7 +1421,7 @@ class ConvertTest(unittest.TestCase):
                          [f"setup {app / 'feat-beside' / 'app'}", f"setup {app / 'main' / 'app'}"])
 
     def features(self, app):
-        """Worktrees of app on feat/a, off main, and feat/b, off feat/a; their (path, start) each."""
+        """Two stacked feature worktrees, each as (path, start)."""
         first = self.worktree(app, "feat/a", self.outside / "app-a")
         (first / "a.txt").write_text("a\n")
         git("add", "a.txt", cwd=first)

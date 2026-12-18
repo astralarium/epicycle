@@ -1,9 +1,9 @@
 
 ## Workspace
 
-This folder is a workspace: plain files holding a collection of repos, itself no git
-repository. Sessions open here; run git and the project's commands inside a checkout
-(`cd <folder> && …` or `git -C <folder> …`).
+This folder is a workspace: plain files holding a collection of repos, itself no git repository.
+Sessions open here;
+run git and the project's commands inside a checkout (`cd <folder> && …` or `git -C <folder> …`).
 
 | Checkout | Path |
 |---|---|
@@ -17,5 +17,5 @@ repository. Sessions open here; run git and the project's commands inside a chec
 - `epc` works the same from anywhere here; `epc guard` judges each command an agent runs.
 - The pinned kit's conventions follow while no repo's `AGENTS.md` holds them.
 - Each repo's own `AGENTS.md` follows, imported from its primary checkout.
-- An unmanaged repo's conventions note, `.notes/unmanaged/<repo>.md`, written by the deliver skill,
-  follows its `AGENTS.md`.
+- An unmanaged repo's conventions note, `.notes/unmanaged/<repo>.md`,
+  written by the deliver skill, follows its `AGENTS.md`.

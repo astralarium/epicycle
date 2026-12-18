@@ -3,50 +3,11 @@
 Usage: epc [--kit <version>] <command> [<arguments>]
        epc lock [-h] -- <command> [<arguments>]
 
-`epc lock` is the launcher's own, served in any directory before it picks a kit: it runs the
-command in the machine's check turn (lib/epicycle/lock.py), whose files live in `lock/` of the
-cache folder. `epc hook pre-commit` in a checkout whose `epicycle.json` holds a check.commit, a
-command as `check` included, runs the kit's `bin/epc hook pre-commit` as its child inside a turn,
-watching git, its parent, while it waits; a config that fails to read holds no check here, and the
-kit that runs reports it. Every other command replaces the launcher with the kit's `bin/epc`.
-
-The kit a command runs (kit_tree), from the current directory:
-
-  - `epc hook` in a checkout of the kit itself (it holds `bin/epc`, its `epicycle.json` no pin):
-    that checkout's working tree;
-  - in a workspace pinned to `main`: the working tree of the primary checkout holding the kit,
-    for every command;
-  - `setup`, `init`, `clone` and `convert`: the newest release;
-  - `epc hook` in a workspace: the release the checkout holding the current directory pins, else
-    the workspace's;
-  - every other command in a workspace: the release the workspace pins;
-  - outside a workspace: a checkout of the kit runs its own working tree, `epc hook` elsewhere is
-    refused, naming `epc convert` or, for a linked worktree of a workspace's primary checkout,
-    `epc convert --worktrees <ws>`; anything else runs the newest release, as in a workspace that
-    pins nothing.
-
-A workspace pin that names no release that runs is refused, naming `epc --kit <version> install
-<version>`.
-
-`epc guard` reads the disk alone: from the session's directory, the workspace's pinned tree in
-place, else outside a workspace the newest release the cache holds, else it passes (exit 0). That
-kit judges each command against its target, a literal `cd`, `pushd` or `git -C` ahead of it, else
-the session's directory: a target outside every workspace passes, but for a linked worktree of a
-workspace's repo, and an unresolved target is guarded. A workspace whose `epicycle.json` is not
-valid, or whose pin names no tree in place, passes every command with a warning on stderr. The
-guard blocks (exit 2) wherever its kit fails to run; `epc guard -h` runs as any other command.
-
-`--kit <version>` runs that release, everywhere. A release a workspace pins runs from its version
-folder `<ws>/.epicycle/<version>/`, fetched at its first use and never rewritten; the newest
-release and `--kit` run from the cache, `<cache>/<commit>/`. A release is a tag
-vMAJOR.MINOR.PATCH on the kit's remote; a <version> of 1.2.3 names v1.2.3. The command runs in
-the current directory, so its path arguments resolve against it. Of the workspace's
-`epicycle.json` it reads `repos` and the pin alone; the kit that runs checks the rest.
-
-Environment: EPICYCLE_REMOTE (git URL of the kit), EPICYCLE_ARCHIVE (archive URL with
-{commit}), EPICYCLE_CACHE (cache directory, its `lock/` the check lock's; default:
-$XDG_CACHE_HOME/epicycle, else ~/.cache/epicycle), EPICYCLE_TURN (the marker of the turn a
-command runs in).
+Environment: EPICYCLE_REMOTE (git URL of the kit),
+EPICYCLE_ARCHIVE (archive URL with {commit}),
+EPICYCLE_CACHE (cache directory, its `lock/` the check lock's;
+default: $XDG_CACHE_HOME/epicycle, else ~/.cache/epicycle),
+EPICYCLE_TURN (the marker of the turn a command runs in).
 """
 
 import contextlib
@@ -65,9 +26,7 @@ REMOTE = "https://github.com/astralarium/epicycle.git"
 ARCHIVE = "https://github.com/astralarium/epicycle/archive/{commit}.tar.gz"
 COMMAND = Path("bin") / "epc"
 HOOK = "hook"
-# The hook the launcher runs inside a turn, where its checkout holds a check.
 PRE_COMMIT = "pre-commit"
-# The launcher's own command: a command run in the machine's check turn.
 LOCK = "lock"
 LOCK_USAGE = """usage: epc lock [-h] -- <command> [<arguments>]
 
@@ -84,20 +43,14 @@ EPICYCLE_CACHE, else of $XDG_CACHE_HOME/epicycle, else of ~/.cache/epicycle.
 LOCK_UNKNOWN = ("epc lock: unknown option {option}, -h its one option; a later epc may add the option: "
                 "run `pipx upgrade epicycle`")
 LOCK_TAKES = "epc lock: takes -- and a command: epc lock [-h] -- <command> [<arguments>]"
-# The agent guard: any failure to run it blocks the command, exit 2.
 GUARD = "guard"
-# The guard's warning on a workspace config error, which passes the command.
 GUARD_WARNING = "epc guard: {error}; the guard passes until the error is fixed"
-# Commands the newest release runs.
 NEWEST = ("setup", "init", "clone", "convert")
 RELEASE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 
 
-# Set for the bin/epc a command hands its work to: the version a checkout or the workspace pins
-# or moves to.
 INSTALLER = "EPICYCLE_INSTALLER"
-# The refusal of a workspace pin that cannot run.
 REPIN = "run `epc --kit <version> install <version>` at the workspace root, naming a release that runs"
 CONVERT = "runs inside a workspace; run `epc convert`"
 
@@ -107,8 +60,7 @@ class Failure(Exception):
 
 
 class PinFailure(Failure):
-    """A pin naming no release that runs: no release version, no such tag, another commit, a tree
-    without bin/epc."""
+    """A pin naming no release that runs."""
 
 
 def short(commit):
@@ -116,15 +68,13 @@ def short(commit):
 
 
 def release_key(version):
-    """(major, minor, patch) of a release version; None for anything else."""
     match = RELEASE.fullmatch(version) if isinstance(version, str) else None
     return tuple(int(part) for part in match.groups()) if match else None
 
 
 class Releases:
-    """The kit remote's release tags and commit archives. remote, archive and cache default to
-    the environment's; the cache holds each tag's commit, each downloaded archive and the
-    launcher's own version folders."""
+    """The kit remote's release tags and commit archives.
+    remote, archive and cache default to the environment's."""
 
     def __init__(self, remote=None, archive=None, cache=None):
         self.remote = remote or os.environ.get("EPICYCLE_REMOTE") or REMOTE
@@ -132,7 +82,6 @@ class Releases:
         self.cache = Path(cache) if cache else layout.cache_folder()
 
     def tags(self, *patterns):
-        """{version: commit} of the remote's release tags matching patterns, annotated tags peeled."""
         try:
             run = subprocess.run(["git", "ls-remote", "--tags", self.remote, *patterns],
                                  capture_output=True, text=True)
@@ -158,7 +107,7 @@ class Releases:
         return version, tags[version]
 
     def resolve(self, version):
-        """The commit of a release, from the cache once listed."""
+        """The commit of a release, cached once listed."""
         name = self.tag_entry(version)
         try:
             commit = (self.cache / name).read_text(encoding="utf-8").strip()
@@ -174,8 +123,8 @@ class Releases:
         return commit
 
     def newest_cached(self):
-        """The cache's version folder of the newest release of the remote it holds whole; None
-        where it holds none. Reads the cache alone."""
+        """The newest release's version folder in the cache, read from disk alone;
+        None where the cache holds none."""
         prefix = self.tag_entry("")[:-len(".commit")]
         found = []
         try:
@@ -195,7 +144,6 @@ class Releases:
         return max(found)[1] if found else None
 
     def cached(self, commit):
-        """The cached archive of commit; None where the cache holds none."""
         try:
             return (self.cache / f"{commit}.tar.gz").read_bytes()
         except OSError:
@@ -217,7 +165,7 @@ class Releases:
             raise Failure(f"cannot download {url}: {error}")
 
     def store(self, name, data):
-        """Writes a cache entry; a cache that cannot take it only costs a later download."""
+        """A cache that cannot take the entry costs a later download."""
         tmp = None
         try:
             self.cache.mkdir(parents=True, exist_ok=True)
@@ -231,8 +179,8 @@ class Releases:
 
 
 def write_tree(data, commit, target):
-    """Writes the tree of commit's archive, its top directory dropped, into the empty folder
-    target; a file under a symlink of the archive is refused."""
+    """Writes the archive's tree, its top directory dropped; a file under a symlink of the archive
+    is refused."""
     import io
     import tarfile
     import zlib
@@ -269,8 +217,7 @@ def write_tree(data, commit, target):
 
 
 def fill(target, commit, releases):
-    """Writes commit's tree into the empty folder target: from the cached archive, else a
-    download, cached once it writes; a cached archive that fails to write is downloaded again."""
+    """A cached archive that fails to write is downloaded again."""
     data = releases.cached(commit)
     if data is not None:
         try:
@@ -285,8 +232,8 @@ def fill(target, commit, releases):
 
 
 def version_folder(folder, version, commit=None, releases=None):
-    """folder, holding the tree of release version: a folder in place is kept as it is; a missing
-    one is fetched, refusing a release whose commit differs from commit where given, written
+    """A folder in place is kept as it is.
+    A missing one is fetched, refused where the release's commit differs from commit, written
     under a temporary name and renamed into place."""
     folder = Path(folder)
     if folder.is_dir():
@@ -314,14 +261,12 @@ def version_folder(folder, version, commit=None, releases=None):
 
 
 def workspace_release(workspace, version, commit=None, releases=None):
-    """The workspace's version folder of release version, fetched where missing."""
     if not isinstance(version, str) or not RELEASE.fullmatch(version):
         raise PinFailure(f"{version!r} is no release version (vMAJOR.MINOR.PATCH)")
     return version_folder(Path(workspace.root) / layout.VERSIONS / version, version, commit, releases)
 
 
 def cached_release(version=None, releases=None):
-    """The cache's version folder of release version, the newest for None."""
     releases = releases or Releases()
     if version:
         commit = releases.resolve(version)
@@ -331,8 +276,7 @@ def cached_release(version=None, releases=None):
 
 
 def read_pin(root):
-    """(version, commit) of the epicycle.json at root; (None, None) where it pins nothing or
-    fails to read, which the kit that runs reports."""
+    """(None, None) where it pins nothing or fails to read, which the kit that runs reports."""
     try:
         data = layout.read_config(root) or {}
     except layout.LayoutError:
@@ -342,13 +286,11 @@ def read_pin(root):
 
 
 def is_own_kit(root):
-    """root is a checkout of the kit: it holds bin/epc, and its epicycle.json no pin."""
     return (root is not None and (root / COMMAND).is_file() and (root / layout.CONFIG).is_file()
             and read_pin(root)[0] is None)
 
 
 def same_kit(tree, kit):
-    """The kit trees tree and kit hold the same bin/epc and lib/epicycle/."""
     def sources(root):
         root = Path(root)
         return {path.relative_to(root).as_posix(): path.read_bytes()
@@ -357,7 +299,6 @@ def same_kit(tree, kit):
 
 
 def kit_primary(workspace):
-    """The primary checkout holding the kit, which a workspace pinned to main runs."""
     for repo in workspace.repos:
         primary = layout.path(workspace, repo)
         if (primary / COMMAND).is_file():
@@ -366,14 +307,12 @@ def kit_primary(workspace):
 
 
 def version_tree(root, version):
-    """The workspace's version folder of version at root, where it holds bin/epc; else None."""
     folder = Path(root) / layout.VERSIONS / version
     return folder if RELEASE.fullmatch(version or "") and (folder / COMMAND).is_file() else None
 
 
 def pinned_tree(workspace):
-    """The kit tree the workspace pins, read from disk alone: the primary checkout holding the kit
-    for main, else the version folder in place."""
+    """Read from disk alone."""
     if workspace.version == layout.MAIN:
         return kit_primary(workspace)
     if not workspace.version:
@@ -386,10 +325,10 @@ def pinned_tree(workspace):
 
 
 def guard_tree(directory, releases=None):
-    """The kit tree whose bin/epc runs the guard called in directory, read from disk alone: the
-    workspace's pinned tree in place, else the newest release the cache holds; None outside a
-    workspace with an empty cache and for a workspace whose config or pin fails, warned on stderr,
-    where the guard passes."""
+    """The workspace's pinned tree in place, else outside a workspace the newest release the cache
+    holds, read from disk alone.
+    None where the guard passes: an empty cache, or a workspace whose config or pin fails, warned
+    on stderr."""
     try:
         root = layout.find_workspace(Path(directory).resolve())
         if root is None:
@@ -401,8 +340,7 @@ def guard_tree(directory, releases=None):
 
 
 def checked_out_branch(checkout):
-    """The branch checked out at checkout, as git reads it, reftable included; None where its HEAD
-    is detached or git fails."""
+    """None where HEAD is detached or git fails."""
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")}
     try:
         run = subprocess.run(["git", "symbolic-ref", "-q", "--short", "HEAD"], cwd=checkout, capture_output=True,
@@ -413,16 +351,16 @@ def checked_out_branch(checkout):
 
 
 def outside_refusal(checkout):
-    """The refusal of epc hook in the checkout at checkout, which no workspace holds: the convert
-    moving it into its workspace for a linked worktree whose primary sits in one, else epc convert."""
+    """The refusal of `epc hook` in a checkout no workspace holds: `epc convert --worktrees <ws>`
+    for a linked worktree whose primary sits in a workspace, else `epc convert`."""
     held = layout.stray_workspace(checkout) if checkout else None
     return f"runs inside a workspace; run `epc convert --worktrees {held}`" \
         if held else CONVERT
 
 
 def kit_tree(directory, command, releases=None):
-    """The kit tree whose bin/epc runs command called in directory: a working tree, or a version
-    folder, fetched where missing (module header)."""
+    """The kit tree whose bin/epc runs command called in directory;
+    fetches a version folder where missing."""
     directory = Path(directory).resolve()
     checkout = layout.checkout_root(directory)
     own = checkout if is_own_kit(checkout) else None
@@ -454,8 +392,8 @@ def kit_tree(directory, command, releases=None):
 
 
 def check_commit(root):
-    """check.commit of the epicycle.json at root, a command as check included; None where root is
-    None, or its config holds none or fails to read, which the kit that runs reports."""
+    """None where root is None, or its config holds none or fails to read, which the kit that runs
+    reports."""
     try:
         data = layout.read_config(root) if root is not None else None
     except (layout.LayoutError, OSError):
@@ -466,8 +404,7 @@ def check_commit(root):
 
 
 def serve_lock(arguments):
-    """Runs `epc lock` with arguments, its options before `--` and the command after; its exit
-    status, the lock's refusal status for a call it refuses."""
+    """The exit status is the lock's refusal status for a call it refuses."""
     from . import lock
     split = arguments.index("--") if "--" in arguments else len(arguments)
     options, command = arguments[:split], arguments[split + 1:]
@@ -483,7 +420,7 @@ def serve_lock(arguments):
 
 
 def split_kit(argv):
-    """(the --kit version or None, the remaining arguments); --kit leads the arguments."""
+    """--kit leads the arguments."""
     if argv[:1] == ["--kit"]:
         if len(argv) < 2:
             raise Failure("--kit takes a version")
@@ -499,7 +436,7 @@ def split_kit(argv):
 
 
 def run_guard(command, arguments):
-    """Runs the guard, mapping any exit but 0 and 2 to 2, which blocks."""
+    """Any exit but 0 and 2 maps to 2, which blocks."""
     status = subprocess.run([str(command), *arguments]).returncode
     if status in (0, 2):
         return status
@@ -508,6 +445,8 @@ def run_guard(command, arguments):
 
 
 def main(argv=None):
+    """The guard fails closed wherever its kit fails to run.
+    A pre-commit check waiting for its turn watches its parent."""
     argv = sys.argv[1:] if argv is None else argv
     guarding = False
     try:

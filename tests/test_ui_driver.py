@@ -1,12 +1,4 @@
-"""The kit's UI-driver blocks installed into fixture consumers shaped like a simulator and a browser
-project: a workflow skill and a Markdown driver agent each, and the browser one's Codex `.toml`
-driver holding the block inside its developer_instructions.
-
-Each directory under tests/fixtures/ui-driver holds a consumer's files with empty block markers;
-each consumer is the primary checkout of a one-repo workspace. The kit is the working tree's bin/,
-lib/, hooks/ and blocks/ committed to a throwaway repository, tagged v0.1.0 and served by a local
-bare remote and file:// archives.
-"""
+"""The kit's UI-driver blocks installed into a fixture simulator project and a browser project."""
 
 import json
 import shutil
@@ -14,7 +6,17 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_epicycle import EPC, FIXTURES, ROOT, block, commit, git, run, serve, served, without_blocks, workspace
+from test_epicycle import EPC
+from test_epicycle import FIXTURES
+from test_epicycle import ROOT
+from test_epicycle import block
+from test_epicycle import commit
+from test_epicycle import git
+from test_epicycle import run
+from test_epicycle import serve
+from test_epicycle import served
+from test_epicycle import without_blocks
+from test_epicycle import workspace
 
 try:
     import tomllib
@@ -24,7 +26,6 @@ except ImportError:  # Python before 3.11
 SHAPES = FIXTURES / "ui-driver"
 KIT_PATHS = ("bin", "lib", "hooks", "blocks")
 CONFIG = {"version": "", "commit": "", "check": "true"}
-# Path within a shape -> the block it holds.
 HOLDERS = {
     "simulator": {"docs/skills/simulator-workflow/SKILL.md": "ui-workflow",
                   "docs/agents/simulator-driver.md": "ui-driver"},
@@ -57,8 +58,6 @@ def kit_block(name):
 
 class UiDriverBlocksTest(unittest.TestCase):
     def consumer(self, shape):
-        """A committed consumer of the shape's files and an unpinned config, in a workspace pinning
-        the kit's release, its harness written."""
         path = workspace(Path(tempfile.mkdtemp(dir=TMP)) / "ws", shape.name)
         shutil.copytree(shape, path, dirs_exist_ok=True)
         (path / "epicycle.json").write_text(json.dumps(CONFIG, indent=2) + "\n")

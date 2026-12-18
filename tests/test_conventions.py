@@ -1,11 +1,4 @@
-"""The kit's conventions block installed into fixture consumers shaped like the projects taking it,
-and epc doctor's demands on AGENTS.md and CLAUDE.md.
-
-Each directory under tests/fixtures/conventions holds a consumer's Markdown files with an empty
-conventions marker pair; each consumer is the primary checkout of a one-repo workspace. The kit is
-the working tree's bin/, lib/, hooks/, blocks/, agents/ and skills/ committed to a throwaway
-repository, tagged v0.1.0 and served by a local bare remote and file:// archives.
-"""
+"""The conventions block in fixture consumers, and epc doctor's demands on its files."""
 
 import json
 import os
@@ -16,7 +9,17 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_epicycle import EPC, FIXTURES, ROOT, block, commit, git, run, serve, served, without_blocks, workspace
+from test_epicycle import EPC
+from test_epicycle import FIXTURES
+from test_epicycle import ROOT
+from test_epicycle import block
+from test_epicycle import commit
+from test_epicycle import git
+from test_epicycle import run
+from test_epicycle import serve
+from test_epicycle import served
+from test_epicycle import without_blocks
+from test_epicycle import workspace
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import hooks  # noqa: E402
@@ -48,8 +51,6 @@ def tearDownModule():
 
 class ConventionBlocksTest(unittest.TestCase):
     def consumer(self, shape):
-        """A committed consumer of the shape's Markdown files, an unpinned config and a verify skill
-        with an empty verify block, in a workspace pinning the kit's release, its harness written."""
         path = workspace(Path(tempfile.mkdtemp(dir=TMP)) / "ws", shape.name)
         shutil.copytree(shape, path, dirs_exist_ok=True)
         verify = path / ".claude" / "skills" / "verify" / "SKILL.md"
@@ -66,7 +67,6 @@ class ConventionBlocksTest(unittest.TestCase):
         return result
 
     def installed(self, shape="titled"):
-        """A consumer of the shape with the kit installed."""
         path = self.consumer(SHAPES / shape)
         self.epc(path, "install", "v0.1.0")
         return path
@@ -274,7 +274,6 @@ class LocalNotesTest(unittest.TestCase):
 
 
 def kit_milestone_texts():
-    """Each skill, agent, block and doc of the kit, its root Markdown files and bin/epc."""
     files = sorted(ROOT.glob("*.md")) + [ROOT / "bin" / "epc"]
     for folder in ("skills", "agents", "blocks", "docs"):
         files += sorted(p for p in (ROOT / folder).rglob("*") if p.is_file())
@@ -425,6 +424,26 @@ class DeliveryModelTest(unittest.TestCase):
         self.assertIn("Check too the conventions block's rules working around a habit of current models: "
                       "- Waiting on background work", releases)
 
+    def test_the_conventions_block_states_that_each_sentence_of_committed_prose_starts_a_line(self):
+        self.assertIn("Write committed prose in semantic lines: each sentence starts a line.", self.block)
+
+    def test_the_conventions_block_states_that_a_sentence_past_100_columns_breaks_after_a_clause(self):
+        self.assertIn("A sentence past 100 columns, its indentation included, breaks after a clause.", self.block)
+
+    def test_the_conventions_block_states_that_an_edit_rebreaks_its_own_sentence_alone(self):
+        self.assertIn("An edit rebreaks its own sentence alone.", self.block)
+
+    def test_the_conventions_block_states_that_front_matter_keeps_each_field_on_one_line(self):
+        self.assertIn("Front matter, between its opening `---` lines, keeps each field on one line:", self.block)
+
+    def test_the_kits_agents_md_states_that_each_import_statement_imports_one_name(self):
+        agents = " ".join((ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
+        self.assertIn("Each import statement imports one name.", agents)
+
+    def test_the_kits_agents_md_states_that_a_test_of_prose_pins_the_fewest_words_stating_its_fact(self):
+        agents = " ".join((ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
+        self.assertIn("A test of prose pins the fewest words stating its fact, its whitespace normalised.", agents)
+
     def test_the_conventions_block_says_plain_gh_pr_view_and_gh_issue_view_print_every_authors_text_unlabelled(self):
         host = " ".join(section_text(CONVENTIONS, "### The host").split())
         self.assertIn("Plain `gh pr view` and `gh issue view` print every author's text unlabelled.", host)
@@ -447,7 +466,6 @@ class DeliveryModelTest(unittest.TestCase):
 
 
 def kit_review_texts():
-    """Each file of the kit's skills, agents, blocks, bin and lib."""
     return [path for folder in ("skills", "agents", "blocks", "bin", "lib") for path in sorted((ROOT / folder).rglob("*"))
             if path.is_file() and "__pycache__" not in path.parts]
 
@@ -478,8 +496,8 @@ class ApprovalTest(unittest.TestCase):
 
     def test_the_conventions_blocks_line_opening_gh_pr_view_comments_and_its_other_sentences_stay_as_they_are_and_its_copy_in_agents_md_matches_it(
             self):
-        self.assertIn("  `gh pr view --comments`, `gh issue view --comments` and a `--json` naming `comments`,",
-                      CONVENTIONS.splitlines())
+        self.assertIn("`gh pr view --comments`, `gh issue view --comments` and a `--json` naming `comments`,",
+                      " ".join(CONVENTIONS.split()))
         self.assertTrue(self.guard.startswith(
             "The agent guard blocks, in every checkout: skipping the hooks (`commit -n`, `commit --no-verify`, "
             "`push --no-verify`); every `git stash` except `list` and `show` (every worktree shares the stash; in a "

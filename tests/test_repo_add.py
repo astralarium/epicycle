@@ -1,11 +1,4 @@
-"""epc repo add (bin/epc, lib/epicycle/workspace.py): a repo joining a workspace.
-
-The fixture kit is the one tests/test_clone.py builds: a stub bin/epc tagged v0.9.0 and v0.10.0,
-served by a local bare remote and by file:// archives. Each test builds a workspace with epc clone
-from a project's bare remote, then adds another; each project's setup logs its directory. The
---fork tests serve GitHub's API from tests/hoststub.py and its repos from bare repos under a folder
-git's insteadOf puts in place of https://github.com/.
-"""
+"""epc repo add: a repo joining a workspace."""
 
 import contextlib
 import io
@@ -19,12 +12,20 @@ from pathlib import Path
 from unittest import mock
 
 from hoststub import HostStub
-from test_clone import SETUP, release_kit, snapshot
-from test_convert import unrefreshed, unstamped
-from test_epicycle import ENV, EPC, ROOT, git, run
+from test_clone import SETUP
+from test_clone import release_kit
+from test_clone import snapshot
+from test_convert import unrefreshed
+from test_convert import unstamped
+from test_epicycle import ENV
+from test_epicycle import EPC
+from test_epicycle import ROOT
+from test_epicycle import git
+from test_epicycle import run
 
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import hooks, workspace  # noqa: E402
+from epicycle import hooks  # noqa: E402
+from epicycle import workspace  # noqa: E402
 
 UPSTREAM = "https://github.com/up/lib.git"
 FORK = "https://github.com/alice/lib.git"
@@ -57,8 +58,6 @@ class RepoAddTest(unittest.TestCase):
         self.ws = self.outside / "ws"
 
     def remote(self, name, pinned=True, config=None):
-        """A bare remote of a project name on main; pinned, holding an epicycle.json pinning v0.9.0;
-        config, holding that epicycle.json in its place."""
         source = self.dir / f"{name}-source"
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
         if pinned or config is not None:
@@ -79,7 +78,6 @@ class RepoAddTest(unittest.TestCase):
         return result
 
     def workspace(self, *names):
-        """A workspace cloned from the remote of names[0], with each other name added."""
         self.epc("clone", self.remote(names[0]), "--dir", "ws", cwd=self.outside)
         for name in names[1:]:
             self.epc("repo", "add", self.remote(name), cwd=self.ws)
@@ -269,8 +267,6 @@ class RepoAddTest(unittest.TestCase):
 
 
 class ForkTest(unittest.TestCase):
-    """epc repo add --fork of up/lib, whose fork alice/lib the user holds or the host makes."""
-
     setUp_plain = RepoAddTest.setUp
     remote = RepoAddTest.remote
     epc = RepoAddTest.epc
@@ -292,18 +288,14 @@ class ForkTest(unittest.TestCase):
         self.workspace("app")
 
     def held_fork(self, issues=True, unserved=0, name="alice/lib"):
-        """The user's fork name of up/lib on the host, made long ago, its issues on where issues, its
-        default branch answering the first unserved GETs 404."""
         self.host.repo(name, parent="up/lib")
         self.host.answers[f"/repos/{name}"].update(has_issues=issues, created_at="2020-01-01T00:00:00Z")
         self.host.served(name, unserved)
 
     def read(self, name):
-        """The URL git reads for the GitHub repo name: insteadOf's folder in place of github.com."""
         return f"{self.github}/{name}.git"
 
     def with_app(self, installed):
-        """The agents' app on the host, installed on the repos of installed, named by the environment."""
         self.host.app(installed=installed)
         self.env.update(self.host.app_env())
 

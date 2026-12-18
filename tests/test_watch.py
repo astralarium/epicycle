@@ -18,35 +18,31 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT / "lib"))
 from hoststub import HostStub  # noqa: E402
 from test_epicycle import git_reporting  # noqa: E402
-from test_tracking import ENV, epc_env  # noqa: E402
-from epicycle import agent, provider, watch  # noqa: E402
+from test_tracking import ENV  # noqa: E402
+from test_tracking import epc_env  # noqa: E402
+from epicycle import agent  # noqa: E402
+from epicycle import provider  # noqa: E402
+from epicycle import watch  # noqa: E402
 
 REPO, LIB = "owner/repo", "owner/lib"
-# The agents' bot of the app WatchTest.app serves.
 BOT = "agents[bot]"
-# The bot of another orchestrator's app, alice's.
 PEER = "peer[bot]"
-# Git's settings for the repos a test builds, with the tests' identity.
 GIT_ENV = {"GIT_CONFIG_GLOBAL": str(ROOT / "tests" / "fixtures" / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.invalid",
            "GIT_COMMITTER_NAME": "test", "GIT_COMMITTER_EMAIL": "test@example.invalid"}
-# The host's time at the start.
 T0 = "2026-03-01T12:00:00Z"
 
 
 def at(minutes, start=T0):
-    """The host's time minutes after start."""
     return (datetime.datetime.strptime(start, "%Y-%m-%dT%H:%M:%SZ") + datetime.timedelta(minutes=minutes)).strftime(
         "%Y-%m-%dT%H:%M:%SZ")
 
 
 def epoch(stamp):
-    """The epoch seconds of a time in the host's format."""
     return datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc).timestamp()
 
 
 def owned(login):
-    """A feature issue's body, its Owner line naming login."""
     return f"- Owner: `{login}`\n\n## Tasks\n"
 
 
@@ -70,16 +66,13 @@ class WatchTest(unittest.TestCase):
             self.host.permission(repo, "mallory", "read")
 
     def workspace(self, **origins):
-        """The workspace's epicycle.json: name -> owner/repo on GitHub, or a whole URL."""
         (self.ws / "epicycle.json").write_text(json.dumps({"repos": {
             name: {"remotes": {"origin": repo if "://" in repo else f"https://github.com/{repo}.git"}}
             for name, repo in origins.items()}}))
 
     def watch(self, *steps, prs=(), repo=None, since=None, polls=3, synced=None):
-        """Runs epc watch at the workspace's root, its current directory: each wait moves the host's
-        clock 30 s on, runs the next of steps, then moves it 30 s more; polls more waits end a quiet
-        watch; synced(cwd, out) stands for epc sync, by default recording cwd in self.synced.
-        (the status, stdout's lines, or None for a watch still waiting, stderr)."""
+        """Returns (the status, stdout's lines or None for a watch still waiting, stderr).
+        synced(cwd, out) stands for epc sync, by default recording cwd in self.synced."""
         out, err, waits, start = io.StringIO(), io.StringIO(), [], self.host.now
 
         def record(cwd, out):
@@ -108,7 +101,6 @@ class WatchTest(unittest.TestCase):
         return status, out.getvalue().splitlines(), err.getvalue()
 
     def changes(self, *steps, **options):
-        """The lines of a watch that exits 0, its last line, since <time>, left out."""
         status, lines, err = self.watch(*steps, **options)
         self.assertIsNotNone(lines, "the watch kept waiting")
         self.assertEqual(status, 0, err)
@@ -176,8 +168,6 @@ class WatchTest(unittest.TestCase):
                               env={**ENV, **GIT_ENV}).stdout.strip()
 
     def behind(self):
-        """A primary checkout, main/repo, one commit behind origin's main, and PR 3 whose merge the
-        watch reports; the epc sync of the merge, writing its output to the StringIO it holds."""
         self.git("init", "-q", "--bare", "-b", "main", "repo.git")
         self.git("clone", "-q", str(self.ws / "repo.git"), "source")
         self.git("commit", "-q", "--allow-empty", "-m", "start", cwd=self.ws / "source")
@@ -553,7 +543,6 @@ class WatchTest(unittest.TestCase):
         self.assertWaits(since=at(2))
 
     def between_the_reads(self, change):
-        """A watch of both repos, change made to owner/lib#2 between the reads of the two; its lines."""
         self.workspace(repo=REPO, lib=LIB)
 
         def made():
@@ -663,8 +652,6 @@ class WatchTest(unittest.TestCase):
 
     @contextlib.contextmanager
     def app(self):
-        """The agents' app, its bot BOT, owned by alice and installed on REPO; its tokens timed by the
-        host's clock."""
         self.host.app(installed=[REPO])
         with mock.patch.dict(os.environ, self.host.app_env()), \
                 mock.patch.object(agent.time, "time", lambda: epoch(self.host.now)):
@@ -829,7 +816,6 @@ class WatchTest(unittest.TestCase):
                                                    "owner/repo#1 issue closed: comment by helper[bot] (core)"])
 
     def peer(self):
-        """The bot PEER of another of alice's apps."""
         self.host.bot_app("peer", "alice", number=3)
 
     def test_epc_watch_reports_another_bots_comment_on_a_feature_issue_whose_owner_line_names_the_agents_bot(self):
@@ -1076,8 +1062,6 @@ class WatchTest(unittest.TestCase):
             self.assertWaits(lambda: self.host.edit(REPO, 1, body=owned(PEER), editor=BOT), prs=("3",), repo=REPO)
 
     def peer_push(self, number, sha, author=PEER):
-        """PEER's push of sha as PR number's head, its commit by author, alice the committer, its build
-        check running."""
         self.host.push(REPO, number, sha, PEER)
         self.host.answers[f"/repos/{REPO}/commits/{sha}"].update(
             author={"login": author} if author else None, committer={"login": "alice"})

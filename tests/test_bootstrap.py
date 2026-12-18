@@ -1,12 +1,7 @@
 """The installed epc command (packaging/epicycle_bootstrap.py) and its package.
 
-The fixture kit is a git repository whose bin/epc is a stub printing the kit's lib/release
-and its arguments (tests/fixtures/bootstrap/epc), tagged v0.9.0 and v0.10.0 (as strings, v0.10.0 sorts first), served by a local
-bare remote and by file:// archives; the launcher runs it in throwaway workspaces. The package tests build in a throwaway repository tagged as
-a release and install into fresh virtual environments, offline, the editable install from a
-throwaway checkout with this Python's build tools. They run under KIT_PACKAGE_TESTS
-(`./check --full` sets it) and need build, setuptools and setuptools-scm in the Python running
-them, failing without them; otherwise they skip.
+Environment: KIT_PACKAGE_TESTS (`./check --full` sets it) runs the package tests, which need
+build, setuptools and setuptools-scm in this Python and fail without them; otherwise they skip.
 """
 
 import importlib.metadata
@@ -20,16 +15,20 @@ import tarfile
 import tempfile
 import threading
 import unittest
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler
+from http.server import HTTPServer
 from pathlib import Path
 
-from test_epicycle import ENV, FIXTURES, ROOT, git, run
+from test_epicycle import ENV
+from test_epicycle import FIXTURES
+from test_epicycle import ROOT
+from test_epicycle import git
+from test_epicycle import run
 from test_layout import off_layout_worktrees
 
 BOOTSTRAP = ROOT / "packaging" / "epicycle_bootstrap.py"
 STUB = FIXTURES / "bootstrap" / "epc"
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
-# The kit files the package builds from.
 PACKAGE_FILES = ("pyproject.toml", "MANIFEST.in", "packaging", "lib", "README.md", "LICENSE")
 # The kit modules the package ships, under lib/: the launcher's, which read leniently and
 # leave the config's schema to the kit that runs.
@@ -46,7 +45,6 @@ BUILD_OUTPUT = ("__pycache__", "build", "dist", "*.egg-info")
 
 
 def copy_package_files(root, source):
-    """Copies PACKAGE_FILES from root into source, leaving out ignored build output."""
     for name in PACKAGE_FILES:
         if (root / name).is_dir():
             shutil.copytree(root / name, source / name, symlinks=True,
@@ -69,7 +67,6 @@ def missing_build_tools():
 
 
 def build_tools_path():
-    """A PYTHONPATH holding this Python's setuptools and setuptools-scm, their requirements beside them."""
     return os.pathsep.join(dict.fromkeys(str(importlib.metadata.distribution(name).locate_file(""))
                                          for name in ("setuptools", "setuptools-scm")))
 
@@ -102,8 +99,9 @@ def tearDownModule():
 
 
 def checkout(path, *, pin=None, kit=None):
-    """A git checkout at path on main with a commit; pin (version, commit) writes its epicycle.json;
-    kit makes it a checkout of the kit, its bin/epc the stub and its lib/release kit."""
+    """pin (version, commit) writes its epicycle.json;
+    kit makes it a checkout of the kit, its bin/epc the stub and its lib/release kit.
+    """
     path.mkdir(parents=True)
     run("git", "init", "-q", "-b", "main", path, cwd=path)
     if pin:
@@ -122,9 +120,7 @@ def checkout(path, *, pin=None, kit=None):
 
 
 def workspace(root, version, commit=None, **primary):
-    """A one-repo workspace at root pinned at version: its primary app at main/app, holding
-    primary's checkout() options, with a feature worktree feat-data/app and a task worktree
-    .tasks/feat-data/1.1/app."""
+    """A one-repo workspace at root pinned at version, holding primary's checkout() options."""
     pin = {"version": version, **({"commit": commit} if commit else {})}
     root.mkdir(parents=True)
     (root / "epicycle.json").write_text(json.dumps(
@@ -137,7 +133,6 @@ def workspace(root, version, commit=None, **primary):
 
 
 class BootstrapTest(unittest.TestCase):
-    """A temporary directory per test, served the fixture kit's releases."""
 
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp(dir=TMP)).resolve()
@@ -147,7 +142,6 @@ class BootstrapTest(unittest.TestCase):
         self.outside.mkdir()
 
     def offline(self):
-        """Serves no remote, archive or cache from here on."""
         self.env.update(EPICYCLE_REMOTE=str(self.dir / "absent.git"), EPICYCLE_CACHE=str(self.dir / "empty-cache"),
                         EPICYCLE_ARCHIVE=f"file://{self.dir}/absent/{{commit}}.tar.gz")
 
@@ -424,8 +418,7 @@ class PackageSourceTest(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("KIT_PACKAGE_TESTS"), "./check --full runs the package tests")
 class PackageTest(unittest.TestCase):
-    """The package built once, as the release workflow builds it, from a throwaway repository
-    tagged VERSION."""
+    """The package built once, as the release workflow builds it."""
 
     VERSION = "1.2.3"
 
@@ -452,7 +445,6 @@ class PackageTest(unittest.TestCase):
         cls.venvs = 0
 
     def venv(self, *requirements):
-        """A fresh virtual environment with requirements installed from the built package alone."""
         type(self).venvs += 1
         path = self.dir / f"venv-{self.venvs}"
         run(sys.executable, "-m", "venv", path, cwd=self.dir)
@@ -472,8 +464,6 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(result.stdout, "working tree doctor\n")
 
     def editable(self):
-        """A throwaway checkout of the package files and a fresh virtual environment holding its
-        editable install, built with this Python's build tools."""
         type(self).venvs += 1
         source, venv = self.dir / f"checkout-{self.venvs}", self.dir / f"venv-{self.venvs}"
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
@@ -487,7 +477,6 @@ class PackageTest(unittest.TestCase):
         return source, venv
 
     def epc_module(self, venv, module):
-        """The file module resolves to in the interpreter of venv's epc."""
         python = (venv / "bin" / "epc").read_text().splitlines()[0][len("#!"):]
         found = run(python, "-c", f"import {module} as m; print(m.__file__)", cwd=self.dir, env=ENV).stdout
         return Path(found.strip()).resolve()

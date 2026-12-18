@@ -1,32 +1,17 @@
-"""The agent guard's rules: a table of the git and gh mistakes of an agent that the git hooks
-cannot see (`epc guard`).
-
-A command's target is its checkout: a literal `cd`, `pushd` or `git -C` ahead of it, else the
-session's directory. `--git-dir`, `--work-tree`, a `GIT_DIR=` or `GIT_WORK_TREE=` prefix (`env`
-included) and a variable leave it unresolved. A directory a `git init` earlier in the same command
-creates, `git init <dir>` or a bare `git init` in its target, is outside the layout. A target
-outside every workspace passes, but for a linked worktree of a workspace's repo; an unresolved
-target takes the every-checkout rules. A workspace whose `epicycle.json` fails sits outside every
-workspace, with a warning. The layout names a checkout's kind from its place and its peer lock,
-read as files. A command carrying `-h` or `--help` passes; text the shell refuses to run (an
-unclosed quote) passes. Each block is one line: the command, what it does, the kind of checkout
-found, and its fix. In a workspace whose agents have no app, a `gh` write blocks: a GraphQL
-mutation, a `gh api` request besides a GET, a subcommand of GH_WRITES. `epc agent setup`,
-`epc doctor --fix`, `epc repo add --fork` and `epc clone --fork`, the user's, block everywhere.
-Scope: an agent's mistakes; a command written to get around the guard is out of scope, and the
-remote's ruleset and PR review are the backstop.
-"""
+"""The agent guard's rules: the git and gh mistakes of an agent that the git hooks cannot see."""
 
 import json
 import os
 import re
 import sys
 from pathlib import Path
-from typing import Callable, NamedTuple, Optional, Union
+from typing import Callable
+from typing import NamedTuple
+from typing import Optional
+from typing import Union
 
 from . import layout
 
-# Where a rule applies.
 EVERY = "every checkout"
 # Every checkout, where the guard resolves the target: a scratch repo of its own passes.
 RESOLVED = "every resolved checkout"
@@ -36,7 +21,6 @@ FAST_FORWARD = "the primary checkout, feature worktrees and peers"
 # a target the guard cannot resolve.
 OTHER = "other"
 UNRESOLVED = "unresolved"
-# The layout's kinds of checkout that move only by fast-forward.
 FAST_FORWARD_KINDS = {"primary", "feature", "peer"}
 LAYOUT_KINDS = FAST_FORWARD_KINDS | {"task"}
 KIND_NAMES = {"primary": "the primary checkout", "feature": "a feature worktree", "peer": "a peer",
@@ -47,12 +31,11 @@ OTHERWISE = ""
 
 
 class Rule(NamedTuple):
-    """Blocks `command` in `where` carrying one of `words` (an option, else its first argument), or
-    every form of it where `words` is empty; with `match`, only where it names the form."""
+    """Blocks `command` in `where` carrying one of `words` (an option, else its first argument),
+    or every form of it where `words` is empty; with `match`, only where it names the form."""
     command: str
     words: tuple
     where: str
-    # What the command does.
     reason: str
     # The fix: a text, or one per kind of checkout with OTHERWISE for the rest.
     fix: Union[str, dict]
@@ -66,7 +49,6 @@ class Rule(NamedTuple):
 
 
 def options_named(found, names):
-    """The first option of `found` among `names`, or None."""
     return next((option for option, _ in found if option in names), None)
 
 
@@ -76,8 +58,9 @@ def path_folder(found, arguments, target, checkouts):
 
 
 def changes_branch(found, arguments, target, checkouts):
-    """A `git checkout` carrying -b, -B, --orphan or --detach, or one argument, no `--`, naming no
-    existing path from the target; `-p` and `--patch` leave the branch."""
+    """A `git checkout` carrying -b, -B, --orphan or --detach,
+    or one argument, no `--`, naming no existing path from the target;
+    `-p` and `--patch` leave the branch."""
     if options_named(found, ("-p", "--patch")):
         return None
     flag = options_named(found, ("-b", "-B", "--orphan", "--detach"))
@@ -95,7 +78,6 @@ COMMENT_FIELDS = {"comments", "reviews", "latestReviews"}
 
 
 def reads_comments(found, arguments, target, checkouts):
-    """`--comments` without `--json`, or a `--json` naming a field that holds comments."""
     fields = [field.strip() for option, value in found if option == "--json" for field in value.split(",")]
     if options_named(found, ("--json",)):
         return next((f"--json {field}" for field in fields if field in COMMENT_FIELDS), None)
@@ -103,7 +85,6 @@ def reads_comments(found, arguments, target, checkouts):
 
 
 def removes_checkout(found, arguments, target, checkouts):
-    """`git worktree remove --force` of a checkout of the layout, its path taken from the target."""
     flag = options_named(found, ("-f", "--force"))
     path = resolve(arguments[0], target) if flag and arguments else None
     if path is None or not os.path.isdir(path) or layout.checkout_root(path) != Path(path).resolve():
@@ -113,15 +94,15 @@ def removes_checkout(found, arguments, target, checkouts):
 
 
 def rebasing(found, arguments, target, checkouts):
-    """`git pull -r` or `--rebase`, but `--rebase=false`."""
     return next((option for option, value in found if option in ("-r", "--rebase") and value != "false"), None)
 
 
 def api_approval(found, arguments, target, checkouts):
-    """A `gh api` approval of a pull request, as the words naming it after `gh api`: a write to its
-    reviews or a review's events, without --input, whose fields hold event=APPROVE, any case; a
-    GraphQL mutation adding or submitting a review with the event APPROVE, inline, in the variable
-    its event names, or in a field `<variable>[event]`."""
+    """A `gh api` approval of a pull request, as the words naming it after `gh api`:
+    a write to its reviews or a review's events, without --input,
+    whose fields hold event=APPROVE, any case;
+    a GraphQL mutation adding or submitting a review with the event APPROVE,
+    inline, in the variable its event names, or in a field `<variable>[event]`."""
     if arguments[:1] == ["graphql"]:
         fields = api_fields(found)
         for query in api_mutations(found):
@@ -139,8 +120,8 @@ def api_approval(found, arguments, target, checkouts):
 
 
 def api_merge(found, arguments, target, checkouts):
-    """A `gh api` merge of a pull request, as the words naming it after `gh api`: a write to its
-    merge; a GraphQL mutation merging it or enabling its auto-merge."""
+    """A `gh api` merge of a pull request, as the words naming it after `gh api`:
+    a write to its merge; a GraphQL mutation merging it or enabling its auto-merge."""
     if arguments[:1] == ["graphql"]:
         mutations = [mutation for query in api_mutations(found) for mutation in MERGE_MUTATION.findall(query)]
         return f"graphql {mutations[0]}" if mutations else None
@@ -149,14 +130,11 @@ def api_merge(found, arguments, target, checkouts):
     return None if api_method(found) == "GET" else arguments[0]
 
 
-# Options asking for a command's help, which every rule passes.
 HELP = {"-h", "--help"}
-# Options acting on an operation under way.
 RESUME = ("--abort", "--continue", "--quit", "--skip", "--edit-todo", "--show-current-patch")
 # Options of `git am` resuming after a conflict, beside RESUME.
 AM_RESUME = ("--resolved", "-r", "--allow-empty", "--retry")
 DRY_RUN = ("--dry-run",)
-# A name free of variables and substitutions.
 LITERAL = re.compile(r"[^$`]+")
 TASK_FIX = "run `epc task start <task>`"
 DISCARD_FIX = "commit work in a task worktree: run `epc task start <task>`"
@@ -227,7 +205,6 @@ RULES = (
 
 
 class Options(NamedTuple):
-    """The options of a command that take a value."""
     # Short flags whose value is the rest of the cluster, else the next word.
     short: str = ""
     # Short flags whose optional value is the rest of the cluster.
@@ -330,13 +307,14 @@ class Unparseable(Exception):
 def scan(text, i=0, nested=False, commands=None):
     """Splits shell text from `i` into (text, is_operator) tokens; heredoc bodies drop out.
 
-    Quoted text and substitutions stay inside their word. Inside `$(`, stops after its closing
-    parenthesis. Returns the tokens and the index after the scanned text. Appends to `commands`
-    (token index, body) for each word that is a substitution reading as commands. Raises
-    Unparseable on an unclosed quote or substitution.
+    Quoted text and substitutions stay inside their word.
+    Inside `$(`, stops after its closing parenthesis.
+    Returns the tokens and the index after the scanned text.
+    Appends to `commands` (token index, body)
+    for each word that is a substitution reading as commands.
+    Raises Unparseable on an unclosed quote or substitution.
     """
     tokens, delimiters = [], []
-    # The word under way as parts, joined once it ends.
     word, shape = [], []
     state = {"in_word": False, "quoted": False, "delimiter": False}
 
@@ -439,8 +417,8 @@ def scan(text, i=0, nested=False, commands=None):
 def quoted(text, i, closer):
     """Reads `"…"` (closer `"`) or `$'…'` (closer `'`) text from `i`.
 
-    Returns the index after the closer, the text with substitutions as written, and its shape:
-    the text with each substitution as SUBSTITUTED.
+    Returns the index after the closer, the text with substitutions as written,
+    and its shape: the text with each substitution as SUBSTITUTED.
     """
     escapes = '"\\$`\n' if closer == '"' else None
     plain = PLAIN_QUOTED[closer]
@@ -510,7 +488,6 @@ def arithmetic(text, i):
 
 
 def heredoc_end(text, i, delimiters):
-    """The index after the bodies, starting at `i`, of the heredocs ending at `delimiters`."""
     for delimiter in delimiters:
         while i < len(text):
             end = text.find("\n", i)
@@ -522,8 +499,8 @@ def heredoc_end(text, i, delimiters):
 
 
 def simple_commands(tokens, commands):
-    """Yields (words, substitution bodies, operator after) per simple command; redirection targets
-    drop out, and the operator after the last command is ""."""
+    """Yields (words, substitution bodies, operator after) per simple command;
+    redirection targets drop out, and the operator after the last command is ""."""
     bodies = {}
     for index, body in commands:
         bodies.setdefault(index, []).append(body)
@@ -543,8 +520,8 @@ def simple_commands(tokens, commands):
 
 
 def command_words(words):
-    """(the words of the command a simple command runs, whether a GIT_DIR or GIT_WORK_TREE
-    assignment ahead of it moves git off its directory)."""
+    """(the words of the command a simple command runs,
+    whether a GIT_DIR or GIT_WORK_TREE assignment ahead of it moves git off its directory)."""
     placed = False
     while words:
         word = words[0]
@@ -594,8 +571,9 @@ def command_words(words):
 
 
 def read_options(args, options, first=False):
-    """(options, arguments) of `args`: each option as (name, value), a short cluster one pair per
-    flag, `--` as ("--", ""). With `first`, the arguments start at the first one, the words after it unread."""
+    """(options, arguments) of `args`: each option as (name, value),
+    a short cluster one pair per flag, `--` as ("--", "").
+    With `first`, the arguments start at the first one, the words after it unread."""
     found, arguments, i = [], [], 0
     while i < len(args):
         word, i = args[i], i + 1
@@ -636,7 +614,6 @@ def resolve(directory, base):
 
 
 def cd_target(args, here):
-    """The directory `cd <args>` run in `here` moves to; None where it cannot be resolved."""
     args = [word for word in args if word not in ("-L", "-P", "-e", "-@", "--")]
     if not args:
         return os.path.expanduser("~")
@@ -644,7 +621,6 @@ def cd_target(args, here):
 
 
 def shell_script(args):
-    """The script of `<shell> <args>` when its options hold -c, else None."""
     words = iter(args)
     for word in words:
         if word in SHELL_VALUE_OPTIONS:
@@ -664,9 +640,10 @@ def invocation(name, args, here):
     or None.
 
     The command is `<name> <subcommand>`, or `<name> <subcommand> <action>` where
-    SUBCOMMAND_OPTIONS names one (`git worktree add`); the options are (name, value) pairs; the next
-    word is the one right after the command; the target is the directory it acts on, None when
-    unknown. None too where an option ahead of the subcommand asks for help.
+    SUBCOMMAND_OPTIONS names one (`git worktree add`); the options are (name, value) pairs;
+    the next word is the one right after the command;
+    the target is the directory it acts on, None when unknown.
+    None too where an option ahead of the subcommand asks for help.
     """
     if name not in ("git", "gh"):
         return None
@@ -692,7 +669,6 @@ def invocation(name, args, here):
 
 
 def epc_command(args):
-    """The words of `epc <args>` after the launcher's --kit option."""
     words = iter(args)
     for word in words:
         if word == "--kit":
@@ -703,13 +679,12 @@ def epc_command(args):
 
 
 def agent_setup(args):
-    """Whether `epc <args>` runs epc agent setup."""
     return epc_command(args)[:2] == ["agent", "setup"]
 
 
 def user_fork(args):
-    """The command `epc <args>` runs where it takes the user's fork, `epc repo add --fork` or
-    `epc clone --fork`; None for another."""
+    """The command `epc <args>` runs where it takes the user's fork,
+    `epc repo add --fork` or `epc clone --fork`; None for another."""
     words = epc_command(args)
     options = words[:words.index("--")] if "--" in words else words
     for command in (["repo", "add"], ["clone"]):
@@ -719,34 +694,31 @@ def user_fork(args):
 
 
 def doctor_fix(args):
-    """Whether `epc <args>` runs epc doctor --fix."""
     words = epc_command(args)
     return words[:1] == ["doctor"] and "--fix" in words[1:]
 
 
 def gh_help(args):
-    """The options asking `gh <args>` for help: HELP, but --help alone for gh repo edit and gh repo create
-    (or new), whose -h is --homepage."""
+    """The options asking `gh <args>` for help: HELP,
+    but --help alone for gh repo edit and gh repo create (or new), whose -h is --homepage."""
     words = read_options(args, GH_OPTIONS, first=True)[1]
     action = read_options(words[1:], GH_OPTIONS, first=True)[1][:1]
     return {"--help"} if words[:1] == ["repo"] and action in (["edit"], ["create"], ["new"]) else HELP
 
 
 def api_fields(found):
-    """The fields of a `gh api` request, as (name, value)."""
     return [(value.partition("=")[0], value.partition("=")[2]) for option, value in found if option in FIELDS]
 
 
 def api_mutations(found):
-    """The queries of a `gh api graphql` request holding a mutation, their strings emptied and their
-    comments removed."""
+    """The queries of a `gh api graphql` request holding a mutation,
+    their strings emptied and their comments removed."""
     queries = (GRAPHQL_TEXT.sub(lambda text: "" if text.group().startswith("#") else '""', value)
                for name, value in api_fields(found) if name == "query")
     return [query for query in queries if MUTATION.search(query)]
 
 
 def api_method(found):
-    """The method of a `gh api` request, upper case: its -X, else POST with a field or --input, else GET."""
     method = next((value for option, value in reversed(found) if option in ("-X", "--method")), None)
     if method is not None:
         return method.upper()
@@ -754,7 +726,10 @@ def api_method(found):
 
 
 def gh_write(args):
-    """The form of `gh <args>` writing to the host, as the words naming it after gh; None for a read."""
+    """The form of `gh <args>` writing to the host, as the words naming it after gh;
+    None for a read.
+    A write: a GraphQL mutation, a `gh api` request besides a GET, a subcommand of GH_WRITES.
+    """
     arguments = read_options(args, GH_OPTIONS, first=True)[1]
     if not arguments or arguments[0] in GH_LOCAL:
         return None
@@ -774,16 +749,17 @@ def gh_write(args):
 
 
 class Checkouts:
-    """The kind of checkout per directory: the layout's primary, feature, peer or task; OTHER for
-    any other directory in a workspace and a linked worktree of a workspace's repo outside it;
-    UNRESOLVED for an unknown directory; None elsewhere: in and below a new repo a `git init` of
-    the command makes, and for a workspace whose epicycle.json is not valid, its error kept in
-    warnings. A `git init` of an existing checkout, or above one, leaves that checkout its kind.
+    """The kind of checkout per directory: the layout's primary, feature, peer or task;
+    OTHER for any other directory in a workspace
+    and a linked worktree of a workspace's repo outside it;
+    UNRESOLVED for an unknown directory;
+    None elsewhere: in and below a new repo a `git init` of the command makes,
+    and for a workspace whose epicycle.json is not valid, its error kept in warnings.
+    A `git init` of an existing checkout, or above one, leaves that checkout its kind.
     A directory not yet created takes the place of its nearest existing ancestor."""
 
     def __init__(self):
         self.cache = {}
-        # Each workspace config error read, once.
         self.warnings = []
         # The directories each `git init` earlier in the command makes a repo of.
         self.initialized = []
@@ -814,7 +790,6 @@ class Checkouts:
         return self.cache[str(found)]
 
     def app(self, directory):
-        """Whether the agents of the workspace holding directory have an app (epicycle.agent.has_app)."""
         if directory not in self.apps:
             from . import agent
             self.apps[directory] = agent.has_app(directory)
@@ -901,7 +876,11 @@ def judge(words, here, stack, checkouts):
 
 
 def check(command, cwd, checkouts=None):
-    """The reason to block `command` run in `cwd` (None when unknown), or None."""
+    """The reason to block `command` run in `cwd` (None when unknown), or None.
+    Text the shell refuses to run (an unclosed quote) passes.
+    Scope: an agent's mistakes; a command written to get around the guard is out of scope,
+    and the remote's ruleset and PR review are the backstop.
+    """
     checkouts = checkouts or Checkouts()
     commands = []
     try:
@@ -926,8 +905,6 @@ def check(command, cwd, checkouts=None):
             here, stack = scopes.pop()
     return None
 
-
-# --- the hook ---------------------------------------------------------------------------------
 
 NAME = "epc guard"
 WARNING = "{name}: {error}; the guard passes until the error is fixed"

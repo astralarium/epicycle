@@ -1,6 +1,4 @@
-"""epc doctor's read of each repo's settings on its code host and epc doctor --fix's changes,
-against a stub GitHub API on 127.0.0.1; the repo is test_epicycle's fixture consumer, the primary
-checkout of a one-repo workspace that passes epc doctor, its origin on GitHub."""
+"""epc doctor's read of each repo's settings on its code host, and epc doctor --fix's changes."""
 
 import json
 import os
@@ -15,7 +13,9 @@ import hoststub
 import test_epicycle
 from epicycle import provider
 from hoststub import HostStub
-from test_epicycle import EPC, KitTest, git
+from test_epicycle import EPC
+from test_epicycle import KitTest
+from test_epicycle import git
 
 REPO = "owner/consumer"
 SHA = "f" * 40
@@ -35,8 +35,6 @@ def tearDownModule():
 
 
 class HostCase(KitTest):
-    """The workspace and the stub host serving its repo."""
-
     def setUp(self):
         super().setUp()
         self.host = HostStub().__enter__()
@@ -49,8 +47,6 @@ class HostCase(KitTest):
         self.env = dict(self.env, **self.host.env())
 
     def doctor(self):
-        """The lines epc doctor prints about the repo's settings, after checking it passed, printed
-        nothing on stderr and wrote nothing."""
         run = self.epc(self.ws, "doctor")
         self.assertEqual(self.host.writes, [])
         self.assertEqual(run.stderr, "")
@@ -144,7 +140,6 @@ class SettingsTest(HostCase):
     SECRET_FIX = "move the secret to an environment deploying from main alone"
 
     def environment_secret(self, environment):
-        """The doctor line of the secret DEPLOY of environment."""
         return (f"epc doctor: main/consumer: {REPO}'s Actions secret DEPLOY of the environment {environment} is "
                 f"readable by a workflow on a branch or tag besides main; {self.SECRET_FIX}")
 
@@ -325,8 +320,7 @@ class SettingsTest(HostCase):
 
 
 def on_terminal(command, cwd, env, answer=None):
-    """(exit status, what the terminal shows, stderr) of command run with its standard input and output on a
-    pseudo-terminal, answer typed once it asks [y/N]."""
+    """Returns (exit status, what the terminal shows, stderr)."""
     main, terminal = pty.openpty()
     try:
         process = subprocess.Popen(command, cwd=cwd, env=env, stdin=terminal, stdout=terminal, stderr=subprocess.PIPE)
@@ -370,21 +364,18 @@ class DoctorFixTest(HostCase):
                   "the agent session\n")
 
     def fix(self, *args, answer=None, ok=True):
-        """epc doctor --fix run with args on a terminal, answer typed at its question."""
         command = [str(EPC), "doctor", "--fix", *args]
         run = subprocess.CompletedProcess(command, *on_terminal(command, self.ws, self.env, answer))
         self.assertEqual(run.returncode == 0, ok, run.stdout + run.stderr)
         return run
 
     def piped(self, *args, ok=True):
-        """epc doctor --fix run with args, its standard input and output no terminal."""
         run = subprocess.run([str(EPC), "doctor", "--fix", *args], cwd=self.ws, env=self.env, capture_output=True,
                              text=True, input="y\n", timeout=60)
         self.assertEqual(run.returncode == 0, ok, run.stdout + run.stderr)
         return run
 
     def differing(self, **fields):
-        """Settings that differ in two repo fields, the branch rules and a check, beside fields."""
         self.host.settings(REPO, reported=["test"], allow_squash_merge=True, allow_auto_merge=True,
                            protection=False, **fields)
         self.host.check_run(REPO, SHA, "lint")
@@ -530,7 +521,6 @@ class DoctorFixTest(HostCase):
     UPDATE = f"{REPO}'s main: update ruleset 0, agent limits, to require"
 
     def ruleset_write(self, name):
-        """The data written to the ruleset named name."""
         return next(data for _, data in self.host.writes if data.get("name") == name)
 
     def test_epc_doctor_fix_creates_the_default_branch_rules_where_the_agent_limits_ruleset_alone_gives_a_pull_request_rule(self):
@@ -690,7 +680,6 @@ class DoctorFixTest(HostCase):
         self.assertEqual(self.doctor(), [])
 
     def development_settings(self):
-        """DEVELOPMENT.md's Repository settings, on one line."""
         text = (test_epicycle.ROOT / "DEVELOPMENT.md").read_text()
         return " ".join(text.split("## Repository settings", 1)[1].split("\n## ", 1)[0].split())
 
@@ -857,8 +846,6 @@ class DoctorFixTest(HostCase):
                       self.development_settings())
 
     def unmanaged(self):
-        """Makes the repo unmanaged, its primary checkout's HEAD holding no epicycle.json, and rewrites
-        the harness."""
         primary = self.ws / "main" / "consumer"
         git("rm", "-q", "epicycle.json", cwd=primary)
         git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "chore: leave epicycle", cwd=primary)

@@ -16,50 +16,56 @@ Then open an agent session in a repo's clone, a folder of clones or an empty fol
 Use `epc setup` to set up this folder
 ```
 
-Setup makes that folder the workspace by default, adds the repos you name and adopts the
-epicycle workflow in those you pick.
+Setup makes that folder the workspace by default,
+adds the repos you name and adopts the epicycle workflow in those you pick.
 
-For a repo you contribute to through a fork, work in your fork: `epc clone --fork <url>` builds a
-workspace from your fork of the repo at `<url>`, and `epc repo add --fork <url>` adds it to a
-workspace. Each makes the fork where you hold none and lists `<url>` as its upstream. Run them
-yourself: they write to GitHub with your token, and the guard blocks agents.
+For a repo you contribute to through a fork, work in your fork:
+`epc clone --fork <url>` builds a workspace from your fork of the repo at `<url>`,
+and `epc repo add --fork <url>` adds it to a workspace.
+Each makes the fork where you hold none and lists `<url>` as its upstream.
+Run them yourself: they write to GitHub with your token, and the guard blocks agents.
 
 ## Usage
 
-Open sessions at the workspace folder and prompt the agent as normal. It uses the epicycle
-skills to plan epics, divide work into features, and develop them in cycles of implementation
-and review. Plans and progress are recorded as issues on the repo.
+Open sessions at the workspace folder and prompt the agent as normal.
+It uses the epicycle skills to plan epics, divide work into features,
+and develop them in cycles of implementation and review.
+Plans and progress are recorded as issues on the repo.
 
 Commits take the machine's check turn: a commit's check runs one at a time per user and machine,
-across workspaces, and a commit waiting for its turn prints the check it waits for. A lock that
-cannot be taken refuses the commit in one line naming the fix: allow writes to the lock folder,
-or set `EPICYCLE_CACHE` to a local folder. The lock folder is `lock/` of `$EPICYCLE_CACHE`, else
-of `${XDG_CACHE_HOME:-~/.cache}/epicycle`. The workspace lets the agents' sandboxes write it:
-its `.claude/settings.json` holds the folder under `sandbox.filesystem.allowWrite`, and its
-`.codex/config.toml` under `sandbox_workspace_write.writable_roots`. `epc doctor` reports a
-missing entry and a lock that refuses.
+across workspaces, and a commit waiting for its turn prints the check it waits for.
+A lock that cannot be taken refuses the commit in one line naming the fix:
+allow writes to the lock folder, or set `EPICYCLE_CACHE` to a local folder.
+The lock folder is `lock/` of `$EPICYCLE_CACHE`, else of `${XDG_CACHE_HOME:-~/.cache}/epicycle`.
+The workspace lets the agents' sandboxes write it:
+its `.claude/settings.json` holds the folder under `sandbox.filesystem.allowWrite`,
+and its `.codex/config.toml` under `sandbox_workspace_write.writable_roots`.
+`epc doctor` reports a missing entry and a lock that refuses.
 
 Pull requests show the state of work:
 
-- Draft PR, unassigned: agents are working; its Needs attention lists the questions they hold, each
-  with the default they work on;
+- Draft PR, unassigned: agents are working;
+  its Needs attention lists the questions they hold, each with the default they work on;
 - Ready PR, your review requested: ready to merge;
 - PR or issue assigned to you: something needs attention.
 
-Watch each repo on Participating and @mentions: GitHub then notifies you of each assignment and
-review request.
+Watch each repo on Participating and @mentions:
+GitHub then notifies you of each assignment and review request.
 
-Agents act on GitHub as your app, which `epc agent setup` creates: its bot authors their commits,
-issues, PRs and comments, you the commits' committer. Each other place running agents takes its
-own app:
+Agents act on GitHub as your app, which `epc agent setup` creates:
+its bot authors their commits, issues, PRs and comments, you the commits' committer.
+Each other place running agents takes its own app:
 
 - a second workspace: run `epc agent setup <name>` and follow what it prints;
-- a cloud environment: run `epc agent setup <name>` on your machine and give the environment
-  the secrets `EPICYCLE_APP`, the app's ID, and `EPICYCLE_APP_KEY`, its key's text.
+- a cloud environment:
+  run `epc agent setup <name>` on your machine and give the environment the secrets `EPICYCLE_APP`,
+  the app's ID, and `EPICYCLE_APP_KEY`, its key's text.
 
-A feature belongs to the place whose agent starts it. Where several places share an epic, tell the
-agents at each place which one leads it: the lead plans it. To move a feature, ask the agent at the
-new place to take it over; the agent at the first place then stops.
+A feature belongs to the place whose agent starts it.
+Where several places share an epic, tell the agents at each place
+which one leads it: the lead plans it.
+To move a feature, ask the agent at the new place to take it over;
+the agent at the first place then stops.
 
 Workspace folder structure:
 
@@ -72,9 +78,9 @@ Workspace folder structure:
   .notes/                                  local notes, untracked
 ```
 
-Under the repository settings `epc doctor --fix` applies, approve and merge each PR your app
-opened. Approve a stacked PR once its base merged and the PR took the default branch. Merge your own
-PRs through the merge box's bypass or `gh pr merge --merge`.
+Under the repository settings `epc doctor --fix` applies, approve and merge each PR your app opened.
+Approve a stacked PR once its base merged and the PR took the default branch.
+Merge your own PRs through the merge box's bypass or `gh pr merge --merge`.
 
 ## Commands
 

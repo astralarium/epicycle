@@ -1,8 +1,4 @@
-"""A checkout's and a workspace's `epicycle.json`, and the commands each checkout runs.
-
-Holds the schema of both configs' fields (described in the `bin/epc` header); the kit refuses
-a config that breaks it.
-"""
+"""A checkout's and a workspace's `epicycle.json`, and the commands each checkout runs."""
 
 import json
 import os
@@ -21,7 +17,7 @@ HOOK_GIT_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_
 
 
 class ConfigError(Exception):
-    """The checkout or its config cannot serve the request; the message says why."""
+    """The message is the user-facing reason; the command exits 1."""
 
 
 # The oldest git the kit runs on; DEVELOPMENT.md, Setup, states why.
@@ -29,8 +25,8 @@ GIT_FLOOR = (2, 39)
 
 
 def git_problem():
-    """Why the git on PATH falls short of GIT_FLOOR; None where it meets it or its version reads
-    as no MAJOR.MINOR."""
+    """Why the git on PATH falls short of GIT_FLOOR;
+    None where it meets it or its version reads as no MAJOR.MINOR."""
     import subprocess
     floor = ".".join(map(str, GIT_FLOOR))
     try:
@@ -44,15 +40,15 @@ def git_problem():
 
 
 def require_git():
-    """Refuses a git on PATH below GIT_FLOOR."""
     problem = git_problem()
     if problem:
         raise ConfigError(problem)
 
 
 def bare_args(cwd):
-    """["--git-dir=<cwd>"] where cwd is a git dir itself, a bare repo, which git reads under
-    safe.bareRepository=explicit through --git-dir alone; [] for any other folder."""
+    """["--git-dir=<cwd>"] where cwd is a git dir itself, a bare repo,
+    which git reads under safe.bareRepository=explicit through --git-dir alone;
+    [] for any other folder."""
     folder = Path(cwd)
     if (folder / "HEAD").is_file() and (folder / "objects").is_dir() and not (folder / ".git").exists():
         return [f"--git-dir={folder}"]
@@ -60,12 +56,10 @@ def bare_args(cwd):
 
 
 def project_env():
-    """The environment for a subprocess: os.environ less the hook's git variables and EPICYCLE_SETUP."""
     return {k: v for k, v in os.environ.items() if k not in HOOK_GIT_VARIABLES and k != IN_SETUP}
 
 
 def checkout_root(cwd=None):
-    """The root of the git checkout holding cwd (default: the current directory)."""
     root = layout.checkout_root(Path(cwd or os.getcwd()))
     if root is None:
         raise ConfigError("not inside a git checkout")
@@ -88,14 +82,12 @@ GROUPS = {
 
 
 def field_problems(label, value, required):
-    """A command field's problems: missing where required, or not a non-empty string."""
     if value is None:
         return [f"{label} is required"] if required else []
     return [] if non_empty(value) else [f"{label} must be a non-empty string"]
 
 
 def group_problems(data, prefix=""):
-    """Each way the check and checkout groups break their schema; labels open with prefix."""
     out = []
     check = data.get("check")
     if check is not None and not non_empty(check) and not isinstance(check, dict):
@@ -115,7 +107,6 @@ def group_problems(data, prefix=""):
 
 
 def problems(data):
-    """Each way the parsed config breaks the schema: unknown fields, check and checkout."""
     known = (*PIN, *GROUPS)
     out = [f"unknown field {key!r}; {CONFIG} holds {', '.join(known)}" for key in data if key not in known]
     return out + group_problems(data)
@@ -133,7 +124,6 @@ IN_SETUP = "EPICYCLE_SETUP"
 
 
 def warn_no_check(prefix, repo, root):
-    """Prints the no-check warning of repo at root to stderr after prefix, unless under epc setup."""
     if os.environ.get(IN_SETUP) != "1":
         print(f"{prefix}: warning: {no_check(repo, root)}", file=sys.stderr)
 
@@ -162,7 +152,6 @@ class Pairs(dict):
 
 
 def read(root):
-    """The config's text and its parsed JSON, each object a Pairs."""
     path = Path(root) / CONFIG
     if not path.is_file():
         raise ConfigError(f"{CONFIG} is missing at {root}")
@@ -174,7 +163,6 @@ def read(root):
 
 
 def parse(text):
-    """The parsed JSON of a config's text, each object a Pairs."""
     try:
         return json.loads(text, object_pairs_hook=Pairs)
     except ValueError as error:
@@ -196,19 +184,15 @@ def load(root):
 
 
 def loads(text):
-    """The Config of a config's text."""
     return Config(as_object(parse(text)))
 
 
-# The workspace config's fields: repos, name -> entry, the workspace's pin, agent (its agents' app) and models (its model overrides).
 WORKSPACE_FIELDS = ("repos", *PIN, "agent", "models")
-# An agents' app entry: app, its ID; key, its private key's path.
 AGENT_FIELDS = ("app", "key")
 AGENT_SHAPE = '{"app": <ID>, "key": <path>}'
 
 
 def agent_problems(entry, prefix="agent."):
-    """Each way an agents' app entry breaks its schema; labels open with prefix."""
     if not isinstance(entry, dict):
         label = prefix.rstrip(".") or "the agents' app"
         return [f"{label} must be an object: {AGENT_SHAPE}"]
@@ -224,8 +208,8 @@ def agent_problems(entry, prefix="agent."):
     return out + field_problems(f"{prefix}key", entry.get("key"), False)
 
 
-# A repos entry: remotes, remote name -> URL, origin required; check and checkout for a repo
-# without its own config.
+# A repos entry: remotes, remote name -> URL, origin required;
+# check and checkout for a repo without its own config.
 REPO_FIELDS = ("remotes", *GROUPS)
 # The remote naming the repo origin forks.
 UPSTREAM = "upstream"
@@ -239,7 +223,6 @@ def names_repo_folder(name):
 
 
 def origin(entry):
-    """The origin URL of a repos entry."""
     return entry["remotes"]["origin"]
 
 
@@ -249,7 +232,6 @@ def upstream(entry):
 
 
 def repo_problems(name, entry):
-    """Each way a repos entry breaks its schema: its name, its fields, its remotes and groups."""
     if not names_repo_folder(name):
         return [f"repos holds {name!r}, which names no repo folder: {REPO_NAME_RULE}"]
     if not isinstance(entry, dict):
@@ -267,7 +249,6 @@ def repo_problems(name, entry):
 
 
 def shared_problems(repos):
-    """Each pair of repos two entries cannot both hold: names equal ignoring case, one origin."""
     out, names, origins = [], {}, {}
     for name, entry in repos.items():
         twin = names.setdefault(name.lower(), name)
@@ -290,8 +271,6 @@ MODELS_SHAPE = '{"claude": {"lg": "<model>"}}'
 
 
 def models_problems(entry, prefix="models"):
-    """Each way a models field breaks its schema: an object of the harnesses claude and codex, each an
-    object of sizes sm, md, lg and xl, each a model name with no whitespace."""
     if not isinstance(entry, dict):
         return [f"{prefix} must be an object of harness to size to model: {MODELS_SHAPE}"]
     out = []
@@ -311,14 +290,11 @@ def models_problems(entry, prefix="models"):
 
 
 def resolved_models(harness, data):
-    """The model table of harness, size -> model in scale order: its built-in table, each override of the
-    workspace config data in place of its size's model."""
     found = {**BUILT_IN_MODELS.get(harness, {}), **((data.get("models") or {}).get(harness) or {})}
     return {size: found[size] for size in SIZES if size in found}
 
 
 def workspace_problems(data):
-    """Each way the parsed workspace config breaks its schema."""
     out = [f"unknown field {key!r}; the workspace's {CONFIG} holds {', '.join(WORKSPACE_FIELDS)}"
            for key in data if key not in WORKSPACE_FIELDS]
     for key in PIN:
@@ -342,7 +318,6 @@ def workspace_problems(data):
 
 
 def load_workspace(root):
-    """The layout.Workspace at root, its config checked against the schema."""
     data = read_object(root)
     found = workspace_problems(data)
     if found:
@@ -352,8 +327,6 @@ def load_workspace(root):
 
 
 def checkout_commands(workspace, repo, root):
-    """The Config a checkout of repo at root runs: its own epicycle.json, else the workspace's
-    entry for repo."""
     if (Path(root) / CONFIG).is_file():
         return load(root)
     if repo not in workspace.repos:
@@ -363,7 +336,6 @@ def checkout_commands(workspace, repo, root):
 
 
 def nesting(text, at):
-    """How many JSON objects and arrays enclose position at of text, strings aside."""
     depth, quoted, escaped = 0, False, False
     for char in text[:at]:
         if quoted:

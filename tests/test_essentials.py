@@ -1,5 +1,4 @@
-"""The essentials for use: the README's sections, the command summaries of bare epc and the README, the
-bin/epc header as each command's -h, and refusals of one line."""
+"""The README's sections, the command summaries, the bin/epc header as each command's -h."""
 
 import re
 import shutil
@@ -9,7 +8,9 @@ import unittest
 from pathlib import Path
 
 import test_epicycle
-from test_epicycle import EPC, ROOT, KitTest
+from test_epicycle import EPC
+from test_epicycle import ROOT
+from test_epicycle import KitTest
 
 sys.path.insert(0, str(ROOT / "lib"))
 from epicycle import config  # noqa: E402
@@ -43,7 +44,6 @@ def tearDownModule():
 
 
 def header():
-    """The docstring opening bin/epc."""
     text = EPC.read_text(encoding="utf-8")
     start = text.index('"""')
     return text[start + 3:text.index('"""', start + 3)]
@@ -75,7 +75,6 @@ def readme_rows():
 
 
 def config_fields():
-    """Each field of a checkout's and a workspace's config, alone and as a dotted path."""
     fields = {*config.PIN, *config.WORKSPACE_FIELDS, *config.REPO_FIELDS}
     for group, keys in config.GROUPS.items():
         fields |= {group, *keys, *(f"{group}.{key}" for key in keys)}
@@ -83,13 +82,11 @@ def config_fields():
 
 
 def names(text, word):
-    """text names word as a whole token."""
     return re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(word), text) is not None
 
 
 def field_table(opening):
-    """The fields of the header's config table in the paragraph opening with opening, each nested
-    field as a dotted path from the field above it."""
+    """Each nested field is a dotted path from the field above it."""
     paragraph, = [p for p in header().split("\n\n") if p.startswith(opening)]
     fields, parents = set(), {}
     for line in paragraph.splitlines()[1:]:
@@ -520,7 +517,6 @@ class EssentialsTest(KitTest):
 
 
 class UnmanagedTermTest(unittest.TestCase):
-    """The kit's name for a repo whose default branch holds no epicycle.json."""
 
     def test_no_file_of_bin_lib_skills_blocks_agents_tests_or_the_docs_names_a_guest(self):
         word = "gu" + "est"
@@ -536,7 +532,6 @@ class UnmanagedTermTest(unittest.TestCase):
 
 
 class OldestPythonTest(unittest.TestCase):
-    """The kit's Python sources against each Python before 3.12 on the PATH."""
 
     def test_every_python_source_of_the_kit_parses_under_each_python_from_3_9_to_3_11_on_the_path(self):
         tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()

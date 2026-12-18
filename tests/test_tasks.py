@@ -1,6 +1,4 @@
-"""epc task add, edit, block, unblock, start, finish, cancel and view (bin/epc,
-lib/epicycle/tasks.py), and epc worktree remove of a task: a task's line and section on its feature issue and its task
-worktree, against a stub GitHub API on 127.0.0.1."""
+"""epc task add, edit, block, unblock, start, finish, cancel and view, and worktree remove."""
 
 import json
 import shlex
@@ -10,7 +8,11 @@ import sys
 import unittest
 
 from test_review import FINDINGS
-from test_tracking import ENV, REPO, ROOT, HostCase, git
+from test_tracking import ENV
+from test_tracking import REPO
+from test_tracking import ROOT
+from test_tracking import HostCase
+from test_tracking import git
 
 ISSUE = f"/repos/{REPO}/issues/12"
 COMMIT = "0123456789ab"
@@ -24,7 +26,6 @@ PATCH_FIX = ("where repo#0.1 landed, run `epc plan add <epic> --pr <pr>`; else r
 
 class TaskCase(HostCase):
     def feature(self, body=BODY):
-        """A workspace of repo whose feature issue 12, of feat/x, holds body."""
         self.workspace("repo")
         self.feature_issue(body=body, number=12)
 
@@ -42,7 +43,6 @@ class TaskCase(HostCase):
         self.assertEqual([path for path, _ in self.host.writes if path == ISSUE], [])
 
     def finish_patch(self, branch, message, *args, ok=True):
-        """Lands the patch's task repo#0.1 of branch, its PR's sections PATCH_SECTIONS."""
         return self.epc("task", "finish", "repo#0.1", branch, "-m", message, "--file",
                         self.section("sections.md", PATCH_SECTIONS), *args, ok=ok)
 
@@ -267,7 +267,6 @@ DOWN = {"EPICYCLE_GITHUB_API": "http://127.0.0.1:1"}
 
 class TaskStartCase(TaskCase):
     def started(self, body=BODY):
-        """The workspace of feature(body) holding the feature worktree of feat/x."""
         self.feature(body)
         self.epc("worktree", "add", "feat/x")
         return self.ws / "feat-x" / "repo"
@@ -449,8 +448,6 @@ OWNED_ELSEWHERE = ("feat/x is owned by other[bot], its feature issue's Owner lin
 
 
 class TaskTakeTest(TaskStartCase):
-    """epc task start against the feature's Owner line and a task In progress in another workspace."""
-
     def setUp(self):
         super().setUp()
         self.host.app(installed=True)
@@ -459,7 +456,6 @@ class TaskTakeTest(TaskStartCase):
         return self.epc("task", "start", *args, ok=ok, env=self.host.app_env() if app else None)
 
     def held(self, body):
-        """The feature worktree of feat/x, its issue then holding body."""
         feature = self.started()
         self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature", body=body)
         return feature
@@ -566,8 +562,7 @@ class TaskTakeTest(TaskStartCase):
         self.assertEqual(self.body(ISSUE), STARTED)
 
     def taken(self, off_branch):
-        """repo#12.2 taken after a round recorded to a head absent here, else to a commit off its task branch, then
-        given a commit; (its task branch's start, its head)."""
+        """Returns (its task branch's start, its head)."""
         feature = self.held(BODY.replace("Second: Planned", "Second: Review 1 (`task/feat/x/repo-12.2`)"))
         start = git("rev-parse", "feat/x", cwd=feature)
         reviewed = git("commit-tree", "-p", start, "-m", "off", f"{start}^{{tree}}", cwd=feature) if off_branch \
@@ -680,8 +675,6 @@ class TaskFinishTest(TaskStartCase):
 
 
 class PatchFeatureTest(TaskStartCase):
-    """The patch fix/y, its task repo#0.1 started and holding a commit, beside epic 33."""
-
     def setUp(self):
         super().setUp()
         self.feature()
@@ -817,8 +810,7 @@ class PatchFeatureTest(TaskStartCase):
         self.refused("block", "repo#0.1", "30", said=said)
 
     def converted(self, branch="fix/y"):
-        """branch's patch task landed, its PR opened and given a feature issue by epc plan add --pr; (the
-        PR, the issue)."""
+        """Returns (the PR, the issue)."""
         self.finish_patch(branch, "fix: y")
         pull = max(self.host.pulls[REPO])
         self.host.pulls[REPO][pull]["head"]["sha"] = git("rev-parse", branch, cwd=self.ws / "main" / "repo")
@@ -874,7 +866,6 @@ CANCELLED = BODY.replace("- [ ] repo#12.2 Second: Planned", "- ~~repo#12.2 Secon
 
 class TaskCancelTest(TaskStartCase):
     def cancelled(self):
-        """feat/x holding the started task repo#12.2 with a commit; its task worktree."""
         self.started()
         self.epc("task", "start", "repo#12.2")
         self.commit(self.checkout(), "wip")
@@ -884,7 +875,6 @@ class TaskCancelTest(TaskStartCase):
         return self.epc("task", "cancel", *args, ok=ok, env=env)
 
     def kept(self):
-        """Asserts the task folder and task branch of repo#12.2 stay."""
         self.assertTrue((self.checkout() / ".git").exists())
         self.assertIn("task/feat/x/repo-12.2", git("branch", "--list", "task/*", cwd=self.ws / "main" / "repo"))
 
@@ -1015,8 +1005,6 @@ class TaskCancelTest(TaskStartCase):
         self.assertEqual(self.body(ISSUE), STARTED)
 
     def patch(self, state):
-        """fix/y holding the started patch task repo#0.1 with a commit, and, for a state, its PR 40 in
-        state at fix/y's head."""
         self.workspace("repo")
         self.epc("worktree", "add", "fix/y")
         feature = self.ws / "fix-y" / "repo"
@@ -1139,7 +1127,6 @@ class TaskViewTest(TaskStartCase):
         return git("rev-parse", ref, cwd=self.ws / "main" / "repo")[:12]
 
     def epic(self, author="alice"):
-        """Epic 33 of author, holding a Decision, named by the open milestone 01 Kit."""
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, author, title="An epic", body=EPIC)
 
@@ -1186,8 +1173,6 @@ class TaskViewTest(TaskStartCase):
             "    Evidence: the line."])
 
     def recorded(self, task, claim, at, head, sheet):
-        """A record comment of task holding one round to head, its defect at at claiming claim:
-        a feature's where sheet, else the task's own."""
         rounds = [{"ranges": [{"repo": REPO, "from": self.head("feat/x"), "to": head}],
                    "findings": [{"kind": "defect", "size": "md", "own": 1, "at": at}]}]
         data = {"tasks": {task: {"rounds": rounds}}} if sheet else {"review": task, "rounds": rounds}
@@ -1292,7 +1277,6 @@ class TaskViewTest(TaskStartCase):
                           "`epc task add 12 --title <title>`")
 
     def patch(self):
-        """The patch fix/y, its task repo#0.1 started and holding a commit."""
         self.workspace("repo")
         self.epc("worktree", "add", "fix/y")
         self.epc("task", "start", "repo#0.1", "fix/y")

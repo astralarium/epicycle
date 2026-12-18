@@ -1,5 +1,4 @@
-"""The implementer, reviewer and planner agents against their roles, the deliver skill's briefs, the
-conventions block and the verify block's check."""
+"""The implementer, reviewer and planner agents against their roles and the briefs they follow."""
 
 import re
 import sys
@@ -172,18 +171,15 @@ PLANNER_DUTIES = {
 
 
 def flat(text):
-    """The text with each whitespace run as one space."""
     return " ".join(text.split())
 
 
 def front_matter(path):
-    """The fields of the file's front matter."""
     head = FRONT_MATTER.match(path.read_text(encoding="utf-8"))
     return dict(line.split(": ", 1) for line in head.group(1).splitlines() if ": " in line)
 
 
 def body(path):
-    """The file's text after its front matter."""
     return FRONT_MATTER.sub("", path.read_text(encoding="utf-8"))
 
 
@@ -326,7 +322,6 @@ class AgentsTest(unittest.TestCase):
                 self.assertEqual(runs(body(path)) & rules, set())
 
     def plan_mode(self):
-        """The reviewer agent's Plan mode section, flattened."""
         text = body(REVIEWER)
         rest = text[text.index("\n## Plan mode\n"):]
         return flat(rest[:rest.index("\n## ", 1)])

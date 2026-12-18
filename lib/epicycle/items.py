@@ -1,27 +1,4 @@
-"""epc pr view and epc issue view: a PR or issue of the code host as text, each author labelled with
-its trust level, core, team or community, the text of the team and community levels fenced. epc pr needs and
-epc issue needs: an item for the user, a named box under Needs attention, the user's assignment once
-the user is needed, and the epc watch that waits on it; its answer a Decision. epc issue decide: a
-Decision of an issue. epc pr body: a PR's Delivers, Verification and Decisions from a file, its Review
-from the feature review's record. epc pr ready: a PR whose checks passed, or are pending and required
-by its base branch, whose Needs attention holds no unchecked item and whose records pass
-review.ready_gates, marked ready, its Review from those records, a PR into a branch besides the
-default after that branch's open PR, the user's review requested, its feature issue's status In
-review, and the epc watch that waits on it.
-
-Usage: epc pr view <item> [-R <owner>/<repo>]
-       epc issue view <item> [-R <owner>/<repo>]
-       epc pr needs <item> (--ask <name> <text> [--assign] | --assign | --done <name> [<answer>]
-           [--topic <topic>]) [-R <owner>/<repo>]
-       epc issue needs <item> (--ask <name> <text> [--assign] | --assign | --done <name> [<answer>]
-           [--topic <topic>]) [-R <owner>/<repo>]
-       epc issue decide <item> <name> --file <file> [--topic <topic>] [-R <owner>/<repo>]
-       epc pr body <item> --file <sections> [--topic <topic>] [-R <owner>/<repo>]
-       epc pr ready <item> [-R <owner>/<repo>]
-       check_assignees(session, repos) in epc sync.
-
-Environment: those of epicycle.provider.
-"""
+"""epc pr and issue commands: view, needs, decide, body and ready."""
 
 import datetime
 import re
@@ -29,7 +6,11 @@ import shlex
 import sys
 from pathlib import Path
 
-from epicycle import body, config, layout, provider, workspace
+from epicycle import body
+from epicycle import config
+from epicycle import layout
+from epicycle import provider
+from epicycle import workspace
 
 NO_USER = "the token is a bot's or has no login; set EPICYCLE_USER=<login>"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
@@ -40,8 +21,8 @@ class Failure(workspace.Failure):
 
 
 def default_repo(cwd):
-    """(host, owner/repo) a bare number names: the checkout's origin, else the workspace's one
-    repo."""
+    """(host, owner/repo) a bare number names: the checkout's origin,
+    else the workspace's one repo."""
     root = layout.checkout_root(Path(cwd))
     if root is not None:
         url = provider.origin_url(root)
@@ -66,7 +47,7 @@ def default_repo(cwd):
 
 
 def resolve(text, repo_option, cwd):
-    """(host, owner/repo, number) of the item named text; see provider.parse_name."""
+    """(host, owner/repo, number) of the item named text."""
     try:
         host, repo, number = provider.parse_name(text)
     except ValueError as error:
@@ -83,7 +64,6 @@ def resolve(text, repo_option, cwd):
 
 
 def fence(text):
-    """text in a fenced block, its fence longer than every run of backticks inside."""
     longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
     mark = "`" * max(3, longest + 1)
     return [mark, *text.rstrip("\n").split("\n"), mark]
@@ -94,27 +74,25 @@ def plural(count, noun):
 
 
 def labelled(author, trust):
-    """`<author> (<trust level>)`."""
     return f"{author} ({trust})"
 
 
 def located(part):
-    """Whether part is a review comment naming its file and line."""
     return part.kind == "review comment" and bool(part.note)
 
 
 def heading(part, trust, shown=False):
-    """The line over a part; a review comment's file and line where shown."""
     note = f" {part.note}" if part.kind == "review" and part.note else ""
     where = f" on {part.note}" if shown and located(part) else ""
     return f"{part.kind}{note} by {labelled(part.author, trust)} at {part.time}{where}"
 
 
 def render(details, parts, trust):
-    """The lines of an item; trust(author, association) gives an author's trust level. A core author's text is
-    printed as it is, the others' fenced; a review comment's file and line, which the head branch's
-    pushers chose, sit in the heading where the opener and the commenter are core and the head is the
-    repo's own, else in the fence."""
+    """trust(author, association) gives an author's trust level.
+    A core author's text is printed as it is, the others' fenced.
+    A review comment's file and line, which the head branch's pushers chose,
+    sit in the heading where the opener and the commenter are core and the head is the repo's own,
+    else in the fence."""
     kind = "pr (fork)" if details.fork else details.kind
     opener = trust(details.author, details.association)
     lines = [f"{details.reference} {kind} {details.state}", f"author: {labelled(details.author, opener)}",
@@ -142,7 +120,6 @@ def render(details, parts, trust):
 
 
 def view(kind, text, repo_option=None, cwd=".", out=sys.stdout):
-    """Prints the PR or issue (kind) named text; the exit status."""
     host, repo, number = resolve(text, repo_option, cwd)
     try:
         session = provider.session_of(host, cwd)
@@ -176,7 +153,7 @@ class Edit:
 
 
 def one_line(value, flag, what):
-    """value, stripped; refuses an empty one and one of several lines. what: what flag takes."""
+    """Refuses an empty value and one of several lines; what: what flag takes."""
     held = (value or "").strip()
     if not held or "\n" in held:
         raise Failure(f"{flag} takes {what}, one line: {value!r}")
@@ -184,8 +161,7 @@ def one_line(value, flag, what):
 
 
 def file_text(path, what):
-    """The text of the file at path; refuses an unreadable file and a blank one. what: what the file
-    holds."""
+    """Refuses an unreadable file and a blank one; what: what the file holds."""
     try:
         text = Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as error:
@@ -197,8 +173,8 @@ def file_text(path, what):
 
 
 def comment_reason(session, item, reason, rerun, out):
-    """Comments reason on item unless a core author's comment holds it; prints which. rerun: the
-    command a host failure names."""
+    """Comments reason on item unless a core author's comment holds it; prints which.
+    rerun: the command a host failure names."""
     try:
         held = any((comment.get("body") or "").strip() == reason
                    and session.trusted(item.repo, provider.login(comment.get("user")))
@@ -218,8 +194,7 @@ def assigned(details, login):
 
 
 def item_name(name, flag, usage):
-    """name, stripped, as an item's or a Decision's name given as flag in usage; refuses an empty
-    one, one of several lines or holding **, and one ending in . or :."""
+    """Refuses an empty name, one of several lines or holding **, and one ending in . or :."""
     name = (name or "").strip()
     if not name:
         raise Failure(f"{flag} takes a name; pass {usage}")
@@ -231,8 +206,8 @@ def item_name(name, flag, usage):
 
 
 def fix_item(details, cwd):
-    """details as a fix's epc command names it, as tracking.fix_item does: its bare number in a
-    workspace of one repo whose origin holds it, else <owner>/<repo>#<n>."""
+    """details as a fix's epc command names it, as tracking.fix_item does:
+    its bare number in a workspace of one repo whose origin holds it, else <owner>/<repo>#<n>."""
     from epicycle import tracking
     root = layout.find_workspace(Path(cwd))
     ws = config.load_workspace(root) if root is not None else None
@@ -243,9 +218,8 @@ def fix_item(details, cwd):
 
 
 def opened(session, kind, repo, number, command, cwd, on_pr=None, usage=None):
-    """The Details of the PR or issue (kind) number for epc <kind> <command>; refuses another kind,
-    a PR naming on_pr(details) where given, an issue naming usage, and one an author outside the core
-    trust level opened."""
+    """Refuses another kind, a PR naming on_pr(details) where given, an issue naming usage,
+    and one an author outside the core trust level opened."""
     details = session.details(repo, number)
     if details.kind != kind and command == "needs":
         raise Failure(f"{details.reference} is {'a PR' if details.kind == 'pr' else 'an issue'}; "
@@ -263,11 +237,12 @@ def opened(session, kind, repo, number, command, cwd, on_pr=None, usage=None):
 
 
 def decision_holder(session, details):
-    """The item whose Decisions hold an answer given on details: a feature's PR's feature issue, as
-    review finds it; a patch's PR itself; an issue itself."""
+    """The item whose Decisions hold an answer given on details:
+    a feature's PR's feature issue, as review finds it; a patch's PR itself; an issue itself."""
     if details.kind != "pr":
         return details
-    from epicycle import membership, tracking
+    from epicycle import membership
+    from epicycle import tracking
     try:
         found = tracking.named_feature(session, membership.feature_named(details), details.head)
         return found or tracking.Issues(session, [details.repo]).feature(details.head, details.repo) or details
@@ -276,7 +251,6 @@ def decision_holder(session, details):
 
 
 def write_decision(session, holder, name, text, topic, out):
-    """Writes the Decision name holding text on holder, as body.put_decision places it."""
     written = session.edit_body(holder.repo, holder.number, Edit(holder.reference, body.put_decision, name, text,
                                                                  topic))
     print(f"{holder.reference} {'decided' if written else 'already decided'}: {name}", file=out)
@@ -284,17 +258,21 @@ def write_decision(session, holder, name, text, topic, out):
 
 def needs(kind, item, ask=None, done=None, text=None, topic=None, repo_option=None, assign=False, cwd=".",
           out=sys.stdout):
-    """Refuses an item whose body tracking.owned_body refuses before any write. With ask, lists text
-    as the item named ask, unchecked under Needs attention of the PR or issue (kind) named item, its
-    first line after the bold name and each further line a sub-bullet, keeping the assignment; a
-    ready PR returns to draft and gains the user as assignee, refusing before any write where the
-    token names no user, as does assign. A rerun of the same text writes nothing and redoes the
-    rest. With assign, alone or with ask, assigns the user to an item whose Needs attention holds an
-    unchecked item; refuses one holding none. With done, writes text, the answer, as the Decision of
-    that name on the item decision_holder gives, then checks the item named done, unassigning the
-    user once none is left unchecked. With ask or done, refreshes the lists of the item's epic. With
-    ask or assign, prints the epc watch that waits on the item from before the writes, last, once
-    the item is listed or found to hold one, a later failure included. The exit status."""
+    """Refuses an item whose body tracking.owned_body refuses before any write.
+    With ask, lists text as the item named ask,
+    unchecked under Needs attention of the PR or issue (kind) named item,
+    its first line after the bold name and each further line a sub-bullet, keeping the assignment;
+    a ready PR returns to draft and gains the user as assignee,
+    refusing before any write where the token names no user, as does assign.
+    A rerun of the same text writes nothing and redoes the rest.
+    With assign, alone or with ask,
+    assigns the user to an item whose Needs attention holds an unchecked item;
+    refuses one holding none.
+    With done, writes text, the answer, as the Decision of that name on the item decision_holder
+    gives, then checks the item named done, unassigning the user once none is left unchecked.
+    With ask or done, refreshes the lists of the item's epic.
+    With ask or assign, prints the epc watch that waits on the item from before the writes, last,
+    once the item is listed or found to hold one, a later failure included."""
     if ask is not None and done is not None:
         raise Failure("pass --ask <name> <text> or --done <name>, not both")
     if assign and done is not None:
@@ -383,7 +361,7 @@ def needed_user(session):
 
 
 def hand(session, details, out):
-    """Assigns the user to details, writing nothing where they are assigned already."""
+    """Writes nothing where they are assigned already."""
     user = needed_user(session)
     if assigned(details, user):
         print(f"{details.reference} already assigned {user}", file=out)
@@ -393,14 +371,11 @@ def hand(session, details, out):
 
 
 def decide(item, name, path, topic=None, repo_option=None, cwd=".", out=sys.stdout):
-    """Writes the Decision name holding the text of the file at path on the issue named item, as
-    body.put_decision places it. The exit status."""
     name = item_name(name, "<name>", "epc issue decide <n> <name> --file <file>")
     text = file_text(path, "the Decision's text")
     host, repo, number = resolve(item, repo_option, cwd)
 
     def on_pr(pull):
-        """The fix of a decide on pull: the Decision on its feature issue, a patch's opened first."""
         holder = decision_holder(session, pull)
         rest = shlex.join([name, "--file", str(path), *(["--topic", topic] if topic is not None else [])])
         if holder is pull:
@@ -421,12 +396,14 @@ REVIEW = "Review"
 
 
 class Sections:
-    """The sections of a PR body the file at path holds: Delivers and Verification by name, and its
-    named Decisions. Refuses a section epc writes, an unknown one or one held twice, text ahead of the
-    first, a Decision without a name or with a name held twice, and a Closes, Feature or Epic line."""
+    """The sections of a PR body the file at path holds:
+    Delivers and Verification by name, and its named Decisions.
+    Refuses a section epc writes, an unknown one or one held twice, text ahead of the first,
+    a Decision without a name or with a name held twice, and a Closes, Feature or Epic line."""
 
     def __init__(self, path):
-        from epicycle import epic, membership
+        from epicycle import epic
+        from epicycle import membership
         flag = f"--file {path}"
         lines = body.trimmed(body.lines_of(file_text(path, "the PR's sections: ## Delivers, ## Verification"))[0])
         outside = body.unfenced(lines)
@@ -465,9 +442,9 @@ class Sections:
                           "- **<name>.** <text>")
 
     def __call__(self, text, review=None, topic=None):
-        """text with these sections, Needs attention where it lacks one, these Decisions in place of
-        those of their names, a new one in the topic group topic names, and review, where given, as
-        its Review."""
+        """text with these sections, Needs attention where it lacks one,
+        these Decisions in place of those of their names, a new one in the topic group topic names,
+        and review, where given, as its Review."""
         if body.section(body.lines_of(text)[0], body.NEEDS_ATTENTION) is None:
             text = body.put_first(text, [body.EMPTY_NEEDS])
         for name in WRITTEN[:2]:
@@ -478,27 +455,24 @@ class Sections:
         return text if review is None else body.with_section(text, REVIEW, review)
 
     def names(self):
-        """What these sections write, as words."""
         return [*(name for name in WRITTEN[:2] if name in self.sections),
                 *(f"Decision {name}" for name in self.decisions)]
 
 
 def review_lines(rounds, documented=()):
-    """The lines of a PR's Review: rounds, a feature review's, each ruling with its reason, then the
-    findings ruled documented, documented from review.documented."""
+    """The lines of a PR's Review: rounds, a feature review's, each ruling with its reason,
+    then the findings ruled documented, documented from review.documented."""
     from epicycle import review
     return review.round_lines(rounds, item="- ") + list(documented)
 
 
 def review_words(rounds):
-    """The Review of rounds, as words."""
     return f"Review of {plural(len(rounds), 'round')}" if rounds else "no Review"
 
 
 def pr_body(item, path, topic=None, repo_option=None, cwd=".", out=sys.stdout):
-    """Writes the sections of the file at path into the PR named item, as Sections places them, a
-    new Decision in the topic group topic names, with its Review from the feature review's record.
-    Refuses Decisions for a feature's PR, whose issue holds them. The exit status."""
+    """Refuses Decisions for a feature's PR, whose issue holds them.
+    Its Review comes from the feature review's record."""
     sections = Sections(path)
     host, repo, number = resolve(item, repo_option, cwd)
     try:
@@ -525,20 +499,19 @@ def pr_body(item, path, topic=None, repo_option=None, cwd=".", out=sys.stdout):
 
 
 def now():
-    """The local time in the host's format, UTC."""
+    """UTC, in the host's format."""
     return datetime.datetime.now(datetime.timezone.utc).strftime(provider.STAMP)
 
 
 def watch_line(details, repo, since):
-    """The line naming the epc watch that waits on the item from since: its PR alone, an issue's
-    whole repo."""
+    """The epc watch that waits on the item from since: its PR alone, an issue's whole repo."""
     named = f"--pr {details.number} " if details.kind == "pr" else ""
     return f"{details.reference} watch: epc watch {named}-R {repo} --since {since}"
 
 
 def base_pull(session, pull):
-    """The open PR, a core author's, of the branch pull merges into, for a PR into a branch besides the
-    default; None for none."""
+    """The open PR of the base branch of pull, for a PR into a branch besides the default;
+    None otherwise."""
     if not pull.base or pull.base == session.default_branch(pull.repo):
         return None
     return next((found for found in session.head_pulls(pull.repo, pull.base, "open") if session.trusted_open(found)),
@@ -546,7 +519,6 @@ def base_pull(session, pull):
 
 
 def unopened_base(session, pull):
-    """The gate of epc pr ready on pull, whose base branch holds no open PR, naming its fix."""
     from epicycle import tracking
     feature = tracking.Issues(session, [pull.repo]).feature(pull.base, pull.repo)
     if feature is None:
@@ -556,16 +528,18 @@ def unopened_base(session, pull):
 
 
 def ready(item, repo_option=None, cwd=".", out=sys.stdout):
-    """Marks the PR named item ready, where its head's checks passed, or none failed and each
-    pending one is a required check of its base branch, its Needs attention holds no unchecked item,
-    its body passes tracking.owned_body and its records pass review.ready_gates, read in the
-    workspace holding cwd, and a base branch besides the default holds an open PR: a draft or
-    DRAFT_PREFIX title is made ready, then one body edit ends Needs attention in body.ready_line,
-    naming that base PR, and writes Review of the rounds the gates read, and the user is
-    unassigned; its feature issue's status turns In review, best effort; then refreshes the lists of
-    its epic and requests the user's review, as request_review does.
-    Once the PR is ready, prints the epc watch that waits on it from before the writes, last, a
-    later failure included. The exit status."""
+    """Marks the PR named item ready, where its head's checks passed,
+    or none failed and each pending one is a required check of its base branch,
+    its Needs attention holds no unchecked item,
+    its body passes tracking.owned_body and its records pass review.ready_gates,
+    read in the workspace holding cwd, and a base branch besides the default holds an open PR:
+    a draft or DRAFT_PREFIX title is made ready,
+    then one body edit ends Needs attention in body.ready_line, naming that base PR,
+    and writes Review of the rounds the gates read, and the user is unassigned;
+    its feature issue's status turns In review, best effort;
+    then refreshes the lists of its epic and requests the user's review, as request_review does.
+    Once the PR is ready, prints the epc watch that waits on it from before the writes, last,
+    a later failure included."""
     host, repo, number = resolve(item, repo_option, cwd)
     begun = now()
     try:
@@ -579,7 +553,8 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
             shown = "pr (fork)" if details.fork else details.kind
             raise Failure(f"{details.reference} {shown} {details.state} {details.author}: opened by an author "
                           "outside the core trust level; epc writes nothing there")
-        from epicycle import review, tracking
+        from epicycle import review
+        from epicycle import tracking
         refusal = tracking.owned_body(session, details)
         if refusal:
             raise tracking.Owned(refusal)
@@ -639,8 +614,9 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
 
 
 def request_review(session, pull, user, cwd, out):
-    """Requests user's review of the ready PR pull, writing nothing where it is pending or user opened
-    pull; a failed request refuses, naming the rerun."""
+    """Requests user's review of the ready PR pull,
+    writing nothing where it is pending or user opened pull;
+    a failed request refuses, naming the rerun."""
     rerun = f"epc pr ready {fix_item(pull, cwd)}"
     if pull.author.lower() == user.lower():
         print(f"{pull.reference} requests no review: {user} opened the PR", file=out)
@@ -657,8 +633,8 @@ def request_review(session, pull, user, cwd, out):
 
 
 def readied(text, attention, lines):
-    """(text with its Needs attention reading attention and its Review the lines lines, whether each
-    changed)."""
+    """(text with its Needs attention reading attention and its Review the lines lines,
+    whether each changed)."""
     marked = body.put_ready(text, attention)
     reviewed = body.with_section(marked, REVIEW, lines)
     return reviewed, marked != text, reviewed != marked
@@ -673,7 +649,8 @@ def approves(pull, user):
 def in_review(session, pull):
     """Moves the status of the feature issue of pull, the one its Closes or Feature line names, else
     its branch's in its repo, to In review; best effort."""
-    from epicycle import membership, tracking
+    from epicycle import membership
+    from epicycle import tracking
     try:
         found = tracking.named_feature(session, membership.feature_named(pull), pull.head)
         if found is None:
@@ -685,9 +662,10 @@ def in_review(session, pull):
 
 
 def refresh_epic(session, details, cwd, out):
-    """Refreshes the lists of the epic of details, as tracking.epic_of gives; prints a refusal of
-    the item named as epic as a note."""
-    from epicycle import epic, tracking
+    """Refreshes the lists of the epic of details, as tracking.epic_of gives;
+    prints a refusal of the item named as epic as a note."""
+    from epicycle import epic
+    from epicycle import tracking
     found = tracking.epic_of(session, details)
     if found:
         try:
@@ -697,10 +675,11 @@ def refresh_epic(session, details, cwd, out):
 
 
 def check_assignees(session, repos, out=sys.stdout):
-    """Names each open issue and PR of repos, opened by a core author, whose Needs
-    attention holds no unchecked item while the user is assigned, with its fix; an item without a list
-    stays unnamed, as does an unchecked item with the user unassigned, which waits. Returns the
-    failures."""
+    """Names each open issue and PR of repos, opened by a core author,
+    whose Needs attention holds no unchecked item while the user is assigned, with its fix;
+    an item without a list stays unnamed, as does an unchecked item with the user unassigned,
+    which waits.
+    Returns the failures."""
     try:
         user = session.user
     except provider.HostError as error:

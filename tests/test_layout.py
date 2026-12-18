@@ -1,10 +1,4 @@
-"""lib/epicycle/layout.py and the workspace config: checkout paths from a branch and task, the
-place and kind of a directory in throwaway workspaces built with git worktree, and the commands
-each checkout runs.
-
-Case workspaces, from tests/fixtures/workspace/epicycle.json: one repo, app; several repos, app,
-lib and docs, app holding its own epicycle.json.
-"""
+"""lib/epicycle/layout.py and the workspace config: checkout paths, places and kinds, commands."""
 
 import atexit
 import json
@@ -21,7 +15,8 @@ GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 FIXTURE = json.loads((ROOT / "tests" / "fixtures" / "workspace" / "epicycle.json").read_text())
 
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import config, layout  # noqa: E402
+from epicycle import config  # noqa: E402
+from epicycle import layout  # noqa: E402
 
 # The cache folder ENV names, empty at first: git and epc take their turns there.
 CACHE = tempfile.mkdtemp(prefix="epicycle-cache.")
@@ -47,8 +42,6 @@ def write_workspace(root, data):
 
 
 def build(root, repos):
-    """A workspace of repos, each a primary on main, a feature worktree of feat/data and a task
-    worktree 1.1 of task/feat/data/1.1; with several repos, lib is a peer in both folders."""
     ws = write_workspace(root, workspace_config(repos))
     for repo in repos:
         primary = layout.path(ws, repo)
@@ -72,10 +65,7 @@ def build(root, repos):
 
 
 def off_layout_worktrees(folder):
-    """{shape: (workspace root, linked worktree of app off the layout's places)} in folder: inside
-    the primary checkout, as an agent CLI places its own worktrees; elsewhere in a one-repo
-    workspace; under a top-level dot folder; in a two-repo workspace, a feature folder holding the
-    worktree itself."""
+    """Returns {shape: (workspace root, linked worktree of app off the layout's places)}."""
     out = {}
     for shape, repos, rel, branch in (("inside the primary", ["app"], "main/app/.wt/in", "feat/in"),
                                       ("off-layout, one repo", ["app"], "odd/place", "feat/odd"),
@@ -99,8 +89,6 @@ class LayoutTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
         self.ws = self.tmp / "ws"
 
-    # --- paths ------------------------------------------------------------------------------
-
     def test_the_layout_puts_a_one_repo_workspace_s_checkouts_under_the_repo_s_name(self):
         ws = write_workspace(self.ws, workspace_config(["app"]))
         self.assertEqual(layout.path(ws, "app"), self.ws / "main" / "app")
@@ -115,8 +103,6 @@ class LayoutTest(unittest.TestCase):
         self.assertEqual(layout.path(ws, "app", "feat/data", "1.1"), self.ws / ".tasks" / "feat-data" / "1.1" / "app")
         with self.assertRaisesRegex(layout.LayoutError, "no repo 'web'"):
             layout.path(ws, "web", "feat/data")
-
-    # --- places and kinds -------------------------------------------------------------------
 
     def test_the_layout_names_the_workspace_repo_kind_and_branch_folder_of_a_directory_in_each_kind_of_checkout(self):
         one = self.tmp / "one"
@@ -306,8 +292,6 @@ class LayoutTest(unittest.TestCase):
         ws = write_workspace(self.ws, workspace_config(["app"]))
         with self.assertRaisesRegex(layout.LayoutError, "'main'"):
             layout.path(ws, "app", "main")
-
-    # --- the workspace config ---------------------------------------------------------------
 
     def test_a_checkout_holding_epicycle_json_takes_its_own_commands_one_without_takes_the_workspace_s_entry_for_its_repo(self):
         ws = write_workspace(self.ws, FIXTURE)

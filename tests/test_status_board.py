@@ -16,12 +16,10 @@ from epicycle import provider  # noqa: E402
 
 
 def flat(path):
-    """The file's text with each whitespace run as one space."""
     return " ".join(path.read_text(encoding="utf-8").split())
 
 
 def section(text, heading):
-    """The text of the `## ` section whose heading starts with heading."""
     start = text.index(f"## {heading}")
     end = text.find(" ## ", start + 3)
     return text[start:end if end != -1 else len(text)]

@@ -1,5 +1,4 @@
-"""bin/check-commit-message, and the commit-msg hook running it, in a checkout whose epicycle.json
-lists no scopes: any well-formed scope passes."""
+"""bin/check-commit-message, and the commit-msg hook running it."""
 
 import atexit
 import json
@@ -183,7 +182,8 @@ class CommitMessageTest(unittest.TestCase):
 
     def test_the_kits_git_section_lists_the_types_the_checker_enforces(self):
         agents = (ROOT / "AGENTS.md").read_text()
-        line = next(line for line in agents.splitlines() if line.startswith("- Types:"))
+        item = agents.split("- Types:")[1].split("\n- ")[0]
+        line = " ".join(item.split())
         listed = re.findall(r"`([a-z]+)`", line)
         enforced = re.search(r"is not one of: (.*)", self.check("nope: x\n").stderr).group(1).split(", ")
         self.assertEqual(listed, enforced)

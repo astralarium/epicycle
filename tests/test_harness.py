@@ -1,10 +1,6 @@
-"""The workspace as the agent harness (lib/epicycle/harness.py) and `epc guard`
-(lib/epicycle/guard.py).
+"""The workspace as the agent harness (lib/epicycle/harness.py) and `epc guard`.
 
-The fixture kit is tests/fixtures/kit with this kit's bin/epc and lib/epicycle, so each release
-writes the harness as this kit does, tagged v0.9.0, then without skill-three as v0.10.0, served by
-a local bare remote and by file:// archives. Each test builds its workspace with epc clone or epc convert from projects pinned at
-v0.9.0; an `epc` on PATH runs this kit's bin/epc, as the harness's guard hooks call it.
+Environment: `epc` on PATH runs this kit's bin/epc.
 """
 
 import json
@@ -17,11 +13,19 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from test_clone import STUB, snapshot
-from test_epicycle import ENV, EPC, FIXTURES, ROOT, git, run
+from test_clone import STUB
+from test_clone import snapshot
+from test_epicycle import ENV
+from test_epicycle import EPC
+from test_epicycle import FIXTURES
+from test_epicycle import ROOT
+from test_epicycle import git
+from test_epicycle import run
 
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import config, harness, launcher  # noqa: E402
+from epicycle import config  # noqa: E402
+from epicycle import harness  # noqa: E402
+from epicycle import launcher  # noqa: E402
 
 LAUNCHER = f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); from epicycle.launcher import main; sys.exit(main())"
 
@@ -74,7 +78,7 @@ class HarnessTest(unittest.TestCase):
         self.outside.mkdir()
 
     def remote(self, name="app", files=None, config=None):
-        """A bare remote of a project name pinned at v0.9.0; files, path -> text, None leaving the path out."""
+        """files map path -> text, None leaving the path out."""
         source = self.dir / f"{name}-source"
         run("git", "init", "-q", "-b", "main", source, cwd=self.dir)
         config = config or {"version": "v0.9.0", "commit": COMMITS["v0.9.0"], "check": "true"}
@@ -110,7 +114,6 @@ class HarnessTest(unittest.TestCase):
         return self.piped(["epc", "guard", *args], cwd, input)
 
     def hook(self, ws, rel, command, cwd):
-        """The guard hook of the settings rel run as the agent CLI runs it, on a payload of command."""
         settings = json.loads((ws / rel).read_text())
         hooks = [h["command"] for e in settings["hooks"]["PreToolUse"] if e["matcher"] == "Bash" for h in e["hooks"]]
         self.assertEqual(hooks, [harness.GUARD])
@@ -580,14 +583,12 @@ class HarnessTest(unittest.TestCase):
 
 
 def agent_parts(text):
-    """The name, description and body of a fixture agent file."""
     _, front, body = text.split("---\n", 2)
     fields = dict(line.split(": ", 1) for line in front.splitlines())
     return fields["name"], fields["description"], body.strip("\n") + "\n"
 
 
 class CodexAgentTest(unittest.TestCase):
-    """harness.codex_agent on the fixture kit's agents."""
 
     def test_a_kit_agents_codex_agent_holds_its_name_description_and_body_as_developer_instructions(self):
         for agent in (FIXTURES / "kit/agents/agent-one.md", FIXTURES / "kit/agents/agent-two.md",
