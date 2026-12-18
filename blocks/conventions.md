@@ -113,32 +113,9 @@ What holds these rules:
   every update of the remote's default branch and every push to a `task/` branch.
   `git push --no-verify` is the user's override.
 - `epc worktree add` refuses a new feature branch outside `<type>/<slug>`.
-- The agent guard blocks, in every checkout: skipping the hooks (`commit -n`, `commit --no-verify`,
-  `push --no-verify`); every `git stash` except `list` and `show` (every worktree shares the stash;
-  in a task worktree commit work in progress on its branch,
-  in a feature worktree or a peer the uncommitted work is the user's,
-  elsewhere `epc task start <task>`); `gh pr merge`, `gh pr ready`, `gh pr review --approve`
-  and a `gh api` approval or merge of a pull request (the merge and its approval are the user's:
-  `epc pr ready <n>`); `epc doctor --fix` (the repository settings are the user's:
-  ask the user to run it in a terminal outside the agent session); `gh pr create` without `--draft`;
-  the host reads `epc` serves: `gh pr view --comments`, `gh issue view --comments`
-  and a `--json` naming `comments`, `reviews` or `latestReviews` (`epc pr view`,
-  `epc issue view`); `gh pr checkout` and `gh co` (`epc worktree add <branch> --take`,
-  at the user's word); `worktree add <path>` alone (`epc worktree add <branch>`);
-  `worktree remove --force` of a workspace checkout (`epc worktree remove`); `epc repo add --fork`
-  and `epc clone --fork`, the user's (ask the user to run it); `epc agent setup` and,
-  in a workspace without the agents' app, a `gh` write (ask the user to run `epc agent setup`).
-  Each block names its fix.
-- In the primary checkout, feature worktrees and peers, which move only by fast-forward,
-  it also blocks discarding uncommitted work (`reset --hard`,
-  `checkout -f`, `switch -f` or `--discard-changes`,
-  `clean -f`), `commit`, `revert`, `cherry-pick`, `am`, `rebase`, `switch`,
-  a `checkout` that changes the branch, and `merge` or `pull` without `--ff-only`;
-  resuming an operation (`--abort`, `--continue`, …) passes.
-  Commit in a task worktree (`epc task start <task>`);
-  take a base into a feature with `epc worktree merge`;
-  move the primary checkout with `git pull --ff-only`;
-  move a peer with `epc worktree add <branch> --repo <repo>`.
+- The agent guard, `epc guard`, blocks an agent's plausible mistakes in every checkout;
+  each block's message names its fix: run the fix.
+  Commit in a task worktree, `epc task start <task>`.
   Uncommitted work in a feature worktree or a peer is the user's.
 - The remote's branch protection keeps `main`; the settings the kit expects:
   the kit's `DEVELOPMENT.md`, Repository settings.

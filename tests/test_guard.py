@@ -1248,19 +1248,6 @@ class RuleTest(unittest.TestCase):
                     command, cwd, "run `epc pr view <n>` or `gh pr diff <n>` to read the pull request; run "
                                   "`epc worktree add <branch> --take` to take its feature over, only at the user's word")
 
-    def test_the_conventions_block_lists_the_three_blocked_commands(self):
-        block = (ROOT / "blocks" / "conventions.md").read_text()
-        for command in ("`gh pr view --comments`", "`gh issue view --comments`", "`gh pr checkout`"):
-            self.assertIn(command, block)
-
-    def test_the_conventions_block_names_task_branch_pushes_in_its_pre_push_line_and_no_branch_name_rule(self):
-        block = (ROOT / "blocks" / "conventions.md").read_text()
-        pre_push = block[block.index("- `pre-push`"):].split("\n- ")[0]
-        self.assertIn("every push to a `task/` branch", pre_push)
-        guard = block[block.index("- The agent guard"):].split("\n- ")[0]
-        for rule in ("without `/`", "`branch -m`", "`switch -c`", "`checkout -b`", "`worktree add -b`", "`task/*`"):
-            self.assertNotIn(rule, guard)
-
     def test_the_guard_allows_gh_pr_view_12_and_gh_pr_view_12_json_title(self):
         self.assert_verdicts([(0, command, cwd) for command in ("gh pr view 12", "gh pr view 12 --json title")
                               for cwd in self.checkouts()])
