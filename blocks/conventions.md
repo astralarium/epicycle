@@ -3,12 +3,12 @@
 
 ### Prose
 
-State ground truth positively: what IS, in fewest words.
+State what is, and negate where the negative is the fact.
+Cut words that add nothing, and keep grammar whole: each sentence has its articles and verbs.
+Open a sentence with its subject and verb, and name the object.
+A pronoun stands next to the noun it replaces.
 Avoid convoluted language.
 Be clear and direct.
-Condense information down to the essentials.
-Avoid negations: "never", "not", "no", "without", "rather than", etc.
-Negate when the negative is a fact.
 Drop clauses restating the prior line.
 Tests, comments, and code stand alone: avoid referencing plan docs or chat conversations.
 Deliverables describe the current state; history lives in git.
@@ -17,7 +17,7 @@ with no draft numbers, review rounds or "old"/"candidate" variants.
 Guides and skills say what to do and where to look;
 how a mechanism works lives in its code.
 Help, usage text, messages, docs and plans give the essentials for use.
-An error message is one line: what failed and the fix.
+An error message is one line where it fits: what failed, then the fix.
 
 Write committed prose in semantic lines: each sentence starts a line.
 A sentence past 100 columns, its indentation included, breaks after a clause.
@@ -35,7 +35,7 @@ A fact the code states is dropped, never moved to another comment.
 A file's top doc is its one-line essence;
 a script run as a command adds its usage and environment.
 
-Use telegraphic style.
+Cut words that add nothing, and keep grammar whole: each sentence has its articles and verbs.
 Be concrete, not aphoristic.
 Comment the code it's attached to, not consumers elsewhere.
 

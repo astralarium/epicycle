@@ -103,14 +103,14 @@ class SelfConsumptionTest(unittest.TestCase):
 
     def test_epc_doctor_compares_the_kits_blocks_with_its_working_tree(self):
         conventions = self.kit / "blocks" / "conventions.md"
-        conventions.write_text(conventions.read_text().replace("fewest words", "fewest possible words"))
+        conventions.write_text(conventions.read_text().replace("## Writing\n", "## Writing changed\n", 1))
         result = self.epc("doctor")
         self.assertEqual(result.returncode, 1)
         self.assertIn("AGENTS.md", result.stderr)
         self.assertIn("block conventions differs from the kit's working tree", result.stderr)
 
     def test_the_kits_check_names_each_marked_block_that_differs_from_its_working_trees_blocks_and_a_commit_in_the_kits_checkout_runs_check_commit_alone(self):
-        for name, old, new in (("conventions", "fewest words", "fewest possible words"),
+        for name, old, new in (("conventions", "## Writing\n", "## Writing changed\n"),
                                ("verify", "golden file", "golden output file")):
             block = self.kit / "blocks" / f"{name}.md"
             self.assertIn(old, block.read_text())
@@ -295,13 +295,13 @@ class SelfConsumptionTest(unittest.TestCase):
         (app / "epicycle.json").write_text(json.dumps({"check": "true"}) + "\n")
         commit(app, "chore: start")
         for rel in ("blocks/conventions.md", "AGENTS.md"):
-            (kit / rel).write_text((kit / rel).read_text().replace("fewest words", "fewest possible words"))
+            (kit / rel).write_text((kit / rel).read_text().replace("## Writing\n", "## Writing changed\n", 1))
 
         result = self.installed_epc(app, "install")
         self.assert_ok(result)
         self.assertIn("filled the blocks from the kit's working tree", result.stdout)
         self.assertEqual(json.loads((app / "epicycle.json").read_text()), {"check": "true"})
-        self.assertIn("fewest possible words", (app / "AGENTS.md").read_text())
+        self.assertIn("## Writing changed", (app / "AGENTS.md").read_text())
         run("git", "add", "-A", cwd=app)
         self.assert_ok(run("git", "commit", "-qm", "chore: take epicycle", cwd=app, env=self.env, check=False))
         self.assert_ok(self.installed_epc(ws, "install"))

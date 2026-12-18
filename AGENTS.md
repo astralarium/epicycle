@@ -17,12 +17,12 @@ Projects pin a release of it; their workspace holds it in `.epicycle/<version>/`
 
 ### Prose
 
-State ground truth positively: what IS, in fewest words.
+State what is, and negate where the negative is the fact.
+Cut words that add nothing, and keep grammar whole: each sentence has its articles and verbs.
+Open a sentence with its subject and verb, and name the object.
+A pronoun stands next to the noun it replaces.
 Avoid convoluted language.
 Be clear and direct.
-Condense information down to the essentials.
-Avoid negations: "never", "not", "no", "without", "rather than", etc.
-Negate when the negative is a fact.
 Drop clauses restating the prior line.
 Tests, comments, and code stand alone: avoid referencing plan docs or chat conversations.
 Deliverables describe the current state; history lives in git.
@@ -31,7 +31,7 @@ with no draft numbers, review rounds or "old"/"candidate" variants.
 Guides and skills say what to do and where to look;
 how a mechanism works lives in its code.
 Help, usage text, messages, docs and plans give the essentials for use.
-An error message is one line: what failed and the fix.
+An error message is one line where it fits: what failed, then the fix.
 
 Write committed prose in semantic lines: each sentence starts a line.
 A sentence past 100 columns, its indentation included, breaks after a clause.
@@ -49,7 +49,7 @@ A fact the code states is dropped, never moved to another comment.
 A file's top doc is its one-line essence;
 a script run as a command adds its usage and environment.
 
-Use telegraphic style.
+Cut words that add nothing, and keep grammar whole: each sentence has its articles and verbs.
 Be concrete, not aphoristic.
 Comment the code it's attached to, not consumers elsewhere.
 
@@ -222,22 +222,20 @@ Fixtures and examples use generic names.
 
 Each script run as a command opens with a header (what it does, its usage, its environment);
 a library module opens with one line.
-A message whose fix is a command reads: run `<command>`,
-with the context the command alone loses (a place, a condition,
-an actor, a later step) beside the command; several commands read:
-run `a`, then `b`; a rerun reads: run `<command>` again.
-A message names the folder, line, section, key or file it means; no clause ends on "it".
+A message whose fix is a command reads: run `<command>`;
+several commands read: run `a`, then `b`; a rerun reads: run `<command>` again.
+A message names what its reader needs to act, briefly.
 Commands need git, coreutils and python3's standard library,
 Python 3.9 and later; with the agents' app configured, also `openssl`.
 The workflow uses plain git where git does the job; kit commands exist for what git lacks.
 The guard catches an agent's plausible mistakes;
 a false positive costs more than a miss, and deliberate evasion is out of scope.
-Rules every agent needs go in the `conventions` block,
-which every agent and subagent loads; role rules go in the agent files.
-A rule enters once its failure recurs and costs more than the rule;
+A rule every agent needs goes in the `conventions` block once it passes the rule bar,
+and role rules go in the agent files.
+A rule passes the bar once its failure recurs and costs more than the rule;
 where a check can hold the rule, the check does, and the text names the check alone.
 Each import statement imports one name.
-Test names state the behaviour as a sentence.
+Test names state the behaviour, briefly; a test name is no copy of the doc sentence.
 A test fails only when behaviour breaks.
 A test calls a function of `lib/epicycle` where the logic lives,
 and runs `bin/epc`, a hook or git as a process
@@ -250,7 +248,7 @@ the test checks the text against the program
 the role table's sizes);
 a script holds one standing rule, that no kit text names a model.
 A review reads every other sentence of a kit text.
-Tests build throwaway repositories from `tests/fixtures/` in a temporary directory.
+A test builds a throwaway repository from `tests/fixtures/` where the test needs a repository.
 
 ## Commits
 
