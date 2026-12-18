@@ -1230,7 +1230,7 @@ class CheckRoundTest(ReviewCase):
         self.commit(checkout, "fix: x", name="fix.txt")
         run = self.epc("review", "record", "repo#12.2", "--check", self.file("c", CHECK), ok=False)
         self.assertEqual(run.returncode, 1)
-        self.assertIn("reviewer's round", run.stderr)
+        self.assertIn("epc review record repo#12.2 --md <file>", run.stderr)
         self.assertEqual(len(self.record(12, "repo#12.2")[1]["rounds"]), 1)
 
     def test_epc_review_record_check_names_the_check_file_where_the_record_would_pass_the_hosts_limit(self):
@@ -1339,7 +1339,7 @@ class ReadyChecksTest(ReviewCase):
         self.epc("review", "record", "12", "--round", "1", "--file", self.file("r", "F1 fixed\n"))
         self.checked()
         refused = self.refused()
-        self.assertEqual(len([line for line in refused.splitlines() if "F1 ruled fixed" in line]), 1)
+        self.assertEqual(len([line for line in refused.splitlines() if "--round 1 --file" in line]), 1)
         self.assertIn("epc review record 13 --round 1 --file <rulings>", refused)
         self.assertIn("F<n> confirmed:", refused)
 

@@ -29,7 +29,7 @@ the repo has none: run the tests the task adds, and report the missing check und
   in the task that changes the message, whatever the task's files.
 - A spec gap or contradiction that decides an acceptance test: stop and report it.
 - Commit each step on the task branch with the brief's trailer,
-  if it gives one, staging the task's files by path.
+  if it gives one, staging the files it changed by path.
   Commit to run the check where the pre-commit hook runs it, leaving the whole check to the commit:
   before it, run the verify skill's Quick runs direct, falling back to the tests the change touches,
   and any other check; run each suite-wide run under `epc check` or `epc lock`.
