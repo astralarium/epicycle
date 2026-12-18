@@ -44,7 +44,11 @@ run the tests the range adds; the missing check is the user's item, raised by th
   or a spec rule the task owns left unimplemented;
 - a correctness bug: a concrete input or interleaving that gives a wrong result,
   a crash, data loss or a data race;
-- an acceptance test missing, or one that passes without exercising its rule;
+- an acceptance test missing for a behaviour the goal states,
+  or one that passes without exercising its rule;
+- a test that fails where no behaviour broke:
+  one pinning the wording of prose, or one pinning internals behind the public seam;
+- a text that leaves a condition of the goal unstated;
 - a broken check, or a rule of the architecture doc, if `AGENTS.md` names one;
 - a commit message
   or PR text breaking a rule of an unmanaged repo's conventions note that its host enforces
@@ -53,7 +57,11 @@ run the tests the range adds; the missing check is the user's item, raised by th
   if `AGENTS.md` names accepted designs, without a recorded decision.
 
 **Suggestions**: naming, structure, duplication, simplification,
-comments, test clarity, a conventions-note rule from the history alone.
+comments, test clarity, a conventions-note rule from the history alone,
+the form of prose and comments (line breaks, wording, which comment stays),
+a test run through a process where a function's result shows its behaviour.
+
+An acceptance line naming what a text states is read as a review check and takes no test.
 
 Each finding carries evidence: a failing input, a test, a spec sentence, a line of code.
 Group findings by root cause.
@@ -70,7 +78,8 @@ These findings take the place of the Findings lists, and the review runs no chec
 **Defects**, one of:
 
 - a claim the code or the host's API contradicts;
-- a goal condition, negatives included, without an acceptance test;
+- a behaviour the goal states, negatives included, without an acceptance test;
+- an acceptance test naming what a text states;
 - a task needing files outside its list, or a later task's work;
 - a missing or wrong `!`;
 - a foundational change unmarked before or after the next release in its task's Interface field;

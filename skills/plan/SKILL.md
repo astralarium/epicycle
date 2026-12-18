@@ -64,6 +64,8 @@ each title's form and a feature's fields.
   a feature of its repo, else its repo's base branch; each task its goal,
   interface, files, acceptance tests named as sentences, check and Verified by,
   and the spec sections and acceptance entries, where `AGENTS.md` names them.
+  A task of prose alone omits its Acceptance tests field;
+  its Verified by reads `agent, its reviewer reading <a text> against <the goal>`.
   A task's fields hold its Waits for where it waits; a task waiting for nothing omits the line.
 - A feature issue's Decision `Depends on` holds one entry for each open feature that bears on it:
   `<branch> (#<n>): <what of that feature this one builds on, or would redo if it changed>.

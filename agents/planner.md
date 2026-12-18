@@ -29,7 +29,9 @@ A plan holds, in order:
 3. Features with tasks.
    Each task holds its goal, interface, files,
    acceptance tests named as sentences, check and Verified by.
-   A task's acceptance tests name each condition its goal states, negatives included.
+   A task's acceptance tests name each behaviour its goal states, negatives included.
+   A task of prose alone holds no acceptance tests;
+   its Verified by names what the reviewer reads against what.
    A feature's Base names a feature of its repo whose unmerged work it builds on,
    else its repo's base branch, so independent features run in parallel.
    - Where a feature builds on two unmerged lines, stack one line on the other,

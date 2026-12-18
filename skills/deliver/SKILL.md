@@ -142,6 +142,7 @@ a fix task takes its line from `epc task add` first.
    where the pre-commit hook runs `check.commit`,
    each commit, the landing's included, runs the check.
    Agents run the verify skill's Quick runs direct, else the tests their change touches.
+   A task of prose alone is verified by its review.
 2. **Check.** Rerun any other check on the task's head; the implementer gets a failure verbatim.
 3. **Review.** A fresh md-size `reviewer` at medium effort reviews the task
    branch's range against the current feature issue; a patch, against its brief.

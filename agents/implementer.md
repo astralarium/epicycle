@@ -20,6 +20,11 @@ the repo has none: run the tests the task adds, and report the missing check und
   UI work uses the project's UI workflow skill (the skill holding the `ui-workflow` block),
   if it holds one.
 - Write the acceptance tests with the code, each named by its sentence.
+  Write a test for each behaviour, at the cheapest level:
+  a function's result where the logic lives,
+  a process run where the exit status, output, hooks, environment or git are the behaviour.
+  Each test goes through the public seam; none pins the wording of prose.
+  An acceptance line naming what a text states is a review check and takes no test.
 - A spec gap or contradiction that decides an acceptance test: stop and report it.
 - Commit each step on the task branch with the brief's trailer,
   if it gives one, staging the task's files by path.

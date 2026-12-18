@@ -22,6 +22,6 @@ Nothing: agents are working.
 - **Interface**: <what consumers see change>; <a foundational change: before or after the next release>
 - **Files**: <paths>
 - **Spec**: <spec sections and acceptance entries>
-- **Acceptance tests**:
+- **Acceptance tests**: <omit the field in a task of prose alone>
   - <a sentence naming one behaviour>
-- **Check**: `<command>`. **Verified by**: <agent or user>.
+- **Check**: `<command>`. **Verified by**: <agent; agent, its reviewer reading a text against the goal; user>.
