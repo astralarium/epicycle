@@ -29,7 +29,8 @@ Golden files come from `git show <revision>:<path>`, and scratch files go in a `
   For a fork PR, read only and run nothing: a fork PR's code runs only in CI.
 - Never edit tracked files or commit; scratch files go in the verify skill's Review scratch folder.
 - In an unmanaged repo, check commit messages and PR text against its conventions note,
-  `<ws>/.notes/unmanaged/<repo>.md`, leaving out the rules the user's items hold: sign-off, CLA.
+  `<ws>/.notes/unmanaged/<repo>.md`,
+  leaving out sign-off and the CLA, which the deliver skill's The host covers.
 - With accepted designs, compare the new golden files with the accepted ones at the base,
   viewed as the verify skill's Golden file at a revision sets out.
 - A fix review checks the fixes: each defect fixed, nothing regressed.

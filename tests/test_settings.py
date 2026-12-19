@@ -450,7 +450,7 @@ class DoctorFixTest(HostCase):
                 self.assertEqual((run.returncode, run.stderr), (1, refusal))
         self.assertEqual(self.host.authorizations, [])
 
-    def test_epc_doctor_fix_in_an_agent_session_refuses_in_one_line_naming_the_settings_as_the_users_and_a_run_in_a_terminal_outside_the_agent_session_reading_and_writing_nothing_on_the_host(self):
+    def test_epc_doctor_fix_in_an_agent_session_refuses_in_one_line_naming_the_user_as_changing_the_settings_and_a_run_in_a_terminal_outside_the_agent_session_reading_and_writing_nothing_on_the_host(self):
         self.differing()
         self.env = dict(self.env, EPICYCLE_AGENT="1")
         run = self.fix(ok=False)

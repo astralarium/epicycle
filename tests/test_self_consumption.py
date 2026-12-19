@@ -91,7 +91,6 @@ class SelfConsumptionTest(unittest.TestCase):
         return run("git", "commit", "--allow-empty", "-m", message, cwd=self.kit, env=self.env, check=False)
 
     def stub_suites(self):
-        """Replaces the copy's test steps with passing steps that log their run."""
         for name in ("run-tests", "test-distribution"):
             path = self.kit / "tests" / name
             path.write_text(f"#!/bin/sh\necho {name} >> '{self.dir}/steps'\n")

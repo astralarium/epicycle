@@ -98,7 +98,7 @@ class CheckScriptTest(unittest.TestCase):
                     pass
             time.sleep(0.05)
         self.assertEqual(len(pids), 2)
-        # bash runs a trap once its foreground step ends: end that step as a terminal's Ctrl-C does
+        # bash runs a trap once its foreground step ends: end that step as Ctrl-C does
         proc.send_signal(signal.SIGTERM)
         os.kill(pids["run-tests"], signal.SIGTERM)
         self.assertEqual(proc.wait(timeout=30), 143)

@@ -252,13 +252,15 @@ class HostStub:
         # (repo, number) -> the body edits, newest first, as GitHub's GraphQL userContentEdits,
         # edits_page to a page; rate_limited answers the next GraphQL queries RATE_LIMITED.
         self.edits, self.edits_page, self.rate_limited, self.graphql_queries = {}, 100, 0, 0
-        # The id of the last comment made; (repo, login) -> the author_association of login's text in repo.
+        # The id of the last comment made;
+        # (repo, login) -> the author_association of login's text in repo.
         self.comment_ids, self.associations = 0, {}
         self.server.posts["/graphql"] = self.graphql
         self.server.posts["/stub/gh"] = lambda data: (200, self.gh(data))
         # Repos refusing a draft PR, as GitHub does a private repo on a free plan.
         self.no_drafts = set()
-        # The login of the token, author of each PR the API makes; a login ending in [bot] belongs to a bot.
+        # The login of the token, author of each PR the API makes;
+        # a login ending in [bot] belongs to a bot.
         self.login = "alice"
         # The agents' bot, author of each write a minted token makes; the login a write acts as.
         self.bot, self.acting = None, None
