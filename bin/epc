@@ -1141,8 +1141,8 @@ def fix_settings(yes):
     from epicycle import agent
     from epicycle import provider
     if agent.in_session():
-        raise Failure("the user changes the repository settings; run `epc doctor --fix` in a terminal outside the "
-                      "agent session")
+        raise Failure("the user changes the repository settings; ask the user to run `epc doctor --fix` in a terminal "
+                      "outside the agent session")
     if not yes and not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise Failure("--fix asks at a terminal; run `epc doctor --fix --yes` to apply the changes unasked")
     place = layout.locate(Path.cwd())

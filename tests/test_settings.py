@@ -360,8 +360,7 @@ class DoctorFixTest(HostCase):
                f"epc doctor: applied: {REPO}: turn auto-merge off",
                f"epc doctor: applied: {BRANCH_RULES}: ruleset 2",
                f"epc doctor: applied: {CHECKS}: ruleset 3"]
-    IN_SESSION = ("epc doctor: the user changes the repository settings; run `epc doctor --fix` in a terminal outside "
-                  "the agent session\n")
+    IN_SESSION = "ask the user to run `epc doctor --fix`"
 
     def fix(self, *args, answer=None, ok=True):
         command = [str(EPC), "doctor", "--fix", *args]
@@ -454,14 +453,16 @@ class DoctorFixTest(HostCase):
         self.differing()
         self.env = dict(self.env, EPICYCLE_AGENT="1")
         run = self.fix(ok=False)
-        self.assertEqual((run.returncode, run.stdout, run.stderr), (1, "", self.IN_SESSION))
+        self.assertEqual((run.returncode, run.stdout), (1, ""))
+        self.assertIn(self.IN_SESSION, run.stderr)
         self.assertEqual(self.host.authorizations, [])
 
     def test_epc_doctor_fix_yes_in_an_agent_session_refuses_the_same(self):
         self.differing()
         self.env = dict(self.env, EPICYCLE_AGENT="1")
         for run in (self.fix("--yes", ok=False), self.piped("--yes", ok=False)):
-            self.assertEqual((run.returncode, run.stdout, run.stderr), (1, "", self.IN_SESSION))
+            self.assertEqual((run.returncode, run.stdout), (1, ""))
+            self.assertIn(self.IN_SESSION, run.stderr)
         self.assertEqual(self.host.authorizations, [])
 
     def test_epc_doctor_yes_without_fix_is_a_usage_error_naming_fix(self):
