@@ -90,6 +90,16 @@ class SelfConsumptionTest(unittest.TestCase):
     def commit(self, message):
         return run("git", "commit", "--allow-empty", "-m", message, cwd=self.kit, env=self.env, check=False)
 
+    def stub_suites(self):
+        """Replaces the copy's test steps with passing steps that log their run."""
+        for name in ("run-tests", "test-distribution"):
+            path = self.kit / "tests" / name
+            path.write_text(f"#!/bin/sh\necho {name} >> '{self.dir}/steps'\n")
+            path.chmod(0o755)
+
+    def steps_run(self):
+        return sorted((self.dir / "steps").read_text().split()) if (self.dir / "steps").exists() else []
+
     def assert_ok(self, result):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -123,9 +133,11 @@ class SelfConsumptionTest(unittest.TestCase):
         config["check"] = 'pwd -P >"$(git rev-parse --absolute-git-dir)/check.log"'
         (self.kit / "epicycle.json").write_text(json.dumps(config, indent=2) + "\n")
         run("git", "switch", "-q", "-c", "feat/change", cwd=self.kit, env=self.env)
+        self.stub_suites()
         check = run(self.kit / "check", cwd=self.kit, check=False)
         self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
-        self.assertNotIn("tests/test_*.py", check.stdout)
+        self.assertEqual(self.steps_run(), ["run-tests", "test-distribution"])
+        self.assertEqual(check.stderr.splitlines()[-1], "check failed: marked blocks")
         problems = [line for line in check.stderr.splitlines() if line.startswith("verification: ")]
         named = [f"verification: {rel}:{line_of(self.kit / rel, name)}: block {name} differs from the kit's "
                  "blocks/ at word " for rel, name in (("AGENTS.md", "conventions"), (VERIFY_SKILL, "verify"))]
@@ -141,13 +153,15 @@ class SelfConsumptionTest(unittest.TestCase):
         bare = self.dir / "bare-python"
         run(sys.executable, "-m", "venv", "--without-pip", bare, cwd=self.dir)
         env = dict(ENV, PATH=f"{bare / 'bin'}{os.pathsep}{ENV.get('PATH', '')}")
+        self.stub_suites()
         result = run(self.kit / "check", "--full", cwd=self.kit, env=env, check=False)
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.steps_run(), ["run-tests", "test-distribution"])
+        self.assertEqual(result.stderr.splitlines()[-1], "check failed: package tests")
         self.assertIn("==> package tests (tests/test_bootstrap.py, PackageTest)", result.stdout)
         output = result.stdout + result.stderr
         self.assertIn("needs the build tools in this Python", output)
         self.assertIn("build, setuptools>=77, setuptools-scm>=8", output)
-        self.assertNotIn("tests/test_*.py", result.stdout)
 
     def test_epc_doctor_refuses_a_pinned_version_or_commit_in_the_kits_config(self):
         config = json.loads((self.kit / "epicycle.json").read_text())
