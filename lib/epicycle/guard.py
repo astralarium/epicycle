@@ -171,9 +171,9 @@ DRY_RUN = ("--dry-run",)
 LITERAL = re.compile(r"[^$`]+")
 TASK_FIX = "run `epc task start <task>`"
 DISCARD_FIX = "commit work in a task worktree: run `epc task start <task>`"
-DISCARD_FIXES = {"feature": "its uncommitted work is the user's to move or discard",
-                 "peer": "its uncommitted work is the user's to discard", OTHERWISE: DISCARD_FIX}
-USER_FILES = "the files are the user's to delete"
+USER_WORK = "leave its uncommitted work to the user"
+DISCARD_FIXES = {"feature": USER_WORK, "peer": USER_WORK, OTHERWISE: DISCARD_FIX}
+USER_FILES = "leave the files to the user"
 CLEAN_FIXES = {"feature": USER_FILES, "peer": USER_FILES, OTHERWISE: "run `git clean -n` to list the files"}
 WORKTREE_FIX = "run `epc worktree add <branch>`"
 CHECKOUT_FIX = ("run `epc pr view <n>` or `gh pr diff <n>` to read the pull request; run "
@@ -190,7 +190,7 @@ MERGE_REASON = "without --ff-only can make a merge commit"
 SETUP_BLOCK = "epc agent setup creates an app on the user's GitHub account; ask the user to run `epc agent setup`"
 FORK_BLOCK = ("{0} makes and sets up a fork on the user's GitHub account with the user's token; ask the user "
               "to run `{0}`")
-DOCTOR_FIX_BLOCK = ("epc doctor --fix changes repository settings on the host, the user's; ask the user to run "
+DOCTOR_FIX_BLOCK = ("epc doctor --fix changes the user's repository settings on the host; ask the user to run "
                     "`epc doctor --fix` in a terminal outside the agent session")
 
 RULES = (
@@ -198,11 +198,11 @@ RULES = (
     Rule("git push", ("--no-verify",), EVERY, "skips the hooks", "fix what the hook refuses"),
     Rule("git stash", (), EVERY, "uses the one stash list every worktree shares",
          {**DISCARD_FIXES, "task": "commit work in progress on its branch"}, allow=("list", "show")),
-    Rule("gh pr", ("merge",), EVERY, "merges a pull request", f"the merge is the user's; run {READY}"),
+    Rule("gh pr", ("merge",), EVERY, "merges a pull request", f"the user merges; run {READY}"),
     Rule("gh pr ready", (), EVERY, "marks a pull request ready", f"run {READY}", unless=("--undo",)),
-    Rule("gh pr review", ("-a", "--approve"), EVERY, "approves a pull request", f"the approval is the user's; run {READY}"),
-    Rule("gh api", (), EVERY, "approves a pull request", f"the approval is the user's; run {READY}", match=api_approval),
-    Rule("gh api", (), EVERY, "merges a pull request", f"the merge is the user's; run {READY}", match=api_merge),
+    Rule("gh pr review", ("-a", "--approve"), EVERY, "approves a pull request", f"the user approves; run {READY}"),
+    Rule("gh api", (), EVERY, "approves a pull request", f"the user approves; run {READY}", match=api_approval),
+    Rule("gh api", (), EVERY, "merges a pull request", f"the user merges; run {READY}", match=api_merge),
     Rule("gh pr create", (), EVERY, "opens a pull request ready for review",
          f"add --draft; {READY} marks the PR ready", unless=("-d", "--draft", "--dry-run")),
     Rule("gh pr view", (), EVERY, COMMENTS_REASON, "run `epc pr view <n>`", match=reads_comments),
@@ -229,7 +229,7 @@ RULES = (
     Rule("git checkout", (), FAST_FORWARD, "changes the checkout's branch", BRANCH_FIXES,
          match=changes_branch),
     Rule("git merge", (), FAST_FORWARD, MERGE_REASON,
-         {"primary": f"the merge is the user's; run {READY}", "peer": PEER_FIX, OTHERWISE: BASE_FIX},
+         {"primary": f"the user merges; run {READY}", "peer": PEER_FIX, OTHERWISE: BASE_FIX},
          unless=("--ff-only",) + RESUME),
     Rule("git pull", (), FAST_FORWARD, "rewrites the branch", PULL_FIX, unless=("--ff-only",) + DRY_RUN,
          match=rebasing),
@@ -988,6 +988,6 @@ def main(args, stdin):
     for error in checkouts.warnings:
         print(WARNING.format(name=NAME, error=error), file=sys.stderr)
     if reason:
-        print(f"Blocked by {NAME}: {reason} (AGENTS.md, Git).", file=sys.stderr)
+        print(f"Blocked by {NAME}: {reason}.", file=sys.stderr)
         return 2
     return 0

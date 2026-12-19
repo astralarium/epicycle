@@ -512,7 +512,7 @@ class Harness:
                 self.write_file(path, value)
                 continue
             if (path.exists() or path.is_symlink()) and name not in replaced:
-                self.note(f"{rel}/{name} is the workspace's own and stays; the harness leaves out its own")
+                self.note(f"{rel}/{name} belongs to the workspace and stays; the harness leaves it out")
                 continue
             if kind == "link":
                 self.link(path, value)

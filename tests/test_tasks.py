@@ -117,7 +117,7 @@ class TaskAddTest(TaskCase):
                 path = self.section("fix.md", text)
                 heading = text.splitlines()[0] if text.startswith("#") else "## More"
                 self.refused("add", "12", "--title", "Fix x", "--file", path,
-                             said=f"--file {path} holds the heading {heading!r}; the task's heading is epc's: "
+                             said=f"--file {path} holds the heading {heading!r}; epc writes the task's heading; "
                                   "make it ### or lower")
         for title in ("", " ", "Fix\nx"):
             with self.subTest(title=title):

@@ -12,7 +12,7 @@ from epicycle import layout
 from epicycle import provider
 from epicycle import workspace
 
-NO_USER = "the token is a bot's or has no login; set EPICYCLE_USER=<login>"
+NO_USER = "the token belongs to a bot or has no login; set EPICYCLE_USER=<login>"
 REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
 

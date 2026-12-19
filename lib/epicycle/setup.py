@@ -70,7 +70,7 @@ ISSUE_TYPE = "Feature"
 INSTALLED = "chore: adopt the epicycle workflow"
 CHECKED = "chore: set the repo's check"
 SETUP_FAILED = '{name}\'s checkout setup failed: `{command}` exited {code}. Fix the error or continue with "skip_setup": true'
-HOOK_FAILED = ("{name}: the commit's hook failed (the check or a block); its output is above. Fix the failure in "
+HOOK_FAILED = ("{name}: the commit's hook failed in the check or a block; its output is above. Fix the failure in "
                "the task worktree {path} and commit, then run {again}; or drop check from repos.{name}.adopt")
 STALE_BRANCH = f"{{name}}: origin holds {FEATURE} from an earlier adoption; stopped before {{before}}"
 ISSUES = "open adoption issues {refs}"

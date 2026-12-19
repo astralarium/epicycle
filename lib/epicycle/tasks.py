@@ -48,7 +48,7 @@ def section_text(path):
     lines = body.trimmed(text.replace("\r\n", "\n").split("\n"))
     for index in body.unfenced(lines):
         if body.HEADING.match(lines[index]):
-            raise Failure(f"--file {path} holds the heading {lines[index].strip()!r}; the task's heading is epc's: "
+            raise Failure(f"--file {path} holds the heading {lines[index].strip()!r}; epc writes the task's heading; "
                           "make it ### or lower")
     return lines
 

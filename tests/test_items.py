@@ -872,7 +872,7 @@ class NeedsTest(WriteCase):
         self.host.login = "ci[bot]"
         self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}- [ ] B")
         run = self.sync()
-        self.assertIn("epc: left assignment unchecked: the token is a bot's or has no login", run.stdout)
+        self.assertIn("epc: left assignment unchecked: the token belongs to a bot or has no login", run.stdout)
         self.assertNotIn("#8", run.stdout)
 
 
@@ -1767,7 +1767,7 @@ class ReadyTest(WriteCase):
         self.assertEqual(self.assignees(), ["alice"])
         self.assertEqual(self.host.reviewers(REPO, 8), [])
         self.assertNotIn(f"/repos/{REPO}/pulls/8/requested_reviewers", self.host.requests)
-        self.assertIn("owner/repo#8 left assignment and review request alone: the token is a bot's or has no login",
+        self.assertIn("owner/repo#8 left assignment and review request alone: the token belongs to a bot or has no login",
                       run.stdout)
 
     def test_epc_pr_ready_requests_the_users_review_once_the_pr_is_ready(self):

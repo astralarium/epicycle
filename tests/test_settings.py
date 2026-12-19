@@ -360,7 +360,7 @@ class DoctorFixTest(HostCase):
                f"epc doctor: applied: {REPO}: turn auto-merge off",
                f"epc doctor: applied: {BRANCH_RULES}: ruleset 2",
                f"epc doctor: applied: {CHECKS}: ruleset 3"]
-    IN_SESSION = ("epc doctor: the repository settings are the user's; run `epc doctor --fix` in a terminal outside "
+    IN_SESSION = ("epc doctor: the user changes the repository settings; run `epc doctor --fix` in a terminal outside "
                   "the agent session\n")
 
     def fix(self, *args, answer=None, ok=True):

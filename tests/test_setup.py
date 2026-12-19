@@ -2263,7 +2263,7 @@ class AdoptTest(AdoptTestCase):
     def test_epc_setup_apply_stops_at_a_failing_check_commit_with_one_line_naming_the_commits_hook_the_task_worktree_and_dropping_check_from_the_repos_adopt(self):
         result = self.failed_check()
         task, primary = self.task("lib", "1.1"), self.ws / "main" / "lib"
-        self.assertEqual(self.last(result), f"lib: the commit's hook failed (the check or a block); its output is "
+        self.assertEqual(self.last(result), f"lib: the commit's hook failed in the check or a block; its output is "
                                             f"above. Fix the failure in the task worktree {task} and commit, then run "
                                             "`epc setup --apply` with the same JSON on stdin; or drop check from "
                                             "repos.lib.adopt")
