@@ -974,7 +974,8 @@ def why_unoffered(repo):
 
 def misfit(what, fix, mode):
     """The refusal of an answer that fits no part of the state.
-    The fix: --plan; in --apply, where the live state changed since the plan, --plan."""
+    The fix: the fix argument in --plan;
+    in --apply, `epc setup --plan`, as the live state changed since the plan."""
     return Failure(f"{what}; {fix if mode != APPLY else 'run `epc setup --plan`'}")
 
 

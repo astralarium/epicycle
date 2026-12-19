@@ -203,7 +203,7 @@ def short(repo, number, where):
 
 
 def fix_ref(names, ref):
-    """Returns the bare number in a workspace of one repo whose origin is ref's,
+    """Returns the bare number in a workspace of one repo whose origin matches ref,
     else <owner>/<repo>#<n>."""
     served = list((names or {}).values())
     if len(served) == 1 and served[0] and served[0].lower() == ref[0].lower():

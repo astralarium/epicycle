@@ -9,7 +9,8 @@ FEATURE_LINE = re.compile(r"\s*-\s+Feature:\s*(\S+).*")
 
 
 def reference(text, repo):
-    """(owner/repo, number) of an item name; a bare number belongs to repo. None for other text."""
+    """(owner/repo, number) of an item name; a bare number belongs to repo.
+    None for other text."""
     try:
         _, named, number = provider.parse_name(text)
     except ValueError:

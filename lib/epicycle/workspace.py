@@ -946,7 +946,7 @@ def worktree_refusals(worktrees, moves, then):
                         f"move it out by hand, then {then}", user=True)
                 for other in worktrees if other is not tree and not other.moves and tree.path in other.path.parents]
         folder = tree.target.parent
-        # The root holding folder is the conversion's own, or refused by joined.
+        # The conversion owns the root holding folder, or joined refuses it.
         kept = folder.exists() and not within(folder, carried) and not any(same_path(folder, home) for home in homes)
         repo = (None if not kept
                 else "a checkout" if layout.checkout_root(folder, top=folder.parent)

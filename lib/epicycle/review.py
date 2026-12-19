@@ -91,8 +91,8 @@ class Review:
 
 def flags(kind, rounds=()):
     """The reviewer-output flags of a task, feature or epic review round, one per size.
-    Once rounds exist, the flag is round 1's recorded size, else the kind's strongest size
-    where that size is outside SIZES."""
+    Once rounds exist, the flag is round 1's recorded size where SIZES holds it,
+    else the kind's strongest size."""
     sizes = {"task": ("md",), "feature": ("lg", "md"), "epic": ("xl", "lg")}[kind]
     if rounds:
         sizes = (rounds[0]["size"],) if rounds[0].get("size") in SIZES else sizes[:1]
@@ -444,7 +444,8 @@ def placed(review, sheets, home, at, rounds, texts, paths, rerun):
     """The writes for the record of rounds of review, a task review: each (comment id or None for a
     new comment, text).
     The record goes into home, the Sheet holding it; else the newest Sheet past index at with room;
-    else a new comment. Each other Sheet drops it.
+    else a new comment.
+    Each other Sheet drops it.
     Refuses a record past the host's LIMIT alone; names the files at paths."""
     key, record = review.key, {"rounds": rounds}
     part = shown(f"{PART}{key}", rounds, texts).rstrip("\n")
@@ -973,7 +974,8 @@ def clean_merge(primary, commit, parents):
 def landed_task(ws, pull, task):
     """Why the finished task of pull's feature fails the gate of epc pr ready:
     its task review is unrecorded or its last round holds a defect ruled outside PASSING;
-    the reason names the fix. None where it passes."""
+    the reason names the fix.
+    None where it passes."""
     if layout.task_issue(task) == 0:
         return f"{task}, a patch's landing past the feature review"
     try:
@@ -1076,7 +1078,8 @@ def feature_rounds(session, pull):
 
 def block_gate(ws, primary, pull):
     """Each marked block of pull's head commit, read in primary, that differs from the kit,
-    with its fix. The kit is the one the head's epicycle.json pins, else the workspace's;
+    with its fix.
+    The kit is the one the head's epicycle.json pins, else the workspace's;
     in the kit's own repo, the head's blocks/. check.verification compares them.
     Fetches a head primary lacks first; a head still missing passes here,
     and ready_gates names it."""

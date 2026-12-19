@@ -1300,7 +1300,7 @@ class Session:
         """Writes edit(body) unless it changes the body only in line endings or trailing whitespace,
         then checks the write against the edit history:
         a peer's body written in between takes edit and is written again,
-        at most WRITES writes in all.
+        at most WRITES writes in all, past which a warning names the item.
         Where edit refuses, the peer's body is written back and the error raised.
         With the agents' app, a body another bot owns raises tracking.Owned;
         claim, the write of an Owner line, passes.

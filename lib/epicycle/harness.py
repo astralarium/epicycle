@@ -79,7 +79,7 @@ WORKSPACE_ASK = ASK + tuple(f"{tool}(/**/epicycle.json)" for tool in ("Edit", "W
 # Link folder -> (kit folder, suffix of an entry).
 LINKS = {".claude/skills": ("skills", ""), ".agents/skills": ("skills", ""), ".claude/agents": ("agents", ".md")}
 CODEX_AGENTS = ".codex/agents"
-# First line of each Codex agent epc writes; a file opening otherwise is the project's.
+# First line of each Codex agent epc writes; the project owns a file opening otherwise.
 CODEX_HEADER = "# Written by epc from {source}; `epc install` and `epc update` rewrite the file.\n"
 CODEX_MARK = CODEX_HEADER.split("{")[0]
 IGNORES = (".ignore", ".gitignore")

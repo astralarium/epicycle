@@ -338,7 +338,8 @@ def chosen_repos(ws, repos, cwd):
 
 
 def peer_choice(ws, text):
-    """The repo names in text, [] for NO_PEERS. Refuses a repo ws lacks."""
+    """The repo names in text, [] for NO_PEERS.
+    Refuses a repo ws lacks."""
     if text == NO_PEERS:
         return []
     names = [name for name in text.split(",") if name]
@@ -1207,8 +1208,8 @@ def ended_branches(primary, feature):
 
 def discarding(ws, repo, feature, rerun, task=None):
     """(ending's folders, the branches to delete).
-    Refuses as ending does, and a peer or feature worktree holding uncommitted changes,
-    which are the user's."""
+    Refuses as ending does, and a peer or feature worktree holding uncommitted changes
+    the user holds."""
     folders = ending(ws, repo, feature, rerun, task)
     kept = [uncommitted(found.target, "peer" if found.peer else "feature")
             for _, held, removals in folders for found in removals

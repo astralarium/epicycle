@@ -289,8 +289,8 @@ def patch_landed(issues, ws, repo, branch):
 
 
 def landed_patches(ws, repo):
-    """Returns (patch branches with a task commit and no feature issue,
-    (branch, feature issue) of those whose feature issue is open).
+    """Returns (patch branches with a task commit and no open feature issue,
+    (branch, feature issue) of the rest).
     Both are empty for an origin without a provider, a missing primary checkout
     or a host failure."""
     host, own = served(ws, repo)
@@ -616,7 +616,7 @@ def held_base(primary, branch):
 
 
 def base_chain(issues, issue, primary, repo, seen=frozenset(), branch=None):
-    """Each base is the one its Base line names, else the branch holds in primary,
+    """Each base is the one its Base line names, else the one the branch holds in primary,
     else the default branch (default_of);
     then, while a base's feature merged, that feature's base."""
     seen, current = set(seen) | ({issue.key} if issue else set()), issue

@@ -90,7 +90,8 @@ def render(details, parts, trust):
     """trust(author, association) gives an author's trust level.
     A core author's text prints as written, the others' fenced.
     A review comment's file and line, which the head branch's pushers chose,
-    go in the heading where the opener and the commenter are core and the head is the repo's own,
+    go in the heading where the opener and the commenter are core and
+    the head is in the repo itself,
     else in the fence."""
     kind = "pr (fork)" if details.fork else details.kind
     opener = trust(details.author, details.association)

@@ -111,7 +111,8 @@ def put_marked(body, marker, text):
 def with_section(text, name, held):
     """text with the ## section name of PR_SECTIONS holding the lines held.
     The section replaces its text, else goes before the first section PR_SECTIONS orders after it,
-    else at the end. Empty held drops the section."""
+    else at the end.
+    Empty held drops the section."""
     lines, newline = lines_of(text)
     ending = newline if len(lines) > 1 and lines[-1] == "" else ""
     if ending:

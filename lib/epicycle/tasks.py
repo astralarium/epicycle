@@ -526,7 +526,7 @@ def commit_of(primary, name):
 
 def stack_of(session, issue, primary, repo, rerun):
     """Returns (branch, ref) of each branch in the stack of issue's feature in the repo of primary:
-    the feature, its Base, each Base below, then the repo's base branch.
+    its Base, each Base below, then the repo's base branch.
     A Base is skipped where its feature issue closed, its PR merged (tracking.merged_base)
     or the repo lacks it."""
     issues, names, seen, current = tracking.Issues(session, [issue.repo]), [], {issue.key}, issue
