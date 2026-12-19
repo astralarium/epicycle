@@ -27,7 +27,7 @@ VERIFY_SKILL = ".claude/skills/verify/SKILL.md"
 
 
 def kit_files():
-    """Ignored files (the root .gitignore: `.claude/settings.local.json`) are left out."""
+    """Leaves out files the root .gitignore ignores (`.claude/settings.local.json`)."""
     listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard", cwd=ROOT)
     return sorted({p for p in listed.split("\0") if p and ((ROOT / p).exists() or (ROOT / p).is_symlink())})
 
@@ -47,7 +47,7 @@ def copy_kit(target):
 
 
 def changed(text):
-    """The text with its first level-2 heading changed."""
+    """The file content with its first level-2 heading changed."""
     return re.sub(r"(?m)^## ", "## Changed ", text, count=1)
 
 

@@ -472,7 +472,7 @@ class PlanAddPullTest(HostCase):
         self.feature = self.ws / "fix-y" / "repo"
 
     def landed_patch(self, **fields):
-        """Returns the landed commit."""
+        """Returns the task commit."""
         commit = self.commit(self.feature, "fix: y\n\nTask: repo#0.1")
         git("push", "-q", "-u", "origin", "fix/y", cwd=self.feature)
         self.pull(commit, **fields)

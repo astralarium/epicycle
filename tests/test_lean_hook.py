@@ -18,7 +18,7 @@ ENV = {k: v for k, v in os.environ.items()
 
 
 def reword(text, index):
-    """The text with its word at index changed, and that word."""
+    """The file content with its word at index changed, and that word."""
     words = list(re.finditer(r"\S+", text))
     word = words[index]
     return text[:word.start()] + "changed" + text[word.end():], word.group()

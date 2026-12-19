@@ -1,7 +1,4 @@
-"""A stub of GitHub's REST API on 127.0.0.1 for the tests of the provider seam.
-
-Usage: with HostStub() as host: host.issue("owner/repo", 7, "alice", ...);
-run epc with host.env() and a stub gh with host.cli(folder)."""
+"""A stub of GitHub's REST API on 127.0.0.1 for the tests of the provider seam."""
 
 import atexit
 import base64
@@ -51,13 +48,13 @@ def app_key():
 
 
 class Handler(BaseHTTPRequestHandler):
-    """Serves the stub's tables: a list answer pages by per_page with a Link header.
-    server.after[path] runs once after the next GET of path,
-    server.between[path] once before the next PATCH;
-    server.denied[path] answers each GET past its first ones,
-    server.unserved[path] its first GETs 404;
-    server.refused[path] answers each write its status,
-    server.status_refused each PATCH of a status 422."""
+    """Serves the stub's tables; a list answer pages by per_page with a Link header.
+    server.after[path] runs once after the next GET of path.
+    server.between[path] runs once before the next PATCH of path.
+    server.denied[path] answers each GET past its first ones.
+    server.unserved[path] answers its first GETs 404.
+    server.refused[path] answers each write its status.
+    server.status_refused answers each PATCH of a status 422."""
 
     def date_time_string(self, timestamp=None):
         now = self.server.stub.now
@@ -171,8 +168,8 @@ class Handler(BaseHTTPRequestHandler):
         return lambda path, data: handlers[path](data) if path in handlers else None
 
     def write(self, handler):
-        """Answers a write of the path server.refused[path] where it is refused,
-        else handler(path, data), (status, answer); 404 where handler gives None."""
+        """Answers a refused path its server.refused[path] status, else handler(path, data),
+        a (status, answer); 404 where handler gives None."""
         path = self.path.partition("?")[0]
         self.server.stub.authorizations.append((self.command, path, self.headers.get("Authorization")))
         data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
@@ -198,8 +195,8 @@ class Handler(BaseHTTPRequestHandler):
             self.answer(*answered)
 
     def answer(self, status, data, headers=None):
-        """Answers status and data as JSON, with headers;
-        204 with an empty body, as GitHub answers it."""
+        """Answers status and data as JSON, with headers.
+        204 has an empty body, as on GitHub."""
         body = b"" if status == 204 else json.dumps(data).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -261,7 +258,7 @@ class HostStub:
         self.server.posts["/stub/gh"] = lambda data: (200, self.gh(data))
         # Repos refusing a draft PR, as GitHub does a private repo on a free plan.
         self.no_drafts = set()
-        # The login of the token, author of each PR the API makes; a login ending in [bot] is a bot's.
+        # The login of the token, author of each PR the API makes; a login ending in [bot] belongs to a bot.
         self.login = "alice"
         # The agents' bot, author of each write a minted token makes; the login a write acts as.
         self.bot, self.acting = None, None
@@ -306,25 +303,26 @@ class HostStub:
         self.server.cut = cut
 
     def refuse(self, path, status=500):
-        """Answers each PATCH, POST, PUT and DELETE of path status; None answers them again."""
+        """Answers each PATCH, POST, PUT and DELETE of path with status.
+        None restores normal answers."""
         if status is None:
             self.server.refused.pop(path, None)
         else:
             self.server.refused[path] = status
 
     def deny(self, path, status=403, message="denied", after=0, headers=None):
-        """Answers each GET of path, past the first after, status and message, with headers;
-        None answers them again."""
+        """Answers each GET of path past the first after with status, message and headers;
+        None restores normal answers."""
         if status is None:
             self.server.denied.pop(path, None)
         else:
             self.server.denied[path] = [status, {"message": message}, after, headers or {}]
 
     def patch(self, path, data):
-        """Updates the entry at path with data, a milestone number taking that milestone,
-        a PR's base branch its base, and stamps it at now;
-        an issues entry of a PR updates its pulls entry too,
-        a pulls entry its state on its issues entry."""
+        """Updates the entry at path with data and stamps it at now.
+        A milestone number takes that milestone; a PR's base branch its base.
+        An issues entry of a PR updates its pulls entry too.
+        A pulls entry updates the state of its issues entry."""
         if "/pulls/" in path and "base" in data:
             data = dict(data, base=dict(self.answers[path]["base"], ref=data["base"]))
         repo, _, rest = path.removeprefix("/repos/").rpartition("/issues/")
@@ -350,9 +348,8 @@ class HostStub:
             self.issues[repo][int(rest)]["state"] = data["state"]
 
     def create_pull(self, repo, data):
-        """POST /repos/<repo>/pulls:
-        a new PR of the token's login, numbered after the repo's items;
-        422 for a draft where the repo refuses one and for a head and base an open PR holds."""
+        """POST /repos/<repo>/pulls: a new PR of the token's login, numbered after the repo's items.
+        422 for a draft where the repo refuses one, and for a head and base an open PR holds."""
         if data.get("draft") and repo in self.no_drafts:
             return 422, {"message": "Validation Failed",
                          "errors": [{"message": "Draft pull requests are not supported in this repository."}]}
@@ -365,9 +362,9 @@ class HostStub:
         return 201, self.pulls[repo][number]
 
     def create_issue(self, repo, data):
-        """POST /repos/<repo>/issues:
-        a new issue of the token's login, numbered after the repo's items,
-        its type the one data names; 422 for a type repo's enabled issue types lack."""
+        """POST /repos/<repo>/issues: a new issue of the token's login,
+        numbered after the repo's items, of the type data names.
+        422 for a type the repo's enabled issue types lack."""
         kind = data.get("type")
         if kind is not None and kind not in self.types.get(repo, ()):
             return 422, {"message": "Validation Failed", "errors": [{"message": f"type {kind} is not offered"}]}
@@ -447,11 +444,11 @@ sys.exit(answer["status"])
         return {"EPICYCLE_APP": str(number), "EPICYCLE_APP_KEY": app_key()}
 
     def app(self, number=1, slug="agents", owner="alice", installed=(), expires=3600, bot=4100):
-        """The agents' app numbered number:
-        GET /app answers its slug and owner, GET /users/<slug>[bot] its bot, numbered bot;
-        each repo of installed answers its installation, one per owner,
-        whose POST of access_tokens mints a token expiring expires seconds after now.
-        installed=True installs it on each repo the stub serves, and on each repo added later."""
+        """The agents' app numbered number.
+        GET /app answers its slug and owner; GET /users/<slug>[bot] its bot, numbered bot.
+        Each repo of installed answers its installation, one per owner.
+        Its POST of access_tokens mints a token expiring expires seconds after now.
+        installed=True installs the app on each repo the stub serves and each added later."""
         self.answers["/app"] = {"id": number, "slug": slug, "owner": user(owner)}
         self.bot_app(slug, owner, number)
         self.answers[f"/users/{slug}%5Bbot%5D"] = {"login": f"{slug}[bot]", "id": bot, "type": "Bot"}
@@ -490,8 +487,8 @@ sys.exit(answer["status"])
         self.remotes[repo] = Path(path)
 
     def serve_git(self, handler):
-        """Answers a git smart HTTP request through git http-backend;
-        a push's requests take a Basic password among self.minted, else 401."""
+        """Answers a git smart HTTP request through git http-backend.
+        A push's requests take a Basic password among self.minted, else 401."""
         path, _, query = handler.path.partition("?")
         auth = handler.headers.get("Authorization")
         self.git_requests.append((handler.command, handler.path, auth))
@@ -538,8 +535,8 @@ sys.exit(answer["status"])
 
     def issue(self, repo, number, author, title="", body="", assignees=(), milestone=None, state="open",
               created=None):
-        """An issue, created and stamped at created (default: now, else 2026-01-01),
-        its body unedited; milestone names the title of one of repo's milestones, or any title."""
+        """An issue stamped at created (default: now, else 2026-01-01), its body unedited.
+        milestone names the title of one of repo's milestones, or any title."""
         self.edits.pop((repo, number), None)
         number_of = next((m["number"] for m in self.milestones.get(repo, ()) if m["title"] == milestone), 0)
         created = created or self.now or "2026-01-01T00:00:00Z"
@@ -583,9 +580,9 @@ sys.exit(answer["status"])
         return found
 
     def edit(self, repo, number, time=None, editor=None, **fields):
-        """Sets fields of the PR or issue, its pulls entry too,
-        and stamps it at time (default: now, else 2026-01-01); merged=True merges a PR;
-        a body edit is editor's (default: the token's login)."""
+        """Sets fields of the PR or issue, and of its pulls entry.
+        Stamps it at time (default: now, else 2026-01-01); merged=True merges a PR.
+        editor (default: the token's login) makes a body edit."""
         time = time or self.now or "2026-01-01T00:00:00Z"
         entry = self.issues[repo][number]
         pull = self.pulls.get(repo, {}).get(number)
@@ -601,8 +598,8 @@ sys.exit(answer["status"])
             pull.update({name: value for name, value in fields.items() if name in pull}, updated_at=time)
 
     def record(self, repo, number, body, time, editor):
-        """Records editor's body edit at time;
-        the first records the original body too, its author's, as GitHub does.
+        """Records editor's body edit at time.
+        The first also records the original body, by its author, as GitHub does.
         GraphQL names a bot editor without [bot]."""
         entry = self.issues[repo][number]
         edits = self.edits.setdefault((repo, number), [])
@@ -616,10 +613,9 @@ sys.exit(answer["status"])
         edits.insert(0, {"editedAt": time, "diff": body, "editor": actor(editor)})
 
     def graphql(self, data):
-        """POST /graphql:
-        a mutation marking a PR ready or returning it to draft, by its node id,
-        refused where the repo refuses drafts;
-        else the body and a page of body edits of the item the variables name,
+        """POST /graphql: a mutation marking a PR ready or returning it to draft, by its node id,
+        refused where the repo refuses drafts.
+        Else the body and a page of body edits of the item the variables name,
         after the cursor after."""
         if self.rate_limited:
             self.rate_limited -= 1
@@ -658,10 +654,10 @@ sys.exit(answer["status"])
                 entry["updated_at"] = time
 
     def event(self, repo, number, kind, time=None, actor=None, assigner=None, assignee=None, **fields):
-        """An event of the item by actor (default: the login the current write acts as),
-        stamping it: closed, reopened, merged, assigned, renamed, ….
+        """An event of the item by actor (default: the login the current write acts as), stamped:
+        closed, reopened, merged, assigned, renamed, ….
         An assignment by assigner (default: actor) of the login assignee (default: the assigner)
-        answers as GitHub does: its actor the assignee."""
+        answers as GitHub does, with the assignee as actor."""
         time = time or self.now
         doer = user(assigner or actor or self.actor())
         if kind in ("assigned", "unassigned"):
@@ -674,10 +670,10 @@ sys.exit(answer["status"])
 
     def pull(self, repo, number, author, base="main", head="feature", head_repo=None, draft=False, merged=False,
              sha=None, merge_commit=None, **fields):
-        """A PR, refusing its author as a reviewer;
-        head_repo names the repo of a fork's head (default: repo);
-        a merged PR is closed, its merge_commit_sha merge_commit.
-        Its head commit sha (default: one of the PR's own) is committed at its creation,
+        """A PR; its author as a reviewer is refused.
+        head_repo names the repo of a fork's head (default: repo).
+        A merged PR is closed; merge_commit is its merge_commit_sha.
+        Its head commit sha (default: one of the PR's own) is committed at creation,
         with no checks and no workflow file."""
         if merged:
             fields["state"] = "closed"
@@ -702,8 +698,8 @@ sys.exit(answer["status"])
         self.commit(repo, sha, entry["created_at"])
 
     def request_review(self, repo, number, data):
-        """POST /repos/<repo>/pulls/<n>/requested_reviewers:
-        adds data's logins, refusing the PR's author 422 as GitHub does."""
+        """POST /repos/<repo>/pulls/<n>/requested_reviewers: adds data's logins;
+        422 for the PR's author, as GitHub does."""
         pull = self.pulls[repo][number]
         if pull["user"]["login"] in data.get("reviewers", ()):
             return 422, {"message": "Review cannot be requested from pull request author."}
@@ -716,9 +712,9 @@ sys.exit(answer["status"])
         return [held["login"] for held in self.answers[f"/repos/{repo}/pulls/{number}/requested_reviewers"]["users"]]
 
     def commit(self, repo, sha, time, workflows=None):
-        """A commit at time with no checks;
+        """A commit at time with no checks.
         workflows, where given, are the files of .github/workflows at every head of repo:
-        names, or a dict of name -> text, each file's contents answered."""
+        names, or a dict of name -> text for each file's contents."""
         self.answers[f"/repos/{repo}/commits/{sha}"] = {"sha": sha, "commit": {"committer": {"date": time}}}
         self.answers.setdefault(f"/repos/{repo}/commits/{sha}/check-runs", {"total_count": 0, "check_runs": []})
         self.answers.setdefault(f"/repos/{repo}/commits/{sha}/status", {"state": "pending", "statuses": []})
@@ -753,9 +749,9 @@ sys.exit(answer["status"])
         statuses.append({"context": context, "state": state, "updated_at": time or self.now})
 
     def required(self, repo, branch, ruleset=(), protection=(), protection_checks=()):
-        """The status checks branch requires:
-        ruleset's contexts by a ruleset rule, protection's by its branch protection's contexts,
-        protection_checks' by its checks.
+        """The status checks branch requires.
+        ruleset's contexts come from a ruleset rule,
+        protection's from the branch protection's contexts, protection_checks' from its checks.
         Each answer's path holds branch percent-encoded, a / included."""
         quoted = urllib.parse.quote(branch, safe="")
         self.answers[f"/repos/{repo}/rules/branches/{quoted}"] = [
@@ -771,23 +767,23 @@ sys.exit(answer["status"])
     def settings(self, repo, branch="main", sha="f" * 40, merged=True, reported=(), rules=(), bypass=(),
                  protection=None, limits=(ADMIN_ROLE,), approval=APPROVAL, limit_rules=(), limit_enforcement="active",
                  actions_approve=False, workflow_permissions="read", **fields):
-        """repo's settings, the kit's where unnamed:
-        fields override the repo answer's, None leaving one out; branch, the default;
-        merged numbers the PR last merged into it (True: after the repo's items; None: none),
-        its head sha reporting the check runs reported, each required by ruleset 1;
-        rules, further rule types of ruleset 1,
-        whose bypass list is bypass (None: left out of its answer);
-        limits, the bypass list of ruleset 0, agent limits (None: no such ruleset),
-        which a POST's numbering leaves out:
-        its pull_request rule's parameters approval (None: no such rule),
-        then its further rule types limit_rules,
-        given on the branch while limit_enforcement is active;
-        protection, overriding fields of the branch's protection answer,
-        False for an unprotected branch;
-        actions_approve, whether its Actions approve pull requests,
-        its workflows' default token workflow_permissions, read or write.
-        A POST of a ruleset creates it, its rules given on the default branch;
-        a PUT of the Actions workflow permissions sets the fields it holds."""
+        """repo's settings, the kit's where unnamed.
+        fields override the repo answer's; None leaves one out.
+        branch: the default branch.
+        merged: the number of the PR last merged into it (True: after the repo's items; None: none).
+        reported: check runs reported on the head sha of that PR, each required by ruleset 1.
+        rules: further rule types of ruleset 1.
+        bypass: its bypass list (None: left out of its answer).
+        limits: the bypass list of ruleset 0, the agent limits (None: no such ruleset);
+        a POST's numbering leaves ruleset 0 out.
+        approval: parameters of its pull_request rule (None: no such rule).
+        limit_rules: its further rule types, given on the branch while limit_enforcement is active.
+        protection: overriding fields of the branch's protection answer;
+        False for an unprotected branch.
+        actions_approve: whether its Actions approve pull requests.
+        workflow_permissions: its workflows' default token permission, read or write.
+        A POST of a ruleset creates it, its rules given on the default branch.
+        A PUT of the Actions workflow permissions sets the fields it holds."""
         answer = self.answers[f"/repos/{repo}"]
         answer.update(default_branch=branch, allow_merge_commit=True, allow_squash_merge=False,
                       allow_rebase_merge=False, allow_auto_merge=False, delete_branch_on_merge=True, has_issues=True)
@@ -851,17 +847,16 @@ sys.exit(answer["status"])
                       key=lambda entry: entry["id"])
 
     def org_ruleset(self, repo, name):
-        """A ruleset of repo's organization named name, giving no rule;
-        its repo path refuses a PUT."""
+        """A ruleset of repo's organization named name, with no rule.
+        Its repo path refuses a PUT."""
         number = 1 + max((entry["id"] for entry in self.rulesets(repo)), default=0)
         self.answers[f"/repos/{repo}/rulesets/{number}"] = {
             "id": number, "name": name, "source_type": "Organization", "enforcement": "active", "target": "branch",
             "bypass_actors": [], "conditions": {}, "rules": []}
 
     def create_ruleset(self, repo, data):
-        """POST /repos/<repo>/rulesets:
-        a ruleset numbered after repo's,
-        its rules given on the default branch while it is active and includes it;
+        """POST /repos/<repo>/rulesets: a ruleset numbered after repo's.
+        Its rules apply on the default branch while it is active and includes it.
         422 for a name another of the repo's own rulesets holds, as GitHub answers."""
         if any(entry.get("name") == data.get("name") for entry in self.rulesets(repo)
                if entry["source_type"] == "Repository"):
@@ -871,9 +866,8 @@ sys.exit(answer["status"])
         return self.update_ruleset(repo, number, data, 201)
 
     def update_ruleset(self, repo, number, data, status=200):
-        """PUT /repos/<repo>/rulesets/<id>:
-        replaces the ruleset,
-        its rules given on the default branch while it is an active branch ruleset including it."""
+        """PUT /repos/<repo>/rulesets/<id>: replaces the ruleset.
+        Its rules apply on the default branch while it is an active branch ruleset including it."""
         self.answers[f"/repos/{repo}/rulesets/{number}"] = dict(data, id=number, source_type="Repository")
         branch = urllib.parse.quote(self.answers[f"/repos/{repo}"]["default_branch"], safe="")
         path = f"/repos/{repo}/rules/branches/{branch}"
@@ -917,8 +911,8 @@ sys.exit(answer["status"])
 
     def move_sub(self, repo, number, data):
         """PATCH /repos/<repo>/issues/<n>/sub_issues/priority:
-        moves the sub-issue sub_issue_id names ahead of before_id's, or after after_id's;
-        422 for an id it lacks."""
+        moves the sub-issue sub_issue_id names ahead of before_id's or after after_id's;
+        422 for an id the list lacks."""
         subs = self.subs.get((repo, number), [])
         ref = self.sub_ref(data)
         anchor = self.sub_ref({"sub_issue_id": data.get("before_id", data.get("after_id"))})
@@ -930,7 +924,7 @@ sys.exit(answer["status"])
 
     def remove_sub(self, repo, number, data):
         """DELETE /repos/<repo>/issues/<n>/sub_issue: removes the sub-issue sub_issue_id names;
-        404 for one it lacks."""
+        404 for one the list lacks."""
         ref = self.sub_ref(data)
         if ref not in self.subs.get((repo, number), ()):
             return 404, {"message": "Not Found"}
@@ -942,10 +936,11 @@ sys.exit(answer["status"])
         return 201, self.answers[f"/repos/{repo}/issues/{number}/comments"][-1]
 
     def repo(self, repo, private=False, default="main", fork=False, push=True, parent=None):
-        """A repo, its default branch default, a fork where fork,
-        a fork of the repo parent where given, the token's user writing to it where push,
-        its lists of PRs, issues and milestones answered, empty at first,
-        its Actions approving no pull request.
+        """A repo with default branch default, a fork where fork,
+        a fork of the repo parent where given.
+        The token's user writes to it where push.
+        Its lists of PRs, issues and milestones answer, empty at first.
+        Its Actions approve no pull request.
         A fork answers a POST of merge-upstream (merge_upstream)."""
         self.answers[f"/repos/{repo}"] = {"full_name": repo, "private": private, "default_branch": default,
                                           "visibility": "private" if private else "public",
@@ -970,9 +965,9 @@ sys.exit(answer["status"])
 
     def forkable(self, upstream, fork, unserved=0, held=False, parentless=False):
         """A POST of /repos/<upstream>/forks makes fork, a fork of upstream with its issues off,
-        created now, answering 202 its repo answer;
-        its default branch answers the first unserved GETs 404. held:
-        the POST answers fork, which the stub serves, as it stands;
+        created now, and answers 202 with its repo answer.
+        Its default branch answers the first unserved GETs 404.
+        held: the POST answers fork as the stub serves it.
         parentless: the POST's answer leaves out the parent."""
         def make(data):
             if not held:
@@ -996,7 +991,7 @@ sys.exit(answer["status"])
     def merge_upstream(self, repo, data):
         """POST /repos/<repo>/merge-upstream:
         fast-forwards data's branch of the fork's bare repo to upstream's,
-        as fork_remotes names them; 409 where it cannot."""
+        as fork_remotes names them; 409 where that fails."""
         branch = data.get("branch")
         if repo not in self.forks:
             return 200, {"message": "This branch is not behind the upstream", "merge_type": "none"}
@@ -1017,9 +1012,9 @@ sys.exit(answer["status"])
         secrets["total_count"] = len(secrets["secrets"])
 
     def environment(self, repo, name, policies=None, protected=False):
-        """An environment of repo deploying from any branch;
-        from protected branches where protected;
-        from policies alone where given, each (name, type): branch or tag.
+        """An environment of repo deploying from any branch,
+        from protected branches where protected,
+        or from the policies given, each (name, type): branch or tag.
         Its secrets list is empty."""
         policy = None if policies is None and not protected else {
             "protected_branches": protected, "custom_branch_policies": not protected}

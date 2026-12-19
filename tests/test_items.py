@@ -1906,7 +1906,7 @@ class ReadyRecordsTest(ReviewCase):
         return stderr
 
     def land(self, k, output=None):
-        """Returns the landed commit."""
+        """Returns the task commit."""
         self.task(k, number=12)
         if output is not None:
             self.epc("review", "record", f"repo#12.{k}", "--md", self.file(f"task-{k}", output))
