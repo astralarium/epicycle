@@ -618,26 +618,13 @@ class RuleTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("summary starts with an uppercase letter; summary ends with a period", result.stderr)
 
-    def test_the_guard_blocks_git_commit_f_with_a_file_whose_message_breaks_the_format(self):
-        self.assert_verdicts([(2, "git commit -F msg.txt", MANAGED), (2, f"git commit -F {MANAGED}/msg.txt", MANAGED),
-                              (2, "git -C managed commit --file=msg.txt", TMP)])
+    def test_the_guard_passes_git_commit_f_of_a_file_holding_a_malformed_message(self):
+        self.assert_verdicts([(0, "git commit -F msg.txt", MANAGED), (0, f"git commit -F {MANAGED}/msg.txt", MANAGED),
+                              (0, "git -C managed commit --file=msg.txt", TMP)])
 
-    def test_the_guard_passes_git_commit_f_of_a_file_the_same_command_writes_with_a_redirection(self):
-        self.assert_verdicts([(0, "printf 'fix: x\\n' > msg.txt && git commit -F msg.txt", MANAGED),
-                              (0, "echo 'Fix x.' >> msg.txt; git commit -F msg.txt", MANAGED),
-                              (0, f"printf 'Fix x.' > {MANAGED}/msg.txt && git commit -F msg.txt", MANAGED),
-                              (0, "echo 'Fix x.' &> msg.txt && git commit -F msg.txt", MANAGED),
-                              (0, "echo 'Fix x.' &>> msg.txt && git commit -F msg.txt", MANAGED),
-                              (2, "echo x >&2 && git commit -F msg.txt", MANAGED)])
-
-    def test_the_guard_passes_git_commit_f_of_a_file_the_same_command_writes_with_a_heredoc(self):
-        self.assert_verdicts([(0, "cat > msg.txt <<EOF\nfix: x\nEOF\ngit commit -F msg.txt", MANAGED),
-                              (0, "cat <<'EOF' > msg.txt\nFix x.\nEOF\ngit commit -F msg.txt", MANAGED)])
-
-    def test_the_guard_still_blocks_git_commit_f_of_an_existing_file_holding_a_malformed_message(self):
-        self.assert_verdicts([(2, "echo done > other.txt && git commit -F msg.txt", MANAGED),
-                              (2, "git commit -F msg.txt && echo x > msg.txt", MANAGED),
-                              (2, "cd .. && echo x > msg.txt && git -C managed commit -F msg.txt", MANAGED)])
+    def test_the_guard_still_blocks_git_commit_m_with_a_malformed_message(self):
+        self.assert_verdicts([(2, 'git commit -m "Fix the thing."', MANAGED),
+                              (2, 'git -C managed commit --message "Fix the thing."', TMP)])
 
     def test_the_guard_passes_git_commit_m_with_a_well_formed_message(self):
         self.assert_verdicts([(0, 'git commit -m "fix: the thing"', MANAGED),
@@ -649,7 +636,6 @@ class RuleTest(unittest.TestCase):
         self.assert_verdicts([(0, 'git commit -m "$(cat msg.txt)"', MANAGED),
                               (0, 'git commit -m "Fix $msg"', MANAGED),
                               (0, "git commit -F - < msg.txt", MANAGED),
-                              (0, "git commit -F missing.txt", MANAGED),
                               (0, 'git commit --fixup HEAD -m "Why"', MANAGED)])
 
     def test_the_guard_passes_a_commit_in_a_checkout_without_epicycle_json(self):

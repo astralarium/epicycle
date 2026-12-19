@@ -134,32 +134,22 @@ def api_merge(found, arguments, target, checkouts):
     return None if api_method(found) == "GET" else arguments[0]
 
 
-# Options making the -m and -F text partial (git adds its own text) or leaving no commit to check.
+# Options making the -m text partial (git adds its own text) or leaving no commit to check.
 MESSAGE_FROM_GIT = ("--fixup", "--squash", "-C", "--reuse-message", "-c", "--reedit-message", "-t", "--template",
                     "--dry-run")
 
 
-def message_errors(found: list, target: Optional[str], written=()) -> list:
-    """The commit-format errors of the literal message of a `git commit` run in target,
+def message_errors(found: list, target: Optional[str]) -> list:
+    """The commit-format errors of the literal `-m` message of a `git commit` run in target,
     where the checkout holds epicycle.json; [] for a message not read literally:
-    a substitution or variable, `-F -`, a missing file,
-    a file `written` ahead of the commit, git's own text."""
+    a substitution or variable, `-F` (the commit-msg hook judges it), git's own text."""
     root = layout.checkout_root(target) if target is not None else None
     if root is None or not (root / layout.CONFIG).is_file() or options_named(found, MESSAGE_FROM_GIT):
         return []
     texts = [value for option, value in found if option in ("-m", "--message")]
-    files = [value for option, value in found if option in ("-F", "--file")]
-    if bool(texts) == bool(files) or len(files) > 1:
+    if not texts or options_named(found, ("-F", "--file")):
         return []
-    if files:
-        path = resolve(files[0], target)
-        if files[0] == "-" or path is None or path in written:
-            return []
-        try:
-            texts = [Path(path).read_bytes().decode("utf-8")]
-        except (OSError, UnicodeDecodeError):
-            return []
-    elif not all(LITERAL.fullmatch(text) or not text for text in texts):
+    if not all(LITERAL.fullmatch(text) or not text for text in texts):
         return []
     return commit_message.check("\n\n".join(texts))
 
@@ -533,27 +523,24 @@ def heredoc_end(text, i, delimiters):
 
 
 def simple_commands(tokens, commands):
-    """Yields (words, substitution bodies, operator after, output redirection targets)
-    per simple command; redirection targets drop out of the words,
-    and the operator after the last command is ""."""
+    """Yields (words, substitution bodies, operator after) per simple command;
+    redirection targets drop out of the words, and the operator after the last command is ""."""
     bodies = {}
     for index, body in commands:
         bodies.setdefault(index, []).append(body)
-    words, inner, redirect, written = [], [], None, []
+    words, inner, redirect = [], [], None
     for index, (token, is_operator) in enumerate(tokens):
         inner += bodies.get(index, [])
         if is_operator and REDIRECT.fullmatch(token):
             redirect = token
         elif is_operator:
-            yield words, inner, token, written
-            words, inner, redirect, written = [], [], None, []
+            yield words, inner, token
+            words, inner, redirect = [], [], None
         elif redirect:
-            if ">" in redirect and not redirect.endswith("&"):
-                written.append(token)
             redirect = None
         else:
             words.append(token)
-    yield words, inner, "", written
+    yield words, inner, ""
 
 
 def command_words(words):
@@ -840,7 +827,7 @@ class Checkouts:
         return place.kind or OTHER
 
 
-def judge(words, here, stack, checkouts, written=()):
+def judge(words, here, stack, checkouts):
     """(the reason to block the simple command `words` run in `here` with the pushd stack `stack`,
     or None; the directory the commands after it run in; the stack after it)."""
     words, placed = command_words(words)
@@ -904,7 +891,7 @@ def judge(words, here, stack, checkouts, written=()):
         fix = rule.fix if isinstance(rule.fix, str) else rule.fix.get(kind, rule.fix[OTHERWISE])
         return f"{named} {rule.reason} in {KIND_NAMES[kind]}; {fix}", here, stack
     if command == "git commit":
-        errors = message_errors(found, target, written)
+        errors = message_errors(found, target)
         if errors:
             return f"git commit's message breaks the commit format ({'; '.join(errors)}); fix the message", here, stack
     # An unresolved target leaves the workspace, and so its app, unknown: the write passes.
@@ -927,14 +914,13 @@ def check(command, cwd, checkouts=None):
         tokens = scan(command, commands=commands)[0]
     except Unparseable:
         return None
-    here, stack, scopes, before, written = cwd, (), [], "", set()
-    for words, bodies, operator, targets in simple_commands(tokens, commands):
+    here, stack, scopes, before = cwd, (), [], ""
+    for words, bodies, operator in simple_commands(tokens, commands):
         for body in bodies:
             reason = check(body, here, checkouts)
             if reason:
                 return reason
-        written.update(path for path in (resolve(target, here) for target in targets) if path is not None)
-        reason, after, stack_after = judge(words, here, stack, checkouts, written)
+        reason, after, stack_after = judge(words, here, stack, checkouts)
         if reason:
             return reason
         if before not in SUBSHELL_BEFORE and operator not in SUBSHELL_AFTER:
