@@ -31,7 +31,8 @@ Where a file is needed, the main agent:
 1. Makes a new temporary directory and keeps its exact path.
 2. Gives the driver an exact path inside it.
 3. Uses the file.
-4. Deletes that exact directory. Name it literally, never a glob or an unresolved variable.
+4. Deletes that exact directory.
+   Name it literally, never a glob or an unresolved variable.
 
 Without temporary storage, stay inline.
 Lasting images belong in golden-file tests; add none to the repo by hand.

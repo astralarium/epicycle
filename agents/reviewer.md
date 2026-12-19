@@ -83,7 +83,7 @@ These findings take the place of the Findings lists, and the review runs no chec
 - a behaviour in the goal, negatives included, without an acceptance test;
 - an acceptance test of prose;
 - a task needing files outside its list, or a later task's work;
-- a breaking change without `!`, or `!` on a change that breaks nothing;
+- a change to the consumer interface without `!`, or `!` on a change that leaves it alone;
 - a foundational change unmarked before or after the next release in its task's Interface field;
 - a `Depends on` that leaves out an open feature bearing on the feature,
   or sets a point its entry leaves unsupported;

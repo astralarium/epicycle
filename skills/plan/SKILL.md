@@ -84,7 +84,7 @@ each title's form and a feature's fields.
   else the epic's title opens with `Epic <nn>:`.
 - An open question is an issue in the milestone, from `templates/question.md`.
 - A decision lives in the narrowest issue it governs.
-  It holds its outcome, reason, evidence and alternatives, each where one exists.
+  It holds its outcome, reason, evidence and alternatives.
   Alternatives is a sublist.
 
 ## Posting

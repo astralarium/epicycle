@@ -111,9 +111,9 @@ Reach the host with these commands, and `gh` for the rest:
 
 - `epc pr view`, `epc issue view`: an item with its comments
 - `epc pr needs`, `epc issue needs`: items for the user
-- `--ask <name> <text>`: raise an item
-- `--assign`: hand the open items to the user
-- `--done <name> [<answer>]`: check an item, the answer its Decision
+  - `--ask <name> <text>`: raise an item
+  - `--assign`: hand the open items to the user
+  - `--done <name> [<answer>]`: check an item, the answer its Decision
 - `epc issue decide`: record a Decision
 - `epc pr ready`: mark a PR ready to merge
 - `epc watch`: wait for the user or CI

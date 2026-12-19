@@ -104,7 +104,7 @@ Its interface holds for every v0.2.x kit and every later launcher:
 
 - `epc lock -- <command> [<arguments>]` runs the command (an argument list, no shell)
   in the machine's check turn, from the current directory with the caller's environment and streams.
-- The exit status is the command's:
+- `epc lock` exits with the command's status:
   128 + n for a command ended by signal n, 127 for one the launcher cannot find,
   126 for one it cannot run.
   A launcher refusal is one line on stderr with exit status 75, the command unrun.
@@ -161,7 +161,7 @@ which refuses with exit status 75 and names `pipx upgrade epicycle`.
 | Hook | Refuses |
 |---|---|
 | `pre-commit` | a commit while `./check` fails (`epicycle.json` check.commit), run in the machine's check turn; a repo without check.commit passes with a warning |
-| `commit-msg` | a message that breaks the commit format in the Git section of `AGENTS.md`; any well-formed scope passes |
+| `commit-msg` | a message that breaks the commit format (`lib/epicycle/commit_message.py`); any well-formed scope passes |
 | `pre-push` | a remote ref deletion, a non-fast-forward update, a push to the remote's default branch or to a `refs/heads/task/` ref |
 
 In the kit, each commit's `./check` verifies the marked blocks against `blocks/`.
@@ -211,7 +211,7 @@ The fix moves the secret to an environment deploying from the default branch alo
 
 A repo whose origin is a fork, an unmanaged one included,
 expects one setting: issues on, which a new fork starts with off.
-Its default branch mirrors upstream's and takes no merges: the settings above are upstream's.
+Its default branch mirrors upstream and takes no merges: upstream holds the settings above.
 
 `epc doctor --fix` prints each change and asks `Apply these changes? [y/N]` before applying them;
 `--yes` applies them unasked.

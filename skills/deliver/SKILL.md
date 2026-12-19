@@ -75,7 +75,7 @@ a later merge's task only where it merges without a conflict,
 its files clear of every file the open work of the merges ahead of it changes,
 and only while no check waits for the check turn.
 Check both at each task finish and each merge.
-Wait only when the work the records leave is the user's.
+Wait only when the records leave work only the user can do.
 
 **Deferred checks.** A ready PR counts as merged for the work after it.
 The PR next to merge is the first among the epic's open PRs not yet ready,
@@ -108,10 +108,10 @@ its default yourself: a sole orchestrator leads.
 Every orchestrator adds its own feature's Decisions
 and post-merge items to the epic through `epc issue decide` and `epc issue needs`,
 and posts its own patch's feature issue with `epc plan add <epic> --pr <pr>`.
-The rest of the epic is the lead's: planning, posting, the epic's text and Decisions,
+The lead does the rest of the epic: planning, posting, the epic's text and Decisions,
 the order of features, question issues, the standing note, and the epic's close:
 the epic review, the leftovers and the standing note's deletion.
-The epic's lists are `epc epic refresh`'s, which any orchestrator runs.
+`epc epic refresh` writes the epic's lists; any orchestrator runs it.
 
 When the user asks, a feature changes owner in the new owner's workspace:
 `epc worktree add <branch> --take`,
