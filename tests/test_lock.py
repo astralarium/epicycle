@@ -26,9 +26,8 @@ from epicycle import launcher
 from epicycle import layout
 from epicycle import lock
 
-# A take: `DRIVER [--watch] [--ignore-hup] [--refuse-flock] [--status=<file>] -- <command>...`,
-# its signals at their defaults but the dispositions its flags set; --status records the take's
-# exit status, os._exit's included.
+# `DRIVER [--watch] [--ignore-hup] [--refuse-flock] [--status=<file>] -- <command>...`: a take.
+# --status records its exit status, os._exit's included.
 DRIVER = r"""
 import errno, fcntl, os, signal, sys
 args = sys.argv[1:]
@@ -56,12 +55,8 @@ record(status)
 sys.exit(status)
 """
 
-# A command: `PROBE <spec>`, spec a JSON object. name: logged as `start <name> held|free` and
-# `end <name>` to log; check: the lock file it tries; env: a file it writes its cwd and
-# environment to; signals: a file it appends each termination, hangup and interrupt to, its
-# starting hangup disposition first; release: a file it waits for, exiting 1 once its folder is
-# gone; kill: a signal it sends itself; leave: a file it writes the pid of a process it leaves
-# running to, that process holding its descriptors; exit: its status.
+# `PROBE <spec>`, spec a JSON object: logs `start <name> held|free` and `end <name>`.
+# release: a file it waits for, exiting 1 once the file's folder is gone.
 PROBE = r"""
 import fcntl, json, os, signal, subprocess, sys, time
 spec = json.loads(sys.argv[1])
@@ -107,8 +102,7 @@ if spec.get("log"):
 sys.exit(spec.get("exit", 0))
 """
 
-# A parent: `PARENT <pid file> <command>...` runs the command as its child, writes the child's pid
-# and waits.
+# `PARENT <pid file> <command>...`: runs the command as a child, writes its pid and waits.
 PARENT = r"""
 import subprocess, sys, time
 child = subprocess.Popen(sys.argv[2:])
@@ -117,12 +111,11 @@ with open(sys.argv[1], "w") as f:
 time.sleep(600)
 """
 
-# Seconds a test allows a process to act: on a signal, on its parent's death, or from its waiting
-# line to its lock call where /proc/locks is missing.
+# Seconds a test allows a process to act: on a signal, on its parent's death,
+# or from its waiting line to its lock call where /proc/locks is missing.
 MARGIN = 0.5
-# Linux's table of file locks: a held lock's line, then a line holding `->` for each waiter, in the
-# order the kernel serves them. A line ends in the pid, `<major>:<minor>:<inode>` and the range's
-# start and end.
+# Linux's table of file locks: a held lock's line, then a `->` line for each waiter in serving order.
+# A line ends in the pid, `<major>:<minor>:<inode>` and the range.
 LOCKS = Path("/proc/locks")
 TIMEOUT = 20
 HOLDER_LINE = r"(?P<where>.+), since (?P<since>\d{4}-\d\d-\d\d \d\d:\d\d:\d\d), pid (?P<pid>\d+)"
@@ -244,8 +237,8 @@ class LockTest(unittest.TestCase):
 
     def queued(self, *pids, gone=()):
         """Waits until the waiters of pids hold their places in that order, and gone have left."""
-        # After a kill Linux wakes every waiter behind it, each re-queuing once it runs;
-        # a lock freed or a second kill meanwhile serves them out of arrival order.
+        # After a kill Linux wakes every waiter behind it, each re-queuing once it runs.
+        # A lock freed or a second kill meanwhile serves them out of arrival order.
         if LOCKS.exists():
             read = set(pids) | set(gone)
             try:

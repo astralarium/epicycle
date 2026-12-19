@@ -1,5 +1,6 @@
-# Runs the kit's merge check, ./check --full, on the oldest and newest Python the kit supports and on
-# the oldest git, Debian 12's 2.39. The release workflow calls it on the main it tags.
+# Runs ./check --full on the oldest and newest Python the kit supports and on the oldest git,
+# Debian 12's 2.39.
+# The release workflow calls it on the main it tags.
 name: check
 
 on:
@@ -11,8 +12,7 @@ on:
 
 permissions: {}
 
-# A newer push to a pull request cancels its running check; each push to main and each release runs
-# to the end.
+# A newer push cancels a pull request's running check; pushes to main and releases run to the end.
 concurrency:
   group: check-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -32,7 +32,7 @@ jobs:
           - python: "3.9"
             os: ubuntu-24.04
             tools: build==1.4.4 setuptools==82.0.1 setuptools-scm==10.3.4
-          # tools: release.yml's pins.
+          # tools match release.yml's pins.
           - python: "3.x"
             os: ubuntu-latest
             tools: build==1.6.1 setuptools==84.2.1 setuptools-scm==10.3.4
@@ -59,10 +59,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # A user other than root, as root writes to the folders the tests make read-only; umask 002 makes
-      # folders group-writable.
+      # Run as a user other than root: root writes to the folders the tests make read-only.
+      # umask 002 makes folders group-writable.
       - run: useradd -m check && chown -R check "$GITHUB_WORKSPACE"
-      # tools: release.yml's pins.
+      # tools match release.yml's pins.
       - run: >-
           runuser -u check -- env HOME=/home/check sh -ec 'umask 002;
           python3 -m venv "$HOME/venv";

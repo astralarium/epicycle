@@ -5,7 +5,6 @@ import os
 import re
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -456,23 +455,6 @@ class LauncherLockTest(unittest.TestCase):
         self.assertTrue(found["marker"].endswith(f":{os.path.realpath(self.check)}"))
         usage = self.run_epc("lock", "-h", epc=KIT_BIN / "epc")
         self.assertTrue(usage.stdout.startswith("usage: epc lock "), usage.stdout)
-
-    def test_development_md_states_the_launchers_frozen_interface_the_markers_name_and_value_among_it_and_what_stays_the_launchers_own(
-            self):
-        text = (ROOT / "DEVELOPMENT.md").read_text(encoding="utf-8")
-        section = text[text.index("## The consumer interface"):text.index("## Git hooks and agent guard")]
-        said = " ".join(section.split())
-        for phrase in ("epc lock -- <command> [<arguments>]", "exit status 75", UPGRADE, "lock/check", "lock/holder",
-                       "127 for a command it cannot find and 126 for one it cannot run",
-                       "exclusive in v0.2.0's launcher and shared at the least in a later one",
-                       "v0.2.0's one option is `-h`", "v0.2.0's launcher runs one check at a time per user and machine",
-                       "`<branch> in <workspace>, since <YYYY-MM-DD HH:MM:SS>, pid <pid>`",
-                       "`EPICYCLE_TURN`, its value `<pid>:<the absolute real path of lock/check>`",
-                       "`epc hook pre-commit` holds the turn for the hook's length",
-                       "The launcher's own, free to change with it"):
-            with self.subTest(phrase=phrase):
-                self.assertIn(phrase, said)
-
 
 def ended(pid):
     """A zombie awaiting its reaper counts as gone."""

@@ -1,13 +1,9 @@
 #!/bin/sh
-# Runs this checkout's epc: the epc the tests' PATH holds for the fixture repos' hook shims.
-# `epc lock` runs this working tree's launcher, so its turns take the lock of the caller's cache
-# folder; every other command bypasses the launcher for bin/epc, so a fixture's hooks run this
-# working tree's code and blocks/, whatever version the fixture pins, and take no lock.
+# Runs this checkout's epc for the fixture repos' hook shims.
 #
 # Usage: epc <arguments>
 #
-# Environment: PATH's python3 runs bin/epc and the launcher, as ./check runs the tests;
-# EPICYCLE_CACHE and XDG_CACHE_HOME place the lock (lib/epicycle/launcher.py).
+# Environment: PATH's python3; EPICYCLE_CACHE and XDG_CACHE_HOME place the lock.
 lib="$(cd "$(dirname "$0")/../../lib" && pwd -P)"
 if [ "$1" = lock ]; then
   exec python3 -B -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from epicycle.launcher import main; sys.exit(main())' "$lib" "$@"

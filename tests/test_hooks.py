@@ -1,12 +1,9 @@
-"""The kit's git hooks in consumer checkouts.
-
-Environment: a stub git-lfs on PATH logs its calls; the upload cases run an installed git-lfs
-where one exists.
-"""
+"""The kit's git hooks in consumer checkouts."""
 
 import atexit
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -32,8 +29,9 @@ ENV.update(GIT_CONFIG_GLOBAL=str(GITCONFIG), GIT_CONFIG_NOSYSTEM="1", XDG_CONFIG
            GIT_AUTHOR_NAME="test", GIT_AUTHOR_EMAIL="test@example.invalid",
            GIT_COMMITTER_NAME="test", GIT_COMMITTER_EMAIL="test@example.invalid", XDG_CACHE_HOME=CACHE)
 
-# Logs the checkout it runs in to the worktree's git dir; fails under KIT_TEST_CHECK_FAIL; waits
-# (up to 20 s) for the file KIT_TEST_CHECK_WAIT names, to hold a commit open.
+# Logs the checkout it runs in to the worktree's git dir.
+# Fails under KIT_TEST_CHECK_FAIL; waits up to 20 s for the file KIT_TEST_CHECK_WAIT names,
+# to hold a commit open.
 CHECK = ('pwd -P >>"$(git rev-parse --absolute-git-dir)/check.log"; i=0; '
         'while [ -n "${KIT_TEST_CHECK_WAIT:-}" ] && [ ! -e "$KIT_TEST_CHECK_WAIT" ] && [ $i -lt 400 ]; '
         'do sleep 0.05; i=$((i + 1)); done; test -z "${KIT_TEST_CHECK_FAIL:-}"')
@@ -272,8 +270,8 @@ def wait_for(path, seconds=20):
 def hook_outcome(base, case, linked):
     """The failure message of one hook case, or None when it holds.
 
-    linked: the case runs in linked worktree work/ while linked worktree other/ of the same
-    repository commits, its check held open until the case's command ends.
+    linked: the case runs in linked worktree work/ while linked worktree other/ of the repository
+    commits, its check held open until the case's command ends.
     """
     base.mkdir()
     env = case_env(base, stub_lfs=case.stub_lfs)
@@ -500,8 +498,7 @@ class HookTest(unittest.TestCase):
 
     def test_pre_commit_passes_a_commit_whose_marked_block_differs_from_the_kits(self):
         kit = (ROOT / "blocks" / "conventions.md").read_text()
-        self.assertIn("fewest words", kit)
-        work = self.marked_consumer(kit.replace("fewest words", "fewest possible words"))
+        work = self.marked_consumer(re.sub(r"(?m)^## ", "## Changed ", kit, count=1))
         result = self.commit(work, "feat: add code")
         self.assertEqual(result.stderr, "")
         self.assertEqual(self.check_log(work), [str(work.resolve())])

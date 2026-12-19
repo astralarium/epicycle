@@ -19,7 +19,7 @@ def has_ref(primary, ref):
 
 
 def default_base(primary, repo):
-    """(the default branch of origin, its ref) in the checkout at primary."""
+    """(origin's default branch, its ref) in the checkout at primary."""
     found = hooks.default_branch("origin", cwd=primary)
     if not found:
         raise Failure(f"cannot read the default branch of the origin of {primary}; run "

@@ -31,17 +31,18 @@ ENDING = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 # Seconds.
 WATCH_INTERVAL = 0.1
 HOLDER_PID = re.compile(r"\bpid ([0-9]+)$")
-# The lowest descriptor the command inherits the turn at, above the ones scripts redirect by number.
+# The lowest descriptor number at which the command inherits the turn,
+# above those scripts redirect by number.
 INHERITED = 10
 FD_FOLDERS = ("/dev/fd", "/proc/self/fd")
 
 
 class Refusal(Exception):
-    """A take that cannot lock; the message is its one line on stderr."""
+    """A take that cannot lock; the message is the one line printed on stderr."""
 
 
 def lock_paths():
-    """(the lock folder, lock/check, lock/holder) under the cache folder."""
+    """(lock folder, lock/check, lock/holder) under the cache folder."""
     folder = layout.cache_folder() / FOLDER
     return folder, folder / CHECK, folder / HOLDER
 
@@ -185,7 +186,7 @@ def checked_out_branch(checkout):
 
 
 def place_of(directory):
-    """`<branch> in <workspace>` of directory; a detached HEAD names its checkout's path."""
+    """`<branch> in <workspace>` for directory; a detached HEAD gives its checkout's path."""
     directory = Path(directory).resolve()
     try:
         workspace = layout.find_workspace(directory)
@@ -248,8 +249,8 @@ class Watch:
 
 
 class Turn:
-    """A termination and a hangup pass on to the command, held back until it starts; an interrupt
-    is ignored."""
+    """Passes a termination and a hangup on to the command, holding them until it starts;
+    ignores an interrupt."""
 
     def __init__(self, saved):
         self.child, self.pending = None, []
@@ -279,8 +280,8 @@ class Turn:
 
 
 def wait(fd, check, watch, saved):
-    """Waits with each ending signal at its default:
-    a handler run during the wait restarts the lock call at the queue's end."""
+    """Waits with each ending signal at its default,
+    since a handler run during the wait restarts the lock call at the queue's end."""
     set_handlers(saved, signal.SIG_DFL)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)

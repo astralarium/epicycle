@@ -70,7 +70,7 @@ ISSUE_TYPE = "Feature"
 INSTALLED = "chore: adopt the epicycle workflow"
 CHECKED = "chore: set the repo's check"
 SETUP_FAILED = '{name}\'s checkout setup failed: `{command}` exited {code}. Fix the error or continue with "skip_setup": true'
-HOOK_FAILED = ("{name}: the commit's hook failed (the check or a block); its output is above. Fix the failure in "
+HOOK_FAILED = ("{name}: the commit's hook failed in the check or a block; its output is above. Fix the failure in "
                "the task worktree {path} and commit, then run {again}; or drop check from repos.{name}.adopt")
 STALE_BRANCH = f"{{name}}: origin holds {FEATURE} from an earlier adoption; stopped before {{before}}"
 ISSUES = "open adoption issues {refs}"
@@ -87,7 +87,7 @@ NO_CHECK_ITEM = "Propose {name}'s check.commit, used to verify each commit"
 
 # A repo's progress in the adoption, in a workspace; None before its task branch.
 BRANCH = "branch"  # its task branch, before the install's commit
-TASK = "task"  # its task branch holding the install's commit, before the landing
+TASK = "task"  # its task branch holding the install's commit, before it reaches the feature branch
 LANDED = "landed"  # its feature branch holding epicycle.json, before its PR
 OPEN = "open"  # its PR, open
 CLOSED = "closed"  # its PR, closed unmerged
@@ -114,7 +114,7 @@ NOTHING = "nothing to do"
 CLOSED_PR = "PR {url} closed unmerged"
 REOPEN_ITEM = "run `gh pr reopen {url}`, or tell the agent to end {name}'s adoption"
 
-# A repo's progress at each stage of the adoption, as plain setup names it, each text as Repo.filled takes it.
+# A repo's progress at each adoption stage as plain setup names it, in the form Repo.filled takes.
 PROGRESS = {
     BRANCH: "task branch {branch}, epc install pending",
     TASK: "task branch {branch}",
@@ -130,9 +130,9 @@ WHY = {FORK: "{name} is a fork", NO_WRITE: "the gh login holds no write access t
        PROGRESS[MERGED]: "{name}: " + PROGRESS[MERGED]}
 SYNC_STEP = "merged; epc sync"
 
-# The closing's step once setup's part is done and each adoption task landed.
+# The closing's step once setup's part is done and each adoption task finished.
 DELIVER = f"run the deliver skill on {FEATURE}; after the merges, run `epc setup`"
-# The closing's step once setup's part is done while an adoption task waits to land.
+# The closing's step once setup's part is done while an adoption task waits to finish.
 REVIEW_DELIVER = (f"run the deliver skill on {FEATURE} from the review of each adoption task; after the merges, run "
                   "`epc setup`")
 
@@ -205,8 +205,8 @@ def refused_line(error, rerun):
 
 
 def front_end(env):
-    """(agent, front end) of the session running setup, read from its environment: ("claude", cli,
-    vscode or desktop), ("codex", None), else (None, None)."""
+    """(agent, front end) of the session running setup, read from the environment:
+    ("claude", cli, vscode or desktop), ("codex", None), else (None, None)."""
     found = harness.session_harness(env)
     if found == "claude":
         entry = env.get("CLAUDE_CODE_ENTRYPOINT", "")
@@ -306,8 +306,8 @@ def answers_of(text):
 
 
 def read_answers(mode):
-    """The Answers on stdin, read to its end; refuses a terminal or an empty stdin,
-    naming the heredoc."""
+    """The Answers on stdin, read to its end.
+    Refuses a terminal or an empty stdin, naming the heredoc."""
     stream = sys.stdin
     text = "" if stream is None or stream.closed or stream.isatty() else stream.read()
     if not text.strip():
@@ -337,10 +337,11 @@ def adopt_commands(adopt):
 
 
 class Host:
-    """GitHub as setup reads it: gh on PATH past the shim's folder,
-    a Session where the user's token is at hand: the agents' app's, else, for a broken app,
-    which the prerequisites name, the user's alone; and user_session, the user's Session,
-    reading a repo's write access, which an installation token's answer leaves false."""
+    """GitHub as setup reads it: gh on PATH past the shim's folder.
+    A Session where a token is at hand: the agents' app's, else the user's for a broken app,
+    which the prerequisites name.
+    user_session is the user's Session; it reads a repo's write access,
+    which an installation token's answer leaves false."""
 
     def __init__(self):
         self.gh = shutil.which("gh", path=provider.cli_env()["PATH"]) is not None
@@ -972,8 +973,9 @@ def why_unoffered(repo):
 
 
 def misfit(what, fix, mode):
-    """The refusal of an answer that fits no part of the state: its fix in --plan; in --apply,
-    where the live state changed since the plan, --plan."""
+    """The refusal of an answer that fits no part of the state.
+    The fix: the fix argument in --plan;
+    in --apply, `epc setup --plan`, as the live state changed since the plan."""
     return Failure(f"{what}; {fix if mode != APPLY else 'run `epc setup --plan`'}")
 
 
@@ -1372,7 +1374,7 @@ def no_check_item(name):
 
 
 def no_check_lines(state, repos):
-    """The no-check item of each adoption repo whose task, committed or landed, holds no check:
+    """The no-check item of each adoption repo whose task, committed or finished, holds no check:
     the agent raises it once the repo's draft PR opens."""
     out = []
     for repo in repos:

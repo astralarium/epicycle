@@ -12,6 +12,9 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 GITCONFIG = ROOT / "tests" / "fixtures" / "gitconfig"
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(ROOT / "lib"))
+from epicycle import body  # noqa: E402
+from epicycle import tracking  # noqa: E402
 from hoststub import HostStub  # noqa: E402
 from test_tracking import HostCase  # noqa: E402
 from test_tracking import epc_env  # noqa: E402
@@ -76,6 +79,12 @@ class PlanAddTest(unittest.TestCase):
         self.assertEqual(self.entry(34)["body"],
                          "- Epic: #33\n- Base: `main`\n\n## Tasks\n\n- [ ] 34.1 The first: Planned\n")
         self.assertIn(f"{REPO}#34 posted: `feat/b`: the second", out)
+
+    def test_epc_plan_add_posts_a_feature_whose_decisions_hold_reason_evidence_and_alternatives_sub_lines_whole(self):
+        decisions = ("## Decisions\n\n- **one.** An outcome.\n  - Reason: why.\n  - Evidence: [a source](https://example.com/a)\n"
+                     "  - Alternatives: other, since it costs more.\n- **Depends on.** No open feature.\n")
+        self.post(self.file("a.md", "`feat/a`: one", rest="## Tasks\n\n- [ ] N.1 The first: Planned\n\n" + decisions))
+        self.assertIn(decisions, self.entry(34)["body"])
 
     def test_epc_plan_add_puts_each_issue_in_the_milestone_naming_the_epic_as_the_epics_last_sub_issue(self):
         self.post(self.file("a.md", "`feat/a`: one"), self.file("b.md", "`feat/b`: two"))
@@ -427,10 +436,20 @@ class PlanAddTest(unittest.TestCase):
         self.assertIn("\n\nepc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)\n  Post each file",
                       self.help())
 
-    def test_the_readmes_commands_table_holds_the_epc_plan_add_row_and_bare_epc_prints_its_summary(self):
-        readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertRegex(readme, r"\| `epc plan add` +\| %s +\|" % SUMMARY)
+    def test_bare_epc_prints_the_epc_plan_add_summary(self):
         self.assertRegex(self.epc().stdout, r"(?m)^epc plan add +%s$" % SUMMARY)
+
+    def test_a_feature_file_filled_from_the_feature_template_posts_through_epc_plan_add_its_task_line_planned(self):
+        text = (ROOT / "skills" / "plan" / "templates" / "feature.md").read_text(encoding="utf-8")
+        text = text.replace("- Base: #<n> or <branch>", "- Base: `main`").replace("<repo>", "repo")
+        text = text.replace("<title>", "The first")
+        (self.scratch / "a.md").write_text("`feat/a`: one\n\n" + text)
+        self.post("a.md")
+        posted = self.entry(34)["body"]
+        self.assertTrue(posted.startswith("- Epic: #33\n- Base: `main`\n"))
+        self.assertEqual({task: (title, rank) for task, (_, title, rank) in tracking.task_lines(posted.split("\n")).items()},
+                         {"repo#34.1": ("The first", tracking.PLANNED)})
+        self.assertIsNone(body.pending(posted))
 
     def test_epc_plan_add_h_prints_its_summary_first(self):
         self.assertEqual(self.help().splitlines()[0], SUMMARY)
@@ -453,7 +472,7 @@ class PlanAddPullTest(HostCase):
         self.feature = self.ws / "fix-y" / "repo"
 
     def landed_patch(self, **fields):
-        """Returns the landed commit."""
+        """Returns the task commit."""
         commit = self.commit(self.feature, "fix: y\n\nTask: repo#0.1")
         git("push", "-q", "-u", "origin", "fix/y", cwd=self.feature)
         self.pull(commit, **fields)

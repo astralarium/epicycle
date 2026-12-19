@@ -182,7 +182,8 @@ epc pr body <item> --file <sections> [--topic <topic>] [-R <owner>/<repo>]
   a head epc worktree check passed on none,
   a head commit holding a marked block that differs from the kit it pins,
   fetched where the workspace lacks it,
-  no feature review or a last round holding a defect not ruled refuted, documented or answered,
+  no feature review or a last round holding a defect not ruled refuted, documented,
+  answered or confirmed,
   or a later commit but a task its review clears or a clean base merge.
   Both write Review from the records, listing each finding ruled documented, with its reason:
   the feature review's, its tasks' reviews' and the epic review's whose reason names the PR;
@@ -190,16 +191,21 @@ epc pr body <item> --file <sections> [--topic <topic>] [-R <owner>/<repo>]
   The user's approval before the merge is the host's review request.
 
 epc review record (<item> | <task> [<branch>]) (--xl <file> | --lg <file> | --md <file>)...
+epc review record <task> [<branch>] --check <file>
 epc review view <item>
   Record a round in one comment: a feature's on its PR; an epic's on its issue;
   a feature's task reviews all in one on its feature issue, each task's line `Review <n>`,
   a task's record moving to a further one where it would pass the host's limit.
   --round <n> --file <rulings> rules on it by lines `F<n> <ruling>[: <reason>]`, each ruling fixed,
-  disputed, stands, refuted, documented or answered; documented takes a reason,
-  an epic review's naming a PR.
+  disputed, stands, refuted, documented, answered or confirmed; documented takes a reason,
+  an epic review's naming a PR; confirmed takes the test or command that confirms the fix.
+  --check <file> records a task's round of a tool's check on its head, holding no finding:
+  the file's first line is the command, its output below; it takes no reviewer output
+  and refuses a task whose record holds a reviewer's round.
   A reviewer output's findings open `F<n> defect` or `F<n> suggestion`
-  and end `Defects: n, suggestions: m`; refuted, documented and answered pass a defect.
-  A round on the head of the last round, whose defects are all ruled fixed, confirms the fixes.
+  and end `Defects: n, suggestions: m`; refuted, documented, answered and confirmed pass a defect.
+  A round on the head of the last round, one defect ruled fixed and each other a passing ruling,
+  confirms the fixes.
   View prints the range since the last round, rulings and Decisions.
 
 epc plan add (<epic> [--before <item>] | --backlog) (<file>... | --pr <pr>)
@@ -640,7 +646,7 @@ def checkout_place():
 
 
 def release_pin(version, commit):
-    """[version, commit], each None but for a non-empty string."""
+    """[version, commit], each None unless a non-empty string."""
     return [value if isinstance(value, str) and value else None for value in (version, commit)]
 
 
@@ -728,7 +734,7 @@ def checkout_config(place):
 
 
 def with_claude_import(root, lines):
-    """None where CLAUDE.md imports AGENTS.md, links to it or is no file."""
+    """None where CLAUDE.md imports AGENTS.md, links to it or is not a file."""
     path = root / CLAUDE_MD
     if (path.is_symlink() or path.exists()) and (not path.is_file()
                                                  or path.resolve() == (root / AGENTS_MD).resolve()):
@@ -879,7 +885,7 @@ def check_claude_import(root):
 
 
 def pin_problems(releases, config):
-    """A version that is no non-empty string is config_problems' to report."""
+    """config_problems reports a version that is not a non-empty string."""
     version, commit = config.get("version"), config["commit"]
     if not isinstance(version, str) or not version:
         return []
@@ -893,7 +899,7 @@ def pin_problems(releases, config):
 
 
 def placed_folder(workspace, version, where):
-    """Returns (folder or None, problems); a missing folder is named, `epc install` the fix."""
+    """Returns (folder or None, problems); the problem of a missing folder names `epc install`."""
     folder = launcher.version_tree(workspace.root, version)
     if folder is not None:
         return folder, []
@@ -1135,8 +1141,8 @@ def fix_settings(yes):
     from epicycle import agent
     from epicycle import provider
     if agent.in_session():
-        raise Failure("the repository settings are the user's; run `epc doctor --fix` in a terminal outside the "
-                      "agent session")
+        raise Failure("the user changes the repository settings; ask the user to run `epc doctor --fix` in a terminal "
+                      "outside the agent session")
     if not yes and not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise Failure("--fix asks at a terminal; run `epc doctor --fix --yes` to apply the changes unasked")
     place = layout.locate(Path.cwd())
@@ -1511,6 +1517,7 @@ def main():
                          type=lambda path, size=size: (size, path))
     sub.add_argument("--file", dest="files", action="append", default=[], metavar="FILE")
     sub.add_argument("--round", type=int, metavar="N")
+    sub.add_argument("--check", metavar="FILE")
     actions.add_parser("view").add_argument("item")
     actions = commands.add_parser("plan").add_subparsers(dest="action", required=True)
     sub = actions.add_parser("add")
@@ -1543,8 +1550,7 @@ def main():
 
 
 def refused_writes(label, status):
-    """status, or 1 after a command that exited 0 past a host write
-    the agents' app's tokens refused, printing that refusal."""
+    """status, or 1 with the refusal printed where a command exited 0 past a refused host write."""
     agent = sys.modules.get("epicycle.agent")
     if status == 0 and agent is not None and agent.REFUSED:
         refuse(label, agent.REFUSED[0])
@@ -1620,7 +1626,7 @@ def dispatch(args, label):
         if args.command == "review":
             from epicycle import review
             if args.action == "record":
-                return review.record(args.item, args.outputs, args.files, args.branch, args.round)
+                return review.record(args.item, args.outputs, args.files, args.branch, args.round, check_file=args.check)
             return review.view(args.item)
         if args.command == "plan":
             from epicycle import items

@@ -1,8 +1,4 @@
-"""The repo's hook shims (lib/epicycle/hooks.py) and `epc hook` (bin/epc).
-
-Environment: KIT_TEST_LOG, the log each version's hooks and the check append to;
-`epc` on PATH is the launcher; a stub git-lfs on PATH logs its calls.
-"""
+"""The repo's hook shims (lib/epicycle/hooks.py) and `epc hook` (bin/epc)."""
 
 import atexit
 import json

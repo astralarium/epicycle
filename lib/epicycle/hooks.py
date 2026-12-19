@@ -63,8 +63,7 @@ def push_refusals(remote, refs, default):
     """A reason per refused line of pre-push's stdin.
     Every ref under refs/heads/task/ is refused: task branches stay local.
     default returns the remote's default branch; called only for a push naming a branch.
-    A remote whose default branch cannot be read has none:
-    the first push to an empty remote passes."""
+    An unreadable default branch leaves none protected: the first push to an empty remote passes."""
     lines = [line for line in refs.splitlines() if line.split()]
     branches = any(len(line.split()) == 4 and line.split()[2].startswith("refs/heads/") for line in lines)
     protected = default() if branches else None
@@ -123,8 +122,7 @@ def pre_push(args, refs):
 
 
 def lfs_pass_through(hook, args):
-    """Reads no config field,
-    so a checkout whose epicycle.json holds an unknown field passes through all the same."""
+    """Reads no config field, so an unknown field in epicycle.json still passes through."""
     try:
         root = config.checkout_root()
     except config.ConfigError as error:
@@ -183,7 +181,7 @@ def own_hook(root):
 
 def write_shims(root):
     """Unsets the repo's core.hooksPath, printing its value, and replaces Git LFS's own hook files.
-    A hook file of any other content stops it before any change."""
+    A hook file of other content stops the call before any change."""
     own = own_hook(root)
     if own:
         raise config.ConfigError(f"{own} is a hook of the repo's own; move it aside, then write the shims again")

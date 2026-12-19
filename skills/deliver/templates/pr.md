@@ -1,5 +1,5 @@
-- Closes <epc's line: #<n>, the feature issue>
-- Epic: <epc's line: the feature's epic, or a patch's --epic>
+- Closes #<n>
+- Epic: #<n>
 
 ## Needs attention
 
@@ -15,8 +15,12 @@ Nothing: agents are working.
 
 ## Decisions
 
-- **<decision>.** <outcome; a patch holds its Decisions here, a feature on its issue>
+- **<decision>.** <outcome>
+  - Reason: <why>
+  - Evidence: <measurement or source>
+  - Alternatives:
+    - <rejected options>
 
 ## Review
 
-- <epc's: the feature review's rounds from its records, each finding with its ruling and reason, then each finding ruled documented in the feature's reviews, with its reason>
+- <written by `epc`>
