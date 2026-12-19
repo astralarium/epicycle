@@ -1,4 +1,4 @@
-"""Where a workspace's checkouts sit: a checkout's path, and a directory's place in the layout."""
+"""Paths of a workspace's checkouts, and a directory's place among them."""
 
 import json
 import os
@@ -9,7 +9,7 @@ CONFIG = "epicycle.json"
 MAIN = "main"
 PRIMARY = "main"
 TASKS = ".tasks"
-# A repo name, its folder: letters, digits, ., _ and -, opening with neither . nor -.
+# A repo name: letters, digits, `.`, `_` and `-`, not opening with `.` or `-`.
 REPO_PATTERN = r"[A-Za-z0-9_][A-Za-z0-9._-]*"
 TASK = re.compile(rf"(?P<repo>{REPO_PATTERN})#(?P<number>[0-9]+\.[0-9]+)")
 TASK_FORM = "<repo>#<n>.<k>"
@@ -24,7 +24,7 @@ def cache_folder():
 
 
 class LayoutError(Exception):
-    """A checkout the layout has no place for; the message says why."""
+    """A layout refusal; the message says why."""
 
 
 def branch_folder(branch):
@@ -50,8 +50,7 @@ def folder_task(folder):
 
 
 class Workspace:
-    """A workspace's root folder and the fields of its epicycle.json
-    the layout and the launcher read.
+    """A workspace's root and the epicycle.json fields the layout and the launcher read.
 
     root     the workspace folder
     repos    repo name -> its entry
@@ -78,8 +77,8 @@ def read_config(folder):
 
 
 def workspace_repos(folder):
-    """None where it holds none.
-    A config there that fails to parse, or whose repos is no object, is refused."""
+    """None where folder holds no repos.
+    Refuses a config that fails to parse or whose repos is not an object."""
     data = read_config(folder)
     if data is None or "repos" not in data:
         return None
@@ -89,7 +88,7 @@ def workspace_repos(folder):
 
 
 def read_workspace(root):
-    """Any other field of its config is left to config.load_workspace."""
+    """config.load_workspace reads the other fields."""
     repos = workspace_repos(root)
     if repos is None:
         raise LayoutError(f"{Path(root) / CONFIG} holds no repos")
@@ -131,7 +130,8 @@ class Place:
 
 
 def is_workspace(folder):
-    """Inside a checkout, as a fixture sits, it also holds the primary checkout of a listed repo."""
+    """A folder inside a checkout, as a fixture sits,
+    must also hold a listed repo's primary checkout."""
     if (folder / ".git").exists():
         return False
     repos = workspace_repos(folder)
@@ -146,7 +146,8 @@ def find_workspace(directory):
 
 
 def gitdir_of(root):
-    """A relative path in the .git file is relative to root; None where it names none."""
+    """Resolves a relative path in the .git file against root;
+    None where the file names no gitdir."""
     dotgit = root / ".git"
     if dotgit.is_dir():
         return dotgit
@@ -190,12 +191,12 @@ def checkout_root(directory, top=None):
 
 
 def is_linked(gitdir):
-    """A submodule's or a separate git dir holds no commondir."""
+    """A submodule or a separate git dir has no commondir."""
     return (gitdir / "commondir").is_file()
 
 
 def linked_worktrees(primary):
-    """Read as files: each admin dir's gitdir file names the worktree's .git file."""
+    """Reads files: each admin dir's gitdir file names the worktree's .git file."""
     out = []
     for admin in sorted((Path(primary) / ".git" / "worktrees").glob("*")):
         try:
@@ -212,9 +213,8 @@ def locate(directory):
 
 
 def laid_out(workspace, parts):
-    """(repo, branch folder, task) of the checkout at the parts of its path
-    under the workspace root, where they match a place of the layout;
-    (None, None, None) elsewhere."""
+    """(repo, branch folder, task) of the checkout at parts, its path under the workspace root,
+    where parts match the layout; (None, None, None) elsewhere."""
     nowhere = (None, None, None)
     if parts[:1] == (TASKS,):
         if len(parts) < 3:
@@ -228,14 +228,14 @@ def laid_out(workspace, parts):
 
 
 def repo_of(workspace, gitdir):
-    """None for none."""
+    """None where no repo matches."""
     common = common_dir(gitdir)
     return next((repo for repo in workspace.repos if (path(workspace, repo) / ".git").resolve() == common), None)
 
 
 def kind(workspace, checkout, in_tasks):
-    """(kind, repo): a linked worktree of a listed repo is a peer by its lock,
-    else a task under .tasks, a feature elsewhere;
+    """(kind, repo): a linked worktree of a listed repo is a peer if locked as one,
+    else a task under .tasks, else a feature;
     (None, None) for any other .git folder or file."""
     if (checkout / ".git").is_dir():
         repo = next((repo for repo in workspace.repos if path(workspace, repo).resolve() == checkout), None)
@@ -248,14 +248,14 @@ def kind(workspace, checkout, in_tasks):
 
 
 def place(workspace, directory):
-    """Under a top-level dot folder other than .tasks a checkout of no kind holds no place."""
+    """A checkout of no kind under a top-level dot folder other than .tasks has no place."""
     root = workspace.root.resolve()
     parts = Path(directory).resolve().relative_to(root).parts
     checkout = checkout_root(directory, top=root)
     rel = checkout.relative_to(root).parts if checkout else ()
     found, repo = kind(workspace, checkout, rel[0] == TASKS) if checkout else (None, None)
-    # .notes, .epicycle and the harness's folders hold no checkout of the layout's; a branch folder
-    # opens with no dot, as git refuses such a branch name.
+    # .notes, .epicycle and the harness's folders hold no layout checkout;
+    # a branch folder opens with no dot, as git refuses such a branch name.
     if checkout is None or (found is None and rel[0].startswith(".") and rel[0] != TASKS):
         if parts[:1] == (TASKS,):
             return Place(workspace, folder=parts[1] if len(parts) > 1 else None,
@@ -269,7 +269,7 @@ def place(workspace, directory):
 
 def stray_workspace(checkout):
     """The root of the workspace holding the primary checkout of the linked worktree at checkout,
-    where that workspace holds no checkout; None for any other checkout."""
+    where that workspace holds no checkout; None otherwise."""
     gitdir = gitdir_of(Path(checkout))
     if gitdir is None or not is_linked(gitdir):
         return None
@@ -297,9 +297,9 @@ def linked_places(workspace, repo):
 
 
 def moved_worktrees(workspace, repo):
-    """(its place, the path git records) of each linked worktree
-    that git records outside the workspace while a place of the layout holds it:
-    its .git file names the admin dir of that name, as after a move of the workspace."""
+    """(place, recorded path) of each linked worktree that git records outside the workspace
+    though a layout place holds it, as after a move of the workspace:
+    its .git file names the admin dir of that name."""
     root = workspace.root.resolve()
     admins = Path(path(workspace, repo)) / ".git" / "worktrees"
     out = []
@@ -321,7 +321,7 @@ def moved_worktrees(workspace, repo):
 
 
 def checkouts(workspace):
-    """A folder resolving outside the workspace, through a link, holds none."""
+    """A folder that a link resolves outside the workspace holds no checkout."""
     root = workspace.root.resolve()
     for base in bases(workspace):
         for candidate in (base / repo for repo in workspace.repos):
