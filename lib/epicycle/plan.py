@@ -32,7 +32,7 @@ ISSUE_TYPE = "Feature"
 BACKLOG = "Backlog"
 TODO = "Todo"
 KEPT = ("In progress", "In review")
-# N of a task id <repo>#N.<k> takes the issue's number.
+# N in a task id <repo>#N.<k> becomes the issue number.
 TASK_ID = re.compile(r"(?<![\w.])N\.(?=[0-9])")
 TASK_REPO = re.compile(rf"(?<![\w.-])({layout.REPO_PATTERN})#N\.(?=[0-9])")
 EPIC_LINE = re.compile(r"\s*(?:-\s+)?Epic:.*")
@@ -42,13 +42,13 @@ BACKTICKS = re.compile(r"`+")
 @dataclass
 class Plan:
 
-    path: str  # the file, or the PR's reference
+    path: str  # the file, or the PR reference
     title: str
     body: str
     branch: str
-    name: Optional[str]  # the workspace repo its task ids <repo>#N.<k> name; None for ids N.<k> alone
-    repo: str = ""  # the owner/repo it posts in; placed_in sets it
-    kept: Optional[str] = None  # the section its task-id fill leaves as it is
+    name: Optional[str]  # the workspace repo named by task ids <repo>#N.<k>; None for ids N.<k>
+    repo: str = ""  # the owner/repo to post in; placed_in sets it
+    kept: Optional[str] = None  # the section the task-id fill leaves unchanged
 
 
 def check_branch(branch, where, fix="name it <type>/<slug>"):
@@ -59,7 +59,7 @@ def check_branch(branch, where, fix="name it <type>/<slug>"):
 
 
 def read_file(path):
-    """A file is its title line, a blank line, then its body; the title names its branch."""
+    """A file holds a title line, a blank line, then the body; the title names the branch."""
     try:
         text = Path(path).read_text(encoding="utf-8")
     except OSError as error:
@@ -161,7 +161,7 @@ def filled(text, number, kept=None):
 
 
 def with_epic(text, ref):
-    """Replaces or adds the Epic line ahead of the first heading; ref None drops it."""
+    """Replaces or adds the Epic line ahead of the first heading; ref None drops the line."""
     lines = text.split("\n")
     head = list(itertools.takewhile(lambda index: not body.HEADING.match(lines[index]), body.unfenced(lines)))
     index = next((index for index in head if EPIC_LINE.fullmatch(lines[index])), None)
@@ -175,7 +175,7 @@ def with_epic(text, ref):
 
 
 def item_ref(text, repo):
-    """A bare number is of repo."""
+    """A bare number belongs to repo."""
     try:
         _, named, number = provider.parse_name(text)
     except ValueError as error:
@@ -184,7 +184,7 @@ def item_ref(text, repo):
 
 
 def milestone_of(session, repo, ref, path, other=", or move the file's tasks to a repo of the epic"):
-    """path: the item posting there; other: the refusal's fix past opening the milestone."""
+    """path: the item posting there; other: the refusal's fix besides opening the milestone."""
     found = [milestone for milestone in session.milestones(repo, "open")
              if key(ref) in map(key, epic.epics_named(milestone.description))]
     if not found:
@@ -198,12 +198,13 @@ def named(ref):
 
 
 def short(repo, number, where):
-    """#<n> where repo is where, else qualified."""
+    """Returns #<n> where repo is where, else owner/repo#<n>."""
     return f"#{number}" if repo == where else f"{repo}#{number}"
 
 
 def fix_ref(names, ref):
-    """The bare number in a workspace of one repo whose origin is ref's, else <owner>/<repo>#<n>."""
+    """Returns the bare number in a workspace of one repo whose origin is ref's,
+    else <owner>/<repo>#<n>."""
     served = list((names or {}).values())
     if len(served) == 1 and served[0] and served[0].lower() == ref[0].lower():
         return str(ref[1])
@@ -213,15 +214,15 @@ def fix_ref(names, ref):
 @dataclass
 class Checked:
 
-    milestones: dict  # owner/repo -> its Milestone naming the epic; None in the backlog
-    ahead: object  # the --before sub-issue's Details; None without --before
-    placed: set  # the keys of the epic's sub-issues
-    earlier: dict  # (owner/repo, branch) -> the Details of its file posted before
+    milestones: dict  # owner/repo -> Milestone naming the epic; None in the backlog
+    ahead: object  # Details of the --before sub-issue; None without --before
+    placed: set  # keys of the epic's sub-issues
+    earlier: dict  # (owner/repo, branch) -> Details of the issue posted before
 
 
 def checked(session, place, plans, before, made=None):
     """Refuses a post the host or the plans rule out; place None: the backlog.
-    made: the open feature issue a rerun of --pr finishes."""
+    made: the open feature issue that a rerun of --pr finishes."""
     milestones, subs = {}, []
     if place is not None:
         epic.epic_issue(session, *place)
@@ -260,7 +261,7 @@ def checked(session, place, plans, before, made=None):
             else:
                 raise items.Failure(f"{plan.path}: {plan.branch} has the open feature issue {issue.reference}; "
                                     "drop the file, or name another branch in its title")
-    # A --before item outside the sub-issues passes once each plan's issue is among them.
+    # A --before item outside the sub-issues passes where each plan's issue is among them.
     if before is not None and ahead is None and not all(
             (plan.repo, plan.branch) in earlier and earlier[(plan.repo, plan.branch)].key in placed
             for plan in plans):
@@ -292,16 +293,16 @@ def put_status(session, issue, status, rerun, out):
 
 def post(session, place, plans, before, repos, rerun, out=sys.stdout, made=None):
     """Posts plans as sub-issues of place (None: the backlog), then refreshes the epic.
-    Each issue's body gains the Epic line; its number fills its task ids;
-    a later plan's Base naming its branch in the same repo takes `#<n>`.
+    Each issue's body gains the Epic line; the issue number fills the task ids;
+    a later plan's Base naming the branch in the same repo takes `#<n>`.
     A rerun completes a failed post; a failure names each step left and the rerun.
-    tracking.Owned stops it as it is.
+    tracking.Owned stops the post with its own message.
     Returns the issues posted."""
     found = checked(session, place, plans, before, made)
     epic_name = place and named(place)
     where = f"its place among {epic_name}'s sub-issues"
     posted, branches = [], {}
-    # reference -> its steps still to do, in order.
+    # reference -> steps still to do, in order.
     todo = {}
     failing = ""
     try:
@@ -347,18 +348,18 @@ def post(session, place, plans, before, repos, rerun, out=sys.stdout, made=None)
 @dataclass
 class Patch:
 
-    pull: object  # the PR's Details
-    name: str  # its repo's name in the workspace
-    commit: str  # the commit landing the patch's task, twelve hex digits
-    made: object  # the branch's open feature issue a run made from the PR; None before
-    decisions: tuple  # the PR's Decisions, as body.held_decisions reads them
-    owner: Optional[str] = None  # the login of the Owner line of the issue it opens (patch_owner); None
+    pull: object  # Details of the PR
+    name: str  # the repo's name in the workspace
+    commit: str  # the patch's task commit, twelve hex digits
+    made: object  # the open feature issue an earlier run made from the PR; None before
+    decisions: tuple  # Decisions of the PR, as body.held_decisions reads them
+    owner: Optional[str] = None  # login in the Owner line of the issue to open (patch_owner); None
 
 
 def landed(ws, name, pull, rerun):
-    """Fetches origin where the checkout lacks the head; refuses a patch whose task never landed.
+    """Fetches origin where the checkout lacks the head; refuses a patch without a task commit.
     Returns twelve hex digits.
-    rerun: the command running again once origin holds the head."""
+    rerun: the command to run again once origin holds the head."""
     primary, task = layout.path(ws, name), tracking.patch_task(name)
     if not has_ref(primary, f"{pull.sha}^{{commit}}"):
         git("fetch", "-q", "origin", cwd=primary)
@@ -380,8 +381,8 @@ def made_from(issue, name, commit):
 
 
 def patch_of(session, ws, names, ref, rerun):
-    """Refuses what --pr cannot take.
-    rerun: the command running --pr again."""
+    """Refuses a PR that --pr cannot take.
+    rerun: the command that runs --pr again."""
     pull = session.details(*ref)
     if pull.kind != "pr":
         raise items.Failure(f"{pull.reference} is an issue; --pr takes a patch's open PR")
@@ -420,7 +421,7 @@ def patch_of(session, ws, names, ref, rerun):
 
 
 def patch_owner(session, ws, patch, out):
-    """None unless the agents' app is set and the workspace holds the PR's branch.
+    """Returns None unless the agents' app is set and the workspace holds the PR's branch.
     An unread bot warns."""
     pull = patch.pull
     if not session.app() or not has_ref(layout.path(ws, patch.name), f"refs/heads/{pull.head}"):
@@ -445,7 +446,7 @@ def without_decisions(text):
 
 
 def patch_plan(patch):
-    """Title "`<branch>`: <summary>"; body: Base line, a `## Tasks` line for the landing commit,
+    """Title "`<branch>`: <summary>"; body: Base line, a `## Tasks` line for the task commit,
     the PR's Decisions."""
     pull = patch.pull
     title = pull.title[len(provider.DRAFT_PREFIX):] if pull.title.startswith(provider.DRAFT_PREFIX) else pull.title
@@ -472,7 +473,7 @@ def epic_held(issue):
 
 def made_place(session, patch, place, names, pull_fix, rerun):
     """Refuses a rerun whose feature issue sits in another place,
-    or whose Epic line and milestone disagree."""
+    or whose Epic line and milestone differ."""
     issue = patch.made
     held = epic_held(issue)
     holds = f"{'Epic: ' + named(held) if held else 'no Epic line'} and the milestone {issue.milestone or 'none'}"
@@ -494,8 +495,8 @@ def made_place(session, patch, place, names, pull_fix, rerun):
 
 
 def pull_lines(text, number, epic_lines):
-    """The PR body opening with `- Closes #<number>`, epic_lines in place of its Epic line,
-    its Decisions dropped."""
+    """Returns the PR body opening with `- Closes #<number>`,
+    with epic_lines replacing the Epic line and the Decisions dropped."""
     text = tracking.with_line(text, membership.CLOSES_LINE, f"- Closes #{number}", first=True)
     lines, newline = body.lines_of(text)
     top = len(list(itertools.takewhile(lambda line: tracking.TOP_ITEM.match(line), lines)))
@@ -504,8 +505,8 @@ def pull_lines(text, number, epic_lines):
 
 
 def moved(session, patch, issue, place, rerun, item, out):
-    """Copies each PR Decision the issue lacks onto it;
-    refuses a name both hold with other text and an unnamed Decision the issue lacks.
+    """Copies each PR Decision the issue lacks onto the issue;
+    refuses a name both hold with different text, and an unnamed Decision the issue lacks.
     Then gives the PR the Closes line and the Epic line of place, dropping its Decisions.
     A rerun finishes the move.
     item: issue as a fix names it."""
@@ -549,8 +550,8 @@ def moved(session, patch, issue, place, rerun, item, out):
 
 
 def check_patches(session, ws, names, plans, head):
-    """Refuses a plan whose branch holds its repo's patch task,
-    open or landed without a feature issue.
+    """Refuses a plan whose branch holds the repo's patch task, open or with a task commit
+    and no feature issue.
     head: the post command."""
     issues = tracking.Issues(session, sorted({plan.repo for plan in plans}))
     for plan in plans:
@@ -570,7 +571,7 @@ def check_patches(session, ws, names, plans, head):
 
 def main(text, before, files, backlog=False, pull=None, cwd=".", out=sys.stdout):
     """text: the epic, or with backlog the first file.
-    pull: the patch's PR of --pr, posting its feature issue in place of files."""
+    pull: the patch PR of --pr; posts its feature issue in place of files."""
     if backlog and text is not None:
         if worktree.item_of(text) is not None:
             raise items.Failure(f"--backlog posts outside an epic; drop the epic {text}: {USAGE}")
@@ -625,17 +626,17 @@ def main(text, before, files, backlog=False, pull=None, cwd=".", out=sys.stdout)
 @dataclass
 class Moving:
 
-    left: list  # (owner/repo, number) of each epic it leaves: those its Epic line and its milestone name
-    holders: list  # those of left whose sub-issues hold it
-    milestone: object  # the Milestone it joins; None in the backlog
-    subs: list  # the Details of the epic's sub-issues; none in the backlog
-    ahead: object  # the --before sub-issue's Details; None for last
-    base: Optional[str]  # the branch its Base line takes; None keeps it
+    left: list  # (owner/repo, number) of each epic left: those the Epic line and the milestone name
+    holders: list  # those of left whose sub-issues hold the issue
+    milestone: object  # the Milestone to join; None in the backlog
+    subs: list  # Details of the epic's sub-issues; empty in the backlog
+    ahead: object  # Details of the --before sub-issue; None for last
+    base: Optional[str]  # the branch the Base line takes; None keeps it
     status: str
 
 
 def feature_of(session, ref, names):
-    """(the Details, the branch its title names); refuses a PR and a title naming no branch."""
+    """Returns (Details, the branch the title names); refuses a PR, and a title naming no branch."""
     issue = session.details(*ref)
     if not session.trusted(issue.repo, issue.author):
         raise items.Failure(f"{issue.reference} {issue.kind} {issue.state} {issue.author}: opened by an author outside "
@@ -651,7 +652,7 @@ def feature_of(session, ref, names):
 
 
 def base_key(session, issue):
-    """None for a base branch or no line."""
+    """Returns None for a base branch or no Base line."""
     index = base_index(issue.body)
     if index is None:
         return None
@@ -664,7 +665,7 @@ def base_key(session, issue):
 
 
 def check_open_pull(session, issue, branch):
-    """A move calls it where the Base or the epic changes, a cancel always."""
+    """A move calls it where the Base or the epic changes; a cancel always calls it."""
     pull = next((pull for pull in session.head_pulls(issue.repo, branch, "open") if session.trusted_open(pull)), None)
     if pull is not None:
         raise items.Failure(f"{pull.reference}, the PR of {branch}, is open; run "
@@ -672,7 +673,7 @@ def check_open_pull(session, issue, branch):
 
 
 def dependents_of(session, issue, branch):
-    """The open features whose Base line names the issue or the branch,
+    """Returns the open features whose Base line names the issue or the branch,
     in the sub-issue order of the issue's epic, the rest after."""
     found = []
     for other in tracking.Issues(session, [issue.repo]).features():
@@ -708,7 +709,7 @@ def check_dependents(session, issue, dependents, names, place, cancelling=False)
 
 
 def epics_held(session, issue):
-    """The Epic line's epic first, then the milestone's."""
+    """Returns the Epic line's epic, then the milestone's."""
     found = {}
     for ref in (epic_held(issue), tracking.epic_of(session, issue)):
         if ref is not None:
@@ -793,7 +794,7 @@ def moved_body(text, epic_ref, base):
 def write_move(session, issue, place, found, names, rerun, out):
     """A rerun finishes a failed write.
     A failure names its step, the rerun and each epic left to refresh;
-    tracking.Owned stops it as it is."""
+    tracking.Owned stops the write with its own message."""
     refreshed, step = [], "its Epic and Base lines"
     try:
         session.edit_body(issue.repo, issue.number,
@@ -850,7 +851,7 @@ def check_local(ws, name, branch):
 
 
 def held_repo(names, repo):
-    """None outside a workspace or for none."""
+    """Returns None outside a workspace, or where no repo matches."""
     return next((name for name, own in (names or {}).items() if own and own.lower() == repo.lower()), None)
 
 

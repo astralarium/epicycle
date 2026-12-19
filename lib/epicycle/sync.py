@@ -1,4 +1,4 @@
-"""`epc sync`: brings a workspace's checkouts up to date and reports what differs on the host."""
+"""`epc sync`: updates a workspace's checkouts and reports what differs on the host."""
 
 import shlex
 import shutil
@@ -24,8 +24,8 @@ from .workspace import git
 
 def unused_versions(ws):
     """Returns (the version folders no pin names, the config of each checkout failing to read).
-    A pin: one of ws, of a checkout at a place of the layout,
-    or of a linked worktree of a primary checkout wherever it sits."""
+    Pins come from ws, from checkouts at a place of the layout
+    and from linked worktrees of a primary checkout, wherever they sit."""
     folder = Path(ws.root) / layout.VERSIONS
     if not folder.is_dir() or folder.is_symlink():
         return [], []
@@ -72,9 +72,9 @@ def update_primary(primary):
 
 
 def sync_fork(ws, repo, primary, sessions):
-    """Fetches upstream, then asks the host serving origin to sync the fork's default branch;
-    a refused or failed sync prints one note.
-    sessions: host name -> its Session, filled as hosts are asked."""
+    """Fetches upstream, then asks the host serving origin to sync the fork's default branch.
+    A refused or failed sync prints one note.
+    sessions: host name -> Session, filled as hosts are asked."""
     entry = ws.repos[repo]
     if config.upstream(entry) is None:
         return []
@@ -97,7 +97,7 @@ def sync_fork(ws, repo, primary, sessions):
             return failed
         sessions[host.name].sync_fork(fork, branch)
     except provider.HostError as error:
-        # The note names a refused write; epc's exit stays sync's own.
+        # The note names a refused write; the exit status stays sync's.
         if str(error) in agent.REFUSED:
             agent.REFUSED.remove(str(error))
         print(f"epc: the host left {branch or 'the default branch'} of the fork {fork} unsynced with upstream: "
@@ -123,8 +123,8 @@ def no_one_branch(folder):
 
 
 def feature_folders(ws, listed):
-    """Returns {branch folder: (its feature branch, None) or (None, why it stays)}.
-    listed: repo -> the Listed of each of its worktrees."""
+    """Returns {branch folder: (feature branch, None) or (None, why it stays)}.
+    listed: repo -> the Listed of its worktrees."""
     branches, others = {}, {}
     for place in layout.checkouts(ws):
         if place.kind != "feature" or place.folder is None or place.task is not None or place.repo not in listed:
@@ -161,7 +161,7 @@ def task_names(ws, folder, branch, listed):
 
 
 def folder_removals(ws, branch, listed):
-    """Returns (the Removals of the task folders' worktrees, of the feature folder's).
+    """Returns (the Removals of the task folders' worktrees, those of the feature folder's).
     Raises Failure with every reason a worktree stays."""
     refusals, tasks, features = [], [], []
     for task in task_names(ws, layout.branch_folder(branch), branch, listed):
@@ -317,8 +317,10 @@ def unlisted_checkouts(ws):
 
 
 def merged_epics(session, ws, branches):
-    """(the epic, (owner/repo, number), of the newest merged PR by a writer of each of branches
-    in each of ws's repos session serves; the failures, each naming the refresh)."""
+    """Returns (epics, failures).
+    epics: (owner/repo, number) of the epic of the newest merged PR by a writer, per branch
+    of branches, in each repo of ws that session serves.
+    Each failure names the refresh to run."""
     found, failed = [], []
     for repo in ws.repos:
         host, own = tracking.served(ws, repo)
@@ -339,8 +341,8 @@ def merged_epics(session, ws, branches):
 
 
 def host_steps(ws, features, merged):
-    """Prints each mismatch of the features, each opening with its item or branch;
-    its `epc:` lines report local work."""
+    """Prints each mismatch of the features, a line opening with its item or branch.
+    `epc:` lines report local work."""
     failed = []
     for host in provider.PROVIDERS:
         repos = epic.workspace_repos(ws.root, host)
@@ -361,7 +363,7 @@ def host_steps(ws, features, merged):
 
 
 def sync(cwd=None):
-    """Syncs the workspace holding cwd; raises Failure with every failure once the rest has run."""
+    """Syncs the workspace holding cwd; raises Failure with every failure after the rest has run."""
     root = layout.find_workspace(Path(cwd or Path.cwd()))
     if root is None:
         raise Failure(launcher.CONVERT)
@@ -382,7 +384,7 @@ def sync(cwd=None):
     folders = feature_folders(ws, listed)
     features = {branch: task_names(ws, folder, branch, listed) for folder, (branch, _) in folders.items()
                 if branch is not None}
-    # Folders fill_peers skips: those kept as they are, and those whose removal ran, failed included.
+    # Folders fill_peers skips: kept folders and folders whose removal ran, failed or not.
     left, merged = set(), []
     for folder, (branch, why) in folders.items():
         removed = False
@@ -415,7 +417,7 @@ def sync(cwd=None):
             continue
         print(f"epc: deleted {folder}, a version folder no checkout and not the workspace pins")
     sys.stdout.flush()
-    # After the removals: a primary lacking its origin lands on its local branch this run.
+    # After the removals: a primary lacking its origin uses its local branch this run.
     for repo, primary in primaries.items():
         try:
             failed += match_remotes(ws, repo, primary)

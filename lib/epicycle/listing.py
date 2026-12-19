@@ -17,8 +17,8 @@ TROUBLE = "checkouts in trouble"
 
 
 def base_ref(primary, repo, branch):
-    """(the name, the ref) of the base of the feature branch: its epicycleBase,
-    else, where that is unset or names no branch, the branch it lands on."""
+    """Returns (name, ref) of the feature's base: its epicycleBase,
+    else, where that is unset or names no branch, the branch the feature merges into."""
     base = worktree.branch_config(primary, branch, worktree.BASE_KEY)
     if base is not None:
         with contextlib.suppress(Failure):
@@ -28,7 +28,8 @@ def base_ref(primary, repo, branch):
 
 
 def last_task(primary, base, branch):
-    """Skips a merged branch's commits, another feature's; None for none."""
+    """Returns (task, summary) of the newest task commit, or None.
+    Skips the commits of a merged branch."""
     log = git("log", "--first-parent", "--no-show-signature",
               "--format=%(trailers:key=Task,valueonly,separator=%x2C)%x00%s%x02",
               f"{base}..refs/heads/{branch}", cwd=primary)
@@ -66,7 +67,8 @@ def task_fields(primary, entry, feature):
 
 
 def task_order(folder):
-    """Decimal parts by value, the rest as text; a folder outside the task form sorts after."""
+    """Sorts decimal parts by value, other parts as text.
+    A folder outside the task form sorts last."""
     task = folder_task(folder)
     repo, number = (task.split("#") if task else ("", folder))
     parts = tuple((0, int(part), "") if part.isdecimal() else (1, 0, part) for part in number.split("."))
@@ -74,8 +76,8 @@ def task_order(folder):
 
 
 class Row:
-    """One checkout: path relative to the workspace root; fields printed comma-separated;
-    lookup (primary, repo, branch) of a feature worktree whose PR joins its fields."""
+    """One checkout: path relative to the workspace root; fields print comma-separated;
+    lookup, (primary, repo, branch) for a feature worktree, adds its PR to the fields."""
 
     def __init__(self, path, fields, lookup=None):
         self.path, self.fields, self.lookup = path, fields, lookup
@@ -109,8 +111,8 @@ def of_task(branch, place):
 
 
 def folder_rows(ws, branch, places, listed):
-    """Returns (rows, task rows holding a branch in place of the task branch).
-    branch None: task folders alone, no one branch taking the folder."""
+    """Returns (rows, task rows holding another branch than the task branch).
+    branch None: task folders only, no single branch takes the folder."""
     rel = ws.root.resolve()
     order = list(ws.repos)
     rows, apart = [], []
@@ -143,7 +145,7 @@ def folder_rows(ws, branch, places, listed):
 
 
 def pull_requests(rows):
-    """Adds each feature row's open PR to its fields."""
+    """Appends each feature row's open PR to its fields."""
     from . import provider
     asked = [row for row in rows if row.lookup]
     heads = []
@@ -160,7 +162,7 @@ def pull_requests(rows):
 
 
 def folder_feature(ws, folder, places):
-    """(branch, None), or (None, why)."""
+    """Returns (branch, None) or (None, why)."""
     found = {worktree.folder_branch(layout.path(ws, place.repo), folder) for place in places
              if place.task is not None and place.kind == "task"}
     if len(found) == 1 and None not in found:
@@ -169,8 +171,8 @@ def folder_feature(ws, folder, places):
 
 
 def list_worktrees(cwd=None):
-    """Prints the primary checkouts, each feature folder, then "checkouts in trouble".
-    Paths are relative to the workspace root; a worktree outside the layout stays out."""
+    """Prints primary checkouts, feature folders, then "checkouts in trouble".
+    Paths are relative to the workspace root; worktrees outside the layout stay out."""
     ws = worktree.load(cwd)
     rel = ws.root.resolve()
     primaries = [repo for repo in ws.repos if (layout.path(ws, repo) / ".git").is_dir()]
