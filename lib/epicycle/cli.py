@@ -18,106 +18,116 @@ SETUP = """Print the folder's state and the questions, each with its default and
 adopt {} where the repo can, each entry stays; skip_setup commits checkout.setup unrun.
 Plain setup and --plan write nothing and stop on a missing prerequisite.
 --apply builds the workspace, adds and moves what the answers name,
-then names the session's restart;
-in the workspace it opens each adopted repo's issue and commits its task,
-then prints its action items and next step; a rerun resumes.
-It stops in one line at a failing checkout setup or check commit,
-or origin's chore/epicycle from a past adoption; it refuses empty stdin or stale answers,
-naming --plan, and, like --end, a missing Python 3.9+ or gh login or agents' app;
-it refuses an adopted repo outside the app's installation.
-Each mode stops at a repo holding several open adoption issues, one GitHub leaves unread,
-or one it converts or adds by URL holding an open adoption issue.
---end refuses a repo whose PR merged, and one holding no open adoption issue."""
+then names the session's restart.
+In the workspace it opens each adopted repo's issue, commits its task,
+then prints the action items and the next step.
+A rerun resumes.
+It stops with one line at a failing checkout setup or check commit,
+or at origin's chore/epicycle from a past adoption.
+It refuses empty stdin and stale answers, naming --plan.
+Like --end, it refuses a missing Python 3.9+, gh login or agents' app.
+It refuses an adopted repo outside the app's installation.
+Each mode stops at a repo with several open adoption issues,
+an adoption issue GitHub leaves unread,
+or an open adoption issue in a repo it converts or adds by URL.
+--end refuses a repo whose PR merged and a repo with no open adoption issue."""
 INIT = """Build an empty workspace pinned at the newest release."""
 CLONE = """Clone each repo to `main/<name>` in --dir.
 A rerun keeps them."""
 CONVERT = """Convert the checkout holding a path in place, or gather several into --dir."""
 REPO_ADD = """Clone each repo to `main/<name>` and list it in the workspace.
---fork makes the fork where the user holds none,
-waits up to five minutes until GitHub serves each fork and turns its issues on,
-each with the user's token.
-A fork it makes starts with its Actions off: it prints where to turn them on.
-Where the agents' app's installation leaves a fork out, it prints the app's install page.
+--fork makes the user's fork where none exists,
+waits up to five minutes for GitHub to serve each fork and turn its issues on,
+all with the user's token.
+A new fork starts with its Actions off: epc prints where to turn them on.
+Where the agents' app's installation leaves a fork out, epc prints the app's install page.
 The user runs --fork; the guard blocks agents."""
 SYNC = """Clone missing repos, sync each fork's default branch with its upstream's on the host,
-a refusal printing one note, fast-forward each primary checkout,
-remove merged feature folders and refresh their epics' lists and status, closing or reopening it.
-On the host it writes nothing else: it names each task line, PR, base, issue,
-assignment or epic's lists that differs, with its fix.
-A primary checkout's marked block that differs from the kit it pins fails, naming the fix."""
+fast-forward each primary checkout,
+remove merged feature folders and refresh their epics' lists and status, closing or reopening each.
+A refused sync prints one note.
+Sync writes nothing else on the host: it names each task line, PR, base, issue,
+assignment or epic list that differs, with its fix.
+A primary checkout's marked block that differs from the pinned kit's fails, naming the fix."""
 INSTALL = """In a checkout: pin the version, fill the marked blocks,
 add the conventions block to `AGENTS.md` and `@AGENTS.md` to `CLAUDE.md`, creating each,
-write the hook shims; a task worktree of a repo new to the kit gains `epicycle.json`.
+write the hook shims.
+A task worktree of a repo new to the kit gains `epicycle.json`.
 Elsewhere: pin the workspace, write its harness.
 A repo's files: the kit's `DEVELOPMENT.md`, The consumer interface."""
 UPDATE = """Move the pin to the version and print the release notes since;
 make their edits in the same change."""
-DOCTOR = """Doctor names each missing or stale piece of the workspace, the primary checkouts, the agents' app,
+DOCTOR = """Name each missing or stale piece of the workspace, the primary checkouts, the agents' app,
 the host settings of adopted repos and forks, an origin that is no fork of its upstream,
-and a check lock that refuses; it writes nothing in the workspace or on the host.
---fix asks before applying each change; --yes applies them unasked,
-and without a terminal --fix needs --yes.
+and a check lock that refuses.
+Doctor writes nothing in the workspace or on the host.
+--fix asks before applying each change; --yes applies them unasked.
+Without a terminal, --fix needs --yes.
 The user runs --fix, which refuses in an agent session."""
 WORKTREE_ADD = """Add the feature worktree `<branch folder>/<repo>`, other repos joining as peers.
-A local branch is taken as it is; a new one, named `<type>/<slug>` with a commit type,
-starts at --base.
+A local branch is taken as it is.
+A new branch is named `<type>/<slug>` with a commit type and starts at --base.
 In a repo listing upstream, a new branch based on origin's default branch starts at upstream's.
---take creates the branch from origin's,
-fast-forwards a local one origin's is ahead of and refuses one diverged from it.
-With the agents' app, the feature issue's Owner line names the bot owning the feature:
-add writes it where the issue holds none and refuses another bot's feature; --take rewrites it."""
-WORKTREE_MERGE = """Land a checked merge of <base> in a task folder;
-on a conflict, commit the resolution and rerun with --continue, or drop it with --abort.
-It takes origin's branch, commits and pushes as finish does, then removes the task folder;
-a failure keeps it, a move of origin's branch naming the redo.
-A rerun pushes a landed merge origin lacks."""
-WORKTREE_CHECK = """Run check.merge in each feature worktree of <branch>,
-clean and on it, recording its head."""
-WORKTREE_REMOVE = """Remove each feature folder, or the task folder, with its peers and branch,
-a patch's `<repo>#0.1` taking its <branch>; a task yet to land has its line set back to Planned.
-Refuses uncommitted work, and unmerged commits unless its PR closed unmerged."""
+--take creates the branch from origin's and fast-forwards a local branch that origin's is ahead of.
+It refuses a local branch diverged from origin's.
+With the agents' app, the feature issue's Owner line names the bot that owns the feature.
+Add writes the line where the issue has none and refuses another bot's feature;
+--take rewrites it."""
+WORKTREE_MERGE = """Finish a checked merge of <base> in a task folder.
+On a conflict, commit the resolution and rerun with --continue, or drop the merge with --abort.
+The merge takes origin's branch, commits and pushes as finish does, then removes the task folder.
+A failure keeps the folder; a move of origin's branch names the redo.
+A rerun pushes a finished merge that origin lacks."""
+WORKTREE_CHECK = """Run check.merge in each feature worktree of <branch> that is clean and on it,
+recording its head."""
+WORKTREE_REMOVE = """Remove each feature folder, or the task folder, with its peers and branch.
+A patch's `<repo>#0.1` takes its <branch>.
+A task not yet finished has its line set back to Planned.
+Remove refuses uncommitted work, and unmerged commits unless the PR closed unmerged."""
 TASK_ADD = """Add a Planned task after the --after task, else last."""
 TASK_EDIT = """Rewrite the task's title and section."""
 TASK_BLOCK = """Set the task's line `Blocked by <item>`."""
 TASK_UNBLOCK = """Clear the task's `Blocked by` line."""
 TASK_START = """Add `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>`
-from the head of the branch its issue's title names, its line In progress;
-a Planned task waits until each task its section's `- **Waits for**:` names has a checked line,
-and its feature branch holds the work of each, where its stack's branches hold it.
-With the agents' app, start refuses a feature whose Owner line names another bot,
-and refuses a task In progress whose task branch the workspace lacks.
+from the head of the branch its issue's title names, its line In progress.
+A Planned task waits until each task its section's `- **Waits for**:` names has a checked line
+and its feature branch holds each one's work, as its stack's branches do.
+With the agents' app, start refuses a feature whose Owner line names another bot
+and a task In progress whose task branch the workspace lacks.
 A patch's `<repo>#0.1` takes its <branch>."""
-TASK_FINISH = """Fast-forward the branch to origin's and land the task
-as one checked commit with `Task: <task>`:
-it pushes the commit to origin's branch before the local branch moves,
-then checks its line, opens the feature's draft PR and removes the task folder;
-for a landed task it lands nothing and redoes those steps left undone.
-Origin's branch moving during the build takes one rebuild; a branch diverged from origin's,
-an issue's Owner line naming another bot or a refused push keeps every branch and the task folder.
+TASK_FINISH = """Fast-forward the branch to origin's and commit the task
+as one checked commit with `Task: <task>`.
+Finish pushes the commit to origin's branch before the local branch moves,
+then checks the task's line, opens the feature's draft PR and removes the task folder.
+For a finished task it commits nothing and redoes the steps left undone.
+Origin's branch moving during the build takes one rebuild.
+A branch diverged from origin's, an issue's Owner line naming another bot
+or a refused push keeps every branch and the task folder.
 With the agents' app, the commit's author is its bot
-and a push to github.com carries its token over HTTPS;
-in an agent session (EPICYCLE_AGENT) without it,
-finish lands locally, push and host steps wait, and it exits 1.
+and a push to github.com carries its token over HTTPS.
+In an agent session (EPICYCLE_AGENT) without the app,
+finish commits locally, waits on the push and host steps, and exits 1.
 A patch's `<repo>#0.1` takes its <branch>.
-Its first finish opens its PR with --file's sections, as pr body writes them,
+The first finish opens the PR with --file's sections, as pr body writes them,
 and --epic's Epic line."""
-TASK_CANCEL = """Drop the task folder and branch with their work and strike its line,
+TASK_CANCEL = """Drop the task folder and branch with their work and strike the task's line,
 `Cancelled: <reason>`.
-A patch's `<repo>#0.1` takes its <branch>; its cancel drops the patch,
-commenting the reason on its PR closed unmerged."""
+A patch's `<repo>#0.1` takes its <branch>.
+Cancelling a patch drops it and comments the reason on its PR, closed unmerged."""
 TASK_VIEW = """Print the task's line, waits, section, base, worktree, branch,
-range since its last review round, rulings and Decisions of its feature and epic;
-a checked task's commit; a patch's PR and the Decisions of the epic the PR names.
+range since its last review round, rulings and Decisions of its feature and epic.
+For a checked task, print its commit.
+For a patch, print its PR and the Decisions of the epic the PR names.
 A patch's `<repo>#0.1` takes its <branch>."""
-WORKTREE_LIST = """Print each feature folder's branch, last landed task,
+WORKTREE_LIST = """Print each feature folder's branch, last finished task,
 commits ahead of its base and open PR by a core author; then the checkouts in trouble."""
 WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues, or to the --pr PRs.
-Prints a line per change, each author it names labelled with its trust level,
-runs epc sync after a merge, then `since <time>` for the next watch's --since."""
+Print a line per change, each author labelled with its trust level,
+run epc sync after a merge, then print `since <time>` for the next watch's --since."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
 core (the user, writers and bots of their apps),
-team (the repo's other members and collaborators) or community (everyone else);
-team and community text is fenced."""
+team (the repo's other members and collaborators) or community (everyone else).
+Team and community text is fenced."""
 NEEDS = """Raise an item on {noun} for the user, or check one off.
 Takes --ask <name> with <text>, with --assign or without; --assign alone;
 or --done <name>, with an <answer> as <text> and a --topic.
@@ -125,106 +135,112 @@ or --done <name>, with an <answer> as <text> and a --topic.
 and leaves the assignment; a ready PR returns to draft, assigned to the user.
 --assign assigns the user where Needs attention holds an unchecked item.
 --ask and --assign end with the item's epc watch.
---done checks it, unassigning the user at the last; an <answer> first writes the Decision <name>,
-on a feature PR's issue."""
+--done checks the item and unassigns the user at the last one.
+An <answer> first writes the Decision <name> on a feature PR's issue."""
 DECIDE = """Write `- **<name>.** <file's text>` under Decisions in place of <name>'s, else last,
 in the <details> group --topic names where the Decisions hold some."""
 READY = """Mark the PR ready to merge, its issue In review, after #<base PR> where its base has an open PR,
-and request the user's review where another opened it; ends with its epc watch.
-Refuses a base besides the default without an open PR, a failed check,
-a pending one outside the base's required checks, an unchecked item,
-a head epc worktree check passed on none,
-a head commit holding a marked block that differs from the kit it pins,
+and request the user's review where another opened it; end with its epc watch.
+Ready refuses
+a base besides the default without an open PR,
+a failed check,
+a pending check outside the base's required checks,
+an unchecked item,
+a head that epc worktree check passed on none,
+a head commit with a marked block that differs from the pinned kit's,
 fetched where the workspace lacks it,
-no feature review or a last round holding a defect not ruled refuted, documented,
-answered or confirmed,
-or a later commit but a task its review clears or a clean base merge.
+no feature review, or a last round with a defect not ruled
+refuted, documented, answered or confirmed,
+and a later commit other than a task its review clears or a clean base merge.
 {review}
 The user's approval before the merge is the host's review request."""
 BODY = """Write the PR's sections: Decisions by name as decide does, keeping the rest.
 {review}"""
 REVIEW_FROM_RECORDS = """Write Review from the records, listing each finding ruled documented, with its reason:
 the feature review's, its tasks' reviews' and the epic review's whose reason names the PR."""
-REVIEW_RECORD = """Record a round in one comment: a feature's on its PR; an epic's on its issue;
-a feature's task reviews all in one on its feature issue, each task's line `Review <n>`,
-a task's record moving to a further one where it would pass the host's limit.
+REVIEW_RECORD = """Record a round in one comment.
+A feature's goes on its PR; an epic's on its issue.
+A feature's task reviews go in one comment on its feature issue, each task's line `Review <n>`.
+A task's record moves to a further comment where it would pass the host's limit.
 Takes reviewer outputs (--xl, --lg, --md), each repeatable, or --check for a task.
---round <n> --file <rulings> rules on a round by lines `F<n> <ruling>[: <reason>]`, each ruling fixed,
-disputed, stands, refuted, documented, answered or confirmed; documented takes a reason,
-an epic review's naming a PR; confirmed takes the test or command that confirms the fix.
+--round <n> --file <rulings> rules on a round by lines `F<n> <ruling>[: <reason>]`.
+A ruling is fixed, disputed, stands, refuted, documented, answered or confirmed.
+Documented takes a reason, an epic review's naming a PR; confirmed takes the test or command
+that confirms the fix.
 --check records a task's round of a tool's check on its head, holding no finding;
 it takes no reviewer output and refuses a task whose record holds a reviewer's round.
 A reviewer output's findings open `F<n> defect` or `F<n> suggestion`
 and end `Defects: n, suggestions: m`; refuted, documented, answered and confirmed pass a defect.
-A round on the head of the last round, one defect ruled fixed and each other a passing ruling,
+A round on the head of the last round, with one defect ruled fixed and each other passing,
 confirms the fixes."""
 REVIEW_VIEW = """Print the range since the last round, rulings and Decisions."""
 PLAN_ADD = """Post each file (title line, blank line, body) in order
-as a feature issue of the repo its task ids <repo>#N.<k> name, else the epic's repo:
+as a feature issue of the repo its task ids <repo>#N.<k> name, else the epic's repo,
 in that repo's milestone of the epic, typed Feature where offered,
 as the epic's last sub-issue or ahead of --before, with an Epic line.
 Takes an <epic> or --backlog, and files or --pr.
-The issue's number fills its task ids and a later file's Base naming its branch in that repo.
-Refuses, before any post, each file it can't post, naming the file and the fix;
+The issue's number fills its task ids and the Base of a later file naming its branch in that repo.
+Before any post, refuse each file that can't be posted, naming the file and the fix;
 a branch is `<type>/<slug>`.
 --backlog posts with no milestone, Epic line or sub-issue, status Backlog.
 --pr opens the feature issue of a patch's open PR,
-its task `<repo>#<n>.1` checked at the landed commit, holding the PR's Decisions;
+its task `<repo>#<n>.1` checked at the PR's commit, holding the PR's Decisions;
 the PR gains its Closes line and drops its Decisions.
 Rerun to finish a failed post."""
 PLAN_MOVE = """Place a feature as add does, status Todo (Backlog in a Backlog epic),
-its Base the repo's base branch outside its own epic, then refresh each epic it leaves or joins;
-within its own epic a status of In progress or In review stays.
+its Base the repo's base branch outside its own epic, then refresh each epic it leaves or joins.
+Within its own epic a status of In progress or In review stays.
 Takes --epic, with --before, or --backlog.
 A move to the backlog or another epic
 refuses while a feature outside that epic has a Base naming this one, naming that feature's move,
 its Base then the default branch.
-It keeps each feature after the one its Base names,
-and refuses a local worktree or an open PR where the Base or the epic changes."""
+Each feature after the one its Base names stays.
+The move refuses a local worktree or an open PR where the Base or the epic changes."""
 PLAN_CANCEL = """Make --backlog's edits, comment the reason,
 drop the feature's local worktrees and branch and close it as not planned.
 It refuses while a feature outside its epic has a Base naming it, naming that feature's move,
-its Base then the default branch, and refuses an open PR."""
-EPIC_REFRESH = """Rewrite the epic's lists, its features with their PRs and its milestones' other open issues,
+its Base then the default branch.
+It refuses an open PR."""
+EPIC_REFRESH = """Rewrite the epic's lists (its features with their PRs and its milestones' other open issues)
 and its status: In progress at a first task, Backlog features Todo; Done, closing it,
 once all merged."""
 AGENT_SETUP = """Create the agents' app on the user's GitHub account through GitHub's manifest flow in the browser:
 <user>-epicycle, or <user>-epicycle-<name> for another workspace or a cloud environment.
-Its key goes to $XDG_CONFIG_HOME/epicycle/<slug>.pem, mode 600, in a folder of mode 700;
-agent.json names the app where none exists,
+The key goes to $XDG_CONFIG_HOME/epicycle/<slug>.pem, mode 600, in a folder of mode 700.
+Where no app exists, agent.json names the app;
 else setup prints its ID and key path for a workspace's agent field or the cloud secrets.
-It opens the app's install page last: install the app on the workspace's repos.
+Setup opens the app's install page last: install the app on the workspace's repos.
 The user runs it; the guard blocks agents."""
 AGENT_TOKEN = """Print the token of the agents' app for the repo (default: the checkout's origin,
 else its workspace entry, else the workspace's first repo),
-reused until five minutes before its expiry.
-The app: EPICYCLE_APP and EPICYCLE_APP_KEY, its ID and key's text, else the workspace's agent,
+reused until five minutes before it expires.
+The app is EPICYCLE_APP and EPICYCLE_APP_KEY (its ID and key's text), else the workspace's agent,
 else the user's agent.json.
-epc's host requests take its token, the user's for a read of a repo it leaves out;
-an agent session without it writes nothing to the host."""
+epc's host requests use the token, and the user's for a read of a repo the app leaves out.
+An agent session without the app writes nothing to the host."""
 AGENT_ENV = """Print an agent session's exports, which the workspace's Claude settings load at its start:
 EPICYCLE_AGENT and, in a workspace, PATH led by the gh shim's folder.
 The shim runs gh with the app's token for the command's repo.
 A session of a known harness (Claude Code, Codex) with a model table
 also gets EPICYCLE_MODELS='<size>=<model> …' in scale order:
-the harness's built-in table with the workspace's models overrides;
-an entry is a name the harness takes at launch, an alias for Claude Code,
-and Codex loads the table once its harness runs `epc agent env`.
-A models field breaking its schema warns on stderr and leaves the built-in table."""
+the harness's built-in table with the workspace's models overrides.
+An entry is a name the harness takes at launch, an alias for Claude Code.
+Codex loads the table once its harness runs `epc agent env`.
+A models field that breaks its schema warns on stderr and leaves the built-in table."""
 CHECK = """Run check.commit of the checkout holding the current directory,
 from its root, in the machine's check turn: of its own epicycle.json,
 else of the workspace's entry for its repo.
-A failing check, or a refusal by the lock, exits 1; a checkout holding no check warns.
-It refuses outside a git checkout, and in one outside a workspace holding no epicycle.json."""
+A failing check or a refusal by the lock exits 1; a checkout with no check warns.
+Check refuses outside a git checkout, and in one outside a workspace with no epicycle.json."""
 HOOK = """Run the kit's git hook; the hook shims call it."""
 GUARD = """Judge an agent's command from its pre-command hook, read from the PreToolUse payload
 on stdin or given with --cwd: exit 0 allows it, 2 blocks it with the reason on stderr.
 With --cwd, <command> is one quoted argument; split words block.
-A command's target is a literal cd, pushd or git -C ahead of it, else the session's directory;
-a target outside every workspace passes, but for a linked worktree of a workspace's repo,
-and an unresolved target is guarded.
-A workspace whose epicycle.json or pin fails passes every command
-with a warning; the guard failing to run blocks."""
+A command's target is a literal cd, pushd or git -C ahead of it, else the session's directory.
+A target outside every workspace passes, except a linked worktree of a workspace's repo;
+an unresolved target is guarded.
+A workspace whose epicycle.json or pin fails passes every command with a warning;
+a guard that fails to run blocks."""
 
 
 def field_label(field: config.Field) -> str:
@@ -260,7 +276,7 @@ def environment_table() -> str:
 CLOSING = "\n\n".join((
     """An <item> is <n>, <owner>/<repo>#<n> or its URL, on GitHub.
 A <task> is `<repo>#<n>.<k>`: task `<k>` of the repo's feature issue `<n>`.
-A <version> is a release, a tag vMAJOR.MINOR.PATCH annotated with its notes; 1.2.3 means v1.2.3.
+A <version> is a release, a tag vMAJOR.MINOR.PATCH with its notes; 1.2.3 means v1.2.3.
 In a workspace, epc runs its pinned release from `.epicycle/<version>/`.
 Commands that change a workspace need git @git@+.""",
     field_table("A checkout's `epicycle.json`, at its root ([optional]; other fields are refused):",
@@ -385,20 +401,20 @@ def parser() -> Root:
         "dir", nargs="?", metavar="<dir>", help="the workspace's folder; default: here")
     command = add_command(top, "clone", "Clone git repos into a new workspace", CLONE)
     command.argument("urls", nargs="+", metavar="[<name>=]<url>",
-                     help="a repo's git URL, with the name of its folder where it differs from the URL's")
-    command.argument("--dir", metavar="<dir>", help="the workspace's folder; default, for one URL: its name")
+                     help="a repo's git URL, with its folder's name where that differs from the URL's")
+    command.argument("--dir", metavar="<dir>", help="the workspace's folder; default for one URL: its name")
     command.argument("--fork", action="store_true",
                      help="clone the user's fork of each URL, as `repo add --fork` does")
     command = add_command(top, "convert", "Convert a checkout, or several, into a workspace", CONVERT)
     command.argument("paths", nargs="*", metavar="[<name>=]<path>",
-                     help="a path in a checkout, with the name of its repo; default: here")
-    command.argument("--dir", metavar="<dir>", help="the workspace's folder, where several checkouts gather")
+                     help="a path in a checkout, with its repo's name; default: here")
+    command.argument("--dir", metavar="<dir>", help="the workspace's folder for several checkouts")
     command.argument("--worktrees", action="store_true", help="move linked worktrees in as features")
     command.argument("--dry-run", action="store_true", help="print the plan, each refusal with its fix")
     actions = add_group(top, "repo", "Manage the workspace's repos")
     command = add_command(actions, "add", "Add repos to the workspace", REPO_ADD)
     command.argument("urls", nargs="+", metavar="[<name>=]<url>",
-                     help="a repo's git URL, with the name of its folder where it differs from the URL's")
+                     help="a repo's git URL, with its folder's name where that differs from the URL's")
     command.argument("--fork", action="store_true",
                      help="clone the user's fork of each URL as origin and list the URL as upstream")
     add_command(top, "sync", "Sync the workspace", SYNC)
@@ -415,33 +431,33 @@ def parser() -> Root:
     actions = add_group(top, "worktree", "Feature worktrees")
     command = add_command(actions, "add", "Start a feature worktree", WORKTREE_ADD)
     command.argument("branch", metavar="<item>|<branch>",
-                     help="an open feature issue, whose title names the branch in the issue's repo, or a branch")
+                     help="an open feature issue, its title naming the branch in its repo, or a branch")
     command.argument("--base", metavar="<ref>",
-                     help="where a new branch starts; default: the feature issue's Base line, "
-                     "else origin's default branch")
+                     help="where a new branch starts; "
+                     "default: the feature issue's Base line, else origin's default branch")
     command.argument("--repo", dest="repos", action="append", default=[], metavar="<name>",
-                     help="a repo holding the feature worktree; repeat or comma-separate; "
-                     "default: the repo holding the current directory")
+                     help="a repo for the feature worktree; repeat or comma-separate; "
+                     "default: the current directory's repo")
     command.argument("--peers", metavar="<name>,…|none", help="the repos joining as peers; default: all")
     command.argument("--take", action="store_true",
-                     help="take over a branch origin holds and the workspace lacks")
+                     help="take over a branch that origin has and the workspace lacks")
     command = add_command(actions, "merge", "Merge the base into the worktree", WORKTREE_MERGE)
     mode = command.exclusive()
     mode.argument("--continue", dest="resume", action="store_true",
-                  help="resume the merge after committing a conflict's resolution")
+                  help="resume after committing the conflict's resolution")
     mode.argument("--abort", action="store_true", help="drop the merge")
     command.argument("branch", metavar="<branch>", help="the feature branch")
     command.argument("base", nargs="?", metavar="<base>",
                      help="the branch to merge; default: the PR's base, else the feature's")
     command.argument("--repo", dest="repos", action="append", default=[], metavar="<name>",
-                     help="the repo to merge in; default: the repo holding the current directory")
+                     help="the repo to merge in; default: the current directory's repo")
     command = add_command(actions, "check", "Run the merge check and record its head", WORKTREE_CHECK)
     command.argument("branch", metavar="<branch>", help="the feature branch")
     command.argument("--repo", dest="repos", action="append", default=[], metavar="<name>",
                      help="a repo to check; repeat or comma-separate; default: each repo of the feature")
     add_command(actions, "remove", "Remove a worktree", WORKTREE_REMOVE).argument(
         "names", nargs="+", metavar="<branch>|<task>",
-        help="a feature branch, or a task and then its branch where the task is a patch's")
+        help="a feature branch, or a patch's task and its branch")
     add_command(actions, "list", "List features and their state", WORKTREE_LIST)
     actions = add_group(top, "task", "Tasks of a feature issue")
     task_help = "the task, `<repo>#<n>.<k>`"
@@ -450,11 +466,11 @@ def parser() -> Root:
     command.argument("feature", metavar="<item>|<branch>", help="the feature issue, or its branch")
     command.argument("--after", metavar="<task>", help="the task the new one follows")
     command.argument("--title", required=True, metavar="<title>", help="the task's title")
-    command.argument("--file", metavar="<section>", help="a file holding the task's section")
+    command.argument("--file", metavar="<section>", help="a file with the task's section")
     command = add_command(actions, "edit", "Edit a task's title and section", TASK_EDIT)
     command.argument("task", metavar="<task>", help=task_help)
     command.argument("--title", metavar="<title>", help="the task's new title")
-    command.argument("--file", metavar="<section>", help="a file holding the task's new section")
+    command.argument("--file", metavar="<section>", help="a file with the task's new section")
     command = add_command(actions, "block", "Block a task on an issue", TASK_BLOCK)
     command.argument("task", metavar="<task>", help=task_help)
     command.argument("item", metavar="<item>", help="the issue the task waits on")
@@ -464,12 +480,12 @@ def parser() -> Root:
     command.argument("task", metavar="<task>", help=task_help)
     command.argument("branch", nargs="?", metavar="<branch>", help=branch_help)
     command.argument("--take", action="store_true",
-                     help="start from the branch's head, the task's line as it stands")
-    command = add_command(actions, "finish", "Land a task onto the feature", TASK_FINISH)
+                     help="start from the branch's head, leaving the task's line")
+    command = add_command(actions, "finish", "Commit a task to the feature", TASK_FINISH)
     command.argument("task", metavar="<task>", help=task_help)
     command.argument("branch", nargs="?", metavar="<branch>", help=branch_help)
-    command.argument("-m", "--message", metavar="<message>", help="the landed commit's message")
-    command.argument("--file", metavar="<sections>", help="a file holding the sections of a patch's PR")
+    command.argument("-m", "--message", metavar="<message>", help="the commit's message")
+    command.argument("--file", metavar="<sections>", help="a file with the sections of a patch's PR")
     command.argument("--epic", metavar="<item>", help="the epic named by a patch's Epic line")
     command = add_command(actions, "cancel", "Cancel a task", TASK_CANCEL)
     command.argument("task", metavar="<task>", help=task_help)
@@ -482,31 +498,32 @@ def parser() -> Root:
     command.argument("--pr", dest="prs", nargs="+", action="extend", default=[], metavar="<item>",
                      help="a PR to watch in place of the workspace's repos")
     repo_option(command, "the repo to watch")
-    command.argument("--since", type=since_time, metavar="<time>", help="an ISO 8601 time after which changes count; "
-                     "default: the host's time at its first answer")
+    command.argument("--since", type=since_time, metavar="<time>",
+                     help="count changes after this ISO 8601 time; default: the host's time at its first answer")
     pr = add_group(top, "pr", "Pull requests on the git host")
     issue = add_group(top, "issue", "Issues on the git host")
     for actions, noun, kind in ((pr, "a PR", "PR"), (issue, "an issue", "issue")):
-        command = add_command(actions, "view", f"View {noun}", VIEW.format(noun=noun, reviews=" and reviews" if kind == "PR" else ""))
+        command = add_command(actions, "view", f"View {noun}",
+                              VIEW.format(noun=noun, reviews=" and reviews" if kind == "PR" else ""))
         command.argument("item", metavar="<item>", help=f"the {kind}")
         repo_option(command, f"the {kind}'s repo")
         command = add_command(actions, "needs", "Raise an item for the user", NEEDS.format(noun=noun))
         command.argument("item", metavar="<item>", help=f"the {kind}")
-        command.argument("text", nargs="?", metavar="<text>", help="an item's text, or the answer of --done")
-        command.argument("--ask", metavar="<name>", help="the name of an item to list under Needs attention")
-        command.argument("--done", metavar="<name>", help="the name of an item to check")
+        command.argument("text", nargs="?", metavar="<text>", help="the item's text, or the answer of --done")
+        command.argument("--ask", metavar="<name>", help="the item to list under Needs attention")
+        command.argument("--done", metavar="<name>", help="the item to check")
         command.argument("--assign", action="store_true", help="assign the user")
         command.argument("--topic", metavar="<topic>", help="the <details> group of the Decisions")
         repo_option(command, f"the {kind}'s repo")
     command = add_command(issue, "decide", "Record a Decision", DECIDE)
     command.argument("item", metavar="<item>", help="the issue")
     command.argument("name", metavar="<name>", help="the Decision's name")
-    command.argument("--file", required=True, metavar="<file>", help="a file holding the Decision's text")
+    command.argument("--file", required=True, metavar="<file>", help="a file with the Decision's text")
     command.argument("--topic", metavar="<topic>", help="the <details> group of the Decisions")
     repo_option(command, "the issue's repo")
     command = add_command(pr, "body", "Write a PR's sections", BODY.format(review=REVIEW_FROM_RECORDS))
     command.argument("item", metavar="<item>", help="the PR")
-    command.argument("--file", required=True, metavar="<sections>", help="a file holding the PR's sections")
+    command.argument("--file", required=True, metavar="<sections>", help="a file with the PR's sections")
     command.argument("--topic", metavar="<topic>", help="the <details> group of the Decisions")
     repo_option(command, "the PR's repo")
     command = add_command(pr, "ready", "Mark a PR ready to merge", READY.format(review=REVIEW_FROM_RECORDS))
@@ -519,18 +536,18 @@ def parser() -> Root:
     for size in ("xl", "lg", "md"):
         command.argument(f"--{size}", dest="outputs", action="append", default=[], metavar="<file>",
                          type=lambda path, size=size: (size, path),
-                         help=f"a file holding the {size}-size reviewer's output")
+                         help=f"a file with the {size}-size reviewer's output")
     command.argument("--file", dest="files", action="append", default=[], metavar="<rulings>",
                      help="a file of rulings on the round")
     command.argument("--round", type=int, metavar="<n>", help="the round the rulings rule on")
     command.argument("--check", metavar="<file>",
-                     help="a file holding the check's command on its first line, its output below")
+                     help="a file with the check's command on its first line and its output below")
     add_command(actions, "view", "View a review's context", REVIEW_VIEW).argument(
         "item", metavar="<item>", help="the PR, epic or feature issue")
     actions = add_group(top, "plan", "Plan feature issues")
     command = add_command(actions, "add", "Post a plan's feature issues", PLAN_ADD)
     command.argument("epic", nargs="?", metavar="<epic>", help="the epic the features join")
-    command.argument("files", nargs="*", metavar="<file>", help="a file holding a feature issue")
+    command.argument("files", nargs="*", metavar="<file>", help="a file with a feature issue")
     command.argument("--before", metavar="<item>", help="the feature the new ones precede")
     command.argument("--backlog", action="store_true", help="post to the backlog")
     command.argument("--pr", metavar="<pr>", help="a patch's open PR")
@@ -549,7 +566,7 @@ def parser() -> Root:
     repo_option(command, "the epic's repo")
     actions = add_group(top, "agent", "The agents' app")
     add_command(actions, "setup", "Set up the agents' app on GitHub", AGENT_SETUP).argument(
-        "name", nargs="?", metavar="<name>", help="the name of another workspace or a cloud environment")
+        "name", nargs="?", metavar="<name>", help="another workspace or a cloud environment")
     repo_option(add_command(actions, "token", "Print the token of the agents' app", AGENT_TOKEN),
                 "the repo to take the token for")
     add_command(actions, "env", "Print the agent session's environment", AGENT_ENV)

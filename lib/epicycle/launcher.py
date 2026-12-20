@@ -28,22 +28,21 @@ HOOK = "hook"
 PRE_COMMIT = "pre-commit"
 LOCK = "lock"
 LOCK_SYNOPSIS = "epc lock [-h] -- <command> [<arguments>]"
-LOCK_DESCRIPTION = """Runs <command> with its arguments, no shell, from the current directory with the caller's
-environment and streams, in the machine's check turn:
+LOCK_DESCRIPTION = """Run <command> with its arguments, with no shell, in the current directory,
+with the caller's environment and streams, in the machine's check turn:
 one check at a time per user and machine, across workspaces.
-While another turn holds the lock it prints `epc: waiting for the check of <holder>` and waits,
-without limit.
-A command inside a turn, a descendant of its holder or one carrying its
-EPICYCLE_TURN, runs at once.
-Its exit status is the command's, 128 + n for a command ended by
-signal n; 127 for a command it cannot find, 126 for one it cannot run;
-a refusal is one line on stderr and exit status 75, the command unrun.
-The lock: lock/check and lock/holder of
-EPICYCLE_CACHE, else of $XDG_CACHE_HOME/epicycle, else of ~/.cache/epicycle.
-epc hook pre-commit holds a turn where the checkout's epicycle.json holds check.commit.
+While another turn holds the lock, epc prints `epc: waiting for the check of <holder>`
+and waits without limit.
+A command inside a turn runs at once: a descendant of the holder, or one carrying its EPICYCLE_TURN.
+It exits with the command's status:
+128 + n for a command ended by signal n, 127 for a command not found, 126 for one not runnable.
+A refusal is one line on stderr and exit status 75, the command unrun.
+The lock is lock/check and lock/holder in EPICYCLE_CACHE,
+else in $XDG_CACHE_HOME/epicycle, else in ~/.cache/epicycle.
+epc hook pre-commit holds a turn where the checkout's epicycle.json has check.commit.
 epc task finish, epc worktree merge, epc worktree check and epc check run their checks,
 or the commit whose hook runs one, in a turn.
-The installed epc serves it; for an older one, run pipx upgrade epicycle."""
+The installed epc serves this command; for an older one, run pipx upgrade epicycle."""
 LOCK_USAGE = f"""usage: {LOCK_SYNOPSIS}
 
 {LOCK_DESCRIPTION}

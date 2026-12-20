@@ -99,14 +99,14 @@ SIZES = ("sm", "md", "lg", "xl")
 BUILT_IN_MODELS = {"claude": {"sm": "haiku", "md": "sonnet", "lg": "opus", "xl": "fable"}, "codex": {}}
 
 # The shell commands, run from the checkout root.
-CHECK = Field("check", "a command run from the root, or the keys below; without one, commits warn", OPTIONAL, (
+CHECK = Field("check", "a command run from the root, or the keys below; with neither, commits warn", OPTIONAL, (
     Field("commit", "run on every commit"),
     Field("merge", "run before a merge; default: commit", OPTIONAL),
 ), command=True)
 CHECKOUT = Field("checkout", "commands run from a checkout's root", OPTIONAL, (
     Field("setup", "after its creation", OPTIONAL),
     Field("teardown", "before its removal", OPTIONAL),
-    Field("prune", "sweeping leftovers of removed checkouts", OPTIONAL),
+    Field("prune", "sweep leftovers of removed checkouts", OPTIONAL),
 ))
 COMMAND_FIELDS = (CHECK, CHECKOUT)
 
@@ -119,7 +119,7 @@ CHECKOUT_FIELDS = (
 
 REMOTES = Field("remotes", "remote name -> URL", fields=(
     Field("origin", "the repo's URL"),
-    Field(UPSTREAM, "the repo origin forks; sync syncs origin's default branch with it", OPTIONAL),
+    Field(UPSTREAM, "the repo that origin forks; sync syncs origin's default branch with it", OPTIONAL),
     Field("<remote>", "another remote's URL", OPTIONAL),
 ))
 REPO_FIELDS = (
@@ -129,12 +129,12 @@ REPO_FIELDS = (
     Field(CHECKOUT.name, "as a checkout's, for a repo without `epicycle.json`", OPTIONAL, CHECKOUT.fields),
 )
 AGENT_FIELDS = (
-    Field("app", "the app's ID, a positive integer"),
-    Field("key", "the path of the app's key"),
+    Field("app", "the app ID, a positive integer"),
+    Field("key", "the path to the app's key"),
 )
-MODELS = Field("models", "harness -> size -> its model name or alias at launch, over the kit's tables",
+MODELS = Field("models", "harness -> size -> model name or alias at launch; overrides the kit's tables",
                OPTIONAL, (
-    Field("<harness>", "the sizes of the harness's models", OPTIONAL, (
+    Field("<harness>", "the harness's model sizes", OPTIONAL, (
         Field("<size>", "the model name or alias at launch", OPTIONAL, names=SIZES),
     ), names=tuple(BUILT_IN_MODELS)),
 ))
@@ -146,7 +146,7 @@ WORKSPACE_FIELDS = (
     )),
     Field("version", "the workspace's pin; version main runs the kit's primary checkout in place",
           OPTIONAL),
-    Field("commit", "the commit of the pinned version", OPTIONAL),
+    Field("commit", "the pinned version's commit", OPTIONAL),
     Field("agent", "the agents' app, over $XDG_CONFIG_HOME/epicycle/agent.json", OPTIONAL, AGENT_FIELDS),
     MODELS,
 )

@@ -25,21 +25,22 @@ class Variable:
 REMOTE = Variable("EPICYCLE_REMOTE", "kit git URL", "https://github.com/astralarium/epicycle.git")
 ARCHIVE = Variable("EPICYCLE_ARCHIVE", "archive URL with {commit}",
                    "https://github.com/astralarium/epicycle/archive/{commit}.tar.gz")
-CACHE = Variable("EPICYCLE_CACHE", "the cache folder of kit releases, the check lock and the agents' tokens; "
+CACHE = Variable("EPICYCLE_CACHE", "cache folder for kit releases, the check lock and the agents' tokens; "
                  "default: ${XDG_CACHE_HOME:-~/.cache}/epicycle")
 GITHUB_API = Variable("EPICYCLE_GITHUB_API", "API base URL", "https://api.github.com")
 GITHUB_GIT = Variable("EPICYCLE_GITHUB_GIT", "push base URL", "https://github.com")
-USER = Variable("EPICYCLE_USER", "the user's login; default: the agents' app's owner, else the token's login")
-AGENT = Variable("EPICYCLE_AGENT", "set in an agent session, which `epc agent env` exports")
-APP = Variable("EPICYCLE_APP", "the agents' app's ID, with EPICYCLE_APP_KEY; default: the workspace's agent, "
+USER = Variable("EPICYCLE_USER", "the user's login; default: the agents' app's owner, else the token's")
+AGENT = Variable("EPICYCLE_AGENT", "set in an agent session by `epc agent env`")
+APP = Variable("EPICYCLE_APP", "the agents' app ID, with EPICYCLE_APP_KEY; default: the workspace's agent, "
                "else the user's agent.json")
-APP_KEY = Variable("EPICYCLE_APP_KEY", "the agents' app's key, its text")
+APP_KEY = Variable("EPICYCLE_APP_KEY", "the agents' app key's text")
 GH_TOKEN = Variable("GH_TOKEN", "the user's token; default, and in an agent session: `gh auth token`")
 XDG_CACHE_HOME = Variable("XDG_CACHE_HOME", "the cache base; default: ~/.cache")
-XDG_CONFIG_HOME = Variable("XDG_CONFIG_HOME", "the config base, holding the user's agent.json; default: ~/.config")
-TURN = Variable("EPICYCLE_TURN", "set by epc in a check turn's command, `<pid>:<check>`; a command inside a turn runs "
-                "at once")
-INSTALLER = Variable("EPICYCLE_INSTALLER", "set by epc to 1 in the installer's children, which hand off no further")
+XDG_CONFIG_HOME = Variable("XDG_CONFIG_HOME", "the config base, with the user's agent.json; default: ~/.config")
+TURN = Variable("EPICYCLE_TURN",
+                "set by epc in a check turn's command as `<pid>:<check>`; a command in a turn runs at once")
+INSTALLER = Variable("EPICYCLE_INSTALLER",
+                     "set by epc to 1 in the installer's children, which hand off to no other installer")
 SETUP = Variable("EPICYCLE_SETUP", "set by epc to 1 in a checkout's setup command")
 CLAUDECODE = Variable("CLAUDECODE", "set by Claude Code in its session; read by setup's restart step "
                       "and `epc agent env`")
@@ -49,7 +50,8 @@ CODEX_SESSION_ID = Variable("CODEX_SESSION_ID", "set by Codex in its session; re
                             "and `epc agent env`")
 CODEX_THREAD_ID = Variable("CODEX_THREAD_ID", "set by Codex in its session; read by setup's restart step "
                            "and `epc agent env`")
-GIT_CEILING_DIRECTORIES = Variable("GIT_CEILING_DIRECTORIES", "git's ceilings for the checkout search", listed=False)
+GIT_CEILING_DIRECTORIES = Variable("GIT_CEILING_DIRECTORIES", "git's ceiling folders for the checkout search",
+                                   listed=False)
 PATH = Variable("PATH", "the shell's command search path", listed=False)
 
 VARIABLES = (REMOTE, ARCHIVE, CACHE, GITHUB_API, GITHUB_GIT, USER, AGENT, APP, APP_KEY, GH_TOKEN, XDG_CACHE_HOME,

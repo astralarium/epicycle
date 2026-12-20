@@ -202,8 +202,8 @@ class HarnessTest(unittest.TestCase):
 
     def test_the_epc_guard_help_names_a_linked_worktree_of_a_workspaces_repo_and_an_unresolved_target_as_guarded(self):
         text = " ".join(cli.command_parser(cli.parser(), "guard").format_help().split())
-        self.assertIn("a target outside every workspace passes, but for a linked worktree of a workspace's repo, "
-                      "and an unresolved target is guarded.", text)
+        self.assertIn("linked worktree of a workspace's repo", text)
+        self.assertIn("unresolved target is guarded", text)
 
     def test_epc_guard_blocks_a_command_when_its_kits_guard_module_raises_at_import(self):
         ws = self.workspace()
