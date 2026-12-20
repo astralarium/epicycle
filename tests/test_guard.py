@@ -632,6 +632,10 @@ class RuleTest(unittest.TestCase):
                               (0, "git commit -F good.txt", MANAGED),
                               (0, "git commit --amend --no-edit", MANAGED)])
 
+    def test_the_guard_reads_ansi_c_newlines_in_a_commit_message(self):
+        self.assert_verdicts([(0, "git commit -m $'fix(guard): pass heredocs\\n\\nThe guard now passes them.'", MANAGED),
+                              (2, "git commit -m $'fix: the thing.\\n\\nWhy.'", MANAGED)])
+
     def test_the_guard_passes_a_commit_whose_message_holds_a_substitution(self):
         self.assert_verdicts([(0, 'git commit -m "$(cat msg.txt)"', MANAGED),
                               (0, 'git commit -m "Fix $msg"', MANAGED),

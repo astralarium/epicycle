@@ -15,7 +15,8 @@ Without one, the check is `check.commit` of the repo's `epicycle.json`,
 or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo.
 Where neither the verify skill nor `check.commit` gives a check, the repo has none:
 run the tests the range adds; the orchestrator raises the missing check as the user's item.
-Golden files come from `git show <revision>:<path>`, and scratch files go in a `mktemp -d` folder.
+Without a verify skill, golden files come from `git show <revision>:<path>`
+and scratch files go in a `mktemp -d` folder.
 
 - Review in the worktree `epc task view` prints, else the brief's.
 - Read the task your brief names through `epc task view <task>`,

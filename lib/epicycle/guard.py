@@ -438,6 +438,12 @@ def scan(text, i=0, nested=False, commands=None):
     return tokens, i
 
 
+# The escapes of `$'…'` text and the characters bash reads them as;
+# another escape stays as written.
+ANSI_C = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "v": "\v",
+          "\\": "\\", "'": "'", '"': '"', "?": "?"}
+
+
 def quoted(text, i, closer):
     """Reads `"…"` (closer `"`) or `$'…'` (closer `'`) text from `i`.
 
@@ -453,7 +459,11 @@ def quoted(text, i, closer):
             shape.append(run.group())
             i = run.end()
         elif text[i] == "\\" and i + 1 < len(text) and (escapes is None or text[i + 1] in escapes):
-            char = "" if text[i + 1] == "\n" else text[i + 1]
+            after = text[i + 1]
+            if escapes is None:
+                char = ANSI_C.get(after, "\\" + after)
+            else:
+                char = "" if after == "\n" else after
             value.append(char)
             shape.append(char)
             i += 2
