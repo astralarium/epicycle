@@ -1,7 +1,4 @@
-"""epc's checks in the machine's check turn (lib/epicycle/worktree.py).
-
-Environment: tests/bin/epc first on PATH.
-"""
+"""The checks `epc` runs in the machine's check turn (lib/epicycle/worktree.py)."""
 
 import json
 import os
@@ -76,8 +73,8 @@ while not os.path.exists(sys.argv[2]):
     time.sleep(0.02)
 """
 
-# `CLEANUP <started> <log> <seconds> <release>`: writes its pid to started and waits for release; at a termination
-# or a hangup appends TERM to log, cleans up for seconds, appends exit and exits 1.
+# `CLEANUP <started> <log> <seconds> <release>`: writes its pid to started and waits for release.
+# On a termination or hangup it appends TERM to log, cleans up for seconds, appends exit and exits 1.
 CLEANUP = r"""
 import os, signal, sys, time
 def clean(signum, frame):
@@ -96,8 +93,9 @@ while not os.path.exists(sys.argv[4]):
     time.sleep(0.02)
 """
 
-# `DAEMON <left> <started> <release>`: starts `sleep 60` in a session of its own through a child that exits, the
-# sleep holding this process's descriptors; writes the sleep's pid to left, marks started and waits for release.
+# `DAEMON <left> <started> <release>`: starts `sleep 60` in its own session through a child that exits,
+# the sleep holding this process's descriptors.
+# Writes the sleep's pid to left, marks started and waits for release.
 DAEMON = r"""
 import os, subprocess, sys, time
 start = ("import subprocess; print(subprocess.Popen(['sleep', '60'], start_new_session=True, close_fds=False, "
@@ -110,8 +108,8 @@ while not os.path.exists(sys.argv[3]):
     time.sleep(0.02)
 """
 
-# `ENDED <pid>`: prints whether the process pid has ended, a zombie counting as ended; reads /proc where it
-# exists, else ps.
+# `ENDED <pid>`: prints whether process pid has ended, a zombie counting as ended.
+# Reads /proc where it exists, else ps.
 ENDED = r"""
 import os, subprocess, sys
 if os.path.isdir("/proc/self"):
@@ -126,8 +124,9 @@ else:
 print("running" if state and not state.startswith("Z") else "ended")
 """
 
-# `TAGGED <head> <tail>`: prints how many processes, zombies left out, hold the tag head + tail in their command
-# line, which its own arguments leave out; reads /proc where it exists, else ps.
+# `TAGGED <head> <tail>`: prints how many processes, zombies left out, hold the tag head + tail
+# in their command line, which its own arguments leave out.
+# Reads /proc where it exists, else ps.
 TAGGED = r"""
 import os, subprocess, sys
 tag = sys.argv[1] + sys.argv[2]
@@ -148,8 +147,8 @@ else:
 print(sum(1 for line in listed if tag in line and not line.split()[0].startswith("Z")))
 """
 
-# `JOB <lib> <started> <release>`: starts a job in a session of its own as the kit starts a suite job, its
-# process waiting for release and writing its pid to started; then waits to be killed.
+# `JOB <lib> <started> <release>`: starts a job in its own session as the kit starts a suite job.
+# The job's process waits for release and writes its pid to started, then waits to be killed.
 JOB = r"""
 import subprocess, sys, time
 sys.path.insert(0, sys.argv[1])

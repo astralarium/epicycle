@@ -1077,7 +1077,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.assertIn(f"checkout.teardown exited 3 in {feature}: exit 3; the worktree stays", stderr)
         self.assertEqual(git("branch", "--show-current", cwd=feature), "feat/x")
 
-    def test_epc_worktree_remove_refuses_a_feature_worktree_holding_uncommitted_changes_as_the_users_to_move_or_discard(self):
+    def test_epc_worktree_remove_refuses_a_feature_worktree_holding_uncommitted_changes_naming_the_user_as_moving_or_discarding_them(self):
         ws, feature = self.feature()
         (feature / "README.md").write_text("staged\n")
         git("add", "README.md", cwd=feature)
@@ -1250,7 +1250,7 @@ class WorktreeRemoveTest(WorktreeTestCase):
         self.assertIn(f"; the removal of {feature} tests against the local refs", out)
         self.assertFalse((ws / "feat-x").exists())
 
-    def test_epc_worktree_remove_and_epc_worktree_add_refuse_a_peer_holding_uncommitted_changes_as_the_users_to_discard(self):
+    def test_epc_worktree_remove_and_epc_worktree_add_refuse_a_peer_holding_uncommitted_changes_naming_the_user_as_discarding_them(self):
         ws = self.workspace("app", "lib")
         self.epc("worktree", "add", "feat/x", "--repo", "app", cwd=ws)
         lib = ws / "feat-x" / "lib"

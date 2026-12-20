@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Refuses remote ref deletions, non-fast-forward updates
-and updates of the remote's default branch.
-Then uploads the pushed refs' Git LFS objects where a tracked .gitattributes sets filter=lfs
-(lib/epicycle/hooks.py)."""
+"""Refuses ref deletions, non-fast-forward and default-branch updates; uploads LFS objects."""
 import sys
 from pathlib import Path
 

@@ -13,8 +13,8 @@ from . import layout
 
 CONFIG = layout.CONFIG
 
-# The repository a hook runs for, as git exports it to hooks; a project command run from a
-# hook finds its repository from its working directory instead.
+# The repository variables git exports to hooks; a project command run from a hook
+# finds its repository from its working directory.
 HOOK_GIT_VARIABLES = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX",
                       "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES")
 
@@ -29,7 +29,7 @@ GIT_FLOOR = (2, 39)
 
 def git_problem():
     """Why the git on PATH falls short of GIT_FLOOR;
-    None where it meets it or its version reads as no MAJOR.MINOR."""
+    None if it meets the floor or its version has no MAJOR.MINOR."""
     import subprocess
     floor = ".".join(map(str, GIT_FLOOR))
     try:
@@ -49,9 +49,8 @@ def require_git():
 
 
 def bare_args(cwd):
-    """["--git-dir=<cwd>"] where cwd is a git dir itself, a bare repo,
-    which git reads under safe.bareRepository=explicit through --git-dir alone;
-    [] for any other folder."""
+    """["--git-dir=<cwd>"] where cwd is a bare repo, which git reads
+    under safe.bareRepository=explicit through --git-dir alone; [] for any other folder."""
     folder = Path(cwd)
     if (folder / "HEAD").is_file() and (folder / "objects").is_dir() and not (folder / ".git").exists():
         return [f"--git-dir={folder}"]
@@ -200,8 +199,8 @@ def problems(data: dict) -> list[str]:
 
 
 def no_check(repo, root):
-    """The warning of the checkout of repo at root holding no check, naming where its check goes:
-    its own epicycle.json, else the workspace's entry for repo."""
+    """The warning for repo's checkout at root holding no check; it names where the check goes:
+    the checkout's epicycle.json, else the workspace's entry for repo."""
     home = f"its {CONFIG}" if (Path(root) / CONFIG).is_file() else f"the workspace's entry for {repo}"
     return f"{repo} holds no check; declare check.commit in {home}"
 
@@ -216,7 +215,7 @@ def warn_no_check(prefix: str, repo: str, root: Path) -> None:
 
 
 class Config:
-    """The commands of a checkout; check_commit and check_merge are None where it holds no check."""
+    """A checkout's commands; check_commit and check_merge are None if it holds no check."""
 
     def __init__(self, data):
         found = problems(data)
@@ -311,7 +310,7 @@ def origin(entry):
 
 
 def upstream(entry):
-    """The URL of the repo a repos entry's origin forks; None for an entry listing no upstream."""
+    """The URL of the repo origin forks; None for an entry that lists no upstream."""
     return entry["remotes"].get(UPSTREAM)
 
 

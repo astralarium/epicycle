@@ -22,7 +22,7 @@ from epicycle import workspace
 
 START = 30
 CEILING = 300
-# Seconds without a change until the interval reaches CEILING.
+# Seconds of no change until the interval reaches CEILING.
 RAMP = 3600
 # An issue event -> the state change it makes.
 STATE_EVENTS = {"closed": "closed", "reopened": "reopened", "merged": "merged", "ready_for_review": "ready",
@@ -30,7 +30,7 @@ STATE_EVENTS = {"closed": "closed", "reopened": "reopened", "merged": "merged", 
 
 
 class Failure(Exception):
-    """A refusal or a host failure; the command exits 1."""
+    """A refusal or host failure; the command exits 1."""
 
 
 def interval(idle):
@@ -38,7 +38,7 @@ def interval(idle):
 
 
 def stamp(text):
-    """A time without an offset is UTC."""
+    """A time without an offset reads as UTC."""
     moment = datetime.datetime.fromisoformat(text.strip().replace("Z", "+00:00").replace("z", "+00:00"))
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=datetime.timezone.utc)
@@ -70,7 +70,8 @@ def is_bot(login):
 
 
 def body_at(current, edits, time):
-    """edits are oldest first; the earliest edit's body where time precedes every edit."""
+    """The body at time, from edits (oldest first): the earliest edit's body
+    where time precedes every edit; current where there are no edits."""
     before = [edit for edit in edits if edit.time < time]
     return (before[-1] if before else edits[0]).body if edits else current
 
@@ -85,7 +86,8 @@ def newly_checked(then, now):
 
 
 def checkers(edits, upper):
-    """Box key -> (editor, time) of the last edit before upper checking it, edits oldest first."""
+    """Box key -> (editor, time) of the last edit before upper that checked it.
+    edits are oldest first."""
     out, held = {}, set()
     for edit in edits:
         if edit.time >= upper:
@@ -121,16 +123,16 @@ class Listed:
 class Target:
     repo: str  # owner/repo
     prs: object  # the numbers --pr names; None watches every item
-    # number -> Details at the start, a compared item's state and assignees those of the last lists.
+    # number -> Details at the start; a compared item's state and assignees come from the last lists.
     start: dict = field(default_factory=dict)
-    advanced: dict = field(default_factory=dict)  # number -> the lists' time its start state took
-    latest: dict = field(default_factory=dict)  # number -> Details of each open PR as last read
-    checks: dict = field(default_factory=dict)  # number -> Checks of each open PR as last read
-    # The second after began where its start read answered later: the first poll reads its start
-    # items' events from then on, besides comparing them with their start state.
+    advanced: dict = field(default_factory=dict)  # number -> time of the lists its start state came from
+    latest: dict = field(default_factory=dict)  # number -> Details of each open PR, as last read
+    checks: dict = field(default_factory=dict)  # number -> Checks of each open PR, as last read
+    # The second after began, where the start read answered later:
+    # the first poll reads the start items' events from then on, besides comparing them with their start state.
     late: str = None
-    # With --pr and the agents' app: the numbers of the feature issues the named PRs' Closes or Feature
-    # lines name, read for their Owner line alone.
+    # With --pr and the agents' app: the numbers of the feature issues named by the PRs' Closes or
+    # Feature lines, read for their Owner line alone.
     features: set = field(default_factory=set)
 
     def scoped(self, details):
@@ -149,11 +151,11 @@ class Watch:
     def __init__(self, session, given):
         self.session, self.given, self.targets = session, given, []
         self.began = self.since = self.window = None
-        self.merged = False  # whether a line printed names a merge
+        self.merged = False  # whether a printed line names a merge
         self.bases = {}  # owner/repo, lowered -> based(owner/repo)
-        self.feature_issues = {}  # an item's key -> the Details of its feature issue, None for none; per lists
-        self.histories = {}  # a feature issue's key -> its body_edits from since on; per lists
-        self.pushers = {}  # (owner/repo lowered, sha) -> the login of the commit's author, None where unlinked
+        self.feature_issues = {}  # item key -> Details of its feature issue, None for none; per lists
+        self.histories = {}  # feature issue key -> its body_edits from since on; per lists
+        self.pushers = {}  # (owner/repo lowered, sha) -> login of the commit's author, None where unlinked
 
     def host_time(self, moment):
         """Refuses an answer without a time."""
@@ -217,7 +219,7 @@ class Watch:
 
     def begin(self):
         """Reads each open PR's start checks after the --since lists.
-        --since moves the start back: each item stamped from then on counts its comments, reviews,
+        --since moves the start back: each item stamped from then on counts the comments, reviews,
         events and boxes dated from then on."""
         session, lines, self.bases, self.feature_issues, self.histories = self.session, [], {}, {}, {}
         listed = [(target, *session.stamped(target.repo, self.given)) for target in self.targets] \
@@ -247,7 +249,7 @@ class Watch:
     def examine(self, target, details, upper, events=False, lower=None):
         """The lines of a stamped item's changes dated before upper.
         An item of the start is compared with its start state, unless events is set;
-        an item without one is read through its events from since on.
+        any other item is read through its events from since on.
         An `owner <login>` change counts whoever made it."""
         before = None if events else target.start.get(details.number)
         history = events or lower is not None
@@ -271,7 +273,7 @@ class Watch:
 
     def compared(self, details, before, lower, upper):
         """[(what, writer, time)] of each change of details since its state before,
-        the events read from lower to upper.
+        with the events read from lower to upper.
         A box's writer is the editor who last checked it."""
         whats = [transition(before.state, details.state)] if before.state != details.state else []
         if sorted(before.assignees) != sorted(details.assignees):
@@ -304,11 +306,11 @@ class Watch:
         return changes
 
     def handed(self, details, start, lower, upper):
-        """[(`owner <login>`, its writer)] of a core author's feature issue, with the agents' app,
+        """[(`owner <login>`, writer)] for a core author's feature issue, with the agents' app,
         whose Owner line names the agents' bot at lower or in an edit from lower to upper
         and another login, or none, at upper.
-        The edit history is read only
-        where the Owner line names a login other than the agents' bot."""
+        Reads the edit history only where the Owner line names a login
+        other than the agents' bot."""
         if self.bot is None or details.kind != "issue" or tracking.title_branch(details.title) is None \
                 or not self.trusted(details, details.author) or self.own(tracking.owner_of(details.body)):
             return []
@@ -367,15 +369,15 @@ class Watch:
         return self.bases[repo.lower()]
 
     def made(self, details, lower, upper):
-        """[(what, actor, time)] of each of the item's events
-        dated from lower to upper making a change."""
+        """[(what, actor, time)] of each event of the item that makes a change,
+        dated from lower to upper."""
         changes = [(event_change(event, self.assigned(details)), event.actor, event.time)
                    for event in self.session.events(details.repo, details.number) if lower <= event.time < upper]
         return [change for change in changes if change[0]]
 
     def by(self, details, what, writer, time):
-        """(what, writer, time), what naming writer
-        where it is a bot or outside the core trust level."""
+        """(what, writer, time); what names writer where writer is a bot
+        or outside the core trust level."""
         if writer is None or not is_bot(writer) and self.trusted(details, writer):
             return what, writer, time
         return f"{what} by {self.writer(details, writer)}", writer, time
@@ -456,7 +458,7 @@ class Watch:
                 if checks[number].verdict == "pending" and number not in numbers:
                     found = session.checks(target.repo, details)
                     if found.verdict != "pending":
-                        # A push the lists lag leaves the stored head superseded; judge the current one.
+                        # A push the lists lag behind leaves the stored head superseded; judge the current one.
                         details = self.completed(details)
                         latest[number] = details
                         if details.sha != found.head:
@@ -471,7 +473,7 @@ class Watch:
 
 
 def targets_of(prs, repo_option, cwd, err):
-    """(host, Target) of each repo to watch; notes each repo skipped on err."""
+    """(host, Target) of each repo to watch; writes a note on err for each repo skipped."""
     if prs:
         named = collections.OrderedDict()
         for text in prs:
@@ -505,7 +507,7 @@ def targets_of(prs, repo_option, cwd, err):
 
 
 def run_sync(cwd):
-    """Refuses a git below config.GIT_FLOOR; none outside a workspace."""
+    """Refuses a git below config.GIT_FLOOR; does nothing outside a workspace."""
     if layout.find_workspace(Path(cwd)) is not None:
         config.require_git()
         from epicycle import sync

@@ -1,6 +1,6 @@
-# Cuts the kit's next release from main: runs the check workflow on it, tags it as the next
-# vMAJOR.MINOR.PATCH (lib/epicycle/release.py), pushes the tag, and publishes the epicycle package
-# at that version to PyPI through trusted publishing.
+# Cuts the next release from main: runs the check workflow, tags the next vMAJOR.MINOR.PATCH
+# (lib/epicycle/release.py), pushes the tag, and publishes the package to PyPI
+# through trusted publishing.
 name: release
 
 on:

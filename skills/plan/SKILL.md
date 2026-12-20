@@ -19,18 +19,18 @@ Each piece of scope is one of:
 - an epic.
 
 An epic is features planned together: an increment,
-where `AGENTS.md` names increments, else work the user asks to plan as one.
+where `AGENTS.md` names increments, else work the user asks to plan together.
 A task is one implementer pass: one set of files or one vertical slice.
 
 You write a Decision, a task in an open feature and a patch where the task's rule is settled.
-A task introducing a rule with conditions goes to the planner,
-however small, as do a new feature and an epic.
-A task whose fix review leaves a defect on a design question,
-a code slip aside, goes back to the planner.
+The planner takes a task that introduces a rule with conditions, however small,
+a new feature, an epic,
+and a task whose fix review leaves a defect on a design question;
+the implementer fixes a code slip.
 
 ## Research
 
-Research is planning's first step, and it also runs on its own.
+Research is planning's first step and also runs on its own.
 Brief the planner with the question and a research report file in the session scratchpad.
 The report's summary reaches the record as the Decisions the user settles,
 or as a question issue while the research is open.
@@ -39,16 +39,16 @@ or as a question issue while the research is open.
 
 The planner's brief names:
 
-- the scope and the epic, its Decisions and each repo's base branch;
+- the scope, the epic, its Decisions and each repo's base branch;
 - the epic's open features;
 - the spec sections, increments and accepted designs `AGENTS.md` names;
 - the research report, where one exists;
 - the plan file, in the session scratchpad.
 
-## The user's decisions
+## User decisions
 
 Before any issue opens, bring the user the plan's foundational changes and open questions,
-each decision in the form deliver's The user's items gives.
+each decision in the form of the deliver skill's User items.
 Adopt a low-stakes recommendation yourself and say so.
 Then resume the planner with the answers, or brief a fresh one with them and the plan file,
 to write the issue files to a folder in the session scratchpad.
@@ -62,19 +62,20 @@ each title's form and a feature's fields.
   whose description holds `Epic: <owner>/<repo>#<n>`.
 - A feature issue, from `templates/feature.md`, is its plan, written before work starts.
   It is titled "`<branch>`: summary" and gives its Base:
-  a feature of its repo, else its repo's base branch; each task its goal,
-  interface, files, acceptance tests named as sentences, check and Verified by,
-  and the spec sections and acceptance entries, where `AGENTS.md` names them.
-  A task of prose alone omits its Acceptance tests field;
-  its Verified by reads `agent, its reviewer reading <a text> against <the goal>`.
-  A task whose change a command checks completely,
-  a formatter's output or a rename its tests confirm,
-  reads `check: <command>`.
-  A task's fields hold its Waits for where it waits; a task waiting for nothing omits the line.
+  a feature of its repo, else its repo's base branch.
+  Its `Epic:` line reads `#<n>`, or `<owner>/<repo>#<n>` for an epic in another repo.
+  Each task has a goal, interface, files, acceptance tests named as sentences,
+  check and Verified by, and the spec sections and acceptance entries where `AGENTS.md` names them.
+  Prose changes need no acceptance tests.
+  A task's Verified by reads `agent`, `check: <command>` or `user`:
+  `check: <command>` where a command checks the change completely,
+  such as a formatter's output or a rename its tests confirm.
+  A task that waits for nothing omits its Waits for line.
+  A Spec line is omitted where `AGENTS.md` names no spec.
 - A feature issue's Decision `Depends on` holds one entry for each open feature that bears on it:
-  `<branch> (#<n>): <what of that feature this one builds on, or would redo if it changed>.
+  `<branch> (#<n>): <what this one builds on or would redo>.
   Tasks wait for <point>; the feature review waits for <point>. Judged through its task <k>.`
-  A point is one of: nothing; its tasks `<k>`, named, landed; its PR ready; its merge.
+  A point is one of: nothing; its tasks `<k>`, named, finished; its PR ready; its merge.
   A feature nothing bears on holds `No open feature.`
 - A feature is one repo: one branch, one issue, one PR.
   Work across repos is an epic of single-repo features;
@@ -83,8 +84,8 @@ each title's form and a feature's fields.
   else the epic's title opens with `Epic <nn>:`.
 - An open question is an issue in the milestone, from `templates/question.md`.
 - A decision lives in the narrowest issue it governs.
-  It holds its outcome, its reason, the evidence that settled it and the alternatives considered;
-  a part with nothing to state is left out.
+  It holds its outcome, reason, evidence and alternatives.
+  Alternatives is a sublist.
 
 ## Posting
 
@@ -99,8 +100,8 @@ each title's form and a feature's fields.
    `epc plan cancel <n> --reason <text>` ends one, closed as not planned.
    The epic's prose naming the feature stays yours to edit.
 
-Once `epc plan add` posts the features, write each sibling's task id in place of ``
-`<branch>` task <k> `` with `epc task edit <task> --file <section>`.
+Once `epc plan add` posts the features, replace each ``
+`<branch>` task <k> `` with the sibling's task id through `epc task edit <task> --file <section>`.
 A task whose point in `Depends on` is a PR ready or a merge takes `epc task block <task> <n>`,
 `<n>` the named feature's PR, else its feature issue while it has no PR.
 
@@ -114,7 +115,7 @@ each review at its size and effort:
 - a feature added to an epic: one lg-size and one md-size reviewer in parallel at high effort,
   the md-size one on another model family where the harness offers one;
 - an epic's rest re-planned,
-  or a changed Decision of an open feature that another open feature relies on:
+  or a changed Decision of an open feature another open feature relies on:
   one lg-size reviewer at medium effort; one review covers the changes made together.
 
 A patch and a task added to an open feature take no plan review.
@@ -140,8 +141,8 @@ A task added to an open feature is a new numbered task section and a Planned tas
 Work folds into an open task where it fits;
 a Planned task a later one covers ends with `epc task cancel <task> --reason <text>`.
 
-A re-judgement, when the deliver skill's Stacking asks for one,
-is an lg-size `planner` at high effort, briefed with the feature,
-its record, the change and an answer file in the session scratchpad;
+The deliver skill's Stacking asks for a re-judgement:
+an lg-size `planner` at high effort, briefed with the feature,
+its record, the change and an answer file in the session scratchpad.
 `epc issue decide <n> "Depends on" --file <file>` writes the Decision's text from that file,
 and `epc task edit` re-plans each task its return names wrong.

@@ -1,4 +1,4 @@
-# The epicycle sdist: the package's own files; setuptools-scm adds every tracked file before this.
+# The sdist holds the package's files; setuptools-scm adds every tracked file first.
 global-exclude *
 include pyproject.toml README.md LICENSE
 graft packaging

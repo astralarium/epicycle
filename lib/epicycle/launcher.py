@@ -1,4 +1,4 @@
-"""The installed `epc` command: picks the kit a command runs and runs that kit's `bin/epc`.
+"""The installed `epc` command: runs the `bin/epc` of the kit a command takes.
 
 Usage: epc [--kit <version>] <command> [<arguments>]
        epc lock [-h] -- <command> [<arguments>]
@@ -65,7 +65,7 @@ CONVERT = "runs inside a workspace; run `epc convert`"
 
 
 class Failure(Exception):
-    """A refusal with its reason; the command exits 1."""
+    """A refusal; the command exits 1."""
 
 
 class PinFailure(Failure):
@@ -82,8 +82,8 @@ def release_key(version):
 
 
 class Releases:
-    """The kit remote's release tags and commit archives.
-    remote, archive and cache default to the environment's."""
+    """Release tags and commit archives of the kit remote.
+    remote, archive and cache default to their environment variables."""
 
     def __init__(self, remote: str | None = None, archive: str | None = None,
                  cache: str | Path | None = None) -> None:
@@ -133,7 +133,7 @@ class Releases:
         return commit
 
     def newest_cached(self):
-        """The newest release's version folder in the cache, read from disk alone;
+        """The folder of the newest cached release, read from disk alone;
         None where the cache holds none."""
         prefix = self.tag_entry("")[:-len(".commit")]
         found = []
@@ -175,7 +175,7 @@ class Releases:
             raise Failure(f"cannot download {url}: {error}")
 
     def store(self, name, data):
-        """A cache that cannot take the entry costs a later download."""
+        """A failed cache write costs a later download."""
         tmp = None
         try:
             self.cache.mkdir(parents=True, exist_ok=True)
@@ -189,8 +189,8 @@ class Releases:
 
 
 def write_tree(data, commit, target):
-    """Writes the archive's tree, its top directory dropped; a file under a symlink of the archive
-    is refused."""
+    """Writes the archive's tree without its top directory;
+    refuses a file under an archive symlink."""
     import io
     import tarfile
     import zlib
@@ -242,9 +242,9 @@ def fill(target, commit, releases):
 
 
 def version_folder(folder, version, commit=None, releases=None):
-    """A folder in place is kept as it is.
-    A missing one is fetched, refused where the release's commit differs from commit, written
-    under a temporary name and renamed into place."""
+    """Returns folder where it exists.
+    Fetches a missing one under a temporary name and renames it into place;
+    refuses a release whose commit differs from commit."""
     folder = Path(folder)
     if folder.is_dir():
         return folder
@@ -286,7 +286,8 @@ def cached_release(version=None, releases=None):
 
 
 def read_pin(root):
-    """(None, None) where it pins nothing or fails to read, which the kit that runs reports."""
+    """(version, commit); None for a field the config leaves unpinned.
+    (None, None) where the config fails to read; the running kit reports that."""
     try:
         data = layout.read_config(root) or {}
     except layout.LayoutError:
@@ -322,7 +323,7 @@ def version_tree(root, version):
 
 
 def pinned_tree(workspace):
-    """Read from disk alone."""
+    """Reads from disk alone."""
     if workspace.version == layout.MAIN:
         return kit_primary(workspace)
     if not workspace.version:
@@ -335,10 +336,10 @@ def pinned_tree(workspace):
 
 
 def guard_tree(directory, releases=None):
-    """The workspace's pinned tree in place, else outside a workspace the newest release the cache
-    holds, read from disk alone.
-    None where the guard passes: an empty cache, or a workspace whose config or pin fails, warned
-    on stderr."""
+    """The workspace's pinned tree; outside a workspace, the newest cached release.
+    Reads from disk alone.
+    None where the guard passes: an empty cache, or a workspace whose config or pin fails,
+    with a warning on stderr."""
     try:
         root = layout.find_workspace(Path(directory).resolve())
         if root is None:
@@ -361,7 +362,7 @@ def checked_out_branch(checkout: str | Path) -> str | None:
 
 
 def outside_refusal(checkout):
-    """The refusal of `epc hook` in a checkout no workspace holds: `epc convert --worktrees <ws>`
+    """The `epc hook` refusal outside a workspace: `epc convert --worktrees <ws>`
     for a linked worktree whose primary sits in a workspace, else `epc convert`."""
     held = layout.stray_workspace(checkout) if checkout else None
     return f"runs inside a workspace; run `epc convert --worktrees {held}`" \
@@ -369,8 +370,7 @@ def outside_refusal(checkout):
 
 
 def kit_tree(directory, command, releases=None):
-    """The kit tree whose bin/epc runs command called in directory;
-    fetches a version folder where missing."""
+    """The kit tree whose `bin/epc` runs command in directory; fetches a missing version folder."""
     directory = Path(directory).resolve()
     checkout = layout.checkout_root(directory)
     own = checkout if is_own_kit(checkout) else None
@@ -402,8 +402,8 @@ def kit_tree(directory, command, releases=None):
 
 
 def check_commit(root):
-    """None where root is None, or its config holds none or fails to read, which the kit that runs
-    reports."""
+    """None where root is None or its config holds no check or fails to read;
+    the running kit reports that."""
     try:
         data = layout.read_config(root) if root is not None else None
     except (layout.LayoutError, OSError):
@@ -414,7 +414,7 @@ def check_commit(root):
 
 
 def serve_lock(arguments):
-    """The exit status is the lock's refusal status for a call it refuses."""
+    """Returns the refusal status for a call the lock refuses."""
     from . import lock
     split = arguments.index("--") if "--" in arguments else len(arguments)
     options, command = arguments[:split], arguments[split + 1:]
@@ -430,7 +430,7 @@ def serve_lock(arguments):
 
 
 def split_kit(argv):
-    """--kit leads the arguments."""
+    """Takes a leading --kit from argv."""
     if argv[:1] == ["--kit"]:
         if len(argv) < 2:
             raise Failure("--kit takes a version")
@@ -484,7 +484,7 @@ def main(argv=None):
     except (Failure, layout.LayoutError) as error:
         print(f"epc: {error}{' (the guard fails closed)' if guarding else ''}", file=sys.stderr)
         return 2 if guarding else 1
-    except OSError as error:  # a version folder failing to write
+    except OSError as error:  # a version folder write failed
         where = f": {error.filename}" if error.filename else ""
         print(f"epc: {error.strerror or error}{where}{' (the guard fails closed)' if guarding else ''}",
               file=sys.stderr)

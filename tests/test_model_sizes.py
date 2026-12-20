@@ -1,4 +1,4 @@
-"""The kit names sizes, never a model; the role table's sizes are epc's."""
+"""The kit names sizes, never a model; epc maps each size in the role table to a model."""
 
 import re
 import sys

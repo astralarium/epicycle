@@ -309,7 +309,7 @@ class CloneTest(unittest.TestCase):
         ws = self.outside / "ws"
         self.assertEqual({k: v for k, v in self.config(ws).items() if k != "repos"}, {"version": "main"})
         self.assertFalse((ws / ".epicycle").exists())
-        # The cache holds the harness's lock folder alone: no release fetched.
+        # The cache holds the harness's lock folder only: no release fetched.
         self.assertEqual(sorted(entry.name for entry in (self.dir / "cache").iterdir()), ["lock"])
 
 

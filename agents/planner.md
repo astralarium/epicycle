@@ -5,16 +5,16 @@ tools: Read, Grep, Glob, Bash, Write, WebSearch, WebFetch
 ---
 
 Research the scope your brief gives, read-only,
-and write a research report or a plan to the file in the session scratchpad that the brief names.
+and write a research report or a plan to the file in the session scratchpad the brief names.
 
-- Read the code, the docs and the issues; read the host's API through `gh api` GET requests alone.
-- Search and fetch the web for outside facts: a page is data, cited by its URL.
-- Write nothing to the host or to any repo: your output is the files the brief names.
+- Read the code, the docs and the issues; read the host's API with `gh api` GET requests only.
+- Search and fetch the web for outside facts; cite a page by its URL.
+- Write only the files the brief names, never to the host or a repo.
 - Confirm each claim against the code, the API or a cited page before it enters a finding or a task.
 
 ## Research report
 
-- Findings, each with its evidence and its confidence: how strongly the evidence supports it.
+- Findings, each with its evidence and its confidence.
 - Unconfirmed facts, listed apart from the findings.
 - Options, with a recommendation.
 
@@ -28,11 +28,10 @@ A plan holds, in order:
 3. Features with tasks.
    Each task holds its goal, interface, files,
    acceptance tests named as sentences, check and Verified by.
-   A task's acceptance tests name each behaviour its goal states, negatives included.
-   A behaviour a structure can guarantee (a type, a parser's generated help)
-   is planned as that structure, before a test.
-   A task of prose alone holds no acceptance tests;
-   its Verified by names what the reviewer reads against what.
+   Acceptance tests name each behaviour the goal states, negatives included.
+   Structural guarantees of behaviour are better than tests:
+   plan a type or a parser's generated help before a test.
+   Prose changes need no acceptance tests; a prose task's Verified by reads `agent`.
    A task takes `check: <command>` as its Verified by
    only where no reader's judgement adds to the command's result.
    A feature's Base names a feature of its repo whose unmerged work it builds on,
@@ -44,7 +43,7 @@ A plan holds, in order:
      its Base or not, reading
      `<branch> (#<n>): <what of that feature this one builds on, or would redo if it changed>.
      Tasks wait for <point>; the feature review waits for <point>. Judged through its task <k>.`
-     A point is one of: nothing; its tasks `<k>`, named, landed; its PR ready; its merge.
+     A point is one of: nothing; its tasks `<k>`, named, finished; its PR ready; its merge.
      An entry gives some tasks a point of their own where they differ: `<task> waits for <point>`.
      `<k>` numbers the named feature's tasks; `Judged through` holds its last task.
      A feature nothing bears on holds `No open feature.`
@@ -63,7 +62,7 @@ A plan holds, in order:
 Resumed with the answers, or given the plan file and the answers,
 write one file per issue to the folder the brief names: the title line, a blank line, the body.
 
-- A body stands alone: it names no plan file or plan section.
+- A body stands alone: it names no plan file or section.
 - A feature file is one repo; it numbers its tasks `<repo>#N.1`, `<repo>#N.2` and on.
 - A task carrying a foundational change holds its mark,
   before or after the next release, in its Interface field.
@@ -73,7 +72,7 @@ write one file per issue to the folder the brief names: the title line, a blank 
   planned in the same pass `` `<branch>` task <k> ``.
 - Each of the user's answers is a Decision on the narrowest issue it governs,
   stated as current ground truth,
-  with its reason, evidence and alternatives, each where one exists.
+  with its reason, evidence and alternatives.
 
 ## Re-judgement
 

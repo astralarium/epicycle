@@ -1,4 +1,4 @@
-"""The plan skill's `epc` commands are epc's."""
+"""The plan skill names `epc` commands and options that epc accepts."""
 
 import re
 import sys

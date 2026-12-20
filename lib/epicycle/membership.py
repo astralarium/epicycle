@@ -9,7 +9,8 @@ FEATURE_LINE = re.compile(r"\s*-\s+Feature:\s*(\S+).*")
 
 
 def reference(text, repo):
-    """(owner/repo, number) of an item's name, a bare number of repo; None for other text."""
+    """(owner/repo, number) of an item name; a bare number belongs to repo.
+    None for other text."""
     try:
         _, named, number = provider.parse_name(text)
     except ValueError:
@@ -22,8 +23,8 @@ def key(ref):
 
 
 def feature_named(pull):
-    """(owner/repo, number) of the issue the PR's Closes line, else its first Feature line, names;
-    None without one."""
+    """(owner/repo, number) of the issue the PR's Closes line names, else its first Feature line;
+    None for neither."""
     lines = pull.body.replace("\r\n", "\n").split("\n")
     match = CLOSES_LINE.fullmatch(lines[0].rstrip())
     if match:
@@ -45,7 +46,7 @@ def belongs(session, pull, issue):
 
 
 def patch_pull(session, pulls, head):
-    """A closed or merged PR counts only while its head is still the branch's head:
-    a reused branch name gets a new PR."""
+    """A closed or merged PR counts only while its head is the branch's head,
+    so a reused branch name gets a new PR."""
     return next((pull for pull in pulls if session.trusted(pull.repo, pull.author)
                  and (pull.state in ("open", "draft") or pull.sha == head)), None)

@@ -1,4 +1,3 @@
 #!/bin/sh
-# Refuses a commit message outside the conventional-commit format, any well-formed scope
-# passing (bin/check-commit-message).
+# Refuses a commit message outside the conventional-commit format (bin/check-commit-message).
 exec "$(dirname "$0")/../bin/check-commit-message" "$1"

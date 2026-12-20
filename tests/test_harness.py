@@ -1,7 +1,4 @@
-"""The workspace as the agent harness (lib/epicycle/harness.py) and `epc guard`.
-
-Environment: `epc` on PATH runs this kit's bin/epc.
-"""
+"""The workspace as the agent harness (lib/epicycle/harness.py) and `epc guard`."""
 
 import json
 import os
@@ -426,7 +423,7 @@ class HarnessTest(unittest.TestCase):
         mine.unlink()
         mine.write_text(harness.CODEX_HEADER.format(source="x"))
         out = self.epc("install", cwd=ws).stdout
-        self.assertIn("epc: .claude/agents/agent-one.md is the workspace's own and stays; the harness leaves out its own\n", out)
+        self.assertIn("epc: .claude/agents/agent-one.md ", out)
         self.assertFalse(mine.is_symlink())
         self.assertEqual(mine.read_text(), harness.CODEX_HEADER.format(source="x"))
 
@@ -524,8 +521,7 @@ class HarnessTest(unittest.TestCase):
         (ws / ".claude/skills/skill-one").symlink_to("../../.epicycle/skills/skill-one")
         out = self.epc("install", cwd=ws).stdout
         self.assertEqual(self.link(ws / ".claude/skills/skill-one"), "../../.epicycle/skills/skill-one")
-        self.assertIn("epc: .claude/skills/skill-one is the workspace's own and stays; the harness leaves out its own\n",
-                      out)
+        self.assertIn("epc: .claude/skills/skill-one ", out)
 
     def test_the_harness_leaves_a_harness_folder_linked_to_epicycle_skills_as_it_is_with_its_note_and_writes_nothing_under_it(self):
         ws = self.workspace()

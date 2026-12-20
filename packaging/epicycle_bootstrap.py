@@ -2,8 +2,7 @@
 
 Usage: epc [--kit <version>] <command> [<arguments>]
 
-Which version runs, and where it is fetched to: lib/epicycle/launcher.py,
-which the package ships as `epicycle.launcher`.
+Version choice and fetching: `lib/epicycle/launcher.py`, shipped as `epicycle.launcher`.
 
 Environment: `epc -h` lists each variable.
 """

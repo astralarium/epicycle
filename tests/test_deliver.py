@@ -1,4 +1,4 @@
-"""The deliver skill's `epc` commands and PR template are epc's."""
+"""The deliver skill's `epc` commands and PR template match `epc`."""
 
 import re
 import sys

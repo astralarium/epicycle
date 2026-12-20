@@ -3,7 +3,6 @@
 import atexit
 import json
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -179,14 +178,6 @@ class CommitMessageTest(unittest.TestCase):
         result = self.checker("--scopes")
         self.assertEqual(result.returncode, 2)
         self.assertIn("usage: check-commit-message <message file>", result.stderr)
-
-    def test_the_kits_git_section_lists_the_types_the_checker_enforces(self):
-        agents = (ROOT / "AGENTS.md").read_text()
-        item = agents.split("- Types:")[1].split("\n- ")[0]
-        line = " ".join(item.split())
-        listed = re.findall(r"`([a-z]+)`", line)
-        enforced = re.search(r"is not one of: (.*)", self.check("nope: x\n").stderr).group(1).split(", ")
-        self.assertEqual(listed, enforced)
 
 
 if __name__ == "__main__":

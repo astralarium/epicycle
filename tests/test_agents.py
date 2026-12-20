@@ -1,4 +1,4 @@
-"""The Codex converter against each kit agent."""
+"""`harness.codex_agent` turns each kit agent file into a Codex agent."""
 
 import re
 import sys

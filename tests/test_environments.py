@@ -24,8 +24,8 @@ MODULE_LEVEL = ("test_epicycle", "test_hooks", "test_layout", "test_guard", "tes
 HOST_STUB = ("test_tracking", "test_items", "test_plan_add", "test_epic", "test_watch")
 OWN = "/own/bin"
 
-# (module, class, the helper's call, the PATH entry the call puts first, from the case): each epc call
-# the host stub's tests build, the tokenless call of test_watch as its test makes it.
+# (module, class, the helper's call, the PATH entry the call puts first, from the case):
+# each epc call the host stub's tests build, and test_watch's tokenless call.
 HELPER_CALLS = (
     ("test_tracking", "HostCase", lambda case: case.epc(ok=False), None),
     ("test_tracking", "HostCase", lambda case: case.epc(ok=False, env={"PATH": f"{OWN}{os.pathsep}{os.defpath}"}),

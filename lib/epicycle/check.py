@@ -235,7 +235,7 @@ def commit_blocks(repository, commit):
 
 def commit_pin(repository, commit):
     """(the version commit's epicycle.json pins or None,
-    whether commit is the kit's own: it holds bin/epc and an epicycle.json pinning nothing)."""
+    whether commit holds the kit itself: bin/epc and an epicycle.json pinning nothing)."""
     kit = launcher.COMMAND.as_posix()
     files = commit_files(repository, commit, [layout.CONFIG, kit])
     try:
