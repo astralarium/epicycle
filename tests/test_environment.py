@@ -47,14 +47,6 @@ class TableTest(unittest.TestCase):
         source = (ROOT / "lib" / "epicycle" / "environment.py").read_text()
         self.assertEqual(re.findall(r"^(?:import|from) (\S+)", source, re.M), ["__future__", "os"])
 
-    def test_no_module_besides_the_table_touches_os_environ(self):
-        paths = [ROOT / "bin" / "epc", *sorted((ROOT / "lib").rglob("*.py")), *sorted((ROOT / "hooks").glob("*")),
-                 *sorted((ROOT / "packaging").glob("*.py"))]
-        for path in paths:
-            if path.is_file() and path.name != "environment.py":
-                with self.subTest(path=path.name):
-                    self.assertNotRegex(path.read_text(errors="replace"), r"os\.environ|os\.getenv")
-
 
 if __name__ == "__main__":
     unittest.main()

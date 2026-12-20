@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import json
 import os
@@ -1709,7 +1710,7 @@ def end_adoption(state, repos, host, name):
     return out + ["Next, run `epc setup`"]
 
 
-def main(args, cwd=None, env: dict[str, str] | None = None) -> int:
+def main(args: argparse.Namespace, cwd: str | Path | None = None, env: dict[str, str] | None = None) -> int:
     cwd = Path(cwd or Path.cwd()).resolve()
     host = Host()
     missing = prerequisite_lines(host, cwd)

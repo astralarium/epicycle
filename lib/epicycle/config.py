@@ -139,15 +139,18 @@ MODELS = Field("models", "harness -> size -> model name or alias at launch; over
     ), names=tuple(BUILT_IN_MODELS)),
 ))
 
+AGENT = Field("agent", "the agents' app, over $XDG_CONFIG_HOME/epicycle/agent.json", OPTIONAL, AGENT_FIELDS)
+REPOS = Field("repos", "the workspace's repos", fields=(
+    Field("<repo>", "the repo's entry", fields=REPO_FIELDS),
+))
+
 # A workspace's `epicycle.json`.
 WORKSPACE_FIELDS = (
-    Field("repos", "the workspace's repos", fields=(
-        Field("<repo>", "the repo's entry", fields=REPO_FIELDS),
-    )),
+    REPOS,
     Field("version", "the workspace's pin; version main runs the kit's primary checkout in place",
           OPTIONAL),
     Field("commit", "the pinned version's commit", OPTIONAL),
-    Field("agent", "the agents' app, over $XDG_CONFIG_HOME/epicycle/agent.json", OPTIONAL, AGENT_FIELDS),
+    AGENT,
     MODELS,
 )
 
@@ -295,7 +298,6 @@ def agent_problems(entry: object, prefix: str = "agent.") -> list[str]:
     return out
 
 
-# The remote naming the repo origin forks.
 REPOS_SHAPE = "repos must be an object, repo name to its entry"
 REPO_NAME = re.compile(layout.REPO_PATTERN)
 REPO_NAME_RULE = "letters, digits, ., _ and -, opening with neither . nor -"
@@ -389,11 +391,11 @@ def workspace_problems(data: dict) -> list[str]:
             out.append("commit takes the version it belongs to")
         elif data.get("version") == layout.MAIN:
             out.append(f"version {layout.MAIN} runs the kit's primary checkout and takes no commit")
-    if "agent" in data:
-        out += agent_problems(data["agent"])
-    if "models" in data:
-        out += models_problems(data["models"])
-    repos = data.get("repos")
+    if AGENT.name in data:
+        out += agent_problems(data[AGENT.name])
+    if MODELS.name in data:
+        out += models_problems(data[MODELS.name])
+    repos = data.get(REPOS.name)
     if not isinstance(repos, dict):
         return out + [REPOS_SHAPE]
     out += [f"repos holds {name} more than once" for name in getattr(repos, "repeated", ())]

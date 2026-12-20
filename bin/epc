@@ -111,6 +111,7 @@ from epicycle.check import words  # noqa: E402
 
 RELEASE = launcher.RELEASE
 COMMIT = launcher.COMMIT
+PIN_COMMIT = kit_config.PIN[1]
 MARKER_TEXT = "<!-- epicycle:"
 CONVERT = launcher.CONVERT
 INSTALLER = "bin/epc"
@@ -173,7 +174,7 @@ def tag_messages(repository, versions):
     return [(v, found.get(v)) for v in versions]
 
 
-def pin_field_problems(config, pinned):
+def pin_field_problems(config: dict, pinned: bool) -> list[str]:
     problems = []
     for key in kit_config.PIN:
         value = config.get(key)
@@ -181,9 +182,9 @@ def pin_field_problems(config, pinned):
             problems.append(f"{key} must be a string")
         elif pinned and not value:
             problems.append(f"{key} is required; run `epc install`")
-    commit = config.get("commit")
+    commit = config.get(PIN_COMMIT)
     if isinstance(commit, str) and commit and not COMMIT.fullmatch(commit):
-        problems.append("commit must be a full 40-character commit id")
+        problems.append(f"{PIN_COMMIT} must be a full 40-character commit id")
     return problems
 
 
@@ -195,7 +196,7 @@ def config_problems(config, pinned):
 
 
 def pins_commit(config):
-    return isinstance(config.get("commit"), str) and bool(COMMIT.fullmatch(config["commit"]))
+    return isinstance(config.get(PIN_COMMIT), str) and bool(COMMIT.fullmatch(config[PIN_COMMIT]))
 
 
 def marked_files(root):
@@ -547,7 +548,7 @@ def checkout_problems(workspace, root):
     texts, at = None, None
     if config is not None and kit:
         problems += [f"{CONFIG}: {key} stays unset in the kit, which runs its working tree"
-                     for key in ("version", "commit") if key in config]
+                     for key in kit_config.PIN if key in config]
         texts, at = kit_check.kit_blocks(root), "the kit's working tree"
     elif config is not None and primary is not None:
         texts, at = kit_check.kit_blocks(primary), f"the kit's working tree at {primary}"
@@ -967,7 +968,7 @@ READ_ONLY = ("doctor", "watch", "worktree list", "task view", "pr view", "issue 
              "agent env", "check")
 
 
-def main():
+def main() -> None:
     from epicycle import cli
     parser = cli.parser()
     args = parser.parse_args()

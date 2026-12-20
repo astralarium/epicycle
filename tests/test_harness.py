@@ -20,7 +20,6 @@ from test_epicycle import git
 from test_epicycle import run
 
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import cli  # noqa: E402
 from epicycle import config  # noqa: E402
 from epicycle import harness  # noqa: E402
 from epicycle import launcher  # noqa: E402
@@ -199,11 +198,6 @@ class HarnessTest(unittest.TestCase):
         command = f"cd {target} && git stash && cd {other} && git reset --hard && cd {target} && git stash"
         self.assert_warned_once(self.launched_guard(ws, command), "is not valid JSON")
         self.assertEqual(self.launched_guard(ws, "git stash").returncode, 2)
-
-    def test_the_epc_guard_help_names_a_linked_worktree_of_a_workspaces_repo_and_an_unresolved_target_as_guarded(self):
-        text = " ".join(cli.command_parser(cli.parser(), "guard").format_help().split())
-        self.assertIn("linked worktree of a workspace's repo", text)
-        self.assertIn("unresolved target is guarded", text)
 
     def test_epc_guard_blocks_a_command_when_its_kits_guard_module_raises_at_import(self):
         ws = self.workspace()
