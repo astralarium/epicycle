@@ -528,16 +528,16 @@ def simple_commands(tokens, commands):
     bodies = {}
     for index, body in commands:
         bodies.setdefault(index, []).append(body)
-    words, inner, redirect = [], [], None
+    words, inner, redirect = [], [], False
     for index, (token, is_operator) in enumerate(tokens):
         inner += bodies.get(index, [])
         if is_operator and REDIRECT.fullmatch(token):
-            redirect = token
+            redirect = True
         elif is_operator:
             yield words, inner, token
-            words, inner, redirect = [], [], None
+            words, inner, redirect = [], [], False
         elif redirect:
-            redirect = None
+            redirect = False
         else:
             words.append(token)
     yield words, inner, ""

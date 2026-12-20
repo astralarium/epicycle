@@ -2265,6 +2265,7 @@ class AdoptTest(AdoptTestCase):
         task, primary = self.task("lib", "1.1"), self.ws / "main" / "lib"
         self.assertIn(f"the task worktree {task}", self.last(result))
         self.assertIn("`epc setup --apply`", self.last(result))
+        self.assertIn("repos.lib.adopt", self.last(result))
         self.assertIn("the check `false` failed (exit 1)", result.stderr)
         self.assertNotIn("epc setup:", result.stderr)
         self.assertEqual(git("diff", "--cached", "--name-only", cwd=task), "")
