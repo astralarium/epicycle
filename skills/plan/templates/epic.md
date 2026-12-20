@@ -10,11 +10,11 @@ Nothing open.
 
 ## Aim
 
-- <the outcome the epic reaches>
+- <outcome>
 
 ## Delivers
 
-- <what lands>
+- <what ships>
 
 ## Leaves out
 
@@ -29,5 +29,9 @@ Nothing open.
 <details><summary><b><topic></b></summary>
 
 - **<decision>.** <outcome>
+  - Reason: <why>
+  - Evidence: <measurement or source>
+  - Alternatives:
+    - <rejected options>
 
 </details>

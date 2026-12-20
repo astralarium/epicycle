@@ -69,8 +69,8 @@ def same_origin(url, origin, cwd):
 def local_pin(primaries, pins=(), own_kit=False):
     """(version, commit or None) the primaries name, read from disk, with pins,
     (version, commit) read elsewhere.
-    Main for a primary that is the kit's own checkout, or for own_kit.
-    Else the newest release a primary or pins names; None for none."""
+    Main for a primary that is a checkout of the kit, or for own_kit.
+    Else the newest release a primary or pins names; None if none names one."""
     if own_kit or any(launcher.is_own_kit(Path(primary)) for primary in primaries):
         return layout.MAIN, None
     pins = [*pins, *(launcher.read_pin(primary) for primary in primaries)]
@@ -328,10 +328,10 @@ def listed_repo(workspace, name, url, cwd, holder, hint=""):
 
 def listed_origin(workspace, found, cwd, holder, hint=""):
     """The origin of the repo found names,
-    which the workspace lists with found's URL as its upstream;
-    refuses an entry from that URL itself, an entry listing no upstream,
-    naming the edit listing found's URL, and another upstream,
-    naming the workspace as holder and the way out, "; <fix>", as hint."""
+    which the workspace lists with found's URL as its upstream.
+    Refuses an entry from that URL itself, an entry listing no upstream (the refusal names
+    the edit that lists found's URL) and another upstream;
+    each refusal names the workspace as holder and the way out, "; <fix>", as hint."""
     entry = workspace.repos[found.name]
     upstream = config.upstream(entry)
     if upstream is None and same_repo(found.value, config.origin(entry), cwd):
@@ -441,8 +441,8 @@ class Move:
 class Refusal:
     """A reason the conversion cannot run, with its fix.
 
-    user  the fix is the user's: it moves, renames or finishes the user's work, or takes a value
-          only the user knows; else the agent's
+    user  the user applies the fix: it moves, renames or finishes the user's work, or takes a value
+          only the user knows; else the agent applies it
     """
 
     def __init__(self, reason, fix=None, user=False):
@@ -814,8 +814,8 @@ def placement_refusals(move, moves):
 
 
 def taken(target, moves):
-    """Whether something sits at target that stays there:
-    the source of a move among moves holding it empties as it moves."""
+    """Whether something sits at target that stays there;
+    the source of a move among moves holding target empties as it moves."""
     held = target.exists() or target.is_symlink()
     return held and not any(move.moves and move.source in target.parents for move in moves)
 
@@ -830,7 +830,7 @@ class Worktree(Move):
     primary  its primary checkout's final path
     source   where it sits once its primary has moved
     target   its place in the layout; source where it stays
-    outside  it sits outside the layout: a move places it, or a refusal names why none can
+    outside  sits outside the layout: a move places it, or a refusal names why none can
     missing  git records it at a path that holds nothing
     """
 
@@ -946,7 +946,7 @@ def worktree_refusals(worktrees, moves, then):
                         f"move it out by hand, then {then}", user=True)
                 for other in worktrees if other is not tree and not other.moves and tree.path in other.path.parents]
         folder = tree.target.parent
-        # The root holding folder is the conversion's own, or refused by joined.
+        # The conversion owns the root holding folder, or joined refuses it.
         kept = folder.exists() and not within(folder, carried) and not any(same_path(folder, home) for home in homes)
         repo = (None if not kept
                 else "a checkout" if layout.checkout_root(folder, top=folder.parent)
@@ -1164,8 +1164,8 @@ def place(moves, strays, linked):
         move.finish()
 
 
-# Signals interrupting caught, raised as KeyboardInterrupt at the next journal step or as the
-# outermost interrupting ends; how many interrupting hold.
+# Signals caught while interrupts are held, raised as KeyboardInterrupt at the next journal step
+# or when the outermost hold ends; HOLDING counts the holds.
 CAUGHT, HOLDING = [], [0]
 
 
@@ -2014,8 +2014,9 @@ def take_forks(specs, cwd, rerun):
     finds the user's fork of each upstream, else makes one,
     waits up to FORK_WAIT seconds until the host serves it, then turns its issues on,
     each host request with the user's token.
-    A fork it makes prints a note that its Actions start off; the forks, once served,
-    the install page of the agents' app where its installation leaves one out.
+    A fork it makes prints a note that its Actions start off;
+    once the forks are served, a note names the install page of the agents' app
+    where its installation leaves one out.
     A host failure names its step and rerun; past the wait it refuses, naming the fork and rerun."""
     from . import agent
     from . import provider
@@ -2069,8 +2070,8 @@ def await_fork(session, fork, upstream, rerun):
 
 
 def install_note(cwd, forks):
-    """The note naming the install page of the agents' app, where its installation leaves out forks,
-    or naming what left it unread; None without the app or where it covers each."""
+    """The note naming the install page of the agents' app where its installation leaves out forks,
+    or what left the installation unread; None without the app or where it covers each fork."""
     from . import agent
     from . import provider
     if not forks:

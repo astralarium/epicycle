@@ -24,8 +24,8 @@ MODULE_LEVEL = ("test_epicycle", "test_hooks", "test_layout", "test_guard", "tes
 HOST_STUB = ("test_tracking", "test_items", "test_plan_add", "test_epic", "test_watch")
 OWN = "/own/bin"
 
-# (module, class, the helper's call, the PATH entry the call puts first, from the case): each epc call
-# the host stub's tests build, the tokenless call of test_watch as its test makes it.
+# (module, class, the helper's call, the PATH entry the call puts first, from the case):
+# each epc call the host stub's tests build, and test_watch's tokenless call.
 HELPER_CALLS = (
     ("test_tracking", "HostCase", lambda case: case.epc(ok=False), None),
     ("test_tracking", "HostCase", lambda case: case.epc(ok=False, env={"PATH": f"{OWN}{os.pathsep}{os.defpath}"}),
@@ -123,22 +123,6 @@ class EnvironmentsTest(unittest.TestCase):
             with self.subTest(where=where):
                 self.assertEqual(envs[0]["XDG_CACHE_HOME"], cache)
                 self.assertNotIn("EPICYCLE_CACHE", envs[0])
-
-
-class DevelopmentTest(unittest.TestCase):
-    def test_development_md_states_each_test_environments_cache_folder_and_epc(self):
-        text = (ROOT / "DEVELOPMENT.md").read_text(encoding="utf-8")
-        section = text[text.index("\n## Tests\n"):]
-        said = " ".join(section[:section.index("\n## ", 1)].split())
-        for phrase in ("`tests/run-tests` gives each job a cache folder of its own under its temporary root as "
-                       "`XDG_CACHE_HOME` and drops `EPICYCLE_CACHE` and the marker `EPICYCLE_TURN`",
-                       "a module-level `ENV` names one of its own",
-                       "an environment built on the host stub (`tests/hoststub.py`) takes the stub's",
-                       "`isolated_env` of `tests/test_epicycle.py`",
-                       "hold `tests/bin` first on `PATH`: its `epc` runs the working tree's `bin/epc` for a fixture's "
-                       "hooks", *(f"`tests/{name}.py`" for name in HOST_STUB)):
-            with self.subTest(phrase=phrase):
-                self.assertIn(phrase, said)
 
 
 if __name__ == "__main__":

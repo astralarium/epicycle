@@ -23,22 +23,22 @@ NESTED = re.compile(r"(\s+)-\s+(.*)")
 HEAD_ITEM = re.compile(r"((?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+|https://\S+?/(?:pull|issues)/[0-9]+)"
                        r"(?![\w#/])(.*)")
 STATUS = re.compile(r"\s+ready(?:\s+after\s+\S+)?\s*")
-# Host statuses of an item that is gone.
+# Host statuses of a missing item.
 GONE = (404, 410)
 STARTED = ("In progress", "In review", "Done")
 ENDED = ("Done", "Not planned", "Duplicate")
 
 
 def epics_named(description):
-    """(owner/repo, number) of each epic the description names."""
+    """Returns (owner/repo, number) of each epic the description names."""
     found = (EPIC_LINE.fullmatch(line) for line in description.replace("\r\n", "\n").split("\n"))
     refs = (reference(match.group(1), None) for match in found if match)
     return [ref for ref in refs if ref and ref[0]]
 
 
 def pull_lines(session, pull):
-    """(owner/repo, number) per Epic line;
-    none unless a core author's PR of its repo's own branch."""
+    """Returns (owner/repo, number) per Epic line.
+    Empty unless a core author opened the PR from a branch of its own repo."""
     if pull.kind != "pr" or pull.fork or not session.trusted(pull.repo, pull.author):
         return []
     found = (PULL_EPIC_LINE.fullmatch(line) for line in pull.body.replace("\r\n", "\n").split("\n"))
@@ -47,7 +47,7 @@ def pull_lines(session, pull):
 
 def milestone_epics(session, repos):
     """Yields lazily, repo by repo, so a lookup stops at the first repo naming the key.
-    A repo the host cannot find names none."""
+    A repo the host cannot find names no epic."""
     for repo in {repo.lower(): repo for repo in repos}.values():
         try:
             milestones = session.milestones(repo, "open")
@@ -73,7 +73,7 @@ def names_epic(session, pull, epic):
 
 def start(session, epic, subs, out=sys.stdout):
     """Prints a reopen.
-    Best effort: a refused reopen retries at the next refresh."""
+    A refused reopen retries at the next refresh."""
     if epic.status == "Done":
         try:
             started = session.reopen(epic, "In progress")
@@ -90,8 +90,8 @@ def start(session, epic, subs, out=sys.stdout):
 
 
 def advance(session, epic, subs, patches, out=sys.stdout):
-    """Closes an epic once each sub-issue ended and one merged, no patch open; else starts it.
-    Best effort: a refused close retries at the next refresh."""
+    """Closes an epic once each sub-issue ended, one merged and no patch is open; else starts it.
+    A refused close retries at the next refresh."""
     if not epic.status:
         return
     if subs and not patches and all(sub.status in ENDED for sub in subs) and any(sub.status == "Done" for sub in subs):
@@ -114,7 +114,7 @@ def feature_pulls(session, issue):
 
 class Refresh:
     """The epic's Features and Open items lists.
-    Patches: open PRs of a core author with an `Epic:` line naming the epic,
+    Patches: open PRs by a core author with an `Epic:` line naming the epic,
     belonging to no sub-issue.
     A public epic lists no item of a private repo."""
 
@@ -153,7 +153,7 @@ class Refresh:
             self.known[item.key] = item
 
     def item(self, ref):
-        """None for an item the host lacks."""
+        """None where the host lacks the item."""
         if key(ref) not in self.known:
             try:
                 self.known[key(ref)] = self.session.details(*ref)
@@ -170,7 +170,7 @@ class Refresh:
             self.notes.append(note)
 
     def shown(self, ref):
-        """Notes an item it leaves out."""
+        """Notes each item left out."""
         if not self.public or self.session.public(ref[0]):
             return True
         self.note(ref, "an item of a private repo in a public issue")
@@ -212,7 +212,7 @@ class Refresh:
         return out
 
     def nested_pull(self, lines):
-        """The first PR a nested line names, else None."""
+        """Returns the first PR a nested line names, else None."""
         for line in lines:
             match = NESTED.fullmatch(line)
             named = match and HEAD_ITEM.fullmatch(match.group(2).strip())
@@ -240,7 +240,7 @@ class Refresh:
 
     def features(self, text):
         """A patch reads as its branch with its PR nested.
-        An entry naming a branch in place of an issue keeps its ordinal and lines."""
+        An entry naming a branch, not an issue, keeps its ordinal and lines."""
         fixed, listed = [], {}
         for ordinal, head, lines in entries(text):
             match = HEAD_ITEM.match(head)
@@ -289,7 +289,7 @@ class Refresh:
         return out
 
     def edit(self, text):
-        """An empty Features reads `Nothing yet.`; an empty Open items `Nothing open.`."""
+        """Empty Features read `Nothing yet.`; empty Open items `Nothing open.`."""
         try:
             inside = body.marked(text, MARKER) or ""
             features = self.features(inside)
@@ -302,7 +302,7 @@ class Refresh:
 
 
 def entries(text):
-    """(ordinal, head, nested lines) of each Features entry."""
+    """Returns (ordinal, head, nested lines) of each Features entry."""
     out, inside = [], False
     for line in text.replace("\r\n", "\n").split("\n"):
         if body.HEADING.match(line):
@@ -319,11 +319,11 @@ def entries(text):
 
 
 class Misdirected(items.Failure):
-    """A refusal of a misdirected Epic line; the message ends in its one fix."""
+    """Refuses a misdirected Epic line; the message ends in the fix."""
 
 
 def epic_issue(session, repo, number):
-    """Refuses a PR and an issue an author outside the core trust level opened."""
+    """Refuses a PR, and an issue opened by an author outside the core trust level."""
     epic = session.details(repo, number)
     if epic.kind != "issue":
         raise Misdirected(f"{epic.reference} is a PR; an epic is an issue; name an issue as the epic")
@@ -334,8 +334,8 @@ def epic_issue(session, repo, number):
 
 
 def refresh(session, repo, number, repos, out=sys.stdout):
-    """repos: those whose PRs and milestones count.
-    Prints whether the lists changed."""
+    """Prints whether the lists changed.
+    repos: those whose PRs and milestones count."""
     epic = epic_issue(session, repo, number)
     lists = Refresh(session, epic, [repo, *(other for other in repos if other.lower() != repo.lower())])
     written = session.edit_body(repo, number, lists.edit)
@@ -354,7 +354,7 @@ def served_repos(names):
 
 
 def workspace_names(root, host):
-    """name -> owner/repo, None for a repo on another host; None outside a workspace."""
+    """Returns name -> owner/repo, None for a repo on another host; None outside a workspace."""
     if root is None:
         return None
     found = ((name, provider.provider(config.origin(entry)))
@@ -373,7 +373,8 @@ def main(text, repo_option=None, cwd=".", out=sys.stdout):
 
 
 def stale(session, repo, number, repos):
-    """Writes nothing; repos as for refresh."""
+    """Returns whether the lists differ from the host; writes nothing.
+    repos: as for refresh."""
     epic = epic_issue(session, repo, number)
     lists = Refresh(session, epic, [repo, *(other for other in repos if other.lower() != repo.lower())])
     return body.normalised(lists.edit(epic.body)) != body.normalised(epic.body)

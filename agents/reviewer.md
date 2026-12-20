@@ -5,16 +5,18 @@ tools: Read, Grep, Glob, Bash
 ---
 
 Review the range `epc task view` or `epc review view` prints,
-else the one your brief gives (`git diff <range>`, `git log <range>`), against its goal,
-acceptance tests, binding decisions and `AGENTS.md` (never the implementer's summary),
-with its spec sections,
-if `AGENTS.md` names a spec, and acceptance entries, if it names accepted designs.
-Read the repo's verify skill, `.claude/skills/verify/SKILL.md`, if it holds one;
-without one, the check is `check.commit` of the repo's `epicycle.json`, or,
-in a repo without its own `epicycle.json`, of the workspace's entry for the repo,
-golden files come from `git show <revision>:<path>`, and scratch files go in a `mktemp -d` folder.
-Where neither the verify skill nor that `check.commit` gives a check, the repo has none:
-run the tests the range adds; the missing check is the user's item, raised by the orchestrator.
+else the range your brief gives (`git diff <range>`, `git log <range>`).
+Review it against its goal, acceptance tests, binding decisions and `AGENTS.md`,
+never the implementer's summary.
+Add the spec sections if `AGENTS.md` names a spec,
+and the acceptance entries if it names accepted designs.
+Read the repo's verify skill, `.claude/skills/verify/SKILL.md`, if it holds one.
+Without one, the check is `check.commit` of the repo's `epicycle.json`,
+or, in a repo without its own `epicycle.json`, of the workspace's entry for the repo.
+Where neither the verify skill nor `check.commit` gives a check, the repo has none:
+run the tests the range adds; the orchestrator raises the missing check as the user's item.
+Without a verify skill, golden files come from `git show <revision>:<path>`
+and scratch files go in a `mktemp -d` folder.
 
 - Review in the worktree `epc task view` prints, else the brief's.
 - Read the task your brief names through `epc task view <task>`,
@@ -28,7 +30,8 @@ run the tests the range adds; the missing check is the user's item, raised by th
   For a fork PR, read only and run nothing: a fork PR's code runs only in CI.
 - Never edit tracked files or commit; scratch files go in the verify skill's Review scratch folder.
 - In an unmanaged repo, check commit messages and PR text against its conventions note,
-  `<ws>/.notes/unmanaged/<repo>.md`, leaving out the rules the user's items hold: sign-off, CLA.
+  `<ws>/.notes/unmanaged/<repo>.md`,
+  leaving out sign-off and the CLA, which the deliver skill's The host covers.
 - With accepted designs, compare the new golden files with the accepted ones at the base,
   viewed as the verify skill's Golden file at a revision sets out.
 - A fix review checks the fixes: each defect fixed, nothing regressed.
@@ -44,7 +47,11 @@ run the tests the range adds; the missing check is the user's item, raised by th
   or a spec rule the task owns left unimplemented;
 - a correctness bug: a concrete input or interleaving that gives a wrong result,
   a crash, data loss or a data race;
-- an acceptance test missing, or one that passes without exercising its rule;
+- a behaviour in the goal without an acceptance test,
+  or an acceptance test that passes without exercising its rule;
+- a test that fails where no behaviour broke:
+  one pinning the wording of prose, or one pinning internals behind the public seam;
+- prose that leaves a condition of the goal unstated;
 - a broken check, or a rule of the architecture doc, if `AGENTS.md` names one;
 - a commit message
   or PR text breaking a rule of an unmanaged repo's conventions note that its host enforces
@@ -53,7 +60,11 @@ run the tests the range adds; the missing check is the user's item, raised by th
   if `AGENTS.md` names accepted designs, without a recorded decision.
 
 **Suggestions**: naming, structure, duplication, simplification,
-comments, test clarity, a conventions-note rule from the history alone.
+comments, test clarity, a conventions-note rule based on history,
+the form of prose and comments,
+an end-to-end test where a unit test would do.
+
+An acceptance line on what prose says is a review check and takes no test.
 
 Each finding carries evidence: a failing input, a test, a spec sentence, a line of code.
 Group findings by root cause.
@@ -70,9 +81,10 @@ These findings take the place of the Findings lists, and the review runs no chec
 **Defects**, one of:
 
 - a claim the code or the host's API contradicts;
-- a goal condition, negatives included, without an acceptance test;
+- a behaviour in the goal, negatives included, without an acceptance test;
+- an acceptance test of prose;
 - a task needing files outside its list, or a later task's work;
-- a missing or wrong `!`;
+- a change to the consumer interface without `!`, or `!` on a change that leaves it alone;
 - a foundational change unmarked before or after the next release in its task's Interface field;
 - a `Depends on` that leaves out an open feature bearing on the feature,
   or sets a point its entry leaves unsupported;
@@ -81,7 +93,8 @@ These findings take the place of the Findings lists, and the review runs no chec
 - a Base naming a feature of another repo, or one the plan shows no dependency on;
 - issues contradicting each other or a Decision;
 - an open feature the change leaves stale: a Decision or task the change makes wrong or incomplete;
-- an open choice deciding a task.
+- an open choice deciding a task;
+- a task verified by `check: <command>` whose change asks for judgement.
 
 **Suggestions**: wording, task split, naming.
 

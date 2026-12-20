@@ -1,9 +1,13 @@
-<the question, one paragraph>
+<question>
+
+## Findings
+
+- <finding>: <evidence>
 
 ## Options
 
-- <option>: <what it costs and gives>
+- <option>: <pros and cons>
 
 ## Decides
 
-- <the task or decision waiting on the answer>
+- <what waits on the answer>

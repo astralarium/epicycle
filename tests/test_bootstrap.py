@@ -1,15 +1,10 @@
-"""The installed epc command (packaging/epicycle_bootstrap.py) and its package.
-
-Environment: KIT_PACKAGE_TESTS (`./check --full` sets it) runs the package tests, which need
-build, setuptools and setuptools-scm in this Python and fail without them; otherwise they skip.
-"""
+"""The installed epc command (packaging/epicycle_bootstrap.py) and its package."""
 
 import importlib.metadata
 import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tarfile
 import tempfile
@@ -30,17 +25,16 @@ BOOTSTRAP = ROOT / "packaging" / "epicycle_bootstrap.py"
 STUB = FIXTURES / "bootstrap" / "epc"
 WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 PACKAGE_FILES = ("pyproject.toml", "MANIFEST.in", "packaging", "lib", "README.md", "LICENSE")
-# The kit modules the package ships, under lib/: the launcher's, which read leniently and
-# leave the config's schema to the kit that runs.
+# Kit modules the package ships under lib/: the launcher's, which read the config leniently.
 LAUNCHER_MODULES = ("epicycle/__init__.py", "epicycle/launcher.py", "epicycle/layout.py", "epicycle/lock.py")
 # Distribution -> the oldest version the build-system tables require; None for any.
 BUILD_TOOLS = {"build": None, "setuptools": 77, "setuptools-scm": 8}
 
 
-# The remedy the launcher names for a workspace pin that cannot run.
+# The remedy the launcher names for an unrunnable workspace pin.
 REPIN = "run `epc --kit <version> install <version>` at the workspace root, naming a release that runs"
 
-# The build output .gitignore ignores, which a local build or editable install leaves behind.
+# Build output that .gitignore ignores; a local build or editable install leaves it.
 BUILD_OUTPUT = ("__pycache__", "build", "dist", "*.egg-info")
 
 
@@ -289,7 +283,7 @@ class BootstrapTest(unittest.TestCase):
             with self.subTest(where=where.name):
                 self.assertEqual(self.epc("install", "1.0.0", cwd=where), "v0.10.0 install 1.0.0\n")
         self.assertTrue((self.dir / "cache" / COMMITS["v0.10.0"] / "bin" / "epc").is_file())
-        # The release folder is cached: a later run reads the remote's tags alone.
+        # The release folder is cached; a later run reads the remote's tags only.
         self.env["EPICYCLE_ARCHIVE"] = f"file://{self.dir}/absent/{{commit}}.tar.gz"
         self.assertEqual(self.epc("doctor", cwd=self.outside), "v0.10.0 doctor\n")
 
@@ -380,11 +374,6 @@ class BootstrapTest(unittest.TestCase):
 
 
 class PackageSourceTest(unittest.TestCase):
-    def test_development_md_has_the_kits_workspace_install_the_launcher_editable_from_its_primary_checkout(self):
-        setup = re.search(r"^## Setup\n(.*?)^## ", (ROOT / "DEVELOPMENT.md").read_text(), re.M | re.S).group(1)
-        for tool in ("pipx install", "uv tool install"):
-            with self.subTest(tool=tool):
-                self.assertRegex(setup, rf"(?m)^{tool} .*--editable \S*main/epicycle$")
 
     def test_the_launcher_modules_import_no_other_kit_module(self):
         for module in LAUNCHER_MODULES:

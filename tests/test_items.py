@@ -872,7 +872,8 @@ class NeedsTest(WriteCase):
         self.host.login = "ci[bot]"
         self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}- [ ] B")
         run = self.sync()
-        self.assertIn("epc: left assignment unchecked: the token is a bot's or has no login", run.stdout)
+        self.assertIn("epc: left assignment unchecked: ", run.stdout)
+        self.assertIn("EPICYCLE_USER=<login>", run.stdout)
         self.assertNotIn("#8", run.stdout)
 
 
@@ -1767,8 +1768,8 @@ class ReadyTest(WriteCase):
         self.assertEqual(self.assignees(), ["alice"])
         self.assertEqual(self.host.reviewers(REPO, 8), [])
         self.assertNotIn(f"/repos/{REPO}/pulls/8/requested_reviewers", self.host.requests)
-        self.assertIn("owner/repo#8 left assignment and review request alone: the token is a bot's or has no login",
-                      run.stdout)
+        self.assertIn("owner/repo#8 left assignment and review request alone", run.stdout)
+        self.assertIn("EPICYCLE_USER=<login>", run.stdout)
 
     def test_epc_pr_ready_requests_the_users_review_once_the_pr_is_ready(self):
         self.pull(8, author="bob", draft=True, assignees=["alice"])
@@ -1906,7 +1907,7 @@ class ReadyRecordsTest(ReviewCase):
         return stderr
 
     def land(self, k, output=None):
-        """Returns the landed commit."""
+        """Returns the task commit."""
         self.task(k, number=12)
         if output is not None:
             self.epc("review", "record", f"repo#12.{k}", "--md", self.file(f"task-{k}", output))

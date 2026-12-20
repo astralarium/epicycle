@@ -5,6 +5,8 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
 from test_tracking import ENV
 from test_tracking import LIB
@@ -321,8 +323,8 @@ class ReviewRecordTest(ReviewCase):
         self.feature_pull()
         path = self.file("r", "F1 wontfix: later\n")
         self.refused("record", "12", "--round", "1", "--file", path,
-                     said=f"--file {path}: F1 reads 'wontfix'; a ruling is fixed, disputed, stands, refuted, documented or "
-                          "answered")
+                     said=f"--file {path}: F1 reads 'wontfix'; a ruling is fixed, disputed, stands, refuted, documented, "
+                          "answered or confirmed")
         rulings = self.file("ok", "F1 fixed\n")
         self.refused("record", "12", "--round", "1", "--file", rulings,
                      said="--round 1 names no round of the feature review, which records none; run "
@@ -988,18 +990,18 @@ class SizesKindsAndRulingsTest(ReviewCase):
                      said=f"--md {path}: `Blocking: 1, advisory: 0` is no closing line; end the output "
                           "`Defects: n, suggestions: m`")
 
-    def test_epc_review_record_round_1_file_rulings_records_each_of_the_six_rulings_with_its_reason(self):
+    def test_epc_review_record_round_1_file_rulings_records_each_ruling_with_its_reason(self):
         self.feature_pull()
-        six = "F1 defect\nx\nF2 defect\nx\nF3 defect\nx\nF4 defect\nx\nF5 defect\nx\nF6 defect\nx\n"
-        self.epc("review", "record", "12", "--md", self.file("f", six + "\nDefects: 6, suggestions: 0\n"))
-        words = ("fixed", "disputed", "stands", "refuted", "documented", "answered")
+        seven = "".join(f"F{at} defect\nx\n" for at in range(1, 8))
+        self.epc("review", "record", "12", "--md", self.file("f", seven + "\nDefects: 7, suggestions: 0\n"))
+        words = ("fixed", "disputed", "stands", "refuted", "documented", "answered", "confirmed")
         self.epc("review", "record", "12", "--round", "1", "--file",
                  self.file("r", "".join(f"F{at} {word}: {word} why\n" for at, word in enumerate(words, 1))))
         _, data = self.record(13, "feature")
         self.assertEqual([(found["ruling"], found["reason"]) for found in data["rounds"][0]["findings"]],
                          [(word, f"{word} why") for word in words])
 
-    def test_epc_review_record_refuses_the_rulings_declined_upheld_overruled_and_the_users_naming_the_six_rulings(self):
+    def test_epc_review_record_refuses_the_rulings_declined_upheld_overruled_and_the_users_naming_the_rulings(self):
         self.feature_pull()
         self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
         for old in ("declined", "upheld", "overruled", "the user's"):
@@ -1007,7 +1009,7 @@ class SizesKindsAndRulingsTest(ReviewCase):
                 path = self.file("r", f"F1 {old}: why\n")
                 self.refused("record", "12", "--round", "1", "--file", path,
                              said=f"--file {path}: F1 reads {old!r}; a ruling is fixed, disputed, stands, refuted, "
-                                  "documented or answered")
+                                  "documented, answered or confirmed")
 
     def test_epc_review_record_refuses_documented_without_a_reason_and_records_nothing(self):
         self.feature_pull()
@@ -1197,3 +1199,185 @@ class DocumentedReviewTest(ReviewCase):
                               ("https://github.com/owner/repo/pull/13", [("owner/repo", 13)])):
             with self.subTest(reason=reason):
                 self.assertEqual(review.names_pulls(reason), named)
+
+
+CHECK = "python3 -m unittest\nRan 3 tests in 0.1s\n\nOK\n"
+
+
+class CheckRoundTest(ReviewCase):
+    def test_epc_review_record_with_check_records_a_round_on_the_tasks_head_that_holds_no_finding(self):
+        self.task_review()
+        run = self.epc("review", "record", "repo#12.2", "--check", self.file("c", CHECK))
+        start, head = self.head("feat/x"), self.head("task/feat/x/repo-12.2")
+        self.assertIn(f"task review of repo#12.2, round 1 ({start[:12]}..{head[:12]}): 0 defect, 0 suggestion", run.stdout)
+        comment, data = self.record(12, "repo#12.2")
+        self.assertEqual(self.spans(data), [((start, head),)])
+        held = data["rounds"][0]
+        self.assertEqual((held["findings"], held["check"]), ([], "python3 -m unittest"))
+        self.assertIn("Check `python3 -m unittest`:", comment["body"])
+        self.assertIn("Ran 3 tests", comment["body"])
+
+    def test_a_round_of_the_check_sets_the_tasks_line_to_review_n_as_a_reviewers_round_does(self):
+        checkout = self.task_review()
+        self.epc("review", "record", "repo#12.2", "--check", self.file("c", CHECK))
+        self.commit(checkout, "fix: x", name="fix.txt")
+        self.epc("review", "record", "repo#12.2", "--check", self.file("c", CHECK))
+        self.assertIn("- [ ] repo#12.2 Second: Review 2 (`task/feat/x/repo-12.2`)", self.body(f"/repos/{REPO}/issues/12"))
+
+    def test_epc_review_record_check_refuses_a_task_whose_record_holds_a_reviewers_round(self):
+        checkout = self.task_review()
+        self.epc("review", "record", "repo#12.2", "--md", self.file("f", FINDINGS))
+        self.commit(checkout, "fix: x", name="fix.txt")
+        run = self.epc("review", "record", "repo#12.2", "--check", self.file("c", CHECK), ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("epc review record repo#12.2 --md <file>", run.stderr)
+        self.assertEqual(len(self.record(12, "repo#12.2")[1]["rounds"]), 1)
+
+    def test_epc_review_record_check_names_the_check_file_where_the_record_would_pass_the_hosts_limit(self):
+        self.task_review()
+        path = self.file("c", "make check\n" + "x" * 70000)
+        run = self.epc("review", "record", "repo#12.2", "--check", path, ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn(f"shorten {path}", run.stderr)
+
+    def test_epc_review_record_check_keeps_the_output_in_the_record_once(self):
+        self.task_review()
+        self.epc("review", "record", "repo#12.2", "--check", self.file("c", "make check\n" + "x" * 40000))
+        comment, data = self.record(12, "repo#12.2")
+        self.assertNotIn("output", data["rounds"][0])
+        self.assertEqual(comment["body"].count("x" * 100), 400)
+
+    def test_epc_task_view_prints_a_check_rounds_command(self):
+        self.task_review()
+        self.epc("review", "record", "repo#12.2", "--check", self.file("c", CHECK))
+        view = self.epc("task", "view", "repo#12.2").stdout
+        self.assertIn("check `python3 -m unittest`", view)
+
+    def test_epc_review_record_refuses_check_beside_a_reviewers_output(self):
+        self.task_review()
+        run = self.epc("review", "record", "repo#12.2", "--check", self.file("c", CHECK), "--md",
+                       self.file("f", FINDINGS), ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertEqual(len(self.comments(12)), 0)
+
+    def test_epc_review_record_refuses_check_on_a_pr_and_on_an_epic(self):
+        self.epic()
+        for item in ("13", "33"):
+            with self.subTest(item=item):
+                run = self.epc("review", "record", item, "--check", self.file("c", CHECK), ok=False)
+                self.assertEqual(run.returncode, 1)
+                self.assertIn("--check", run.stderr)
+        self.assertEqual(self.comments(33) if f"/repos/{REPO}/issues/33/comments" in self.host.answers else [], [])
+
+    def test_a_ruling_confirmed_that_names_no_test_or_command_is_refused(self):
+        self.feature_pull()
+        self.epc("review", "record", "12", "--md", self.file("f", FINDINGS))
+        before = self.comments(13)[0]["body"]
+        path = self.file("r", "F1 confirmed\n")
+        run = self.epc("review", "record", "12", "--round", "1", "--file", path, ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("F1 confirmed", run.stderr)
+        self.assertEqual(self.comments(13)[0]["body"], before)
+        self.epc("review", "record", "12", "--round", "1", "--file", self.file("ok", "F1 confirmed: test_x\n"))
+
+
+class ReadyChecksTest(ReviewCase):
+    def setUp(self):
+        super().setUp()
+        self.host.permission(REPO, "mallory", "read")
+        stubs = Path(tempfile.mkdtemp(prefix="epicycle-"))
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(stubs)])
+        self.path = self.host.cli(stubs)
+        self.host.issue(REPO, 12, "alice", title="`feat/x`: a feature",
+                        body="## Tasks\n\n- [ ] repo#12.2 Second: Planned\n- [ ] repo#12.3 Third: Planned\n")
+        self.host.pull(REPO, 13, "alice", head="feat/x", base="main", draft=True,
+                       body="- Closes #12\n\n## Needs attention\n\nNothing: agents are working.\n")
+        self.epc("worktree", "add", "feat/x")
+        self.commit(self.ws / "feat-x" / "repo", "feat: work", name="feature.txt")
+
+    def round(self, *outputs):
+        args = [arg for at, (size, text) in enumerate(outputs or [("md", "Defects: 0, suggestions: 0\n")])
+                for arg in (f"--{size}", self.file(f"{size}-{at}", text))]
+        self.epc("review", "record", "12", *args)
+
+    def checked(self):
+        self.epc("worktree", "check", "feat/x")
+        head = self.head("feat/x")
+        self.host.pulls[REPO][13]["head"]["sha"] = head
+        self.host.commit(REPO, head, "2026-01-01T00:00:00Z")
+
+    def ready(self, ok=True):
+        run = self.epc("pr", "ready", "13", ok=ok, env={"PATH": self.path})
+        self.assertEqual(run.returncode, 0 if ok else 1, run.stdout + run.stderr)
+        return run
+
+    def refused(self):
+        return self.ready(ok=False).stderr
+
+    def land(self, k):
+        self.task(k, number=12)
+        self.epc("task", "finish", f"repo#12.{k}", "-m", f"feat: task {k}")
+        return self.head("feat/x")
+
+    def land_checked(self, k, output=None):
+        self.task(k, number=12)
+        if output is not None:
+            self.epc("review", "record", f"repo#12.{k}", "--md", self.file(f"task-{k}", output))
+        else:
+            self.epc("review", "record", f"repo#12.{k}", "--check", self.file(f"check-{k}", CHECK))
+        self.epc("task", "finish", f"repo#12.{k}", "-m", f"feat: task {k}")
+
+    def test_epc_pr_ready_passes_a_last_round_whose_defects_are_ruled_confirmed(self):
+        self.round(("lg", FINDINGS))
+        self.epc("review", "record", "12", "--round", "1", "--file", self.file("r", "F1 confirmed: test_x\n"))
+        self.checked()
+        self.ready()
+        self.assertFalse(self.host.pulls[REPO][13]["draft"])
+
+    def test_epc_pr_ready_refuses_a_last_round_holding_a_defect_ruled_fixed_naming_confirmed(self):
+        self.round(("lg", FINDINGS))
+        self.epc("review", "record", "12", "--round", "1", "--file", self.file("r", "F1 fixed\n"))
+        self.checked()
+        refused = self.refused()
+        self.assertEqual(len([line for line in refused.splitlines() if "--round 1 --file" in line]), 1)
+        self.assertIn("epc review record 13 --round 1 --file <rulings>", refused)
+        self.assertIn("F<n> confirmed:", refused)
+
+    def test_epc_review_record_takes_a_round_on_the_last_rounds_head_where_one_defect_is_ruled_fixed_and_another_confirmed(self):
+        two = FINDINGS.replace("F2 suggestion", "F2 defect").replace("suggestions: 1", "suggestions: 0").replace(
+            "Defects: 1", "Defects: 2")
+        self.round(("lg", two))
+        self.epc("review", "record", "12", "--round", "1", "--file",
+                 self.file("r", "F1 fixed\nF2 confirmed: test_y\n"))
+        self.round(("md", "Defects: 0, suggestions: 0\n"))
+        self.assertEqual(len(self.record(13, "feature")[1]["rounds"]), 2)
+
+    def test_epc_pr_ready_passes_a_finished_task_past_the_feature_review_whose_record_is_a_round_of_the_check(self):
+        self.round()
+        self.land_checked("2")
+        self.checked()
+        self.ready()
+        self.assertFalse(self.host.pulls[REPO][13]["draft"])
+
+    def test_epc_pr_ready_passes_a_finished_task_past_the_feature_review_whose_defects_are_ruled_confirmed(self):
+        self.round()
+        self.land_checked("3", FINDINGS)
+        self.epc("review", "record", "repo#12.3", "--round", "1", "--file", self.file("r", "F1 confirmed: test_x\n"))
+        self.checked()
+        self.ready()
+        self.assertFalse(self.host.pulls[REPO][13]["draft"])
+
+    def test_epc_pr_ready_refuses_a_finished_task_past_the_feature_review_that_holds_no_record(self):
+        self.round()
+        second = self.land("2")
+        self.checked()
+        self.assertIn(f"{second[:12]} (repo#12.2, its task review unrecorded)", self.refused())
+
+    def test_epc_pr_ready_names_confirmed_for_a_finished_task_holding_a_defect_ruled_fixed(self):
+        self.round()
+        self.task("3", number=12)
+        self.epc("review", "record", "repo#12.3", "--md", self.file("f", FINDINGS))
+        self.epc("task", "finish", "repo#12.3", "-m", "feat: task 3")
+        self.epc("review", "record", "repo#12.3", "--round", "1", "--file", self.file("r", "F1 fixed\n"))
+        self.checked()
+        self.assertIn("`F<n> confirmed: <test or command>`", self.refused())

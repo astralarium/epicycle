@@ -1,4 +1,6 @@
-"""The agent guard's rules: the git and gh mistakes of an agent that the git hooks cannot see."""
+"""The agent guard: blocks the git and gh mistakes the git hooks cannot see."""
+
+from __future__ import annotations
 
 import json
 import os
@@ -10,15 +12,17 @@ from typing import NamedTuple
 from typing import Optional
 from typing import Union
 
+from . import commit_message
 from . import layout
 
 EVERY = "every checkout"
-# Every checkout, where the guard resolves the target: a scratch repo of its own passes.
+# Every checkout with a resolved target; a scratch repo of its own passes.
 RESOLVED = "every resolved checkout"
 FAST_FORWARD = "the primary checkout, feature worktrees and peers"
-# The kinds of target beside the layout's primary, feature, peer and task: a directory of a
-# workspace outside the layout's checkouts or a linked worktree of a workspace's repo outside it;
-# a target the guard cannot resolve.
+# Target kinds beside the layout's primary, feature, peer and task:
+# a workspace directory outside the layout's checkouts,
+# a linked worktree of a workspace repo outside the layout,
+# and a target the guard cannot resolve.
 OTHER = "other"
 UNRESOLVED = "unresolved"
 FAST_FORWARD_KINDS = {"primary", "feature", "peer"}
@@ -26,7 +30,7 @@ LAYOUT_KINDS = FAST_FORWARD_KINDS | {"task"}
 KIND_NAMES = {"primary": "the primary checkout", "feature": "a feature worktree", "peer": "a peer",
               "task": "a task worktree", OTHER: "a folder outside the layout's checkouts",
               UNRESOLVED: "a checkout the guard cannot resolve"}
-# The key of a fix per kind that holds the fix of every other kind.
+# The fix key for every kind not named.
 OTHERWISE = ""
 
 
@@ -37,7 +41,7 @@ class Rule(NamedTuple):
     words: tuple
     where: str
     reason: str
-    # The fix: a text, or one per kind of checkout with OTHERWISE for the rest.
+    # The fix: a string, or one per checkout kind with OTHERWISE for the rest.
     fix: Union[str, dict]
     # Options that make the command harmless.
     unless: tuple = ()
@@ -130,6 +134,26 @@ def api_merge(found, arguments, target, checkouts):
     return None if api_method(found) == "GET" else arguments[0]
 
 
+# Options making the -m text partial (git adds its own text) or leaving no commit to check.
+MESSAGE_FROM_GIT = ("--fixup", "--squash", "-C", "--reuse-message", "-c", "--reedit-message", "-t", "--template",
+                    "--dry-run")
+
+
+def message_errors(found: list, target: Optional[str]) -> list:
+    """The commit-format errors of the literal `-m` message of a `git commit` run in target,
+    where the checkout holds epicycle.json; [] for a message not read literally:
+    a substitution or variable, `-F` (the commit-msg hook judges it), git's own text."""
+    root = layout.checkout_root(target) if target is not None else None
+    if root is None or not (root / layout.CONFIG).is_file() or options_named(found, MESSAGE_FROM_GIT):
+        return []
+    texts = [value for option, value in found if option in ("-m", "--message")]
+    if not texts or options_named(found, ("-F", "--file")):
+        return []
+    if not all(LITERAL.fullmatch(text) or not text for text in texts):
+        return []
+    return commit_message.check("\n\n".join(texts))
+
+
 HELP = {"-h", "--help"}
 RESUME = ("--abort", "--continue", "--quit", "--skip", "--edit-todo", "--show-current-patch")
 # Options of `git am` resuming after a conflict, beside RESUME.
@@ -138,9 +162,9 @@ DRY_RUN = ("--dry-run",)
 LITERAL = re.compile(r"[^$`]+")
 TASK_FIX = "run `epc task start <task>`"
 DISCARD_FIX = "commit work in a task worktree: run `epc task start <task>`"
-DISCARD_FIXES = {"feature": "its uncommitted work is the user's to move or discard",
-                 "peer": "its uncommitted work is the user's to discard", OTHERWISE: DISCARD_FIX}
-USER_FILES = "the files are the user's to delete"
+USER_WORK = "leave its uncommitted work to the user"
+DISCARD_FIXES = {"feature": USER_WORK, "peer": USER_WORK, OTHERWISE: DISCARD_FIX}
+USER_FILES = "leave the files to the user"
 CLEAN_FIXES = {"feature": USER_FILES, "peer": USER_FILES, OTHERWISE: "run `git clean -n` to list the files"}
 WORKTREE_FIX = "run `epc worktree add <branch>`"
 CHECKOUT_FIX = ("run `epc pr view <n>` or `gh pr diff <n>` to read the pull request; run "
@@ -157,7 +181,7 @@ MERGE_REASON = "without --ff-only can make a merge commit"
 SETUP_BLOCK = "epc agent setup creates an app on the user's GitHub account; ask the user to run `epc agent setup`"
 FORK_BLOCK = ("{0} makes and sets up a fork on the user's GitHub account with the user's token; ask the user "
               "to run `{0}`")
-DOCTOR_FIX_BLOCK = ("epc doctor --fix changes repository settings on the host, the user's; ask the user to run "
+DOCTOR_FIX_BLOCK = ("epc doctor --fix changes the user's repository settings on the host; ask the user to run "
                     "`epc doctor --fix` in a terminal outside the agent session")
 
 RULES = (
@@ -165,11 +189,11 @@ RULES = (
     Rule("git push", ("--no-verify",), EVERY, "skips the hooks", "fix what the hook refuses"),
     Rule("git stash", (), EVERY, "uses the one stash list every worktree shares",
          {**DISCARD_FIXES, "task": "commit work in progress on its branch"}, allow=("list", "show")),
-    Rule("gh pr", ("merge",), EVERY, "merges a pull request", f"the merge is the user's; run {READY}"),
+    Rule("gh pr", ("merge",), EVERY, "merges a pull request", f"the user merges; run {READY}"),
     Rule("gh pr ready", (), EVERY, "marks a pull request ready", f"run {READY}", unless=("--undo",)),
-    Rule("gh pr review", ("-a", "--approve"), EVERY, "approves a pull request", f"the approval is the user's; run {READY}"),
-    Rule("gh api", (), EVERY, "approves a pull request", f"the approval is the user's; run {READY}", match=api_approval),
-    Rule("gh api", (), EVERY, "merges a pull request", f"the merge is the user's; run {READY}", match=api_merge),
+    Rule("gh pr review", ("-a", "--approve"), EVERY, "approves a pull request", f"the user approves; run {READY}"),
+    Rule("gh api", (), EVERY, "approves a pull request", f"the user approves; run {READY}", match=api_approval),
+    Rule("gh api", (), EVERY, "merges a pull request", f"the user merges; run {READY}", match=api_merge),
     Rule("gh pr create", (), EVERY, "opens a pull request ready for review",
          f"add --draft; {READY} marks the PR ready", unless=("-d", "--draft", "--dry-run")),
     Rule("gh pr view", (), EVERY, COMMENTS_REASON, "run `epc pr view <n>`", match=reads_comments),
@@ -196,7 +220,7 @@ RULES = (
     Rule("git checkout", (), FAST_FORWARD, "changes the checkout's branch", BRANCH_FIXES,
          match=changes_branch),
     Rule("git merge", (), FAST_FORWARD, MERGE_REASON,
-         {"primary": f"the merge is the user's; run {READY}", "peer": PEER_FIX, OTHERWISE: BASE_FIX},
+         {"primary": f"the user merges; run {READY}", "peer": PEER_FIX, OTHERWISE: BASE_FIX},
          unless=("--ff-only",) + RESUME),
     Rule("git pull", (), FAST_FORWARD, "rewrites the branch", PULL_FIX, unless=("--ff-only",) + DRY_RUN,
          match=rebasing),
@@ -224,10 +248,10 @@ FIELDS = ("-F", "-f", "--field", "--raw-field")
 # A GraphQL mutation operation: the keyword opening the document or following an operation's
 # closing brace.
 MUTATION = re.compile(r"(?:\A|\})\s*mutation\b")
-# A GraphQL string, block string or comment: text the operation's words never sit in.
+# GraphQL strings and comments: no operation words sit inside.
 GRAPHQL_TEXT = re.compile(r'"""(?:[^"\\]|\\.|"(?!""))*"""|"(?:[^"\\\n]|\\.)*"|#[^\n]*')
-# A pull request's endpoints in the REST API, read with or without a leading / or the host's URL;
-# the owner and repo may sit in one variable.
+# Pull request REST endpoints, with or without a leading / or the host's URL;
+# owner and repo may share one variable.
 PULL = r"(?:https?://[^/]+/(?:api/v3/)?|/)?repos/.+/pulls/[^/]+"
 APPROVAL_ENDPOINT = re.compile(PULL + r"/reviews(?:/[^/]+/events)?/?")
 MERGE_ENDPOINT = re.compile(PULL + r"/merge/?")
@@ -267,18 +291,18 @@ SUBCOMMAND_OPTIONS = {
     "gh api": GH_API_OPTIONS,
 }
 
-# The gh subcommands writing to the host, new gh's alias of create, and gh workflow's.
+# The gh subcommands writing to the host (`new` aliases create); WORKFLOW_WRITES are gh workflow's.
 GH_WRITES = {"create", "new", "edit", "comment", "close", "reopen", "ready", "review", "merge", "update-branch", "delete",
              "rerun", "cancel", "lock", "unlock", "transfer", "pin", "unpin", "develop", "fork", "sync", "rename",
              "archive", "unarchive", "set", "upload"}
 WORKFLOW_WRITES = {"run", "enable", "disable"}
-# gh's groups acting on its local config alone.
+# gh groups acting on local config alone.
 GH_LOCAL = {"config", "alias", "extension", "extensions", "ext"}
 
 OPERATOR_CHARS = ";<>|&"
-# A run of characters with no meaning to the shell: plain word text, read in one step.
+# Plain word text, read in one step.
 PLAIN = re.compile(r"[^\\'\"$`#\s();<>|&]+")
-# Runs of plain text inside `"…"` and `$'…'`.
+# Plain text inside `"…"` and `$'…'`.
 PLAIN_QUOTED = {'"': re.compile(r'[^"\\$`]+'), "'": re.compile(r"[^'\\]+")}
 REDIRECT = re.compile(r"&?[<>]+[&|-]?")
 HEREDOC = re.compile(r"(?<!<)<<-?$")
@@ -414,6 +438,12 @@ def scan(text, i=0, nested=False, commands=None):
     return tokens, i
 
 
+# The escapes of `$'…'` text and the characters bash reads them as;
+# another escape stays as written.
+ANSI_C = {"n": "\n", "t": "\t", "r": "\r", "a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "v": "\v",
+          "\\": "\\", "'": "'", '"': '"', "?": "?"}
+
+
 def quoted(text, i, closer):
     """Reads `"…"` (closer `"`) or `$'…'` (closer `'`) text from `i`.
 
@@ -429,7 +459,11 @@ def quoted(text, i, closer):
             shape.append(run.group())
             i = run.end()
         elif text[i] == "\\" and i + 1 < len(text) and (escapes is None or text[i + 1] in escapes):
-            char = "" if text[i + 1] == "\n" else text[i + 1]
+            after = text[i + 1]
+            if escapes is None:
+                char = ANSI_C.get(after, "\\" + after)
+            else:
+                char = "" if after == "\n" else after
             value.append(char)
             shape.append(char)
             i += 2
@@ -500,7 +534,7 @@ def heredoc_end(text, i, delimiters):
 
 def simple_commands(tokens, commands):
     """Yields (words, substitution bodies, operator after) per simple command;
-    redirection targets drop out, and the operator after the last command is ""."""
+    redirection targets drop out of the words, and the operator after the last command is ""."""
     bodies = {}
     for index, body in commands:
         bodies.setdefault(index, []).append(body)
@@ -683,8 +717,7 @@ def agent_setup(args):
 
 
 def user_fork(args):
-    """The command `epc <args>` runs where it takes the user's fork,
-    `epc repo add --fork` or `epc clone --fork`; None for another."""
+    """`epc repo add --fork` or `epc clone --fork` where `epc <args>` runs one, else None."""
     words = epc_command(args)
     options = words[:words.index("--")] if "--" in words else words
     for command in (["repo", "add"], ["clone"]):
@@ -750,18 +783,18 @@ def gh_write(args):
 
 class Checkouts:
     """The kind of checkout per directory: the layout's primary, feature, peer or task;
-    OTHER for any other directory in a workspace
-    and a linked worktree of a workspace's repo outside it;
+    OTHER for another workspace directory
+    or a linked worktree of a workspace repo outside the layout;
     UNRESOLVED for an unknown directory;
     None elsewhere: in and below a new repo a `git init` of the command makes,
-    and for a workspace whose epicycle.json is not valid, its error kept in warnings.
+    and for a workspace whose epicycle.json is invalid, its error kept in warnings.
     A `git init` of an existing checkout, or above one, leaves that checkout its kind.
-    A directory not yet created takes the place of its nearest existing ancestor."""
+    A directory not yet created takes its nearest existing ancestor's kind."""
 
     def __init__(self):
         self.cache = {}
         self.warnings = []
-        # The directories each `git init` earlier in the command makes a repo of.
+        # Directories made repos by an earlier `git init` in the command.
         self.initialized = []
         # Directory -> whether its workspace's agents have an app.
         self.apps = {}
@@ -867,6 +900,10 @@ def judge(words, here, stack, checkouts):
             named = f"{command} {form}" if form else named
         fix = rule.fix if isinstance(rule.fix, str) else rule.fix.get(kind, rule.fix[OTHERWISE])
         return f"{named} {rule.reason} in {KIND_NAMES[kind]}; {fix}", here, stack
+    if command == "git commit":
+        errors = message_errors(found, target)
+        if errors:
+            return f"git commit's message breaks the commit format ({'; '.join(errors)}); fix the message", here, stack
     # An unresolved target leaves the workspace, and so its app, unknown: the write passes.
     form = gh_write(words[1:]) if name == "gh" and target is not None else None
     if form and checkouts(target) and not checkouts.app(target):
@@ -877,9 +914,9 @@ def judge(words, here, stack, checkouts):
 
 def check(command, cwd, checkouts=None):
     """The reason to block `command` run in `cwd` (None when unknown), or None.
-    Text the shell refuses to run (an unclosed quote) passes.
-    Scope: an agent's mistakes; a command written to get around the guard is out of scope,
-    and the remote's ruleset and PR review are the backstop.
+    Text the shell refuses to run passes.
+    Commands written to evade the guard are out of scope;
+    the remote's ruleset and PR review are the backstop.
     """
     checkouts = checkouts or Checkouts()
     commands = []
@@ -952,6 +989,6 @@ def main(args, stdin):
     for error in checkouts.warnings:
         print(WARNING.format(name=NAME, error=error), file=sys.stderr)
     if reason:
-        print(f"Blocked by {NAME}: {reason} (AGENTS.md, Git).", file=sys.stderr)
+        print(f"Blocked by {NAME}: {reason}.", file=sys.stderr)
         return 2
     return 0

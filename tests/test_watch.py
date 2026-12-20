@@ -626,7 +626,7 @@ class WatchTest(unittest.TestCase):
             self.host.now = at(0.1)
             self.host.issue(LIB, 7, "bob", title="A bug")
 
-        # The first read of the issues list is the start's, the second the --since list.
+        # The first read of the issues list starts the watch; the second reads --since.
         self.host.after_read(f"/repos/{REPO}/issues",
                              lambda: self.host.after_read(f"/repos/{REPO}/issues", open_between_the_lists))
         status, lines, err = self.watch(since=at(-60))

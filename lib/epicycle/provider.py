@@ -81,7 +81,7 @@ class Event:
     kind: str  # the host's event name: closed, reopened, merged, assigned, renamed, …
     time: str  # ISO 8601 UTC
     rename: tuple = ()  # a renamed event's (old title, new title)
-    # The login that made it, an assignment's assigner; a bot's ending in [bot]; ghost for a deleted account.
+    # The actor's login: an assignment's assigner; [bot] ends a bot's; ghost for a deleted account.
     actor: str = ""
 
 
@@ -142,8 +142,9 @@ def listed(runs):
 
 
 class HostError(Exception):
-    """status: the HTTP status, None without one; detail: the answer's body; headers:
-    its headers."""
+    """status: the HTTP status, None without one.
+    detail: the answer's body.
+    headers: the answer's headers."""
 
     def __init__(self, message, status=None, detail="", headers=None):
         super().__init__(message)
@@ -458,7 +459,7 @@ class GitHub:
         return isinstance(found, dict) and found.get("enabled") is value
 
     def settings(self, repo, data, rulesets, protection, reported, required, named=None, limited=True):
-        """The Settings of a repo answer data; a fork's are FORK_SETTINGS alone.
+        """The Settings of a repo answer data; a fork's Settings are FORK_SETTINGS alone.
         rulesets: BRANCH_RULES type -> True, False or an Unread,
         whether each ruleset giving it holds a bypass list.
         protection: {} where unprotected.
@@ -860,7 +861,7 @@ class GitHub:
         return data.get("role_name") in self.WRITE_ROLES or data.get("permission") in self.WRITE_ROLES
 
     def event(self, data):
-        """An assignment's actor is its assignee, its author its assigner."""
+        """For an assignment the actor is the assignee, the author the assigner."""
         rename = data.get("rename") or {}
         kind = data.get("event", "")
         author = (data.get("assigner") if kind in ("assigned", "unassigned") else None) or data.get("actor")
@@ -954,7 +955,7 @@ class Session:
         self.now, self.started, self.heads, self.apps = None, None, {}, {}
 
     def get(self, url, method="GET", data=None, repo=None, token=None):
-        """The decoded answer, None for a 204, and its next page's URL, or None.
+        """(the decoded answer, None for a 204; the next page's URL, or None).
         repo: the repo of a request whose URL names none.
         A 401 of the app's token renews it, and the request runs once more."""
         # Loaded at the first request: importers of this module stay off the network modules.
@@ -1075,7 +1076,7 @@ class Session:
         return Checks(pull.sha, (), "passed", workflows, until)
 
     def required_checks(self, repo, branch):
-        """A read that fails gives none."""
+        """The frozenset of checks required_reads found; a failed read adds none."""
         return self.required_reads(repo, branch)[0]
 
     def required_reads(self, repo, branch):
@@ -1095,7 +1096,7 @@ class Session:
 
     def settings(self, repo, unmanaged=False):
         """Reads only.
-        A fork's are FORK_SETTINGS alone, and an unmanaged repo's.
+        A fork and an unmanaged repo take FORK_SETTINGS alone.
         Raises HostError where the repo itself fails to read."""
         url = self.host.repo_url(repo)
         data = self.get(url)[0]
@@ -1182,10 +1183,10 @@ class Session:
 
     def apply(self, repo, changes):
         """Applies changes: the repo fields in one PATCH, each new ruleset by a POST,
-        each existing one by a PUT of it merged, the Actions workflow permissions by a PUT;
-        a failed one leaves the rest to run.
-        (a line per change made, a ruleset's naming its id; a line per change that failed,
-        with its error)."""
+        each existing one by a PUT of it merged, the Actions workflow permissions by a PUT.
+        A failed change leaves the rest to run.
+        Returns (a line per change made, a ruleset's naming its id;
+        a line per failed change with its error)."""
         done, failed = [], []
         fields = [change for change in changes if change.fields]
         if fields:
@@ -1296,14 +1297,14 @@ class Session:
         return self.heads[key]
 
     def edit_body(self, repo, number, edit, claim=False):
-        """Writes edit(body) where it differs beyond line endings and trailing whitespace,
+        """Writes edit(body) unless it changes the body only in line endings or trailing whitespace,
         then checks the write against the edit history:
-        a peer's body written between the read and the write takes edit and is written again,
-        at most WRITES writes in all, past which a warning names the item;
-        where edit refuses, the peer's body is written back (write_back) and the error raised.
-        With the agents' app, refuses a write of a body another bot owns with tracking.Owned;
-        claim, the write of an Owner line, passes it.
-        Whether it wrote."""
+        a peer's body written in between takes edit and is written again,
+        at most WRITES writes in all, past which a warning names the item.
+        Where edit refuses, the peer's body is written back and the error raised.
+        With the agents' app, a body another bot owns raises tracking.Owned;
+        claim, the write of an Owner line, passes.
+        Returns whether it wrote."""
         from epicycle import tracking
         url = self.host.item_url(repo, number)
         item = self.host.details(repo, self.get(url)[0], None)
@@ -1551,7 +1552,7 @@ class Session:
         return data["full_name"]
 
     def make_fork(self, upstream):
-        """(owner/repo, whether the host made it now) of the token's user's fork of upstream.
+        """(owner/repo, whether the host made it now) of the token user's fork of upstream.
         An answer naming the fork's parent is kept as the fork's answer."""
         url = self.host.forks_url(upstream)
         asked = self.now
@@ -1608,7 +1609,7 @@ class Session:
     def trusted(self, repo, author):
         """Whether author is of the core trust level in repo.
         Where the host refuses the permission read to a token without push access, or answers 404,
-        the user and the token's own login alone are core."""
+        only the user and the token's login are core."""
         key = (repo.lower(), author.lower())
         if key not in self.permissions:
             self.permissions[key] = self.judged(repo, author)
@@ -1638,7 +1639,7 @@ class Session:
         return self.host.writes(data) or name == self.own_login() or name == (self.user or "").lower()
 
     def unpushed(self, repo, error):
-        """A 403 naming a rate limit is none, with or without rate-limit headers."""
+        """False for a 403 naming a rate limit, with or without rate-limit headers."""
         if error.status != 403 or not self.host.refused(error.status, error.headers) \
                 or self.host.rate_limit(error.detail):
             return False

@@ -1,7 +1,10 @@
 """tests/run-tests on fixture suites from tests/fixtures/run-tests/."""
 
+import importlib.machinery
+import importlib.util
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -64,6 +67,25 @@ class Turn(unittest.TestCase):
                 continue
             held.append((seen.st_dev, seen.st_ino) == (target.st_dev, target.st_ino))
         self.assertIn(True, held)
+"""
+
+
+SLOW_SUITE = """import time
+import unittest
+
+
+class Slow(unittest.TestCase):
+    def test_sleeps_a_while(self):
+        time.sleep(0.06)
+
+    def test_sleeps_a_little_longer(self):
+        time.sleep(0.25)
+
+    def test_sleeps_longest(self):
+        time.sleep(0.6)
+
+    def test_returns_at_once(self):
+        pass
 """
 
 
@@ -230,6 +252,58 @@ class RunTestsTest(unittest.TestCase):
         with self.assertRaises(ProcessLookupError):
             os.kill(job, 0)
         self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def slowest(self, result):
+        """Returns the (seconds, module) of each line the run printed for --durations."""
+        return [(float(m.group(1)), m.group(2)) for m in
+                (re.match(r" *(\d+\.\d+) s  (\w+)  ", line) for line in result.stdout.splitlines()) if m]
+
+    @unittest.skipIf(sys.version_info < (3, 12), "unittest --durations needs Python 3.12")
+    def test_run_tests_durations_prints_the_slowest_tests_with_their_seconds_and_modules(self):
+        (self.suite / "test_slow.py").write_text(SLOW_SUITE)
+        result = self.run_tests(None, "--durations", "3")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = result.stdout.splitlines()
+        shown = self.slowest(result)
+        self.assertEqual(len(shown), 3, result.stdout)
+        self.assertEqual(shown, sorted(shown, reverse=True))
+        self.assertEqual({module for _, module in shown}, {"test_slow"})
+        self.assertIn("test_slow.Slow.test_sleeps_longest", lines[1])
+        self.assertRegex(lines[-1], r"^ran 4 tests, 0 skipped, in .*: OK$")
+        self.assertEqual(len(lines), 5, result.stdout)
+
+    @unittest.skipIf(sys.version_info < (3, 12), "unittest --durations needs Python 3.12")
+    def test_run_tests_durations_0_prints_each_test_that_took_a_millisecond_or_more(self):
+        (self.suite / "test_slow.py").write_text(SLOW_SUITE)
+        result = self.run_tests(None, "--durations", "0", "test_slow")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        shown = self.slowest(result)
+        self.assertEqual([module for _, module in shown], ["test_slow"] * 3, result.stdout)
+        self.assertTrue(all(seconds >= 0.05 for seconds, _ in shown), result.stdout)
+        self.assertIn("test_sleeps_a_while", result.stdout)
+
+    def test_run_tests_without_durations_prints_no_tests_seconds(self):
+        result = self.run_tests("passing")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.slowest(result), [])
+        self.assertNotIn("Slowest", result.stdout)
+
+    def test_the_durations_version_check_refuses_python_3_11_in_one_line_naming_3_12_and_passes_3_12(self):
+        loader = importlib.machinery.SourceFileLoader("run_tests_module", str(RUNNER))
+        module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(module)
+        refusal = module.durations_refusal((3, 11, 9))
+        self.assertEqual(len(refusal.splitlines()), 1)
+        self.assertIn("3.12", refusal)
+        self.assertIsNone(module.durations_refusal((3, 12, 0)))
+
+    def test_run_tests_durations_given_no_number_prints_its_usage_and_exits_2(self):
+        for args in (("--durations",), ("--durations", "many"), ("--durations", "test_small")):
+            with self.subTest(args=args):
+                result = self.run_tests("passing", *args)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertRegex(result.stderr, r"^usage: tests/run-tests \[--durations <n>\]")
+                self.assertEqual(self.log.read_text(), "")
 
     def test_run_tests_refuses_a_run_that_discovers_no_tests(self):
         result = self.run_tests("empty")

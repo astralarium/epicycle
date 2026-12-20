@@ -1,4 +1,4 @@
-"""epc install in a task worktree of a repo new to the kit, landed through epc task finish."""
+"""epc install in a task worktree of a repo new to the kit, finished through epc task finish."""
 
 import json
 import shutil
