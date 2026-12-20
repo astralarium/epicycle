@@ -24,7 +24,7 @@ if __name__ == "__main__" and (not sys.argv[1:] or sys.argv[1:2] in (["guard"], 
                               and sys.argv[2:] in (["-h"], ["--help"])):
     from epicycle import cli
     if sys.argv[1:]:
-        cli.parser().parse_args(sys.argv[1:])  # prints the command's help, exits 0
+        cli.parser().parse_args([sys.argv[1], "-h"])  # prints the command's help, exits 0
     print(cli.rows(cli.parser()))
     sys.exit(0)
 
@@ -111,7 +111,7 @@ from epicycle.check import words  # noqa: E402
 
 RELEASE = launcher.RELEASE
 COMMIT = launcher.COMMIT
-PIN_COMMIT = kit_config.PIN[1]
+PIN_COMMIT = kit_config.COMMIT.name
 MARKER_TEXT = "<!-- epicycle:"
 CONVERT = launcher.CONVERT
 INSTALLER = "bin/epc"
@@ -968,7 +968,7 @@ READ_ONLY = ("doctor", "watch", "worktree list", "task view", "pr view", "issue 
              "agent env", "check")
 
 
-def main() -> None:
+def main() -> int:
     from epicycle import cli
     parser = cli.parser()
     args = parser.parse_args()

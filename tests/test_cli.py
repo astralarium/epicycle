@@ -46,13 +46,18 @@ class HelpTest(unittest.TestCase):
                 self.assertIn(rows, run.stdout)
 
     def test_h_and_help_of_a_command_a_group_guard_hook_and_lock_exit_0_printing_a_usage_line(self):
-        for words, options in ((["task", "finish"], ("-h", "--help")), (["task"], ("-h", "--help")),
-                               (["guard"], ("-h", "--help")), (["hook"], ("-h", "--help")), (["lock"], ("-h",))):
-            for option in options:
+        for words in (["task", "finish"], ["task"], ["guard"], ["hook"], ["lock"]):
+            for option in ("-h", "--help"):
                 with self.subTest(command=words, option=option):
                     run = epc(*words, option)
                     self.assertEqual(run.returncode, 0, run.stderr)
                     self.assertTrue(run.stdout.startswith(f"usage: epc {' '.join(words)} "), run.stdout)
+
+    def test_a_help_row_wraps_at_100_columns_keeping_each_backticked_span_on_one_line(self):
+        text = cli.row("  NAME  ", "word " * 17 + "x `epc agent env` and more words after it")
+        self.assertTrue(all(len(line) <= 100 for line in text.splitlines()), text)
+        self.assertTrue(any("`epc agent env`" in line for line in text.splitlines()), text)
+        self.assertNotIn("\0", text)
 
     def test_a_command_defined_with_a_blank_summary_or_description_fails_the_parsers_build(self):
         commands = argparse.ArgumentParser(prog="epc").add_subparsers(parser_class=cli.Parser)

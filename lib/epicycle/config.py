@@ -111,11 +111,9 @@ CHECKOUT = Field("checkout", "commands run from a checkout's root", OPTIONAL, (
 COMMAND_FIELDS = (CHECK, CHECKOUT)
 
 # A checkout's `epicycle.json`.
-CHECKOUT_FIELDS = (
-    Field("version", "the pinned release; install writes it", PINNED),
-    Field("commit", "the pinned release's commit; install writes it", PINNED),
-    *COMMAND_FIELDS,
-)
+VERSION = Field("version", "the pinned release; install writes it", PINNED)
+COMMIT = Field("commit", "the pinned release's commit; install writes it", PINNED)
+CHECKOUT_FIELDS = (VERSION, COMMIT, *COMMAND_FIELDS)
 
 REMOTES = Field("remotes", "remote name -> URL", fields=(
     Field("origin", "the repo's URL"),
@@ -128,10 +126,9 @@ REPO_FIELDS = (
           command=True),
     Field(CHECKOUT.name, "as a checkout's, for a repo without `epicycle.json`", OPTIONAL, CHECKOUT.fields),
 )
-AGENT_FIELDS = (
-    Field("app", "the app ID, a positive integer"),
-    Field("key", "the path to the app's key"),
-)
+APP = Field("app", "the app ID, a positive integer")
+KEY = Field("key", "the path to the app's key")
+AGENT_FIELDS = (APP, KEY)
 MODELS = Field("models", "harness -> size -> model name or alias at launch; overrides the kit's tables",
                OPTIONAL, (
     Field("<harness>", "the harness's model sizes", OPTIONAL, (
@@ -290,7 +287,7 @@ def agent_problems(entry: object, prefix: str = "agent.") -> list[str]:
         value = entry.get(field.name)
         if value is None:
             out.append(f"{prefix}{field.name} is required: {AGENT_SHAPE}")
-        elif field.name == "app":
+        elif field is APP:
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 out.append(f"{prefix}app must be the app's ID, a positive integer")
         else:

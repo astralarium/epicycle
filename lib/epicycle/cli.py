@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from textwrap import fill
 from typing import Any
@@ -262,8 +263,9 @@ def field_rows(fields: tuple[config.Field, ...], depth: int = 0) -> list[tuple[s
 
 
 def row(head: str, text: str) -> str:
-    """head, then text wrapped to 100 columns under the head's width."""
-    return fill(text, 100, initial_indent=head, subsequent_indent=" " * len(head))
+    """head, then text wrapped to 100 columns under the head's width, each `…` span on one line."""
+    whole = re.sub(r"`[^`]*`", lambda span: span.group().replace(" ", "\0"), text)
+    return fill(whole, 100, initial_indent=head, subsequent_indent=" " * len(head)).replace("\0", " ")
 
 
 def field_table(title: str, fields: tuple[config.Field, ...]) -> str:
