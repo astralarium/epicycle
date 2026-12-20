@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from textwrap import fill
 from typing import Any
 from typing import Optional
 
@@ -28,7 +29,7 @@ It refuses empty stdin and stale answers, naming --plan.
 Like --end, it refuses a missing Python 3.9+, gh login or agents' app.
 It refuses an adopted repo outside the app's installation.
 Each mode stops at a repo with several open adoption issues,
-an adoption issue GitHub leaves unread,
+a repo GitHub leaves unread,
 or an open adoption issue in a repo it converts or adds by URL.
 --end refuses a repo whose PR merged and a repo with no open adoption issue."""
 INIT = """Build an empty workspace pinned at the newest release."""
@@ -37,7 +38,7 @@ A rerun keeps them."""
 CONVERT = """Convert the checkout holding a path in place, or gather several into --dir."""
 REPO_ADD = """Clone each repo to `main/<name>` and list it in the workspace.
 --fork makes the user's fork where none exists,
-waits up to five minutes for GitHub to serve each fork and turn its issues on,
+waits up to five minutes for GitHub to serve each fork, then turns its issues on,
 all with the user's token.
 A new fork starts with its Actions off: epc prints where to turn them on.
 Where the agents' app's installation leaves a fork out, epc prints the app's install page.
@@ -45,7 +46,7 @@ The user runs --fork; the guard blocks agents."""
 SYNC = """Clone missing repos, sync each fork's default branch with its upstream's on the host,
 fast-forward each primary checkout,
 remove merged feature folders and refresh their epics' lists and status, closing or reopening each.
-A refused sync prints one note.
+A fork's refused sync prints one note.
 Sync writes nothing else on the host: it names each task line, PR, base, issue,
 assignment or epic list that differs, with its fix.
 A primary checkout's marked block that differs from the pinned kit's fails, naming the fix."""
@@ -91,7 +92,7 @@ TASK_UNBLOCK = """Clear the task's `Blocked by` line."""
 TASK_START = """Add `.tasks/<branch folder>/<repo>-<n>.<k>/<repo>` on `task/<branch>/<repo>-<n>.<k>`
 from the head of the branch its issue's title names, its line In progress.
 A Planned task waits until each task its section's `- **Waits for**:` names has a checked line
-and its feature branch holds each one's work, as its stack's branches do.
+and its feature branch holds each one's work, where a branch of its stack holds it.
 With the agents' app, start refuses a feature whose Owner line names another bot
 and a task In progress whose task branch the workspace lacks.
 A patch's `<repo>#0.1` takes its <branch>."""
@@ -106,7 +107,7 @@ or a refused push keeps every branch and the task folder.
 With the agents' app, the commit's author is its bot
 and a push to github.com carries its token over HTTPS.
 In an agent session (EPICYCLE_AGENT) without the app,
-finish commits locally, waits on the push and host steps, and exits 1.
+finish commits locally, leaves the push and host steps for a rerun, and exits 1.
 A patch's `<repo>#0.1` takes its <branch>.
 The first finish opens the PR with --file's sections, as pr body writes them,
 and --epic's Epic line."""
@@ -194,7 +195,7 @@ Takes --epic, with --before, or --backlog.
 A move to the backlog or another epic
 refuses while a feature outside that epic has a Base naming this one, naming that feature's move,
 its Base then the default branch.
-Each feature after the one its Base names stays.
+A move keeps each feature after the feature its Base names.
 The move refuses a local worktree or an open PR where the Base or the epic changes."""
 PLAN_CANCEL = """Make --backlog's edits, comment the reason,
 drop the feature's local worktrees and branch and close it as not planned.
@@ -207,7 +208,7 @@ once all merged."""
 AGENT_SETUP = """Create the agents' app on the user's GitHub account through GitHub's manifest flow in the browser:
 <user>-epicycle, or <user>-epicycle-<name> for another workspace or a cloud environment.
 The key goes to $XDG_CONFIG_HOME/epicycle/<slug>.pem, mode 600, in a folder of mode 700.
-Where no app exists, agent.json names the app;
+Where no agent.json exists, setup writes it, naming the app;
 else setup prints its ID and key path for a workspace's agent field or the cloud secrets.
 Setup opens the app's install page last: install the app on the workspace's repos.
 The user runs it; the guard blocks agents."""
@@ -235,7 +236,7 @@ Check refuses outside a git checkout, and in one outside a workspace with no epi
 HOOK = """Run the kit's git hook; the hook shims call it."""
 GUARD = """Judge an agent's command from its pre-command hook, read from the PreToolUse payload
 on stdin or given with --cwd: exit 0 allows it, 2 blocks it with the reason on stderr.
-With --cwd, <command> is one quoted argument; split words block.
+With --cwd, pass `-- <command>`, the command one quoted argument; split words block.
 A command's target is a literal cd, pushd or git -C ahead of it, else the session's directory.
 A target outside every workspace passes, except a linked worktree of a workspace's repo;
 an unresolved target is guarded.
@@ -247,29 +248,36 @@ def field_label(field: config.Field) -> str:
     if field.name.startswith("<") or field.need == config.REQUIRED:
         return field.name
     if field.need == config.PINNED:
-        return f"{field.name} (pinned: required once `epc install` has run)"
+        return f"{field.name} (pinned)"
     return f"[{field.name}]"
 
 
 def field_rows(fields: tuple[config.Field, ...], depth: int = 0) -> list[tuple[str, str]]:
     rows: list[tuple[str, str]] = []
     for field in fields:
-        rows.append(("  " * (depth + 1) + field_label(field), field.help))
+        label = field_label(field) + (f": {', '.join(field.names)}" if field.names else "")
+        rows.append(("  " * (depth + 1) + label, field.help))
         rows += field_rows(field.fields, depth + 1)
     return rows
+
+
+def row(head: str, text: str) -> str:
+    """head, then text wrapped to 100 columns under the head's width."""
+    return fill(text, 100, initial_indent=head, subsequent_indent=" " * len(head))
 
 
 def field_table(title: str, fields: tuple[config.Field, ...]) -> str:
     table = field_rows(fields)
     width = max(len(label) for label, _ in table)
-    return "\n".join([title, *(f"{label:<{width}}  {help}" for label, help in table)])
+    return "\n".join([title, *(row(f"{label:<{width}}  ", help) for label, help in table)])
 
 
 def environment_table() -> str:
     listed = [variable for variable in environment.VARIABLES if variable.listed]
     width = max(len(variable.name) for variable in listed)
     return "\n".join(["Environment:", *(
-        f"  {variable.name:<{width}}  {variable.help}" + (f" (default {variable.default})" if variable.default else "")
+        row(f"  {variable.name:<{width}}  ",
+            variable.help + (f"; default: {variable.default}" if variable.default else ""))
         for variable in listed)])
 
 
@@ -279,7 +287,8 @@ A <task> is `<repo>#<n>.<k>`: task `<k>` of the repo's feature issue `<n>`.
 A <version> is a release, a tag vMAJOR.MINOR.PATCH with its notes; 1.2.3 means v1.2.3.
 In a workspace, epc runs its pinned release from `.epicycle/<version>/`.
 Commands that change a workspace need git @git@+.""",
-    field_table("A checkout's `epicycle.json`, at its root ([optional]; other fields are refused):",
+    field_table("A checkout's `epicycle.json`, at its root ([optional]; other fields are refused):\n"
+                "(pinned) fields are required once `epc install` has run.",
                 config.CHECKOUT_FIELDS),
     field_table("The workspace's `epicycle.json`, in its folder:", config.WORKSPACE_FIELDS),
     environment_table(),
@@ -457,7 +466,7 @@ def parser() -> Root:
                      help="a repo to check; repeat or comma-separate; default: each repo of the feature")
     add_command(actions, "remove", "Remove a worktree", WORKTREE_REMOVE).argument(
         "names", nargs="+", metavar="<branch>|<task>",
-        help="a feature branch, or a patch's task and its branch")
+        help="feature branches, or a task and, for a patch's task, its branch")
     add_command(actions, "list", "List features and their state", WORKTREE_LIST)
     actions = add_group(top, "task", "Tasks of a feature issue")
     task_help = "the task, `<repo>#<n>.<k>`"
@@ -478,7 +487,8 @@ def parser() -> Root:
         "task", metavar="<task>", help=task_help)
     command = add_command(actions, "start", "Start a task worktree", TASK_START)
     command.argument("task", metavar="<task>", help=task_help)
-    command.argument("branch", nargs="?", metavar="<branch>", help=branch_help)
+    command.argument("branch", nargs="?", metavar="<branch>",
+                     help="the feature branch, checked against the issue's title")
     command.argument("--take", action="store_true",
                      help="start from the branch's head, leaving the task's line")
     command = add_command(actions, "finish", "Commit a task to the feature", TASK_FINISH)
@@ -573,7 +583,8 @@ def parser() -> Root:
     command = add_command(top, "check", "Run the checkout's check in the check turn", CHECK)
     command.argument("--merge", action="store_true", help="run check.merge in place of check.commit")
     add_command(top, "lock", "Run a command in the machine's check turn", launcher.LOCK_DESCRIPTION,
-                usage=launcher.LOCK_SYNOPSIS)
+                usage=launcher.LOCK_SYNOPSIS, add_help=False).argument(
+        "-h", action="help", help="print this usage and run no command")
     command = add_command(top, "hook", "Run a git hook", HOOK)
     command.argument("name", metavar="<name>", help="the hook's name")
     command.argument("arguments", nargs="*", metavar="<git's arguments>", help="the arguments git passes the hook")

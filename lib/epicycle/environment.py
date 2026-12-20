@@ -41,7 +41,8 @@ TURN = Variable("EPICYCLE_TURN",
                 "set by epc in a check turn's command as `<pid>:<check>`; a command in a turn runs at once")
 INSTALLER = Variable("EPICYCLE_INSTALLER",
                      "set by epc to 1 in the installer's children, which hand off to no other installer")
-SETUP = Variable("EPICYCLE_SETUP", "set by epc to 1 in a checkout's setup command")
+SETUP = Variable("EPICYCLE_SETUP",
+                 "set by epc to 1 in the epc and git commands `epc setup` runs; mutes the no-check warning")
 CLAUDECODE = Variable("CLAUDECODE", "set by Claude Code in its session; read by setup's restart step "
                       "and `epc agent env`")
 CLAUDE_CODE_ENTRYPOINT = Variable("CLAUDE_CODE_ENTRYPOINT", "set by Claude Code in its session; "

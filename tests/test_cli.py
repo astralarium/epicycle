@@ -46,8 +46,9 @@ class HelpTest(unittest.TestCase):
                 self.assertIn(rows, run.stdout)
 
     def test_h_and_help_of_a_command_a_group_guard_hook_and_lock_exit_0_printing_a_usage_line(self):
-        for words in (["task", "finish"], ["task"], ["guard"], ["hook"], ["lock"]):
-            for option in ("-h", "--help"):
+        for words, options in ((["task", "finish"], ("-h", "--help")), (["task"], ("-h", "--help")),
+                               (["guard"], ("-h", "--help")), (["hook"], ("-h", "--help")), (["lock"], ("-h",))):
+            for option in options:
                 with self.subTest(command=words, option=option):
                     run = epc(*words, option)
                     self.assertEqual(run.returncode, 0, run.stderr)

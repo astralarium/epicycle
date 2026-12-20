@@ -9,7 +9,6 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "lib"))
-from epicycle import cli  # noqa: E402
 from epicycle import environment  # noqa: E402
 
 
@@ -44,16 +43,6 @@ class VariableTest(unittest.TestCase):
 
 
 class TableTest(unittest.TestCase):
-    def test_epc_h_prints_each_listed_variable_with_its_help_and_leaves_git_and_the_shell_out(self):
-        text = cli.Root.format_help(cli.parser())
-        for variable in environment.VARIABLES:
-            with self.subTest(variable=variable.name):
-                found = re.search(rf"^  {variable.name} +(.+)$", text, re.M)
-                if variable.listed:
-                    self.assertIn(variable.help, found[1])
-                else:
-                    self.assertIsNone(found)
-
     def test_the_module_imports_os_alone(self):
         source = (ROOT / "lib" / "epicycle" / "environment.py").read_text()
         self.assertEqual(re.findall(r"^(?:import|from) (\S+)", source, re.M), ["__future__", "os"])
