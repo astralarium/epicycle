@@ -417,6 +417,42 @@ class StateTest(PilotCase):
         self.assertEqual(run.status, 0)
         self.assertTrue(stopped.exists())
 
+    def test_epc_autopilot_passes_a_sigterm_that_arrives_as_the_step_starts_to_the_step(self):
+        self.advance(fetch=False)
+        started, stopped = self.ws / "started", self.ws / "stopped"
+        script = self.ws / "slow-epc"
+        script.write_text(f"#!/bin/sh\ntrap 'echo term > {stopped}; exit 0' TERM\necho up > {started}\n"
+                          "while :; do sleep 0.1; done\n")
+        script.chmod(0o755)
+        popen = subprocess.Popen
+
+        def start_then_terminate(*args, **kwargs):
+            proc = popen(*args, **kwargs)
+            if args[0][0] != str(script):
+                return proc
+            while not started.exists():
+                pass
+            os.kill(os.getpid(), signal.SIGTERM)
+            return proc
+
+        with mock.patch("subprocess.Popen", start_then_terminate):
+            run = self.pilot(epc=[str(script)])
+        self.assertEqual(run.status, 0)
+        self.assertTrue(stopped.exists())
+
+    def test_a_sigterm_after_a_step_failed_to_start_stops_the_autopilot(self):
+        self.advance(fetch=False)
+        pilots, execute = [], autopilot.Autopilot.execute
+
+        def recording(pilot, step):
+            pilots.append(pilot)
+            return execute(pilot, step)
+
+        with mock.patch.object(autopilot.Autopilot, "execute", recording), self.assertRaises(OSError):
+            self.pilot(epc=[str(self.ws / "missing-epc")])
+        with self.assertRaises(autopilot.Stop):
+            pilots[0].signalled(signal.SIGTERM, None)
+
     def test_epc_autopilot_outside_a_workspace_refuses_in_one_line(self):
         empty = Path(tempfile.mkdtemp(prefix="epicycle-")).resolve()
         self.addCleanup(subprocess.run, ["rm", "-rf", str(empty)])

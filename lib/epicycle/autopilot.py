@@ -65,7 +65,8 @@ class Autopilot:
     def __init__(self, ws, waiter, out, err, epc):
         self.ws, self.waiter, self.out, self.err, self.epc = ws, waiter, out, err, epc
         self.printed, self.tried, self.carry = {}, {}, []
-        self.mark = self.complaint = self.child = None
+        self.mark = self.complaint = self.child = self.pending = None
+        self.running = False
         self.first, self.noted, self.stale, self.stopping, self.polled = True, False, False, False, False
 
     @property
@@ -172,11 +173,16 @@ class Autopilot:
     def execute(self, step):
         command = step.command()
         self.tried[command], self.polled = step.held, False
-        proc = subprocess.Popen([*self.epc, *step.args], cwd=self.ws.root, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True)
-        self.child = proc
-        stdout, stderr = proc.communicate()
-        self.child = None
+        self.running, self.pending = True, None
+        try:
+            proc = subprocess.Popen([*self.epc, *step.args], cwd=self.ws.root, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True)
+            self.child = proc
+            if self.pending is not None:
+                proc.send_signal(self.pending)
+            stdout, stderr = proc.communicate()
+        finally:
+            self.child, self.running = None, False
         if self.stopping:
             raise Stop
         for line in stdout.splitlines():
@@ -193,10 +199,12 @@ class Autopilot:
 
     def signalled(self, number, frame):
         self.stopping = True
-        if self.child is not None and self.child.poll() is None:
-            self.child.send_signal(number)
-        else:
+        if not self.running:
             raise Stop
+        if self.child is None:
+            self.pending = number
+        elif self.child.poll() is None:
+            self.child.send_signal(number)
 
     def moved(self):
         return self.fingerprint() != self.mark
