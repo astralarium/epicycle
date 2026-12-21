@@ -84,7 +84,7 @@ The autopilot takes that PR's clean moves, with the check each merge runs:
 its base's new commits and the head of each ready PR ahead of it.
 A new feature takes its clean moves at its start:
 after `epc worktree add <n>`,
-run the first step `epc next` names for the branch, then `epc next` again, until it names none,
+run the first step `epc next` prints, then `epc next` again, until it prints none,
 before the first `epc task start`,
 so new work starts on its base and the head of each ready PR ahead of it.
 Once its first task starts it waits as a draft does.
