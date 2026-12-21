@@ -53,8 +53,8 @@ class Details:
     status: str = ""  # an issue's status, of STATUSES or past them; empty where the host gives none
     node: str = ""  # a PR's GraphQL node id; empty for an issue, or a PR read from the issues list
     association: str = ""  # the author's relation to the repo, the host's author_association: OWNER, NONE, …
-    # Whether a PR conflicts with its base, from its own read: None where the host has yet to judge it
-    # and in a list's entry.
+    # Whether a PR conflicts with its base, from its own read:
+    # None where the host has yet to judge it and in a list's entry.
     conflicts: object = field(default=None, compare=False)
 
     @property
@@ -649,7 +649,8 @@ class GitHub:
         return f"{self.api(repo)}/pulls/{number}/comments/{comment}/replies"
 
     def thread_root(self, data, comment):
-        """The id of the thread's first comment where data, a PR's review comments, holds comment; else None."""
+        """The id of the thread's first comment where data, a PR's review comments,
+        holds comment; else None."""
         found = next((entry for entry in data if entry.get("id") == comment), None)
         return None if found is None else found.get("in_reply_to_id") or comment
 
@@ -1486,7 +1487,8 @@ class Session:
         self.get(self.host.comments_url(repo, number), "POST", {"body": text})
 
     def review_thread(self, repo, number, comment):
-        """The id of the first comment of the thread of review comment `comment` of the PR; None where it holds none."""
+        """The id of the first comment of the thread of review comment `comment` of the PR;
+        None where it holds none."""
         return self.host.thread_root(self.pages(self.host.review_comments_url(repo, number)), comment)
 
     def reply_review(self, repo, number, thread, text):

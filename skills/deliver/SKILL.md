@@ -84,7 +84,8 @@ That PR takes the head of each ready PR ahead of it as a base move,
 and new work branches from that head.
 A ready PR is up to date with its base, so once it merges main's content equals its head:
 taking main then changes no file, and a check holds for every head whose content it checked.
-A ready PR that changes returns to draft through `epc pr draft <n>`, and the work after it takes the change as a base move.
+A ready PR that changes returns to draft through `epc pr draft <n>`,
+and the work after it takes the change as a base move.
 Before its PR is next, a feature merges a base move only
 where a task needs the base, its conflicts resolved,
 with a quick run of the touched tests beside the commit hook's `check.commit`.
@@ -253,6 +254,8 @@ then a fix review by an lg-size `reviewer` at medium effort.
 - In chat, hold questions until nothing else can move, then ask them together.
 - Answer each question among a PR's review comments where the user asked it,
   with `epc pr reply <n> <comment-id> <text>`; `epc pr view <n>` prints the ids.
+- A ready PR whose review requests changes returns to draft through `epc pr draft <n>`
+  before the fix work.
 - An item is a short line, each further line of its text a sub-bullet.
   A user-verified task runs the task loop; its check is an item,
   its sub-bullets what to try, where and what passes.
@@ -264,7 +267,7 @@ then a fix review by an lg-size `reviewer` at medium effort.
   then re-arm from the watch's last line, `since <time>`, over the epic's open PRs.
   The watch reports the checks of ready PRs alone,
   and names a PR conflicting with its base, draft or ready:
-  the PR takes its base as Deferred checks sets, and before `epc pr ready`.
+  the PR takes its base as Deferred checks sets, and does so before `epc pr ready`.
   A harness without a working watch keeps the reads of Resuming
   and runs `epc sync` after a merge it reads.
 - A decision put to the user, in planning or on a design question mid-session,

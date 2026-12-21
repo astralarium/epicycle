@@ -599,6 +599,11 @@ sys.exit(answer["status"])
         if pull is not None:
             pull.update({name: value for name, value in fields.items() if name in pull}, updated_at=time)
 
+    def judge(self, repo, number, mergeable):
+        """Sets the PR's mergeable on its own read alone, as the host does:
+        no list entry holds it and updated_at stays."""
+        self.pulls[repo][number]["mergeable"] = mergeable
+
     def record(self, repo, number, body, time, editor):
         """Records editor's body edit at time.
         The first also records the original body, by its author, as GitHub does.

@@ -230,8 +230,10 @@ class Watch:
             for details in target.start.values():
                 if details.kind == "pr" and details.state in ("open", "draft"):
                     target.latest[details.number] = details
+                    found = session.checks(target.repo, details)
                     target.checks[details.number] = self.settle(
-                        details, session.checks(target.repo, details), None, upper, lines, self.given)
+                        details, found, None, upper, lines, self.given,
+                        readied=self.readied(details, found))
         for target, stamped, _ in listed:
             for details, _ in sorted(stamped, key=lambda pair: pair[0].number):
                 if target.scoped(details):
@@ -240,6 +242,13 @@ class Watch:
                     lines += self.handoff(details, upper)
         self.window = upper
         return lines
+
+    def readied(self, details, checks):
+        """Whether a ready PR holding failed checks turned ready from --since on."""
+        if not self.given or details.state != "open" or checks.verdict != "failed":
+            return False
+        return any(event.kind == "ready_for_review" and self.given <= event.time
+                   for event in self.session.events(details.repo, details.number))
 
     def completed(self, details):
         if details.kind != "pr":
@@ -394,14 +403,26 @@ class Watch:
     def own(self, writer):
         return writer is not None and self.bot is not None and writer.lower() == self.bot
 
-    def settle(self, details, checks, before, upper, lines, lower=None, was=None):
+    def settle(self, details, checks, before, upper, lines, lower=None, was=None, readied=False):
         """checks as kept: a finish dated at or after upper stays pending, for the next lists.
         Appends the line of a ready PR's checks that finished since before, or at or after lower,
-        or that failed before a draft PR (was) turned ready."""
+        or that failed before a draft PR (was) turned ready, or whose PR turned ready since lower
+        (readied).
+        A head without runs that the host judged keeps its verdict while the host judges it anew,
+        and prints a line where a later judgement differs from it,
+        none where its date precedes the --since given."""
+        judged = before is not None and not before.runs and not checks.runs and before.head == checks.head
+        if checks.verdict == "pending" and judged and before.verdict in ("conflicting", "passed"):
+            return before
         if checks.verdict == "pending" or checks.finished >= upper:
             return replace(checks, verdict="pending")
         finished = before is not None and (before.verdict == "pending" or before.head != checks.head)
-        turned = before is not None and was is not None and was.state == "draft" and checks.verdict == "failed"
+        if judged and before.verdict in ("conflicting", "passed"):
+            finished = checks.verdict != before.verdict
+        if judged and self.given and checks.finished < self.given:
+            finished = False
+        turned = readied or (before is not None and was is not None and was.state == "draft"
+                             and checks.verdict == "failed")
         since = lower is not None and checks.finished >= lower
         shown = details.state == "open" or checks.verdict == "conflicting"
         if shown and (finished or turned or since) and self.counted(details, checks):
@@ -437,7 +458,7 @@ class Watch:
         text = f"conflicts with {details.base}"
         if not named:
             return text
-        merge = f"`epc worktree merge {details.head}`"
+        merge = items.merge_command(details, self.cwd)
         if details.state == "open":
             return f"{text}; run `epc pr draft {items.fix_item(details, self.cwd)}`, then {merge}"
         return f"{text}; run {merge}"

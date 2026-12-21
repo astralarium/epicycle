@@ -1,4 +1,4 @@
-"""epc pr and issue commands: view, needs, decide, body and ready."""
+"""epc pr and issue commands: view, needs, decide, body, ready, reply and draft."""
 
 import datetime
 import re
@@ -90,7 +90,8 @@ def heading(part, trust, shown=False):
 
 
 def threaded(parts):
-    """parts with each reply after the last part of its thread, where the thread's first comment is among them."""
+    """parts with each reply after the last part of its thread,
+    where the thread's first comment is among them."""
     firsts = {part.id for part in parts if part.id and not part.reply_to}
     replies = {}
     for part in parts:
@@ -230,6 +231,18 @@ def fix_item(details, cwd):
     if len(served) == 1 and served[0].lower() == details.repo.lower():
         return tracking.fix_item(ws, details)
     return details.reference
+
+
+def merge_command(details, cwd):
+    """The `epc worktree merge` of details' head, with --repo in a workspace of several repos."""
+    from epicycle import tracking
+    root = layout.find_workspace(Path(cwd))
+    ws = config.load_workspace(root) if root is not None else None
+    named = []
+    if ws and len(ws.repos) > 1:
+        named = [name for name in ws.repos if (tracking.served(ws, name)[1] or "").lower() == details.repo.lower()]
+        named = ["--repo", named[0]] if named else []
+    return "`" + shlex.join(["epc", "worktree", "merge", details.head, *named]) + "`"
 
 
 def opened(session, kind, repo, number, command, cwd, on_pr=None, usage=None):
@@ -582,8 +595,8 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
         failed = [run for run in checks.runs if run.result in provider.FAILED]
         if failed:
             held.append(f"checks failed: {provider.listed(failed)}")
-        if details.conflicts:
-            held.append(f"conflicts with {details.base}: run `epc worktree merge {details.head}`")
+        if details.conflicts or checks.verdict == "conflicting":
+            held.append(f"conflicts with {details.base}: run {merge_command(details, cwd)}")
         if held:
             again = shlex.join(["epc", "pr", "ready", item, *(["-R", repo_option] if repo_option else [])])
             raise Failure(f"{details.reference} stays as it is: {'; '.join(held)}; run `{again}` "
@@ -659,7 +672,8 @@ def approves(pull, user):
 
 
 def feature_of(session, pull):
-    """The feature issue of pull: the one its Closes or Feature line names, else its branch's in its repo;
+    """The feature issue of pull: the one its Closes or Feature line names,
+    else its branch's in its repo;
     None for a patch's PR."""
     from epicycle import membership
     from epicycle import tracking
@@ -703,8 +717,10 @@ def draft(item, repo_option=None, cwd=".", out=sys.stdout):
     """Returns the open PR named item to draft.
     Refuses a PR that is merged or closed, opened outside the core trust level,
     or whose body fails tracking.owned_body; a draft PR passes unchanged.
-    Ends Needs attention with body.EMPTY_NEEDS, keeping its items; unassigns the user and removes
-    the user's review request; turns the feature issue's status to In progress, as a patch's PR has none.
+    Ends Needs attention with body.EMPTY_NEEDS, keeping its items;
+    unassigns the user and removes the user's review request;
+    turns the feature issue's status to In progress, best effort: a refused write prints one line.
+    A patch's PR has no feature issue.
     Leaves the epic's lists alone.
     Returns the PR to draft last, so a failed write leaves it ready and a rerun redoes the rest."""
     host, repo, number = resolve(item, repo_option, cwd)
@@ -739,8 +755,12 @@ def draft(item, repo_option=None, cwd=".", out=sys.stdout):
             if user.lower() in (login.lower() for login in session.requested_reviewers(repo, number)):
                 session.unrequest_review(repo, number, user)
                 print(f"{details.reference} removed the review request of {user}", file=out)
-        if feature is not None and feature.state == "open" and session.set_status(feature, "In progress"):
-            print(f"{feature.reference} In progress", file=out)
+        if feature is not None and feature.state == "open" and feature.status in provider.STATUSES:
+            try:
+                if session.set_status(feature, "In progress"):
+                    print(f"{feature.reference} In progress", file=out)
+            except provider.HostError as error:
+                print(f"{feature.reference} left its status as it was: {error}", file=out)
         prefixed = session.to_draft(details)
         print(f"{details.reference} returned to draft" + (f", its title opening with {provider.DRAFT_PREFIX.strip()}"
                                                            if prefixed else ""), file=out)

@@ -279,7 +279,7 @@ class WatchTest(unittest.TestCase):
         self.host.check_run(REPO, sha, "build", status="in_progress")
         self.assertWaits(lambda: self.host.check_run(REPO, sha, "build", conclusion="failure"), prs=(f"{REPO}#3",))
 
-    def test_epc_watch_prints_the_checks_that_finish_after_their_pr_turned_ready_while_they_ran(self):
+    def test_epc_watch_prints_checks_finishing_after_their_pr_was_ready_before_the_watch(self):
         self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
         sha = f"{3:040x}"
         self.host.check_run(REPO, sha, "build", status="in_progress")
@@ -287,7 +287,7 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.changes(lambda: self.host.check_run(REPO, sha, "build")),
                          ["owner/repo#3 pr open: checks passed (build success)"])
 
-    def test_epc_watch_prints_the_checks_that_finish_after_their_pr_turns_ready_during_the_watch(self):
+    def test_epc_watch_prints_checks_finishing_after_their_pr_turns_ready_during_the_watch(self):
         self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
         sha = f"{3:040x}"
         self.host.check_run(REPO, sha, "build", status="in_progress")
@@ -303,12 +303,12 @@ class WatchTest(unittest.TestCase):
                          ["owner/repo#3 pr open: ready", "owner/repo#3 pr open: checks failed (build failure); "
                                                           "run `epc pr draft 3`"])
 
-    def test_epc_watch_prints_no_checks_line_for_a_pr_that_turns_ready_holding_passed_checks(self):
+    def test_epc_watch_prints_no_line_for_a_pr_turning_ready_with_passed_checks(self):
         self.host.pull(REPO, 3, "alice", draft=True, created=at(-60))
         self.host.check_run(REPO, f"{3:040x}", "build", time=at(-50))
         self.assertEqual(self.changes(lambda: self.host.edit(REPO, 3, draft=False)), ["owner/repo#3 pr open: ready"])
 
-    def test_epc_watch_since_prints_the_checks_a_ready_pr_finished_since_and_none_of_a_draft_prs(self):
+    def test_epc_watch_since_prints_a_ready_prs_checks_alone(self):
         self.host.pull(REPO, 3, "alice", created=at(-120))
         self.host.pull(REPO, 4, "alice", draft=True, created=at(-120))
         for number in (3, 4):
@@ -398,12 +398,19 @@ class WatchTest(unittest.TestCase):
                          workflows=["ci.yml"])
 
     def judge(self, number, mergeable=False):
-        return lambda: self.host.edit(REPO, number, mergeable=mergeable)
+        return lambda: self.host.judge(REPO, number, mergeable)
 
     def test_epc_watch_names_the_merge_for_a_conflicting_draft_pr(self):
         self.conflicted(3, draft=True, head="feat/x")
         self.assertEqual(self.changes(self.judge(3)),
                          ["owner/repo#3 pr draft: conflicts with main; run `epc worktree merge feat/x`"])
+
+    def recompute(self, number, mergeable):
+        """The host recomputes mergeable after a base move, which stamps the PR."""
+        def step():
+            self.host.judge(REPO, number, mergeable)
+            self.host.edit(REPO, number, body=f"A body {self.host.now}.")
+        return step
 
     def test_epc_watch_names_the_draft_then_the_merge_for_a_conflicting_ready_pr(self):
         self.conflicted(3, head="feat/x")
@@ -422,6 +429,52 @@ class WatchTest(unittest.TestCase):
         self.assertWaits(lambda: None, lambda: None)
         self.assertGreaterEqual(self.host.requests.count(f"/repos/{REPO}/pulls/3"), 3)
         self.assertEqual(len(self.changes(lambda: None, lambda: None, self.judge(3))), 1)
+
+    def test_epc_watch_prints_a_judged_conflict_once_when_mergeable_reads_null_again(self):
+        self.conflicted(3, draft=True, head="feat/x")
+        self.assertEqual(len(self.changes(self.judge(3))), 1)
+        self.assertWaits(self.recompute(3, None), self.recompute(3, False), since=at(1))
+
+    def test_epc_watch_prints_the_conflict_of_a_head_judged_clean_when_the_host_judges_it_false(self):
+        self.conflicted(3, created=-120, committed=-60)
+        self.host.judge(REPO, 3, True)
+        lines = self.changes(self.recompute(3, None), self.recompute(3, False))
+        self.assertEqual(lines, ["owner/repo#3 pr open: conflicts with main; "
+                                 "run `epc pr draft 3`, then `epc worktree merge feature`"])
+
+    def test_epc_watch_prints_checks_passed_when_a_conflicting_head_is_judged_clean_on_the_same_head(self):
+        self.conflicted(3, created=-120, committed=-60)
+        self.host.judge(REPO, 3, False)
+        lines = self.changes(self.recompute(3, None), self.recompute(3, True))
+        self.assertEqual(len(lines), 1)
+        self.assertIn("checks passed", lines[0])
+
+    def test_epc_watch_since_prints_no_line_for_a_head_judged_before_since(self):
+        self.conflicted(3, created=-120, committed=-60)
+        self.assertWaits(self.judge(3, None), self.judge(3, True), since=at(-5), polls=1)
+
+    def test_epc_watch_since_prints_the_failed_checks_of_a_pr_that_turned_ready_since_then(self):
+        self.host.pull(REPO, 3, "alice", created=at(-120))
+        self.host.check_run(REPO, f"{3:040x}", "build", conclusion="failure", time=at(-30))
+        self.host.event(REPO, 3, "ready_for_review", at(-20))
+        status, lines, err = self.watch(since=at(-60))
+        self.assertEqual(sorted(lines[:-1]),
+                         ["owner/repo#3 pr open: checks failed (build failure); run `epc pr draft 3`",
+                          "owner/repo#3 pr open: ready"], err)
+
+    def test_epc_watch_conflict_line_names_the_repo_of_a_several_repo_workspace(self):
+        self.workspace(repo=REPO, lib=LIB)
+        self.conflicted(3, draft=True, head="feat/x")
+        self.assertEqual(self.changes(self.judge(3)),
+                         ["owner/repo#3 pr draft: conflicts with main; run `epc worktree merge feat/x --repo repo`"])
+
+    def test_epc_watch_prints_a_conflict_the_host_judges_quietly_with_no_updated_at_change(self):
+        self.conflicted(3, draft=True)
+        stamp = self.host.pulls[REPO][3]["updated_at"]
+        lines = self.changes(self.judge(3))
+        self.assertEqual(self.host.pulls[REPO][3]["updated_at"], stamp)
+        self.assertEqual(self.host.answers[f"/repos/{REPO}/issues/3"]["updated_at"], stamp)
+        self.assertEqual(len(lines), 1)
 
     def test_epc_watch_keeps_waiting_on_a_pr_the_host_never_judges_past_the_10_minutes(self):
         self.conflicted(3)
@@ -461,7 +514,7 @@ class WatchTest(unittest.TestCase):
         with self.app():
             self.assertWaits(lambda: self.host.push(REPO, 3, "a" * 40, PEER), self.judge(3))
             self.host.edit(REPO, 1, body=owned(BOT))
-            self.host.edit(REPO, 3, mergeable=None)
+            self.host.judge(REPO, 3, None)
             self.assertEqual(self.changes(lambda: self.host.push(REPO, 3, "b" * 40, PEER), self.judge(3)),
                              ["owner/repo#3 pr open: conflicts with main; "
                               "run `epc pr draft 3`, then `epc worktree merge feature`"])
@@ -470,7 +523,7 @@ class WatchTest(unittest.TestCase):
         self.conflicted(3, draft=True, created=-120, committed=-30)
         self.conflicted(4, draft=True, created=-120, committed=-90)
         for number in (3, 4):
-            self.host.edit(REPO, number, mergeable=False)
+            self.host.judge(REPO, number, False)
         status, lines, err = self.watch(since=at(-60))
         self.assertEqual(lines[:-1], ["owner/repo#3 pr draft: conflicts with main; run `epc worktree merge feature`"],
                          err)

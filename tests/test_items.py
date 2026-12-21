@@ -125,7 +125,7 @@ class ItemsTest(HostCase):
         out = self.view("pr", f"{REPO}#8")
         self.assertIn(f"review comment {found} by bob (core) at {T1} on file.py:1", out.splitlines())
 
-    def test_epc_pr_view_prints_a_reply_after_its_threads_first_comment_naming_the_comment_it_answers(self):
+    def test_epc_pr_view_prints_a_reply_after_its_threads_first_comment(self):
         self.host.pull(REPO, 8, "alice", title="A change", base="main", head="feat/change")
         first = self.host.review_comment(REPO, 8, "bob", "Why this?", T1)
         other = self.host.review_comment(REPO, 8, "bob", "And this?", T2, path="b.py")
@@ -371,7 +371,7 @@ class NeedsTest(WriteCase):
         self.assertEqual(self.assignees(), ["alice"])
         self.assertNotIn("/assignees", " ".join(path for path, _ in self.host.writes))
 
-    def test_epc_pr_needs_ask_on_a_ready_pr_refuses_naming_epc_pr_draft_of_the_pr_and_writes_no_item(self):
+    def test_epc_pr_needs_ask_on_a_ready_pr_names_epc_pr_draft(self):
         self.host.pull(REPO, 8, "alice", title="feat: x", body=f"{NEEDS}Nothing: ready to merge.")
         run = self.ask("Choose the name", ok=False)
         self.assertEqual(run.returncode, 1)
@@ -1355,7 +1355,7 @@ class ReadyTest(WriteCase):
         self.assertEqual(run.stdout.splitlines()[:2], ["owner/repo#8 checks pending (build in_progress)",
                                                        "owner/repo#8 ready"])
 
-    def test_epc_pr_ready_marks_ready_a_pr_whose_pending_checks_the_base_branch_requires_in_part_naming_each(self):
+    def test_epc_pr_ready_names_each_pending_check_the_base_requires_in_part(self):
         self.host.pull(REPO, 7, "alice", head="feat/x", draft=True)
         self.pull(8, draft=True, base="feat/x")
         self.host.check_run(REPO, self.sha, "build", status="in_progress")
@@ -1369,7 +1369,7 @@ class ReadyTest(WriteCase):
             "owner/repo#8 checks pending (build in_progress, lint queued, deploy pending)", "owner/repo#8 ready"])
         self.assertTrue(run.stdout.splitlines()[-1].startswith("owner/repo#8 watch: epc watch --pr 8 -R owner/repo"))
 
-    def test_epc_pr_ready_marks_ready_a_pr_with_pending_checks_where_the_base_branchs_rules_cannot_be_read(self):
+    def test_epc_pr_ready_passes_pending_checks_where_the_base_rules_are_unreadable(self):
         self.pull(8, draft=True)
         self.host.check_run(REPO, self.sha, "build", status="in_progress")
         self.host.required(REPO, "main", ruleset=["build"], protection=["build"])
@@ -1379,7 +1379,7 @@ class ReadyTest(WriteCase):
         self.assertIn("owner/repo#8 checks pending (build in_progress)", run.stdout)
         self.assertFalse(self.draft())
 
-    def test_epc_pr_ready_refuses_a_failed_check_beside_a_pending_one_naming_the_failed_job(self):
+    def test_epc_pr_ready_refuses_a_failed_check_beside_a_pending_one(self):
         self.pull(8, draft=True)
         self.host.check_run(REPO, self.sha, "build", status="in_progress")
         self.host.check_run(REPO, self.sha, "lint", conclusion="failure", time=T1)
@@ -1415,7 +1415,7 @@ class ReadyTest(WriteCase):
         self.assertEqual(run.stdout.splitlines()[-1],
                          f"owner/repo#8 watch: epc watch --pr 8 -R owner/repo --since {T2}")
 
-    def test_epc_pr_ready_marks_ready_a_pr_with_no_checks_yet_whose_head_holds_a_workflow_file(self):
+    def test_epc_pr_ready_passes_a_head_with_no_checks_yet(self):
         self.host.now = minutes(0)
         self.pull(8, draft=True)
         self.host.commit(REPO, self.sha, minutes(0), workflows=["ci.yml"])
@@ -1465,6 +1465,19 @@ class ReadyTest(WriteCase):
         self.assertIn("conflicts with main: run `epc worktree merge feature`", run.stderr)
         self.assertTrue(self.draft())
         self.assertEqual(self.host.writes, [])
+
+    def test_epc_pr_ready_refuses_a_pr_the_host_judges_conflicting_between_its_two_reads(self):
+        self.host.now = minutes(0)
+        self.pull(8, draft=True, mergeable=None)
+        self.host.commit(REPO, self.sha, minutes(0), workflows=["ci.yml"])
+        self.host.now = minutes(20)
+        reads = [None]
+        pull = self.host.pulls[REPO][8]
+        self.host.answers[f"/repos/{REPO}/pulls/8"] = \
+            lambda params: dict(pull, mergeable=reads.pop(0) if reads else False)
+        run = self.ready(f"{REPO}#8", ok=False)
+        self.assertIn("conflicts with main: run `epc worktree merge feature`", run.stderr)
+        self.assertTrue(self.draft())
 
     def test_epc_pr_ready_marks_ready_a_pr_the_host_has_yet_to_judge(self):
         self.host.now = minutes(0)
@@ -1938,7 +1951,7 @@ class DraftTest(WriteCase):
         self.pull(8, **fields)
         self.host.answers[f"/repos/{REPO}/pulls/8/requested_reviewers"]["users"].append({"login": "alice"})
 
-    def test_epc_pr_draft_returns_a_ready_pr_to_draft_unassigned_with_its_review_request_removed(self):
+    def test_epc_pr_draft_returns_a_ready_pr_unassigned_without_its_review_request(self):
         self.ready_pull(body=f"{NEEDS}Nothing: ready to merge.")
         run = self.draft_run()
         self.assertTrue(self.draft())
@@ -1946,7 +1959,7 @@ class DraftTest(WriteCase):
         self.assertEqual(self.host.reviewers(REPO, 8), [])
         self.assertIn("owner/repo#8 returned to draft", run.stdout)
 
-    def test_epc_pr_draft_ends_needs_attention_with_the_agents_working_line_keeping_its_items(self):
+    def test_epc_pr_draft_ends_needs_attention_keeping_its_items(self):
         self.ready_pull(body=f"{NEEDS}- [x] **q.** Which?\n- [ ] **r.** Another\n\nNothing: ready to merge.\n\n## Delivers\n\nX\n")
         self.draft_run()
         self.assertEqual(self.body(), f"{NEEDS}- [x] **q.** Which?\n- [ ] **r.** Another\n\n"
@@ -1964,13 +1977,13 @@ class DraftTest(WriteCase):
         self.draft_run()
         self.assertEqual(self.host.status_name(REPO, 18), "In progress")
 
-    def test_epc_pr_draft_of_a_patchs_pr_which_names_no_feature_issue_returns_it_to_draft_and_writes_no_issue(self):
+    def test_epc_pr_draft_of_a_patchs_pr_writes_no_issue(self):
         self.ready_pull(body=f"{NEEDS}Nothing: ready to merge.")
         self.draft_run()
         self.assertTrue(self.draft())
         self.assertEqual([path for path, _ in self.host.writes if "/issues/" in path and not path.startswith(PULL)], [])
 
-    def test_epc_pr_draft_gives_the_pr_of_a_host_refusing_drafts_the_draft_prefix_on_its_title(self):
+    def test_epc_pr_draft_prefixes_the_title_where_the_host_refuses_drafts(self):
         self.host.no_drafts.add(REPO)
         self.ready_pull(body=f"{NEEDS}Nothing: ready to merge.")
         run = self.draft_run()
@@ -1984,28 +1997,25 @@ class DraftTest(WriteCase):
         self.assertEqual(self.host.writes, [])
         self.assertEqual(self.assignees(), ["alice"])
 
-    def test_epc_pr_draft_leaves_the_pr_ready_where_the_status_write_fails_and_a_rerun_drafts_it(self):
+    def test_epc_pr_draft_goes_on_where_the_status_write_is_refused(self):
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
         self.host.set_status(REPO, 18, "In review", refused=True)
         self.ready_pull(head="feat/x", body=f"- Feature: #18\n\n{NEEDS}Nothing: ready to merge.")
-        self.draft_run(ok=False)
-        self.assertFalse(self.draft())
-        self.host.set_status(REPO, 18, "In review")
-        self.draft_run()
+        run = self.draft_run()
         self.assertTrue(self.draft())
         self.assertEqual(self.assignees(), [])
         self.assertEqual(self.host.reviewers(REPO, 8), [])
-        self.assertEqual(self.host.status_name(REPO, 18), "In progress")
-        self.assertEqual(self.body(), f"- Feature: #18\n\n{NEEDS}Nothing: agents are working.")
+        self.assertIn("owner/repo#18 left its status as it was", run.stdout)
+        self.assertEqual(self.host.status_name(REPO, 18), "In review")
 
-    def test_epc_pr_draft_refuses_a_pr_an_author_outside_the_core_trust_level_opened_writing_nothing(self):
+    def test_epc_pr_draft_refuses_a_pr_opened_outside_core(self):
         self.ready_pull(author="mallory", assignees=[], body=f"{NEEDS}Nothing: ready to merge.")
         run = self.draft_run(ok=False)
         self.assertIn("opened by an author outside the core trust level", run.stderr)
         self.assertFalse(self.draft())
         self.assertEqual(self.host.writes, [])
 
-    def test_epc_pr_draft_with_a_bots_token_and_no_user_named_returns_it_to_draft_leaving_assignment_alone(self):
+    def test_epc_pr_draft_with_no_user_named_leaves_assignment_alone(self):
         self.host.login = "ci[bot]"
         self.ready_pull(body=f"{NEEDS}Nothing: ready to merge.")
         run = self.draft_run()

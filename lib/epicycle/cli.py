@@ -123,10 +123,12 @@ For a patch, print its PR and the Decisions of the epic the PR names.
 A patch's `<repo>#0.1` takes its <branch>."""
 WORKTREE_LIST = """Print each feature folder's branch, last finished task,
 commits ahead of its base and open PR by a core author; then the checkouts in trouble."""
-WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues, or to the --pr PRs.
+WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues,
+or to the --pr PRs.
 Print a line per change, each author labelled with its trust level,
 and the checks that finish on a ready PR, a draft PR's checks left out;
-name a PR conflicting with its base, where its head holds no check, with the epc worktree merge to run;
+name a PR conflicting with its base, where its head holds no check,
+with the epc worktree merge to run;
 run epc sync after a merge, then print `since <time>` for the next watch's --since."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
 core (the user, writers and bots of their apps),
@@ -164,8 +166,10 @@ Needs attention ends with `Nothing: agents are working.` and keeps its items,
 the user is unassigned, the user's review request is removed
 and the feature issue's status turns In progress.
 A host refusing drafts gets the draft prefix on the title.
-A draft PR passes unchanged; a merged or closed PR, and a PR whose feature another bot owns, refuse."""
-REPLY = """Post a reply in the thread of review comment <comment-id> as the agents' app and print the reply's URL.
+A draft PR passes unchanged;
+a merged or closed PR, and a PR whose feature another bot owns, refuse."""
+REPLY = """Post a reply in the thread of review comment <comment-id> as the agents' app
+and print the reply's URL.
 Takes the reply's <text> or --file <file>.
 The ids are those `epc pr view` prints; an id naming no review comment of the PR refuses.
 A reply to a reply goes to the thread's first comment."""
