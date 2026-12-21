@@ -24,6 +24,7 @@ from test_tracking import epc_env  # noqa: E402
 from test_tracking import git  # noqa: E402
 from epicycle import autopilot  # noqa: E402
 from epicycle import watch  # noqa: E402
+from epicycle.workspace import Failure  # noqa: E402
 
 REPO = "owner/repo"
 BOT = "agents[bot]"
@@ -416,6 +417,14 @@ class StateTest(PilotCase):
         run = self.pilot(lambda: None, lambda: self.host.deny(f"/repos/{REPO}/pulls", None), polls=2)
         self.assertEqual(run.err.count("epc autopilot: retrying after"), 1, run.err)
         self.assertEqual(run.ran(), ["epc sync", "epc worktree merge --clean-only feat/x"])
+
+    def test_epc_autopilot_ends_its_run_on_a_refusal_that_says_went_unread_but_is_no_unread(self):
+        self.make("feat/x", 12, pull=13)
+        with mock.patch("epicycle.steps.due", side_effect=Failure("the host went unread: no")):
+            run = self.pilot()
+        self.assertEqual(run.status, 0)
+        self.assertEqual(run.lines[0], "epc autopilot: the host went unread: no")
+        self.assertNotIn("retrying", run.err)
 
     def test_epc_autopilot_exits_1_in_one_line_where_the_host_refuses_its_token(self):
         self.make("feat/x", 12, pull=13)

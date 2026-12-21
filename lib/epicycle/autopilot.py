@@ -116,7 +116,7 @@ class Autopilot:
         try:
             found = steps.due(self.ws)
         except Failure as error:
-            if not (isinstance(error, worktree.BaseUnread) or "went unread" in str(error)):
+            if not isinstance(error, worktree.Unread):
                 self.report([f"epc autopilot: {error}"])
                 return None
             self.stale = True
