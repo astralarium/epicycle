@@ -348,8 +348,9 @@ A required CLA is the user's item too.
    A patch's Decisions sit in the PR's Decisions section; a feature's sit on its issue.
 4. `epc pr ready <n>` marks the PR ready while its checks run; where it refuses,
    run the fix each gate names.
-   It refuses while a task worktree of the feature stands, a merge under way included:
-   run `epc task finish` or `epc task cancel` first.
+   It refuses while a task worktree of the feature stands or a merge is under way:
+   run `epc task finish <task> -m <message>` or `epc task cancel <task> --reason <text>` for a task,
+   `epc worktree merge --continue <branch>` or `epc worktree merge --abort <branch>` for a merge.
    A ready PR whose check fails returns to draft through `epc pr draft <n>`,
    takes its fix, or the rerun of a job that failed by chance, then `epc pr ready <n>` again.
 5. The user merges in the order of the epic's Merge next list;

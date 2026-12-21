@@ -48,7 +48,7 @@ SYNC = """Clone missing repos, sync each fork's default branch with its upstream
 fast-forward each primary checkout,
 remove merged feature folders.
 A fork's refused sync prints one note.
-Sync writes nothing on the host: it names each task line, PR, base, issue,
+Sync writes nothing else on the host: it names each task line, PR, base, issue,
 assignment or epic list that differs, with its fix.
 A primary checkout's marked block that differs from the pinned kit's fails, naming the fix."""
 INSTALL = """In a checkout: pin the version, fill the marked blocks,
