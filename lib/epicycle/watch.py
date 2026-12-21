@@ -245,7 +245,7 @@ class Watch:
         if details.kind != "pr":
             return details
         pull = self.session.pull(details.repo, details.number)
-        return replace(details, fork=pull.fork, sha=pull.sha)
+        return replace(details, fork=pull.fork, sha=pull.sha, base=pull.base, head=pull.head)
 
     def examine(self, target, details, upper, events=False, lower=None):
         """The lines of a stamped item's changes dated before upper.
@@ -403,7 +403,8 @@ class Watch:
         finished = before is not None and (before.verdict == "pending" or before.head != checks.head)
         turned = before is not None and was is not None and was.state == "draft" and checks.verdict == "failed"
         since = lower is not None and checks.finished >= lower
-        if details.state == "open" and (finished or turned or since) and self.counted(details, checks):
+        shown = details.state == "open" or checks.verdict == "conflicting"
+        if shown and (finished or turned or since) and self.counted(details, checks):
             lines.append(self.checks_line(details, checks))
         return checks
 
@@ -419,6 +420,8 @@ class Watch:
 
     def checks_line(self, details, checks):
         trusted = self.trusted(details, details.author) and not details.fork
+        if checks.verdict == "conflicting":
+            return self.line(details, self.conflict(details, trusted))
         if not checks.runs or trusted:
             jobs = checks.described(shown=trusted)
         else:
@@ -428,6 +431,16 @@ class Watch:
         if checks.verdict == "failed" and self.trusted(details, details.author):
             fix = f"; run `epc pr draft {items.fix_item(details, self.cwd)}`"
         return self.line(details, f"checks {checks.verdict} ({jobs}){fix}")
+
+    def conflict(self, details, named):
+        """named: the line gives the commands; a ready PR returns to draft first."""
+        text = f"conflicts with {details.base}"
+        if not named:
+            return text
+        merge = f"`epc worktree merge {details.head}`"
+        if details.state == "open":
+            return f"{text}; run `epc pr draft {items.fix_item(details, self.cwd)}`, then {merge}"
+        return f"{text}; run {merge}"
 
     def poll(self):
         """The lines of the changes; updates the targets once every read succeeds."""

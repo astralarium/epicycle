@@ -1458,6 +1458,22 @@ class ReadyTest(WriteCase):
         self.assertFalse(self.draft())
         self.assertIn("owner/repo#8 checks passed (none; the head holds no workflow file)", run.stdout)
 
+    def test_epc_pr_ready_refuses_a_conflicting_pr_naming_the_merge(self):
+        self.pull(8, draft=True, mergeable=False)
+        self.host.check_run(REPO, self.sha, "build", time=T1)
+        run = self.ready(f"{REPO}#8", ok=False)
+        self.assertIn("conflicts with main: run `epc worktree merge feature`", run.stderr)
+        self.assertTrue(self.draft())
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_pr_ready_marks_ready_a_pr_the_host_has_yet_to_judge(self):
+        self.host.now = minutes(0)
+        self.pull(8, draft=True, mergeable=None)
+        self.host.commit(REPO, self.sha, minutes(0), workflows=["ci.yml"])
+        self.host.now = minutes(20)
+        self.ready(f"{REPO}#8")
+        self.assertFalse(self.draft())
+
     def test_epc_pr_ready_refuses_a_pr_whose_commit_status_failed_naming_it(self):
         self.pull(8, draft=True)
         self.host.check_run(REPO, self.sha, "build", time=T1)

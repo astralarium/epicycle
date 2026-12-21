@@ -671,10 +671,11 @@ sys.exit(answer["status"])
         self.stamp(repo, number, time)
 
     def pull(self, repo, number, author, base="main", head="feature", head_repo=None, draft=False, merged=False,
-             sha=None, merge_commit=None, **fields):
+             sha=None, merge_commit=None, mergeable=True, **fields):
         """A PR; its author as a reviewer is refused.
         head_repo names the repo of a fork's head (default: repo).
         A merged PR is closed; merge_commit is its merge_commit_sha.
+        mergeable is the host's answer on the PR's own read: False conflicts, None is not yet judged.
         Its head commit sha (default: one of the PR's own) is committed at creation,
         with no checks and no workflow file."""
         if merged:
@@ -689,7 +690,7 @@ sys.exit(answer["status"])
         self.answers[f"/repos/{repo}/pulls/{number}"] = self.pulls.setdefault(repo, {})[number] = {
             "number": number, "node_id": node, "draft": draft, "base": {"ref": base, "repo": {"full_name": repo}},
             "head": {"ref": head, "sha": sha, "repo": {"full_name": head_repo or repo}}, "merged_at": merged_at,
-            "merge_commit_sha": merge_commit,
+            "merge_commit_sha": merge_commit, "mergeable": mergeable,
             **{name: entry[name] for name in ("state", "title", "body", "user", "assignees", "milestone",
                                               "created_at", "updated_at", "author_association")}}
         self.answers.setdefault(f"/repos/{repo}/pulls/{number}/reviews", [])

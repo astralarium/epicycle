@@ -391,6 +391,90 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(lines, ["owner/repo#3 pr open: checks passed (none in 10 minutes; workflows "
                                  ".github/workflows/ci.yml, .github/workflows/release.yml)", f"since {at(8)}"])
 
+    def conflicted(self, number, draft=False, author="alice", created=-1, committed=None, **fields):
+        """A PR whose head holds a workflow file and no check, its mergeable not yet judged."""
+        self.host.pull(REPO, number, author, draft=draft, mergeable=None, created=at(created), **fields)
+        self.host.commit(REPO, f"{number:040x}", at(created if committed is None else committed),
+                         workflows=["ci.yml"])
+
+    def judge(self, number, mergeable=False):
+        return lambda: self.host.edit(REPO, number, mergeable=mergeable)
+
+    def test_epc_watch_names_the_merge_for_a_conflicting_draft_pr(self):
+        self.conflicted(3, draft=True, head="feat/x")
+        self.assertEqual(self.changes(self.judge(3)),
+                         ["owner/repo#3 pr draft: conflicts with main; run `epc worktree merge feat/x`"])
+
+    def test_epc_watch_names_the_draft_then_the_merge_for_a_conflicting_ready_pr(self):
+        self.conflicted(3, head="feat/x")
+        self.assertEqual(self.changes(self.judge(3)),
+                         ["owner/repo#3 pr open: conflicts with main; "
+                          "run `epc pr draft 3`, then `epc worktree merge feat/x`"])
+
+    def test_epc_watch_prints_a_conflict_once_for_each_head(self):
+        self.conflicted(3, draft=True)
+        self.assertEqual(len(self.changes(self.judge(3))), 1)
+        self.assertWaits(since=at(1))
+        self.assertWaits(lambda: self.host.edit(REPO, 3, body="A body."), since=at(1))
+
+    def test_epc_watch_prints_the_conflict_once_the_host_judges_the_pr(self):
+        self.conflicted(3, draft=True)
+        self.assertWaits(lambda: None, lambda: None)
+        self.assertGreaterEqual(self.host.requests.count(f"/repos/{REPO}/pulls/3"), 3)
+        self.assertEqual(len(self.changes(lambda: None, lambda: None, self.judge(3))), 1)
+
+    def test_epc_watch_keeps_waiting_on_a_pr_the_host_never_judges_past_the_10_minutes(self):
+        self.conflicted(3)
+        self.assertWaits(polls=12)
+
+    def test_epc_watch_prints_checks_passed_after_10_minutes_where_the_host_reports_no_conflict(self):
+        self.conflicted(3, created=-30, committed=-3)
+        status, lines, err = self.watch(self.judge(3, True), polls=10)
+        self.assertEqual(status, 0, err)
+        self.assertEqual(lines, ["owner/repo#3 pr open: checks passed (none in 10 minutes; workflows "
+                                 ".github/workflows/ci.yml)", f"since {at(8)}"])
+
+    def test_epc_watch_prints_checks_not_the_conflict_where_the_head_holds_checks(self):
+        self.host.pull(REPO, 3, "alice", mergeable=False, created=at(-60))
+        sha = f"{3:040x}"
+        self.host.commit(REPO, sha, at(-60), workflows=["ci.yml"])
+        self.host.check_run(REPO, sha, "build", status="in_progress")
+        self.assertEqual(self.changes(lambda: self.host.check_run(REPO, sha, "build")),
+                         ["owner/repo#3 pr open: checks passed (build success)"])
+
+    def test_epc_watch_prints_no_conflict_without_a_workflow_file(self):
+        self.host.pull(REPO, 3, "alice", mergeable=None, created=at(-60))
+        self.assertWaits(self.judge(3))
+
+    def test_epc_watch_names_no_command_for_a_fork_or_community_conflict(self):
+        self.conflicted(3, head="x", head_repo="mallory/repo")
+        self.assertEqual(self.changes(self.judge(3)), ["owner/repo#3 pr (fork) open: conflicts with main"])
+        self.conflicted(4, author="mallory", head="y", head_repo=REPO)
+        self.assertEqual(self.changes(self.judge(4)),
+                         ["owner/repo#4 pr open by mallory (community): conflicts with main"])
+
+    def test_epc_watch_skips_the_conflict_of_a_peer_bots_pr(self):
+        self.peer()
+        self.host.issue(REPO, 1, "alice", title="`fix/x`: a feature", body=owned(PEER), created=at(-60))
+        self.host.pull(REPO, 3, PEER, body="- Closes #1\n", mergeable=None, created=at(-60))
+        self.host.commit(REPO, "c" * 40, at(-60), workflows=["ci.yml"])
+        with self.app():
+            self.assertWaits(lambda: self.host.push(REPO, 3, "a" * 40, PEER), self.judge(3))
+            self.host.edit(REPO, 1, body=owned(BOT))
+            self.host.edit(REPO, 3, mergeable=None)
+            self.assertEqual(self.changes(lambda: self.host.push(REPO, 3, "b" * 40, PEER), self.judge(3)),
+                             ["owner/repo#3 pr open: conflicts with main; "
+                              "run `epc pr draft 3`, then `epc worktree merge feature`"])
+
+    def test_epc_watch_since_prints_the_conflict_of_a_later_head_alone(self):
+        self.conflicted(3, draft=True, created=-120, committed=-30)
+        self.conflicted(4, draft=True, created=-120, committed=-90)
+        for number in (3, 4):
+            self.host.edit(REPO, number, mergeable=False)
+        status, lines, err = self.watch(since=at(-60))
+        self.assertEqual(lines[:-1], ["owner/repo#3 pr draft: conflicts with main; run `epc worktree merge feature`"],
+                         err)
+
     def test_epc_watch_reads_a_ready_pr_titled_draft_as_a_draft(self):
         self.host.pull(REPO, 3, "alice", title="Draft: feat: a change", created=at(-60))
         self.assertEqual(self.changes(lambda: self.host.edit(REPO, 3, assignees=["alice"])),

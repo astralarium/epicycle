@@ -262,7 +262,9 @@ then a fix review by an lg-size `reviewer` at medium effort.
   At each exit, act on the changes to the items you own:
   your features', and the epic's and question issues' where you lead;
   then re-arm from the watch's last line, `since <time>`, over the epic's open PRs.
-  The watch reports the checks of ready PRs alone.
+  The watch reports the checks of ready PRs alone,
+  and names a PR conflicting with its base, draft or ready:
+  the PR takes its base as Deferred checks sets, and before `epc pr ready`.
   A harness without a working watch keeps the reads of Resuming
   and runs `epc sync` after a merge it reads.
 - A decision put to the user, in planning or on a design question mid-session,

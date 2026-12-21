@@ -10,6 +10,7 @@ import re
 import subprocess
 import urllib.parse
 from dataclasses import dataclass
+from dataclasses import field
 from dataclasses import replace
 
 from epicycle import environment
@@ -52,6 +53,9 @@ class Details:
     status: str = ""  # an issue's status, of STATUSES or past them; empty where the host gives none
     node: str = ""  # a PR's GraphQL node id; empty for an issue, or a PR read from the issues list
     association: str = ""  # the author's relation to the repo, the host's author_association: OWNER, NONE, …
+    # Whether a PR conflicts with its base, from its own read: None where the host has yet to judge it
+    # and in a list's entry.
+    conflicts: object = field(default=None, compare=False)
 
     @property
     def reference(self):
@@ -108,9 +112,10 @@ class Check:
 class Checks:
     head: str
     runs: tuple  # Check
-    verdict: str  # pending, failed or passed
+    verdict: str  # pending, failed, passed or conflicting
     workflows: tuple  # the workflow files of a head with no checks
-    finished: str  # when the last check finished, or a head with none passed; else empty
+    # When the last check finished, a head with none passed, or its conflict began; else empty.
+    finished: str
 
     def described(self, shown=True):
         if self.runs:
@@ -829,7 +834,8 @@ class GitHub:
                        merge_commit_sha=merge_commit(pull),
                        sha=head.get("sha", ""), created=issue.get("created_at", ""), id=issue.get("id") or 0,
                        status=self.status_name(issue) if "pull_request" not in issue else "",
-                       node=(pull or {}).get("node_id") or "", association=association(issue))
+                       node=(pull or {}).get("node_id") or "", association=association(issue),
+                       conflicts=conflict_of(pull))
 
     def status_name(self, issue):
         status = issue.get("status")
@@ -848,7 +854,7 @@ class GitHub:
                        merge_commit_sha=merge_commit(pull),
                        fork=(head.get("repo") or {}).get("full_name", "").lower() != repo.lower(),
                        sha=head.get("sha", ""), created=pull.get("created_at", ""), node=pull.get("node_id") or "",
-                       association=association(pull))
+                       association=association(pull), conflicts=conflict_of(pull))
 
     def entry_repo(self, data):
         return "/".join(data["repository_url"].rstrip("/").split("/")[-2:])
@@ -946,6 +952,11 @@ def login(user):
 def association(data):
     found = data.get("author_association")
     return found if isinstance(found, str) else ""
+
+
+def conflict_of(pull):
+    mergeable = (pull or {}).get("mergeable")
+    return None if not isinstance(mergeable, bool) else not mergeable
 
 
 NAME = re.compile(r"(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#|#)?([0-9]+)")
@@ -1078,7 +1089,9 @@ class Session:
 
     def checks(self, repo, pull):
         """The Checks of the PR's head: pending while a check runs, failed where one failed;
-        with none, passed where the head holds no workflow file, else pending for QUIET seconds."""
+        with none, passed where the head holds no workflow file;
+        else conflicting where the PR conflicts with its base, read anew,
+        pending while the host has yet to judge it and for QUIET seconds, then passed."""
         runs = self.commit_checks(repo, pull.sha)
         if runs:
             if any(run.result in PENDING for run in runs):
@@ -1089,9 +1102,12 @@ class Session:
         if not workflows:
             return Checks(pull.sha, (), "passed", (), "")
         reopened = [event.time for event in self.events(repo, pull.number) if event.kind == "reopened"]
-        opened = datetime.datetime.strptime(max([committed, pull.created, *reopened]), STAMP)
-        until = (opened + datetime.timedelta(seconds=QUIET)).strftime(STAMP)
-        if self.now is not None and self.now < until:
+        began = max([committed, pull.created, *reopened])
+        conflicts = self.pull(repo, pull.number).conflicts
+        if conflicts:
+            return Checks(pull.sha, (), "conflicting", workflows, began)
+        until = (datetime.datetime.strptime(began, STAMP) + datetime.timedelta(seconds=QUIET)).strftime(STAMP)
+        if conflicts is None or self.now is not None and self.now < until:
             return Checks(pull.sha, (), "pending", workflows, "")
         return Checks(pull.sha, (), "passed", workflows, until)
 

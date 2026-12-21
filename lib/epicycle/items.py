@@ -541,6 +541,7 @@ def unopened_base(session, pull):
 def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     """Marks the PR named item ready.
     Needs: no failed check in its head's checks, pending ones passing;
+    no conflict with its base, as the host reports it;
     no unchecked item in Needs attention;
     a body passing tracking.owned_body;
     records passing review.ready_gates, read in the workspace holding cwd;
@@ -581,6 +582,8 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
         failed = [run for run in checks.runs if run.result in provider.FAILED]
         if failed:
             held.append(f"checks failed: {provider.listed(failed)}")
+        if details.conflicts:
+            held.append(f"conflicts with {details.base}: run `epc worktree merge {details.head}`")
         if held:
             again = shlex.join(["epc", "pr", "ready", item, *(["-R", repo_option] if repo_option else [])])
             raise Failure(f"{details.reference} stays as it is: {'; '.join(held)}; run `{again}` "
