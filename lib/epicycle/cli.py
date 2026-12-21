@@ -125,6 +125,7 @@ WORKTREE_LIST = """Print each feature folder's branch, last finished task,
 commits ahead of its base and open PR by a core author; then the checkouts in trouble."""
 WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues, or to the --pr PRs.
 Print a line per change, each author labelled with its trust level,
+and the checks that finish on a ready PR, a draft PR's checks left out;
 run epc sync after a merge, then print `since <time>` for the next watch's --since."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
 core (the user, writers and bots of their apps),
@@ -141,12 +142,12 @@ and leaves the assignment; a ready PR refuses: run epc pr draft first.
 An <answer> first writes the Decision <name> on a feature PR's issue."""
 DECIDE = """Write `- **<name>.** <file's text>` under Decisions in place of <name>'s, else last,
 in the <details> group --topic names where the Decisions hold some."""
-READY = """Mark the PR ready to merge, its issue In review, after #<base PR> where its base has an open PR,
+READY = """Mark the PR ready to merge while its checks run,
+its issue In review, after #<base PR> where its base has an open PR,
 and request the user's review where another opened it; end with its epc watch.
 Ready refuses
 a base besides the default without an open PR,
 a failed check,
-a pending check outside the base's required checks,
 an unchecked item,
 a head that epc worktree check passed on none,
 a head commit with a marked block that differs from the pinned kit's,

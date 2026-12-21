@@ -262,6 +262,7 @@ then a fix review by an lg-size `reviewer` at medium effort.
   At each exit, act on the changes to the items you own:
   your features', and the epic's and question issues' where you lead;
   then re-arm from the watch's last line, `since <time>`, over the epic's open PRs.
+  The watch reports the checks of ready PRs alone.
   A harness without a working watch keeps the reads of Resuming
   and runs `epc sync` after a merge it reads.
 - A decision put to the user, in planning or on a design question mid-session,
@@ -324,9 +325,11 @@ A required CLA is the user's item too.
    `epc` writes the Closes and Epic lines, the Needs attention boxes and Review,
    each ruling with its reason.
    A patch's Decisions sit in the PR's Decisions section; a feature's sit on its issue.
-4. `epc pr ready <n>`; where it refuses, run the fix each gate names;
-   on a pending check, `epc watch --pr <n>`, then `epc pr ready <n>` again.
+4. `epc pr ready <n>` marks the PR ready while its checks run; where it refuses,
+   run the fix each gate names.
    Once ready, arm the command it prints last.
+   A ready PR whose check fails returns to draft through `epc pr draft <n>`,
+   takes its fix, or the rerun of a job that failed by chance, then `epc pr ready <n>` again.
 5. The user merges in base order; the host then retargets a stacked PR to the default branch.
    With several PRs ready, give the user that order.
    After each merge, run `epc sync` and the fixes it names.

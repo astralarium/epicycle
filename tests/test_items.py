@@ -1344,70 +1344,47 @@ class ReadyTest(WriteCase):
         self.assertTrue(self.draft())
         self.assertEqual(self.host.writes, [])
 
-    def test_epc_pr_ready_refuses_a_pr_whose_check_is_pending_naming_the_job_and_returns_at_once(self):
+    def test_epc_pr_ready_marks_ready_a_pr_whose_check_is_pending_naming_the_job(self):
         self.pull(8, draft=True)
         self.host.check_run(REPO, self.sha, "build", status="in_progress")
         self.host.check_run(REPO, self.sha, "lint", time=T1)
         started = time.monotonic()
-        run = self.ready(f"{REPO}#8", ok=False)
+        run = self.ready(f"{REPO}#8")
         self.assertLess(time.monotonic() - started, 15)
-        self.assertIn("checks pending: build in_progress;", run.stderr)
-        self.assertTrue(self.draft())
+        self.assertFalse(self.draft())
+        self.assertEqual(run.stdout.splitlines()[:2], ["owner/repo#8 checks pending (build in_progress)",
+                                                       "owner/repo#8 ready"])
 
-    def test_epc_pr_ready_marks_the_pr_ready_with_pending_checks_the_base_branchs_rules_require(self):
+    def test_epc_pr_ready_marks_ready_a_pr_whose_pending_checks_the_base_branch_requires_in_part_naming_each(self):
         self.host.pull(REPO, 7, "alice", head="feat/x", draft=True)
         self.pull(8, draft=True, base="feat/x")
         self.host.check_run(REPO, self.sha, "build", status="in_progress")
         self.host.check_run(REPO, self.sha, "lint", status="queued")
         self.host.status(REPO, self.sha, "deploy", "pending")
         self.host.check_run(REPO, self.sha, "docs", time=T1)
-        self.host.required(REPO, "feat/x", ruleset=["build"], protection=["deploy"], protection_checks=["lint"])
+        self.host.required(REPO, "feat/x", ruleset=["build"])
         run = self.ready(f"{REPO}#8")
         self.assertFalse(self.draft())
         self.assertEqual(run.stdout.splitlines()[:2], [
-            "owner/repo#8 checks pending (build in_progress, lint queued, deploy pending), each required by feat/x: "
-            "the host holds the merge until they pass", "owner/repo#8 ready"])
+            "owner/repo#8 checks pending (build in_progress, lint queued, deploy pending)", "owner/repo#8 ready"])
         self.assertTrue(run.stdout.splitlines()[-1].startswith("owner/repo#8 watch: epc watch --pr 8 -R owner/repo"))
 
-    def test_epc_pr_ready_refuses_a_pending_check_the_base_branch_does_not_require(self):
-        self.pull(8, draft=True)
-        self.host.check_run(REPO, self.sha, "build", status="in_progress")
-        self.host.check_run(REPO, self.sha, "lint", status="in_progress")
-        self.host.required(REPO, "main", ruleset=["build"])
-        run = self.ready(f"{REPO}#8", ok=False)
-        self.assertIn("checks pending: build in_progress, lint in_progress;", run.stderr)
-        self.assertTrue(self.draft())
-        self.assertEqual(self.host.writes, [])
-
-    def test_epc_pr_ready_refuses_pending_checks_where_the_base_branchs_rules_cannot_be_read(self):
+    def test_epc_pr_ready_marks_ready_a_pr_with_pending_checks_where_the_base_branchs_rules_cannot_be_read(self):
         self.pull(8, draft=True)
         self.host.check_run(REPO, self.sha, "build", status="in_progress")
         self.host.required(REPO, "main", ruleset=["build"], protection=["build"])
         self.host.deny(f"/repos/{REPO}/rules/branches/main", 403)
         self.host.deny(f"/repos/{REPO}/branches/main", 404)
-        run = self.ready(f"{REPO}#8", ok=False)
-        self.assertIn("checks pending: build in_progress;", run.stderr)
-        self.assertTrue(self.draft())
-        self.assertEqual(self.host.writes, [])
+        run = self.ready(f"{REPO}#8")
+        self.assertIn("owner/repo#8 checks pending (build in_progress)", run.stdout)
+        self.assertFalse(self.draft())
 
-    def test_epc_pr_ready_refuses_pending_checks_where_the_base_branchs_rules_answer_is_malformed(self):
-        self.pull(8, draft=True)
-        self.host.check_run(REPO, self.sha, "build", status="in_progress")
-        self.host.answers[f"/repos/{REPO}/rules/branches/main"] = [
-            {"type": "required_status_checks", "parameters": {"required_status_checks": ["build"]}}]
-        self.host.answers[f"/repos/{REPO}/branches/main"] = {"protection": {"required_status_checks": {
-            "contexts": "build"}}}
-        run = self.ready(f"{REPO}#8", ok=False)
-        self.assertIn("checks pending: build in_progress;", run.stderr)
-        self.assertTrue(self.draft())
-
-    def test_epc_pr_ready_refuses_a_failed_check_the_base_branch_requires_beside_a_required_pending_one(self):
+    def test_epc_pr_ready_refuses_a_failed_check_beside_a_pending_one_naming_the_failed_job(self):
         self.pull(8, draft=True)
         self.host.check_run(REPO, self.sha, "build", status="in_progress")
         self.host.check_run(REPO, self.sha, "lint", conclusion="failure", time=T1)
-        self.host.required(REPO, "main", ruleset=["build", "lint"])
         run = self.ready(f"{REPO}#8", ok=False)
-        self.assertIn("checks failed: lint failure; checks pending: build in_progress;", run.stderr)
+        self.assertIn("checks failed: lint failure;", run.stderr)
         self.assertTrue(self.draft())
         self.assertEqual(self.host.writes, [])
 
@@ -1438,14 +1415,14 @@ class ReadyTest(WriteCase):
         self.assertEqual(run.stdout.splitlines()[-1],
                          f"owner/repo#8 watch: epc watch --pr 8 -R owner/repo --since {T2}")
 
-    def test_epc_pr_ready_refuses_a_pr_with_no_checks_whose_head_holds_a_workflow_file_and_is_under_10_minutes_old_naming_the_checks_as_pending(self):
+    def test_epc_pr_ready_marks_ready_a_pr_with_no_checks_yet_whose_head_holds_a_workflow_file(self):
         self.host.now = minutes(0)
         self.pull(8, draft=True)
         self.host.commit(REPO, self.sha, minutes(0), workflows=["ci.yml"])
         self.host.now = minutes(9)
-        run = self.ready(f"{REPO}#8", ok=False)
-        self.assertIn("checks pending: none yet; workflows .github/workflows/ci.yml;", run.stderr)
-        self.assertTrue(self.draft())
+        run = self.ready(f"{REPO}#8")
+        self.assertIn("owner/repo#8 checks pending (none yet; workflows .github/workflows/ci.yml)", run.stdout)
+        self.assertFalse(self.draft())
 
     def test_epc_pr_ready_marks_ready_a_pr_with_no_checks_10_minutes_after_its_head_commit_in_a_repo_whose_workflows_run_on_workflow_dispatch_alone_with_a_note_naming_the_heads_workflow_files(self):
         self.host.now = minutes(0)
@@ -1464,12 +1441,14 @@ class ReadyTest(WriteCase):
         self.pull(8, draft=True)
         self.host.commit(REPO, self.sha, minutes(0), workflows=["ci.yml"])
         self.host.now = minutes(25)
-        self.assertIn("checks pending: none yet", self.ready(f"{REPO}#8", ok=False).stderr)
+        self.assertIn("checks pending (none yet", self.ready(f"{REPO}#8").stdout)
+        self.host.edit(REPO, 8, draft=True)
         self.host.event(REPO, 8, "reopened", minutes(30))
         self.host.now = minutes(35)
-        self.assertIn("checks pending: none yet", self.ready(f"{REPO}#8", ok=False).stderr)
+        self.assertIn("checks pending (none yet", self.ready(f"{REPO}#8").stdout)
+        self.host.edit(REPO, 8, draft=True)
         self.host.now = minutes(40)
-        self.ready(f"{REPO}#8")
+        self.assertIn("checks passed (none in 10 minutes", self.ready(f"{REPO}#8").stdout)
         self.assertFalse(self.draft())
 
     def test_epc_pr_ready_marks_ready_at_once_a_pr_with_no_checks_whose_head_holds_no_workflow_file(self):

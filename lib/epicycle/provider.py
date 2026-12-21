@@ -1095,10 +1095,6 @@ class Session:
             return Checks(pull.sha, (), "pending", workflows, "")
         return Checks(pull.sha, (), "passed", workflows, until)
 
-    def required_checks(self, repo, branch):
-        """The frozenset of checks required_reads found; a failed read adds none."""
-        return self.required_reads(repo, branch)[0]
-
     def required_reads(self, repo, branch):
         """(required_checks of branch, the error of a read of them that failed, or None)."""
         required, failed = set(), None

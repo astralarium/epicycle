@@ -540,8 +540,9 @@ def unopened_base(session, pull):
 
 def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     """Marks the PR named item ready.
-    Needs: its head's checks passed, or none failed and each pending one is a required check of its
-    base branch; no unchecked item in Needs attention; a body passing tracking.owned_body;
+    Needs: no failed check in its head's checks, pending ones passing;
+    no unchecked item in Needs attention;
+    a body passing tracking.owned_body;
     records passing review.ready_gates, read in the workspace holding cwd;
     an open PR for a base branch other than the default.
     Then a draft or DRAFT_PREFIX title becomes ready;
@@ -580,18 +581,14 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
         failed = [run for run in checks.runs if run.result in provider.FAILED]
         if failed:
             held.append(f"checks failed: {provider.listed(failed)}")
-        running = [run for run in checks.runs if run.result in provider.PENDING]
-        guarded = (checks.verdict == "pending" and running and not failed
-                   and {run.name for run in running} <= session.required_checks(repo, details.base))
-        if checks.verdict == "pending" and not guarded:
-            held.append(f"checks pending: {provider.listed(running) if running else checks.described()}")
         if held:
             again = shlex.join(["epc", "pr", "ready", item, *(["-R", repo_option] if repo_option else [])])
             raise Failure(f"{details.reference} stays as it is: {'; '.join(held)}; run `{again}` "
                           "again once these clear")
-        if guarded:
-            print(f"{details.reference} checks pending ({provider.listed(running)}), each required by "
-                  f"{details.base}: the host holds the merge until they pass", file=out)
+        if checks.verdict == "pending":
+            running = [run for run in checks.runs if run.result in provider.PENDING]
+            print(f"{details.reference} checks pending ({provider.listed(running) if running else checks.described()})",
+                  file=out)
         else:
             print(f"{details.reference} checks passed ({checks.described()})", file=out)
         unprefixed = session.ready(repo, number)
