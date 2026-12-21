@@ -50,24 +50,27 @@ def repair(primary, places):
     return [] if run.returncode == 0 else [f"git worktree repair exited {run.returncode} in {primary}"]
 
 
-def update_primary(primary):
+def fetch_primary(primary):
+    """The failures of fetching origin into primary; empty where it fetched."""
     try:
         git("fetch", "-q", "--prune", "origin", cwd=primary)
     except Failure as error:
         return [f"{error}; the removals run against the local refs"]
-    upstream = subprocess.run(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
-                              cwd=primary, capture_output=True, text=True, env=config.project_env())
-    if upstream.returncode != 0:
-        return [f"the primary checkout {primary} tracks no branch; run "
-                f"`git -C {shlex.quote(str(primary))} branch --set-upstream-to origin/<default branch>`"]
+    return []
+
+
+def forward_primary(primary, repo, todo):
+    """Fast-forwards primary where todo names its repo; the failures, todo's stuck one or git's refusal."""
+    if repo in todo.stuck:
+        return [todo.stuck[repo]]
+    if repo not in todo.forward:
+        return []
+    upstream = todo.forward[repo]
     try:
-        before = git("rev-parse", "HEAD", cwd=primary)
         git("merge", "-q", "--ff-only", "@{upstream}", cwd=primary)
-        moved = git("rev-parse", "HEAD", cwd=primary) != before
     except Failure as error:
-        return [f"cannot fast-forward {primary} to {upstream.stdout.strip()}: {error}"]
-    if moved:
-        print(f"epc: fast-forwarded {primary} to {upstream.stdout.strip()}")
+        return [f"cannot fast-forward {primary} to {upstream}: {error}"]
+    print(f"epc: fast-forwarded {primary} to {upstream}")
     return []
 
 
@@ -191,15 +194,14 @@ def folder_removals(ws, branch, listed):
     return tasks, features
 
 
-def remove_folder(ws, branch, listed):
+def remove_folder(ws, branch, todo):
     """Returns (the failures, whether the folder went).
-    A refused folder stays, reported."""
+    A folder todo keeps stays, reported."""
     folder = ws.root / layout.branch_folder(branch)
-    try:
-        tasks, features = folder_removals(ws, branch, listed)
-    except Failure as error:
-        print(f"epc: kept {folder}: {error}")
+    if branch in todo.kept:
+        print(f"epc: kept {folder}: {todo.kept[branch]}")
         return [], False
+    tasks, features = todo.removals[branch]
     failed = worktree.remove_all(ws, tasks, "epc sync")
     for removal in tasks:
         worktree.remove_empty(removal.target.parent, ws.root)
@@ -208,6 +210,104 @@ def remove_folder(ws, branch, listed):
     failed = worktree.remove_all(ws, features, "epc sync")
     worktree.remove_empty(folder, ws.root)
     return failed, True
+
+
+class Work:
+    """What epc sync does and what a fetch would bring, as work reads it.
+
+    fetch      repo -> why origin holds commits its primary lacks
+    forward    repo -> the upstream a primary fast-forwards to
+    stuck      repo -> why a primary cannot fast-forward
+    removals   feature branch -> (the task Removals, the feature Removals) of its folder
+    kept       feature branch -> why its folder stays
+    unread     repo -> why origin went unread
+    listed     repo -> the Listed of its worktrees
+    folders    branch folder -> (feature branch, None), or (None, why it stays); as feature_folders gives
+    """
+
+    def __init__(self):
+        self.fetch, self.forward, self.stuck, self.unread = {}, {}, {}, {}
+        self.removals, self.kept, self.listed, self.folders = {}, {}, {}, {}
+
+    def remove(self):
+        """The branches of the folders that stand to be removed."""
+        return [branch for branch, (tasks, features) in self.removals.items() if tasks or features]
+
+
+def origin_tips(primary, branches):
+    """branch -> origin's tip of each branch it holds, by git ls-remote."""
+    refs = [f"refs/heads/{branch}" for branch in branches]
+    out = {}
+    for line in git("ls-remote", "origin", *refs, cwd=primary).splitlines():
+        commit, _, ref = line.partition("\t")
+        out[ref.removeprefix("refs/heads/")] = commit
+    return out
+
+
+def fetch_reasons(ws, repo, primary, branches, heads):
+    """Why a fetch into primary is due: each origin's branch among origin's default branch,
+    the bases of the repo's local features and heads that holds a commit the primary lacks."""
+    wanted = {hooks.default_branch("origin", cwd=primary)}
+    for branch in branches:
+        wanted.add(worktree.branch_config(primary, branch, worktree.BASE_KEY))
+    wanted |= {branch for named, branch in heads if named == repo}
+    tips = origin_tips(primary, sorted(name for name in wanted if name))
+    return [f"origin's {branch} holds {commit[:12]}, a commit the primary lacks"
+            for branch, commit in tips.items() if not worktree.has_ref(primary, f"{commit}^{{commit}}")]
+
+
+def forwarding(primary):
+    """(the upstream and what keeps primary from it), one of them None:
+    the upstream's name where primary can fast-forward to a commit beyond its HEAD, else why not.
+    (None, None) where primary holds its upstream's tip already or is ahead of it."""
+    run = subprocess.run(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], cwd=primary,
+                         capture_output=True, text=True, env=config.project_env())
+    if run.returncode != 0:
+        return None, (f"the primary checkout {primary} tracks no branch; run "
+                      f"`git -C {shlex.quote(str(primary))} branch --set-upstream-to origin/<default branch>`")
+    upstream = run.stdout.strip()
+    head, tip = git("rev-parse", "HEAD", cwd=primary), git("rev-parse", "@{upstream}", cwd=primary)
+    if head == tip:
+        return None, None
+    if worktree.is_ancestor(primary, head, tip):
+        return upstream, None
+    if worktree.is_ancestor(primary, tip, head):
+        return None, None
+    return None, f"cannot fast-forward {primary} to {upstream}: the branch holds commits its upstream lacks"
+
+
+def work(ws, heads=(), fetching=True):
+    """What epc sync fast-forwards and removes, and where a fetch is due, with nothing changed.
+    heads: (repo, branch) pairs whose origin tips count beside the default branch and the features' bases.
+    A primary without an origin or whose origin goes unread (Work.unread) has no fetch due;
+    fetching False skips the read of origin.
+    A removal is judged on the refs the primaries hold."""
+    found = Work()
+    primaries = {repo: layout.path(ws, repo) for repo in ws.repos if (layout.path(ws, repo) / ".git").is_dir()}
+    found.listed = {repo: worktree.worktrees(primary) for repo, primary in primaries.items()}
+    found.folders = feature_folders(ws, found.listed)
+    held = [branch for branch, _ in found.folders.values() if branch is not None]
+    for repo, primary in primaries.items():
+        if fetching and worktree.has_origin(primary):
+            branches = [branch for branch in held if worktree.has_ref(primary, f"refs/heads/{branch}")]
+            try:
+                reasons = fetch_reasons(ws, repo, primary, branches, heads)
+            except Failure as error:
+                found.unread[repo] = str(error)
+            else:
+                if reasons:
+                    found.fetch[repo] = "; ".join(reasons)
+        upstream, stuck = forwarding(primary)
+        if upstream:
+            found.forward[repo] = upstream
+        if stuck:
+            found.stuck[repo] = stuck
+    for branch in held:
+        try:
+            found.removals[branch] = folder_removals(ws, branch, found.listed)
+        except Failure as error:
+            found.kept[branch] = str(error)
+    return found
 
 
 def move_peers(ws, folder):
@@ -347,15 +447,20 @@ def sync(cwd=None):
     unlisted_checkouts(ws)
     for repo, primary in primaries.items():
         failed += repair(primary, layout.linked_places(ws, repo))
-    sessions = {}
+    sessions, fetched = {}, []
     for repo, primary in primaries.items():
         failed += sync_fork(ws, repo, primary, sessions)
-        failed += update_primary(primary)
+        found = fetch_primary(primary)
+        failed += found
+        if not found:
+            fetched.append(repo)
+    todo = work(ws, fetching=False)
+    for repo in fetched:
+        failed += forward_primary(primaries[repo], repo, todo)
     failed += write_harness(ws)
     sys.stdout.flush()
     failed += block_failures(ws, primaries)
-    listed = {repo: worktree.worktrees(primary) for repo, primary in primaries.items()}
-    folders = feature_folders(ws, listed)
+    listed, folders = todo.listed, todo.folders
     features = {branch: task_names(ws, folder, branch, listed) for folder, (branch, _) in folders.items()
                 if branch is not None}
     # Folders fill_peers skips: kept folders and folders whose removal ran, failed or not.
@@ -366,7 +471,7 @@ def sync(cwd=None):
             print(f"epc: kept {ws.root / folder}: {why}")
             left.add(folder)
         else:
-            found, removed = remove_folder(ws, branch, listed)
+            found, removed = remove_folder(ws, branch, todo)
             failed += found
             if found or removed:
                 left.add(folder)

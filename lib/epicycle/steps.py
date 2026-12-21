@@ -1,0 +1,378 @@
+"""`epc next`: the steps the workspace's state calls for, in order."""
+
+import contextlib
+import shlex
+import sys
+from pathlib import Path
+
+from . import body
+from . import config
+from . import conflicts
+from . import epic
+from . import items
+from . import launcher
+from . import layout
+from . import provider
+from . import sync
+from . import tracking
+from . import worktree
+from .branches import has_ref
+from .workspace import Failure
+from .workspace import git
+
+SYNC, REFRESH, DRAFT, CONTINUE, CONFLICT, CLEAN = range(1, 7)
+READY = "open"
+
+
+class Step:
+    """One due step.
+
+    number     its place in the order, 1 to 6
+    item       the item or branch it names
+    held       what holds
+    args       the arguments of its epc command
+    judgement  whether the orchestrator takes it
+    """
+
+    def __init__(self, number, item, held, args, judgement=False):
+        self.number, self.item, self.held, self.args, self.judgement = number, item, held, args, judgement
+
+    def command(self):
+        return shlex.join(["epc", *self.args])
+
+    def line(self):
+        return f"{self.item}: {self.held}; run `{self.command()}`"
+
+
+@contextlib.contextmanager
+def unread(host):
+    try:
+        yield
+    except provider.HostError as error:
+        raise Failure(f"{host.name} went unread: {worktree.one_line(error)}; run `epc next` again") from None
+
+
+class Feature:
+    """A feature worktree of the workspace and the host's items for its branch.
+
+    repo, own  the repo's name in the workspace and its owner/repo
+    root       the feature worktree
+    pull       the newest open PR of the branch by a core author; None for none
+    issue      its open feature issue; None for none
+    owned      whether this workspace holds the feature (see Reading.load)
+    tasks      the task worktrees of the feature
+    """
+
+    def __init__(self, ws, repo, own, branch, root, session, tasks):
+        self.repo, self.own, self.branch, self.root, self.session, self.tasks = repo, own, branch, root, session, tasks
+        self.primary = layout.path(ws, repo)
+        self.pull = self.issue = None
+        self.owned = False
+
+    def ready(self):
+        return self.pull is not None and self.pull.state == READY
+
+    def merging(self):
+        return any(place.task == worktree.MERGE_TASK for place in self.tasks)
+
+
+class Epic:
+    """An open epic: its issue, its sub-issues and its open PRs in merge order.
+
+    found    sub-issue key -> the PRs of its feature
+    patches  the open PRs naming the epic that no feature claims
+    """
+
+    def __init__(self, session, issue, subs, found, patches):
+        self.session, self.issue, self.subs, self.found, self.patches = session, issue, subs, found, patches
+        self.pulls = epic.ordered(found, subs, patches)
+
+    def contains(self, pull):
+        return any(held.key == pull.key for held in self.pulls)
+
+
+class Move:
+    """A head a feature lacks: its branch name, the branch to name in the command (None for the base),
+    its tip and the paths it conflicts in."""
+
+    def __init__(self, name, argument, tip, paths):
+        self.name, self.argument, self.tip, self.paths = name, argument, tip, paths
+
+
+class Reading:
+    """The host's and the workspace's state, read once."""
+
+    def __init__(self, ws):
+        self.ws, self.sessions, self.cache = ws, {}, {}
+
+    def session(self, host):
+        if host.name not in self.sessions:
+            with unread(host):
+                self.sessions[host.name] = provider.session_of(host, self.ws.root)
+        return self.sessions[host.name]
+
+    def pulls(self, session, repo):
+        """The open PRs of repo by a core author, not from a fork."""
+        found = self.cache.setdefault(("pulls", repo.lower()), None)
+        if found is None:
+            with unread(session.host):
+                found = [pull for pull in session.open_pulls(repo) if not pull.fork and session.trusted_open(pull)]
+            self.cache[("pulls", repo.lower())] = found
+        return found
+
+    def issues(self, session, repo):
+        return self.cache.setdefault(("issues", repo.lower()), tracking.Issues(session, [repo]))
+
+    def features(self):
+        places = list(layout.checkouts(self.ws))
+        tasks = {}
+        for place in places:
+            if place.kind == "task":
+                tasks.setdefault((place.repo, place.folder), []).append(place)
+        found = []
+        for place in places:
+            if place.kind != "feature" or place.task is not None:
+                continue
+            host, own = tracking.served(self.ws, place.repo)
+            primary = layout.path(self.ws, place.repo)
+            if host is None or not (primary / ".git").is_dir():
+                continue
+            branch = worktree.folder_branch(primary, place.folder)
+            if branch is not None:
+                feature = Feature(self.ws, place.repo, own, branch, place.root, self.session(host),
+                                  tasks.get((place.repo, place.folder), []))
+                self.load(feature)
+                found.append(feature)
+        return found
+
+    def load(self, feature):
+        """Reads a feature's PR and issue and judges whether this workspace owns it.
+        With the agents' app, a feature issue's Owner line names the bot, a patch's PR alone holds it;
+        without, an open PR of the branch or a feature issue holds it."""
+        session = feature.session
+        pulls = sorted((pull for pull in self.pulls(session, feature.own) if pull.head == feature.branch),
+                       key=lambda pull: pull.number)
+        feature.pull = pulls[-1] if pulls else None
+        with unread(session.host):
+            feature.issue = self.issues(session, feature.own).feature(feature.branch, feature.own)
+            if not session.app():
+                feature.owned = feature.pull is not None or feature.issue is not None
+            elif feature.issue is None:
+                feature.owned = feature.pull is not None
+            else:
+                held = tracking.owner_of(feature.issue.body)
+                feature.owned = held is not None and held.lower() == session.tokens.bot().lower()
+
+    def epics(self):
+        """Each epic of an open milestone of the workspace's repos, as epc sync reads them."""
+        found = []
+        for host in provider.PROVIDERS:
+            repos = epic.workspace_repos(self.ws.root, host)
+            if not repos:
+                continue
+            session, named = self.session(host), []
+            with unread(host):
+                for repo in repos:
+                    try:
+                        milestones = session.milestones(repo, "open")
+                    except provider.HostError as error:
+                        if error.status not in epic.GONE:
+                            raise
+                        continue
+                    for milestone in milestones:
+                        named += [ref for ref in epic.epics_named(milestone.description)
+                                  if epic.key(ref) not in map(epic.key, named)]
+            for repo, number in named:
+                held = self.epic_of(session, repo, number, repos)
+                if held is not None:
+                    found.append(held)
+        return found
+
+    def epic_of(self, session, repo, number, repos):
+        """The epic's issue, sub-issues and open PRs; None for a PR, an issue of an author outside the core
+        trust level or one the host lacks.
+        Reads two lists in place of one for each sub-issue: the sub-issues and each repo's open PRs."""
+        try:
+            with unread(session.host):
+                issue = epic.epic_issue(session, repo, number)
+                subs = [sub for sub in session.sub_issues(repo, number) if sub.key != issue.key]
+        except items.Failure:
+            return None
+        except Failure as error:
+            if " 404" in str(error) or " 410" in str(error):
+                return None
+            raise
+        found = {sub.key: [] if epic.feature_head(session, sub) is None
+                 else epic.claims(session, sub, self.pulls(session, sub.repo)) for sub in subs}
+        claimed = {pull.key for pulls in found.values() for pull in pulls}
+        patches = [pull for name in repos
+                   for pull in epic.patches_of(session, issue, self.pulls(session, name), claimed)]
+        return Epic(session, issue, subs, found, patches)
+
+
+def listed_merges(text):
+    """The entries of the Merge next list in the lists of an epic's body."""
+    out, inside = [], False
+    for line in (body.marked(text, epic.MARKER) or "").replace("\r\n", "\n").split("\n"):
+        if body.HEADING.match(line):
+            inside = line.lstrip("#").strip() == "Merge next"
+        elif inside and line.startswith("- "):
+            out.append(line[2:].strip())
+    return out
+
+
+def refreshes(ws, epics):
+    return [Step(REFRESH, held.issue.reference, "its Merge next list differs from its open PRs",
+                 ["epic", "refresh", tracking.fix_item(ws, held.issue)])
+            for held in epics
+            if listed_merges(held.issue.body) != epic.merge_lines(held.session, held.issue, held.pulls)]
+
+
+def epic_of(epics, pull):
+    return next((held for held in epics if held.contains(pull)), None)
+
+
+def ready_ahead(feature, epics, pulls):
+    """The ready PRs of the feature's repo ahead of it in the merge order of its epic:
+    for a PR its place in the order, else its feature issue's place among the epic's sub-issues."""
+    for held in epics:
+        if feature.pull is not None and held.contains(feature.pull):
+            at = [pull.key for pull in held.pulls].index(feature.pull.key)
+            before = held.pulls[:at]
+        elif feature.pull is None and feature.issue is not None \
+                and feature.issue.key in (sub.key for sub in held.subs):
+            place = [sub.key for sub in held.subs].index(feature.issue.key)
+            before = [pull for sub in held.subs[:place] for pull in held.found[sub.key]]
+        else:
+            continue
+        return [pull for pull in before if pull.state == READY and pull.repo.lower() == feature.own.lower()]
+    return []
+
+
+def moves(ws, feature, ahead):
+    """The moved heads the feature takes, its base first then the PRs of ahead whose head the primary holds:
+    each head holding commits the feature lacks, with the paths it conflicts in.
+    A base or a head that names no ref in the primary is left out."""
+    primary, local = feature.primary, f"refs/heads/{feature.branch}"
+    heads = []
+    try:
+        name, ref = worktree.merge_base_of(ws, feature.repo, primary, feature.branch, None,
+                                           [feature.pull] if feature.pull else [])
+        heads.append((name, None, ref))
+    except worktree.BaseUnread:
+        raise
+    except Failure:
+        pass
+    for pull in ahead:
+        if pull.head == feature.branch or not has_ref(primary, f"{pull.sha}^{{commit}}"):
+            continue
+        try:
+            name, ref = worktree.base_of(primary, feature.repo, pull.head)
+        except Failure:
+            continue
+        if worktree.is_ancestor(primary, pull.sha, ref):
+            heads.append((name, pull.head, ref))
+    return [Move(name, argument, git("rev-parse", ref, cwd=primary),
+                 conflicts.steps_clean(primary, local, worktree.merge_steps(ref)))
+            for name, argument, ref in heads if git("rev-list", "-1", ref, "--not", local, cwd=primary)]
+
+
+def next_to_merge(feature, epics):
+    """Whether the feature's draft PR is the first draft of its repo in its epic's merge order,
+    or outside any epic."""
+    held = epic_of(epics, feature.pull)
+    if held is None:
+        return True
+    drafts = [pull for pull in held.pulls if pull.state == "draft" and pull.repo.lower() == feature.own.lower()]
+    return drafts[0].key == feature.pull.key
+
+
+def takes_clean(feature, epics):
+    """Whether the feature takes the clean moves: its feature worktree is clean and on its branch,
+    no finish is under way, and it is at its start (no PR, no task branch) or its draft PR is next to merge."""
+    root = feature.root
+    if git("branch", "--show-current", cwd=root) != feature.branch or git("status", "--porcelain", cwd=root):
+        return False
+    if any(worktree.is_detached(place.root) for place in feature.tasks):
+        return False
+    if feature.pull is not None:
+        return next_to_merge(feature, epics)
+    return not git("for-each-ref", "--format=%(refname)", f"refs/heads/task/{feature.branch}/", cwd=feature.primary)
+
+
+def merge_args(ws, feature, argument, clean):
+    named = ["--repo", feature.repo] if len(ws.repos) > 1 else []
+    return ["worktree", "merge", *(["--clean-only"] if clean else []), feature.branch, *([argument] if argument else []),
+            *named]
+
+
+def drafts(ws, feature, epics):
+    """The step returning a ready PR to draft, where epc pr ready would refuse it
+    or its base conflicts with it."""
+    session = feature.session
+    with unread(session.host):
+        pull = session.details(feature.own, feature.pull.number)
+        reasons = list(items.held(session, pull, ws.root)[0])
+    base = next(iter(moves(ws, feature, [])), None)
+    if base is not None and base.paths:
+        reasons.append(f"conflicts with {base.name} in {', '.join(base.paths)}")
+    if not reasons:
+        return []
+    held = "; ".join(reasons).replace("`", "'")
+    return [Step(DRAFT, pull.reference, held, ["pr", "draft", tracking.fix_item(ws, pull)])]
+
+
+def merges(ws, feature, epics, ahead):
+    """Steps 4 to 6 of a feature whose PR is a draft or which has none."""
+    if feature.merging():
+        return [Step(CONTINUE, feature.branch, "a merge is under way",
+                     ["worktree", "merge", "--continue", feature.branch], True)]
+    found = moves(ws, feature, ahead)
+    out = [Step(CONFLICT, feature.branch, f"conflicts with {move.name} in {', '.join(move.paths)}",
+                merge_args(ws, feature, move.argument, False), True) for move in found if move.paths]
+    clean = [move for move in found if not move.paths]
+    if clean and takes_clean(feature, epics):
+        out += [Step(CLEAN, feature.branch, f"{move.name} holds {move.tip[:12]}, which {feature.branch} lacks, and "
+                     "merges cleanly", merge_args(ws, feature, move.argument, True)) for move in clean]
+    return out
+
+
+def due(ws):
+    """The Steps the workspace's state calls for, in the order of their numbers.
+    Reads the host and origin and writes nothing; a host or an origin left unread raises Failure."""
+    reading = Reading(ws)
+    features = reading.features()
+    epics = reading.epics()
+    owned = [feature for feature in features if feature.owned]
+    ahead = {feature.branch + feature.repo: [] if feature.ready() else ready_ahead(
+        feature, epics, reading.pulls(feature.session, feature.own)) for feature in owned}
+    heads = [(feature.repo, pull.head) for feature in owned for pull in ahead[feature.branch + feature.repo]]
+    heads += [(feature.repo, feature.pull.base) for feature in owned if feature.pull is not None]
+    todo = sync.work(ws, heads)
+    if todo.unread:
+        repo, why = next(iter(todo.unread.items()))
+        raise Failure(f"origin of {repo} went unread: {worktree.one_line(why)}; run `epc next` again")
+    steps = []
+    held = [f"{repo}: {why}" for repo, why in todo.fetch.items()]
+    held += [f"{repo}: its primary fast-forwards to {upstream}" for repo, upstream in todo.forward.items()]
+    held += [f"{branch}: its merged folder stands" for branch in todo.remove()]
+    if held:
+        steps.append(Step(SYNC, ", ".join(sorted({entry.partition(":")[0] for entry in held})), "; ".join(held),
+                          ["sync"]))
+    steps += refreshes(ws, epics)
+    for feature in owned:
+        if feature.ready():
+            steps += drafts(ws, feature, epics)
+    for feature in owned:
+        if not feature.ready():
+            steps += merges(ws, feature, epics, ahead[feature.branch + feature.repo])
+    return sorted(steps, key=lambda step: step.number)
+
+
+def main(cwd=None, out=sys.stdout):
+    root = layout.find_workspace(Path(cwd or Path.cwd()))
+    if root is None:
+        raise Failure(launcher.CONVERT)
+    for step in due(config.load_workspace(root)):
+        print(step.line(), file=out)
+    return 0

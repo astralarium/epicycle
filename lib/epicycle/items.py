@@ -548,14 +548,62 @@ def unopened_base(session, pull):
     return f"its base {pull.base} has no open PR: land a task of {feature.reference} to open the PR of {pull.base}"
 
 
+def held(session, pull, cwd):
+    """(gates, rounds, checks): the gates epc pr ready refuses pull on, each naming its fix,
+    the feature review's rounds they read and pull's head checks.
+    The gates: review.ready_gates, read in the workspace holding cwd;
+    an open PR for a base branch other than the default;
+    no unchecked item in Needs attention;
+    no failed check, pending ones passing;
+    no conflict with its base, as the host reports it;
+    no task worktree of the PR's feature in the workspace, a merge under way included."""
+    from epicycle import review
+    gates, rounds = review.ready_gates(session, pull, cwd)
+    gates = gates + task_gates(pull, cwd)
+    base, default = base_pull(session, pull), session.default_branch(pull.repo)
+    if base is None and default and pull.base != default:
+        gates.append(unopened_base(session, pull))
+    unchecked = [text.rstrip() for _, checked, text in body.needs(body.lines_of(pull.body)[0]) or ()
+                 if not checked]
+    checks = session.checks(pull.repo, pull)
+    gates += [f"unchecked under {body.NEEDS_ATTENTION}: {'; '.join(unchecked)}"] if unchecked else []
+    failed = [run for run in checks.runs if run.result in provider.FAILED]
+    if failed:
+        gates.append(f"checks failed: {provider.listed(failed)}")
+    if pull.conflicts or checks.verdict == "conflicting":
+        gates.append(f"conflicts with {pull.base}: run {merge_command(pull, cwd)}")
+    return gates, rounds, checks
+
+
+def task_gates(pull, cwd):
+    """One gate for each task worktree of pull's feature standing in the workspace holding cwd,
+    naming the finish and the cancel that clear it, or for a merge under way the continue and the abort.
+    None where the workspace lacks the feature."""
+    from epicycle import review
+    from epicycle import worktree
+    root = layout.find_workspace(Path(cwd))
+    if root is None:
+        return []
+    ws = config.load_workspace(root)
+    repo = review.repo_of(ws, pull.repo)
+    if not (layout.path(ws, repo, pull.head) / ".git").exists():
+        return []
+    folder = layout.branch_folder(pull.head)
+    out = []
+    for place in layout.checkouts(ws):
+        if place.kind != "task" or place.repo != repo or place.folder != folder:
+            continue
+        task = worktree.MERGE_TASK if place.task == worktree.MERGE_TASK else layout.folder_task(place.task)
+        if task is None:
+            continue
+        named = "a merge" if task == worktree.MERGE_TASK else f"task {task}"
+        out.append(f"{named} of {pull.head} stands in {place.root}: {worktree.task_fixes(task, pull.head)}")
+    return out
+
+
 def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     """Marks the PR named item ready.
-    Needs: no failed check in its head's checks, pending ones passing;
-    no conflict with its base, as the host reports it;
-    no unchecked item in Needs attention;
-    a body passing tracking.owned_body;
-    records passing review.ready_gates, read in the workspace holding cwd;
-    an open PR for a base branch other than the default.
+    Needs: a body passing tracking.owned_body and the gates held names.
     Then a draft or DRAFT_PREFIX title becomes ready;
     one body edit ends Needs attention with body.ready_line, naming the base PR,
     and writes Review of the rounds the gates read; the user is unassigned;
@@ -581,22 +629,11 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
         refusal = tracking.owned_body(session, details)
         if refusal:
             raise tracking.Owned(refusal)
-        held, rounds = review.ready_gates(session, details, cwd)
-        base, default = base_pull(session, details), session.default_branch(repo)
-        if base is None and default and details.base != default:
-            held.append(unopened_base(session, details))
-        unchecked = [text.rstrip() for _, checked, text in body.needs(body.lines_of(details.body)[0]) or ()
-                     if not checked]
-        checks = session.checks(repo, details)
-        held += [f"unchecked under {body.NEEDS_ATTENTION}: {'; '.join(unchecked)}"] if unchecked else []
-        failed = [run for run in checks.runs if run.result in provider.FAILED]
-        if failed:
-            held.append(f"checks failed: {provider.listed(failed)}")
-        if details.conflicts or checks.verdict == "conflicting":
-            held.append(f"conflicts with {details.base}: run {merge_command(details, cwd)}")
-        if held:
+        gates, rounds, checks = held(session, details, cwd)
+        base = base_pull(session, details)
+        if gates:
             again = shlex.join(["epc", "pr", "ready", item, *(["-R", repo_option] if repo_option else [])])
-            raise Failure(f"{details.reference} stays as it is: {'; '.join(held)}; run `{again}` "
+            raise Failure(f"{details.reference} stays as it is: {'; '.join(gates)}; run `{again}` "
                           "again once these clear")
         if checks.verdict == "pending":
             running = [run for run in checks.runs if run.result in provider.PENDING]

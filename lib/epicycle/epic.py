@@ -107,11 +107,44 @@ def advance(session, epic, subs, patches, out=sys.stdout):
         start(session, epic, subs, out)
 
 
-def feature_pulls(session, issue):
+def feature_head(session, issue):
+    """The branch a feature issue's title names; None for another issue or one by an author outside the core."""
     match = FEATURE_TITLE.match(issue.title)
     if not match or not session.trusted(issue.repo, issue.author):
-        return []
-    return [pull for pull in session.head_pulls(issue.repo, match.group(1)) if belongs(session, pull, issue)]
+        return None
+    return match.group(1)
+
+
+def claims(session, issue, pulls):
+    """The PRs among pulls that belong to the feature issue, by number."""
+    head = feature_head(session, issue)
+    return sorted((pull for pull in pulls if head is not None and pull.head == head and not pull.fork
+                   and belongs(session, pull, issue)), key=lambda pull: pull.number)
+
+
+def feature_pulls(session, issue):
+    head = feature_head(session, issue)
+    return [] if head is None else claims(session, issue, session.head_pulls(issue.repo, head))
+
+
+def patches_of(session, epic, pulls, claimed):
+    """The PRs among pulls that no feature claimed and an Epic line names the epic for."""
+    return [pull for pull in pulls if pull.key not in claimed and feature_named(pull) is None
+            and names_epic(session, pull, epic)]
+
+
+def listable(session, repo, other):
+    """Whether a list of repo's epic names an item of other: a public epic lists no item of a private repo."""
+    return not session.public(repo) or session.public(other)
+
+
+def item_name(item, repo):
+    return f"#{item.number}" if item.repo.lower() == repo.lower() else item.reference
+
+
+def merge_lines(session, epic, pulls):
+    """The Merge next list of the epic's open PRs in merge order."""
+    return [item_name(pull, epic.repo) for pull in pulls if listable(session, epic.repo, pull.repo)]
 
 
 def gather(session, epic, repos):
@@ -123,8 +156,7 @@ def gather(session, epic, repos):
     claimed = {pull.key for found in pulls.values() for pull in found}
     patches = []
     for repo in repos:
-        patches += [pull for pull in session.open_pulls(repo) if pull.key not in claimed
-                    and feature_named(pull) is None and names_epic(session, pull, epic)]
+        patches += patches_of(session, epic, session.open_pulls(repo), claimed)
     return subs, pulls, patches
 
 
@@ -194,15 +226,14 @@ class Refresh:
 
     def shown(self, ref):
         """Notes each item left out."""
-        if not self.public or self.session.public(ref[0]):
+        if listable(self.session, self.epic.repo, ref[0]):
             return True
         self.note(ref, "an item of a private repo in a public issue")
         return False
 
     def line(self, ref, rest=""):
         item = self.item(ref)
-        name = f"#{item.number}" if item.repo.lower() == self.epic.repo.lower() else item.reference
-        return name + rest
+        return item_name(item, self.epic.repo) + rest
 
     def status(self, ref):
         """` ready after <base PR>` while the base PR is open, else empty."""

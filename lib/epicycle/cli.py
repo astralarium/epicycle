@@ -128,6 +128,11 @@ For a patch, print its PR and the Decisions of the epic the PR names.
 A patch's `<repo>#0.1` takes its <branch>."""
 WORKTREE_LIST = """Print each feature folder's branch, last finished task,
 commits ahead of its base and open PR by a core author; then the checkouts in trouble."""
+NEXT = """Print the steps the workspace's state calls for, one line each:
+`<item or branch>: <what holds>; run `<command>``, in the order of epc sync, epc epic refresh,
+epc pr draft, epc worktree merge --continue, epc worktree merge, epc worktree merge --clean-only.
+It prints nothing where no step is due, and writes nothing.
+A host or an origin left unread refuses."""
 WATCH = """Wait for the user's or CI's changes to the workspace's PRs and issues,
 or to the --pr PRs.
 Print a line per change, each author labelled with its trust level,
@@ -157,6 +162,7 @@ Ready refuses
 a base besides the default without an open PR,
 a failed check,
 a conflict with its base, as the host reports it,
+a task worktree of its feature in the workspace, a merge under way included,
 an unchecked item,
 a head that epc worktree check passed on none,
 a head commit with a marked block that differs from the pinned kit's,
@@ -531,6 +537,7 @@ def parser() -> Root:
     command = add_command(actions, "view", "View a task's context", TASK_VIEW)
     command.argument("task", metavar="<task>", help=task_help)
     command.argument("branch", nargs="?", metavar="<branch>", help=branch_help)
+    add_command(top, "next", "Name the workspace's due steps", NEXT)
     command = add_command(top, "watch", "Wait for changes on the git host", WATCH)
     command.argument("--pr", dest="prs", nargs="+", action="extend", default=[], metavar="<item>",
                      help="a PR to watch in place of the workspace's repos")

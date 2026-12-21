@@ -2402,6 +2402,48 @@ class ReadyRecordsTest(ReviewCase):
                                                                     "Nothing: ready to merge.")}])
         self.assertNotIn("wrote: Review", run.stdout)
 
+    def test_epc_pr_ready_refuses_on_the_gates_items_held_names_and_on_no_other(self):
+        self.round()
+        self.checked()
+        self.task("3", number=12)
+        self.host.check_run(REPO, self.head("feat/x"), "build", conclusion="failure", time=T2)
+        details = self.host.pulls[REPO][13]
+        with mock.patch.dict(os.environ, self.host.env()):
+            session = provider.session_of(provider.PROVIDERS[0], self.ws)
+            gates, _, _ = items.held(session, session.details(REPO, 13), self.ws)
+        self.assertEqual(len(gates), 2, gates)
+        self.assertEqual(self.refused(), f"epc pr ready: owner/repo#13 stays as it is: {'; '.join(gates)}; "
+                                         "run `epc pr ready 13` again once these clear\n")
+        self.assertTrue(details["draft"])
+
+    def test_epc_pr_ready_refuses_a_pr_whose_feature_holds_a_task_worktree_naming_epc_task_finish_and_epc_task_cancel_of_the_task(self):
+        self.round()
+        self.checked()
+        self.task("3", number=12)
+        stderr = self.refused()
+        self.assertIn("task repo#12.3 of feat/x stands in ", stderr)
+        self.assertIn("epc task finish repo#12.3", stderr)
+        self.assertIn("epc task cancel repo#12.3 --reason <text>", stderr)
+
+    def test_epc_pr_ready_refuses_a_pr_whose_feature_holds_a_merge_under_way_naming_epc_worktree_merge_continue_of_its_branch(self):
+        self.round()
+        self.main_moves()
+        self.epc("worktree", "merge", "feat/x", ok=False)
+        self.checked()
+        stderr = self.refused()
+        self.assertIn("a merge of feat/x stands in ", stderr)
+        self.assertIn("`epc worktree merge --continue feat/x`", stderr)
+        self.assertIn("`epc worktree merge --abort feat/x`", stderr)
+
+    def test_epc_pr_ready_of_a_pr_whose_feature_the_workspace_lacks_reads_no_task_worktree(self):
+        self.round()
+        self.task("3", number=12)
+        self.host.pull(REPO, 14, "alice", head="feat/other", base="main", draft=True, body="- Closes #12")
+        with mock.patch.dict(os.environ, self.host.env()):
+            session = provider.session_of(provider.PROVIDERS[0], self.ws)
+            self.assertEqual(items.task_gates(session.details(REPO, 14), self.ws), [])
+            self.assertEqual(len(items.task_gates(session.details(REPO, 13), self.ws)), 1)
+
 
 INSTALL = "https://github.com/apps/agents/installations/new"
 OTHER = "other/tools"
