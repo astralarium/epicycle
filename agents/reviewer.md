@@ -87,7 +87,8 @@ These findings take the place of the Findings lists, and the review runs no chec
 - a change to the consumer interface without `!`, or `!` on a change that leaves it alone;
 - a foundational change unmarked before or after the next release in its task's Interface field;
 - a `Depends on` that leaves out an open feature bearing on the feature,
-  or sets a point its entry leaves unsupported;
+  sets a point its entry leaves unsupported,
+  or waits for a merge where the work needs no merged commit;
 - a task building on another's work without it in its Waits for,
   or a Waits for disagreeing with its feature's `Depends on`;
 - a Base naming a feature of another repo, or one the plan shows no dependency on;
