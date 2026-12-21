@@ -845,7 +845,7 @@ class FeaturePullTest(HostCase):
     def test_epc_task_finish_writes_the_closes_line_into_a_pr_opened_by_hand_for_the_branch_and_makes_no_second(self):
         self.workspace("repo")
         self.feature_issue()
-        self.host.pull(REPO, 30, "alice", head="feat/x", body="By hand.")
+        self.host.pull(REPO, 30, "alice", head="feat/x", draft=True, body="By hand.")
         run = self.land()
         self.epc("sync")
         self.assertEqual(list(self.pulls()), [30])
@@ -1071,7 +1071,7 @@ class FeaturePullTest(HostCase):
 
     def test_epc_task_finish_of_a_patch_leaves_its_open_pr_as_it_is_and_makes_no_second(self):
         self.workspace("repo")
-        self.host.pull(REPO, 30, "alice", head="feat/x", body="- Epic: #33")
+        self.host.pull(REPO, 30, "alice", head="feat/x", draft=True, body="- Epic: #33")
         self.land(number=0, sections=False)
         self.assertEqual(list(self.pulls()), [30])
         self.assertEqual(self.host.writes, [])
@@ -1157,7 +1157,7 @@ class FeaturePullTest(HostCase):
 
     def test_a_patchs_open_pr_gains_closes_12_at_the_landing_of_its_feature_issues_task_and_epc_sync_writes_none(self):
         head = self.pushed_patch()
-        self.host.pull(REPO, 30, "alice", head="feat/x", sha=head, body="- Epic: #33\n\n## Needs attention")
+        self.host.pull(REPO, 30, "alice", head="feat/x", draft=True, sha=head, body="- Epic: #33\n\n## Needs attention")
         self.feature_issue(body="## Tasks\n\n- [ ] repo#12.1 Second: Planned", number=12)
         self.epc("sync")
         self.assertEqual(self.host.writes, [])
@@ -1168,7 +1168,7 @@ class FeaturePullTest(HostCase):
 
     def test_a_patchs_pr_opening_with_closes_40_draws_no_line_naming_an_author_outside_the_core_trust_level_and_gains_closes_12_first(self):
         head = self.pushed_patch()
-        self.host.pull(REPO, 30, "alice", head="feat/x", sha=head, body="Closes #40\n- Epic: #33\n\n## Needs attention")
+        self.host.pull(REPO, 30, "alice", head="feat/x", draft=True, sha=head, body="Closes #40\n- Epic: #33\n\n## Needs attention")
         self.feature_issue(body="## Tasks\n\n- [ ] repo#12.1 Second: Planned", number=12)
         run = self.land("1", number=12)
         self.assertNotIn("opened by an author outside the core trust level", run.stdout + run.stderr)
@@ -1178,7 +1178,7 @@ class FeaturePullTest(HostCase):
 
     def test_epc_sync_reports_a_merged_features_issue_the_host_left_open_naming_gh_issue_close_and_closes_nothing(self):
         head = self.pushed_patch()
-        self.host.pull(REPO, 30, "alice", head="feat/x", sha=head, body="- Epic: #33\n\n## Needs attention")
+        self.host.pull(REPO, 30, "alice", head="feat/x", draft=True, sha=head, body="- Epic: #33\n\n## Needs attention")
         self.feature_issue(body="## Tasks\n\n- [ ] repo#18.1 Second: Planned")
         self.land("1")
         self.assertEqual(self.host.pulls[REPO][30]["body"], "- Closes #18\n- Epic: #33\n\n## Needs attention")

@@ -2196,6 +2196,58 @@ class MergeTest(WorktreeTestCase):
         git("add", "README.md", cwd=checkout)
         git("commit", "-q", "--no-edit", cwd=checkout)
 
+    def ready_pull(self):
+        host = self.hosted(self.ws)
+        host.permission("example/app", "alice", "write")
+        host.pull("example/app", 7, "alice", head="feat/x")
+
+    def test_epc_worktree_merge_refuses_a_feature_whose_pr_is_ready_naming_epc_pr_draft_and_cuts_no_task_folder(self):
+        feature, head, main = self.moved_main()
+        self.ready_pull()
+        before = self.state(feature)
+        stderr = self.merge("feat/x", ok=False).stderr
+        self.assertEqual(stderr, "epc worktree merge: example/app#7 is ready; run `epc pr draft 7`, then "
+                                 "`epc worktree merge feat/x --repo app` again\n")
+        self.assertEqual(self.state(feature), before)
+        self.assertFalse((self.ws / ".tasks").exists())
+
+    def test_epc_worktree_merge_clean_only_refuses_a_feature_whose_pr_is_ready(self):
+        feature, head, main = self.moved_main()
+        self.ready_pull()
+        stderr = self.merge("--clean-only", "feat/x", ok=False).stderr
+        self.assertIn("example/app#7 is ready; run `epc pr draft 7`, then "
+                      "`epc worktree merge feat/x --clean-only --repo app` again", stderr)
+        self.assertEqual(self.head("HEAD", feature), head)
+        self.assertFalse((self.ws / ".tasks").exists())
+
+    def test_epc_worktree_merge_continue_refuses_a_feature_whose_pr_is_ready_and_keeps_the_merge(self):
+        feature, head, main, checkout, _ = self.conflicted()
+        self.commit_merge(checkout)
+        self.ready_pull()
+        stderr = self.merge("--continue", "feat/x", ok=False).stderr
+        self.assertIn("example/app#7 is ready; run `epc pr draft 7`, then `epc worktree merge --continue feat/x` again",
+                      stderr)
+        self.assertTrue(checkout.is_dir())
+        self.assertEqual(self.head("HEAD", feature), head)
+
+    def test_epc_worktree_merge_of_a_feature_whose_prs_the_host_leaves_unread_warns_once_and_merges(self):
+        feature, head, main = self.moved_main()
+        host = self.hosted(self.ws)
+        host.deny("/repos/example/app/pulls", 503, "unavailable")
+        out = self.merge("feat/x").stdout
+        self.assertEqual(out.count("went unread"), 1, out)
+        self.assert_landed(feature, head, main)
+
+    def test_epc_worktree_merge_pushes_no_finished_merge_to_the_branch_of_a_ready_pr(self):
+        feature, head, main = self.moved_main()
+        self.merge("feat/x")
+        git("update-ref", "-d", "refs/heads/feat/x", cwd=self.dir / "app.git")
+        git("fetch", "-q", "--prune", "origin", cwd=feature)
+        self.ready_pull()
+        stderr = self.merge("feat/x", ok=False).stderr
+        self.assertIn("example/app#7 is ready; run `epc pr draft 7`", stderr)
+        self.assertNotIn("feat/x", git("branch", "--list", "feat/x", cwd=self.dir / "app.git"))
+
     def test_epc_worktree_merge_records_the_commit_of_the_base_it_merges(self):
         feature, head, main, checkout, _ = self.conflicted()
         self.assertEqual(git("config", "--get", "branch.task/feat/x/merge.epicycleBaseCommit",

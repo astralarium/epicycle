@@ -21,6 +21,7 @@ from . import commit_message
 from . import config
 from . import conflicts
 from . import hooks
+from . import items
 from . import launcher
 from . import layout
 from . import provider
@@ -2043,6 +2044,7 @@ def land_task(ws, task, message, feature, opening=None):
     check_landing(repo, feature, checkout, landing_at)
     if not git("diff", "--stat", task_start(primary, feature, branch), f"refs/heads/{branch}", cwd=primary):
         raise Failure(f"{branch} holds no changes to land")
+    check_draft(open_pulls(ws, repo, feature), rerun)
     author = writer_of(ws, repo, rerun)
     remote = has_origin(primary) and not author.waiting
     for rebuild in (False, True):
@@ -2152,28 +2154,35 @@ def after_landing(ws, repo, feature, task, commit, title, opening, pushing, buil
     return 0
 
 
-def pull_base(ws, repo, feature):
-    """The branch targeted by the open PR of feature in ws's repo, by a core author;
-    None for no such PR or a host failure, which warns."""
+def open_pulls(ws, repo, feature):
+    """The open PRs of feature in ws's repo by a core author, oldest first.
+    Empty for a repo without a provider, and for a host that leaves them unread, which warns."""
     host, own = tracking.served(ws, repo)
     if host is None:
-        return None
+        return []
     try:
         session = provider.session_of(host)
-        pulls = [pull for pull in session.head_pulls(own, feature, "open") if session.trusted_open(pull)]
+        return [pull for pull in session.head_pulls(own, feature, "open") if session.trusted_open(pull)]
     except provider.HostError as error:
-        print(f"epc: the PR of {feature} went unread: {error}; merging its held base", flush=True)
-        return None
-    return pulls[-1].base if pulls else None
+        print(f"epc: the PR of {feature} went unread: {one_line(error)}; going on without its state", flush=True)
+        return []
 
 
-def merge_base_of(ws, repo, primary, feature, base):
+def check_draft(pulls, rerun, cwd=None):
+    """Refuses where one of pulls, the open PRs of a feature, is ready, naming epc pr draft and rerun."""
+    ready = next((pull for pull in pulls if pull.state == "open"), None)
+    if ready is not None:
+        raise Failure(f"{ready.reference} is ready; run `epc pr draft {items.fix_item(ready, cwd or Path.cwd())}`, "
+                      f"then `{rerun}` again")
+
+
+def merge_base_of(ws, repo, primary, feature, base, pulls):
     """(the base's branch name, its ref) to merge into feature: base,
     else the branch the feature's PR targets, else the base the branch holds,
     else origin's default branch.
     A held base whose feature merged gives way to that feature's base (tracking.feature_base);
     a host failure there refuses, naming the rerun with the base given."""
-    base = base or pull_base(ws, repo, feature)
+    base = base or (pulls[-1].base if pulls else None)
     if not base:
         base = branch_config(primary, feature, BASE_KEY)
         try:
@@ -2213,6 +2222,7 @@ def merge(feature, base=None, repos=(), resume=False, cwd=None, abort=False, cle
         if abort:
             return abort_merge(ws, feature)
         repo = task_repo(ws, feature, MERGE_TASK)
+        check_draft(open_pulls(ws, repo, feature), continue_command(feature), cwd)
         return land_merge(ws, repo, feature, False, writer_of(ws, repo, continue_command(feature)))
     chosen = chosen_repos(ws, list(repos), cwd or Path.cwd())
     if len(chosen) > 1:
@@ -2225,13 +2235,16 @@ def merge(feature, base=None, repos=(), resume=False, cwd=None, abort=False, cle
     if not has_ref(primary, f"refs/heads/{feature}"):
         raise Failure(f"{repo} holds no branch {feature}; run "
                       f"`epc worktree add {feature} --repo {repo}`")
-    rerun = shlex.join(["epc", "worktree", "merge", feature, *([base] if base else []), "--repo", repo])
+    rerun = shlex.join(["epc", "worktree", "merge", feature, *([base] if base else []),
+                        *(["--clean-only"] if clean_only else []), "--repo", repo])
+    pulls = open_pulls(ws, repo, feature)
+    check_draft(pulls, rerun, cwd)
     author = writer_of(ws, repo, rerun)
     if has_origin(primary) and not author.waiting:
         follow_origin(repo, primary, feature, layout.path(ws, repo, feature), rerun)
     elif has_origin(primary):
         git("fetch", "-q", "--prune", "origin", cwd=primary)
-    name, ref = merge_base_of(ws, repo, primary, feature, base)
+    name, ref = merge_base_of(ws, repo, primary, feature, base, pulls)
     if is_ancestor(primary, ref, f"refs/heads/{feature}"):
         head = f"refs/heads/{feature}"
         merged = len(git("rev-list", "--parents", "-n", "1", head, cwd=primary).split()) == 3

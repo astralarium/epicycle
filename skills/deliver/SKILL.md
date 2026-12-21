@@ -137,6 +137,8 @@ each task's check and `check.merge` are the tasks' tests.
 A task starts once the tasks its Waits for names have finished, which `epc task start` holds it to;
 the planner judged what bears on what, and Starting work adds its file clearance for later merges.
 Work closest to a merge goes first: a PR's checks, reviews and fixes come before a new task.
+A fix task on a ready PR starts after `epc pr draft <n>`:
+`epc task finish` and `epc worktree merge` refuse a ready PR.
 Worktrees: a feature's `epc worktree add <n>`, a patch's `epc worktree add <branch>`;
 a task's `epc task start <repo>#<n>.<k>`, a patch's `epc task start <repo>#0.1 <branch>`;
 a fix task takes its line from `epc task add` first.
@@ -223,7 +225,8 @@ Merge their defects by root cause into fix tasks;
 a patch opens its issue with `epc plan add <epic> --pr <pr>` before its first fix task.
 Suggestions that change behaviour or clarity become fix tasks too, and nits drop.
 Each fix task runs the task loop with its own md-size task review,
-given the finding and the feature's Decisions.
+given the finding and the feature's Decisions;
+a ready PR returns to draft by `epc pr draft <n>` before the first fix task starts.
 Round 1 reviews `<base>..<branch>`.
 Round 2 is the fix review, run for defects ruled `fixed`:
 one `reviewer` at round 1's strongest size and medium effort over the fix tasks together,

@@ -82,7 +82,8 @@ A failure keeps the folder; a move of origin's branch names the redo.
 The merge records the base's commit, so it lands after the base's branch goes.
 A held base whose feature merged gives way to that feature's base.
 A rerun pushes a finished merge that origin lacks.
---clean-only merges only a base whose merges are all clean, and otherwise names the conflicting paths."""
+--clean-only merges only a base whose merges are all clean, and otherwise names the conflicting paths.
+A feature whose PR is ready refuses, with --continue too: run epc pr draft first."""
 WORKTREE_CHECK = """Run check.merge in each feature worktree of <branch> that is clean and on it,
 recording its head."""
 WORKTREE_REMOVE = """Remove each feature folder, or the task folder, with its peers and branch.
@@ -105,6 +106,7 @@ as one checked commit with `Task: <task>`.
 Finish pushes the commit to origin's branch before the local branch moves,
 then checks the task's line, opens the feature's draft PR and removes the task folder.
 For a finished task it commits nothing and redoes the steps left undone.
+A feature whose PR is ready refuses before the commit: run epc pr draft first.
 Origin's branch moving during the build takes one rebuild.
 A branch diverged from origin's, an issue's Owner line naming another bot
 or a refused push keeps every branch and the task folder.
