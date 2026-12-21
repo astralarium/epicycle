@@ -1,6 +1,5 @@
 """epc pr and issue commands: view, needs, decide, body, ready, reply and draft."""
 
-import datetime
 import re
 import shlex
 import sys
@@ -296,9 +295,7 @@ def needs(kind, item, ask=None, done=None, text=None, topic=None, repo_option=No
     assign: alone or with ask, assigns the user to an item whose Needs attention holds an
     unchecked item; refuses an item holding none.
     done: writes text, the answer, as the Decision of that name on decision_holder's item,
-    then checks the item named done and unassigns the user once no item is unchecked.
-    With ask or assign, prints last the epc watch that waits on the item from before the writes,
-    once the item is listed or holds one, even after a later failure."""
+    then checks the item named done and unassigns the user once no item is unchecked."""
     if ask is not None and done is not None:
         raise Failure("pass --ask <name> <text> or --done <name>, not both")
     if assign and done is not None:
@@ -320,8 +317,6 @@ def needs(kind, item, ask=None, done=None, text=None, topic=None, repo_option=No
         text = "\n".join(line.strip() for line in text.splitlines() if line.strip())
     from epicycle import tracking
     host, repo, number = resolve(item, repo_option, cwd)
-    begun = now()
-    armed = False
     try:
         session = provider.session_of(host, cwd)
         details = opened(session, kind, repo, number, "needs", cwd)
@@ -355,22 +350,17 @@ def needs(kind, item, ask=None, done=None, text=None, topic=None, repo_option=No
                 raise Failure(f"{details.reference} holds no unchecked item under {body.NEEDS_ATTENTION}; raise "
                               f"one first: epc {kind} needs {fix_item(details, cwd)} --ask <name> <text> --assign")
             needed_user(session)
-            armed = True
             hand(session, details, out)
         else:
             if assign:
                 needed_user(session)
             written = session.edit_body(repo, number, Edit(details.reference, body.put_need, name, text))
-            armed = True
             print(f"{details.reference} {'needs attention' if written else 'already needs attention'}: {name}",
                   file=out)
             if assign:
                 hand(session, details, out)
     except provider.HostError as error:
         raise Failure(str(error)) from None
-    finally:
-        if armed:
-            print(watch_line(details, repo, session.started or begun), file=out)
     return 0
 
 
@@ -520,17 +510,6 @@ def pr_body(item, path, topic=None, repo_option=None, cwd=".", out=sys.stdout):
     return 0
 
 
-def now():
-    """The current UTC time in the host's format."""
-    return datetime.datetime.now(datetime.timezone.utc).strftime(provider.STAMP)
-
-
-def watch_line(details, repo, since):
-    """The epc watch that waits on the item from since: a PR alone, an issue's whole repo."""
-    named = f"--pr {details.number} " if details.kind == "pr" else ""
-    return f"{details.reference} watch: epc watch {named}-R {repo} --since {since}"
-
-
 def base_pull(session, pull):
     """The open PR of the base branch of pull; None for a PR into the default branch."""
     if not pull.base or pull.base == session.default_branch(pull.repo):
@@ -608,11 +587,8 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     one body edit ends Needs attention with body.ready_line, naming the base PR,
     and writes Review of the rounds the gates read; the user is unassigned;
     the feature issue's status turns In review, best effort;
-    then the user's review is requested, as request_review does.
-    Once the PR is ready, prints last the epc watch that waits on it from before the writes,
-    even after a later failure."""
+    then the user's review is requested, as request_review does."""
     host, repo, number = resolve(item, repo_option, cwd)
-    begun = now()
     try:
         session = provider.session_of(host, cwd)
         details = session.details(repo, number)
@@ -644,27 +620,24 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
         unprefixed = session.ready(repo, number)
         print(f"{details.reference} ready" + (f", its title without {provider.DRAFT_PREFIX.strip()}"
                                               if unprefixed else ""), file=out)
-        try:
-            user = session.user
-            line = body.ready_line(base and base.number, approves(details, user))
-            lines = review_lines(rounds, review.documented(session, details, rounds, cwd))
-            edit = Edit(details.reference, readied, line, lines)
-            if session.edit_body(repo, number, edit):
-                needs, reviewed = edit.result
-                if needs:
-                    print(f"{details.reference} needs attention: {line}", file=out)
-                if reviewed:
-                    print(f"{details.reference} wrote: {review_words(rounds)}", file=out)
-            if user is None:
-                print(f"{details.reference} left assignment and review request alone: {NO_USER}", file=out)
-            elif assigned(details, user):
-                session.unassign(repo, number, user)
-                print(f"{details.reference} unassigned {user}", file=out)
-            in_review(session, details)
-            if user is not None:
-                request_review(session, details, user, cwd, out)
-        finally:
-            print(watch_line(details, repo, session.started or begun), file=out)
+        user = session.user
+        line = body.ready_line(base and base.number, approves(details, user))
+        lines = review_lines(rounds, review.documented(session, details, rounds, cwd))
+        edit = Edit(details.reference, readied, line, lines)
+        if session.edit_body(repo, number, edit):
+            needs, reviewed = edit.result
+            if needs:
+                print(f"{details.reference} needs attention: {line}", file=out)
+            if reviewed:
+                print(f"{details.reference} wrote: {review_words(rounds)}", file=out)
+        if user is None:
+            print(f"{details.reference} left assignment and review request alone: {NO_USER}", file=out)
+        elif assigned(details, user):
+            session.unassign(repo, number, user)
+            print(f"{details.reference} unassigned {user}", file=out)
+        in_review(session, details)
+        if user is not None:
+            request_review(session, details, user, cwd, out)
     except provider.HostError as error:
         raise Failure(str(error)) from None
     return 0

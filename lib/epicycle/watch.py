@@ -14,7 +14,6 @@ from epicycle import body
 from epicycle import config
 from epicycle import epic
 from epicycle import items
-from epicycle import launcher
 from epicycle import layout
 from epicycle import provider
 from epicycle import tracking
@@ -153,7 +152,7 @@ class Watch:
     def __init__(self, session, given, cwd="."):
         self.session, self.given, self.cwd, self.targets = session, given, cwd, []
         self.began = self.since = self.window = None
-        self.merged = False  # whether a printed line names a merge
+        self.changed = False  # whether the last poll read an item of a target the lists changed
         self.bases = {}  # owner/repo, lowered -> based(owner/repo)
         self.feature_issues = {}  # item key -> Details of its feature issue, None for none; per lists
         self.histories = {}  # feature issue key -> its body_edits from since on; per lists
@@ -275,7 +274,6 @@ class Watch:
                  if part.time < upper and self.trusted(details, part.author)]
         whats = self.counting(details, changes) + [what for what, writer in handed if not self.own(writer)] \
             + self.counting(details, parts)
-        self.merged = self.merged or any(what.partition(" by ")[0] == "merged" for what in whats)
         return [self.line(details, what) for what in dict.fromkeys(whats)]
 
     def counting(self, details, changes):
@@ -469,7 +467,7 @@ class Watch:
         session, self.bases, self.feature_issues, self.histories = self.session, {}, {}, {}
         listed = [(target, *session.stamped(target.repo, self.window)) for target in self.targets]
         upper = min(self.host_time(at) for _, _, at in listed)
-        lines, kept = [], []
+        lines, kept, changed = [], [], False
         for target, stamped, _ in listed:
             start, advanced = dict(target.start), dict(target.advanced)
             latest, checks = dict(target.latest), dict(target.checks)
@@ -478,8 +476,10 @@ class Watch:
             for details, stamp in sorted(stamped, key=lambda pair: pair[0].number):
                 if not target.scoped(details):
                     if details.number in target.features:
+                        changed = True
                         lines += self.handoff(details, upper)
                     continue
+                changed = True
                 details = self.completed(details)
                 late = target.late if details.number in target.start else None
                 if stamp >= upper:
@@ -516,11 +516,13 @@ class Watch:
             target.start, target.advanced, target.latest, target.checks = start, advanced, latest, checks
             target.awaiting = awaiting
             target.late = None
-        self.window = upper
+        self.window, self.changed = upper, changed
+        heads = {found.head for target in self.targets for found in target.checks.values()}
+        self.pushers = {key: login for key, login in self.pushers.items() if key[1] in heads}
         return lines
 
 
-def targets_of(prs, repo_option, cwd, err):
+def targets_of(prs, repo_option, cwd, err, label="epc watch"):
     """(host, Target) of each repo to watch; writes a note on err for each repo skipped."""
     if prs:
         named = collections.OrderedDict()
@@ -547,73 +549,72 @@ def targets_of(prs, repo_option, cwd, err):
     for name, url in origins:
         host, repo = provider.provider(url)
         if host is None:
-            print(f"epc watch: skipped {name}: its origin, {url or 'unset'}, is on a host epc has no provider for",
+            print(f"{label}: skipped {name}: its origin, {url or 'unset'}, is on a host epc has no provider for",
                   file=err)
         else:
             out.append((host, Target(repo, None)))
     return out
 
 
-def run_sync(cwd):
-    """Refuses a git below config.GIT_FLOOR; does nothing outside a workspace."""
-    if layout.find_workspace(Path(cwd)) is not None:
-        config.require_git()
-        from epicycle import sync
-        sync.sync(cwd)
+class Waiter:
+    """Reads through one Watch, waiting out a host failure and reading again; a refused token raises."""
 
+    def __init__(self, label, err, sleep, clock, schedule):
+        self.label, self.err, self.sleep, self.clock, self.schedule = label, err, sleep, clock, schedule
+        self.began, self.session, self.watch = clock(), None, None
 
-def main(prs=(), repo_option=None, since=None, cwd=".", out=sys.stdout, err=sys.stderr, sleep=time.sleep,
-         clock=time.monotonic, schedule=interval, synced=run_sync):
-    """The exit status: 0 after a change, 1 on another host failure."""
-    began, session = clock(), None
+    def pause(self):
+        self.sleep(self.schedule(self.clock() - self.began))
 
-    def attempt(action, *args):
+    def attempt(self, action, *args):
         noted = False
         while True:
             try:
                 return action(*args)
             except provider.HostError as error:
                 if error.status == 200 or (error.status is not None
-                                           and session.host.refused(error.status, error.headers)):
+                                           and self.session.host.refused(error.status, error.headers)):
                     raise
                 if not noted:
-                    print(f"epc watch: retrying after {error}", file=err)
+                    print(f"{self.label}: retrying after {error}", file=self.err)
                     noted = True
-                sleep(schedule(clock() - began))
+                self.pause()
 
-    try:
-        found = targets_of(prs, repo_option, cwd, err)
+    def open(self, prs, repo_option, since, cwd):
+        """The lines of the changes since the watch began, once its targets are read."""
+        found = targets_of(prs, repo_option, cwd, self.err, self.label)
         if not found:
             raise Failure("no repo left to watch; run in a workspace holding a GitHub repo, or pass -R <owner>/<repo>")
-        session = provider.session_of(found[0][0], cwd)
-        watch = Watch(session, since, cwd)
+        self.session = provider.session_of(found[0][0], cwd)
+        self.watch = Watch(self.session, since, cwd)
         for _, target in found:
             try:
-                attempt(watch.snapshot, target)
+                self.attempt(self.watch.snapshot, target)
             except provider.HostError as error:
-                if prs:
+                if prs or (error.status in (401, 403) and self.session.host.refused(error.status, error.headers)):
                     raise
-                print(f"epc watch: skipped {target.repo}: {error}", file=err)
+                print(f"{self.label}: skipped {target.repo}: {error}", file=self.err)
                 continue
-            watch.targets.append(target)
-        if not watch.targets:
+            self.watch.targets.append(target)
+        if not self.watch.targets:
             raise Failure("no repo left to watch; check the token's access to the repos above")
-        attempt(watch.note_features)
-        lines = attempt(watch.begin)
+        self.attempt(self.watch.note_features)
+        return self.attempt(self.watch.begin)
+
+
+def main(prs=(), repo_option=None, since=None, cwd=".", out=sys.stdout, err=sys.stderr, sleep=time.sleep,
+         clock=time.monotonic, schedule=interval):
+    """The exit status: 0 after a change, 1 on another host failure."""
+    waiter = Waiter("epc watch", err, sleep, clock, schedule)
+    try:
+        lines = waiter.open(prs, repo_option, since, cwd)
         while not lines:
-            sleep(schedule(clock() - began))
-            lines = attempt(watch.poll)
+            waiter.pause()
+            lines = waiter.attempt(waiter.watch.poll)
     except (Failure, items.Failure, provider.HostError) as error:
         print(f"epc watch: {error}", file=err)
         return 1
     for line in lines:
         print(line, file=out)
-    if watch.merged:
-        out.flush()
-        try:
-            synced(cwd)
-        except (workspace.Failure, config.ConfigError, layout.LayoutError, launcher.Failure) as error:
-            print(f"epc sync: {error}", file=err)
-        sys.stdout.flush()
-    print(f"since {watch.window}", file=out)
+    print(f"since {waiter.watch.window}", file=out)
     return 0

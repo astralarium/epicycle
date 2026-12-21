@@ -139,7 +139,15 @@ Print a line per change, each author labelled with its trust level,
 and the checks that finish on a ready PR, a draft PR's checks left out;
 name a PR conflicting with its base, where its head holds no check,
 with the epc worktree merge to run;
-run epc sync after a merge, then print `since <time>` for the next watch's --since."""
+then print `since <time>` for the next watch's --since.
+It writes nothing: no epc sync, no checkout."""
+AUTOPILOT = """Run the steps of epc next that need no judgement, and exit once the orchestrator has something to do.
+Polls as epc watch does and plans again after each step and each change on the host or a branch.
+Print `ran <command>: <what held>` for each step it ran,
+the steps it leaves as epc next prints them, `failed <command>: <error>` for a failed one,
+the lines of a step that open with an item or a branch, and the watch's lines.
+Exit 0 once one prints past the first pass, with `since <time>` last.
+One runs in a workspace; run it from the workspace's root or below."""
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
 core (the user, writers and bots of their apps),
 team (the repo's other members and collaborators) or community (everyone else).
@@ -150,14 +158,13 @@ or --done <name>, with an <answer> as <text> and a --topic.
 --ask lists `- [ ] **<name>.** <text>` under Needs attention, each further line a sub-bullet,
 and leaves the assignment; a ready PR refuses: run epc pr draft first.
 --assign assigns the user where Needs attention holds an unchecked item.
---ask and --assign end with the item's epc watch.
 --done checks the item and unassigns the user at the last one.
 An <answer> first writes the Decision <name> on a feature PR's issue."""
 DECIDE = """Write `- **<name>.** <file's text>` under Decisions in place of <name>'s, else last,
 in the <details> group --topic names where the Decisions hold some."""
 READY = """Mark the PR ready to merge while its checks run,
 its issue In review, after #<base PR> where its base has an open PR,
-and request the user's review where another opened it; end with its epc watch.
+and request the user's review where another opened it.
 Ready refuses
 a base besides the default without an open PR,
 a failed check,
@@ -542,6 +549,9 @@ def parser() -> Root:
     command.argument("--pr", dest="prs", nargs="+", action="extend", default=[], metavar="<item>",
                      help="a PR to watch in place of the workspace's repos")
     repo_option(command, "the repo to watch")
+    command.argument("--since", type=since_time, metavar="<time>",
+                     help="count changes after this ISO 8601 time; default: the host's time at its first answer")
+    command = add_command(top, "autopilot", "Run the due steps and wait for the orchestrator's turn", AUTOPILOT)
     command.argument("--since", type=since_time, metavar="<time>",
                      help="count changes after this ISO 8601 time; default: the host's time at its first answer")
     pr = add_group(top, "pr", "Pull requests on the git host")

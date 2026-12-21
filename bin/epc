@@ -1037,6 +1037,9 @@ def dispatch(args, label):
         if args.command == "next":
             from epicycle import steps
             return steps.main()
+        if args.command == "autopilot":
+            from epicycle import autopilot
+            return autopilot.main(args.since)
         if args.command == "watch":
             from epicycle import watch
             return watch.main(args.prs, args.repo, args.since, Path.cwd())

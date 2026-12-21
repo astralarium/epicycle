@@ -388,16 +388,14 @@ class NeedsTest(WriteCase):
         self.assertEqual(run.stdout.splitlines()[:2], ["owner/repo#8 needs attention: name",
                                                        "owner/repo#8 assigned alice"])
 
-    def test_epc_pr_needs_assign_assigns_the_user_to_a_pr_whose_needs_attention_holds_an_unchecked_item_and_prints_its_epc_watch_line_last(
+    def test_epc_pr_needs_assign_assigns_the_user_to_a_pr_whose_needs_attention_holds_an_unchecked_item_and_prints_no_epc_watch_line(
             self):
-        self.host.now = T1
         held = f"{NEEDS}- [x] **a.** First\n- [ ] **b.** Second"
         self.host.pull(REPO, 8, "alice", draft=True, body=held)
         run = self.needs("pr", f"{REPO}#8", "--assign")
         self.assertEqual(self.assignees(), ["alice"])
         self.assertEqual(self.body(), held)
-        self.assertEqual(run.stdout.splitlines(), ["owner/repo#8 assigned alice",
-                                                   f"owner/repo#8 watch: epc watch --pr 8 -R owner/repo --since {T1}"])
+        self.assertEqual(run.stdout.splitlines(), ["owner/repo#8 assigned alice"])
 
     def test_epc_issue_needs_assign_assigns_the_user_to_an_issue_whose_needs_attention_holds_an_unchecked_item(self):
         self.host.issue(REPO, 7, "alice", body=f"{NEEDS}- [ ] **base-check.** Propose a check")
@@ -410,7 +408,6 @@ class NeedsTest(WriteCase):
         run = self.needs("pr", f"{REPO}#8", "--assign")
         self.assertEqual(self.host.writes, [])
         self.assertEqual(run.stdout.splitlines()[0], "owner/repo#8 already assigned alice")
-        self.assertRegex(run.stdout.splitlines()[-1], r"^owner/repo#8 watch: epc watch --pr 8 ")
 
     def test_epc_pr_needs_assign_refuses_a_pr_whose_needs_attention_holds_no_unchecked_item_naming_ask_and_assigning_no_one(
             self):
@@ -535,20 +532,12 @@ class NeedsTest(WriteCase):
         self.ask("A\n- open x\n* open y")
         self.assertEqual(self.body(), f"{NEEDS}- [ ] **name.** A\n  - open x\n  - open y\n")
 
-    def test_epc_pr_needs_prints_the_epc_watch_command_for_its_item(self):
-        self.host.now = T1
+    def test_epc_pr_needs_and_epc_issue_needs_print_no_epc_watch_line(self):
         self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}Nothing: agents are working.")
-        self.host.after_read(PULL, lambda: setattr(self.host, "now", T2))
-        run = self.ask("Choose the name")
-        self.assertTrue(self.host.writes)
-        self.assertEqual(run.stdout.splitlines()[-1],
-                         f"owner/repo#8 watch: epc watch --pr 8 -R owner/repo --since {T1}")
-
-    def test_epc_issue_needs_prints_the_epc_watch_command_for_its_repo(self):
-        self.host.now = T1
         self.host.issue(REPO, 7, "alice", body="Text.")
-        run = self.ask("Review the plan", kind="issue", item=f"{REPO}#7")
-        self.assertEqual(run.stdout.splitlines()[-1], f"owner/repo#7 watch: epc watch -R owner/repo --since {T1}")
+        for run in (self.ask("Choose the name"), self.ask("Review the plan", kind="issue", item=f"{REPO}#7")):
+            self.assertNotIn("watch", run.stdout)
+        self.assertTrue(self.host.writes)
 
     def test_epc_issue_needs_7_done_base_check_checks_that_item_and_unassigns_the_user_at_the_last_one(self):
         self.host.issue(REPO, 7, "alice", assignees=["alice"],
@@ -1327,7 +1316,6 @@ class ReadyTest(WriteCase):
         self.assertFalse(self.draft())
         self.assertEqual(run.stdout.splitlines()[:2], [
             "owner/repo#8 checks pending (build in_progress, lint queued, deploy pending)", "owner/repo#8 ready"])
-        self.assertTrue(run.stdout.splitlines()[-1].startswith("owner/repo#8 watch: epc watch --pr 8 -R owner/repo"))
 
     def test_epc_pr_ready_passes_pending_checks_where_the_base_rules_are_unreadable(self):
         self.pull(8, draft=True)
@@ -1365,15 +1353,12 @@ class ReadyTest(WriteCase):
         self.assertEqual(run.stdout.splitlines()[:2], ["owner/repo#8 checks passed (build success, deploy success)",
                                                        "owner/repo#8 ready"])
 
-    def test_epc_pr_ready_prints_the_epc_watch_command_for_its_pr_from_before_its_writes(self):
-        self.host.now = T2
+    def test_epc_pr_ready_prints_no_epc_watch_line(self):
         self.pull(8, draft=True, body=f"{NEEDS}- [x] Choose the name")
         self.host.check_run(REPO, self.sha, "build", time=T1)
-        self.host.after_read(PULL, lambda: setattr(self.host, "now", T3))
         run = self.ready(f"{REPO}#8")
         self.assertFalse(self.draft())
-        self.assertEqual(run.stdout.splitlines()[-1],
-                         f"owner/repo#8 watch: epc watch --pr 8 -R owner/repo --since {T2}")
+        self.assertNotIn("watch", run.stdout)
 
     def test_epc_pr_ready_passes_a_head_with_no_checks_yet(self):
         self.host.now = minutes(0)
@@ -1717,7 +1702,6 @@ class ReadyTest(WriteCase):
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertRegex(run.stderr, r"^epc pr ready: owner/repo#8 is ready; its review request of alice failed: .*; "
                                      r"run `epc pr ready 8` again\n$")
-        self.assertRegex(run.stdout.splitlines()[-1], r"^owner/repo#8 watch: epc watch --pr 8 ")
         self.host.refuse(f"/repos/{REPO}/pulls/8/requested_reviewers", None)
         self.ready("8")
         self.assertEqual(self.host.reviewers(REPO, 8), ["alice"])
