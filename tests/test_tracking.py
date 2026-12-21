@@ -968,8 +968,7 @@ class FeaturePullTest(HostCase):
         self.assertIn("owner/repo#34: its milestone went unset: 500", run.stdout)
         self.assertIn("; set it to owner/repo 01", run.stdout)
         self.assertNotIn("went unmade", run.stdout)
-        self.assertIn("owner/repo#33 refreshed", run.stdout)
-        self.assertIn("   - #34", self.body(f"/repos/{REPO}/issues/33"))
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), "## Aim\n\nAn aim.")
 
     def test_a_held_base_with_no_base_line_gives_the_pr_that_base_and_epc_sync_reads_the_task_lines_over_that_range(self):
         self.workspace("repo")
@@ -1371,25 +1370,13 @@ class FeaturePullTest(HostCase):
         self.assertEqual(pull["title"], "Draft: feat: a feature")
         self.assertIn("owner/repo#19 opened: draft PR of feat/x into main", run.stdout)
 
-    def test_a_new_pr_appears_in_its_epics_features(self):
+    def test_the_epc_task_finish_that_opens_a_features_pr_leaves_the_epics_body_as_it_was(self):
         self.workspace("repo")
         self.epic(REPO)
         run = self.land()
-        self.assertEqual(self.body(f"/repos/{REPO}/issues/33"),
-                         "## Aim\n\nAn aim.\n\n<!-- epc-lists -->\n## Features\n\n1. #18\n   - #34\n\n"
-                         "## Open items\n\nNothing open.\n<!-- epc-lists -->")
-        self.assertIn("owner/repo#33 refreshed", run.stdout)
-        self.assertEqual(self.made()["milestone"]["title"], "owner/repo 01")
-
-    def test_a_landing_notes_the_refusal_of_an_epic_an_author_outside_the_core_trust_level_opened_with_its_one_fix(self):
-        self.workspace("repo")
-        self.epic(REPO)
-        self.host.issue(REPO, 33, "mallory", title="An epic", body="## Aim\n\nAn aim.")
-        run = self.land()
-        self.assertIn("owner/repo#33 issue open mallory: opened by an author outside the core trust level; "
-                      "name an issue you or a writer opened as the epic\n", run.stdout)
-        self.assertNotIn("rerun epc sync", run.stdout)
         self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), "## Aim\n\nAn aim.")
+        self.assertNotIn("refreshed", run.stdout)
+        self.assertEqual(self.made()["milestone"]["title"], "owner/repo 01")
 
 
 class SettleTest(HostCase):

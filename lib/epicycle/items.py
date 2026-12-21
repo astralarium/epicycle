@@ -297,7 +297,6 @@ def needs(kind, item, ask=None, done=None, text=None, topic=None, repo_option=No
     unchecked item; refuses an item holding none.
     done: writes text, the answer, as the Decision of that name on decision_holder's item,
     then checks the item named done and unassigns the user once no item is unchecked.
-    With ask or done, refreshes the lists of the item's epic.
     With ask or assign, prints last the epc watch that waits on the item from before the writes,
     once the item is listed or holds one, even after a later failure."""
     if ask is not None and done is not None:
@@ -367,8 +366,6 @@ def needs(kind, item, ask=None, done=None, text=None, topic=None, repo_option=No
                   file=out)
             if assign:
                 hand(session, details, out)
-        if ask is not None or done is not None:
-            refresh_epic(session, details, cwd, out)
     except provider.HostError as error:
         raise Failure(str(error)) from None
     finally:
@@ -563,7 +560,7 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
     one body edit ends Needs attention with body.ready_line, naming the base PR,
     and writes Review of the rounds the gates read; the user is unassigned;
     the feature issue's status turns In review, best effort;
-    then the epic's lists refresh and the user's review is requested, as request_review does.
+    then the user's review is requested, as request_review does.
     Once the PR is ready, prints last the epc watch that waits on it from before the writes,
     even after a later failure."""
     host, repo, number = resolve(item, repo_option, cwd)
@@ -627,7 +624,6 @@ def ready(item, repo_option=None, cwd=".", out=sys.stdout):
                 session.unassign(repo, number, user)
                 print(f"{details.reference} unassigned {user}", file=out)
             in_review(session, details)
-            refresh_epic(session, details, cwd, out)
             if user is not None:
                 request_review(session, details, user, cwd, out)
         finally:
@@ -767,19 +763,6 @@ def draft(item, repo_option=None, cwd=".", out=sys.stdout):
     except provider.HostError as error:
         raise Failure(str(error)) from None
     return 0
-
-
-def refresh_epic(session, details, cwd, out):
-    """Refreshes the lists of the epic of details, as tracking.epic_of gives;
-    prints as a note a refusal of the item named as the epic."""
-    from epicycle import epic
-    from epicycle import tracking
-    found = tracking.epic_of(session, details)
-    if found:
-        try:
-            epic.refresh(session, *found, epic.workspace_repos(layout.find_workspace(Path(cwd)), session.host), out)
-        except epic.Misdirected as error:
-            print(error, file=out)
 
 
 def check_assignees(session, repos, out=sys.stdout):

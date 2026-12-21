@@ -46,9 +46,9 @@ Where the agents' app's installation leaves a fork out, epc prints the app's ins
 The user runs --fork; the guard blocks agents."""
 SYNC = """Clone missing repos, sync each fork's default branch with its upstream's on the host,
 fast-forward each primary checkout,
-remove merged feature folders and refresh their epics' lists and status, closing or reopening each.
+remove merged feature folders.
 A fork's refused sync prints one note.
-Sync writes nothing else on the host: it names each task line, PR, base, issue,
+Sync writes nothing on the host: it names each task line, PR, base, issue,
 assignment or epic list that differs, with its fix.
 A primary checkout's marked block that differs from the pinned kit's fails, naming the fix."""
 INSTALL = """In a checkout: pin the version, fill the marked blocks,
@@ -222,7 +222,8 @@ drop the feature's local worktrees and branch and close it as not planned.
 It refuses while a feature outside its epic has a Base naming it, naming that feature's move,
 its Base then the default branch.
 It refuses an open PR."""
-EPIC_REFRESH = """Rewrite the epic's lists (its features with their PRs and its milestones' other open issues)
+EPIC_REFRESH = """Rewrite the epic's lists
+(Merge next, its features with their PRs and its milestones' other open issues)
 and its status: In progress at a first task, Backlog features Todo; Done, closing it,
 once all merged."""
 AGENT_SETUP = """Create the agents' app on the user's GitHub account through GitHub's manifest flow in the browser:

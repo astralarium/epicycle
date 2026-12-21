@@ -398,8 +398,7 @@ def progress(session, issue):
 
 
 def land(ws, repo, branch, task, commit, title, opening, rerun):
-    """A failure warns, naming rerun: the `epc task finish` that redoes the step,
-    or `epc epic refresh` for the lists only.
+    """A failure warns, naming rerun: the `epc task finish` that redoes the step.
     Owned (another bot's feature) warns with its own message.
     A patch's task has no task line; it opens the patch's PR only, titled by title,
     with the body and epic that opening gives."""
@@ -426,23 +425,14 @@ def land(ws, repo, branch, task, commit, title, opening, rerun):
     except Owned as error:
         print(f"epc: {error}", flush=True)
     try:
-        pull = open_pull(issues, issue, ws, repo, branch, base_branch(issues, issue, ws, repo, branch),
-                         head=commit, title=title, opening=opening)
-        found = pull and (epic_of(session, issue) if issue is not None else opening and opening.epic)
+        open_pull(issues, issue, ws, repo, branch, base_branch(issues, issue, ws, repo, branch),
+                  head=commit, title=title, opening=opening)
     except Owned as error:
         print(f"epc: {error}", flush=True)
         return
     except (provider.HostError, Failure) as error:
         print(f"epc: the PR of {branch} in {own} went unmade: {error}; run `{rerun}` again", flush=True)
         return
-    if found:
-        try:
-            epic.refresh(session, *found, issues.repos)
-        except epic.Misdirected as error:
-            print(error, flush=True)
-        except (provider.HostError, items.Failure) as error:
-            print(f"{found[0]}#{found[1]}: its lists went unwritten: {error}; run "
-                  f"`epc epic refresh {found[0]}#{found[1]}`", flush=True)
 
 
 def merged_base(issues, repo, primary, branch, issue, seen=frozenset()):

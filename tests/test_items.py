@@ -750,7 +750,7 @@ class NeedsTest(WriteCase):
         self.assertNotIn("Secret", run.stderr)
         self.assertEqual(self.host.writes, [])
 
-    def test_epc_pr_needs_refreshes_its_epics_lists_naming_the_pr_with_no_needs_you_marker(self):
+    def test_epc_pr_needs_ask_and_done_leave_the_epics_body_as_they_found_it(self):
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.", milestone="01 Kit")
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit")
@@ -758,50 +758,10 @@ class NeedsTest(WriteCase):
         self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, milestone="01 Kit",
                        body=f"- Closes #18\n\n{NEEDS}Nothing: agents are working.")
         run = self.ask("Choose the name")
-        self.assertIn("1. #18\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
-        self.assertIn("owner/repo#33 refreshed", run.stdout)
-
-    def test_epc_pr_needs_prints_the_epc_watch_command_when_refreshing_the_epic_fails_after_its_writes(self):
-        self.host.now = T1
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
-        self.host.issue(REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.", milestone="01 Kit")
-        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit")
-        self.host.sub_issues(REPO, 33, (REPO, 18))
-        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, milestone="01 Kit",
-                       body=f"- Closes #18\n\n{NEEDS}Nothing: agents are working.")
-        self.host.refuse(f"/repos/{REPO}/issues/33", 502)
-        run = self.ask("Choose the name", ok=False)
-        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        self.assertIn("- [ ] **name.** Choose the name", self.body())
-        self.assertIn("502", run.stderr)
-        self.assertEqual(run.stdout.splitlines()[-1],
-                         f"owner/repo#8 watch: epc watch --pr 8 -R owner/repo --since {T1}")
-
-    def test_epc_pr_needs_on_a_feature_whose_epic_an_author_outside_the_core_trust_level_opened_lists_the_item_notes_the_refusal_and_exits_0(self):
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
-        self.host.issue(REPO, 33, "mallory", title="The epic", body="## Aim", milestone="01 Kit")
-        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit")
-        self.host.sub_issues(REPO, 33, (REPO, 18))
-        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, milestone="01 Kit",
-                       body=f"- Closes #18\n\n{NEEDS}Nothing: agents are working.")
-        run = self.ask("Choose the name")
-        self.assertEqual(run.returncode, 0)
-        self.assertIn("- [ ] **name.** Choose the name", self.body())
-        self.assertIn("owner/repo#33 issue open mallory: opened by an author outside the core trust level; "
-                      "name an issue you or a writer opened as the epic\n", run.stdout)
-        self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), "## Aim")
-
-    def test_epc_pr_needs_on_a_feature_whose_milestone_names_a_pr_as_its_epic_lists_the_item_notes_the_refusal_and_exits_0(self):
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#40")
-        self.host.pull(REPO, 40, "alice", head="feat/epic", body="Kept.")
-        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit")
-        self.host.pull(REPO, 8, "alice", head="feat/x", draft=True, milestone="01 Kit",
-                       body=f"- Closes #18\n\n{NEEDS}Nothing: agents are working.")
-        run = self.ask("Choose the name")
-        self.assertEqual(run.returncode, 0)
-        self.assertIn("- [ ] **name.** Choose the name", self.body())
-        self.assertIn("owner/repo#40 is a PR; an epic is an issue; name an issue as the epic\n", run.stdout)
-        self.assertEqual(self.body(f"/repos/{REPO}/issues/40"), "Kept.")
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), "## Aim\n\nAn aim.")
+        self.needs("pr", f"{REPO}#8", "--done", "name")
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), "## Aim\n\nAn aim.")
+        self.assertNotIn("owner/repo#33 refreshed", run.stdout)
 
     def sync_workspace(self):
         (self.scratch / "epicycle.json").write_text(json.dumps({"repos": {
@@ -1626,7 +1586,7 @@ class ReadyTest(WriteCase):
         self.assertIn("its base feat/a has no open PR and no feature issue; run `gh pr edit 41 -R owner/repo "
                       "--base main`;", run.stderr)
 
-    def test_epc_pr_ready_refreshes_its_epics_lists(self):
+    def test_epc_pr_ready_leaves_the_epics_body_as_it_was(self):
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
         self.host.issue(REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.", milestone="01 Kit")
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit")
@@ -1634,8 +1594,8 @@ class ReadyTest(WriteCase):
         self.pull(8, head="feat/x", draft=True, milestone="01 Kit", assignees=["alice"],
                        body=f"- Feature: #18\n\n{NEEDS}- [x] Choose the name")
         run = self.ready(f"{REPO}#8")
-        self.assertIn("1. #18\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
-        self.assertIn("owner/repo#33 refreshed", run.stdout)
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), "## Aim\n\nAn aim.")
+        self.assertNotIn("owner/repo#33 refreshed", run.stdout)
 
     def patch(self):
         self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
@@ -1646,35 +1606,18 @@ class ReadyTest(WriteCase):
         self.host.set_status(REPO, 18, "Done")
         self.pull(8, head="fix/y", draft=True, body=f"- Epic: #33\n\n{NEEDS}Nothing.")
 
-    def test_epc_pr_ready_refreshes_the_epic_a_patchs_epic_line_names(self):
+    def test_epc_pr_ready_leaves_the_body_of_the_epic_a_patchs_epic_line_names_as_it_was(self):
         self.patch()
-        run = self.ready(f"{REPO}#8")
-        self.assertIn("1. #18\n2. `fix/y`\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
-        self.assertIn("owner/repo#33 refreshed", run.stdout)
-
-    def test_epc_pr_needs_refreshes_the_epic_a_patchs_epic_line_names(self):
-        self.patch()
-        run = self.epc("pr", "needs", f"{REPO}#8", "--ask", "name", "Choose the name", env={"PATH": self.path})
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn("1. #18\n2. `fix/y`\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
+        self.ready(f"{REPO}#8")
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), "## Aim\n\nAn aim.")
 
     def test_a_patch_merged_after_epc_pr_ready_stays_among_its_epics_features(self):
         self.patch()
         self.ready(f"{REPO}#8")
-        self.assertEqual(self.host.status_name(REPO, 33), "In progress")
+        self.assertEqual(self.epc("epic", "refresh", f"{REPO}#33").returncode, 0)
         self.host.edit(REPO, 8, merged=True)
         self.assertEqual(self.epc("epic", "refresh", f"{REPO}#33").returncode, 0)
         self.assertIn("1. #18\n2. `fix/y`\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
-
-    def test_a_pr_whose_milestone_names_an_epic_refreshes_that_epic_over_its_epic_line(self):
-        self.patch()
-        self.host.issue(REPO, 34, "alice", title="Another epic", body="## Aim")
-        self.host.sub_issues(REPO, 34)
-        self.host.edit(REPO, 8, body=f"- Epic: #34\n\n{NEEDS}Nothing.",
-                       milestone={"title": "01 Kit", "number": 1})
-        run = self.ready(f"{REPO}#8")
-        self.assertIn("owner/repo#33 refreshed", run.stdout)
-        self.assertEqual(self.body(f"/repos/{REPO}/issues/34"), "## Aim")
 
     def test_a_feature_issue_turns_in_review_once_its_pr_is_marked_ready(self):
         self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
@@ -1722,34 +1665,6 @@ class ReadyTest(WriteCase):
         self.assertEqual(self.host.status_name(REPO, 18), "In review")
         self.assertIn((f"/repos/{REPO}/issues/19", {"status": "In review"}), self.host.writes)
         self.assertEqual(self.host.status_name(REPO, 19), "In progress")
-
-    def test_epc_pr_ready_prints_the_epc_watch_command_when_refreshing_the_epic_fails_after_marking_the_pr_ready(self):
-        self.host.now = T1
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
-        self.host.issue(REPO, 33, "alice", title="The epic", body="## Aim\n\nAn aim.", milestone="01 Kit")
-        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit")
-        self.host.sub_issues(REPO, 33, (REPO, 18))
-        self.pull(8, head="feat/x", draft=True, milestone="01 Kit", assignees=["alice"],
-                       body=f"- Feature: #18\n\n{NEEDS}- [x] Choose the name")
-        self.host.refuse(f"/repos/{REPO}/issues/33", 502)
-        run = self.ready(f"{REPO}#8", ok=False)
-        self.assertFalse(self.draft())
-        self.assertIn("502", run.stderr)
-        self.assertEqual(run.stdout.splitlines()[-1],
-                         f"owner/repo#8 watch: epc watch --pr 8 -R owner/repo --since {T1}")
-
-    def test_epc_pr_ready_on_a_feature_whose_epic_an_author_outside_the_core_trust_level_opened_marks_it_ready_notes_the_refusal_and_exits_0(self):
-        self.host.milestone(REPO, 1, "01 Kit", f"Epic: {REPO}#33")
-        self.host.issue(REPO, 33, "mallory", title="The epic", body="## Aim", milestone="01 Kit")
-        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", milestone="01 Kit")
-        self.host.sub_issues(REPO, 33, (REPO, 18))
-        self.pull(8, head="feat/x", draft=True, milestone="01 Kit", assignees=["alice"],
-                       body=f"- Feature: #18\n\n{NEEDS}- [x] Choose the name")
-        run = self.ready(f"{REPO}#8")
-        self.assertIn("owner/repo#8 ready", run.stdout)
-        self.assertIn("owner/repo#33 issue open mallory: opened by an author outside the core trust level; "
-                      "name an issue you or a writer opened as the epic\n", run.stdout)
-        self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), "## Aim")
 
     def test_epc_pr_ready_with_a_bots_token_and_no_epicycle_user_leaves_the_assignment_and_the_review_request_alone(
             self):
@@ -1799,8 +1714,6 @@ class ReadyTest(WriteCase):
         run = self.ready(f"{REPO}#8", ok=False)
         self.assertFalse(self.draft())
         self.assertEqual(self.host.status_name(REPO, 18), "In review")
-        self.assertIn("1. #18\n   - #8\n", self.body(f"/repos/{REPO}/issues/33"))
-        self.assertIn("owner/repo#33 refreshed", run.stdout)
         self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
         self.assertRegex(run.stderr, r"^epc pr ready: owner/repo#8 is ready; its review request of alice failed: .*; "
                                      r"run `epc pr ready 8` again\n$")

@@ -316,31 +316,7 @@ def unlisted_checkouts(ws):
                   "repos, or move it out")
 
 
-def merged_epics(session, ws, branches):
-    """Returns (epics, failures).
-    epics: (owner/repo, number) of the epic of the newest merged PR by a writer, per branch
-    of branches, in each repo of ws that session serves.
-    Each failure names the refresh to run."""
-    found, failed = [], []
-    for repo in ws.repos:
-        host, own = tracking.served(ws, repo)
-        if host is not session.host:
-            continue
-        for branch in branches:
-            try:
-                pull = next((pull for pull in reversed(session.head_pulls(own, branch))
-                             if pull.state == "merged" and session.trusted(pull.repo, pull.author)), None)
-                held = pull and tracking.epic_of(session, pull)
-            except provider.HostError as error:
-                failed.append(f"the epic of {branch} of {own} went unread: {error}; run "
-                              "`epc epic refresh <epic>`")
-                continue
-            if held:
-                found.append(held)
-    return found, failed
-
-
-def host_steps(ws, features, merged):
+def host_steps(ws, features):
     """Prints each mismatch of the features, a line opening with its item or branch.
     `epc:` lines report local work."""
     failed = []
@@ -353,9 +329,7 @@ def host_steps(ws, features, merged):
         except provider.HostError as error:
             print(f"epc: skipped the host steps of {host.name}: {error}")
             continue
-        touched, unread = merged_epics(session, ws, merged)
-        failed += unread
-        failed += epic.sync_host(session, repos, touched, sys.stdout)
+        failed += epic.sync_host(session, repos, sys.stdout)
         failed += tracking.check_features(ws, session, repos, features)
         sys.stdout.flush()
         failed += items.check_assignees(session, repos)
@@ -385,7 +359,7 @@ def sync(cwd=None):
     features = {branch: task_names(ws, folder, branch, listed) for folder, (branch, _) in folders.items()
                 if branch is not None}
     # Folders fill_peers skips: kept folders and folders whose removal ran, failed or not.
-    left, merged = set(), []
+    left = set()
     for folder, (branch, why) in folders.items():
         removed = False
         if branch is None:
@@ -397,13 +371,12 @@ def sync(cwd=None):
             if found or removed:
                 left.add(folder)
             if removed:
-                merged.append(branch)
                 features.pop(branch)
                 listed = {repo: worktree.worktrees(primary) for repo, primary in primaries.items()}
         if not removed:
             failed += move_peers(ws, folder)
         sys.stdout.flush()
-    failed += host_steps(ws, features, merged)
+    failed += host_steps(ws, features)
     sys.stdout.flush()
     unused, unread = unused_versions(ws)
     if unread:
