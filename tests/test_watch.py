@@ -449,13 +449,27 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertIn("checks passed", lines[0])
 
+    def test_epc_watch_prints_the_conflict_the_host_judges_without_stamping_a_kept_clean_head(self):
+        self.conflicted(3, created=-120, committed=-60)
+        self.host.judge(REPO, 3, True)
+        lines = self.changes(self.recompute(3, None), self.judge(3, False), polls=4)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("conflicts with main", lines[0])
+
+    def test_epc_watch_prints_checks_passed_the_host_judges_without_stamping_a_kept_conflict(self):
+        self.conflicted(3, created=-120, committed=-60)
+        self.host.judge(REPO, 3, False)
+        lines = self.changes(self.recompute(3, None), self.judge(3, True), polls=4)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("checks passed", lines[0])
+
     def test_epc_watch_since_prints_no_line_for_a_head_judged_before_since(self):
         self.conflicted(3, created=-120, committed=-60)
         self.assertWaits(self.judge(3, None), self.judge(3, True), since=at(-5), polls=1)
 
     def test_epc_watch_since_prints_the_failed_checks_of_a_pr_that_turned_ready_since_then(self):
         self.host.pull(REPO, 3, "alice", created=at(-120))
-        self.host.check_run(REPO, f"{3:040x}", "build", conclusion="failure", time=at(-30))
+        self.host.check_run(REPO, f"{3:040x}", "build", conclusion="failure", time=at(-90))
         self.host.event(REPO, 3, "ready_for_review", at(-20))
         status, lines, err = self.watch(since=at(-60))
         self.assertEqual(sorted(lines[:-1]),

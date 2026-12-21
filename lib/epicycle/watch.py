@@ -128,6 +128,7 @@ class Target:
     advanced: dict = field(default_factory=dict)  # number -> time of the lists its start state came from
     latest: dict = field(default_factory=dict)  # number -> Details of each open PR, as last read
     checks: dict = field(default_factory=dict)  # number -> Checks of each open PR, as last read
+    awaiting: set = field(default_factory=set)  # numbers of PRs whose kept verdict the host judges anew
     # The second after began, where the start read answered later:
     # the first poll reads the start items' events from then on, besides comparing them with their start state.
     late: str = None
@@ -472,6 +473,7 @@ class Watch:
         for target, stamped, _ in listed:
             start, advanced = dict(target.start), dict(target.advanced)
             latest, checks = dict(target.latest), dict(target.checks)
+            awaiting = set(target.awaiting)
             numbers = {details.number for details, _ in stamped}
             for details, stamp in sorted(stamped, key=lambda pair: pair[0].number):
                 if not target.scoped(details):
@@ -491,23 +493,28 @@ class Watch:
                     advanced[details.number] = upper
                 was = latest.pop(details.number, None)
                 before = checks.pop(details.number, None)
+                awaiting.discard(details.number)
                 if details.kind == "pr" and details.state in ("open", "draft"):
                     latest[details.number] = details
-                    checks[details.number] = self.settle(
-                        details, session.checks(target.repo, details), before, upper, lines, was=was)
+                    found = session.checks(target.repo, details)
+                    checks[details.number] = self.settle(details, found, before, upper, lines, was=was)
+                    if found.verdict == "pending" and checks[details.number].verdict != "pending":
+                        awaiting.add(details.number)
             for number, details in latest.items():
-                if checks[number].verdict == "pending" and number not in numbers:
+                if number not in numbers and (checks[number].verdict == "pending" or number in awaiting):
                     found = session.checks(target.repo, details)
                     if found.verdict != "pending":
+                        awaiting.discard(number)
                         # A push the lists lag behind leaves the stored head superseded; judge the current one.
                         details = self.completed(details)
                         latest[number] = details
                         if details.sha != found.head:
                             found = session.checks(target.repo, details)
                     checks[number] = self.settle(details, found, checks[number], upper, lines)
-            kept.append((target, start, advanced, latest, checks))
-        for target, start, advanced, latest, checks in kept:
+            kept.append((target, start, advanced, latest, checks, awaiting & latest.keys()))
+        for target, start, advanced, latest, checks, awaiting in kept:
             target.start, target.advanced, target.latest, target.checks = start, advanced, latest, checks
+            target.awaiting = awaiting
             target.late = None
         self.window = upper
         return lines
