@@ -377,6 +377,14 @@ class PlanHoldsTest(StepsCase):
         self.epc("task", "start", "repo#12.1", "feat/x")
         self.assertEqual(self.commands(), ["epc pr draft 13"])
 
+    def test_epc_next_names_no_clean_move_of_a_draft_pr_in_a_repo_where_it_names_epc_pr_draft(self):
+        self.make("feat/x", 12, pull=13, draft=False)
+        self.make("feat/y", 14, pull=15)
+        self.epic(("repo", 12), ("repo", 14))
+        self.epc("task", "start", "repo#12.1", "feat/x")
+        self.advance()
+        self.assertEqual(self.commands(), ["epc pr draft 13"])
+
     def test_epc_next_names_no_clean_move_of_a_feature_where_it_names_that_features_conflict(self):
         self.make("feat/x", 12, pull=13, draft=False)
         self.make("feat/y", 14, pull=15, name="y.txt")

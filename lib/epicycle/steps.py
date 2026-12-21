@@ -344,8 +344,8 @@ def merges(ws, feature, epics, ahead, left=()):
 def due(ws):
     """The Steps the workspace's state calls for, in the order of their numbers.
     Reads the host and origin and writes nothing; a host or an origin left unread raises Failure.
-    One plan holds together: it names no merge of the head of a ready PR it names a draft for
-    and no clean move of a feature it names a conflict for."""
+    One plan holds together: it names no merge of the head of a ready PR it names a draft for,
+    no clean move of a feature it names a conflict for, and no clean move where it names a draft."""
     try:
         return plan(ws)
     except provider.HostError as error:
@@ -384,6 +384,8 @@ def plan(ws):
     for feature in owned:
         if not feature.ready():
             steps += merges(ws, feature, epics, ahead[feature.branch + feature.repo], named)
+    if any(step.number == DRAFT for step in steps):
+        steps = [step for step in steps if step.number != CLEAN]
     return sorted(steps, key=lambda step: step.number)
 
 

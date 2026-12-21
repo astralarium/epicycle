@@ -83,7 +83,8 @@ The PR next to merge is the first draft of its repo in the epic's Merge next lis
 The autopilot takes that PR's clean moves, with the check each merge runs:
 its base's new commits and the head of each ready PR ahead of it.
 A new feature takes its clean moves at its start:
-after `epc worktree add <n>`, run `epc next` and each step it names for the branch
+after `epc worktree add <n>`,
+run the first step `epc next` names for the branch, then `epc next` again, until it names none,
 before the first `epc task start`,
 so new work starts on its base and the head of each ready PR ahead of it.
 Once its first task starts it waits as a draft does.
@@ -284,8 +285,8 @@ then a fix review by an lg-size `reviewer` at medium effort.
   A merge your own `epc worktree merge` leaves under way ends its run too:
   arm it again once the merge lands.
   Where it refuses, another session of the workspace runs it: arm `epc watch`.
-  A harness without background commands runs `epc next` and each step it prints,
-  at Resuming and after each change it reads.
+  A harness without background commands runs the first step `epc next` prints,
+  then `epc next` again, at Resuming and after each change it reads.
 - A decision put to the user, in planning or on a design question mid-session,
   is a short table of options, the recommendation first,
   each unfamiliar term explained in one line inside its option.
@@ -375,7 +376,8 @@ a line opening with an item, a branch or `epc sync:`; a choice of fixes is the u
 Next, and when the user says so, note the time (`date -u +%Y-%m-%dT%H:%M:%SZ`),
 then read the open items on the PRs and issues you own, the feature issues' task lists,
 `epc worktree list`, `git log --grep 'Task: '` and the standing note;
-run `epc next` and each step it prints, then `epc autopilot` from the time noted.
+run the first step `epc next` prints, then `epc next` again, until it prints none,
+then `epc autopilot` from the time noted.
 
 ## Notes
 
