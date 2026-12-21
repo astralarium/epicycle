@@ -84,7 +84,7 @@ That PR takes the head of each ready PR ahead of it as a base move,
 and new work branches from that head.
 A ready PR is up to date with its base, so once it merges main's content equals its head:
 taking main then changes no file, and a check holds for every head whose content it checked.
-A ready PR that changes returns to draft, and the work after it takes the change as a base move.
+A ready PR that changes returns to draft through `epc pr draft <n>`, and the work after it takes the change as a base move.
 Before its PR is next, a feature merges a base move only
 where a task needs the base, its conflicts resolved,
 with a quick run of the touched tests beside the commit hook's `check.commit`.
@@ -238,6 +238,7 @@ then a fix review by an lg-size `reviewer` at medium effort.
 
 - Raise items with `epc pr needs <n> --ask <name> <text>`: items due before the merge,
   agents working on each default.
+  It refuses a ready PR; run `epc pr draft <n>` first.
   `epc issue needs` raises items due after the merge (publishing, a release,
   a repository setting) on the epic or, where you lead, a question issue,
   and a task held after its route on the feature issue.

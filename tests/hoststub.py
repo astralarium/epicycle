@@ -697,6 +697,7 @@ sys.exit(answer["status"])
         requested = f"/repos/{repo}/pulls/{number}/requested_reviewers"
         self.answers[requested] = {"users": [], "teams": []}
         self.server.posts[requested] = lambda data: self.request_review(repo, number, data)
+        self.server.deletes[requested] = lambda data: self.unrequest_review(repo, number, data)
         self.commit(repo, sha, entry["created_at"])
 
     def request_review(self, repo, number, data):
@@ -709,6 +710,14 @@ sys.exit(answer["status"])
         held += [user(login) for login in data.get("reviewers", ()) if user(login) not in held]
         pull["requested_reviewers"] = held
         return 201, pull
+
+    def unrequest_review(self, repo, number, data):
+        """DELETE /repos/<repo>/pulls/<n>/requested_reviewers: drops data's logins."""
+        pull = self.pulls[repo][number]
+        key = f"/repos/{repo}/pulls/{number}/requested_reviewers"
+        self.answers[key]["users"] = pull["requested_reviewers"] = [
+            held for held in self.answers[key]["users"] if held["login"] not in data.get("reviewers", ())]
+        return 200, pull
 
     def reviewers(self, repo, number):
         return [held["login"] for held in self.answers[f"/repos/{repo}/pulls/{number}/requested_reviewers"]["users"]]

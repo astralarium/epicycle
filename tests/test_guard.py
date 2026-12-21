@@ -97,6 +97,7 @@ BLOCKED_EVERYWHERE = [
     "gh issue -R o/r view 7 --comments",
     "gh pr -R o/r checkout 12",
     "gh pr ready 12",
+    "gh pr ready 12 --undo",
     "gh pr create -t x -b y",
     "gh pr create --base main",
     'gh pr create --base main --title "pr merge"',
@@ -243,7 +244,6 @@ ALLOWED = [
     "gh pr create --draft -t x",
     'gh pr create -d -b "-d"',
     "gh pr create --dry-run -t x",
-    "gh pr ready 12 --undo",
     "gh pr edit 12 --body x",
     "gh pr close 12",
     "gh issue close 3",
@@ -991,10 +991,12 @@ class RuleTest(unittest.TestCase):
             "git checkout README.md", "git checkout -- main", "git checkout HEAD file", "git checkout -p")]
             + [(0, "cd .. && git checkout app/README.md", MAIN)])
 
-    def test_the_guard_blocks_gh_pr_ready_12_and_passes_gh_pr_ready_12_undo(self):
+    def test_the_guard_blocks_gh_pr_ready_12(self):
         self.assert_blocked_naming("gh pr ready 12", TASK, "gh pr ready marks a pull request ready in a task worktree; "
                                                            "run `epc pr ready <n>`")
-        self.assert_verdicts([(0, "gh pr ready 12 --undo", cwd) for cwd in self.checkouts()])
+
+    def test_the_guard_blocks_gh_pr_ready_undo_naming_epc_pr_draft(self):
+        self.assert_blocked_naming("gh pr ready 12 --undo", TASK, "run `epc pr draft <n>`")
 
     def test_the_guard_blocks_gh_pr_review_approve_and_gh_pr_review_a_in_every_checkout_naming_the_user_as_approver_and_epc_pr_ready(self):
         self.assert_blocked_naming("gh pr review 12 --approve", TASK,

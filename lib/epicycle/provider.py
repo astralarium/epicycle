@@ -1426,6 +1426,9 @@ class Session:
     def request_review(self, repo, number, login):
         self.get(self.host.reviewers_url(repo, number), "POST", {"reviewers": [login]})
 
+    def unrequest_review(self, repo, number, login):
+        self.get(self.host.reviewers_url(repo, number), "DELETE", {"reviewers": [login]})
+
     def set_base(self, repo, number, base):
         self.get(self.host.pull_url(repo, number), "PATCH", {"base": base})
 

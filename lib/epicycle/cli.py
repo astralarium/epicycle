@@ -134,7 +134,7 @@ NEEDS = """Raise an item on {noun} for the user, or check one off.
 Takes --ask <name> with <text>, with --assign or without; --assign alone;
 or --done <name>, with an <answer> as <text> and a --topic.
 --ask lists `- [ ] **<name>.** <text>` under Needs attention, each further line a sub-bullet,
-and leaves the assignment; a ready PR returns to draft, assigned to the user.
+and leaves the assignment; a ready PR refuses: run epc pr draft first.
 --assign assigns the user where Needs attention holds an unchecked item.
 --ask and --assign end with the item's epc watch.
 --done checks the item and unassigns the user at the last one.
@@ -156,6 +156,12 @@ refuted, documented, answered or confirmed,
 and a later commit other than a task its review clears or a clean base merge.
 {review}
 The user's approval before the merge is the host's review request."""
+DRAFT = """Return the open PR to draft for agents to work on:
+Needs attention ends with `Nothing: agents are working.` and keeps its items,
+the user is unassigned, the user's review request is removed
+and the feature issue's status turns In progress.
+A host refusing drafts gets the draft prefix on the title.
+A draft PR passes unchanged; a merged or closed PR, and a PR whose feature another bot owns, refuse."""
 BODY = """Write the PR's sections: Decisions by name as decide does, keeping the rest.
 {review}"""
 REVIEW_FROM_RECORDS = """Write Review from the records, listing each finding ruled documented, with its reason:
@@ -539,6 +545,9 @@ def parser() -> Root:
     command.argument("--topic", metavar="<topic>", help="the <details> group of the Decisions")
     repo_option(command, "the PR's repo")
     command = add_command(pr, "ready", "Mark a PR ready to merge", READY.format(review=REVIEW_FROM_RECORDS))
+    command.argument("item", metavar="<item>", help="the PR")
+    repo_option(command, "the PR's repo")
+    command = add_command(pr, "draft", "Return a PR to draft", DRAFT)
     command.argument("item", metavar="<item>", help="the PR")
     repo_option(command, "the PR's repo")
     actions = add_group(top, "review", "Review rounds")

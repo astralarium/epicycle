@@ -345,6 +345,7 @@ class NeedsTest(WriteCase):
         self.assertTrue(self.host.pulls[REPO][8]["draft"])
         self.assertEqual(run.stdout.splitlines()[0], "owner/repo#8 needs attention: name")
         self.assertNotIn("assigned", run.stdout)
+        self.assertNotIn("/graphql", [path for path, _ in self.host.writes])
 
     def test_epc_pr_needs_ask_keeps_the_assignment_of_a_user_assigned_already(self):
         self.host.pull(REPO, 8, "alice", draft=True, assignees=["alice"], body=f"{NEEDS}- [ ] **a.** First")
@@ -352,14 +353,14 @@ class NeedsTest(WriteCase):
         self.assertEqual(self.assignees(), ["alice"])
         self.assertNotIn("/assignees", " ".join(path for path, _ in self.host.writes))
 
-    def test_epc_pr_needs_ask_on_a_ready_pr_returns_it_to_draft_and_assigns_the_user(self):
-        self.host.pull(REPO, 8, "alice", title="feat: x")
-        run = self.ask("Choose the name")
-        self.assertTrue(self.host.pulls[REPO][8]["draft"])
-        self.assertEqual(self.assignees(), ["alice"])
-        self.assertEqual(run.stdout.splitlines()[:3], ["owner/repo#8 needs attention: name",
-                                                       "owner/repo#8 assigned alice",
-                                                       "owner/repo#8 returned to draft"])
+    def test_epc_pr_needs_ask_on_a_ready_pr_refuses_naming_epc_pr_draft_of_the_pr_and_writes_no_item(self):
+        self.host.pull(REPO, 8, "alice", title="feat: x", body=f"{NEEDS}Nothing: ready to merge.")
+        run = self.ask("Choose the name", ok=False)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("owner/repo#8 is ready; run `epc pr draft owner/repo#8`, then "
+                      "`epc pr needs owner/repo#8 --ask <name> <text>` again", run.stderr)
+        self.assertEqual(self.body(), f"{NEEDS}Nothing: ready to merge.")
+        self.assertEqual(self.host.writes, [])
 
     def test_epc_pr_needs_ask_assign_lists_the_item_and_assigns_the_user(self):
         self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}Nothing: agents are working.")
@@ -422,12 +423,6 @@ class NeedsTest(WriteCase):
         self.assertEqual(self.body(), held)
         self.assertEqual(run.stdout.splitlines()[0], "owner/repo#8 already needs attention: name")
         self.assertEqual(self.host.writes, [])
-
-    def test_epc_pr_needs_ask_rerun_on_a_ready_pr_returns_it_to_draft(self):
-        self.host.pull(REPO, 8, "alice", title="feat: x", body=f"{NEEDS}- [ ] **name.** Choose the name")
-        run = self.ask("Choose the name")
-        self.assertTrue(self.host.pulls[REPO][8]["draft"])
-        self.assertIn("owner/repo#8 returned to draft", run.stdout)
 
     def test_epc_pr_needs_refuses_a_name_its_item_holds_with_another_text_or_checked_naming_its_names_and_writing_nothing(self):
         for held, said in ((f"{NEEDS}- [ ] **name.** Choose the name\n- [ ] **other.** B", "holds another text"),
@@ -689,38 +684,12 @@ class NeedsTest(WriteCase):
         self.assertEqual(self.body(), f"{NEEDS}- [ ] **name.** Choose the name")
         self.assertEqual(self.assignees(), ["carol"])
 
-    def test_epc_pr_needs_on_a_ready_pr_returns_it_to_draft(self):
-        self.host.pull(REPO, 8, "alice", title="feat: x")
-        run = self.ask("Choose the name")
-        self.assertTrue(self.host.pulls[REPO][8]["draft"])
-        self.assertIn("owner/repo#8 returned to draft", run.stdout)
-
-    def test_epc_pr_needs_on_a_ready_pr_adds_draft_to_its_title_where_the_host_refuses_drafts(self):
-        self.host.no_drafts.add(REPO)
-        self.host.pull(REPO, 8, "alice", title="feat: x")
-        self.ask("Choose the name")
-        self.assertFalse(self.host.pulls[REPO][8]["draft"])
-        self.assertEqual(self.host.pulls[REPO][8]["title"], "Draft: feat: x")
-        self.ask("Another", name="another")
-        self.assertEqual(self.host.pulls[REPO][8]["title"], "Draft: feat: x")
-
     def test_epc_pr_needs_assign_refuses_with_a_bots_token_and_no_epicycle_user(self):
         self.host.login = "ci[bot]"
         self.host.pull(REPO, 8, "alice", draft=True, body=f"{NEEDS}- [ ] **a.** First")
         run = self.needs("pr", f"{REPO}#8", "--assign", ok=False)
         self.assertEqual(run.returncode, 1)
         self.assertIn("set EPICYCLE_USER=<login>", run.stderr)
-        self.assertEqual(self.host.writes, [])
-
-    def test_epc_pr_needs_ask_on_a_ready_pr_with_a_bots_token_and_no_user_named_refuses_writing_nothing(self):
-        self.host.login = "ci[bot]"
-        self.host.pull(REPO, 8, "alice", title="feat: x", body=f"{NEEDS}Nothing: agents are working.")
-        run = self.ask("Choose the name", ok=False)
-        self.assertEqual(run.returncode, 1)
-        self.assertIn("set EPICYCLE_USER=<login>", run.stderr)
-        self.assertEqual(len(run.stderr.splitlines()), 1, run.stderr)
-        self.assertFalse(self.host.pulls[REPO][8]["draft"])
-        self.assertEqual(self.body(), f"{NEEDS}Nothing: agents are working.")
         self.assertEqual(self.host.writes, [])
 
     def test_epc_pr_needs_ask_assign_on_a_draft_with_a_bots_token_and_no_user_named_refuses_writing_nothing(self):
@@ -1548,6 +1517,10 @@ class ReadyTest(WriteCase):
         run = self.ready("41", "-R", REPO)
         self.assertEqual(self.body(f"/repos/{REPO}/issues/41"), ready)
         self.assertNotIn("needs attention:", run.stdout)
+        run = self.epc("pr", "draft", "41", "-R", REPO, env={"PATH": self.path})
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/41"),
+                         f"{NEEDS}- [x] **q.** Which?\n\nNothing: agents are working.{self.review()}\n")
         run = self.epc("pr", "needs", "41", "-R", REPO, "--ask", "r", "Another", env={"PATH": self.path})
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertEqual(self.body(f"/repos/{REPO}/issues/41"),
@@ -1609,13 +1582,6 @@ class ReadyTest(WriteCase):
         self.pull(8, author="bob", draft=True, body=f"{NEEDS}- [x] **q.** Which?\n")
         self.ready(f"{REPO}#8")
         self.assertEqual(self.body(), f"{NEEDS}- [x] **q.** Which?\n\nNothing: ready to approve and merge.{self.review()}\n")
-
-    def test_epc_pr_needs_ask_on_a_ready_pr_drops_its_approval_line(self):
-        self.pull(8, author="bob", draft=True, body=f"{NEEDS}- [x] **q.** Which?\n")
-        self.ready(f"{REPO}#8")
-        run = self.epc("pr", "needs", f"{REPO}#8", "--ask", "r", "Another", env={"PATH": self.path})
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertEqual(self.body(), f"{NEEDS}- [x] **q.** Which?\n- [ ] **r.** Another{self.review()}\n")
 
     def test_epc_pr_ready_refuses_a_pr_into_feat_a_where_feat_a_has_no_open_pr_naming_feat_as_feature_issue(self):
         self.host.issue(REPO, 12, "alice", title="`feat/a`: a feature")
@@ -1864,6 +1830,136 @@ class ReadyTest(WriteCase):
         self.assertIn("epc agent setup", run.stderr)
         self.assertTrue(self.draft())
         self.assertEqual([path for path, _ in self.host.writes if path.startswith("/repos/") or path == "/graphql"], [])
+
+
+class DraftTest(WriteCase):
+    def pull(self, number, **fields):
+        self.host.pull(REPO, number, fields.pop("author", "alice"), **fields)
+
+    def draft(self):
+        return self.host.pulls[REPO][8]["draft"]
+
+    def draft_run(self, item=f"{REPO}#8", ok=True, **env):
+        run = self.epc("pr", "draft", item, env={"PATH": self.path, **env})
+        self.assertEqual(run.returncode, 0 if ok else 1, run.stdout + run.stderr)
+        return run
+
+    def ready_pull(self, **fields):
+        fields.setdefault("title", "feat: x")
+        fields.setdefault("assignees", ["alice"])
+        self.pull(8, **fields)
+        self.host.answers[f"/repos/{REPO}/pulls/8/requested_reviewers"]["users"].append({"login": "alice"})
+
+    def test_epc_pr_draft_returns_a_ready_pr_to_draft_unassigned_with_its_review_request_removed(self):
+        self.ready_pull(body=f"{NEEDS}Nothing: ready to merge.")
+        run = self.draft_run()
+        self.assertTrue(self.draft())
+        self.assertEqual(self.assignees(), [])
+        self.assertEqual(self.host.reviewers(REPO, 8), [])
+        self.assertIn("owner/repo#8 returned to draft", run.stdout)
+
+    def test_epc_pr_draft_ends_needs_attention_with_the_agents_working_line_keeping_its_items(self):
+        self.ready_pull(body=f"{NEEDS}- [x] **q.** Which?\n- [ ] **r.** Another\n\nNothing: ready to merge.\n\n## Delivers\n\nX\n")
+        self.draft_run()
+        self.assertEqual(self.body(), f"{NEEDS}- [x] **q.** Which?\n- [ ] **r.** Another\n\n"
+                                      "Nothing: agents are working.\n\n## Delivers\n\nX\n")
+
+    def test_epc_pr_draft_ends_an_empty_needs_attention_with_the_agents_working_line(self):
+        self.ready_pull(body=f"{NEEDS}Nothing: ready to merge.")
+        self.draft_run()
+        self.assertEqual(self.body(), f"{NEEDS}Nothing: agents are working.")
+
+    def test_epc_pr_draft_turns_the_feature_issue_from_in_review_to_in_progress(self):
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
+        self.host.set_status(REPO, 18, "In review")
+        self.ready_pull(head="feat/x", body=f"- Feature: #18\n\n{NEEDS}Nothing: ready to merge.")
+        self.draft_run()
+        self.assertEqual(self.host.status_name(REPO, 18), "In progress")
+
+    def test_epc_pr_draft_of_a_patchs_pr_which_names_no_feature_issue_returns_it_to_draft_and_writes_no_issue(self):
+        self.ready_pull(body=f"{NEEDS}Nothing: ready to merge.")
+        self.draft_run()
+        self.assertTrue(self.draft())
+        self.assertEqual([path for path, _ in self.host.writes if "/issues/" in path and not path.startswith(PULL)], [])
+
+    def test_epc_pr_draft_gives_the_pr_of_a_host_refusing_drafts_the_draft_prefix_on_its_title(self):
+        self.host.no_drafts.add(REPO)
+        self.ready_pull(body=f"{NEEDS}Nothing: ready to merge.")
+        run = self.draft_run()
+        self.assertEqual(self.host.pulls[REPO][8]["title"], "Draft: feat: x")
+        self.assertIn("Draft:", run.stdout)
+
+    def test_epc_pr_draft_leaves_a_draft_pr_unchanged_and_exits_0(self):
+        self.pull(8, draft=True, assignees=["alice"], body=f"{NEEDS}- [ ] **q.** Which?")
+        run = self.draft_run()
+        self.assertIn("owner/repo#8 is a draft already", run.stdout)
+        self.assertEqual(self.host.writes, [])
+        self.assertEqual(self.assignees(), ["alice"])
+
+    def test_epc_pr_draft_leaves_the_pr_ready_where_the_status_write_fails_and_a_rerun_drafts_it(self):
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature")
+        self.host.set_status(REPO, 18, "In review", refused=True)
+        self.ready_pull(head="feat/x", body=f"- Feature: #18\n\n{NEEDS}Nothing: ready to merge.")
+        self.draft_run(ok=False)
+        self.assertFalse(self.draft())
+        self.host.set_status(REPO, 18, "In review")
+        self.draft_run()
+        self.assertTrue(self.draft())
+        self.assertEqual(self.assignees(), [])
+        self.assertEqual(self.host.reviewers(REPO, 8), [])
+        self.assertEqual(self.host.status_name(REPO, 18), "In progress")
+        self.assertEqual(self.body(), f"- Feature: #18\n\n{NEEDS}Nothing: agents are working.")
+
+    def test_epc_pr_draft_refuses_a_pr_an_author_outside_the_core_trust_level_opened_writing_nothing(self):
+        self.ready_pull(author="mallory", assignees=[], body=f"{NEEDS}Nothing: ready to merge.")
+        run = self.draft_run(ok=False)
+        self.assertIn("opened by an author outside the core trust level", run.stderr)
+        self.assertFalse(self.draft())
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_pr_draft_with_a_bots_token_and_no_user_named_returns_it_to_draft_leaving_assignment_alone(self):
+        self.host.login = "ci[bot]"
+        self.ready_pull(body=f"{NEEDS}Nothing: ready to merge.")
+        run = self.draft_run()
+        self.assertTrue(self.draft())
+        self.assertIn("set EPICYCLE_USER=<login>", run.stdout)
+        self.assertEqual(self.assignees(), ["alice"])
+        self.assertEqual(self.host.reviewers(REPO, 8), ["alice"])
+
+    def test_epc_pr_draft_leaves_the_status_of_a_closed_feature_issue(self):
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", state="closed")
+        self.host.set_status(REPO, 18, "Done")
+        self.ready_pull(head="feat/x", body=f"- Feature: #18\n\n{NEEDS}Nothing: ready to merge.")
+        self.draft_run()
+        self.assertTrue(self.draft())
+        self.assertEqual(self.host.status_name(REPO, 18), "Done")
+
+    def test_epc_pr_draft_refuses_a_merged_pr_and_a_closed_one(self):
+        self.pull(8, merged=True)
+        self.pull(9, state="closed")
+        for number in (8, 9):
+            with self.subTest(number=number):
+                run = self.draft_run(f"{REPO}#{number}", ok=False)
+                self.assertIn(f"owner/repo#{number} is ", run.stderr)
+        self.assertEqual(self.host.writes, [])
+
+    def test_epc_pr_draft_refuses_a_pr_whose_feature_another_bot_owns(self):
+        self.host.app(installed=[REPO])
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", body="- Owner: `other[bot]`\n\n## Tasks\n")
+        self.ready_pull(head="feat/x", body=f"- Closes #18\n\n{NEEDS}Nothing: ready to merge.")
+        run = self.draft_run(ok=False, **self.host.app_env())
+        self.assertIn("epc worktree add feat/x --take", run.stderr)
+        self.assertFalse(self.draft())
+        self.assertEqual([path for path, _ in self.host.writes if path.startswith("/repos/") or path == "/graphql"], [])
+
+    def test_epc_pr_draft_leaves_the_epics_body_as_it_was(self):
+        self.host.issue(REPO, 33, "alice", title="Epic", body="## Features\n\n- [ ] #18\n")
+        self.host.issue(REPO, 18, "alice", title="`feat/x`: a feature", body="- Epic: #33\n")
+        self.host.set_status(REPO, 18, "In review")
+        self.ready_pull(head="feat/x", body=f"- Feature: #18\n- Epic: #33\n\n{NEEDS}Nothing: ready to merge.")
+        self.draft_run()
+        self.assertEqual(self.body(f"/repos/{REPO}/issues/33"), "## Features\n\n- [ ] #18\n")
+        self.assertNotIn(f"/repos/{REPO}/issues/33", [path for path, _ in self.host.writes])
 
 
 class ReadyRecordsTest(ReviewCase):
@@ -2315,6 +2411,9 @@ class AppTest(WriteCase):
     def ask(self, item=f"{REPO}#8", *extra, **options):
         return self.run_epc("pr", "needs", item, "--ask", "name", "Choose the name", *extra, **options)
 
+    def draft(self, number, **options):
+        return self.run_epc("pr", "draft", f"{REPO}#{number}", **options)
+
     def tokens(self):
         return [auth for _, path, auth in self.host.authorizations
                 if path.startswith("/repos/") and not path.endswith("/installation") or path == "/graphql"]
@@ -2334,10 +2433,10 @@ class AppTest(WriteCase):
         self.assertEqual(set(self.tokens()), {"Bearer ghs_minted1"})
         self.assertEqual(self.host.minted_for, {"ghs_minted1": "owner"})
 
-    def test_epc_pr_needs_returns_a_ready_pr_to_draft_with_the_token_of_the_installation_on_the_repos_owner(self):
+    def test_epc_pr_draft_writes_with_the_token_of_the_installation_on_the_repos_owner(self):
         self.host.app(installed=[REPO])
         self.host.pull(REPO, 8, "alice", title="feat: x")
-        self.assertIn("owner/repo#8 returned to draft", self.ask().stdout)
+        self.draft("8")
         self.assertTrue(self.host.pulls[REPO][8]["draft"])
         self.assertEqual({auth for _, path, auth in self.host.authorizations if path == "/graphql"},
                          {"Bearer ghs_minted1"})
@@ -2348,7 +2447,7 @@ class AppTest(WriteCase):
         self.host.app(installed=[REPO, OTHER])
         self.host.pull(OTHER, 8, "alice", title="feat: x")
         self.workspace("repo")
-        self.ask(f"{OTHER}#8")
+        self.run_epc("pr", "draft", f"{OTHER}#8")
         graphql = [auth.removeprefix("Bearer ") for _, path, auth in self.host.authorizations if path == "/graphql"]
         self.assertEqual({self.host.minted_for.get(token) for token in graphql}, {"other"})
 
@@ -2418,7 +2517,7 @@ class AppTest(WriteCase):
 
     def test_epc_writes_with_the_users_token_without_an_app_outside_an_agent_session(self):
         self.host.pull(REPO, 8, "alice", title="feat: x")
-        self.ask(app=False)
+        self.run_epc("pr", "draft", f"{REPO}#8", app=False)
         self.assertTrue(self.host.pulls[REPO][8]["draft"])
         self.assertIn("/graphql", [path for _, path, _ in self.host.authorizations])
         self.assertEqual(set(self.tokens()), {"Bearer token"})
