@@ -18,6 +18,7 @@ from . import layout
 from . import provider
 from . import steps
 from . import watch
+from . import worktree
 from .workspace import Failure
 
 LOCK = "autopilot.lock"
@@ -54,6 +55,7 @@ class Autopilot:
     """The loop over a Watch and the plan of steps.due.
 
     printed   line -> its item or branch, for each line for the orchestrator printed and its item still in the plan
+    told      the lines of steps' output printed in this run
     tried     command -> what held when it last ran, for each command still in the plan
     carry     the lines a step printed, held until the plan after it drops those that plan runs
     mark      the fingerprint of the branches the last plan read
@@ -64,7 +66,7 @@ class Autopilot:
 
     def __init__(self, ws, waiter, out, err, epc):
         self.ws, self.waiter, self.out, self.err, self.epc = ws, waiter, out, err, epc
-        self.printed, self.tried, self.carry = {}, {}, []
+        self.printed, self.tried, self.carry, self.told = {}, {}, [], set()
         self.mark = self.complaint = self.child = self.pending = None
         self.running = False
         self.first, self.noted, self.stale, self.stopping, self.polled = True, False, False, False, False
@@ -108,11 +110,15 @@ class Autopilot:
         return "\n".join(found)
 
     def plan(self):
-        """The due steps; None where the host or origin went unread, noted once."""
+        """The due steps; None where the host or origin went unread, noted once,
+        or where a refusal no retry clears went out as a line that ends the run."""
         self.mark = self.fingerprint()
         try:
             found = steps.due(self.ws)
         except Failure as error:
+            if not (isinstance(error, worktree.BaseUnread) or "went unread" in str(error)):
+                self.report([f"epc autopilot: {error}"])
+                return None
             self.stale = True
             if str(error) != self.complaint:
                 print(f"epc autopilot: retrying after {error}", file=self.err)
@@ -131,8 +137,12 @@ class Autopilot:
         """Prints the lines the last step printed that no due step stands for, then each step left."""
         for line, item in self.carry:
             match = RUN.search(line)
-            words = shlex.split(match.group(1))[1:3] if match else None
-            if not any(item == step.item and words == step.args[:2] for step in found):
+            try:
+                words = shlex.split(match.group(1))[1:3] if match else None
+            except ValueError:
+                words = None
+            if line not in self.told and not any(item == step.item and words == step.args[:2] for step in found):
+                self.told.add(line)
                 self.notice(item, line)
         self.carry = []
         for step in found:
@@ -154,7 +164,9 @@ class Autopilot:
             found = self.plan()
             if found is None:
                 for line, item in self.carry:
-                    self.notice(item, line)
+                    if line not in self.told:
+                        self.told.add(line)
+                        self.notice(item, line)
                 self.carry = []
                 return
             self.prune(found)
@@ -176,7 +188,7 @@ class Autopilot:
         self.running, self.pending = True, None
         try:
             proc = subprocess.Popen([*self.epc, *step.args], cwd=self.ws.root, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, text=True)
+                                    stderr=subprocess.PIPE, text=True, errors="replace")
             self.child = proc
             if self.pending is not None:
                 proc.send_signal(self.pending)
@@ -186,13 +198,13 @@ class Autopilot:
         if self.stopping:
             raise Stop
         for line in stdout.splitlines():
-            opening = OPENING.match(line)
+            opening = OPENING.match(line) if step.number in (steps.SYNC, steps.REFRESH) else None
             if opening and (opening.group(1) != step.item or EPIC_NOTICE.match(line)):
                 self.carry.append((line, opening.group(1)))
             else:
                 print(line, file=self.err)
+        print(stderr, end="", file=self.err)
         if proc.returncode == 0:
-            print(stderr, end="", file=self.err)
             self.say(f"ran `{command}`: {step.held}")
         else:
             self.notice(step.item, f"failed `{command}`: {error_of(stderr, proc.returncode)}")
