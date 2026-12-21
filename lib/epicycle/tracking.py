@@ -644,6 +644,15 @@ def base_branch(issues, issue, ws, repo, branch=None):
     return list(base_chain(issues, issue, primary, served(ws, repo)[1], branch=branch))[-1]
 
 
+def feature_base(ws, repo, branch):
+    """The base branch of branch, a branch without a feature issue read as base_branch reads a patch:
+    its held base, down the chain of merged features; None where no host serves repo."""
+    host, own = served(ws, repo)
+    if host is None:
+        return None
+    return base_branch(Issues(provider.session_of(host), [own]), None, ws, repo, branch)
+
+
 def with_line(text, pattern, line, first=False):
     """Puts line after the list opening text, or where first ahead of that list,
     else ahead of the text.

@@ -2118,6 +2118,170 @@ class MergeTest(WorktreeTestCase):
         self.merge("feat/x")
         self.assert_landed(feature, head, self.head("feat/parent", ws / "main" / "app"), "feat/parent")
 
+    def hosted(self, ws):
+        data = json.loads((ws / "epicycle.json").read_text())
+        data["repos"]["app"]["remotes"]["origin"] = "https://github.com/example/app.git"
+        (ws / "epicycle.json").write_text(json.dumps(data))
+        host = HostStub().__enter__()
+        self.addCleanup(host.__exit__)
+        host.repo("example/app")
+        self.env = dict(self.env, **host.env())
+        return host
+
+    def side_merge(self):
+        """Returns (the feature worktree, its head, side's head, the merge's task worktree),
+        side's branch gone from origin after the merge began."""
+        ws, feature = self.feature()
+        (feature / "README.md").write_text("feature\n")
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: change the readme", cwd=feature)
+        head, side = self.head("HEAD", feature), self.push_commit("app", branch="side", path="README.md")
+        self.merge("feat/x", "side", ok=False)
+        git("push", "-q", "origin", ":side", cwd=self.dir / "app-scratch")
+        git("update-ref", "-d", "refs/remotes/origin/side", cwd=ws / "main" / "app")
+        return feature, head, side, ws / ".tasks" / "feat-x" / "merge" / "app"
+
+    def commit_merge(self, checkout):
+        (checkout / "README.md").write_text("both\n")
+        git("add", "README.md", cwd=checkout)
+        git("commit", "-q", "--no-edit", cwd=checkout)
+
+    def test_epc_worktree_merge_records_the_commit_of_the_base_it_merges(self):
+        feature, head, main, checkout, _ = self.conflicted()
+        self.assertEqual(git("config", "--get", "branch.task/feat/x/merge.epicycleBaseCommit",
+                             cwd=self.ws / "main" / "app"), main)
+
+    def test_epc_worktree_merge_continue_lands_a_merge_whose_base_branch_went(self):
+        feature, head, side, checkout = self.side_merge()
+        self.commit_merge(checkout)
+        self.merge("--continue", "feat/x")
+        self.assert_landed(feature, head, side, "side")
+
+    def test_epc_worktree_merge_continue_names_the_base_by_its_recorded_name(self):
+        feature, head, side, checkout = self.side_merge()
+        git("merge", "--abort", cwd=checkout)
+        self.commit(checkout, "extra.txt")
+        self.assertIn("task/feat/x/merge holds no merge of side on the head of feat/x; run ",
+                      self.merge("--continue", "feat/x", ok=False).stderr)
+
+    def test_epc_worktree_merge_continue_refuses_a_merge_whose_second_parent_lies_outside_the_recorded_base_commit_naming_the_redo(
+            self):
+        feature, head, main, checkout, _ = self.conflicted()
+        scratch = self.dir / "app-scratch"
+        self.commit(scratch, "later.txt")
+        git("push", "-q", "origin", "HEAD:refs/heads/main", cwd=scratch)
+        later = self.head("HEAD", scratch)
+        git("merge", "--abort", cwd=checkout)
+        git("fetch", "-q", "origin", cwd=checkout)
+        git("merge", "-q", "--no-ff", "-s", "ours", "-m", "feat: merge later", later, cwd=checkout)
+        stderr = self.merge("--continue", "feat/x", ok=False).stderr
+        self.assertIn("task/feat/x/merge holds no merge of main on the head of feat/x; run "
+                      f"`git -C {checkout} reset -q --hard feat/x && git -C {checkout} merge --no-ff -m ", stderr)
+        self.assertIn(f" {main}`, then `epc worktree merge --continue feat/x`", stderr)
+        self.assertEqual(self.head("HEAD", feature), head)
+
+    def stacked(self, merged_into="feat/mid"):
+        """Returns (the feature worktree, its head, merged_into's head, the host):
+        feat/x holds the base feat/parent, whose feature merged into the open feature feat/mid."""
+        ws, mid = self.feature("feat/mid")
+        self.commit(mid, "mid.txt")
+        git("push", "-q", "origin", "feat/mid", cwd=mid)
+        ws, parent = self.feature("feat/parent", "--base", "feat/mid")
+        self.commit(parent, "parent.txt")
+        git("push", "-q", "origin", "feat/parent", cwd=parent)
+        ws, feature = self.feature("feat/x", "--base", "feat/parent")
+        head = self.head("HEAD", feature)
+        self.commit(mid, "mid-more.txt")
+        git("push", "-q", "origin", "feat/mid", cwd=mid)
+        host = self.hosted(ws)
+        host.issue("example/app", 18, "alice", title="`feat/mid`: a feature")
+        host.issue("example/app", 17, "alice", title="`feat/parent`: a base", body="- Base: #18", state="closed")
+        host.issue("example/app", 19, "alice", title="`feat/x`: a feature", body="- Base: #17")
+        host.pull("example/app", 40, "alice", head="feat/parent", body="- Feature: #17", merged=True)
+        return feature, head, self.head("feat/mid", ws / "main" / "app"), host
+
+    def test_epc_worktree_merge_of_a_feature_whose_recorded_base_merged_into_another_open_feature_takes_that_features_branch(
+            self):
+        feature, head, mid, host = self.stacked()
+        self.merge("feat/x")
+        self.assert_landed(feature, head, mid, "feat/mid")
+
+    def test_epc_worktree_merge_leaves_the_recorded_base_and_the_feature_issues_base_line_as_they_are(self):
+        feature, head, mid, host = self.stacked()
+        self.merge("feat/x")
+        self.assertEqual(git("config", "--get", "branch.feat/x.epicycleBase", cwd=self.ws / "main" / "app"),
+                         "feat/parent")
+        self.assertEqual(host.answers["/repos/example/app/issues/19"]["body"], "- Base: #17")
+
+    def test_epc_worktree_merge_takes_the_base_an_open_pr_targets_over_the_recorded_base(self):
+        ws, parent = self.feature("feat/parent")
+        self.commit(parent, "parent.txt")
+        git("push", "-q", "origin", "feat/parent", cwd=parent)
+        ws, feature = self.feature("feat/x", "--base", "feat/parent")
+        head = self.head("HEAD", feature)
+        main = self.push_commit("app")
+        host = self.hosted(ws)
+        host.pull("example/app", 7, "alice", head="feat/x", base="main", draft=True)
+        self.merge("feat/x")
+        self.assert_landed(feature, head, main)
+
+    def test_epc_worktree_merge_continue_lands_a_merge_after_epc_sync_removed_its_merged_base_branch(self):
+        ws, parent = self.feature("feat/parent")
+        self.commit(parent, "parent.txt")
+        git("push", "-q", "-u", "origin", "feat/parent", cwd=parent)
+        ws, feature = self.feature("feat/x", "--base", "feat/parent")
+        (feature / "README.md").write_text("feature\n")
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: change the readme", cwd=feature)
+        head = self.head("HEAD", feature)
+        (parent / "README.md").write_text("parent\n")
+        git("-c", "core.hooksPath=/dev/null", "commit", "-qam", "feat: parent readme", cwd=parent)
+        git("push", "-q", "-u", "origin", "feat/parent", cwd=parent)
+        tip = self.head("HEAD", parent)
+        self.merge("feat/x", ok=False)
+        git("-c", "core.hooksPath=/dev/null", "push", "-q", "origin", "feat/parent:main", cwd=parent)
+        git("-c", "core.hooksPath=/dev/null", "push", "-q", "origin", ":feat/parent", cwd=parent)
+        self.epc("sync", cwd=ws)
+        self.assertNotIn("feat/parent", self.branches(ws))
+        self.commit_merge(ws / ".tasks" / "feat-x" / "merge" / "app")
+        self.merge("--continue", "feat/x")
+        self.assert_landed(feature, head, tip, "feat/parent")
+
+    def merged_parent(self, gone):
+        ws, parent = self.feature("feat/parent")
+        self.commit(parent, "parent.txt")
+        git("push", "-q", "-u", "origin", "feat/parent", cwd=parent)
+        ws, feature = self.feature("feat/x", "--base", "feat/parent")
+        head = self.head("HEAD", feature)
+        main = self.push_commit("app")
+        if gone:
+            primary = ws / "main" / "app"
+            git("worktree", "remove", "--force", str(parent), cwd=primary)
+            git("branch", "-q", "-D", "feat/parent", cwd=primary)
+            git("-c", "core.hooksPath=/dev/null", "push", "-q", "origin", ":feat/parent", cwd=primary)
+            git("update-ref", "-d", "refs/remotes/origin/feat/parent", cwd=primary)
+        host = self.hosted(ws)
+        host.issue("example/app", 17, "alice", title="`feat/parent`: a base", state="closed")
+        host.pull("example/app", 40, "alice", head="feat/parent", body="- Feature: #17", merged=True)
+        self.merge("feat/x")
+        self.assert_landed(feature, head, main)
+
+    def test_epc_worktree_merge_of_a_feature_whose_recorded_base_merged_takes_origins_default_branch_the_branch_kept(
+            self):
+        self.merged_parent(gone=False)
+
+    def test_epc_worktree_merge_of_a_feature_whose_recorded_base_merged_takes_origins_default_branch_the_branch_gone(
+            self):
+        self.merged_parent(gone=True)
+
+    def test_epc_worktree_merge_refuses_a_held_base_it_cannot_settle_naming_the_rerun_with_the_base_given(self):
+        ws, parent = self.feature("feat/parent")
+        git("push", "-q", "origin", "feat/parent", cwd=parent)
+        ws, feature = self.feature("feat/x", "--base", "feat/parent")
+        host = self.hosted(ws)
+        host.deny("/repos/example/app/pulls", 500, "down")
+        stderr = self.merge("feat/x", ok=False).stderr
+        self.assertIn("run `epc worktree merge feat/x feat/parent --repo app`", stderr)
+        self.assertFalse((ws / ".tasks").exists())
+
     def test_epc_worktree_merge_continue_runs_the_check_and_refuses_a_failing_one_leaving_the_feature_unchanged(self):
         self.epc("clone", self.remote("plain", own_config=False), "--dir", "ws", cwd=self.outside)
         data = json.loads((self.ws / "epicycle.json").read_text())

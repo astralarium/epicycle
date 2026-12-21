@@ -37,6 +37,7 @@ from .workspace import git
 
 # Branch config key of a feature: the branch it was cut from and merges into.
 BASE_KEY = "epicycleBase"
+BASE_COMMIT_KEY = "epicycleBaseCommit"
 # Branch config key of a feature: the commit a new branch was created at; unset for a branch taken as it is.
 START_KEY = "epicycleStart"
 # Branch config key of a feature: the --peers choice its folder was made with; unset for every repo.
@@ -2168,8 +2169,18 @@ def pull_base(ws, repo, feature):
 def merge_base_of(ws, repo, primary, feature, base):
     """(the base's branch name, its ref) to merge into feature: base,
     else the branch the feature's PR targets, else the base the branch holds,
-    else origin's default branch."""
-    base = base or pull_base(ws, repo, feature) or branch_config(primary, feature, BASE_KEY)
+    else origin's default branch.
+    A held base whose feature merged gives way to that feature's base (tracking.feature_base);
+    a host failure there refuses, naming the rerun with the base given."""
+    base = base or pull_base(ws, repo, feature)
+    if not base:
+        base = branch_config(primary, feature, BASE_KEY)
+        try:
+            base = base and tracking.feature_base(ws, repo, feature) or base
+        except provider.HostError as error:
+            raise Failure(f"the base of {feature} went unread: {one_line(error)}; run "
+                          f"`epc worktree merge {shlex.quote(feature)} {shlex.quote(base)} --repo {repo}` "
+                          "to merge the held base, or name another") from None
     return base_of(primary, repo, base) if base else default_base(primary, repo)
 
 
@@ -2229,6 +2240,7 @@ def merge(feature, base=None, repos=(), resume=False, cwd=None, abort=False):
     if failed:
         raise Failure("; ".join(failed))
     git("config", f"branch.{branch}.{BASE_KEY}", name, cwd=primary)
+    git("config", f"branch.{branch}.{BASE_COMMIT_KEY}", git("rev-parse", ref, cwd=primary), cwd=primary)
     then = f"commit it in {checkout}, then run `epc worktree merge --continue {shlex.quote(feature)}`"
     message = merge_message(name, feature)
     try:
@@ -2280,7 +2292,7 @@ def land_merge(ws, repo, feature, checked, writer):
     Where unchecked, takes origin's feature first (follow_origin);
     a merge commit holding the base that feature holds then finishes.
     Refuses unless the branch holds one merge commit on the head of feature
-    whose second parent sits on the merged base, and refuses one whose check fails.
+    whose second parent sits on the base commit the merge recorded, and refuses one whose check fails.
     checked: the merge's check already ran.
     A push refused where origin's feature moved takes origin's and names the redo.
     Any refusal keeps the task folder.
@@ -2296,7 +2308,7 @@ def land_merge(ws, repo, feature, checked, writer):
     if base is None:
         raise Failure(f"{branch} of {repo} names no merged base; run "
                       f"`epc worktree merge --abort {shlex.quote(feature)}`")
-    ref = base_of(primary, repo, base)[1]
+    ref = branch_config(primary, branch, BASE_COMMIT_KEY) or base_of(primary, repo, base)[1]
     remote = has_origin(primary) and not writer.waiting
     if remote and not checked:
         follow_origin(repo, primary, feature, landing_at, continue_command(feature))

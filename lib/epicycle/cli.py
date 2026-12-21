@@ -79,6 +79,8 @@ WORKTREE_MERGE = """Finish a checked merge of <base> in a task folder.
 On a conflict, commit the resolution and rerun with --continue, or drop the merge with --abort.
 The merge takes origin's branch, commits and pushes as finish does, then removes the task folder.
 A failure keeps the folder; a move of origin's branch names the redo.
+The merge records the base's commit, so it lands after the base's branch goes.
+A held base whose feature merged gives way to that feature's base.
 A rerun pushes a finished merge that origin lacks."""
 WORKTREE_CHECK = """Run check.merge in each feature worktree of <branch> that is clean and on it,
 recording its head."""
