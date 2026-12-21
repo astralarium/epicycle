@@ -22,6 +22,7 @@ from .workspace import git
 
 SYNC, REFRESH, DRAFT, CONTINUE, CONFLICT, CLEAN = range(1, 7)
 READY = "open"
+Unread = worktree.Unread
 
 
 class Step:
@@ -49,7 +50,7 @@ def unread(host):
     try:
         yield
     except provider.HostError as error:
-        raise Failure(f"{host.name} went unread: {worktree.one_line(error)}; run `epc next` again") from None
+        raise Unread(f"{host.name} went unread: {worktree.one_line(error)}; run `epc next` again") from None
 
 
 class Feature:
@@ -205,7 +206,8 @@ class Reading:
         found = {sub.key: [] if epic.feature_head(session, sub) is None
                  else epic.claims(session, sub, self.pulls(session, sub.repo)) for sub in subs}
         claimed = {pull.key for pulls in found.values() for pull in pulls}
-        patches = [pull for name in repos
+        named = [repo, *(other for other in repos if other.lower() != repo.lower())]
+        patches = [pull for name in named
                    for pull in epic.patches_of(session, issue, self.pulls(session, name), claimed)]
         return Epic(session, issue, subs, found, patches)
 
@@ -223,7 +225,7 @@ def listed_merges(text):
 
 def refreshes(ws, epics):
     return [Step(REFRESH, held.issue.reference, "its Merge next list differs from its open PRs",
-                 ["epic", "refresh", tracking.fix_item(ws, held.issue)])
+                 ["epic", "refresh", items.fix_item(held.issue, ws.root)])
             for held in epics
             if listed_merges(held.issue.body) != epic.merge_lines(held.session, held.issue, held.pulls)]
 
@@ -249,22 +251,24 @@ def ready_ahead(feature, epics, pulls):
     return []
 
 
-def moves(ws, feature, ahead):
+def moves(ws, feature, ahead, left=()):
     """The moved heads the feature takes, its base first then the PRs of ahead whose head the primary holds:
     each head holding commits the feature lacks, with the paths it conflicts in.
-    A base or a head that names no ref in the primary is left out."""
+    A base or a head that names no ref in the primary, or whose branch is in left, is left out."""
     primary, local = feature.primary, f"refs/heads/{feature.branch}"
     heads = []
     try:
         name, ref = worktree.merge_base_of(ws, feature.repo, primary, feature.branch, None,
                                            [feature.pull] if feature.pull else [])
-        heads.append((name, None, ref))
-    except worktree.BaseUnread:
-        raise
+        if name not in left:
+            heads.append((name, None, ref))
+    except worktree.BaseUnread as error:
+        raise Unread(f"the base of {error.feature} went unread: {error.why}; run `epc next` again") from None
     except Failure:
         pass
     for pull in ahead:
-        if pull.head == feature.branch or not has_ref(primary, f"{pull.sha}^{{commit}}"):
+        if pull.head == feature.branch or pull.head in left or any(pull.head == name for name, _, _ in heads) \
+                or not has_ref(primary, f"{pull.sha}^{{commit}}"):
             continue
         try:
             name, ref = worktree.base_of(primary, feature.repo, pull.head)
@@ -322,15 +326,15 @@ def drafts(ws, feature, epics):
     return [Step(DRAFT, pull.reference, held, ["pr", "draft", tracking.fix_item(ws, pull)])]
 
 
-def merges(ws, feature, epics, ahead):
+def merges(ws, feature, epics, ahead, left=()):
     """Steps 4 to 6 of a feature whose PR is a draft or which has none."""
     if feature.merging():
         return [Step(CONTINUE, feature.branch, "a merge is under way",
                      ["worktree", "merge", "--continue", feature.branch], True)]
-    found = moves(ws, feature, ahead)
+    found = moves(ws, feature, ahead, left)
     out = [Step(CONFLICT, feature.branch, f"conflicts with {move.name} in {', '.join(move.paths)}",
                 merge_args(ws, feature, move.argument, False), True) for move in found if move.paths]
-    clean = [move for move in found if not move.paths]
+    clean = [move for move in found if not move.paths] if not out else []
     if clean and takes_clean(feature, epics):
         out += [Step(CLEAN, feature.branch, f"{move.name} holds {move.tip[:12]}, which {feature.branch} lacks, and "
                      "merges cleanly", merge_args(ws, feature, move.argument, True)) for move in clean]
@@ -339,7 +343,16 @@ def merges(ws, feature, epics, ahead):
 
 def due(ws):
     """The Steps the workspace's state calls for, in the order of their numbers.
-    Reads the host and origin and writes nothing; a host or an origin left unread raises Failure."""
+    Reads the host and origin and writes nothing; a host or an origin left unread raises Failure.
+    One plan holds together: it names no merge of the head of a ready PR it names a draft for
+    and no clean move of a feature it names a conflict for."""
+    try:
+        return plan(ws)
+    except provider.HostError as error:
+        raise Unread(f"the host went unread: {worktree.one_line(error)}; run `epc next` again") from None
+
+
+def plan(ws):
     reading = Reading(ws)
     features = reading.features()
     epics = reading.epics()
@@ -351,21 +364,26 @@ def due(ws):
     todo = sync.work(ws, heads)
     if todo.unread:
         repo, why = next(iter(todo.unread.items()))
-        raise Failure(f"origin of {repo} went unread: {worktree.one_line(why)}; run `epc next` again")
+        raise Unread(f"origin of {repo} went unread: {worktree.one_line(why)}; run `epc next` again")
     steps = []
-    held = [f"{repo}: {why}" for repo, why in todo.fetch.items()]
-    held += [f"{repo}: its primary fast-forwards to {upstream}" for repo, upstream in todo.forward.items()]
-    held += [f"{branch}: its merged folder stands" for branch in todo.remove()]
+    held = [(repo, why) for repo, why in todo.fetch.items()]
+    held += [(repo, f"its primary fast-forwards to {upstream}") for repo, upstream in todo.forward.items()]
+    held += [(branch, "its merged folder stands") for branch in todo.remove()]
     if held:
-        steps.append(Step(SYNC, ", ".join(sorted({entry.partition(":")[0] for entry in held})), "; ".join(held),
-                          ["sync"]))
+        held.sort(key=lambda entry: entry[0])
+        steps.append(Step(SYNC, ", ".join(dict.fromkeys(name for name, _ in held)),
+                          "; ".join(why for _, why in held), ["sync"]))
     steps += refreshes(ws, epics)
+    named = set()
     for feature in owned:
         if feature.ready():
-            steps += drafts(ws, feature, epics)
+            found = drafts(ws, feature, epics)
+            steps += found
+            if found:
+                named.add(feature.pull.head)
     for feature in owned:
         if not feature.ready():
-            steps += merges(ws, feature, epics, ahead[feature.branch + feature.repo])
+            steps += merges(ws, feature, epics, ahead[feature.branch + feature.repo], named)
     return sorted(steps, key=lambda step: step.number)
 
 

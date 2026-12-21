@@ -29,13 +29,15 @@ def steps_clean(primary, head, steps):
     Each step merges into a commit object of the steps before it;
     an OURS step keeps its first parent's tree."""
     current = head
-    for theirs, strategy in steps:
+    for at, (theirs, strategy) in enumerate(steps):
         if strategy == OURS:
             tree = git("rev-parse", f"{current}^{{tree}}", cwd=primary)
         else:
             tree, paths = merge_tree(primary, current, theirs)
             if paths:
                 return paths
+        if at == len(steps) - 1:
+            break
         current = git("-c", "user.name=epc", "-c", "user.email=epc@localhost", "commit-tree", tree,
                       "-p", current, "-p", theirs, "-m", "merge", cwd=primary)
     return []

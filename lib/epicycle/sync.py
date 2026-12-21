@@ -21,6 +21,8 @@ from . import worktree
 from .workspace import Failure
 from .workspace import git
 
+ORIGIN_TIMEOUT = 60
+
 
 def unused_versions(ws):
     """Returns (the version folders no pin names, the config of each checkout failing to read).
@@ -234,11 +236,25 @@ class Work:
         return [branch for branch, (tasks, features) in self.removals.items() if tasks or features]
 
 
+def ls_remote(primary, refs):
+    """git ls-remote's stdout: no prompt, and a Failure past ORIGIN_TIMEOUT seconds."""
+    args = ["ls-remote", "origin", *refs]
+    try:
+        run = subprocess.run(["git", *config.bare_args(primary), *args], cwd=primary, capture_output=True,
+                             text=True, env={**config.project_env(), "GIT_TERMINAL_PROMPT": "0"},
+                             timeout=ORIGIN_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise Failure(f"git ls-remote origin: no answer in {ORIGIN_TIMEOUT} seconds") from None
+    if run.returncode != 0:
+        raise Failure(f"git {' '.join(args)}: {run.stderr.strip()}")
+    return run.stdout.strip()
+
+
 def origin_tips(primary, branches):
     """branch -> origin's tip of each branch it holds, by git ls-remote."""
     refs = [f"refs/heads/{branch}" for branch in branches]
     out = {}
-    for line in git("ls-remote", "origin", *refs, cwd=primary).splitlines():
+    for line in ls_remote(primary, refs).splitlines():
         commit, _, ref = line.partition("\t")
         out[ref.removeprefix("refs/heads/")] = commit
     return out

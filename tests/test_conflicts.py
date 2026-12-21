@@ -97,3 +97,10 @@ class ConflictsTest(unittest.TestCase):
         second = self.change({"a.txt": "second\n" + "".join(TAIL)}, "second")
         self.assertEqual(conflicts.steps_clean(self.repo, head, [(first, None), (second, None)]), ["a.txt"])
         self.assertEqual(conflicts.steps_clean(self.repo, head, [(first, conflicts.OURS), (second, None)]), [])
+
+    def test_steps_clean_writes_no_commit_after_its_last_step(self):
+        ours = self.change({"a.txt": "".join(HEAD)}, "ours")
+        theirs = self.change({"b.txt": "".join(TAIL)}, "theirs")
+        self.assertEqual(conflicts.steps_clean(self.repo, ours, [(theirs, None)]), [])
+        lost = git("fsck", "--unreachable", "--no-reflogs", cwd=self.repo)
+        self.assertNotIn("unreachable commit", lost)

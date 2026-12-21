@@ -2176,8 +2176,16 @@ def check_draft(pulls, rerun, cwd=None):
                       f"then `{rerun}` again")
 
 
-class BaseUnread(Failure):
+class Unread(Failure):
+    """The host, an origin or a base went unread; a rerun may succeed."""
+
+
+class BaseUnread(Unread):
     """The host went unread where the base of a feature was read."""
+
+    def __init__(self, message, feature, why):
+        super().__init__(message)
+        self.feature, self.why = feature, why
 
 
 def merge_base_of(ws, repo, primary, feature, base, pulls):
@@ -2194,7 +2202,7 @@ def merge_base_of(ws, repo, primary, feature, base, pulls):
         except provider.HostError as error:
             raise BaseUnread(f"the base of {feature} went unread: {one_line(error)}; run "
                           f"`epc worktree merge {shlex.quote(feature)} {shlex.quote(base)} --repo {repo}` "
-                          "to merge the held base, or name another") from None
+                          "to merge the held base, or name another", feature, one_line(error)) from None
     return base_of(primary, repo, base) if base else default_base(primary, repo)
 
 
