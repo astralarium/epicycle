@@ -1047,6 +1047,8 @@ def dispatch(args, label):
                     return items.decide(args.item, args.name, args.file, args.topic, args.repo)
                 if args.action == "ready":
                     return items.ready(args.item, args.repo)
+                if args.action == "reply":
+                    return items.reply(args.item, args.comment, args.text, args.file, args.repo)
                 if args.action == "draft":
                     return items.draft(args.item, args.repo)
                 if args.action == "body":

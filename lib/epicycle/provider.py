@@ -77,6 +77,8 @@ class Part:
     body: str
     note: str  # a review's verdict, a review comment's file and line; else empty
     association: str = ""  # the author's relation to the repo, as Details.association
+    id: int = 0  # a review comment's id; else 0
+    reply_to: int = 0  # the id of the thread's first comment, for a review comment replying in it
 
 
 @dataclass(frozen=True)
@@ -635,6 +637,20 @@ class GitHub:
             urls["review comment"] = f"{self.api(repo)}/pulls/{number}/comments?per_page=100{after}"
         return urls
 
+    def review_comments_url(self, repo, number):
+        return f"{self.api(repo)}/pulls/{number}/comments?per_page=100"
+
+    def review_reply_url(self, repo, number, comment):
+        return f"{self.api(repo)}/pulls/{number}/comments/{comment}/replies"
+
+    def thread_root(self, data, comment):
+        """The id of the thread's first comment where data, a PR's review comments, holds comment; else None."""
+        found = next((entry for entry in data if entry.get("id") == comment), None)
+        return None if found is None else found.get("in_reply_to_id") or comment
+
+    def html_url(self, data):
+        return data.get("html_url") or ""
+
     def permission_url(self, repo, login):
         return f"{self.api(repo)}/collaborators/{login}/permission"
 
@@ -858,7 +874,8 @@ class GitHub:
             line = data.get("line") or data.get("original_line")
             note = f"{data.get('path', '')}:{line}" if line else data.get("path", "")
         return Part(kind, login(data.get("user")), data.get("created_at", ""), data.get("body") or "", note,
-                    association(data))
+                    association(data), data.get("id") or 0 if kind == "review comment" else 0,
+                    data.get("in_reply_to_id") or 0)
 
     def writes(self, data):
         return data.get("role_name") in self.WRITE_ROLES or data.get("permission") in self.WRITE_ROLES
@@ -1455,6 +1472,14 @@ class Session:
 
     def comment(self, repo, number, text):
         self.get(self.host.comments_url(repo, number), "POST", {"body": text})
+
+    def review_thread(self, repo, number, comment):
+        """The id of the first comment of the thread of review comment `comment` of the PR; None where it holds none."""
+        return self.host.thread_root(self.pages(self.host.review_comments_url(repo, number)), comment)
+
+    def reply_review(self, repo, number, thread, text):
+        """Posts text in the thread of review comment `thread`; returns the reply's URL."""
+        return self.host.html_url(self.get(self.host.review_reply_url(repo, number, thread), "POST", {"body": text})[0])
 
     def edit_comment(self, repo, comment, text):
         self.get(self.host.comment_url(repo, comment), "PATCH", {"body": text})

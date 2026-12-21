@@ -81,9 +81,23 @@ def located(part):
 
 
 def heading(part, trust, shown=False):
-    note = f" {part.note}" if part.kind == "review" and part.note else ""
+    if part.id:
+        note = f" {part.id}" + (f" replying to {part.reply_to}" if part.reply_to else "")
+    else:
+        note = f" {part.note}" if part.kind == "review" and part.note else ""
     where = f" on {part.note}" if shown and located(part) else ""
     return f"{part.kind}{note} by {labelled(part.author, trust)} at {part.time}{where}"
+
+
+def threaded(parts):
+    """parts with each reply after the last part of its thread, where the thread's first comment is among them."""
+    firsts = {part.id for part in parts if part.id and not part.reply_to}
+    replies = {}
+    for part in parts:
+        if part.reply_to in firsts:
+            replies.setdefault(part.reply_to, []).append(part)
+    return [held for part in parts if part.reply_to not in firsts
+            for held in [part, *replies.get(part.id, [])]]
 
 
 def render(details, parts, trust):
@@ -106,7 +120,7 @@ def render(details, parts, trust):
     else:
         opening = [f"title: {details.title}", *head, "", details.body]
         lines += [*base, "", f"title and body by {labelled(details.author, opener)}:", *fence("\n".join(opening))]
-    for part in parts:
+    for part in threaded(parts):
         held = trust(part.author, part.association)
         shown = held == opener == provider.CORE and not details.fork
         if held == provider.CORE:
@@ -661,6 +675,28 @@ def in_review(session, pull):
             session.advance(found, "In review")
     except (provider.HostError, workspace.Failure):
         pass
+
+
+def reply(item, comment, text=None, file=None, repo_option=None, cwd=".", out=sys.stdout):
+    """Posts text, or the text of file, in the thread of review comment `comment` of the PR item;
+    prints the reply's URL. Refuses an id naming no review comment of that PR."""
+    if (text is None) == (file is None):
+        raise Failure("pass the reply's <text> or --file <file>, not both or neither")
+    text = file_text(file, "the reply") if file is not None else text
+    if not text.strip():
+        raise Failure("the reply's text is empty; pass <text> or --file <file>")
+    host, repo, number = resolve(item, repo_option, cwd)
+    try:
+        session = provider.session_of(host, cwd)
+        details = opened(session, "pr", repo, number, "reply", cwd, usage="epc issue view <n>")
+        thread = session.review_thread(repo, number, comment)
+        if thread is None:
+            raise Failure(f"{details.reference} holds no review comment {comment}; "
+                          f"run `epc pr view {fix_item(details, cwd)}` for the ids")
+        print(session.reply_review(repo, number, thread, text), file=out)
+    except provider.HostError as error:
+        raise Failure(str(error)) from None
+    return 0
 
 
 def draft(item, repo_option=None, cwd=".", out=sys.stdout):

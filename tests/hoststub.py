@@ -1073,11 +1073,26 @@ sys.exit(answer["status"])
              "author_association": self.associated(repo, author)})
         self.stamp(repo, number, time)
 
-    def review_comment(self, repo, number, author, body, time, path="file.py", line=1):
-        self.answers[f"/repos/{repo}/pulls/{number}/comments"].append(
-            {"user": user(author), "body": body, "created_at": time, "path": path, "line": line,
-             "author_association": self.associated(repo, author)})
+    def review_comment(self, repo, number, author, body, time, path="file.py", line=1, reply_to=None):
+        """A review comment, returning its id; reply_to: the id of its thread's first comment.
+        POST /repos/<repo>/pulls/<n>/comments/<id>/replies adds a reply in its thread."""
+        self.comment_ids += 1
+        entry = {"id": self.comment_ids, "user": user(author), "body": body, "created_at": time, "path": path,
+                 "line": line, "author_association": self.associated(repo, author),
+                 "html_url": f"https://github.test/{repo}/pull/{number}#discussion_r{self.comment_ids}"}
+        if reply_to:
+            entry["in_reply_to_id"] = reply_to
+        self.answers[f"/repos/{repo}/pulls/{number}/comments"].append(entry)
+        if not reply_to:
+            self.server.posts[f"/repos/{repo}/pulls/{number}/comments/{entry['id']}/replies"] = \
+                lambda data: self.reply_review(repo, number, entry["id"], data)
         self.stamp(repo, number, time)
+        return entry["id"]
+
+    def reply_review(self, repo, number, thread, data):
+        found = self.review_comment(repo, number, self.actor(), data["body"], self.now or "2026-01-01T00:00:00Z",
+                                    reply_to=thread)
+        return 201, self.answers[f"/repos/{repo}/pulls/{number}/comments"][-1] | {"id": found}
 
     def association(self, repo, login, value):
         """The author_association of the items, comments and reviews login adds to repo

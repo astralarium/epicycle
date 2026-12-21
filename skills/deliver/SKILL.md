@@ -251,6 +251,8 @@ then a fix review by an lg-size `reviewer` at medium effort.
   each remaining task waits on an answer, or a fix review's defects left await the user's ruling.
   An item raised then takes both options: `epc pr needs <n> --ask <name> <text> --assign`.
 - In chat, hold questions until nothing else can move, then ask them together.
+- Answer each question among a PR's review comments where the user asked it,
+  with `epc pr reply <n> <comment-id> <text>`; `epc pr view <n>` prints the ids.
 - An item is a short line, each further line of its text a sub-bullet.
   A user-verified task runs the task loop; its check is an item,
   its sub-bullets what to try, where and what passes.

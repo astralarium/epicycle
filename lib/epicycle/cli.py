@@ -129,7 +129,7 @@ run epc sync after a merge, then print `since <time>` for the next watch's --sin
 VIEW = """Print {noun} with its comments{reviews}, each author labelled with its trust level:
 core (the user, writers and bots of their apps),
 team (the repo's other members and collaborators) or community (everyone else).
-Team and community text is fenced."""
+Team and community text is fenced.{ids}"""
 NEEDS = """Raise an item on {noun} for the user, or check one off.
 Takes --ask <name> with <text>, with --assign or without; --assign alone;
 or --done <name>, with an <answer> as <text> and a --topic.
@@ -162,6 +162,10 @@ the user is unassigned, the user's review request is removed
 and the feature issue's status turns In progress.
 A host refusing drafts gets the draft prefix on the title.
 A draft PR passes unchanged; a merged or closed PR, and a PR whose feature another bot owns, refuse."""
+REPLY = """Post a reply in the thread of review comment <comment-id> as the agents' app and print the reply's URL.
+Takes the reply's <text> or --file <file>.
+The ids are those `epc pr view` prints; an id naming no review comment of the PR refuses.
+A reply to a reply goes to the thread's first comment."""
 BODY = """Write the PR's sections: Decisions by name as decide does, keeping the rest.
 {review}"""
 REVIEW_FROM_RECORDS = """Write Review from the records, listing each finding ruled documented, with its reason:
@@ -522,7 +526,9 @@ def parser() -> Root:
     issue = add_group(top, "issue", "Issues on the git host")
     for actions, noun, kind in ((pr, "a PR", "PR"), (issue, "an issue", "issue")):
         command = add_command(actions, "view", f"View {noun}",
-                              VIEW.format(noun=noun, reviews=" and reviews" if kind == "PR" else ""))
+                              VIEW.format(noun=noun, reviews=" and reviews" if kind == "PR" else "",
+                                          ids="\nA review comment's heading holds its id, for `epc pr reply`;"
+                                              " a reply follows its thread's first comment." if kind == "PR" else ""))
         command.argument("item", metavar="<item>", help=f"the {kind}")
         repo_option(command, f"the {kind}'s repo")
         command = add_command(actions, "needs", "Raise an item for the user", NEEDS.format(noun=noun))
@@ -546,6 +552,12 @@ def parser() -> Root:
     repo_option(command, "the PR's repo")
     command = add_command(pr, "ready", "Mark a PR ready to merge", READY.format(review=REVIEW_FROM_RECORDS))
     command.argument("item", metavar="<item>", help="the PR")
+    repo_option(command, "the PR's repo")
+    command = add_command(pr, "reply", "Reply to a review comment", REPLY)
+    command.argument("item", metavar="<item>", help="the PR")
+    command.argument("comment", type=int, metavar="<comment-id>", help="the review comment's id")
+    command.argument("text", nargs="?", metavar="<text>", help="the reply's text")
+    command.argument("--file", metavar="<file>", help="a file with the reply's text")
     repo_option(command, "the PR's repo")
     command = add_command(pr, "draft", "Return a PR to draft", DRAFT)
     command.argument("item", metavar="<item>", help="the PR")
