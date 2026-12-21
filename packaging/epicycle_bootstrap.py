@@ -4,8 +4,7 @@ Usage: epc [--kit <version>] <command> [<arguments>]
 
 Version choice and fetching: `lib/epicycle/launcher.py`, shipped as `epicycle.launcher`.
 
-Environment: EPICYCLE_REMOTE (git URL of the kit),
-EPICYCLE_ARCHIVE (archive URL with {commit}), EPICYCLE_CACHE (cache directory).
+Environment: `epc -h` lists each variable.
 """
 
 import sys

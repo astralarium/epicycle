@@ -1,5 +1,7 @@
 """The workspace root as the agent harness: the files a session opened at the workspace loads."""
 
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -8,6 +10,7 @@ from pathlib import Path
 
 from . import check
 from . import config
+from . import environment
 from . import hooks
 from . import launcher
 from . import layout
@@ -23,10 +26,10 @@ GUARD = ('command -v epc >/dev/null 2>&1 || { echo "epc guard: epc is missing fr
          f'{hooks.INSTALL}" >&2; exit 2; }}; exec epc guard')
 
 
-def session_harness(env):
-    if env.get("CLAUDECODE") == "1":
+def session_harness(env: dict[str, str] | None = None) -> str | None:
+    if environment.CLAUDECODE.read(env) == "1":
         return "claude"
-    if env.get("CODEX_SESSION_ID") or env.get("CODEX_THREAD_ID"):
+    if environment.CODEX_SESSION_ID.read(env) or environment.CODEX_THREAD_ID.read(env):
         return "codex"
     return None
 

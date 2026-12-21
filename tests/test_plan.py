@@ -9,7 +9,8 @@ ROOT = Path(__file__).resolve().parent.parent
 PLAN = ROOT / "skills" / "plan" / "SKILL.md"
 sys.path.insert(0, str(ROOT / "tests"))
 from test_deliver import SPAN  # noqa: E402
-from test_deliver import epc_help  # noqa: E402
+from test_deliver import epc_command  # noqa: E402
+from test_deliver import epc_options  # noqa: E402
 
 
 class PlanTest(unittest.TestCase):
@@ -23,11 +24,10 @@ class PlanTest(unittest.TestCase):
             words = span.split()[1:]
             command = [w for w in words[:2] if re.fullmatch(r"[a-z]+", w)]
             with self.subTest(span=span):
-                status, usage = epc_help(*command)
-                self.assertEqual(status, 0)
-                self.assertRegex(usage, r"(?m)^%s( |$)" % re.escape(" ".join(("epc", *command))))
+                parser = epc_command(*command)
+                self.assertIsNotNone(parser)
                 for option in (o for w in words for o in w.strip("[]()").split("|") if o.startswith("--")):
-                    self.assertRegex(usage, r"(?<![\w-])%s(?![\w-])" % re.escape(option))
+                    self.assertIn(option, epc_options(parser))
 
 
 if __name__ == "__main__":

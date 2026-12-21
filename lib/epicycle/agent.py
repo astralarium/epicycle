@@ -1,5 +1,7 @@
 """The agents' app on GitHub: its configuration, its installation tokens and their cache."""
 
+from __future__ import annotations
+
 import base64
 import contextlib
 import datetime
@@ -20,6 +22,7 @@ from dataclasses import field
 from pathlib import Path
 
 from epicycle import config
+from epicycle import environment
 from epicycle import guard
 from epicycle import harness
 from epicycle import launcher
@@ -80,8 +83,8 @@ class ModelsProblem(config.ConfigError):
     """The workspace's models field breaks its schema."""
 
 
-def in_session():
-    return bool(os.environ.get("EPICYCLE_AGENT", "").strip())
+def in_session() -> bool:
+    return bool(environment.AGENT.read().strip())
 
 
 @dataclass(frozen=True)
@@ -93,8 +96,8 @@ class App:
     place: tuple = field(default=(None, None), compare=False)
 
 
-def user_config():
-    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+def user_config() -> Path:
+    base = environment.XDG_CONFIG_HOME.read() or os.path.join(os.path.expanduser("~"), ".config")
     return Path(base) / "epicycle" / USER_CONFIG
 
 
@@ -136,10 +139,10 @@ def workspace_agent(cwd):
     return root, data
 
 
-def find_app(root, data):
+def find_app(root: Path, data: dict) -> App:
     """The App the environment names, else the workspace's agent field, else the user's config;
     refuses where none does."""
-    app, text = os.environ.get("EPICYCLE_APP", "").strip(), os.environ.get("EPICYCLE_APP_KEY", "")
+    app, text = environment.APP.read().strip(), environment.APP_KEY.read()
     if app or text.strip():
         if not app.isdigit() or not text.strip():
             raise Failure("EPICYCLE_APP takes the app's ID and EPICYCLE_APP_KEY its private key's text; set both")
@@ -617,13 +620,13 @@ def uninstalled(cwd, repos):
     return slug, [repo for repo in repos if not installed(session, repo)]
 
 
-def env(cwd):
+def env(cwd: str | Path) -> int:
     """A workspace config that breaks its schema gives the built-in table and a stderr warning."""
     print("export EPICYCLE_AGENT=1")
     root = layout.find_workspace(Path(cwd))
     if root is not None:
         print(f'export PATH={shlex.quote(str(Path(root) / provider.SHIMS))}:"$PATH"')
-    found = harness.session_harness(os.environ)
+    found = harness.session_harness()
     data = {}
     if root is not None and found:
         try:
@@ -843,14 +846,14 @@ def local(args):
     return not words or words[0] in guard.GH_LOCAL | GH_LOCAL or helped
 
 
-def gh(args, shim):
+def gh(args: list[str], shim: str | Path) -> int:
     """Runs the next gh on PATH past the shim's folder with GH_TOKEN from shim_token;
     a local command runs unchanged.
     Where the token fails or the app is missing,
     a write prints the refusal and exits 1 without running gh;
     where the token fails, a read prints the refusal and gives gh NO_TOKEN."""
     folder = Path(shim).resolve().parent
-    env = dict(os.environ)
+    env = environment.copy()
     try:
         if not local(args):
             env["GH_TOKEN"] = shim_token(args, os.getcwd(), folder.parent.parent)
@@ -862,7 +865,7 @@ def gh(args, shim):
             return 1
         if not isinstance(error, NoApp):
             env["GH_TOKEN"] = NO_TOKEN
-    path = [entry for entry in os.environ.get("PATH", "").split(os.pathsep)
+    path = [entry for entry in environment.PATH.read().split(os.pathsep)
             if entry and Path(entry).resolve() != folder]
     found = shutil.which("gh", path=os.pathsep.join(path))
     if found is None:

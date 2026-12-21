@@ -77,7 +77,7 @@ One or two test modules through `tests/run-tests <module>`, at `KIT_TEST_JOBS=4`
 | Change | Check |
 |---|---|
 | any change | `./check` |
-| `pyproject.toml`, `MANIFEST.in`, `packaging/`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py`, `.github/workflows/` | `./check --full` |
+| `pyproject.toml`, `MANIFEST.in`, `packaging/`, `lib/epicycle/environment.py`, `lib/epicycle/launcher.py`, `lib/epicycle/layout.py`, `.github/workflows/` | `./check --full` |
 
 ## User checks
 

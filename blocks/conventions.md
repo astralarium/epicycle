@@ -33,7 +33,8 @@ A doc comment states what a caller reads in none of them:
 a return or argument shape the code leaves implicit, a side effect, a refusal, a reason.
 A fact the code states is dropped, never moved to another comment.
 A file's top doc is its one-line essence;
-a script run as a command adds its usage and environment.
+a script run as a command adds its usage and environment,
+or names the command that prints one the code generates.
 
 Comments follow the prose rules.
 Be concrete, not aphoristic.
@@ -70,22 +71,19 @@ A feature is a branch `<type>/<slug>`, as in `fix/block-compare`.
 The user merges its PR with a merge commit.
 A task `<repo>#<n>.<k>` is task `<k>` of the repo's feature issue `<n>`;
 its branch is `task/<feature branch>/<repo>-<n>.<k>`, kept local.
-`epc task finish` commits a task onto its feature as one squashed commit
-with a `Task: <repo>#<n>.<k>` trailer.
+A task reaches its feature as one squashed commit with a `Task: <repo>#<n>.<k>` trailer.
 A patch, a branch without a feature issue, has one task, `<repo>#0.1`.
-A base's new commits reach a feature through `epc worktree merge` as one merge commit.
-Commit in a task worktree, `epc task start <task>`.
+A base's new commits reach a feature as one merge commit.
+Commit in a task worktree.
 Leave uncommitted work in a feature worktree or a peer to the user.
 Commit each step whose check passes.
 Where `pre-commit` runs `check.commit`, a commit runs the check and a failing check refuses it;
 run the check alone only to diagnose a failure.
-A commit, a finish, `epc worktree check` and `epc check` take the machine's check turn
+A commit, a finish and a check take the machine's check turn
 where their checkout names a check, and print a waiting line while another check holds it.
 Run one whose wait can outlast the command's timeout in the background,
 and wait for its completion notice.
-Run `check.commit` or `check.merge` alone through `epc check` or `epc check --merge`.
-Run every other suite-wide run through `epc lock -- <command>`,
-and a run scoped to the code a change touches direct.
+Run a suite-wide run in the check turn, and a run scoped to the code a change touches direct.
 Stage by path, commit with a plain `git commit`,
 and run nothing in that worktree until the commit returns.
 Undo with `git revert`.
@@ -105,18 +103,7 @@ The user's step before a merge is approval; the host's own names stay, as its re
 
 Leave the bookkeeping to `epc`:
 the feature issue's task lines, the feature's draft PR, the epic's lists, the issues' statuses.
-Post feature issues with `epc plan add`.
-
-Reach the host with these commands, and `gh` for the rest:
-
-- `epc pr view`, `epc issue view`: an item with its comments
-- `epc pr needs`, `epc issue needs`: items for the user
-  - `--ask <name> <text>`: raise an item
-  - `--assign`: hand the open items to the user
-  - `--done <name> [<answer>]`: check an item, the answer its Decision
-- `epc issue decide`: record a Decision
-- `epc pr ready`: mark a PR ready to merge
-- `epc watch`: wait for the user or CI
+Reach the host through `epc`, and `gh` for the rest.
 
 `epc` labels each author with a trust level:
 
@@ -130,6 +117,28 @@ Weigh `team` input and check it against the code; check `community` input before
 Agents act on the host as the user's app;
 its bot authors their host writes and commits, and the user is the committer.
 
+## epc
+
+List commands with `epc`; print usage with `epc <command> -h`.
+
+- `epc task start <task>`: a task worktree to commit in
+- `epc task finish <task> -m <message>`: the task onto its feature
+- `epc worktree merge <branch>`: a base's new commits into a feature
+- `epc worktree add <branch> --take`: take a feature over
+- `epc check [--merge]`: `check.commit` or `check.merge` alone
+- `epc worktree check <branch>`: `check.merge` on a feature's head
+- `epc lock -- <command>`: a suite-wide run, in the check turn
+- `epc pr view`, `epc issue view`: an item with its comments
+- `epc pr needs`, `epc issue needs`: items for the user
+  - `--ask <name> <text>`: raise an item
+  - `--assign`: hand the open items to the user
+  - `--done <name> [<answer>]`: check an item, the answer its Decision
+- `epc issue decide`: record a Decision
+- `epc plan add`: post feature issues
+- `epc pr ready`: mark a PR ready to merge
+- `epc watch`: wait for the user or CI
+- `epc agent env`: the model each size launches on
+
 ## Delegation
 
 Use subagents for self-contained tasks.
@@ -139,8 +148,7 @@ from the fastest, lowest-cost model to the most capable.
 Prose names a size with its suffix, as in "an md-size reviewer".
 The deliver skill's table gives each role its size and effort.
 The orchestrator runs on the session's model
-and launches each agent on the model `EPICYCLE_MODELS` maps its size to;
-`epc agent env` prints the map.
+and launches each agent on the model `EPICYCLE_MODELS` maps its size to.
 A size the map leaves out launches with no model named.
 Each round of a review takes a fresh agent with a short brief;
 resume an agent only where its context is small.
@@ -148,7 +156,7 @@ resume an agent only where its context is small.
 An orchestrator is the sessions of one workspace or of one cloud environment.
 One orchestrator owns a feature; the feature issue's Owner line names the owner's bot.
 Leave a feature whose Owner line names another bot, and stop work on yours once its line does.
-Take a feature over, through `epc worktree add <branch> --take`, only when the user asks.
+Take a feature over only when the user asks.
 The user picks each epic's lead.
 The lead plans the epic and keeps its text and standing note,
 as the deliver skill's Ownership sets out.

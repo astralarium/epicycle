@@ -1,5 +1,8 @@
 """`epc setup`: sets up the current folder as a workspace and adopts the workflow in its repos."""
 
+from __future__ import annotations
+
+import argparse
 import contextlib
 import json
 import os
@@ -16,6 +19,7 @@ from pathlib import Path
 from . import agent
 from . import body
 from . import config
+from . import environment
 from . import harness
 from . import launcher
 from . import layout
@@ -204,12 +208,12 @@ def refused_line(error, rerun):
     return f"{error.what} went unwritten: {error.error}; {fix}run {rerun}"
 
 
-def front_end(env):
+def front_end(env: dict[str, str] | None) -> tuple[str | None, str | None]:
     """(agent, front end) of the session running setup, read from the environment:
     ("claude", cli, vscode or desktop), ("codex", None), else (None, None)."""
     found = harness.session_harness(env)
     if found == "claude":
-        entry = env.get("CLAUDE_CODE_ENTRYPOINT", "")
+        entry = environment.CLAUDE_CODE_ENTRYPOINT.read(env)
         return "claude", {"claude-vscode": "vscode", "claude-desktop": "desktop"}.get(entry, "cli")
     return (found, None) if found else (None, None)
 
@@ -694,12 +698,12 @@ class Doctor:
         return bool(self.fixes() or self.items() or self.settings() or self.unread() or self.secrets())
 
 
-def run_doctor(held):
+def run_doctor(held: layout.Workspace) -> Doctor:
     try:
         tree = launcher.pinned_tree(held)
     except launcher.Failure as error:
         return Doctor([str(error)], [])
-    env = {key: value for key, value in os.environ.items() if key != launcher.INSTALLER}
+    env = environment.copy(without=(launcher.INSTALLER,))
     run = subprocess.run([str(tree / launcher.COMMAND), "doctor"], cwd=held.root, capture_output=True, text=True,
                          env=env, stdin=subprocess.DEVNULL)
 
@@ -1706,9 +1710,8 @@ def end_adoption(state, repos, host, name):
     return out + ["Next, run `epc setup`"]
 
 
-def main(args, cwd=None, env=None):
+def main(args: argparse.Namespace, cwd: str | Path | None = None, env: dict[str, str] | None = None) -> int:
     cwd = Path(cwd or Path.cwd()).resolve()
-    env = os.environ if env is None else env
     host = Host()
     missing = prerequisite_lines(host, cwd)
     if missing and (args.apply or args.end):
