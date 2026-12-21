@@ -19,6 +19,7 @@ from . import agent
 from . import body
 from . import commit_message
 from . import config
+from . import conflicts
 from . import hooks
 from . import launcher
 from . import layout
@@ -2188,7 +2189,12 @@ def merge_message(base, feature):
     return f"Merge branch '{base}' into {feature}"
 
 
-def merge(feature, base=None, repos=(), resume=False, cwd=None, abort=False):
+def merge_steps(ref):
+    """The merges epc worktree merge makes, in order: (commit, strategy) pairs for conflicts.steps_clean."""
+    return [(ref, None)]
+
+
+def merge(feature, base=None, repos=(), resume=False, cwd=None, abort=False, clean_only=False):
     """Takes base's new commits into feature as one --no-ff merge,
     checked and finished as land_merge does.
     A conflict or a failing check stops with the task worktree holding the merge.
@@ -2196,8 +2202,11 @@ def merge(feature, base=None, repos=(), resume=False, cwd=None, abort=False):
     The merge has no line on the feature issue: its commit carries no Task trailer.
     A feature holding base already, its head a merge on no ref of origin, is pushed:
     the push of a finished merge, redone.
+    clean_only refuses, before anything changes, a base whose merges conflict with feature.
     Refuses a missing or unclean feature worktree before the task is cut."""
     ws = load(cwd)
+    if clean_only and (resume or abort):
+        raise Failure("--clean-only takes a new merge, not --continue or --abort")
     if resume or abort:
         if base is not None or repos:
             raise Failure(f"--{'continue' if resume else 'abort'} takes the feature branch alone")
@@ -2234,6 +2243,12 @@ def merge(feature, base=None, repos=(), resume=False, cwd=None, abort=False):
         if failed:
             raise Failure("; ".join(failed))
         return 0
+    if clean_only:
+        paths = conflicts.steps_clean(primary, f"refs/heads/{feature}", merge_steps(ref))
+        if paths:
+            named = ["--repo", repo] if len(ws.repos) > 1 else []
+            raise Failure(f"{feature}: conflicts with {name} in {', '.join(paths)}; run "
+                          f"`{shlex.join(['epc', 'worktree', 'merge', feature, *([base] if base else []), *named])}`")
     check_feature_worktree(repo, feature, layout.path(ws, repo, feature))
     failed = add_task(ws, repo, feature, MERGE_TASK)
     checkout = layout.path(ws, repo, feature, MERGE_TASK)
@@ -2244,12 +2259,17 @@ def merge(feature, base=None, repos=(), resume=False, cwd=None, abort=False):
     then = f"commit it in {checkout}, then run `epc worktree merge --continue {shlex.quote(feature)}`"
     message = merge_message(name, feature)
     try:
-        shown("merge", "-q", "--no-ff", "--no-commit", "-m", message, ref, cwd=checkout, echo=True)
+        steps = merge_steps(ref)
+        for number, (theirs, strategy) in enumerate(steps, 1):
+            strategy_args = ["-s", strategy] if strategy else []
+            last = number == len(steps)
+            shown("merge", "-q", "--no-ff", *(["--no-commit"] if last else []), *strategy_args, "-m", message, theirs,
+                  cwd=checkout, echo=True)
     except Failure as error:
-        conflicts = git("diff", "--name-only", "--diff-filter=U", cwd=checkout).splitlines()
-        if not conflicts:
+        unmerged = git("diff", "--name-only", "--diff-filter=U", cwd=checkout).splitlines()
+        if not unmerged:
             raise
-        raise Failure(f"merging {name} into {feature} conflicts in {', '.join(conflicts)}; resolve the conflicts, then "
+        raise Failure(f"merging {name} into {feature} conflicts in {', '.join(unmerged)}; resolve the conflicts, then "
                       f"{then}; to drop the merge, run `epc worktree merge --abort {shlex.quote(feature)}`") from None
     try:
         turn = run_check(ws, repo, checkout)

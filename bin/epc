@@ -1006,7 +1006,7 @@ def dispatch(args, label):
         if args.command == "repo":
             return workspace.repo_add(args.urls, fork=args.fork)
         if args.command == "worktree" and args.action == "merge":
-            return worktree.merge(args.branch, args.base, args.repos, args.resume, abort=args.abort)
+            return worktree.merge(args.branch, args.base, args.repos, args.resume, abort=args.abort, clean_only=args.clean_only)
         if args.command == "worktree" and args.action == "check":
             return worktree.check(args.branch, args.repos)
         if args.command == "worktree" and args.action == "list":

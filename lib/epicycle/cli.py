@@ -81,7 +81,8 @@ The merge takes origin's branch, commits and pushes as finish does, then removes
 A failure keeps the folder; a move of origin's branch names the redo.
 The merge records the base's commit, so it lands after the base's branch goes.
 A held base whose feature merged gives way to that feature's base.
-A rerun pushes a finished merge that origin lacks."""
+A rerun pushes a finished merge that origin lacks.
+--clean-only merges only a base whose merges are all clean, and otherwise names the conflicting paths."""
 WORKTREE_CHECK = """Run check.merge in each feature worktree of <branch> that is clean and on it,
 recording its head."""
 WORKTREE_REMOVE = """Remove each feature folder, or the task folder, with its peers and branch.
@@ -477,6 +478,8 @@ def parser() -> Root:
     mode.argument("--continue", dest="resume", action="store_true",
                   help="resume after committing the conflict's resolution")
     mode.argument("--abort", action="store_true", help="drop the merge")
+    command.argument("--clean-only", action="store_true",
+                     help="refuse, changing nothing, a base whose merge conflicts with the branch")
     command.argument("branch", metavar="<branch>", help="the feature branch")
     command.argument("base", nargs="?", metavar="<base>",
                      help="the branch to merge; default: the PR's base, else the feature's")
